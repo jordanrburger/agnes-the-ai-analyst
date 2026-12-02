@@ -1129,6 +1129,10 @@ _Avoid_: Fact use rate, memory hit rate, Brain accuracy
 The rollout switch under which Agnes approves or rejects each company Memory proposal itself with one model call, with no memory checks, no Memory Domains limiting reach and no person asked before storing. A decision shows as **Approved by Agnes** or **Rejected by Agnes** with its reason. Conflicts, agreed definitions and widening an item still go to people.
 _Avoid_: auto-approve (the older `approval_policy: auto` rule), AI review
 
+**Held for people**:
+An open company Memory proposal that Brain autopilot leaves to a person instead of deciding it, with the reason in plain words: it contradicts a stored Memory Item, names an agreed definition (a metric or glossary term; admins see which one each word in the proposal matched), would widen an item's Reach, was moved in by an admin, is a Memory Note suggested for everyone, was passed to the Decision Owners, or comes from files whose readers Agnes cannot tell. It is the reason the proposal waits; an earlier memory check result is not.
+_Avoid_: Waiting (the review status without autopilot), Couldn't check
+
 **Needs Review**:
 The Brain list of what waits on the viewer: items that disagree, Company Decisions recorded in their name, open questions they can answer, definitions they own that need a look, and Memory Items to approve.
 _Avoid_: Inbox (a different place), to-do
