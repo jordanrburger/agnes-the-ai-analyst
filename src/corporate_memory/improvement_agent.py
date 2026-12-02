@@ -82,7 +82,6 @@ from src.corporate_memory.proposal_combine import (
     MAX_COMBINE_CANDIDATES,
     combinable,
     judge_combination,
-    merge_enabled,
 )
 from src.corporate_memory.question_join import QuestionGroups, join_question
 from src.corporate_memory.remark_sort import Placement, sort_remark
@@ -1059,7 +1058,6 @@ class _Run:
             or signal.get("approved_upstream")
             or self._defined_terms_of(signal)
             or self._author_scope(signal).held_reason
-            or not merge_enabled()
         ):
             return False
         domain_ids = _domain_ids(decision, signal)

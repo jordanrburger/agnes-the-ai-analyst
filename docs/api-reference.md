@@ -8545,9 +8545,7 @@ a credential. The value must be one token with no whitespace; it is refused
 (when set), `400 not_a_git_source` on another kind, `404` for an unknown
 source and `409 vault_key_not_configured` when the server has no vault key.
 Changing the host of `config.repo_url` removes the stored token, and so does
-deleting the source. Both routes, and `secret_stored`, answer `409
-feature_disabled` / `false` while `features.semantic_source_vault_token_enabled`
-is off (off by default).
+deleting the source.
 
 `POST /api/admin/semantic-models/{model_id}/detach` is the escape hatch out
 of that flat `409 source_owned` guard, for a source-owned model that is
@@ -13773,7 +13771,6 @@ other in `merged_from`, and the other closes with status `merged`, its
 `merged_into` naming this one, so it is never approved or delivered. Then the
 check run is requested. Answers `200 {proposal, merged, moved_evidence,
 retired_checks, checks}`, with `checks` as for a statement edit. Errors:
-`404 proposal_merge_disabled` while the `memory_proposal_merge` switch is off,
 `404 proposal_not_found`, `403 not_a_curator`, `422 same_proposal`,
 `422 unsupported_target_kind`, `409 proposal_not_open`, `409 proposal_evaluating`
 while either's checks run, `422 different_domains` (or a proposal in no
@@ -15539,7 +15536,7 @@ Guards, enforced in every mode: empty/whitespace-only `content` → `422` — th
 
 ### `/api/me/memory/notes` — Memory Notes written from outside a chat
 
-The caller's own notebook, the one their conversations use (their default agent's), reachable from a laptop: a Claude Code or Codex session asks "shall I remember this in Agnes?" and writes the note once the person says yes (`app/api/me_memory.py`). Every route takes an interactive session or a user PAT, **including the stack-surface PAT `agnes auth login` stores** (`require_session_or_user_pat(allow_stack_surface=True)`); an agent PAT, a restricted principal, a chat-sandbox token (`scope=chat`) and an MCP connector token (`scope=mcp-oauth`) are refused, the last two with `403 {"code": "sandbox_credential_not_allowed"}`, so a prompt-injected sandbox cannot write a note the person never confirmed. While user memory is not available on the instance (`features.chat_user_memory` off, agent profiles off, or the DuckDB app-state backend) every route is `404 {"code": "memory_unavailable"}`; a caller without the chat grant gets `403 {"code": "chat_not_granted"}`. An admin viewing as the person gets `403 view_as_not_allowed` on every route: the notes are the person's alone.
+The caller's own notebook, the one their conversations use (their default agent's), reachable from a laptop: a Claude Code or Codex session asks "shall I remember this in Agnes?" and writes the note once the person says yes (`app/api/me_memory.py`). Every route takes an interactive session or a user PAT, **including the stack-surface PAT `agnes auth login` stores** (`require_session_or_user_pat(allow_stack_surface=True)`); an agent PAT, a restricted principal, a chat-sandbox token (`scope=chat`) and an MCP connector token (`scope=mcp-oauth`) are refused, the last two with `403 {"code": "sandbox_credential_not_allowed"}`, so a prompt-injected sandbox cannot write a note the person never confirmed. While user memory is not available on the instance (agent profiles off, or the DuckDB app-state backend) every route is `404 {"code": "memory_unavailable"}`; a caller without the chat grant gets `403 {"code": "chat_not_granted"}`. An admin viewing as the person gets `403 view_as_not_allowed` on every route: the notes are the person's alone.
 
 `GET /api/me/memory/notes?status=` — `200 {data: [<memory row, the shape of GET /api/v1/agents/{agent_id}/memories plus client and client_session_id>], has_more: false, next_cursor: null}`. A person who never had a notebook gets an empty list.
 
@@ -15568,7 +15565,7 @@ Every one of these refusals is `403 {"code": "not_a_person"}`. A person without 
 
 Searched: the person's own `surface = 'web'` conversations with origin `session` (or none recorded) with no agent or with their own default agent, holding user turns they typed and the assistant's turns. Never a conversation started without memory, an ephemeral or archived one, a channel thread, a builder conversation (`profile` set), the conversation the call comes from, or one with `private_since` set, unless the calling conversation is itself private to the same person. Only the most recent 5,000 turns are searched and only their first 20,000 characters; at most 32 distinct query words are used; Postgres full text picks at most 400 candidates (ordered by the summed IDF of the words they match, then newest first) and BM25 ranks those, so with very common words an older strong match can be missed.
 
-The search follows the person's memory settings: `404 {"code": "memory_unavailable"}` while personal memory is not available on the instance (`features.chat_user_memory` off or agent profiles off), and `403 {"code": "memory_off_for_user"}` when the person chose **Don't remember**. On the DuckDB app-state backend personal memory is never available, so the route answers `404 memory_unavailable`. Audited as `chat.past_conversations.search` (the query text is not recorded).
+The search follows the person's memory settings: `404 {"code": "memory_unavailable"}` while personal memory is not available on the instance (agent profiles off), and `403 {"code": "memory_off_for_user"}` when the person chose **Don't remember**. On the DuckDB app-state backend personal memory is never available, so the route answers `404 memory_unavailable`. Audited as `chat.past_conversations.search` (the query text is not recorded).
 
 CLI: `agnes memory search-conversations <query> [--limit N] [--json]`. MCP: `past_conversations_search`.
 

@@ -145,7 +145,7 @@ corporate_memory_v2:
     `memory.proposal_decide` carries `reason: already_known` with the
     evaluation, both rates and `stopped_early`. The evaluation, its runs and
     the proposal's evidence stay. A check that stopped early
-    (`check_early_stop`) closes it the same way once every attempt without the
+    closes it the same way once every attempt without the
     item ran and answered right, even when the runs with it did not finish; the
     candidate rate is then empty and the decision note says the check stopped
     before those runs finished. An `update`, `resolve_conflict` or `retire`, a conflict,
@@ -442,7 +442,7 @@ goes to the model like any other. When the model itself chooses `attach` and
 the proposal it named has since been decided, the attach is refused and the
 lesson becomes its own reviewable proposal instead.
 
-With the `memory_proposal_merge` switch on, a lesson the model decides to
+A lesson the model decides to
 `create` is first offered to the nearest open `create` proposals with exactly
 the same domains and scope (at most three of the candidates the model already
 saw; one with running checks, a conflict, a reopened rejection or upstream
@@ -1287,8 +1287,7 @@ Four keys under `corporate_memory_v2`, read on every call:
 - `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
   proposal's evaluation run at the same time, each in its own chat session. `1`
   runs them one after another.
-- `check_early_stop` (default `true`, the `memory_check_early_stop` switch) — end an
-  evaluation as soon as the proposal can no longer be verified. After every
+- Early stop — an evaluation ends as soon as the proposal can no longer be verified. After every
   attempt the runner takes the best lift the unfinished runs could still produce
   (every open run of the candidate arm passes, every open run of the baseline arm
   fails) and stops when even that is below `check_margin`. That covers a proposal
@@ -1320,14 +1319,13 @@ Four keys under `corporate_memory_v2`, read on every call:
   - the runs without the change were right so far but some did not run: a
     remaining one could fail, so nothing is proven, both rates are left empty
     and the proposal waits for a person;
-  - anything else waits for a person exactly as with the switch off. In
+  - anything else waits for a person. In
     particular 0 and 0 is never assumed while a run of either arm is short of
     its required attempts, since an open attempt could still pass.
   Every run of an evaluation that stopped early carries `stopped_early` in its
   `detail`; the review API's `verification.stopped_early` reports it and the
   proposal page shows **Stopped early** with which arms finished. Nothing extra
   runs to settle a proposal. Attempts already running finish and are counted.
-  Off: every attempt of every check runs.
 - Fair scoring — three changes that keep a
   check's verdict meaningful.
   - **Checks that may give their answer away are flagged.** The drafting prompt adds a rule: never word a
@@ -1741,7 +1739,7 @@ questions draft|decide`, `agnes admin memory improvements`. Audit actions:
 #### Offered in chat (`memory_question_offers`)
 
 Behind the rollout switch `memory_question_offers` (off by default, needs
-`corporate_memory_v2` and `chat_user_memory`, since the person's off switch
+`corporate_memory_v2` and agent profiles, since the person's off switch
 lives on Settings → Memory; Postgres-only, no LLM calls), an open question is
 offered to a person who may know the answer, in their own web chat, as a line
 under a finished answer: "Colleagues have asked: *question* Do you know?" with
@@ -2807,7 +2805,6 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
 | `corporate_memory_v2.settle_unproven` | `memory_settle_unproven` | `false` | Rollout: settles no-gain proposals under `auto` only. |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
-| `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
 
 ### Operator steps after the settings
 

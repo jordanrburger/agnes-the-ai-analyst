@@ -549,13 +549,7 @@ SWEEP: dict[str, SweptFlag] = {
     "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_images": SweptFlag(("features", "mcp_passthrough_images")),
     "mcp_skill_read": SweptFlag(("features", "mcp_skill_read")),
-    "memory_check_early_stop": SweptFlag(
-        ("corporate_memory_v2", "check_early_stop"), inert_while_off=("corporate_memory_v2",)
-    ),
     "memory_promotion": SweptFlag(("memory", "promotion_enabled"), inert_while_off=("corporate_memory_v2",)),
-    "memory_defined_term_guard": SweptFlag(
-        ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
-    ),
     "brain_fast_path": SweptFlag(
         ("features", "brain_fast_path"), inert_while_off=("session_analysis", "corporate_memory_v2")
     ),
@@ -605,9 +599,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_question_decide": SweptFlag(
         ("corporate_memory_v2", "question_decide"), inert_while_off=("corporate_memory_v2",)
-    ),
-    "memory_proposal_merge": SweptFlag(
-        ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_settle_unproven": SweptFlag(
         ("corporate_memory_v2", "settle_unproven"), inert_while_off=("corporate_memory_v2",)
