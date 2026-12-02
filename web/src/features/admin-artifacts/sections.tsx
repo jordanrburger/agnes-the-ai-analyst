@@ -89,7 +89,7 @@ const WEB_DETAIL_WORDS: Record<NonNullable<UsageSurface['web_detail']>, string> 
 const AUTHOR_WORDS: Record<UsageSurface['author'], string> = {
   person: 'Person',
   agent: 'Agent',
-  personal_agent: 'Personal artifact agent',
+  personal_agent: 'Artifact updates',
 }
 
 export interface OverviewContext {
@@ -441,7 +441,7 @@ function UsagePanel({ ctx }: { ctx: OverviewContext }) {
           fact(
             d,
             'personal_agent',
-            'Personal artifact agent on',
+            'Artifact updates on',
             formatNumber(data.personal_agent.enabled_people),
           ),
           fact(

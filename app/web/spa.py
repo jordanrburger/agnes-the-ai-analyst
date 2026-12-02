@@ -2586,7 +2586,7 @@ def _personal_agent_href(user: dict[str, Any]) -> str:
         agent_id = personal_agent_conversation_agent_id(user)
     except Exception:
         agent_id = None
-    return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/personal-agent"
+    return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/artifact-updates"
 
 
 def _editor_assistant_settings() -> dict[str, bool]:

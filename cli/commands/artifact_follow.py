@@ -6,7 +6,9 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post
 
-follow_app = typer.Typer(help="Manage the artifacts you follow and your personal agent settings.", no_args_is_help=True)
+follow_app = typer.Typer(
+    help="Manage the artifacts you follow and your Artifact updates settings.", no_args_is_help=True
+)
 
 _ARTIFACT_HELP = "Artifact id, share id, or link (https://<reader host>/p/<share_id>)"
 
@@ -99,9 +101,9 @@ def follow_settings(
     resume: bool = typer.Option(False, "--resume", help="Resume your agent's autonomous wakes"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show or change your personal agent settings.
+    """Show or change your Artifact updates settings.
 
-    Show your personal agent settings, or change them with the options. Server-only when reading: the settings are per-user server app-state, so there is no --scope.
+    Show your Artifact updates settings, or change them with the options. Server-only when reading: the settings are per-user server app-state, so there is no --scope.
     """
     changes: dict = {}
     if auto_follow is not None:
@@ -119,9 +121,9 @@ def follow_settings(
     if timezone is not None:
         changes["timezone"] = _setting_or_default(timezone)
     resp = (
-        api_patch("/api/me/personal-agent/settings", json=changes)
+        api_patch("/api/me/artifact-updates/settings", json=changes)
         if changes
-        else api_get("/api/me/personal-agent/settings")
+        else api_get("/api/me/artifact-updates/settings")
     )
     if resp.status_code != 200:
         _fail(resp)

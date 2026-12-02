@@ -333,12 +333,12 @@ How to use them: the `artifact-live-data` skill.
 | `artifact_recent_remove` | `agnes artifact recent remove ID` | `POST /api/me/recent-artifacts/remove` |
 | `artifact_recent_clear` | `agnes artifact recent clear` | `DELETE /api/me/recent-artifacts` |
 | `artifact_recent_settings` | `agnes artifact recent retention [--days N \| --reset]` | `GET`/`PUT /api/me/recent-artifacts/settings` |
-| `personal_agent_settings` | `agnes artifact follow settings` | `GET /api/me/personal-agent/settings` |
-| `personal_agent_settings_update` | `agnes artifact follow settings [--auto-follow on\|off] [--digest-time HH:MM\|default] [--timezone TZ\|default] [--pause\|--resume]` | `PATCH /api/me/personal-agent/settings` |
-| `personal_agent_status` | `agnes personal-agent runs` | `GET /api/me/personal-agent` |
-| `personal_agent_rules` | `agnes personal-agent rules` | `GET /api/me/personal-agent/rules` |
-| `personal_agent_rule_set` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes personal-agent rules confirm ID`) | `POST /api/me/personal-agent/rules` |
-| `personal_agent_rule_remove` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes personal-agent rules confirm ID`) | `DELETE /api/me/personal-agent/rules/{id}` |
+| `personal_agent_settings` | `agnes artifact follow settings` | `GET /api/me/artifact-updates/settings` |
+| `personal_agent_settings_update` | `agnes artifact follow settings [--auto-follow on\|off] [--digest-time HH:MM\|default] [--timezone TZ\|default] [--pause\|--resume]` | `PATCH /api/me/artifact-updates/settings` |
+| `personal_agent_status` | `agnes artifact updates runs` | `GET /api/me/artifact-updates` |
+| `personal_agent_rules` | `agnes artifact updates rules` | `GET /api/me/artifact-updates/rules` |
+| `personal_agent_rule_set` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes artifact updates rules confirm ID`) | `POST /api/me/artifact-updates/rules` |
+| `personal_agent_rule_remove` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes artifact updates rules confirm ID`) | `DELETE /api/me/artifact-updates/rules/{id}` |
 
 Reads and webhooks are for the owner and Editors; watches and channels
 belong to the person who creates them. Details: `notifications.md`.

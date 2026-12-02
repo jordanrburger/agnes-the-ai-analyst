@@ -70,8 +70,8 @@ The [agent panel](#the-agent-panel) beside the conversation is where you set the
 
 - **About**: its name, what it's for, what it is responsible for and its instructions (how it
   works and how it talks to you);
-- **Works with**: data and files, skills and plugins, connections, its Git access and, for your
-  own agent as an admin, the **Admin tools** switch;
+- **Works with**: data and files, skills and plugins, connections, its Git access, for your own
+  agent the artifacts it watches for Artifact updates and, as an admin, the **Admin tools** switch;
 - **When it runs**: its schedules (add, edit, pause, run now, delete) and the triggers that start it
   when another system sends an event, each with its address and **Copy**;
 - **Where you reach it**: team channels and voice calls;
@@ -236,7 +236,7 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
   **Create schedule**, or **Decline**. A proposal expires after a day. The
   agent must be ready (not a draft or paused), and this works in a web chat
   only, not in Slack, Teams or a scheduled run. Your time zone is the one in
-  your personal agent settings, else the instance default. In a chat with the
+  your [Artifact updates](/me/artifact-updates) settings, else the instance default. In a chat with the
   default assistant (a new chat, not one of your named agents) you can ask the
   same way, for example "send me the actual ARR every morning". Each run of
   that schedule then shows as a run card in the chat where you asked for it,
@@ -687,12 +687,14 @@ Unless your administrator turned it off, you keep one lasting conversation
 with each agent instead of starting a new chat every time. See
 [Talking to an agent in one conversation](/documentation/agent-conversations).
 
-## Your personal artifact agent
+## Artifact updates
 
-If your administrator has turned on the personal artifact agent for you, you
-get one agent of your own that you did not build: **My artifact agent**. An
-administrator can offer it to some groups only; if you are not among them, its
-page is not shown and `agnes artifact follow` answers that it is not available
+If your administrator has turned on Artifact updates for you, an agent of
+your own that you did not build watches the artifacts you follow: your Default
+agent where your administrator gives everyone one, otherwise a separate agent
+made for you. An administrator can offer Artifact updates to some groups only;
+if you are not among them, the [Artifact updates](/me/artifact-updates) page is
+not shown and `agnes artifact follow` answers that it is not available
 to you. Your follows, rules and the agent itself are kept, and it carries on
 when you are included again. It appears on
 [Agents](/agents) once you follow an artifact, belongs to you alone and cannot be
@@ -719,9 +721,9 @@ is nothing to confirm. Otherwise, to tell it what matters to you, chat with it
 and ask: "tell me when the pricing
 artifact changes". It proposes the rule and you see the exact wording. The rule
 only takes effect when you confirm it yourself, outside the chat: run
-`agnes personal-agent rules` to list your rules and the proposals waiting for
-you, then `agnes personal-agent rules confirm ID` to apply one or
-`agnes personal-agent rules reject ID` to drop it. The agent cannot confirm its
+`agnes artifact updates rules` to list your rules and the proposals waiting for
+you, then `agnes artifact updates rules confirm ID` to apply one or
+`agnes artifact updates rules reject ID` to drop it. The agent cannot confirm its
 own proposal. To remove a rule, ask the agent in a chat to propose its removal
 and confirm that the same way.
 
@@ -738,7 +740,7 @@ resumes on its own when your administrator raises the allowance or on the 1st
 of the next month. Your daily digest still arrives meanwhile. Nothing is lost
 while it is paused: it picks up where it stopped. It has no daily message
 limit; if it messages you too often, tell it in a chat what you want to hear
-about. `agnes personal-agent runs` shows each of its recent wakes,
+about. `agnes artifact updates runs` shows each of its recent wakes,
 how many changes it messaged you about and how many it left alone.
 
 **Your daily digest.** Once a day, at the time and in the time zone you choose,
@@ -746,16 +748,16 @@ or your instance's defaults until you choose, your agent sends one digest with w
 parked for you and a short list of the changes it judged not worth a message.
 When your agent writes to you in a conversation, the digest is posted there in
 full, with links to the artifacts; otherwise you get one notification. You can
-also read it at [Your artifact agent](/me/personal-agent), which also shows
+also read it at [Artifact updates](/me/artifact-updates), which also shows
 the agent's state, this month's spend, your rules, its latest wakes and your
 settings. A digest posted in your conversation is checked against what you can
 read at the moment it is posted, and stays in the conversation afterwards. The
-digest on [Your artifact agent](/me/personal-agent) is checked every time you
+digest on [Artifact updates](/me/artifact-updates) is checked every time you
 open it: something you lost access to is only counted as no longer
 available. Ask your agent "what did you skip?" or to "show the rest" to go
 through what a digest left out. If the agent left alone a change you wanted to hear about, press
-**Report a missed change** next to it, or run `agnes personal-agent missed
-EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time on
+**Report a missed change** next to it, or run `agnes artifact updates missed
+EVENT_ID`; `agnes artifact updates digests` lists them. Set the digest time on
 the same page and pick the time zone from the list (choose the instance default
 to go back to it), with `agnes artifact follow settings --digest-time 11:00
 --timezone Europe/Prague` (`default` instead of a value goes back to the
