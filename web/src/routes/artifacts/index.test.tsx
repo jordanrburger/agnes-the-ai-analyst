@@ -1659,6 +1659,21 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByRole('menuitem', { name: 'Reopen as draft' })).not.toBeInTheDocument()
   })
 
+  it('drops the Status column and its Display field while Draft/Final is off, unless app states fill it', async () => {
+    const user = userEvent.setup()
+    mount({}, '/artifacts', false, false, false, false, false, { status_enabled: false })
+    await screen.findByText('Rough notes')
+    expect(screen.queryByRole('columnheader', { name: 'Status' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    expect(await screen.findByRole('checkbox', { name: 'Made by' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Status' })).not.toBeInTheDocument()
+    cleanup()
+
+    mount({}, '/artifacts', false, true, false, false, false, { status_enabled: false })
+    await screen.findByText('Rough notes')
+    expect(screen.getByRole('columnheader', { name: 'Status' })).toBeInTheDocument()
+  })
+
   it('an empty trash says so', async () => {
     mount({ 'GET /api/artifacts': listHandler([]) }, '/artifacts?status=trashed')
     expect(await screen.findByText('Trash is empty')).toBeInTheDocument()

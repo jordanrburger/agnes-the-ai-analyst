@@ -73,6 +73,7 @@ export interface DetailsContext {
   viewer: ViewerContext | null | undefined
   manage: boolean
   head: number | null
+  statusOn?: boolean
   onShowDecisions?: () => void
 }
 
@@ -520,7 +521,9 @@ export function About({ ctx }: { ctx: DetailsContext }) {
             label: 'Created',
             value: <Timestamp value={a.created_at ? String(a.created_at) : null} />,
           },
-          ...(a.expires_at ? [{ label: 'Valid until', value: validUntilDate(a.expires_at) }] : []),
+          ...(ctx.statusOn !== false && a.expires_at
+            ? [{ label: 'Valid until', value: validUntilDate(a.expires_at) }]
+            : []),
           ...systemFact('Content system', ctx.viewer?.content_system),
           ...systemFact('Design system', ctx.viewer?.design_system),
           {

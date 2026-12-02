@@ -72,7 +72,7 @@ import { ArtifactShareDialog } from './ArtifactShareDialog'
 import { SharingSummary } from './SharingSummary'
 import { useArtifactSharing } from './useArtifactSharing'
 import { ShareLinks } from './ShareLinks'
-import { validUntilDate } from './settings'
+import { artifactStatusFact, validUntilDate } from './settings'
 import { useFocusOnHash } from './useFocusOnHash'
 import { useSettingsSections } from './useSettingsSections'
 import { SummarySection } from './SummarySection'
@@ -718,6 +718,7 @@ export function useArtifactDetailPage(
       const editAction =
         isSheetArtifact(artifact) || entry?.route === 'sheet' ? sheetEditAction : documentEditAction
       const headerShare = !editAction && context.quick_share_enabled && can.owner && !can.trashed
+      const statusFact = artifactStatusFact(artifact.status, artifact.expires_at, statusOn)
       const menu: OverflowMenuItem[] = [
         ...links.map((link) => ({
           label: `Copy ${link.label} link`,
@@ -816,21 +817,7 @@ export function useArtifactDetailPage(
                   ? `Version ${artifact.head_version}`
                   : 'No published version',
               },
-              ...(statusOn || artifact.status === 'trashed'
-                ? [
-                    {
-                      label: 'Status',
-                      value:
-                        artifact.status === 'final'
-                          ? artifact.expires_at && Date.parse(artifact.expires_at) <= Date.now()
-                            ? 'Final · Check validity'
-                            : 'Final · Ready for use'
-                          : artifact.status === 'trashed'
-                            ? 'In trash'
-                            : 'Draft',
-                    },
-                  ]
-                : []),
+              ...(statusFact ? [{ label: 'Status', value: statusFact }] : []),
               ...(versions.data?.data
                 .filter(
                   (version) => version.number === artifact.head_version && version.finalized_at,

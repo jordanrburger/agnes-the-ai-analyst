@@ -3068,6 +3068,7 @@ export function useArtifactViewer(
                   viewer,
                   manage,
                   head,
+                  statusOn,
                   onShowDecisions: () => {
                     closeSheet()
                     setPanel('decisions')

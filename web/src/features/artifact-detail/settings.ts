@@ -17,6 +17,20 @@ export const STATUS_EVENTS: ReadonlySet<string> = new Set(['expiry', 'final'])
 export const artifactStatusWord = (status: string | null | undefined): 'Final' | 'Draft' | null =>
   status === 'final' ? 'Final' : status === 'draft' ? 'Draft' : null
 
+export const artifactStatusFact = (
+  status: string | null | undefined,
+  expiresAt: string | null | undefined,
+  statusOn: boolean,
+  now: number = Date.now(),
+): string | null => {
+  if (status === 'trashed') return 'In trash'
+  const word = statusOn ? artifactStatusWord(status) : null
+  if (word !== 'Final') return word
+  return expiresAt && Date.parse(expiresAt) <= now
+    ? 'Final · Check validity'
+    : 'Final · Ready for use'
+}
+
 export const settingsSectionForHash = (hash: string, chatEnabled: boolean): string | null =>
   hash === '#lifecycle' || hash === '#pd-readers' || (chatEnabled && hash === '#pd-chat')
     ? hash.slice(1)

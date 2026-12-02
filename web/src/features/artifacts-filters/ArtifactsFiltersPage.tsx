@@ -403,6 +403,7 @@ export function ArtifactsFiltersPage({
     (next) => patch({ q: next || undefined }, { replace: true }),
     me,
     narrow,
+    statusOn,
   )
   const selectedTags = tagsOf(search)
   const [baseDisplay, setBaseDisplay] = useDisplay(place)
@@ -761,6 +762,7 @@ export function ArtifactsFiltersPage({
     ? () => failedFilterQueries.forEach((result) => void result.refetch())
     : undefined
   const appsOff = !appsMerged || apps.data?.enabled === false
+  const statusColumn = statusOn || !appsOff
   const itemNoun = 'artifact'
   const kinds = lookNext || appsMerged
   const kindOptions = [
@@ -1751,7 +1753,11 @@ export function ArtifactsFiltersPage({
             ? true
             : 'indeterminate',
       onChange: (on) => setChecked(on ? new Set(visibleIds) : new Set()),
-    }).filter((col) => !(docked && (col.id === 'made_by' || col.id === 'status')))
+    }).filter(
+      (col) =>
+        !(docked && (col.id === 'made_by' || col.id === 'status')) &&
+        !(!statusColumn && col.id === 'status'),
+    )
     return (
       <IndexBody<ArtifactRowData>
         columns={tableColumns}
@@ -1938,6 +1944,7 @@ export function ArtifactsFiltersPage({
       cards={lookNext}
       cardTags={instanceSettings?.web_editor === true}
       statuses={statusOn}
+      statusField={statusColumn}
       onChange={setDisplay}
       onPatch={patch}
     />
