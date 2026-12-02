@@ -56,8 +56,24 @@ TRACE_DOM_JS = """function (o) {
     var m = /^matrix(3d)?[(]([^)]*)[)]$/.exec(transform || "");
     if (!m) { return false; }
     var v = m[2].split(",").map(Number);
-    var det = m[1] ? v[0] * v[5] - v[1] * v[4] : v[0] * v[3] - v[1] * v[2];
+    var det = m[1] ? det4(v) : v[0] * v[3] - v[1] * v[2];
     return !(Math.abs(det) > 1e-12);
+  }
+  function det4(v) {
+    var rows = [v.slice(0, 4), v.slice(4, 8), v.slice(8, 12), v.slice(12, 16)];
+    var det = 1;
+    for (var c = 0; c < 4; c++) {
+      var pivot = c;
+      for (var r = c + 1; r < 4; r++) { if (Math.abs(rows[r][c]) > Math.abs(rows[pivot][c])) { pivot = r; } }
+      if (!(Math.abs(rows[pivot][c]) > 1e-12)) { return 0; }
+      if (pivot !== c) { var swap = rows[pivot]; rows[pivot] = rows[c]; rows[c] = swap; det = -det; }
+      det *= rows[c][c];
+      for (var below = c + 1; below < 4; below++) {
+        var factor = rows[below][c] / rows[c][c];
+        for (var k = c; k < 4; k++) { rows[below][k] -= factor * rows[c][k]; }
+      }
+    }
+    return det;
   }
   function set(value) { return !!value && value !== "none"; }
   function decorated(content) { return !!content && content !== "none" && content !== "normal" && content !== '""' && content !== "''"; }
@@ -72,7 +88,7 @@ TRACE_DOM_JS = """function (o) {
     for (var n = el; n; n = n.parentElement) {
       var st = getComputedStyle(n);
       if (local && pseudo(n)) { return "styled_content"; }
-      if (set(st.clipPath) || set(st.mask) || set(st.maskImage) || set(st.webkitMaskImage) || flattened(st.transform)) {
+      if (set(st.clipPath) || set(st.maskImage) || set(st.webkitMaskImage) || flattened(st.transform)) {
         return "obscured";
       }
       if (local && (set(st.filter) || (n === el && transparent(st.color)))) { return "obscured"; }

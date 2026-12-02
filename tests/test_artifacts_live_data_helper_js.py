@@ -1436,6 +1436,11 @@ Object.assign(scenarios, {
     suffixed.add(new Node('span', {id: 'suffix'})).pseudo = {'::after': {content: '"e9"'}};
     const pictured = body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
     pictured.add(new Node('img', {}));
+    const flat = body.add(new Node('div', {}, '', {transform: 'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)'}));
+    flat.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    const lifted = body.add(new Node('div', {}, '', {transform: 'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1)'}));
+    lifted.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120', {mask: '50% 50%', maskImage: 'none'}));
     const still = body.add(new Node('div', {'data-agnes-dataset': 'plan', 'data-agnes-source': 'static'}));
     still.add(new Node('b', {'data-agnes-column': 'target'}, '50'));
     const world = {
@@ -3735,6 +3740,9 @@ def test_the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screensho
         ("q", "120", "author", None, "obscured"),
         ("q", "120", "author", None, "styled_content"),
         ("q", "120", "author", None, "styled_content"),
+        ("q", "120", "author", None, "obscured"),
+        ("q", "120", "author", None, None),
+        ("q", "120", "author", None, None),
         ("plan", "50", "static", None, None),
     ]
     assert out["hidden"] == 2 and out["elements"][0]["selector"] == "#k > div:nth-of-type(1)"
