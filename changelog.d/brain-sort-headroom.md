@@ -1,2 +1,0 @@
-### Fixed
-- **Brain autopilot sorting no longer runs out of output room.** The calls that sort conversation remarks, join questions, write and fold briefs and place undecided definitions now answer without extended thinking and with more room for the reply, so they stop failing as truncated. A sort that fails for any other reason now counts toward the three attempts a backlog item gets, so it is never retried on every run.

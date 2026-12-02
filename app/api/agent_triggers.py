@@ -422,12 +422,18 @@ async def update_trigger(
     deny_non_human(user, request, what="Inbound triggers are")
     agent = _load_agent_by_slug(slug, user)
     repo = agent_triggers_repo()
-    _load_trigger(agent, trigger_id)
+    current = _load_trigger(agent, trigger_id)
 
     updates = payload.model_dump(exclude_unset=True)
     for key in ("enabled", "name", "prompt_template"):
         if key in updates and updates[key] is None:
             raise _err(422, f"invalid_{key}", f"{key} may not be null")
+    if updates.get("enabled") and not current["enabled"] and not bytes(current.get("secret_enc") or b""):
+        raise _err(
+            409,
+            "trigger_secret_missing",
+            "this trigger has no signing secret; rotate its secret before turning it on",
+        )
     if "name" in updates:
         updates["name"] = _validate_name(updates["name"])
         existing = repo.get_by_name(agent["id"], updates["name"])

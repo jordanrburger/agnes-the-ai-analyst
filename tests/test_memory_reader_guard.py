@@ -73,6 +73,7 @@ WRITES = {
     "mark_direct_consumed",
     "mark_materialised",
     "mark_personal_routed",
+    "move_agent_notes_on",
     "move_to_memory",
     "open_evaluation",
     "open_recheck",

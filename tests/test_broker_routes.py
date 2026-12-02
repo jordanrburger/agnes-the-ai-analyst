@@ -3022,3 +3022,29 @@ def test_gateway_and_native_tickets_cannot_cross_broker_paths(broker_app, broker
     assert token not in serialized
     if scope.startswith("copilot_gateway:"):
         assert scope not in serialized
+
+
+@pytest.mark.parametrize(
+    ("origin", "surface", "restricted"),
+    [
+        (None, Surface.WEB, False),
+        ("session", Surface.WEB, False),
+        ("user_pat", Surface.API, False),
+        ("shared", Surface.WEB, False),
+        ("slack_dm", Surface.SLACK_DM, False),
+        ("schedule", Surface.API, True),
+        ("webhook", Surface.API, True),
+        ("artifact_watch", Surface.WEB, True),
+        ("agent_pat", Surface.API, True),
+        ("service", Surface.API, True),
+        ("agent_exchange", Surface.API, True),
+    ],
+)
+def test_only_unattended_origins_narrow_the_default_agent(origin, surface, restricted):
+    from types import SimpleNamespace
+
+    from app.api.broker import _unattended_default
+
+    session = SimpleNamespace(origin=origin, surface=surface)
+    assert _unattended_default(session, {"is_default": True}) is restricted
+    assert _unattended_default(session, {"is_default": False}) is False

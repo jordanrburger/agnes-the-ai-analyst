@@ -199,6 +199,31 @@ class StandingInstructionsPgRepository:
         found["revision_id"] = revision_id
         return found
 
+    def add_moved_on(self, conn: Connection, *, agent_id: str, person_user_id: str, text: str) -> str:
+        self._lock(conn, agent_id, person_user_id)
+        instruction_id = f"si_{uuid4().hex}"
+        conn.execute(
+            sa.text(
+                "INSERT INTO standing_instructions (id, agent_id, person_user_id, status) "
+                "VALUES (:id, :agent, :person, 'active')"
+            ),
+            {"id": instruction_id, "agent": agent_id, "person": person_user_id},
+        )
+        revision_id = self._insert_revision(
+            conn,
+            instruction_id=instruction_id,
+            previous_revision_id=None,
+            action="add",
+            text=text,
+            source="migration",
+            created_by_user_id=person_user_id,
+        )
+        conn.execute(
+            sa.text("UPDATE standing_instructions SET current_revision_id = :rev WHERE id = :id"),
+            {"rev": revision_id, "id": instruction_id},
+        )
+        return instruction_id
+
     def update(
         self,
         *,
