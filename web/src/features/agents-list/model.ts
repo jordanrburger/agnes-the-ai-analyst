@@ -317,7 +317,7 @@ export function settingsHref(
 ): string {
   const kept = new URLSearchParams({
     open: a.id,
-    ...(extra.schedule ? { schedule: extra.schedule } : {}),
+    ...(extra.schedule ? { edit: extra.schedule } : {}),
   })
   return `/agents?${kept.toString()}`
 }
