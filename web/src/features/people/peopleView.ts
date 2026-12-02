@@ -66,6 +66,7 @@ export interface PeopleSearch {
   agent?: string
   unit_panel?: string
   lines?: string
+  shape?: 'tree'
 }
 
 const text = (value: unknown): string | undefined =>
@@ -232,6 +233,7 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
     ...(text(raw.agent) && { agent: text(raw.agent) }),
     ...(text(raw.unit_panel) && { unit_panel: text(raw.unit_panel) }),
     ...(text(raw.lines) && { lines: text(raw.lines) }),
+    ...(raw.shape === 'tree' && { shape: 'tree' as const }),
   }
 }
 

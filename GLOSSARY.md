@@ -2045,7 +2045,7 @@ The duplicate account left after an Account merge. It owns nothing, stays deacti
 _Avoid_: Linked account, old account, deleted account
 
 **Reporting Lines**:
-Who reports to whom across the company, read from each person's manager in the Directory and drawn as one tree from the top down, with each agent under the person accountable for it. Nobody reports to an agent. The People tab that draws them is named **Org chart**: the drawing is the org chart, what it shows is Reporting Lines.
+Who reports to whom across the company, read from each person's manager in the Directory and drawn as one tree from the top down, with each agent under the person accountable for it. Nobody reports to an agent. The People tab that draws them is named **Org chart**: the drawing is the org chart, what it shows is Reporting Lines. The Org chart opens as **Team** (one person's manager, the person and their direct reports, three rows deep) and switches to **Whole tree** (every level on one canvas). An agent whose accountable person is not in the Directory has no place in the Reporting Lines and is listed apart, under **Agents with no owner**.
 _Avoid_: hierarchy, chain of command; org chart for the relationships themselves
 
 **Needs fixing**:

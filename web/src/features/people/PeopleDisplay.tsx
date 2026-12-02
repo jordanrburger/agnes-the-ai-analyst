@@ -11,6 +11,7 @@ import {
   forcesAgents,
   includeAgents,
   isLit,
+  teamShaped,
 } from './peopleScope'
 import {
   DEFAULT_PEOPLE_WHO,
@@ -249,6 +250,7 @@ export function PeopleDisplay({
   onChange: (next: Partial<PeopleSearch>) => void
 }) {
   const chart = view === 'chart'
+  const levelsShown = chart && !teamShaped(search, isAdmin)
   const levels = search.levels ?? DEFAULT_LEVELS
   return (
     <DisplayMenu
@@ -275,7 +277,7 @@ export function PeopleDisplay({
         },
       ]}
       grouping={
-        chart
+        levelsShown
           ? {
               label: 'Levels shown',
               items: LEVEL_CHOICES,
