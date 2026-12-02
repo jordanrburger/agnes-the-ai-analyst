@@ -250,7 +250,6 @@ apiStandingInstructions -> wkLlmClient "Reads the person's own message with a sm
 apiStandingInstructions -> appState "standing_instructions and their revisions" "SQL"
 apiStandingInstructions -> coordination "Capture context of the executing turn" "in-process or Redis"
 apiStandingInstructions -> apiLlmObservability "One record per extraction call" "in-process"
-apiBuilders -> apiAgentsApi "Applies an agent patch through the agent validators" "in-process"
 apiBuilders -> apiStackApi "Clamps proposed example questions to the package API's limits" "in-process"
 apiBuilders -> apiCatalog "Reads a candidate table's RBAC-checked columns for the semantic-model builder" "in-process"
 apiBuilders -> apiProductEvents "Records product events" "in-process"

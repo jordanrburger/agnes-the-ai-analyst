@@ -34,7 +34,6 @@ COVERED_MODULES = [
     "app/agent_avatar_ai.py",
     "app/chat/readiness.py",
     "app/api/entity_builder.py",
-    "app/api/agent_builder.py",
     "app/api/mcp_builder.py",
     "app/api/package_builder.py",
     "app/api/semantic_model_builder.py",
