@@ -50,6 +50,7 @@ Scope and posture:
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import logging
 import mimetypes
 import os
@@ -89,6 +90,8 @@ from src.repositories import agent_artifacts_repo
 from src.source_access import session_audience
 
 logger = logging.getLogger(__name__)
+
+_DARWIN_MAXPATHLEN = 1024
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -966,7 +969,7 @@ async def download_file_for_chat(
     definition of where a session's files live.
     """
     try:
-        resolved = _resolve_file_or_404(user["email"], chat_id, rel)
+        resolved = await asyncio.to_thread(_resolve_file_or_404, user["email"], chat_id, rel)
     except HTTPException:
         harvested = await _harvested_download(chat_id, rel)
         if harvested is None:
@@ -974,9 +977,7 @@ async def download_file_for_chat(
         return harvested
 
     if within_outputs:
-        if not _in_outputs_tree(user["email"], chat_id, resolved):
-            raise HTTPException(status_code=404, detail="file not found")
-        opened = _open_outputs_file(user["email"], chat_id, resolved)
+        opened = await _open_checked_outputs_file_off_loop(user["email"], chat_id, resolved)
         if opened is None:
             raise HTTPException(status_code=404, detail="file not found")
         return _fd_file_response(opened[0], opened[1], resolved.name)
@@ -985,6 +986,29 @@ async def download_file_for_chat(
         media_type=_download_media_type(resolved.name),
         headers=_attachment_headers(resolved.name),
     )
+
+
+def _open_checked_outputs_file(email: str, chat_id: str, resolved: Path) -> tuple[int, int] | None:
+    if not _in_outputs_tree(email, chat_id, resolved):
+        return None
+    return _open_outputs_file(email, chat_id, resolved)
+
+
+def _close_unclaimed_descriptor(opening: asyncio.Future) -> None:
+    if opening.cancelled() or opening.exception() is not None:
+        return
+    opened = opening.result()
+    if opened is not None:
+        os.close(opened[0])
+
+
+async def _open_checked_outputs_file_off_loop(email: str, chat_id: str, resolved: Path) -> tuple[int, int] | None:
+    opening = asyncio.ensure_future(asyncio.to_thread(_open_checked_outputs_file, email, chat_id, resolved))
+    try:
+        return await asyncio.shield(opening)
+    except asyncio.CancelledError:
+        opening.add_done_callback(_close_unclaimed_descriptor)
+        raise
 
 
 def _in_outputs_tree(email: str, chat_id: str, resolved: Path) -> bool:
@@ -996,13 +1020,20 @@ def _in_outputs_tree(email: str, chat_id: str, resolved: Path) -> bool:
 
 def _fd_real_path(fd: int, fallback: Path) -> Path | None:
     proc_path = f"/proc/self/fd/{fd}"
-    if not os.path.islink(proc_path):
-        logger.warning("chat_session_files: /proc/self/fd unavailable, refusing descriptor re-check for %s", fallback)
-        return None
-    try:
-        return Path(os.readlink(proc_path))
-    except OSError:
-        return None
+    if os.path.islink(proc_path):
+        try:
+            return Path(os.readlink(proc_path))
+        except OSError:
+            return None
+    get_path = getattr(fcntl, "F_GETPATH", None)
+    if get_path is not None:
+        try:
+            raw = fcntl.fcntl(fd, get_path, bytes(_DARWIN_MAXPATHLEN))
+        except OSError:
+            return None
+        return Path(os.fsdecode(raw.split(b"\0", 1)[0]))
+    logger.warning("chat_session_files: no descriptor path source, refusing descriptor re-check for %s", fallback)
+    return None
 
 
 def _open_outputs_file(email: str, chat_id: str, resolved: Path) -> tuple[int, int] | None:

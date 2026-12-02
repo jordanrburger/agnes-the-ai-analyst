@@ -104030,6 +104030,30 @@
         "title": "MemoryActionRequest",
         "type": "object"
       },
+      "MemoryAgreedTermOut": {
+        "properties": {
+          "kind": {
+            "description": "Whether the agreed definition is a metric or a glossary term.",
+            "enum": [
+              "metric",
+              "glossary term"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "The metric's or glossary term's own name.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "MemoryAgreedTermOut",
+        "type": "object"
+      },
       "MemoryAutopilotMergeOut": {
         "properties": {
           "into": {
@@ -105525,6 +105549,73 @@
         "title": "MemoryFailingCheckOut",
         "type": "object"
       },
+      "MemoryHeldForPeopleOut": {
+        "properties": {
+          "defined_terms": {
+            "description": "For defined_terms: each name in the proposal that matched, with the agreed definitions it matches when the reviewer is an admin. Empty for any other reason.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryHeldTermOut"
+            },
+            "title": "Defined Terms",
+            "type": "array"
+          },
+          "explanation": {
+            "description": "The reason in plain words, for a reviewer.",
+            "title": "Explanation",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why Brain autopilot leaves it to a person: conflict (it contradicts a stored item and is not settled by agreement), defined_terms (it names an agreed definition), widens_item (it would reach more people than the item does now), admin_only (an admin moved it from a source gap or the semantic layer), promotion (a Memory Note suggested for everyone), passed_to_owners (a curator asked the Decision Owners), restricted_source (the readers of its evidence files are unknown).",
+            "enum": [
+              "conflict",
+              "defined_terms",
+              "widens_item",
+              "admin_only",
+              "promotion",
+              "passed_to_owners",
+              "restricted_source"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "explanation"
+        ],
+        "title": "MemoryHeldForPeopleOut",
+        "type": "object"
+      },
+      "MemoryHeldTermOut": {
+        "properties": {
+          "named": {
+            "description": "The name in the proposal that matched an agreed definition.",
+            "title": "Named",
+            "type": "string"
+          },
+          "terms": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MemoryAgreedTermOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agreed definitions that name matches today, for an admin on a full-surface credential; empty when it no longer matches any. Null for anyone else, who may not be allowed to read those definitions (a reviewer who is not an admin, or a stack-scoped token), and when the definitions could not be read.",
+            "title": "Terms"
+          }
+        },
+        "required": [
+          "named",
+          "terms"
+        ],
+        "title": "MemoryHeldTermOut",
+        "type": "object"
+      },
       "MemoryItemDetailOut": {
         "properties": {
           "audience": {
@@ -106968,6 +107059,17 @@
             ],
             "description": "For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.",
             "title": "Gap Kind"
+          },
+          "held_for_people": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryHeldForPeopleOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While Brain autopilot is on: why it leaves this open memory proposal to a person instead of deciding it. It is the reason the proposal waits; `evaluation` and `verification` keep the last check run, which autopilot does not use. Null when autopilot is off, the proposal is decided, or autopilot would decide it on its next sweep."
           },
           "id": {
             "title": "Id",

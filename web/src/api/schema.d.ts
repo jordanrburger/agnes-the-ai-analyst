@@ -44001,6 +44001,10 @@ export interface components {
             action: string;
             content?: string | null;
         };
+        MemoryAgreedTermOut: {
+            kind: "metric" | "glossary term";
+            name: string;
+        };
         MemoryAutopilotMergeOut: {
             into: string;
             source_gap_id: string;
@@ -44226,6 +44230,15 @@ export interface components {
             question: string;
             result?: string | null;
         };
+        MemoryHeldForPeopleOut: {
+            defined_terms?: components["schemas"]["MemoryHeldTermOut"][];
+            explanation: string;
+            reason: "conflict" | "defined_terms" | "widens_item" | "admin_only" | "promotion" | "passed_to_owners" | "restricted_source";
+        };
+        MemoryHeldTermOut: {
+            named: string;
+            terms: components["schemas"]["MemoryAgreedTermOut"][] | null;
+        };
         MemoryItemDetailOut: {
             audience: string;
             disputed: boolean;
@@ -44438,6 +44451,7 @@ export interface components {
             evidence_withheld: boolean;
             failing_check?: components["schemas"]["MemoryFailingCheckOut"] | null;
             gap_kind?: ("fix" | "knowledge") | null;
+            held_for_people?: components["schemas"]["MemoryHeldForPeopleOut"] | null;
             id: string;
             merged_from?: string[];
             merged_into?: string | null;
