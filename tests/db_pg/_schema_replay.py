@@ -1,6 +1,6 @@
 """``migrate_to_head``: a db_pg test's schema at alembic head, from one real migration per process.
 
-- Setup calls ``migrate_to_head(cfg)`` where it would call ``command.upgrade(cfg, "head")``.
+- Setup calls ``migrate_to_head(cfg)`` where it would call ``command.upgrade(cfg, "heads")``.
 - The first call in a process on an empty ``public`` runs the real migrations and keeps a
   ``pg_dump -n public`` of the result; later calls replay that dump.
 - A non-empty ``public``, or a dump that cannot be taken, runs alembic.
@@ -184,7 +184,7 @@ def migrate_to_head(config) -> None:
     try:
         was_empty = _public_is_empty(engine)
         if not (was_empty and not _state["disabled"] and _state["dump"] is not None and _baseline is not None):
-            command.upgrade(config, "head")
+            command.upgrade(config, "heads")
             if was_empty:
                 if _baseline is None:
                     _record_baseline(engine)

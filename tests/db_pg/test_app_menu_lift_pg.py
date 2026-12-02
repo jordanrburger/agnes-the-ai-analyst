@@ -23,12 +23,10 @@ def _cfg(url: str):
     return cfg
 
 
-def _head() -> str:
+def _heads() -> set[str]:
     from alembic.script import ScriptDirectory
 
-    heads = ScriptDirectory.from_config(_cfg("postgresql://unused")).get_heads()
-    assert len(heads) == 1
-    return heads[0]
+    return set(ScriptDirectory.from_config(_cfg("postgresql://unused")).get_heads())
 
 
 @pytest.fixture
@@ -54,7 +52,7 @@ def _assert_at_head_with_menu_table(engine) -> None:
 
     assert sa.inspect(engine).has_table("app_menu_sections")
     assert sa.inspect(engine).has_table("agent_flags")
-    assert _versions(engine) == {_head()}
+    assert _versions(engine) == _heads()
 
 
 def test_patch_first_order_reaches_the_same_schema(pg_under_app):

@@ -20,7 +20,7 @@ these tests enforce it from both directions so it never silently rots:
   (b) every id in the live migration chain must have a marker — a new
       migration that forgets to add its marker fails this until the file is
       created, which is what keeps the markers self-maintaining;
-  (c) the chain must be linear with a single head.
+  (c) the chain must have a single root; several heads are fine.
 
 These need no Postgres — pure ``ScriptDirectory`` introspection over the
 files already on disk.
@@ -29,6 +29,8 @@ files already on disk.
 from __future__ import annotations
 
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = REPO_ROOT / "migrations" / "shipped"
@@ -116,32 +118,38 @@ def test_every_chain_id_is_recorded_in_the_manifest():
     )
 
 
-def test_migration_chain_is_linear_with_a_single_head():
-    """A second head means two revisions were shipped with the same
-    ``down_revision`` and never reconciled with a merge revision.
-
-    No dedicated single-head test exists elsewhere: ``alembic upgrade
-    head`` (exercised by ``tests/db_pg/test_alembic_skeleton.py::
-    test_alembic_upgrade_head_runs`` and friends) would also fail on
-    multiple heads, but only as an incidental side effect buried in a
-    Postgres-backed test — this makes the requirement explicit,
-    fast (no PG needed), and immediately diagnosable.
-    """
+def test_migration_chain_has_a_single_root():
+    """Several heads are normal: two branches each add a revision on the head
+    they saw (``scripts/dev/new_migration.py``). A second root would be a
+    chain that never joins the history every database has applied."""
     script = _script_directory()
-    heads = script.get_heads()
 
-    assert len(heads) == 1, (
-        f"expected exactly one Alembic head, found {len(heads)}: {heads} — "
-        "run `python3 scripts/dev/renumber_migration.py` to re-parent this branch's own "
-        "revisions onto main's head; only a revision a branch image already ran against a "
-        "database needs a merge revision instead (see migrations/versions/0091_merge_semantic_facts.py)"
-    )
-    recorded = (REPO_ROOT / "migrations" / "HEAD").read_text(encoding="utf-8").strip()
-    assert recorded == heads[0], (
-        f"migrations/HEAD names {recorded!r} but the chain's head is {heads[0]!r}. Every migration PR "
-        "rewrites that one line, so two PRs on the same parent conflict in git instead of in the merge "
-        "queue. Run `python3 scripts/dev/renumber_migration.py` to re-parent, renumber and record it."
-    )
+    assert script.get_bases() == ["0001_baseline"], script.get_bases()
+
+
+@pytest.mark.parametrize(
+    "heads, down_revision",
+    [(["0722_embedding_fill"], '"0722_embedding_fill"'), (["a_rev", "b_rev"], '("a_rev", "b_rev")')],
+)
+def test_new_migration_descends_from_every_head_it_sees(heads, down_revision):
+    from datetime import date
+
+    from scripts.dev.new_migration import render
+
+    revision, text = render("add_thing", date(2026, 12, 2), heads)
+
+    assert revision == "261202_add_thing"
+    assert f"down_revision: str | Sequence[str] | None = {down_revision}" in text
+    assert f"Revises: {', '.join(heads)}" in text
+
+
+def test_new_migration_refuses_an_id_longer_than_alembic_version_holds():
+    from datetime import date
+
+    from scripts.dev.new_migration import render
+
+    with pytest.raises(ValueError):
+        render("x" * 30, date(2026, 12, 2), ["0722_embedding_fill"])
 
 
 # ---------------------------------------------------------------------------

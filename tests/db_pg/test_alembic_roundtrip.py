@@ -57,7 +57,7 @@ def test_full_chain_roundtrip(pg_engine):
 
     cfg = _alembic_config(str(pg_engine.url))
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     snap_a = snapshot_schema(pg_engine)
 
     command.downgrade(cfg, "base")
@@ -70,7 +70,7 @@ def test_full_chain_roundtrip(pg_engine):
     ]
     assert leftover == [], f"downgrade base left tables: {leftover}"
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     snap_b = snapshot_schema(pg_engine)
 
     assert snap_a == snap_b, (
@@ -164,7 +164,7 @@ def test_pairwise_roundtrip(pg_engine, monkeypatch):
 def test_bulk_snapshot_equals_per_table_snapshot_at_head(pg_engine):
     from alembic import command
 
-    command.upgrade(_alembic_config(str(pg_engine.url)), "head")
+    command.upgrade(_alembic_config(str(pg_engine.url)), "heads")
 
     inspector = sa.inspect(pg_engine)
     tables = sorted(t for t in inspector.get_table_names(schema="public") if t != "alembic_version")
@@ -270,7 +270,7 @@ def test_no_model_migration_drift(pg_engine):
     from alembic.migration import MigrationContext
 
     cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
     try:
         from src.db_pg import Base, compare_column_type, include_schema_object

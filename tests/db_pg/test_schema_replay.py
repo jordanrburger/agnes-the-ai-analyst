@@ -48,6 +48,15 @@ def _reset_public(engine) -> None:
         conn.execute(sa.text("CREATE SCHEMA public"))
 
 
+def _head_count() -> int:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    return len(ScriptDirectory.from_config(cfg).get_heads())
+
+
 def test_a_replayed_schema_matches_a_migrated_one(pg_engine, monkeypatch):
     monkeypatch.setattr(_schema_replay, "_state", {"dump": None, "disabled": False})
 
@@ -59,11 +68,11 @@ def test_a_replayed_schema_matches_a_migrated_one(pg_engine, monkeypatch):
     _schema_replay.migrate_to_head(_config(pg_engine))  # replay
     assert _normalized(_schema_only(pg_engine)) == _normalized(migrated)
     with pg_engine.connect() as conn:
-        replayed_head = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
+        replayed_head = set(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalars())
     _reset_public(pg_engine)
-    command.upgrade(_config(pg_engine), "head")
+    command.upgrade(_config(pg_engine), "heads")
     with pg_engine.connect() as conn:
-        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == replayed_head
+        assert set(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalars()) == replayed_head
 
 
 def test_a_non_empty_schema_runs_alembic(pg_engine, monkeypatch):
@@ -75,7 +84,7 @@ def test_a_non_empty_schema_runs_alembic(pg_engine, monkeypatch):
 
     _schema_replay.migrate_to_head(_config(pg_engine))
 
-    assert calls == ["head"]
+    assert calls == ["heads"]
 
 
 #: Files that test the migration/revision machinery itself; every upgrade in them runs alembic.
@@ -99,13 +108,13 @@ def test_setup_migrates_through_migrate_to_head():
         ):
             continue
         text = path.read_text(encoding="utf-8")
-        if 'command.upgrade(cfg, "head")' not in text:
+        if 'command.upgrade(cfg, "heads")' not in text:
             continue
         for node in ast.walk(ast.parse(text)):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 body = ast.get_source_segment(text, node) or ""
-                migrates = re.search(r"command\.downgrade\(|command\.upgrade\(cfg, (?!\"head\")", body)
-                if 'command.upgrade(cfg, "head")' in body and not migrates:
+                migrates = re.search(r"command\.downgrade\(|command\.upgrade\(cfg, (?!\"heads\")", body)
+                if 'command.upgrade(cfg, "heads")' in body and not migrates:
                     offenders.append(f"{path.name}::{node.name}")
     assert not offenders, f"use migrate_to_head(cfg) for schema setup in: {offenders}"
 
@@ -181,7 +190,7 @@ def test_a_transaction_left_open_fails_the_next_reset_instead_of_hanging_it(at_h
 
         assert _schema_replay.reset_to_head(engine) is True
         assert _count(engine, "users") == 0
-        assert _count(engine, "alembic_version") == 1
+        assert _count(engine, "alembic_version") == _head_count()
     finally:
         leaked.invalidate()
 
@@ -213,7 +222,11 @@ def test_a_reset_clears_a_table_whose_name_holds_a_double_quote(pg_engine):
             "CREATE OR REPLACE VIEW public.facts AS SELECT id, type, created_at FROM nodes WHERE false",
             id="replaced-view",
         ),
-        pytest.param("UPDATE alembic_version SET version_num = '0001_not_head'", id="moved-alembic-version"),
+        pytest.param(
+            "UPDATE alembic_version SET version_num = '0001_not_head' "
+            "WHERE version_num = (SELECT max(version_num) FROM alembic_version)",
+            id="moved-alembic-version",
+        ),
         pytest.param("DROP SCHEMA public CASCADE; CREATE SCHEMA public", id="dropped-public"),
     ],
 )
@@ -280,11 +293,11 @@ def test_a_test_naming_both_engines_keeps_the_schema_at_head(order, request):
         request.getfixturevalue("pg_engine")
         engine = request.getfixturevalue("pg_engine_at_head")
     with engine.connect() as conn:
-        assert conn.execute(sa.text("SELECT count(*) FROM alembic_version")).scalar() == 1
+        assert conn.execute(sa.text("SELECT count(*) FROM alembic_version")).scalar() == _head_count()
 
 
 _HEAD_STARTERS = {"pg_engine_at_head", "state_backend"}
-_MOVES_OFF_HEAD = re.compile(r"command\.downgrade\(|command\.upgrade\(\s*\w+\s*,(?!\s*\"head\")")
+_MOVES_OFF_HEAD = re.compile(r"command\.downgrade\(|command\.upgrade\(\s*\w+\s*,(?!\s*\"heads\")")
 
 
 def _params(node) -> set[str]:
@@ -323,7 +336,7 @@ def head_starting_offenders(source: str) -> list[str]:
         ),
         pytest.param("def test_d(state_backend):\n    command.downgrade(cfg, '-1')\n", ["test_d"], id="downgrade"),
         pytest.param(
-            'def test_s9(pg_engine):\n    command.upgrade(cfg, "0083_x")\n\ndef test_ok(pg_engine_at_head):\n    command.upgrade(cfg, "head")\n',
+            'def test_s9(pg_engine):\n    command.upgrade(cfg, "0083_x")\n\ndef test_ok(pg_engine_at_head):\n    command.upgrade(cfg, "heads")\n',
             [],
             id="empty-schema-and-head",
         ),

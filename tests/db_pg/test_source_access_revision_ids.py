@@ -43,11 +43,11 @@ def pg_under_app(pg_engine, monkeypatch):
     db_pg.dispose()
 
 
-def _stamped(engine) -> str:
+def _stamped(engine) -> set[str]:
     import sqlalchemy as sa
 
     with engine.connect() as conn:
-        return conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
+        return set(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalars())
 
 
 def _assert_full_schema(engine) -> None:
@@ -68,12 +68,11 @@ def test_published_branch_ids_resolve():
     script = _script()
     assert script.get_revision("0184_source_user_credentials").down_revision == "0183_artifact_search_reindex"
     assert script.get_revision("0185_chat_session_origin").down_revision == "0184_source_user_credentials"
-    assert len(script.get_heads()) == 1
 
 
 def test_head_descends_from_both_lineages():
     script = _script()
-    ancestors = {r.revision for r in script.walk_revisions("base", script.get_current_head())}
+    ancestors = {r.revision for r in script.walk_revisions("base", "heads")}
     assert {"0184_chat_upload_storage", "0185_chat_session_origin"} <= ancestors
 
 
@@ -91,11 +90,11 @@ def test_database_migrated_by_a_branch_image_upgrades_to_head(pg_under_app):
 
     cfg = _alembic_config(str(pg_under_app.url))
     command.upgrade(cfg, "0185_chat_session_origin")
-    assert _stamped(pg_under_app) == "0185_chat_session_origin"
+    assert _stamped(pg_under_app) == {"0185_chat_session_origin"}
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
-    assert _stamped(pg_under_app) == _script().get_current_head()
+    assert _stamped(pg_under_app) == set(_script().get_heads())
     _assert_full_schema(pg_under_app)
 
 
@@ -108,7 +107,7 @@ def test_ensure_pg_at_head_upgrades_a_branch_image_database(pg_under_app):
 
     ensure_pg_at_head()
 
-    assert _stamped(pg_under_app) == _script().get_current_head()
+    assert _stamped(pg_under_app) == set(_script().get_heads())
     _assert_full_schema(pg_under_app)
 
 
@@ -135,5 +134,5 @@ def test_ensure_pg_at_head_repairs_an_earlier_branch_id(pg_under_app, stranded):
 
     ensure_pg_at_head()
 
-    assert _stamped(pg_under_app) == script.get_current_head()
+    assert _stamped(pg_under_app) == set(script.get_heads())
     _assert_full_schema(pg_under_app)

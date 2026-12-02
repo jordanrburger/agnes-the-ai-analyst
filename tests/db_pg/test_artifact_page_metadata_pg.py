@@ -207,4 +207,4 @@ def test_the_downgrade_refuses_while_a_page_revision_holds_metadata(pg_engine):
     with pg_engine.begin() as conn:
         conn.execute(sa.text("UPDATE artifact_page_versions SET summary = NULL"))
     command.downgrade(cfg, "0484_artifact_page_comments")
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")

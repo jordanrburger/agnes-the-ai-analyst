@@ -16,20 +16,66 @@ hardcoded), then assert:
 
 from __future__ import annotations
 
+import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+MERGE_REVISION = "261231_test_merge_of_heads"
+_MERGE_DIR: Path | None = None
 
 
-def _alembic_config(db_url: str):
+def _script_config(merge_dir: Path | None = None):
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    if merge_dir is not None:
+        versions = REPO_ROOT / "migrations" / "versions"
+        cfg.set_main_option("version_locations", f"{versions}{os.pathsep}{merge_dir}")
+    return cfg
+
+
+def _alembic_config(db_url: str):
+    cfg = _script_config(_MERGE_DIR)
     cfg.attributes["sqlalchemy.url"] = db_url
     return cfg
+
+
+@pytest.fixture(scope="module")
+def merged_heads_dir(tmp_path_factory):
+    """These tests exercise the boot check on a chain with one head. When the
+    tree has several, an empty merge revision outside the tree joins them."""
+    from alembic.script import ScriptDirectory
+
+    heads = ScriptDirectory.from_config(_script_config()).get_heads()
+    if len(heads) < 2:
+        return None
+    directory = tmp_path_factory.mktemp("merged_heads")
+    (directory / f"{MERGE_REVISION}.py").write_text(
+        f'revision = "{MERGE_REVISION}"\ndown_revision = {tuple(sorted(heads))!r}\n'
+        "branch_labels = None\ndepends_on = None\n\n\n"
+        "def upgrade():\n    pass\n\n\ndef downgrade():\n    pass\n",
+        encoding="utf-8",
+    )
+    return directory
+
+
+@pytest.fixture(autouse=True)
+def single_head_chain(merged_heads_dir, monkeypatch):
+    if merged_heads_dir is None:
+        yield
+        return
+    from src import db_pg
+
+    monkeypatch.setattr(sys.modules[__name__], "_MERGE_DIR", merged_heads_dir)
+    monkeypatch.setattr(db_pg, "_alembic_config", lambda: _script_config(merged_heads_dir))
+    db_pg._build_script_directory.cache_clear()
+    yield
+    db_pg._build_script_directory.cache_clear()
 
 
 def _head_and_prev() -> tuple[str, str]:
@@ -38,12 +84,9 @@ def _head_and_prev() -> tuple[str, str]:
     Derived from the live script directory so the test never hardcodes a
     revision id that a future migration would invalidate.
     """
-    from alembic.config import Config
     from alembic.script import ScriptDirectory
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    script = ScriptDirectory.from_config(cfg)
+    script = ScriptDirectory.from_config(_script_config(_MERGE_DIR))
 
     head = script.get_current_head()
     prev = script.get_revision(head).down_revision
@@ -111,7 +154,7 @@ def test_no_raise_at_head(pg_under_app):
     from src.db_pg import assert_pg_at_head
 
     cfg = _alembic_config(str(pg_under_app.url))
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
     assert_pg_at_head()  # must not raise
 
@@ -199,7 +242,7 @@ def test_ensure_noop_at_head(pg_under_app):
     from src.db_pg import ensure_pg_at_head
 
     cfg = _alembic_config(str(pg_under_app.url))
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
     ensure_pg_at_head()  # must not raise
 
@@ -232,7 +275,7 @@ def test_ensure_ahead_still_fails_closed(pg_under_app):
     from src.db_pg import ensure_pg_at_head
 
     cfg = _alembic_config(str(pg_under_app.url))
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     with pg_under_app.connect() as conn:
         conn.execute(sa.text("UPDATE alembic_version SET version_num = 'ffffffffffff'"))
         conn.commit()
@@ -301,7 +344,7 @@ def test_pg_revisions_no_migrationcontext_log_noise(pg_under_app, caplog):
     from src.db_pg import _pg_revisions
 
     cfg = _alembic_config(str(pg_under_app.url))
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
     head, _prev = _head_and_prev()
     with caplog.at_level(logging.INFO, logger="alembic.runtime.migration"):
@@ -797,16 +840,15 @@ def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair
     from alembic.runtime.migration import MigrationContext
     from alembic.script import ScriptDirectory
 
-    from scripts.dev.renumber_migration import Move, Revision, write_repairs
     from src import db_pg
 
     stranded = "0271_memory_open_questions"
-    move = Move(
-        old=Revision(revision=stranded, parents=("0270_agent_memory_provenance",), path=""),
-        new_id="0272_memory_open_questions",
-        new_parent="0271_slack_thread_per_user",
+    repair_dir = tmp_path / "migrations" / "renumbered"
+    repair_dir.mkdir(parents=True)
+    (repair_dir / f"{stranded}.json").write_text(
+        json.dumps({"apply": ["0271_slack_thread_per_user"], "stamp": "0272_memory_open_questions"}),
+        encoding="utf-8",
     )
-    write_repairs(tmp_path, [move], ["0271_slack_thread_per_user"], {stranded: ["0271_slack_thread_per_user"]})
     repairs = db_pg.load_renumbered_revision_repairs(tmp_path / "migrations" / "renumbered")
     monkeypatch.setattr(db_pg, "RENUMBERED_REVISION_REPAIRS", {**db_pg.RENUMBERED_REVISION_REPAIRS, **repairs})
 
@@ -1247,7 +1289,7 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
     assert stamp in {r.revision for r in script.iterate_revisions(head, base_revision)}
     assert _current_revision(pg_under_app) == head
     drop_public(pg_under_app)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     assert _schema_drift(repaired_schema, _public_schema(pg_under_app)) == {}
 
 
