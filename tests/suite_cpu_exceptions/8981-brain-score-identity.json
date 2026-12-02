@@ -1,4 +1,0 @@
-{
-  "file": "tests/db_pg/test_brain_score_identity_pg.py",
-  "exception": "security"
-}
