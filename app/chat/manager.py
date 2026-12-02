@@ -14755,13 +14755,12 @@ class ChatManager:
         nothing the fallback title is used, so a session with a message ends
         up titled unless persisting the title itself fails or the task is
         cancelled mid-flight (TCRD-290)."""
-        from app.chat.agent_conversations import is_home_conversation
+        from app.chat.agent_conversations import is_home_conversation_id
         from app.chat.artifact_selection import question_of
         from app.chat.auto_title import attachment_only_title, fallback_title, generate_title
 
         try:
-            session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
-            if session is not None and await asyncio.to_thread(is_home_conversation, session):
+            if await asyncio.to_thread(is_home_conversation_id, live.chat_id):
                 return
             first_user = await asyncio.to_thread(self._repo.get_first_user_message, live.chat_id)
             if first_user:
