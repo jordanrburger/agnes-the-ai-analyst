@@ -4289,7 +4289,7 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
     html[data-ui-layout="rail"][data-chrome-hidden] body:has(.rail) {
         --app-header-height: 0px;
     }
-    html[data-ui-layout="rail"][data-chrome-hidden] body:has(.container--app-screen) .rail:not(.is-nav-open):not(:focus-within) {
+    html[data-ui-layout="rail"][data-chrome-hidden] body:has(.container--app-screen):not(:has(.viewer-page[data-page-scroll])) .rail:not(.is-nav-open):not(:focus-within) {
         margin-bottom: calc(-1 * var(--rail-bar-h, 0px));
     }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread {
