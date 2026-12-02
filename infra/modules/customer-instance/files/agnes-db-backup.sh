@@ -200,7 +200,7 @@ WITH RECURSIVE edges(child, parent) AS (
     UNION
     SELECT edges.child FROM edges JOIN skipped ON edges.parent = skipped.oid
 )
-SELECT CASE WHEN s.oid IS NULL THEN '-' ELSE '+' END || regexp_replace(n.nspname || ' ' || c.relname, E'[\r\n]', ' ', 'g') || E'\n' || replace(replace(replace(format('%I.%I', n.nspname, c.relname), E'\\', E'\\\\'), E'\r', E'\\r'), E'\n', E'\\n')
+SELECT CASE WHEN s.oid IS NULL THEN '-' ELSE '+' END || regexp_replace(n.nspname || ' ' || c.relname, E'[\r\n]', ' ', 'g') || E'\n' || substr(to_json(format('%I.%I', n.nspname, c.relname))::text, 2, length(to_json(format('%I.%I', n.nspname, c.relname))::text) - 2)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN skipped s ON s.oid = c.oid
 WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema');
 SQL
@@ -208,10 +208,11 @@ SQL
 
 agnes_quick_check_skip_list() {
     local dump_file="$1" encoding="$2" rc=0
-    if ! docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_DB" >&2 \
-        || ! docker exec "$POSTGRES_CONTAINER" createdb -U agnes "$QUICK_CHECK_DB" \
-        || ! pg_restore_from_dump "$dump_file" -U agnes -d "$QUICK_CHECK_DB" --no-owner --schema-only \
-        || ! agnes_quick_check_skip_relations "$(agnes_quick_check_skip_tables)" "$encoding"; then
+    if docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_DB" >&2 \
+        && docker exec "$POSTGRES_CONTAINER" createdb -U agnes "$QUICK_CHECK_DB"; then
+        pg_restore_from_dump "$dump_file" -U agnes -d "$QUICK_CHECK_DB" --no-owner --schema-only >&2
+        agnes_quick_check_skip_relations "$(agnes_quick_check_skip_tables)" "$encoding" || rc=1
+    else
         rc=1
     fi
     docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_DB" >&2 || rc=1
