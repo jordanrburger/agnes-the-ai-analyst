@@ -24,7 +24,8 @@ export const DOCK_MAX_WIDTH = 720
 export const DOCK_DEFAULT_WIDTH = 400
 export const DOCK_STEP = 16
 export const DOCK_BIG_STEP = 64
-export const DIAGRAM_MIN_WIDTH = 480
+// A diagram pans and zooms, so it stays usable narrower than most pages.
+export const DIAGRAM_MIN_WIDTH = 360
 export const DOCK_GAP = 16
 
 // Workflows open the designer beside the diagram: a diagram copes with being
@@ -95,7 +96,9 @@ export function parseDock(raw: string | null): DockLayout {
     const record = value as Record<string, unknown>
     return {
       placement:
-        record.placement === 'right' || record.placement === 'float' || record.placement === 'bottom'
+        record.placement === 'right' ||
+        record.placement === 'float' ||
+        record.placement === 'bottom'
           ? record.placement
           : DEFAULT_LAYOUT.placement,
       height: size(record.height),

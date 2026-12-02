@@ -45,7 +45,10 @@ describe('Agnes dock layout', () => {
   })
 
   it('shrinks below its usual minimum rather than leave a short area', () => {
-    const box = clampFloat({ right: 16, bottom: 16, width: 420, height: 520 }, { width: 600, height: 240 })
+    const box = clampFloat(
+      { right: 16, bottom: 16, width: 420, height: 520 },
+      { width: 600, height: 240 },
+    )
     expect(box.height).toBe(216)
     expect(box.bottom).toBe(12)
   })

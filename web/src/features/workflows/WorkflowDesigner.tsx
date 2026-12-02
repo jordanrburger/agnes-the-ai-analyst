@@ -177,9 +177,7 @@ export function WorkflowDesigner({
     else openDesigner(text)
   }, [request, designable, onRequestTaken, openDesigner])
   const minimize = useCallback(() => setDesigner((prev) => ({ ...prev, view: 'minimized' })), [])
-  useDockShortcut(designable, () =>
-    designer.view === 'open' ? minimize() : openDesigner(null),
-  )
+  useDockShortcut(designable, () => (designer.view === 'open' ? minimize() : openDesigner(null)))
 
   const [surface, setSurface] = useState<DesignerSurface | null>(null)
   const awake = designable && designer.view !== 'closed'
@@ -361,7 +359,7 @@ export function WorkflowDesigner({
             ask={designer.ask}
             firstAsk={designer.firstAsk}
             onFirstAskDropped={dropFirstAsk}
-            onOpen={() => openDesigner(null)}
+            onOpen={(text) => openDesigner(text ?? null)}
             onMinimize={minimize}
             onMessage={onMessage}
             dock={docked ? dock : null}

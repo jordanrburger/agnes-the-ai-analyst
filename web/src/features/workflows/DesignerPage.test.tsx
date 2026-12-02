@@ -61,7 +61,8 @@ function post(
 
 const designer = () => screen.queryByRole('dialog', { name: 'Designer' })
 const bubble = () =>
-  screen.queryByRole('button', { name: /^(Ask the designer|Continue with the designer)/ })
+  screen.queryByRole('button', { name: 'Continue: this conversation' }) ??
+  screen.queryByRole('button', { name: /^Ask the designer/ })
 
 async function openFrame(path = `${PAGE}?designer=1`, overrides: Record<string, Handler> = {}) {
   const view = renderAt(path, { ...EDITING, ...overrides })
@@ -123,7 +124,7 @@ describe('Designer entry', () => {
     fireEvent.keyDown(within(region).getByRole('button', { name: 'Hide' }), { key: 'Escape' })
     expect(designer()).toBeNull()
     expect(document.querySelector('iframe')).not.toBeNull()
-    expect(bubble()).toHaveTextContent('Continue with the designer')
+    expect(bubble()).toHaveAccessibleName('Continue: this conversation')
     fireEvent.click(bubble()!)
     const frame = document.querySelector('iframe')
     fireEvent.click(screen.getByRole('button', { name: 'Hide' }))

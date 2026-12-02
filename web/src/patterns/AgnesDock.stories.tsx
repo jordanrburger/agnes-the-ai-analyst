@@ -24,7 +24,10 @@ function Placed({ start }: { start: DockPlacement }) {
       switcher={{
         label: 'Conversations about this app',
         items: [
-          { label: 'Why did Total Revenue change from May to June?', heading: 'Recent in this app' },
+          {
+            label: 'Why did Total Revenue change from May to June?',
+            heading: 'Recent in this app',
+          },
           { label: 'Payroll postings for November' },
         ],
       }}
@@ -50,7 +53,9 @@ export const HeaderOnAPhone: Story = {
 }
 
 export const Launcher: Story = {
-  render: () => <DockLauncher askLabel="Ask Agnes about Finance Overview" onAsk={() => undefined} />,
+  render: () => (
+    <DockLauncher askLabel="Ask Agnes about Finance Overview" onAsk={() => undefined} />
+  ),
 }
 
 export const LauncherWaiting: Story = {
@@ -98,7 +103,11 @@ export const FloatingWindow: Story = {
         area={() => ({ width: 900, height: 560 })}
         onBox={() => undefined}
       >
-        <DockHeader title="Payroll postings for November" onHide={() => undefined} placements={null} />
+        <DockHeader
+          title="Payroll postings for November"
+          onHide={() => undefined}
+          placements={null}
+        />
       </DockWindow>
     </div>
   ),

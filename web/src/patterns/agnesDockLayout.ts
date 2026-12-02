@@ -59,11 +59,7 @@ export function clampDockWidth(value: number, room: number, hostMinWidth: number
   return Math.round(Math.min(Math.max(value, DOCK_MIN_WIDTH), maxDockWidth(room, hostMinWidth)))
 }
 
-export function fitDock(
-  layout: DockLayout,
-  room: number | null,
-  hostMinWidth: number,
-): FittedDock {
+export function fitDock(layout: DockLayout, room: number | null, hostMinWidth: number): FittedDock {
   const right = room !== null && canDockRight(room, hostMinWidth)
   const maxWidth = room === null ? DOCK_MIN_WIDTH : maxDockWidth(room, hostMinWidth)
   return {
@@ -87,7 +83,10 @@ export function clampFloat(box: FloatBox, area: { width: number; height: number 
     width,
     height,
     right: Math.round(
-      Math.min(Math.max(FLOAT_EDGE, area.width - width - FLOAT_EDGE), Math.max(FLOAT_EDGE, box.right)),
+      Math.min(
+        Math.max(FLOAT_EDGE, area.width - width - FLOAT_EDGE),
+        Math.max(FLOAT_EDGE, box.right),
+      ),
     ),
     bottom: Math.round(
       Math.min(
@@ -200,7 +199,8 @@ export function useRoomWidth(): [(element: HTMLElement | null) => void, number |
 }
 
 export const isMacLike = () =>
-  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+  typeof navigator !== 'undefined' &&
+  /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 
 export const dockShortcutLabel = () => (isMacLike() ? '⌘J' : 'Ctrl+J')
 

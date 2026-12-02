@@ -1,7 +1,6 @@
 import { Button } from '@keboola/design'
 import {
   ChevronDown,
-  Loader2,
   Minus,
   PanelBottom,
   PanelBottomClose,
@@ -9,18 +8,20 @@ import {
   PanelRightClose,
   PictureInPicture2,
   Plus,
-  Sparkles,
 } from 'lucide-react'
 import {
   forwardRef,
   useEffect,
   useRef,
+  useState,
   type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
 } from 'react'
+import { AgnesSparkle } from './AgnesSparkle'
 import { chatColumn } from './ChatThread'
+import { AiBeam } from './motion'
 import { IconButton } from './IconButton'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { StatusMark } from './StatusMark'
@@ -200,7 +201,7 @@ export type DockWaiting = string | null
 
 export interface DockLauncherProps {
   askLabel: string
-  onAsk: () => void
+  onAsk: (text?: string) => void
   resume?: {
     title: string
     waiting: DockWaiting
@@ -213,76 +214,88 @@ export interface DockLauncherProps {
   className?: string
 }
 
-function ShortcutHint() {
-  return (
-    <kbd className="tw:shrink-0 tw:rounded tw:border tw:border-border tw:px-1 tw:text-xs tw:font-normal">
+// The dock folded away: one field that looks like the composer it opens into.
+// The left part starts a question (typing a letter on it opens the dock with
+// that letter already in the box); the quiet right part, when there is a
+// conversation, continues it and carries the shortcut that does the same.
+export const DockLauncher = forwardRef<HTMLButtonElement, DockLauncherProps>(function DockLauncher(
+  { askLabel, onAsk, resume = null, note = null, controls, shortcut = true, className = '' },
+  ref,
+) {
+  const [hovered, setHovered] = useState(false)
+  const state = resume?.waiting ?? (resume?.busy ? 'Answering' : null)
+  const resumeLabel = resume ? `${state ?? 'Continue'}: ${resume.title}` : ''
+  const onAskKey = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key.length !== 1 || event.key === ' ') return
+    if (event.metaKey || event.ctrlKey || event.altKey) return
+    event.preventDefault()
+    onAsk(event.key)
+  }
+  const hint = shortcut ? (
+    <kbd className="agnes-launcher__kbd" aria-hidden>
       {dockShortcutLabel()}
     </kbd>
-  )
-}
-
-export const DockLauncher = forwardRef<HTMLButtonElement, DockLauncherProps>(
-  function DockLauncher(
-    { askLabel, onAsk, resume = null, note = null, controls, shortcut = true, className = '' },
-    ref,
-  ) {
-    const state = resume?.waiting ?? (resume?.busy ? 'Answering' : null)
-    const resumeLabel = resume ? `${state ?? 'Continue'}: ${resume.title}` : ''
-    return (
-      <div
-        className={`tw:shrink-0 tw:border-t tw:border-border tw:bg-background tw:px-3 tw:py-2 ${className}`}
-      >
-        <div
-          className="tw:mx-auto tw:flex tw:w-full tw:min-w-0 tw:flex-col tw:gap-1.5"
-          style={chatColumn}
-        >
-          {note && <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{note}</p>}
-          <div className="tw:flex tw:w-full tw:min-w-0 tw:items-center tw:gap-2">
+  ) : null
+  return (
+    <div className={`agnes-launcher ${className}`}>
+      <div className="agnes-launcher__column" style={chatColumn}>
+        {note && <p className="agnes-launcher__note">{note}</p>}
+        <AiBeam active={false} ready={hovered} radius={26}>
+          <div
+            className="agnes-launcher__field"
+            onPointerEnter={(event) => event.pointerType === 'mouse' && setHovered(true)}
+            onPointerLeave={() => setHovered(false)}
+          >
+            <button
+              ref={resume ? undefined : ref}
+              type="button"
+              className="agnes-launcher__ask"
+              aria-expanded={controls ? false : undefined}
+              aria-controls={controls}
+              aria-keyshortcuts={resume || !shortcut ? undefined : 'Meta+J Control+J'}
+              onClick={() => onAsk()}
+              onKeyDown={onAskKey}
+            >
+              <AgnesSparkle size={18} />
+              <span className="agnes-launcher__placeholder" title={askLabel}>
+                {askLabel}
+              </span>
+              {!resume && hint}
+            </button>
             {resume && (
-              <Button
+              <button
                 ref={ref}
                 type="button"
-                variant="secondary"
-                size="small"
-                className="agnes-dock-resume tw:min-w-0 tw:shrink tw:rounded-full"
+                className="agnes-launcher__resume"
+                data-state={resume.waiting ? 'waiting' : resume.busy ? 'busy' : undefined}
+                aria-label={resumeLabel}
                 aria-expanded={controls ? false : undefined}
                 aria-controls={controls}
+                aria-keyshortcuts={shortcut ? 'Meta+J Control+J' : undefined}
                 onClick={resume.onOpen}
               >
                 {resume.waiting ? (
-                  <StatusMark tone="needs-you" label={resume.waiting} />
+                  <StatusMark tone="needs-you" label={resume.waiting} size="sm" />
                 ) : resume.busy ? (
-                  <Loader2 aria-hidden size={14} className="tw:shrink-0 tw:animate-spin" />
+                  <>
+                    <span className="agnes-launcher__pulse" aria-hidden />
+                    <span className="agnes-launcher__verb">Answering</span>
+                  </>
                 ) : (
-                  <ChevronDown aria-hidden size={14} className="tw:shrink-0 tw:rotate-180" />
+                  <span className="agnes-launcher__verb">Continue</span>
                 )}
-                <span className="tw:min-w-0 tw:truncate" title={resumeLabel}>
-                  {resume.waiting ? resume.title : resumeLabel}
+                <span className="agnes-launcher__title" title={resume.title}>
+                  {resume.title}
                 </span>
-                {shortcut && <ShortcutHint />}
-              </Button>
+                {hint}
+              </button>
             )}
-            <Button
-              ref={resume ? undefined : ref}
-              type="button"
-              variant="secondary"
-              className="tw:min-w-0 tw:flex-1 tw:justify-start tw:rounded-full tw:text-muted-foreground"
-              aria-expanded={controls ? false : undefined}
-              aria-controls={controls}
-              onClick={onAsk}
-            >
-              <Sparkles aria-hidden size={14} className="tw:shrink-0" />
-              <span className="tw:min-w-0 tw:flex-1 tw:truncate tw:text-left" title={askLabel}>
-                {askLabel}
-              </span>
-              {shortcut && !resume && <ShortcutHint />}
-            </Button>
           </div>
-        </div>
+        </AiBeam>
       </div>
-    )
-  },
-)
+    </div>
+  )
+})
 
 export interface DockSeamProps {
   orientation: 'horizontal' | 'vertical'
@@ -360,7 +373,9 @@ export function DockSeam({
       aria-valuenow={value}
       tabIndex={0}
       className={`agnes-dock-seam tw:z-10 tw:flex tw:shrink-0 tw:touch-none tw:items-center tw:justify-center tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-inset tw:focus-visible:ring-ring ${
-        vertical ? 'agnes-dock-seam--vertical' : 'agnes-dock-seam--horizontal tw:h-3 tw:cursor-ns-resize'
+        vertical
+          ? 'agnes-dock-seam--vertical'
+          : 'agnes-dock-seam--horizontal tw:h-3 tw:cursor-ns-resize'
       } ${className}`}
       style={style}
       onPointerDown={(event) => {
@@ -432,9 +447,7 @@ export function useFloatWindow({
   const start = box ?? FLOAT_DEFAULT
   const live = useRef(start)
   const self = useRef<HTMLElement | null>(null)
-  const drag = useRef<{ x: number; y: number; from: FloatBox; mode: 'move' | 'size' } | null>(
-    null,
-  )
+  const drag = useRef<{ x: number; y: number; from: FloatBox; mode: 'move' | 'size' } | null>(null)
   const fit = (next: FloatBox) => {
     const room = area()
     return room ? clampFloat(next, room) : next
@@ -550,7 +563,13 @@ export function useFloatWindow({
         onLostPointerCapture={up}
         onKeyDown={keys('size')}
       >
-        <svg aria-hidden viewBox="0 0 10 10" width="10" height="10" className="tw:text-muted-foreground">
+        <svg
+          aria-hidden
+          viewBox="0 0 10 10"
+          width="10"
+          height="10"
+          className="tw:text-muted-foreground"
+        >
           <path d="M9 3 3 9M9 6 6 9" stroke="currentColor" strokeWidth="1.2" fill="none" />
         </svg>
       </Button>

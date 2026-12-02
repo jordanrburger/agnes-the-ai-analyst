@@ -35,7 +35,7 @@ describe('designer dock layout', () => {
     expect(clampHeight(2000, 900)).toBe(780)
     expect(clampWidth(100, 1440)).toBe(320)
     expect(clampWidth(2000, 1440)).toBe(720)
-    expect(clampWidth(2000, 1000)).toBe(504)
+    expect(clampWidth(2000, 1000)).toBe(624)
   })
 
   it('fits a saved dock to the room it has and docks at the bottom when the right has none', () => {
@@ -49,10 +49,11 @@ describe('designer dock layout', () => {
     expect(fitDock(saved, 1086, 600)).toMatchObject({
       placement: 'right',
       height: 480,
-      width: 590,
-      maxWidth: 590,
+      width: 710,
+      maxWidth: 710,
     })
-    expect(fitDock(saved, 746, 600)).toMatchObject({ placement: 'bottom', canDockRight: false })
+    expect(fitDock(saved, 746, 600)).toMatchObject({ placement: 'right', canDockRight: true })
+    expect(fitDock(saved, 666, 600)).toMatchObject({ placement: 'bottom', canDockRight: false })
     expect(fitDock(saved, null, 900)).toMatchObject({ placement: 'bottom', canDockRight: false })
   })
 })

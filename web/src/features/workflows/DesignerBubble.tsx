@@ -104,7 +104,7 @@ export function DesignerBubble({
   ask: DesignerQuestion | null
   firstAsk?: string | null
   onFirstAskDropped?: () => void
-  onOpen: () => void
+  onOpen: (text?: string) => void
   onMinimize: () => void
   onMessage: (message: Record<string, unknown>, source: MessageEventSource | null) => void
   dock?: DesignerDock | null
@@ -463,8 +463,11 @@ export function DesignerBubble({
         <DockLauncher
           ref={bubble}
           className="tw:pointer-events-auto tw:w-full"
-          askLabel={mounted ? 'Continue with the designer' : 'Ask the designer'}
+          askLabel="Ask the designer to change this workflow…"
           onAsk={onOpen}
+          resume={
+            mounted ? { title: 'this conversation', waiting: null, onOpen: () => onOpen() } : null
+          }
           controls={mounted ? panelId : undefined}
           shortcut={!phone}
         />

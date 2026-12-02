@@ -21,7 +21,10 @@ describe('Agnes dock', () => {
     )
     expect(toggle).toHaveBeenCalledTimes(2)
     window.dispatchEvent(
-      new MessageEvent('message', { data: { type: embeddedDockShortcut }, origin: 'https://x.test' }),
+      new MessageEvent('message', {
+        data: { type: embeddedDockShortcut },
+        origin: 'https://x.test',
+      }),
     )
     expect(toggle).toHaveBeenCalledTimes(2)
     const modal = document.createElement('div')
@@ -32,15 +35,33 @@ describe('Agnes dock', () => {
     modal.remove()
   })
 
+  it('opens with the letter typed on the folded field already in the box', async () => {
+    const onAsk = vi.fn()
+    render(<DockLauncher askLabel="Ask Agnes about Finance Overview…" onAsk={onAsk} />)
+    const field = screen.getByRole('button', { name: 'Ask Agnes about Finance Overview…' })
+    field.focus()
+    fireEvent.keyDown(field, { key: 'W' })
+    expect(onAsk).toHaveBeenCalledWith('W')
+    fireEvent.click(field)
+    expect(onAsk).toHaveBeenLastCalledWith()
+  })
+
   it('says when an answer is still coming, and what needs you first', () => {
     const { rerender } = render(
       <DockLauncher
         askLabel="Ask something new…"
         onAsk={() => undefined}
-        resume={{ title: 'Revenue May to June', waiting: null, busy: true, onOpen: () => undefined }}
+        resume={{
+          title: 'Revenue May to June',
+          waiting: null,
+          busy: true,
+          onOpen: () => undefined,
+        }}
       />,
     )
-    expect(screen.getByText('Answering: Revenue May to June')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Answering: Revenue May to June' }),
+    ).toBeInTheDocument()
     rerender(
       <DockLauncher
         askLabel="Ask something new…"

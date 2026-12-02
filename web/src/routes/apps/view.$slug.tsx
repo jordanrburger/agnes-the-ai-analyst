@@ -64,6 +64,7 @@ import {
 import { chatApi } from '../../features/chat/api'
 import { chatsApi } from '../../features/chats/api'
 import {
+  askPlaceholder,
   appAskContext,
   askAvailability,
   askedTab,
@@ -907,13 +908,18 @@ function DataAppViewRoute() {
           <DockLauncher
             ref={resume}
             askLabel={
-              !availability.enabled
-                ? availability.reason
-                : resumeTitle !== null
-                  ? 'Ask something new…'
-                  : `Ask ${brand} about ${entity.name}`
+              availability.enabled
+                ? askPlaceholder(
+                    brand,
+                    pageTab && pageTab.id !== ROOT_TAB ? pageTab.label : entity.name,
+                  )
+                : availability.reason
             }
-            onAsk={resumeTitle !== null ? askSomethingNew : continueAsk}
+            onAsk={(text) => {
+              if (resumeTitle !== null) askSomethingNew()
+              else continueAsk()
+              if (text) ask.setValue(text)
+            }}
             resume={
               resumeTitle !== null
                 ? {
@@ -949,11 +955,7 @@ function DataAppViewRoute() {
                   className="tw:relative tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
                   inert={narrow && askOpen}
                   style={{
-                    flex: !bottomDock
-                      ? '1 1 0%'
-                      : narrow
-                        ? '0 0 0%'
-                        : `${100 - dockShare} 1 0%`,
+                    flex: !bottomDock ? '1 1 0%' : narrow ? '0 0 0%' : `${100 - dockShare} 1 0%`,
                   }}
                 >
                   {content}
