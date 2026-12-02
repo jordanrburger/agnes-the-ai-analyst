@@ -300,17 +300,18 @@ with one next step:
 - A run that asked a contact, not you, is not counted: it finished with a
   question, the contact answers it, and the task carries on from the answer.
   It does not clear an earlier failure of the same schedule.
-- **Allow the tool it needed** opens the agent's Unattended approvals on the
-  refused tool.
-- **Raise the run budget** / **See its monthly token cap** open the part of
-  the agent that sets them; a cause only an admin can fix says so.
+- A run that could not use a tool because nobody was there to approve it says
+  which one ("Couldn't use Linear's whoami tool"). **Allow** with the tool's
+  name opens the agent's Unattended approvals on that tool.
+- **Raise budget** opens the part of the agent that sets its run budget or its
+  monthly token cap; a cause only an admin can fix says so.
 
 When one of your own agent's schedules has a problem you have not handled, the
 same notice with the same next steps sits at the top of its conversation, under
 the header, so you can fix it on a phone without opening the agent's panel.
 Mark it as handled with the × beside it. In the panel's **Schedules** list a run
-that waits for a tool approval reads **Needs you** with **Allow the tool** or
-**See why**.
+that waits for a tool approval reads **Needs you** with **Allow** and the
+tool's name, or **See why**.
 
 **Run details** on a card opens the run in the agent's panel, with what
 happened and its full conversation. **Continue in chat** there opens that

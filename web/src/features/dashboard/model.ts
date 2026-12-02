@@ -44,16 +44,16 @@ export interface AgentDayRow {
 type Fix = NonNullable<NonNullable<ScheduleRow['attention_summary']>['fix']>
 
 const SHORT_ACTIONS: Record<string, string> = {
-  'Answer it': 'Answer',
-  'Allow the tool it needed': 'Allow tool',
-  'Open the conversation': 'Open',
-  'Open the agent': 'Open',
-  'Raise the run budget': 'Raise budget',
+  Answer: 'Answer',
+  'Open conversation': 'Open',
+  'Open agent': 'Open',
 }
 
 export function shortAction(fix: Pick<Fix, 'kind' | 'label'> | null | undefined): string {
   if (!fix) return 'Open'
   if (SHORT_ACTIONS[fix.label]) return SHORT_ACTIONS[fix.label]!
+  if (/^allow /i.test(fix.label)) return 'Allow tool'
+  if (/^raise budget/i.test(fix.label)) return 'Raise budget'
   if (/^reconnect/i.test(fix.label)) return 'Reconnect'
   if (/^connect/i.test(fix.label)) return 'Connect'
   if (fix.kind === 'retry') return 'Retry'

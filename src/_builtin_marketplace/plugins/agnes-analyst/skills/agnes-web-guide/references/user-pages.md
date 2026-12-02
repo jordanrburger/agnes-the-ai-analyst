@@ -99,7 +99,11 @@ user sees there, and when to send them.
   otherwise it does not exist and answers 404) what the company knows, in one
   place with three tabs: `/knowledge/definitions` (metrics, glossary terms,
   ready answers and semantic models), `/knowledge/decisions` (the company decision log, needs
-  company decisions on) and `/knowledge/memory` (the memory domains). The
+  company decisions on) and `/knowledge/memory` (the memory domains). Admins
+  also get `/knowledge/score`, Brain Score (needs the `brain_score` switch, on
+  by default): sets of questions asked as real people, each run's score, a
+  question × person grid and a diagnosis for every miss;
+  `/knowledge/score/{set_id}` opens one set. The
   rail gets a Knowledge row after Library and the Decisions row goes away; the
   Library keeps data and files. With the switch on, the old index addresses
   forward: `/memory` (also with named browse destinations on) to
