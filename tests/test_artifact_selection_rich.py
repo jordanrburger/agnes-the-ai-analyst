@@ -770,3 +770,13 @@ def test_a_picked_filtered_cell_brings_the_rows_of_its_own_result(world, monkeyp
     picked = ground_rich(USER, BINDING, parse_rich_selection(_pick(text="20", chart=None, keys=["DE"], binding=cell)))
     assert picked.data[0].rows == [["DE", 20]] and picked.data[0].matched_keys == ["DE"]
     assert (picked.cell["state"], picked.cell["value"]) == ("resolved", 20)
+
+    from src.artifacts.errors import ArtifactError
+
+    def capped(*_a, **_k):
+        raise ArtifactError("row_cap_exceeded", 409, "unfiltered snapshot over its row cap")
+
+    monkeypatch.setattr("src.artifacts.agent_access.read_query", capped)
+    over_cap = ground_rich(USER, BINDING, parse_rich_selection(_pick(text="20", chart=None, keys=["DE"], binding=cell)))
+    assert over_cap.dropped == [] and over_cap.data[0].rows == [["DE", 20]]
+    assert (over_cap.cell["state"], over_cap.cell["value"]) == ("resolved", 20)

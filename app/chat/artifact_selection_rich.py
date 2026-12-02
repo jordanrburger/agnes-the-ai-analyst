@@ -655,7 +655,7 @@ def _resolve_queries(
 
 
 READER_BROWSER = "reader_browser"
-_ABSENT = frozenset({"no_snapshot", "refresh_required"})
+_ABSENT = frozenset({"no_snapshot", "refresh_required", "row_cap_exceeded"})
 
 
 def _resolve_cell(
