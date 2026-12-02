@@ -231,10 +231,23 @@ def home_route(user_id: str) -> str | None:
     agent = ensure_if_enabled(user_id)
     if agent is None or _operator_home_route():
         return None
+    if not _chat_runtime_on():
+        return None
     from src.personal_agent.conversation import link, resolve_main
 
     session_id = resolve_main(str(user_id))
-    return link(session_id) if session_id else "/chat"
+    return link(session_id) if session_id else None
+
+
+def _chat_runtime_on() -> bool:
+    try:
+        from app.chat.config import load_chat_config
+        from app.secrets import _state_dir
+
+        return bool(load_chat_config(_state_dir() / "instance.yaml").enabled)
+    except Exception:
+        log.warning("default agent: could not read whether chat is on", exc_info=True)
+        return False
 
 
 def is_chief_of_staff(agent: dict[str, Any]) -> bool:
