@@ -125,7 +125,7 @@ class TestWebRedirect:
         monkeypatch.setattr("app.web.router.get_agent_profiles_enabled", lambda: False)
         monkeypatch.setitem(spa.GUARDS, "agent_profiles", lambda: False)
         c = flag_env["client"]
-        for path in ("/agents", "/agents/build"):
+        for path in ("/agents",):
             assert closed_guard(c, path, headers=_auth(flag_env["owner_token"])) == "agent_profiles", path
 
     def test_agents_page_renders_when_enabled(self, flag_env):

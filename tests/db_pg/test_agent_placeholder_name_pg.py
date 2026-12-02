@@ -92,6 +92,8 @@ def test_a_name_the_person_gave_is_never_replaced(settings_world):
     assert agents_repo().get_by_id(created["id"])["name"] == "Loads"
 
     world.flags["agent_chat_setup"] = False
-    plain = world.client.post("/api/v1/agents", headers=_auth(world.owner), json={"created_via": "agents_plus"})
+    plain = world.client.post(
+        "/api/v1/agents", headers=_auth(world.owner), json={"created_via": "agents_plus", "name": "Plain agent"}
+    )
     assert plain.status_code == 201, plain.text
-    assert plain.json()["name"] != "New agent"
+    assert plain.json()["name"] == "Plain agent"

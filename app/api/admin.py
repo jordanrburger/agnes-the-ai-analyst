@@ -12807,12 +12807,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "agent_conversations_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_conversations_enabled", False),
+            "default": _flag_default("features", "agent_conversations_enabled", True),
             "hint": (
                 "Agent conversations: one main conversation per person and agent that keeps its full history "
-                "and renews its sandbox between turns. OFF keeps every agent chat a separate session and the "
-                "conversation routes answer 409 agent_conversations_disabled. Turn on only once every gateway, "
-                "API process and worker runs a release that carries it."
+                "and renews its sandbox between turns. ON by default. OFF keeps every agent chat a separate "
+                "session and the conversation routes answer 409 agent_conversations_disabled."
             ),
         },
         "agent_panel_enabled": {
@@ -13321,10 +13320,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "simple_agents_list": {
             "kind": "bool",
-            "default": _flag_default("features", "simple_agents_list", False),
+            "default": _flag_default("features", "simple_agents_list", True),
             "hint": (
                 "Simple agents list: Agnes first with her own conversation, then your agents by recent activity, "
-                "rename and delete in a row menu. OFF by default. Takes effect on the next page load."
+                "rename and delete in a row menu. ON by default. Takes effect on the next page load."
             ),
         },
         "agent_first_prompts": {
@@ -13354,10 +13353,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "agent_chat_setup": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_chat_setup", False),
+            "default": _flag_default("features", "agent_chat_setup", True),
             "hint": (
                 "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
-                "OFF by default. Takes effect on the next request."
+                "ON by default. Takes effect on the next request."
             ),
         },
         "chat_artifact_sharing": {

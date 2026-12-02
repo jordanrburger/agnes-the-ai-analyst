@@ -650,7 +650,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
         state = tmp_path / backend / "state"
         state.mkdir(parents=True, exist_ok=True)
         (state / "instance.yaml").write_text(
-            "features:\n  monitored_indicators: true\n  chat_user_memory: false\n"
+            "features:\n  monitored_indicators: true\n  chat_user_memory: false\n  agent_chat_setup: false\n  agent_conversations_enabled: false\n  simple_agents_list: false\n"
             "  telemetry_health: false\n  quiet_telemetry: false\n"
         )
     reset_cache()

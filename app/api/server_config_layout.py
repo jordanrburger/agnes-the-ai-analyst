@@ -5464,7 +5464,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "The Agents page lists Agnes first with her own conversation, then your agents by recent activity, "
-        "with a mark only when one needs you. Rename and delete are in each row's menu. Off by default.",
+        "with a mark only when one needs you. Rename and delete are in each row's menu. On by default.",
         "control": "toggle",
     },
     "features.quick_search": {
@@ -5540,7 +5540,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person can ask an agent in a live chat to create a new agent for them, and it is created at once "
         "without an approval card, or create and edit agents from Claude and the CLI. The new agent never gets "
-        "more access than the person has. Off by default.",
+        "more access than the person has. On by default.",
         "control": "toggle",
     },
     "features.chat_artifact_sharing": {
@@ -8303,7 +8303,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "A person talks to an agent in one conversation that keeps its full history, instead of a new chat each time. Off by default.",
+        "help": "A person talks to an agent in one conversation that keeps its full history, instead of a new chat each time. On by default.",
     },
     "features.chat_channels_enabled": {
         "label": "Let a team talk with a shared agent in a channel",
