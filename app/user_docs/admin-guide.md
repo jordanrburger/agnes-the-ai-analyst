@@ -1860,7 +1860,7 @@ requests cannot start on their machine. With the `quiet_telemetry` switch on
 (the default; [Instance settings](/admin/server-config)), the
 [Telemetry](/admin/telemetry) page shows a **Telemetry gone quiet** section:
 everyone who holds a telemetry token minted before the quiet window, had a
-Claude Code or Codex session uploaded within it and from whom no telemetry
+Claude Code or Codex session that ran within it uploaded and from whom no telemetry
 arrived in it, with when their telemetry last arrived (None retained when none of
 their retained sessions carries telemetry)
 and when their last session was uploaded. Using the CLI alone does not count. The

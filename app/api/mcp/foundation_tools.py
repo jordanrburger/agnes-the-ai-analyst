@@ -12024,7 +12024,7 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="List People Whose Telemetry Went Quiet")
     async def admin_telemetry_quiet() -> dict:
-        """People with a telemetry token whose Claude Code or Codex sessions were uploaded recently but whose telemetry stopped arriving (admin only).
+        """People with a telemetry token whose recent Claude Code or Codex sessions were uploaded but whose telemetry stopped arriving (admin only).
 
         Mirrors ``GET /api/admin/telemetry/quiet`` and ``agnes admin telemetry quiet``.
         """

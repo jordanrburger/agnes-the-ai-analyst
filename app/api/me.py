@@ -323,7 +323,7 @@ class MyTelemetryResponse(BaseModel):
 
 @router.get("/telemetry", response_model=MyTelemetryResponse, dependencies=[Depends(require_quiet_telemetry)])
 def get_my_telemetry(user: dict = Depends(get_current_user)) -> dict:
-    """When session telemetry from your account last reached this server (`last_received_at`, `null` when none of your retained sessions carries telemetry) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, a Claude Code or Codex session of yours was uploaded in that time and none of your telemetry arrived in it. Using the CLI, this check included, does not count. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off."""
+    """When session telemetry from your account last reached this server (`last_received_at`, `null` when none of your retained sessions carries telemetry) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, a Claude Code or Codex session of yours that ran in that time was uploaded and none of your telemetry arrived in it. Using the CLI, this check included, does not count. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off."""
     from src.session_telemetry.quiet import reception
 
     result = reception([user["id"]])
