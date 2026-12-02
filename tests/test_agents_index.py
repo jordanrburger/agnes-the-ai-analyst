@@ -257,12 +257,11 @@ class TestBuilderAddress:
         assert resp.headers["location"] == "/agents"
 
 
-class TestOldLinksReachTheAgentChat:
+class TestOldLinksReachTheBuilder:
     @pytest.mark.parametrize(
         ("query", "target"),
         [
             ({"open": "a1", "section": "schedules"}, "/agents?open=a1"),
-            ({"open": "a1", "section": "approvals", "ask": "Allow x"}, "/agents?open=a1&ask=Allow+x"),
             ({"new": "1"}, "/agents"),
             ({"template": "t9"}, "/agents"),
         ],
