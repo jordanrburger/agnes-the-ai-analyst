@@ -13971,6 +13971,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "content protection stays in force while off. Takes effect on the next request."
             ),
         },
+        "artifact_status": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_status", True),
+            "hint": (
+                "Artifact Draft/Final status and valid-until dates with their reminders. ON by default. Off hides "
+                "them everywhere and refuses setting them; stored values return when it is turned back on. Takes "
+                "effect on the next request."
+            ),
+        },
         "artifact_space_reader": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_space_reader", False),

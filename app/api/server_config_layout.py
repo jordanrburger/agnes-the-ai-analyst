@@ -6819,6 +6819,15 @@ FIELDS: dict[str, _Field] = {
         "and remains editable. An optional webhook notifies downstream processes when it becomes Final.",
         "control": "toggle",
     },
+    "features.artifact_status": {
+        "label": "Draft/Final status and valid-until dates",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Authors mark artifacts Draft or Final and set a valid-until date with reminders. Off: no status or "
+        "valid-until appears anywhere and stored values return when it is turned back on.",
+        "control": "toggle",
+    },
     "features.artifact_reader_version": {
         "label": "Keep readers on the last approved version",
         "area": "integrations",

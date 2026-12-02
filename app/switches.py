@@ -4825,6 +4825,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_status",
+        purpose="config",
+        config_keys=("features", "artifact_status"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact Draft/Final status and valid-until dates. On: authors mark an artifact Draft or Final, set a "
+            "valid-until date with reminders, and readers see the draft and expiry notices. Off: no status or "
+            "valid-until appears anywhere, setting them is refused with artifact_status_disabled, Final no longer "
+            "freezes content, expiry reminders and Final or Expiry webhooks stay silent. Stored values are kept and "
+            "return when it is turned back on. Trash and access end dates are unaffected. Read on every request."
+        ),
+    ),
+    Switch(
         name="artifact_space_reader",
         purpose="rollout",
         issue=2982,
