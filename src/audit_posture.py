@@ -3035,6 +3035,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/space-members": "artifact.read",
     "GET /api/artifacts/{artifact_id}/spaces": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data-status": "exempt:ui_support",
+    "GET /api/artifacts/{artifact_id}/live-data-status": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data-progress": "exempt:noise",
     "GET /api/artifacts/{artifact_id}/presence": "artifact.presence.read",
     "GET /api/artifacts/{artifact_id}/pages": "artifact.read",
@@ -4172,6 +4173,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_data_apps_gc": "data_app.gc_run",
     # wave 2: live data, readership, webhooks, audience
     "artifact_data": "artifact.read",
+    "artifact_data_status": "artifact.read",
     # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27) -- same posture as
     # the underlying REST routes each self-calls.
     "artifact_read": "artifact.read",

@@ -10575,6 +10575,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/live-data-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_live_data_status_api_artifacts__artifact_id__live_data_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/look-lock": {
         parameters: {
             query?: never;
@@ -31390,6 +31406,8 @@ export interface components {
             description?: string | null;
             error_code?: string | null;
             last_attempt_at?: string | null;
+            last_attempt_duration_ms?: number | null;
+            last_attempt_status?: ("succeeded" | "failed") | null;
             last_error?: string | null;
             locked?: boolean | null;
             max_rows?: number | null;
@@ -31405,6 +31423,7 @@ export interface components {
             refusal?: {
                 [key: string]: unknown;
             } | null;
+            result_duration_ms?: number | null;
             revoked?: boolean | null;
             row_count?: number | null;
             run_date?: string | null;
@@ -31412,6 +31431,7 @@ export interface components {
             stale?: boolean | null;
             stale_seconds?: number | null;
             truncated?: boolean | null;
+            withheld?: boolean | null;
         };
         ArtifactDataRefreshState: {
             state: "idle" | "queued" | "running" | "unobservable";
@@ -31449,8 +31469,11 @@ export interface components {
             error_code?: string | null;
             generation?: number | null;
             hint?: string | null;
+            last_attempt_duration_ms?: number | null;
+            last_attempt_status?: ("succeeded" | "failed") | null;
             last_error?: string | null;
             refreshed_at?: string | null;
+            result_duration_ms?: number | null;
             row_count?: number | null;
             rows?: unknown[] | null;
             stale_seconds?: number | null;
@@ -31663,9 +31686,12 @@ export interface components {
             filters?: {
                 [key: string]: unknown;
             } | null;
+            last_attempt_duration_ms?: number | null;
+            last_attempt_status?: ("succeeded" | "failed") | null;
             max_wait_s?: number | null;
             mode?: string | null;
             name?: string | null;
+            result_duration_ms?: number | null;
             result_id?: string | null;
             result_url?: string | null;
             row_count?: number | null;
@@ -32065,6 +32091,52 @@ export interface components {
         ArtifactLiveCursorsChoice: {
             visibility: "unset" | "visible" | "hidden";
         };
+        ArtifactLiveDataQueryStatus: {
+            error?: components["schemas"]["ArtifactDataError"] | null;
+            last_attempt_at?: string | null;
+            last_attempt_duration_ms?: number | null;
+            last_attempt_status?: ("succeeded" | "failed") | null;
+            name: string;
+            refreshed_at?: string | null;
+            refusal_kind?: string | null;
+            result_duration_ms?: number | null;
+            row_count?: number | null;
+            stale_seconds?: number | null;
+            state: "ready" | "withheld" | "failed" | "refused" | "not_run";
+        };
+        ArtifactLiveDataStatus: {
+            as_of_due: boolean;
+            can_refresh: boolean;
+            contact?: components["schemas"]["ArtifactDataContact"] | null;
+            failed_updates?: string[];
+            has_fetches: boolean;
+            held?: components["schemas"]["ArtifactDataHeld"] | null;
+            incomplete: boolean;
+            last_attempt?: components["schemas"]["ArtifactDataAttempt"] | null;
+            last_attempt_at?: string | null;
+            last_error?: components["schemas"]["ArtifactDataError"] | null;
+            missing_columns: components["schemas"]["ArtifactDataMissingColumn"][];
+            mode: "none" | "shared" | "viewer";
+            next_allowed_at?: string | null;
+            not_computed?: string[];
+            oldest_as_of?: string | null;
+            oldest_refreshed_at?: string | null;
+            queries: components["schemas"]["ArtifactLiveDataQueryStatus"][];
+            reader: "self" | "view_as" | "non_interactive";
+            readers_note?: string | null;
+            reason?: ("no_live_data" | "held" | "not_observable_to_this_credential" | "never_run" | "no_kept_result" | "version_not_current") | null;
+            refresh?: components["schemas"]["ArtifactDataRefreshState"] | null;
+            refresh_min_interval_s?: number | null;
+            refreshed_at?: string | null;
+            refusals: components["schemas"]["ArtifactDataRefusal"][];
+            scope: "shared" | "personal" | "none";
+            served_version?: number | null;
+            stale: boolean;
+            stale_seconds?: number | null;
+            truncated: boolean;
+            version: number;
+            withheld?: string[];
+        };
         ArtifactMentionablePeopleResponse: {
             data: components["schemas"]["ArtifactMentionablePerson"][];
         };
@@ -32309,12 +32381,15 @@ export interface components {
             due?: boolean | null;
             error?: string | null;
             error_connection?: components["schemas"]["ArtifactErrorConnection"] | null;
+            last_attempt_duration_ms?: number | null;
+            last_attempt_status?: ("succeeded" | "failed") | null;
             mode: string;
             name: string;
             refreshed_at?: string | null;
             refusal?: {
                 [key: string]: unknown;
             } | null;
+            result_duration_ms?: number | null;
             row_count: number;
             rows: unknown[];
             run_date?: string | null;
@@ -43897,6 +43972,10 @@ export interface components {
             action: string;
             content?: string | null;
         };
+        MemoryAgreedTermOut: {
+            kind: "metric" | "glossary term";
+            name: string;
+        };
         MemoryAutopilotMergeOut: {
             into: string;
             source_gap_id: string;
@@ -44122,6 +44201,15 @@ export interface components {
             question: string;
             result?: string | null;
         };
+        MemoryHeldForPeopleOut: {
+            defined_terms?: components["schemas"]["MemoryHeldTermOut"][];
+            explanation: string;
+            reason: "conflict" | "defined_terms" | "widens_item" | "admin_only" | "promotion" | "passed_to_owners" | "restricted_source";
+        };
+        MemoryHeldTermOut: {
+            named: string;
+            terms: components["schemas"]["MemoryAgreedTermOut"][] | null;
+        };
         MemoryItemDetailOut: {
             audience: string;
             disputed: boolean;
@@ -44334,6 +44422,7 @@ export interface components {
             evidence_withheld: boolean;
             failing_check?: components["schemas"]["MemoryFailingCheckOut"] | null;
             gap_kind?: ("fix" | "knowledge") | null;
+            held_for_people?: components["schemas"]["MemoryHeldForPeopleOut"] | null;
             id: string;
             merged_from?: string[];
             merged_into?: string | null;
@@ -48673,6 +48762,7 @@ export interface components {
             expires_at?: string | null;
             finished_at?: string | null;
             id: string;
+            live_data?: components["schemas"]["RenderLiveDataOut"] | null;
             notice: string;
             outcome?: ("rendered" | "errors_found") | null;
             started_at?: string | null;
@@ -48685,6 +48775,19 @@ export interface components {
                 [key: string]: number;
             };
             retained_minutes: number;
+        };
+        RenderLiveDataOut: {
+            queries?: components["schemas"]["RenderLiveQueryOut"][];
+            reason?: string | null;
+            state: "ready" | "partial" | "unstable" | "refused" | "failed" | "timed_out" | "unobservable" | "not_applicable";
+            summary?: string | null;
+        };
+        RenderLiveQueryOut: {
+            generation?: number | null;
+            name: string;
+            reason?: string | null;
+            rows?: number | null;
+            state: "ready" | "failed" | "refused" | "timed_out" | "pending" | "not_requested";
         };
         RenderScreenshotOut: {
             bytes: number;
@@ -48706,6 +48809,7 @@ export interface components {
             horizontal_overflow: boolean;
             http_status?: number | null;
             label: string;
+            live_data?: components["schemas"]["RenderLiveDataOut"] | null;
             page_errors?: string[];
             ready: boolean;
             screenshot?: components["schemas"]["RenderScreenshotOut"] | null;
@@ -93570,6 +93674,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactLinksResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_live_data_status_api_artifacts__artifact_id__live_data_status_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactLiveDataStatus"];
                 };
             };
             401: {

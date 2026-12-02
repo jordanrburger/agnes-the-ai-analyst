@@ -138,7 +138,10 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    Under autopilot the improvement run also sorts each `source_gap` and
    `knowledge_missing` remark into one of five places (definition, brief,
    data request, question, drop); a brief is one living source gap per
-   subject, and the open backlog is regrouped once the same way. Open
+   subject, and the open backlog is regrouped once the same way. A brief
+   older than `SORT_VERSION` (`remark_sort.py`) is sorted again remark by
+   remark and split, so a change to the sort prompt that changes subjects
+   bumps it. Open
    definitions are shown only on Brain Pages, under "Not settled yet"
    (`src/brain_pages/unsettled.py`, org-wide only). Conversation analysis
    records access problems as source gaps on every instance.

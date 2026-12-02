@@ -511,6 +511,11 @@ def test_a_stored_snapshot_opens_only_with_the_tables_it_was_read_from(world):
         _set_stored_tables(closed)
         assert seen(CAROL) == (404, False, [None], 404, [None], [None]), closed
         assert seen(BOB)[:5] == (200, True, [1], 200, [1]), closed
+        hidden = next(q for q in _data(world, CAROL, "data").json()["queries"] if q["name"] == "revenue")
+        timing = (hidden["result_duration_ms"], hidden["last_attempt_duration_ms"], hidden["last_attempt_status"])
+        assert hidden["withheld"] is True and timing == (None, None, None), closed
+        bob = next(q for q in _data(world, BOB, "data").json()["queries"] if q["name"] == "revenue")
+        assert not bob.get("withheld"), closed
         status = _data(world, CAROL, "data-status?version=1").json()
         assert status["latest_refresh"] is None if "latest_refresh" in status else True
     _set_stored_tables('["t_sales"]')

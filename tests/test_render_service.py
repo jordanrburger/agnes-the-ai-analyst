@@ -182,3 +182,92 @@ def test_render_jobs_on_duckdb_answer_the_typed_501(tmp_path, monkeypatch):
 
     assert (created.status_code, created.json()["error"]) == (501, "requires_postgres_backend")
     assert (polled.status_code, polled.json()["error"]) == (501, "requires_postgres_backend")
+
+
+def test_a_render_whose_live_data_did_not_load_is_a_finding_not_a_clean_render(jobs):
+    import base64
+
+    shot = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode()
+    pending = {"name": "kpi", "state": "pending", "rows": None, "generation": 1}
+    observed = {"has_data": True, "settled": False, "manifest": {"state": "ready"}, "queries": [pending]}
+    base = {"label": "desktop", "width": 1280, "height": 800, "ready": True, "http_status": 200, "png_b64": shot}
+
+    service._finish("j1", status="done", results=[{**base}], data_applicable=False)
+    service._finish(
+        "j2",
+        status="done",
+        results=[{**base, "live_data": {"runtime": True, "observed": observed, "timed_out": True}}],
+        data_applicable=True,
+    )
+    service._finish("j3", status="done", results=[{**base, "live_data": {"runtime": False}}], data_applicable=True)
+
+    clean, slow, blind = jobs.finished
+    assert clean["outcome"] == "rendered" and clean["report"][0]["live_data"]["state"] == "not_applicable"
+    assert slow["outcome"] == "errors_found"
+    assert slow["report"][0]["live_data"]["queries"][0]["reason"] == "still_running"
+    assert blind["outcome"] == "errors_found" and blind["report"][0]["live_data"]["state"] == "unobservable"
+
+
+def test_a_job_claimed_before_the_switch_went_off_is_cancelled_without_running_or_evidence(jobs, monkeypatch):
+    calls: list[dict] = []
+    monkeypatch.setattr(service, "enabled", lambda: False)
+    monkeypatch.setattr("app.render.runner_client.run", lambda spec, timeout: calls.append(spec) or {"ok": True})
+
+    assert service.execute({"id": "j1", "target_kind": "artifact", "artifact_id": "art1", "config": {}}) == "cancelled"
+
+    assert calls == []
+    assert jobs.finished == [
+        {"status": "cancelled", "outcome": None, "error": "cancelled_switch_off", "report": [], "evidence": []}
+    ]
+
+
+def _shot() -> str:
+    import base64
+
+    return base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode()
+
+
+def test_a_runner_older_than_the_app_reports_unobservable_without_failing_the_render(jobs):
+    base = {"label": "desktop", "width": 1280, "height": 800, "ready": True, "http_status": 200, "png_b64": _shot()}
+
+    service._finish("j1", status="done", results=[{**base}], data_applicable=True)
+
+    (finished,) = jobs.finished
+    assert finished["outcome"] == "rendered"
+    assert finished["report"][0]["live_data"] == {
+        "state": "unobservable",
+        "reason": "runner_without_live_data",
+        "queries": [],
+    }
+
+
+def test_a_render_whose_credential_cannot_be_followed_reports_its_data_as_refused(jobs):
+    base = {"label": "desktop", "width": 1280, "height": 800, "ready": True, "http_status": 200, "png_b64": _shot()}
+
+    service._finish(
+        "j1",
+        status="done",
+        results=[{**base, "live_data": {"runtime": False}}],
+        data_applicable=True,
+        data_unbound=True,
+    )
+
+    (finished,) = jobs.finished
+    assert finished["outcome"] == "errors_found"
+    assert finished["report"][0]["live_data"]["reason"] == "credential_not_bindable"
+
+
+def test_the_runner_gets_the_jobs_absolute_deadline_and_the_capture_reserve(jobs, monkeypatch):
+    sent: list[dict] = []
+    monkeypatch.setattr(service, "_targets", lambda job, cfg: ([], service.plan_for_reader("https://hub.example.com")))
+    monkeypatch.setattr(
+        "app.render.runner_client.run", lambda spec, timeout: sent.append(spec) or {"ok": True, "results": []}
+    )
+
+    service.execute({"id": "j1", "config": {}, "deadline_at": "2026-12-01T12:00:00+00:00"})
+
+    from datetime import UTC, datetime
+
+    assert sent[0]["deadline_at"] == datetime(2026, 12, 1, 12, tzinfo=UTC).timestamp()
+    assert sent[0]["capture_reserve_s"] == 10
+    assert sent[0]["live_data"] is False

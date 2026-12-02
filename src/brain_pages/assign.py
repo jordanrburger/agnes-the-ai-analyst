@@ -112,15 +112,15 @@ LONE_FACT_RULE = "A topic needs at least 3 items: put a lone fact into the neare
 ONE_SUBJECT_RULE = (
     "A topic covers exactly one subject. Never file a fact under a topic about a different subject to fill it up, "
     'and never make a catch-all topic such as "Other", "General guidelines" or "Miscellaneous": when no listed '
-    "topic covers a fact's subject, start a new topic for it, even with one item; a topic becomes a page once it "
-    "has 3 items. "
+    "topic covers a fact's subject, start a new topic for it, even with one item; a topic with fewer than 3 items is shown on "
+    "the General page until it has 3. "
 )
 DOMAIN_AREA_RULE = "Areas: name an area after the items' memory domain when one fits. Otherwise group"
 FUNCTION_AREA_RULE = "Areas: memory domains are only a hint. Group"
 MIXED_TOPIC_RULE = (
     "A listed topic whose items cover unrelated subjects, as its listed item titles show, is clearly wrong: split it "
-    "into one topic per subject, as many topics as it needs; a topic with fewer than 3 items waits off the pages "
-    "until it has 3. "
+    "into one topic per subject, as many topics as it needs; a topic with fewer than 3 items is shown on the "
+    "General page until it has 3. "
 )
 RESTRUCTURE_LEAD = "Restructures: only when the listed structure is clearly wrong"
 MAX_LISTED_TITLES = 30

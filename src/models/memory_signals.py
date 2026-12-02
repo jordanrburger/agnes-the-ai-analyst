@@ -277,7 +277,7 @@ class MemorySignalPlacement(Base):
             name="ck_memory_signal_placements_place",
         ),
         CheckConstraint(
-            "subject_kind IS NULL OR subject_kind IN ('existing_table', 'new_table', 'access')",
+            "subject_kind IS NULL OR subject_kind IN ('existing_table', 'new_table', 'access', 'document')",
             name="ck_memory_signal_placements_subject_kind",
         ),
         Index("ix_memory_signal_placements_place_settled", "place", "settled_at"),

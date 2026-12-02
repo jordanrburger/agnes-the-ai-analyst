@@ -1249,6 +1249,88 @@ with "Reload the page to filter these numbers". A switched-off control or
 click-to-filter source carries `data-agnes-filter-off="sign_in"` or
 `"disconnected"`.
 
+**Live data in a render.** A render of an artifact version (`artifact_render`,
+`agnes render`, `POST /api/render-jobs`) opens the page with a data token of
+its own: read-only, bound to the running render job (`bnd.sb = "render"`), and
+alive only while that job runs, its caller can still read the artifact and the
+credential that asked for the render is still live. The job records that
+credential when it is queued (its verified claims and the digest of the token,
+never the token) and every page grant, media request and data call replays
+them through the same decision normal sign-in takes
+(`app.auth.pat_resolver.resolve_verified_claims`): expiry, signing out, a
+revoked PAT or ancestor, a revoked or expired MCP connector token, a paused or
+deleted agent, a yielded task. The credential must still resolve to the same
+caller the render was asked for, so a record cannot be moved to another job.
+A render asked for from a chat also ends when that chat is archived or
+deleted, and a chat-runner token also ends when its person signs out. The
+recorded claims are trusted server state, not a signed credential: whoever can
+write the render job row can rebind it. A Storage API token is verified against Keboola on every request and
+has no local record, so a render it asks for gets no data token and reports
+live data as `refused` with `reason: credential_not_bindable`. The data routes answer the
+token with exactly the caller's authority: a person reads as themselves,
+narrowed to the credential surface recorded when the render was asked for (a
+`stack` PAT stays `stack`) and, when the request came from a conversation, to
+that conversation's audience (`reader_session_id`); an agent reads with its
+current authority intersection, and in `viewer` mode it is refused
+(`403 principal_not_supported`), as on `GET /api/artifacts/{id}/data/{name}`,
+because viewer rows belong to each person. The token reads only when the
+rendered version's query set is the one live data comes from; rendering an
+older version with other queries answers `409 version_not_current`, reported as
+`refused`, so a historical render never reads the current queries. It may run
+filtered reads (`POST /p/{s}/data/{name}/runs`) in both modes and never
+refreshes a `shared` snapshot.
+
+The helper counts every `Agnes.data` and `Agnes.run` request as one
+generation. The report components report, per element, whether they drew
+their latest request and each query's outcome, a refusal they decided on their
+own (a filter the query does not take) included; a request an element
+replaced is no longer counted. `Agnes.settled()` says whether every request of
+author code has answered and every component has drawn, and the state of each
+query (`ready`, `failed`, `refused`, `timed_out`, `pending` while an element
+that shows it has not drawn, `not_requested` for one the page never asked for);
+an answer that carries no rows because the snapshot is unavailable or withheld
+is `failed` with its reason. A later request of a query from author code
+(`Agnes.run` with other parameters) replaces the earlier one, and any change
+in what a component shows moves the generation.
+
+`live_data` is the page's own account of itself: the render reads
+`window.Agnes.settled()` from the page, and author code in the same page can
+change what it says. It catches live data that did not load; it never proves
+that the numbers on the page are right.
+
+The render waits for two settled observations at the same generation inside
+one deadline, the job's own deadline from the moment it was claimed, which the
+runner passes to the browser; navigation, the network-idle wait, the data
+wait and each screenshot are capped by it, and `render.capture_reserve_seconds`
+stays free for each viewport still to capture. It checks the generation right
+before and after each screenshot and, when it moved, waits and captures once
+more. It reports `live_data` per viewport and for the whole render: `ready`,
+`partial`, `unstable` (the data kept changing), `refused`, `failed`,
+`timed_out` (queries still running carry `reason: still_running`),
+`unobservable` (the page has no helper) or `not_applicable` (no live data, or
+a URL render). A failed or refused manifest stays a finding even when single
+queries answered. Anything but `ready` or `not_applicable` makes the outcome
+`errors_found`, except `unobservable` with `reason: runner_without_live_data`:
+a render runner older than the app reports no live data, which is shown but
+not counted as a finding. In an artifact-version render (not a URL render),
+requests the live-data helper itself makes (it marks them with an
+`X-Agnes-Runtime: 1` header) to its own artifact's
+live-data routes (`/p/{share}/data` and below, on the reader host) are not
+listed as failed requests or console errors: their outcome is in `live_data`
+per query, which tells failed, refused and withheld apart. Every other request,
+author code's own fetches to those routes included, is reported as usual, and
+every manifest load, later reloads included, records its outcome in
+`live_data`. When no time is left
+to read the page's live data, the viewport reports `timed_out` with reason
+`no_time_to_check`; each viewport's data wait is capped at its fair share of
+the time left, so waiting never costs a later viewport its screenshot. Console messages and failed-request addresses the
+render collects have tokens (JWT-shaped values, bearer values, token query
+parameters) replaced with `REDACTED`. A finished render's report stays
+readable to its caller for its retention period, also after the
+`artifact_content_and_design_separation` switch is turned off; new renders are
+then refused, and a render claimed but not yet started is cancelled
+(`cancelled_switch_off`) without opening the page or storing screenshots.
+
 **Reader-filtered runs of verified-metric entries.** A metric entry in
 `queries.json` can opt in with `"reader_filters": ["region", ...]` and
 `"reader_time_range": true`; publishing validates the names against the
@@ -5998,7 +6080,50 @@ link**; the created thread and reply carry `url`. A link grants no access.
   separate answer: a `view` code is minted with a signed frame ticket bound to
   the same credential binding, and `data-status` with that ticket says
   `connected`, `disconnected` (with the reason) or `unknown`; the viewer never
-  infers it. `GET /api/artifacts/{id}/data-progress` reads the reader's own
+  infers it. Scripts and agents read the same state, per query and without
+  the frame, from `GET /api/artifacts/{id}/live-data-status` (`agnes artifact
+  data-status`, MCP `artifact_data_status`), which needs only the `artifacts`
+  switch, not `artifact_viewer`: the same service and authority rule, plus
+  `scope` (`shared`, `personal`, `none`) and a `reason` that tells
+  `never_run` (shared) and `no_kept_result` (personal: per-reader results
+  expire, so an empty cache cannot prove nothing ran) from
+  `not_observable_to_this_credential` (a personal access token or an agent on
+  a per-reader artifact), `held` and `no_live_data`. A query whose result is
+  not shown to the caller (data approvals, a revoked metric approval, a lapsed
+  certification, a passed time bound, passthrough BigQuery) is `withheld`, with
+  its counts and both timings hidden wherever its rows are, in the manifest,
+  the snapshot and the status alike (per-reader results included), and the
+  status's `withheld` list names it while its stamps stay out of the freshness
+  summary. A per-reader result the serve-time access check removes (a lost
+  grant, a changed rule, a passed time bound) keeps its existing `row_count`
+  of 0 in the manifest and is marked `withheld` with its timing hidden; the
+  data status reports no count for any withheld query; a row-cap failure
+  keeps its attempt timing in both views and has no
+  result duration unless the result is withheld. Metric verification reads
+  each approval and metric once per request.
+  Live data belongs to one version, `served_version` (the default); asking for
+  another answers `scope: none` with `version_not_current` (or `held`) rather
+  than labelling that version's numbers as another's.
+  With `artifacts` off it answers 404. Each query carries two timings, on a
+  monotonic clock: `result_duration_ms`, the run that produced the result
+  shown, and `last_attempt_duration_ms` with `last_attempt_status`, the latest
+  attempt, failed ones included, so a failed 60 s retry never relabels a
+  2 s result it keeps. Shared mode stores them on the snapshot row
+  (`artifact_data_snapshots`, migration `0723`); per-reader mode keeps them
+  in the cached result entries it already writes, for plain SQL, certified
+  queries with MCP inputs and queries over fetches (a fetch-derived query
+  reports the shared fetch time plus its own SQL, measured per query in the
+  SQL child; without that measurement, the whole run). Every replacement after
+  execution (a re-check, an access change, a late commit, a full cache) keeps
+  the measured attempt and marks it `failed`. A result shown is `succeeded`
+  even when its fetches were incomplete (`complete: false` says so); a query a
+  stopped or progressive run never computed keeps its earlier entry and
+  timing, and one the run stopped before computing is `failed`. A filtered or
+  parameterized run carries its own. A result computed before this has
+  `null`, never `0`; a cached result keeps its original duration, and
+  `stale_seconds` gives its age. `artifact_data`, `artifact_query` and the
+  run results carry the same three fields.
+  `GET /api/artifacts/{id}/data-progress` reads the reader's own
   fetch run. Both answer `Cache-Control: private, no-store` and never queue a
   security review; the refresh itself stays with the frame's own token.
   *Local stack:* a reader host named `localhost` or `*.localhost` (other than the main site's own host) takes its
@@ -7723,7 +7848,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`), `artifact_share_check` (who would get the live data; `artifact_share(skip_uncovered=True)` saves the rest) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
-| Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads`, `artifact_visits`, `artifact_utm_link` |
+| Live data and readership | `artifact_data`, `artifact_data_status`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads`, `artifact_visits`, `artifact_utm_link` |
 | Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source/html, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
