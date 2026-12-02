@@ -39,3 +39,107 @@ test_content_collections.py::test_near_limit_file_is_processed[png]:
   issue: keboola/agnes-the-ai-analyst#6835
   note: a near-limit image is sent to the vision model whole and refused for exceeding the provider request size
   match: 'vision call failed, image not transcribed: .*request size \(\d+ bytes\) exceeds'
+test_content_collections.py::test_shared_collection_is_processed:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_search_visibility_per_persona[owner]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_search_visibility_per_persona[grantee]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_search_visibility_per_persona[admin]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_search_visibility_per_persona[ungranted]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_read_visibility_per_persona[owner]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_read_visibility_per_persona[grantee]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_read_visibility_per_persona[admin]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_read_visibility_per_persona[ungranted]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_reader_grantee_cannot_change_files:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_editor_grantee_can_upload_reingest_and_delete:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_grantee_cannot_rename_or_delete_the_collection:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_non_admin_owner_can_query_own_tabular_upload:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_collections.py::test_mcp_search_and_read_match_rest:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_knowledge.py::test_knowledge_search_finds_planted_tokens[owner]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_knowledge.py::test_knowledge_search_finds_planted_tokens[grantee]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_knowledge.py::test_knowledge_search_finds_planted_tokens[admin]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_knowledge.py::test_knowledge_search_finds_planted_tokens[ungranted]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_knowledge.py::test_digest_is_created_over_the_collection:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_knowledge.py::test_digest_content_gate_before_generation:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_knowledge.py::test_digest_generated_content_is_readable_by_grantee:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_knowledge.py::test_digest_delete_removes_it:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_knowledge.py::test_knowledge_artifact_downloads_with_planted_content[grantee]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_knowledge.py::test_knowledge_artifact_downloads_with_planted_content[admin]:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_knowledge.py::test_knowledge_artifact_downloads_for_non_admin_owner:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
+test_content_knowledge.py::test_knowledge_artifact_is_refused_to_ungranted:
+  issue: TEAG-3169
+  note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
+  match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"

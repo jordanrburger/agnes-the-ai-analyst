@@ -1462,7 +1462,12 @@ browser on the Agnes server and gives back:
 - the errors the page logged to its console and the scripts that failed;
 - requests that failed or answered with an error;
 - whether the page finished loading or ran out of time, the address it ended
-  on, and whether it is wider than the screen.
+  on, and whether it is wider than the screen;
+- for an artifact with live data, whether its numbers loaded. The render waits
+  for the data the page shows, within its time limit, and lists each query as
+  loaded, refused, failed, still running or not asked for by the page. A render
+  whose data did not load counts as having errors, so "no errors" never hides a
+  card that says Unavailable.
 
 An artifact render is tied to the exact version and its content hash, so you
 know which version the screenshots show.
@@ -1484,6 +1489,12 @@ browser at a few sizes can miss layouts, interactions and slow content.
 - An artifact version opens with **your own** read access. When an agent
   asks, it opens with the agent's access, never more than the person it works
   for. If you lose access while a render runs, the page does not open.
+- Live data in a render reads with the same access: your own rows when the
+  artifact shows each reader their own data, and never more. An agent's render
+  shows shared data the agent may read; data that belongs to each reader is
+  reported as refused for an agent. If you sign out or revoke the token you
+  asked with while a render runs, its data stops. A render of an older version
+  whose queries differ from the current ones reports its data as refused.
 - A web address opens with **no Agnes sign-in at all**, and only where your
   instance lets agent sandboxes reach: addresses inside your network and
   cloud metadata services are always refused. When sandbox internet access is
@@ -1655,6 +1666,14 @@ settings until you choose **Save data settings**.
 When a password is set or changed on the link, pages that are already open
 stop getting live data at once, except for the owner and Editors; readers
 reload the page and enter the password to continue.
+
+To see whether each query of a report loaded and how long it took, run
+`agnes artifact data-status ARTIFACT` or ask an assistant. It lists every
+query with its state, its row count, when it last ran, how long the run
+behind the numbers shown took and how the latest attempt went, a failed one
+included. It never runs a query. Numbers each reader computes for
+themselves appear only in that person's own browser, so a personal access
+token or an assistant sees that they cannot be observed, not that nothing ran.
 
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.

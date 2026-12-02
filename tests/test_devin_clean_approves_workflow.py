@@ -6,6 +6,8 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -104,6 +106,22 @@ esac
 """
 
 
+@cache
+def system_date_parses_iso() -> bool:
+    probe = ["date", "-u", "-d", "2020-01-01T00:00:00Z", "+%s"]
+    return subprocess.run(probe, capture_output=True, check=False).returncode == 0
+
+
+GNU_DATE_SHIM = f"""#!{sys.executable}
+import datetime, os, sys
+args = sys.argv[1:]
+if len(args) != 4 or args[:2] != ["-u", "-d"] or args[3] != "+%s":
+    os.execv({shutil.which("date")!r}, ["date", *args])
+moment = datetime.datetime.fromisoformat(args[2])
+print(int((moment if moment.tzinfo else moment.replace(tzinfo=datetime.timezone.utc)).timestamp()))
+"""
+
+
 def bridge_step() -> dict:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     return next(step for step in workflow["jobs"]["bridge"]["steps"] if "run" in step)
@@ -182,6 +200,10 @@ def run_bridge(
     gh = fake_bin / "gh"
     gh.write_text(FAKE_GH, encoding="utf-8")
     gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+    if not system_date_parses_iso():
+        date = fake_bin / "date"
+        date.write_text(GNU_DATE_SHIM, encoding="utf-8")
+        date.chmod(date.stat().st_mode | stat.S_IEXEC)
     pr = {
         "data": {
             "repository": {

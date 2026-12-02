@@ -80,6 +80,7 @@ from src.issue_connectors import (
     violates,
     withheld_from_connectors,
 )
+from src.models.issue_reports import MAX_UPLOADS_PER_COMMENT
 from src.repositories import access_token_repo, issue_connectors_repo, user_groups_repo, users_repo
 from src.repositories.issue_connectors_pg import AckRefused, AnswersFirstTaken, ConnectorNameTaken
 from src.repositories.issue_reports_pg import (
@@ -106,9 +107,12 @@ def _refusal(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"detail": {"error": code, "message": message}})
 
 
+def _content_type(request: Request) -> str:
+    return request.headers.get("content-type", "").split(";")[0].strip().lower()
+
+
 async def _read_json_body(request: Request) -> JSONResponse | None:
-    media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if media_type != "application/json":
+    if _content_type(request) != "application/json":
         return _refusal(415, "unsupported_media_type", "Send the request body as application/json.")
     too_large = _refusal(413, "payload_too_large", "The request body is over 1 MiB.")
     declared = request.headers.get("content-length")
@@ -128,9 +132,11 @@ async def _read_json_body(request: Request) -> JSONResponse | None:
 class _ConnectorRoute(APIRoute):
     def get_route_handler(self) -> Any:
         handler = super().get_route_handler()
+        reads_json = self.body_field is not None
+        invalid_message = "The request body is not valid." if reads_json else "The request is not valid."
 
         async def answer(request: Request) -> Response:
-            if request.method in ("POST", "PUT", "PATCH"):
+            if reads_json and request.method in ("POST", "PUT", "PATCH"):
                 refused = await _read_json_body(request)
                 if refused is not None:
                     return refused
@@ -140,7 +146,7 @@ class _ConnectorRoute(APIRoute):
             except RequestValidationError as exc:
                 keep = ("loc", "msg", "type")
                 errors = [{k: error[k] for k in keep if k in error} for error in exc.errors()]
-                detail = {"error": "invalid_payload", "message": "The request body is not valid.", "errors": errors}
+                detail = {"error": "invalid_payload", "message": invalid_message, "errors": errors}
                 return JSONResponse(status_code=400, content=jsonable_encoder({"detail": detail}))
             finally:
                 reset_capped_for_request(capped)
@@ -154,6 +160,14 @@ connector_router = APIRouter(
     dependencies=[Depends(require_issue_connector)],
     route_class=_ConnectorRoute,
 )
+
+_RAW_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+    }
+}
+
 
 _CAP = Field(default=None, ge=1, le=MAX_CAP_PER_MIN)
 _TTL = Field(
@@ -529,6 +543,11 @@ class ConnectorReportCreate(BaseModel):
     body: str = Field(min_length=1, max_length=BODY_MAX_LENGTH)
     context: dict[str, Any] | None = None
     thread_url: ThreadUrl = _THREAD_URL
+    expect_screenshot: bool = Field(
+        default=False,
+        description="A screenshot follows on `PUT /reports/{report_id}/screenshot`; the report waits for it before "
+        "it goes on to the support tracker.",
+    )
 
 
 class ConnectorReportRef(BaseModel):
@@ -555,7 +574,16 @@ class ConnectorCommentCreate(BaseModel):
         min_length=1, max_length=MESSAGE_ID_MAX_LENGTH, description="The comment's idempotency key."
     )
     poster: ConnectorPoster
-    body: str = Field(min_length=1, max_length=BODY_MAX_LENGTH)
+    body: str = Field(
+        default="", max_length=BODY_MAX_LENGTH, description="May be empty when `attachment_count` announces files."
+    )
+    attachment_count: int = Field(
+        default=0,
+        ge=0,
+        le=MAX_UPLOADS_PER_COMMENT,
+        description="Files that follow on `POST /comments/{comment_id}/uploads`; the comment waits for them before "
+        "it goes on to the support tracker.",
+    )
     verdict: Literal["resolved", "escalate", "none"] | None = Field(
         default=None,
         description="What a reporter's or participant's reply to an automated answer means, on a report waiting "
@@ -753,6 +781,7 @@ async def file_connector_report(
             source_surface=SOURCE_SURFACE,
             page_url=None,
             context=_connector_context(connector, payload.context, request),
+            expect_screenshot=payload.expect_screenshot,
         )
 
     try:
@@ -868,8 +897,8 @@ async def add_connector_comment(
         return replay
     if await run_in_threadpool(_over_cap, connector, "comment", connector["comment_cap_per_min"]) is not None:
         raise await run_in_threadpool(_refuse_comment, connector)
-    body = _clean(payload.body)
-    if body is None:
+    body = _clean(payload.body) or ""
+    if not body and not payload.attachment_count:
         raise _invalid("body is required.")
     matched, kind = await run_in_threadpool(_comment_author, connector, link, row, payload)
     if payload.verdict is not None and kind not in ("reporter", "participant"):
@@ -905,6 +934,7 @@ async def add_connector_comment(
             body=body,
             in_transaction=write,
             verdict=payload.verdict,
+            attachments_expected=payload.attachment_count,
         )
 
     try:
@@ -955,6 +985,140 @@ async def add_connector_comment(
         background.add_task(send_pending_participants, issue_id=row["id"])
     await after_comment(background, repo, row, comment, kind=kind, author_id=comment["author_id"], hold_effect=effect)
     return ConnectorCommentAdded(comment_id=comment["id"], verdict_applied=applied)
+
+
+class ConnectorUploadAdded(BaseModel):
+    id: str
+    comment_id: str
+    filename: str
+    media_type: str
+    size_bytes: int
+
+
+def _own_comment(connector: dict[str, Any], comment_id: str, repo: Any) -> dict[str, Any]:
+    missing = connector_error(404, "comment_not_found", "No comment this connector added has that id.")
+    issue_id = issue_connectors_repo().inbound_comment_issue(connector["id"], comment_id)
+    if issue_id is None:
+        raise missing
+    row, comment = repo.get(issue_id), repo.get_comment(comment_id)
+    if row is None or comment is None:
+        raise missing
+    if not comment.get("attachments_expected"):
+        raise connector_error(
+            409, "uploads_not_expected", "Announce the files with attachment_count when adding the comment."
+        )
+    if comment.get("external_comment_id"):
+        raise connector_error(409, "already_sent", "The comment has gone on to the support tracker without this file.")
+    if comment.get("external_error"):
+        raise connector_error(
+            409, "comment_refused", "The support tracker refused the comment; files cannot follow it."
+        )
+    return row
+
+
+def _octet_stream(request: Request) -> None:
+    if _content_type(request) != "application/octet-stream":
+        raise connector_error(415, "unsupported_media_type", "Send the file's bytes as application/octet-stream.")
+
+
+@connector_router.post(
+    "/comments/{comment_id}/uploads", status_code=201, response_model=ConnectorUploadAdded, openapi_extra=_RAW_BODY
+)
+async def upload_connector_comment_file(
+    comment_id: str,
+    request: Request,
+    background: BackgroundTasks,
+    filename: str = Query(max_length=1024),
+    media_type: str | None = Query(default=None, max_length=255),
+    connector: dict = Depends(require_issue_connector),
+    repo: Any = Depends(_issues_repo),
+) -> ConnectorUploadAdded:
+    """Attach one file to a comment this connector added with `attachment_count`, on a report it filed or carries.
+    The body is the file's bytes, sent as `application/octet-stream`; its name and type go in `filename` and
+    `media_type`. The caps of a comment upload in the web app: at most 5 files a comment (`400 too_many_uploads`) and
+    the instance's upload size (`413 upload_too_large`). Each call adds a file, a retry included.
+    `404 comment_not_found` for any other comment, `409 uploads_not_expected` for a comment that announced no files,
+    `409 already_sent` once the comment has gone on to the support tracker, `409 comment_refused` once it has
+    refused it, `409 comment_sending` while it is being sent (retry), `415 unsupported_media_type`,
+    `400 empty_upload`, `400 missing_filename`, `400 filename_too_long`, `409 replies_closed`,
+    `409 marked_duplicate`."""
+    from app.api.issues import refuse_closed_thread, store_comment_upload, upload_filename
+
+    _octet_stream(request)
+    name = upload_filename(filename)
+    row = await run_in_threadpool(_own_comment, connector, comment_id, repo)
+    try:
+        await run_in_threadpool(refuse_closed_thread, repo, row)
+    except HTTPException as refused:
+        if isinstance(refused.detail, dict) and refused.detail.get("error") == "marked_duplicate":
+            refused.detail = {k: v for k, v in refused.detail.items() if k != "hint"}
+            raise await _with_original(refused, connector["id"], row["id"], request) from None
+        raise
+    upload = await store_comment_upload(
+        repo,
+        request,
+        background,
+        row,
+        comment_id,
+        name,
+        media_type,
+        user_id=connector["service_account_id"],
+        fenced=True,
+        connector_id=connector["id"],
+    )
+    return ConnectorUploadAdded(**upload)
+
+
+_SCREENSHOT_REFUSALS = {
+    "missing": (404, "unknown_report", "This connector filed no report with that id."),
+    "not_expected": (409, "screenshot_not_expected", "File the report with expect_screenshot first."),
+    "taken": (409, "screenshot_taken", "This report already has its screenshot."),
+    "sent": (409, "already_sent", "The report has gone on to the support tracker without it."),
+    "late": (409, "screenshot_too_late", "The report stopped waiting for its screenshot."),
+}
+
+
+def _filed_report_id(connector: dict[str, Any], report_id: str) -> str:
+    link = issue_connectors_repo().link_by_issue(connector["id"], report_id)
+    if link is None or link["role"] != "origin":
+        raise connector_error(*_SCREENSHOT_REFUSALS["missing"])
+    return str(link["issue_id"])
+
+
+@connector_router.put(
+    "/reports/{report_id}/screenshot", status_code=204, response_class=Response, openapi_extra=_RAW_BODY
+)
+async def put_connector_screenshot(
+    report_id: str,
+    request: Request,
+    connector: dict = Depends(require_issue_connector),
+    repo: Any = Depends(_issues_repo),
+) -> Response:
+    """Attach the screenshot of a report this connector filed with `expect_screenshot`, once. The body is a PNG,
+    JPEG, WebP or GIF image of at most 3 MiB, sent as `application/octet-stream` and stored as a PNG.
+    `404 unknown_report` for a report it did not file, `409 screenshot_not_expected` for one filed without
+    `expect_screenshot`, `409 screenshot_taken` once it has one, `409 already_sent` once it has gone on to the
+    support tracker, `409 screenshot_too_late` past 14 minutes after filing, `415 unsupported_media_type`,
+    `413 screenshot_too_large`, `400 screenshot_not_image`."""
+    from app.api.issues import expected_screenshot_refusal, store_expected_screenshot, streamed_screenshot
+
+    _octet_stream(request)
+    issue_id = await run_in_threadpool(_filed_report_id, connector, report_id)
+    early = await run_in_threadpool(expected_screenshot_refusal, repo, issue_id)
+    if early is not None:
+        raise connector_error(*_SCREENSHOT_REFUSALS[early])
+    png = await streamed_screenshot(request)
+    refused = await run_in_threadpool(store_expected_screenshot, repo, issue_id, png)
+    if refused is not None:
+        raise connector_error(*_SCREENSHOT_REFUSALS[refused])
+    await run_in_threadpool(
+        log_safe,
+        user_id=connector["service_account_id"],
+        action="issue.screenshot",
+        resource=issue_id,
+        params={"bytes": len(png), "connector_id": connector["id"]},
+    )
+    return Response(status_code=204)
 
 
 class ConnectorResolve(BaseModel):

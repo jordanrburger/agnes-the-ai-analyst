@@ -19,6 +19,7 @@ from app.api.agent_schedules import (
 from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import require_human_credential, require_session_token
+from app.services.chat_connections import agent_display_name
 from app.chat.schedule_tools import (
     APP_GRANT_PREFIX,
     MAX_SCHEDULE_APPS,
@@ -383,7 +384,7 @@ def _view(row: dict[str, Any], agent: dict[str, Any] | None = None) -> dict[str,
     return {
         "id": row["id"],
         "agent_id": row["agent_id"],
-        "agent_name": agent.get("name"),
+        "agent_name": agent_display_name(agent),
         "agent_slug": agent.get("slug"),
         "action": row["action"],
         "name": row["name"],
@@ -771,7 +772,7 @@ def list_agent_schedules(principal: tuple[str, str, str] = Depends(require_repor
     proposals = agent_schedule_proposals_repo().list_recent(agent_id, caller_user_id, RECENT_PROPOSALS_SHOWN)
     return {
         "agent_id": agent_id,
-        "agent_name": agent.get("name"),
+        "agent_name": agent_display_name(agent),
         "owner_timezone": owner_tz,
         "schedules": items,
         "proposals": [_view(p, agent) for p in proposals],

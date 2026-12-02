@@ -636,6 +636,16 @@ document.addEventListener("DOMContentLoaded", () => {
   Nothing ran at publish, so nobody checked the row cap: open the link as a
   signed-in reader at the published defaults and confirm the panels load, or
   count the rows with `agnes query` first.
+- Both: `artifact_data_status(id)` (`agnes artifact data-status ID`)
+  says per query whether it loaded (`state`: `ready`, `withheld`,
+  `failed`, `refused`, `not_run`) and how long it took:
+  `result_duration_ms` for the run behind the numbers shown,
+  `last_attempt_duration_ms` and `last_attempt_status` for the latest
+  attempt, failed ones included. It never runs a query. `scope: none`
+  with `reason: not_observable_to_this_credential` means the numbers
+  are per reader and only that person's own browser sees them;
+  `reason: never_run` means nothing ran yet; `no_kept_result` means none
+  of your own results is kept (nothing ran, or it expired).
 - Both: open the page and check the console for CSP errors.
 
 ### Check that the numbers agree

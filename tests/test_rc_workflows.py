@@ -435,8 +435,15 @@ def _rerun_junit(path: Path, outcomes: dict[str, str]) -> None:
     path.write_text(f'<testsuites><testsuite name="s">{cases}</testsuite></testsuites>')
 
 
+@functools.cache
+def _bash_has_mapfile() -> bool:
+    return subprocess.run(["bash", "-c", "type mapfile"], capture_output=True, check=False).returncode == 0
+
+
 def _run_step(job: str, step_id: str, cwd: Path, instance: str) -> str:
     script = next(step for step in _steps(job) if step.get("id") == step_id)["run"]
+    if "mapfile" in script and not _bash_has_mapfile():
+        pytest.skip("the step uses mapfile, which needs bash 4 or newer on PATH; macOS ships bash 3.2")
     bin_dir = cwd / "bin"
     bin_dir.mkdir(exist_ok=True)
     for name in ("python", "python3"):

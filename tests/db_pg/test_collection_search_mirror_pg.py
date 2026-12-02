@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import types
 from importlib.machinery import ModuleSpec
@@ -11,6 +12,7 @@ from src.artifacts.search_models import builtin_config_for
 from src.ingest.embeddings import embedding_dimension
 from src.repositories import corpus_chunks_repo
 from src.search import collection_mirror
+from tests.helpers.read_scope import collection_scope
 
 pytestmark = [pytest.mark.pg_only, pytest.mark.usefixtures("search_index_mirror_on")]
 
@@ -287,3 +289,57 @@ def test_a_removal_still_reaches_the_index_while_the_switch_is_off(pg_app):
 
     sharepoint_collection_consolidation_repo().consolidate(source_ids=["col_b"], target_id="col_a")
     assert {d.owner_ref for d in _docs(pg_app).values()} == {"col_a"}
+
+
+def _read_index(on):
+    from pathlib import Path
+
+    import yaml
+
+    from app.instance_config import reset_cache
+
+    path = Path(os.environ["STATE_DIR"]) / "instance.yaml"
+    config = yaml.safe_load(path.read_text())
+    config["features"][collection_mirror.SWITCH] = on
+    path.write_text(yaml.safe_dump(config))
+    reset_cache()
+
+
+def test_search_from_the_one_index_finds_what_the_chunk_table_finds_and_only_a_matching_copy(pg_app):
+    repo = corpus_chunks_repo()
+    vector = [0.1] * embedding_dimension()
+    repo.add_many(
+        [
+            _chunk("cf_1", 0, "alpha budget plan", embedding=vector),
+            _chunk("cf_1", 1, "beta budget review"),
+            _chunk("cf_2", 0, "gamma budget notes", corpus="col_b"),
+        ]
+    )
+    first, second = _ids(pg_app, "cf_1")
+    scope = collection_scope(["col_a"])
+
+    def found(query, limit=10):
+        return [row["id"] for row in repo.search_candidates(scope, query, limit=limit)]
+
+    chunk_table = (sorted(found("budget")), sorted(found("alpha beta")))
+    assert chunk_table == (sorted([first, second]), sorted([first, second]))
+
+    _read_index(True)
+    assert (sorted(found("budget")), sorted(found("alpha beta"))) == chunk_table
+    assert repo.list_embeddings_for_ids(scope, [first, second]) == {first: pytest.approx(vector)}
+
+    with pg_app.begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_chunks SET embedding = NULL WHERE id = :i"), {"i": first})
+    assert repo.list_embeddings_for_ids(scope, [first]) == {first: pytest.approx(vector)}
+    _read_index(False)
+    assert repo.list_embeddings_for_ids(scope, [first]) == {}
+
+    with pg_app.begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_chunks SET text = 'alpha rewritten' WHERE id = :i"), {"i": first})
+    _read_index(True)
+    assert found("rewritten") == []
+    assert found("alpha") == []
+    assert found("rewritten budget") == [second]
+    _read_index(False)
+    assert found("rewritten") == [first]
+    assert sorted(found("rewritten budget")) == sorted([first, second])

@@ -38,6 +38,6 @@ a8452a68961abe6a96588df148e383e31ba23b58ba202c12a74dded2c8269995  .codex/agents/
 ebae4c8b0bbed3f12f02a69e61cf271f699976c009c55fa7224fc30cbea41168  .codex/agents/agnes-reviewer-architecture.toml
 25ba2da023d769354af2636f360808cfa101d5c0f15921c93c01aa72c80f0eeb  .codex/agents/agnes-reviewer-parity.toml
 0888cedb9efec76096487d48f26e21f37c3003d37279de8ddf5c607d865a462a  .codex/agents/agnes-reviewer-rbac.toml
-5a0334b9026fc920e11ddee18f47e80d2ac23a674542b5c6283b882abec5fabf  .codex/agents/agnes-reviewer-rules.toml
+cf82f904dde51a6849107db1c73192822a307958bb3f50944ff98866c6caf477  .codex/agents/agnes-reviewer-rules.toml
 546362130fd36c0853c1e2aab7defd855d798c48a4acf13522b5f63abd5fb2c0  .codex/agents/agnes-reviewer-security.toml
 bdf078d7ba2f6363ca078ca0d57e0ea8b472b11207660175db1c795828c315e7  .codex/agents/agnes-reviewer-ui.toml

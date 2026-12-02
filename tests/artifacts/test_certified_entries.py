@@ -782,3 +782,21 @@ def test_the_cli_sends_a_relative_date_param_as_an_object():
         "as_of": "today",
         "label": "months_ago:1",
     }
+
+
+def test_a_capped_certified_entry_shows_the_same_timing_in_both_views_after_its_certification_is_revoked(
+    svc, repos, certified, live, runner, limits
+):
+    certified["check"](certified["certify"]())
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+    limits["max_rows_per_query"] = 1
+    runner.default = FakeResult(truncated=True)
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.snapshot(pub, "big")["last_attempt_status"] == "failed"
+    certified["repo"].revoke_active(certified["query"]["id"], "u1", "wrong")
+
+    timing = ("result_duration_ms", "last_attempt_duration_ms", "last_attempt_status")
+    snapshot = live.snapshot(pub, "big")
+    entry = live.manifest_for(pub)["queries"][0]
+    assert snapshot["rows"] == [] and snapshot["result_duration_ms"] is None
+    assert [snapshot[k] for k in timing] == [entry[k] for k in timing]
