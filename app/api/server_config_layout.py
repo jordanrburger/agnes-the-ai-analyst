@@ -8679,7 +8679,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Company memory",
         "tier": "advanced",
-        "help": "Under Brain autopilot. Everyone: company knowledge reaches everyone, and Agnes may widen knowledge "
+        "help": "Under Brain autopilot. Everyone: company knowledge reaches everyone, and the autopilot may widen knowledge "
         "kept for a group, except knowledge in a sensitive domain, holding a secret or from a private conversation. "
         "Run the reach widening once to widen what is already kept for a group.",
         "control": "radio",

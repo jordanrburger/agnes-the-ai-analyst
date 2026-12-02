@@ -11207,8 +11207,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Under Brain autopilot: who company knowledge reaches. groups (default): an item kept for a group "
                 "stays with it, and widening it waits for a person. everyone: new and changed knowledge reaches "
-                "everyone and Agnes may widen an item kept for a group, except an item in a sensitive_domains domain, "
-                "one holding a secret (which Agnes rejects) or one from a private conversation. "
+                "everyone and the autopilot may widen an item kept for a group, except an item in a sensitive_domains domain, "
+                "one holding a secret (which the autopilot rejects) or one from a private conversation. "
                 "POST /api/memory/autopilot/widenings widens the items already kept for a group. Read on every call."
             ),
         },

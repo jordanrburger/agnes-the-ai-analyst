@@ -18,7 +18,7 @@ NARROW_SECRET = "secret"
 NARROW_PRIVATE_SOURCE = "private_source"
 NARROW_DELETED_DOMAIN = "deleted_domain"
 WIDENED_BY = "agnes-autopilot"
-SECRET_REASON = "It holds a secret, such as a key, a token or a password, so Agnes does not keep it for everyone."
+SECRET_REASON = "It holds a secret, such as a key, a token or a password, so it is not kept for everyone."
 
 
 def autopilot_reach() -> str:
