@@ -92,14 +92,6 @@ case "$cmd" in
                             '3469; 0 16411 TABLE DATA public corpus_chunk_vectors agnes' \
                             '3468; 0 16407 INDEX public idx_corpus_chunks_text_fts agnes'
                         ;;
-                    *" --section=post-data "*)
-                        [ "${FAKE_POST_DATA_FAIL:-0}" = "1" ] && exit 1
-                        printf '%s\n' \
-                            'ALTER TABLE ONLY public.corpus_chunk_vectors' \
-                            '    ADD CONSTRAINT corpus_chunk_vectors_chunk_id_fkey FOREIGN KEY (chunk_id) REFERENCES public.corpus_chunks(id) ON DELETE CASCADE;' \
-                            'ALTER TABLE ONLY public.corpus_chunks' \
-                            '    ADD CONSTRAINT corpus_chunks_file_id_fkey FOREIGN KEY (file_id) REFERENCES public.corpus_files(id) ON DELETE CASCADE;'
-                        ;;
                     *" -L "*)
                         if grep -qE 'TABLE DATA public corpus_chunk_vectors ' "$TRANSCRIPT.list" \
                             && ! grep -qE 'TABLE DATA public corpus_chunks ' "$TRANSCRIPT.list"; then
@@ -118,6 +110,17 @@ case "$cmd" in
                 exit 0
                 ;;
             psql)
+                case " $* " in
+                    *" -d agnes "*)
+                        cat >/dev/null
+                        [ "${FAKE_SKIP_OIDS_FAIL:-0}" = "1" ] && exit 1
+                        skip=""
+                        for arg in "$@"; do case "$arg" in skip=*) skip=" ${arg#skip=} " ;; esac; done
+                        case "$skip" in *" corpus_files "*) echo 16391; echo 16399; echo 16411 ;; *" corpus_chunks "*) echo 16399; echo 16411 ;; esac
+                        case "$skip" in *" users "*) echo 16385 ;; esac
+                        exit 0
+                        ;;
+                esac
                 if [ "${FAKE_PSQL_BAD_OUTPUT:-0}" = "1" ]; then
                     echo "not-a-number"
                 else
@@ -682,7 +685,7 @@ printf 'database:\n  backend: side_car\nbackup:\n  quick_check_skip_table_data: 
 quick_check_run || fail "W: skipping a grandparent table must pass"
 grep -qE 'TABLE DATA public corpus_(files|chunks|chunk_vectors) ' "$transcript.list" && fail "W: tables that reference a skipped table through other tables must be skipped"
 grep -qF 'TABLE DATA public users' "$transcript.list" || fail "W: unrelated tables must stay"
-if FAKE_POST_DATA_FAIL=1 quick_check_run; then fail "W: a dump whose foreign keys cannot be read must fail the check"; fi
+if FAKE_SKIP_OIDS_FAIL=1 quick_check_run; then fail "W: a database whose foreign keys cannot be read must fail the check"; fi
 grep -q '^FAILED ' "$tmp"/data/backups/system-duckdb/*/PG_STATUS || fail "W: PG_STATUS must be FAILED when the foreign keys cannot be read"
 echo "OK: W — the quick check also skips tables that reference a skipped table"
 

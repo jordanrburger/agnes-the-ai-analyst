@@ -188,40 +188,20 @@ agnes_quick_check_skip_tables() {
     printf '%s\n' "${table[*]}"
 }
 
-agnes_quick_check_skip_closure() {
-    awk -v skip="$1" '
-function ident(s) {
-    if (substr(s, 1, 1) == "\"") { s = substr(s, 2); return substr(s, 1, index(s, "\"") - 1) }
-    match(s, /^[A-Za-z0-9_$]+/)
-    return substr(s, 1, RLENGTH)
-}
-function qualified(s,   schema) {
-    schema = ident(s)
-    s = substr(s, length(schema) + (substr(s, 1, 1) == "\"" ? 3 : 1))
-    if (substr(s, 1, 1) != ".") return ""
-    return schema "." ident(substr(s, 2))
-}
-/^ALTER TABLE / { stmt = $0 }
-!/^ALTER TABLE / && stmt != "" { stmt = stmt " " $0 }
-stmt != "" && /;[ \t]*$/ {
-    if (stmt ~ / FOREIGN KEY / && match(stmt, /^ALTER TABLE (ONLY )?/)) {
-        child = qualified(substr(stmt, RLENGTH + 1))
-        if (child != "" && match(stmt, / REFERENCES /)) {
-            parent = qualified(substr(stmt, RSTART + RLENGTH))
-            if (parent != "") { edges++; parents[edges] = parent; children[edges] = child }
-        }
-    }
-    stmt = ""
-}
-END {
-    n = split(skip, names, " ")
-    for (i = 1; i <= n; i++) skipped["public." names[i]] = 1
-    do {
-        grew = 0
-        for (e = 1; e <= edges; e++) if ((parents[e] in skipped) && !(children[e] in skipped)) { skipped[children[e]] = 1; grew = 1 }
-    } while (grew)
-    for (table in skipped) print table
-}' | sort
+agnes_quick_check_skip_oids() {
+    docker exec -i "$POSTGRES_CONTAINER" psql -U agnes -d agnes -X -tA -v ON_ERROR_STOP=1 -v skip="$1" -f - <<'SQL'
+WITH RECURSIVE edges(child, parent) AS (
+    SELECT conrelid, confrelid FROM pg_constraint WHERE contype = 'f'
+    UNION ALL
+    SELECT inhrelid, inhparent FROM pg_inherits
+), skipped(oid) AS (
+    SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = ANY (string_to_array(:'skip', ' '))
+    UNION
+    SELECT edges.child FROM edges JOIN skipped ON edges.parent = skipped.oid
+)
+SELECT oid FROM skipped;
+SQL
 }
 
 agnes_send_alert() {
@@ -313,24 +293,20 @@ pg_restore_canary() {
 }
 
 pg_quick_check() {
-    local dump_file="$1" list_host list_container="/tmp/agnes-quick-check.list" rc=0 skipped
+    local dump_file="$1" work list_container="/tmp/agnes-quick-check.list" rc=0
 
     pg_restore_from_dump "$dump_file" -f /dev/null || return 1
 
-    list_host=$(mktemp) || return 1
-    if ! pg_restore_from_dump "$dump_file" --list > "$list_host" \
-        || ! pg_restore_from_dump "$dump_file" --section=post-data -f - > "$list_host.post-data" \
-        || ! skipped=$(agnes_quick_check_skip_closure "$(agnes_quick_check_skip_tables)" < "$list_host.post-data"); then
-        rm -f "$list_host" "$list_host.post-data"
+    work=$(mktemp -d) || return 1
+    if ! pg_restore_from_dump "$dump_file" --list > "$work/toc" \
+        || ! agnes_quick_check_skip_oids "$(agnes_quick_check_skip_tables)" > "$work/skip-oids" \
+        || ! QUICK_CHECK_SKIP_OIDS="$(cat "$work/skip-oids")" awk -v skipped_out="$work/skipped" 'BEGIN { n = split(ENVIRON["QUICK_CHECK_SKIP_OIDS"], oids, "\n"); for (i = 1; i <= n; i++) if (oids[i] ~ /^[0-9]+$/) skipped[oids[i]] = 1; printf "" > skipped_out } $4 == "TABLE" && $5 == "DATA" && ($3 in skipped) { name = $6 "." $7; for (i = 8; i < NF; i++) name = name " " $i; print name > skipped_out; next } { print }' "$work/toc" > "$work/filtered" \
+        || ! docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container" < "$work/filtered"; then
+        rm -rf "$work"
         return 1
     fi
-    echo "quick check skips the rows of: ${skipped//$'\n'/, }"
-    if ! QUICK_CHECK_SKIPPED="$skipped" awk 'BEGIN { n = split(ENVIRON["QUICK_CHECK_SKIPPED"], names, "\n"); for (i = 1; i <= n; i++) skipped[names[i]] = 1 } { table = $7; for (i = 8; i < NF; i++) table = table " " $i } !(NF >= 8 && $4 == "TABLE" && $5 == "DATA" && (($6 "." table) in skipped))' "$list_host" > "$list_host.filtered" \
-        || ! docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container" < "$list_host.filtered"; then
-        rm -f "$list_host" "$list_host.post-data" "$list_host.filtered"
-        return 1
-    fi
-    rm -f "$list_host" "$list_host.post-data" "$list_host.filtered"
+    echo "quick check skips the rows of: $(LC_ALL=C sort "$work/skipped" | paste -sd, - | sed 's/,/, /g')"
+    rm -rf "$work"
 
     pg_restore_canary "$dump_file" "$QUICK_CHECK_DB" -L "$list_container" || rc=1
     docker exec "$POSTGRES_CONTAINER" rm -f "$list_container" >/dev/null 2>&1 || true
