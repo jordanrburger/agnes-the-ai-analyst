@@ -100,7 +100,7 @@ export function AskSheet({
       ref={region}
       tabIndex={-1}
       aria-label={`${brand} conversation`}
-      className={`tw:flex tw:min-h-0 tw:min-w-0 tw:flex-col tw:bg-background tw:outline-none ${share === undefined ? 'tw:flex-1' : ''}`}
+      className={`tw:flex tw:min-h-0 tw:min-w-0 tw:flex-col tw:bg-background tw:outline-none ${share === undefined ? 'tw:flex-1' : 'tw:border-t tw:border-border'}`}
       style={share === undefined ? undefined : { flex: `${share} 1 0%` }}
       onKeyDown={(event) => dockEscape(event, onClose, () => region.current)}
     >
@@ -112,6 +112,7 @@ export function AskSheet({
         more={more}
         onHide={onClose}
         backTo={backTo}
+        wide={share !== undefined}
       />
       <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
         <AppAskThread

@@ -14,6 +14,8 @@ import {
   WORKFLOW_SAVED_MESSAGE,
   WORKFLOW_TURN_END_MESSAGE,
 } from './designer'
+import userEvent from '@testing-library/user-event'
+import { DOCK_STORAGE_KEY } from './designerDock'
 import { DEFINITION_V2, SHOW, WF_ID } from './testing/fixtures'
 import { bodyOf, json, renderAt, requestsTo, stubFetch, type Handler } from './testing/harness'
 
@@ -130,6 +132,39 @@ describe('Designer entry', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hide' }))
     expect(document.querySelector('iframe')).toBe(frame)
     expect(bubble()).not.toBeNull()
+  })
+
+  it('pins the designer to the window bottom, keeps that room free on the page and moves in the same frame', async () => {
+    window.localStorage.removeItem(DOCK_STORAGE_KEY)
+    const { region, frame } = await openFrame()
+    const seam = () => screen.queryByRole('separator', { name: 'Resize the designer' })
+    const pinned = region.parentElement!
+    const room = () => document.querySelector<HTMLElement>('[aria-hidden="true"].tw\\:shrink-0')
+    const before = Number(seam()!.getAttribute('aria-valuenow'))
+    expect(pinned.className).toContain('tw:fixed')
+    expect(pinned.style.bottom).toBe('0px')
+    expect(pinned.style.height).toBe(`${before}px`)
+    expect(room()!.style.height).toBe(`${before}px`)
+    fireEvent.keyDown(seam()!, { key: 'ArrowUp' })
+    expect(Number(seam()!.getAttribute('aria-valuenow'))).toBe(before + 16)
+    expect(pinned.style.height).toBe(`${before + 16}px`)
+    expect(room()!.style.height).toBe(`${before + 16}px`)
+    expect(JSON.parse(window.localStorage.getItem(DOCK_STORAGE_KEY)!)).toMatchObject({
+      height: before + 16,
+    })
+    const place = async (name: RegExp) => {
+      await userEvent.click(within(region).getByRole('button', { name: 'Conversation options' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name }))
+    }
+    await place(/Pop out as a window/)
+    expect(seam()).toBeNull()
+    expect(pinned.style.height).toBe('')
+    expect(region.className).toContain('tw:fixed')
+    expect(document.querySelector('iframe')).toBe(frame)
+    await place(/Move to bottom/)
+    expect(seam()).not.toBeNull()
+    expect(document.querySelector('iframe')).toBe(frame)
+    window.localStorage.removeItem(DOCK_STORAGE_KEY)
   })
 })
 

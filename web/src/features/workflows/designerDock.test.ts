@@ -32,7 +32,7 @@ describe('designer dock layout', () => {
 
   it('keeps a resized dock between its limits for the window and the room beside the diagram', () => {
     expect(clampHeight(100, 900)).toBe(240)
-    expect(clampHeight(2000, 900)).toBe(780)
+    expect(clampHeight(2000, 900)).toBe(580)
     expect(clampWidth(100, 1440)).toBe(320)
     expect(clampWidth(2000, 1440)).toBe(720)
     expect(clampWidth(2000, 1000)).toBe(624)
@@ -42,18 +42,25 @@ describe('designer dock layout', () => {
     const saved = { placement: 'right' as const, height: 780, width: 720 }
     expect(fitDock(saved, 1400, 900)).toMatchObject({
       placement: 'right',
-      height: 780,
+      height: 580,
       width: 720,
       canDockRight: true,
     })
     expect(fitDock(saved, 1086, 600)).toMatchObject({
       placement: 'right',
-      height: 480,
+      height: 280,
       width: 710,
       maxWidth: 710,
     })
     expect(fitDock(saved, 746, 600)).toMatchObject({ placement: 'right', canDockRight: true })
     expect(fitDock(saved, 666, 600)).toMatchObject({ placement: 'bottom', canDockRight: false })
     expect(fitDock(saved, null, 900)).toMatchObject({ placement: 'bottom', canDockRight: false })
+  })
+
+  it('opens the bottom dock at most 40% of the window, leaving the diagram 320px', () => {
+    const fresh = { placement: 'bottom' as const, height: null, width: null }
+    expect(fitDock(fresh, 1400, 900).bottomHeight).toBe(360)
+    expect(fitDock(fresh, 1400, 1300).bottomHeight).toBe(448)
+    expect(fitDock({ ...fresh, height: 900 }, 1400, 800).bottomHeight).toBe(480)
   })
 })

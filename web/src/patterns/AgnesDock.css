@@ -197,3 +197,9 @@
     animation: none;
   }
 }
+
+.agnes-dock-seam--overlap {
+  position: relative;
+  height: 8px;
+  margin-bottom: -8px;
+}

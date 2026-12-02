@@ -86,8 +86,11 @@ function Seam() {
         step={5}
         measure={() => value}
         onChange={setValue}
+        className="agnes-dock-seam--overlap"
       />
-      <div style={{ flex: `${value} 1 0%` }}>The conversation ({value}%)</div>
+      <div className="tw:border-t tw:border-border" style={{ flex: `${value} 1 0%` }}>
+        The conversation ({value}%)
+      </div>
     </div>
   )
 }

@@ -93,6 +93,7 @@ export interface DockHeaderProps {
   more?: OverflowMenuItem[]
   onHide: () => void
   backTo?: string | null
+  wide?: boolean
 }
 
 export function DockHeader({
@@ -108,6 +109,7 @@ export function DockHeader({
   more = [],
   onHide,
   backTo = null,
+  wide = false,
 }: DockHeaderProps) {
   const moves = placements ? placementItems(placements) : []
   const menu: OverflowMenuItem[] = [
@@ -133,7 +135,7 @@ export function DockHeader({
       )}
       <div
         className="tw:mx-auto tw:flex tw:w-full tw:min-w-0 tw:items-center tw:gap-1"
-        style={chatColumn}
+        style={wide ? undefined : chatColumn}
       >
         <span className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2">
           {switcher ? (
@@ -311,6 +313,7 @@ export interface DockSeamProps {
   onReset?: () => void
   className?: string
   style?: CSSProperties
+  controls?: string
 }
 
 export function DockSeam({
@@ -327,6 +330,7 @@ export function DockSeam({
   onReset,
   className = '',
   style,
+  controls,
 }: DockSeamProps) {
   const dragging = useRef(false)
   const latest = useRef(value)
@@ -367,6 +371,7 @@ export function DockSeam({
     <div
       role="separator"
       aria-orientation={vertical ? 'vertical' : 'horizontal'}
+      aria-controls={controls}
       aria-label={label}
       aria-valuemin={min}
       aria-valuemax={max}
