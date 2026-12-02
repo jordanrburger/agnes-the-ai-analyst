@@ -71,11 +71,14 @@ class Validations:
         self.started = threading.Event()
         self.second_started = threading.Event()
         self.raise_once: Exception | None = None
+        self.planned: dict[int, Any] = {}
+        self.running_seen: list[int] = []
         self.real = live_data.validate_manifest
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         self.count += 1
         number = self.count
+        self.running_seen.append(manifest_cache.in_flight())
         (self.started if number == 1 else self.second_started).set()
         hold = self.gate if number == 1 else self.second_gate if number == 2 else None
         if hold is not None:
@@ -83,6 +86,11 @@ class Validations:
         if self.raise_once is not None:
             error, self.raise_once = self.raise_once, None
             raise error
+        if number in self.planned:
+            outcome = self.planned[number]
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
         return self.real(*args, **kwargs)
 
 
@@ -143,7 +151,7 @@ ARTIFACT = {"id": "a1", "head_version": 1, "remote_allowed": False}
 def _open_concurrently(live: LiveDataService, count: int, validations: Validations, monkeypatch) -> tuple[list, list]:
     validations.gate = threading.Event()
     entered = threading.Semaphore(0)
-    for name in ("_own", "_join"):
+    for name in ("_own", "_await"):
         real = getattr(manifest_cache, name)
 
         def counted(*args: Any, real: Callable[..., Any] = real, **kwargs: Any) -> Any:
@@ -266,31 +274,65 @@ def test_a_manifest_that_cannot_be_copied_is_served_and_never_strands_a_waiter(
     assert validations.count == 4
 
 
-def test_a_stalled_validation_is_replaced_by_a_counted_validation_that_is_kept(switch, clock, validations, monkeypatch):
+@pytest.mark.parametrize("stalled_outcome", ["fails", "succeeds"])
+def test_a_stalled_owner_finishing_after_a_takeover_changes_nothing_for_the_new_flight(
+    switch, clock, validations, monkeypatch, stalled_outcome
+):
+    from src.artifacts.queries import parse_manifest
+
     monkeypatch.setattr(manifest_cache, "FLIGHT_WAIT_S", 0.2)
-    live = _service()
+    validations.planned[1] = (
+        ArtifactError("invalid_queries", 422, "stale failure")
+        if stalled_outcome == "fails"
+        else parse_manifest({"schema": 1, "queries": [{"name": "stale", "sql": "SELECT 1"}]})
+    )
     validations.gate = threading.Event()
     validations.second_gate = threading.Event()
-    owner = threading.Thread(target=live.manifest, args=(ARTIFACT,), daemon=True)
-    owner.start()
+    waiting = threading.Semaphore(0)
+    real_await = manifest_cache._await
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        waiting.release()
+        return real_await(*args, **kwargs)
+
+    monkeypatch.setattr(manifest_cache, "_await", counted)
+    live = _service()
+    results: dict[str, Any] = {}
+
+    def open_as(name: str) -> None:
+        try:
+            results[name] = live.manifest(ARTIFACT).names
+        except ArtifactError as exc:
+            results[name] = exc.message
+
+    stalled = threading.Thread(target=open_as, args=("stalled",), daemon=True)
+    stalled.start()
     assert validations.started.wait(10)
-    waited: list[Any] = []
-    waiter = threading.Thread(target=lambda: waited.append(live.manifest(ARTIFACT).names), daemon=True)
-    waiter.start()
+    taker = threading.Thread(target=open_as, args=("taker",), daemon=True)
+    taker.start()
     assert validations.second_started.wait(10)
+    monkeypatch.setattr(manifest_cache, "FLIGHT_WAIT_S", 10)
+    joiner = threading.Thread(target=open_as, args=("joiner",), daemon=True)
+    joiner.start()
+    assert waiting.acquire(timeout=10) and waiting.acquire(timeout=10)
     assert manifest_cache.in_flight() == 2
-    validations.second_gate.set()
-    waiter.join(10)
-    assert not waiter.is_alive() and waited == [NAMES]
+    validations.gate.set()
+    stalled.join(10)
     assert manifest_cache.in_flight() == 1
+    validations.second_gate.set()
+    taker.join(10)
+    joiner.join(10)
+    assert results == {
+        "stalled": "stale failure" if stalled_outcome == "fails" else ["stale"],
+        "taker": NAMES,
+        "joiner": NAMES,
+    }
     assert live.manifest(ARTIFACT).names == NAMES
     assert validations.count == 2
-    validations.gate.set()
-    owner.join(10)
     assert manifest_cache.in_flight() == 0
 
 
-def test_a_failed_cache_insert_still_retires_the_validation(switch, clock, validations, monkeypatch):
+def test_a_failed_cache_insert_retires_the_flight_and_counts_every_validation(switch, clock, validations, monkeypatch):
     from cachetools import LRUCache
 
     class Refusing(LRUCache):
@@ -299,10 +341,12 @@ def test_a_failed_cache_insert_still_retires_the_validation(switch, clock, valid
 
     monkeypatch.setattr(manifest_cache, "_entries", Refusing(maxsize=4))
     live = _service()
-    assert live.manifest(ARTIFACT).names == NAMES
+    outcomes, alive = _open_concurrently(live, 3, validations, monkeypatch)
+    assert alive == []
+    assert outcomes == [NAMES] * 3
+    assert validations.count == 3
+    assert all(running >= 1 for running in validations.running_seen)
     assert manifest_cache.in_flight() == 0 and manifest_cache._flights == {}
-    assert live.manifest(ARTIFACT).names == NAMES
-    assert validations.count == 2
 
 
 def test_r6_a_caller_mutating_its_manifest_does_not_reach_the_next_caller(switch, clock, validations):

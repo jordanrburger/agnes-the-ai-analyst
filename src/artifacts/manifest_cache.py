@@ -47,6 +47,8 @@ def _record(phase: str, started: float) -> None:
 def _reset_locked() -> None:
     _state["generation"] += 1
     _entries.clear()
+    for flight in _flights.values():
+        flight.done.set()
     _flights.clear()
     _snapshots.clear()
 
@@ -146,38 +148,58 @@ def uncached(validate: Callable[[], Manifest]) -> Manifest:
 
 def lookup(key: Hashable, generation: int, validate: Callable[[], Manifest]) -> Manifest:
     started = time.perf_counter()
-    found = flight = None
-    owner = False
-    with _lock:
-        if _state["generation"] == generation:
-            found = _entries.get(key)
-            flight = None if found is not None else _flights.get(key)
-            owner = found is None and flight is None
-            if owner:
-                flight = _flights[key] = _Flight()
+    while True:
+        found = flight = None
+        owner = False
+        with _lock:
+            if _state["generation"] == generation:
+                found = _entries.get(key)
+                flight = None if found is not None else _flights.get(key)
+                owner = found is None and flight is None
+                if owner:
+                    flight = _flights[key] = _Flight()
+            if owner or (found is None and flight is None):
                 _state["running"] += 1
-    if found is not None:
-        served = copy.deepcopy(found)
-        _record("manifest_cache_hit", started)
-        return served
-    try:
+        if found is not None:
+            served = copy.deepcopy(found)
+            _record("manifest_cache_hit", started)
+            return served
         if flight is None:
-            return _validated(validate)
+            try:
+                return _counted(validate)
+            finally:
+                _record("manifest_cache_miss", started)
         if owner:
-            return _own(key, generation, flight, validate)
-        return _join(key, generation, flight, validate)
+            try:
+                return _own(key, generation, flight, validate)
+            finally:
+                _record("manifest_cache_miss", started)
+        served = _await(key, flight)
+        if served is not None:
+            _record("manifest_cache_wait", started)
+            _record("manifest_cache_miss", started)
+            return served
+
+
+def _counted(validate: Callable[[], Manifest]) -> Manifest:
+    try:
+        return _validated(validate)
     finally:
-        _record("manifest_cache_miss", started)
+        with _lock:
+            _state["running"] -= 1
 
 
-def _retire_locked(key: Hashable, flight: _Flight) -> None:
-    if _flights.get(key) is flight:
-        del _flights[key]
-    _state["running"] -= 1
-    flight.done.set()
-
-
-def _settle(key: Hashable, generation: int, flight: _Flight, value: Manifest) -> None:
+def _own(key: Hashable, generation: int, flight: _Flight, validate: Callable[[], Manifest]) -> Manifest:
+    try:
+        value = _validated(validate)
+    except BaseException as exc:
+        with _lock:
+            _state["running"] -= 1
+            if _flights.get(key) is flight:
+                del _flights[key]
+                flight.error = exc
+                flight.done.set()
+        raise
     kept: Manifest | None = None
     unkept = False
     try:
@@ -186,53 +208,33 @@ def _settle(key: Hashable, generation: int, flight: _Flight, value: Manifest) ->
         unkept = True
     finally:
         with _lock:
-            try:
-                if kept is not None and _state["generation"] == generation:
-                    _entries[key] = kept
-            except Exception:
-                kept = None
-                unkept = True
-            finally:
-                flight.value = kept
-                _retire_locked(key, flight)
+            _state["running"] -= 1
+            if _flights.get(key) is flight:
+                del _flights[key]
+                try:
+                    if kept is not None and _state["generation"] == generation:
+                        _entries[key] = kept
+                except Exception:
+                    kept = None
+                    unkept = True
+                finally:
+                    flight.value = kept
+                    flight.done.set()
     if unkept:
         log.warning("artifacts: a validated manifest could not be kept; it is validated again next time")
-
-
-def _own(key: Hashable, generation: int, flight: _Flight, validate: Callable[[], Manifest]) -> Manifest:
-    try:
-        value = _validated(validate)
-    except BaseException as exc:
-        with _lock:
-            flight.error = exc
-            _retire_locked(key, flight)
-        raise
-    _settle(key, generation, flight, value)
     return value
 
 
-def _join(key: Hashable, generation: int, flight: _Flight, validate: Callable[[], Manifest]) -> Manifest:
-    started = time.perf_counter()
+def _await(key: Hashable, flight: _Flight) -> Manifest | None:
     if not flight.done.wait(FLIGHT_WAIT_S):
-        log.warning("artifacts: a manifest validation did not finish in %ss; validating again", FLIGHT_WAIT_S)
-        return _replace_stalled(key, generation, flight, validate)
+        log.warning("artifacts: a manifest validation did not finish in %ss; starting a new one", FLIGHT_WAIT_S)
+        with _lock:
+            if _flights.get(key) is flight:
+                del _flights[key]
+                flight.done.set()
+        return None
     if flight.error is not None:
         raise flight.error
     if flight.value is None:
-        return _validated(validate)
-    served = copy.deepcopy(flight.value)
-    _record("manifest_cache_wait", started)
-    return served
-
-
-def _replace_stalled(key: Hashable, generation: int, stalled: _Flight, validate: Callable[[], Manifest]) -> Manifest:
-    with _lock:
-        _state["running"] += 1
-    try:
-        value = _validated(validate)
-    except BaseException:
-        with _lock:
-            _state["running"] -= 1
-        raise
-    _settle(key, generation, stalled, value)
-    return value
+        return None
+    return copy.deepcopy(flight.value)
