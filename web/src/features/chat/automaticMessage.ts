@@ -16,7 +16,6 @@ const carriesMore = (message: ChatMessage): boolean => {
     blocks.artifacts.length > 0 ||
     blocks.run !== null ||
     blocks.about !== null ||
-    blocks.askContext !== null ||
     blocks.view !== null ||
     blocks.quote !== null ||
     blocks.replyTo !== null

@@ -30,6 +30,7 @@ const session = (decisions: Record<string, DecisionCard> = {}) =>
 
 const base = {
   client: {} as ChatApi,
+  onCardSend: vi.fn(),
   chatId: 'c1',
   brand: 'Agnes',
   responder: 'Agnes',

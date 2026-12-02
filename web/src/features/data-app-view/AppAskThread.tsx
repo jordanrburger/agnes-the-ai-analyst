@@ -21,6 +21,7 @@ export function AppAskThread({
   viewer,
   onPick,
   onSend,
+  onCardSend,
   onAskAgain,
   unavailable,
   empty,
@@ -34,6 +35,7 @@ export function AppAskThread({
   viewer: { name: string | undefined; email: string | undefined }
   onPick: (text: string) => void
   onSend: (text: string) => void
+  onCardSend: (text: string) => void
   onAskAgain: (() => void) | null
   unavailable: string | null
   empty: { about: string; starters: string[] }
@@ -56,7 +58,7 @@ export function AppAskThread({
     disabledReason: unavailable ?? undefined,
     onPick: (text) => onPick(text),
     onSend,
-    onCardSend: session.sendFromCard,
+    onCardSend,
     onResend: onSend,
     onSendAction: (text) => onSend(text),
   }
