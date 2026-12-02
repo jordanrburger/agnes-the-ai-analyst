@@ -259,7 +259,6 @@ describe('address round-trip', () => {
       '/app/financials?lens=income&entity=ACME#top',
     )
     expect(withPass('/app/closing', undefined)).toBe('/app/closing')
-    // The tab's own query keeps its spelling, so a slash in it isn't encoded into a refused path.
     expect(withPass('/report?period=2026/10', { lens: 'checks' })).toBe(
       '/report?period=2026/10&lens=checks',
     )
@@ -269,7 +268,6 @@ describe('address round-trip', () => {
     })
     expect(withPass('/report?period=2026/10', { period: '2026-11' })).toBe('/report?period=2026/10')
     expect(withPass('/report?', { lens: 'checks' })).toBe('/report?lens=checks')
-    // An app without declared pages opens its root with the step.
     expect(withPass('', { lens: 'checks' })).toBe('?lens=checks')
     expect(frameTarget(pathApp, withPass('', { lens: 'checks' }))).toEqual({
       mode: 'preview',
@@ -278,13 +276,11 @@ describe('address round-trip', () => {
   })
 
   it("mirrors the app's step into Agnes's address and hands it back on reload", () => {
-    // The app reports where it is…
     const reported = locationFromFrame({
       type: 'agnes:location',
       tab: 'closing',
       params: { lens: 'reconcile', entity: 'ACME' },
     })!
-    // …Agnes writes it next to its own keys, replacing the parameters of the step before…
     const before = { tab: 'closing', chat: 'c1', flag: 'f1', lens: 'checks', focus: 'ACME' }
     const address = { ...agnesSearch(before), tab: 'closing', ...reported.params }
     expect(address).toEqual({
@@ -294,7 +290,6 @@ describe('address round-trip', () => {
       lens: 'reconcile',
       entity: 'ACME',
     })
-    // …and a reload or a shared link of that address opens the app on the same step.
     const query = new URLSearchParams(address as Record<string, string>).toString()
     const reopened = passParams(Object.fromEntries(new URLSearchParams(query)))
     expect(withPass('/app/closing', reopened)).toBe('/app/closing?lens=reconcile&entity=ACME')

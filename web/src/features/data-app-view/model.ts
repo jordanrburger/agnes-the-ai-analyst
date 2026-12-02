@@ -53,15 +53,9 @@ export interface FrameLocation {
   title: string | null
   period: string | null
   company: string | null
-  /**
-   * The app's own plain address parameters for this place (a step such as `lens`), mirrored into
-   * Agnes's address so reload, Back and shared links come back to it. Null when the app doesn't say,
-   * which leaves Agnes's address alone.
-   */
   params: Record<string, string> | null
 }
 
-/** Search keys Agnes owns on the app view; an app can never set or receive them. */
 export const AGNES_SEARCH_KEYS: ReadonlySet<string> = new Set([
   'tab',
   'chat',
@@ -74,10 +68,6 @@ const PASS_KEY = /^[a-z][a-z0-9_]{0,31}$/
 const PASS_VALUE = /^[A-Za-z0-9 ._:+-]{1,128}$/
 export const PASS_MAX = 5
 
-/**
- * The plain parameters an address carries for the app itself (such as `entity`, `period` or `lens`):
- * short, plain values only, never Agnes's own keys, at most five. Undefined when there are none.
- */
 export function passParams(raw: Record<string, unknown>): Record<string, string> | undefined {
   const entries = Object.entries(raw).filter(
     ([key, value]) =>
@@ -89,27 +79,22 @@ export function passParams(raw: Record<string, unknown>): Record<string, string>
   return entries.length ? Object.fromEntries(entries.slice(0, PASS_MAX)) : undefined
 }
 
-/** A stable text for comparing two sets of passed parameters (order doesn't matter). */
 export function passKey(pass: Record<string, string> | undefined | null): string {
   if (!pass) return ''
   return new URLSearchParams(Object.entries(pass).sort(([a], [b]) => a.localeCompare(b))).toString()
 }
 
-/** Agnes's own search keys from `search`, without any parameter that belongs to the app. */
 export function agnesSearch<T extends Record<string, unknown>>(search: T): Partial<T> {
   return Object.fromEntries(
     Object.entries(search).filter(([key]) => AGNES_SEARCH_KEYS.has(key)),
   ) as Partial<T>
 }
 
-/** The tab's own path with the passed parameters added, the tab's own ones winning. */
 export function withPass(path: string, pass: Record<string, string> | undefined): string {
   if (!pass) return path
   const hashAt = path.indexOf('#')
   const hash = hashAt >= 0 ? path.slice(hashAt) : ''
   const bare = hashAt >= 0 ? path.slice(0, hashAt) : path
-  // The tab's own query keeps its spelling (re-encoding it would turn `2026/10` into `2026%2F10`,
-  // which the frame refuses); only the new parameters are encoded and appended.
   const queryAt = bare.indexOf('?')
   const existing = new URLSearchParams(queryAt >= 0 ? bare.slice(queryAt + 1) : '')
   const extra = new URLSearchParams(Object.entries(pass).filter(([key]) => !existing.has(key)))

@@ -100,7 +100,6 @@ interface ViewSearch {
   chat?: string
   settings?: AppSheetSection
   ops?: AppOpsTab
-  /** The app's own plain parameters for the page (a step, a company), handed to it when it opens. */
   [key: string]: string | undefined
 }
 
@@ -185,8 +184,6 @@ function DataAppViewRoute() {
   const needsGrant = running && !!app && !isIsolatedOrigin(app.url) && app.my_role === 'owner'
   const grant = usePreviewGrant(api, slug, needsGrant, attempt)
 
-  // The app's own parameters in Agnes's address: where the app was opened, or where it reported
-  // it moved to since (see onLocation), so a reload, Back or a shared link opens the app there.
   const urlPass = passParams(search)
   const urlPassKey = passKey(urlPass)
   const urlPassRef = useRef(urlPass)
@@ -221,6 +218,11 @@ function DataAppViewRoute() {
   const waitingForTabs = running && agentAccessOn && access.isPending
   const rootOnly = useRef(false)
   rootOnly.current = declared.length === 0 && !waitingForTabs
+  const requestedTab = useRef(search.tab)
+  requestedTab.current = search.tab
+  const passFor = useRef((tab: string | null) =>
+    tab === null && requestedTab.current && !rootOnly.current ? undefined : urlPassRef.current,
+  )
   const navigate = Route.useNavigate()
   const startTabId = startTab?.id ?? null
   useEffect(() => {
@@ -233,10 +235,9 @@ function DataAppViewRoute() {
   const activeTabId = activeTab?.id ?? null
   const [frameTabId, setFrameTabId] = useState<string | null>(activeTabId)
   const [frameVisit, setFrameVisit] = useState(0)
-  // The parameters the frame was opened with. The address follows the app as it moves, but the frame
-  // keeps the address it loaded, so mirroring a step into the address never reloads the app.
-  const [framePass, setFramePass] = useState(urlPass)
-  // Keyed by the page actually shown (not the raw `tab` key, which a link can leave out).
+  const [framePass, setFramePass] = useState(
+    search.tab && activeTabId === null ? undefined : urlPass,
+  )
   const seenPass = useRef({ tab: activeTabId, key: urlPassKey })
   const mirrored = useRef(new Set<string>())
   const frameTabRef = useRef(activeTabId)
@@ -267,7 +268,7 @@ function DataAppViewRoute() {
         setFrameVisit((visit) => visit + 1)
       frameTabRef.current = tab
       frameShows.current = tab
-      setFramePass(urlPassRef.current)
+      setFramePass(passFor.current(tab))
       setFrameTabId(tab)
     }
     const declaredPath = activeTabId === null ? undefined : tabPaths.current.get(activeTabId)
@@ -293,16 +294,11 @@ function DataAppViewRoute() {
     reload(activeTabId)
   }, [activeTabId])
   useEffect(() => () => window.clearTimeout(arrivalTimer.current), [])
-  // The same page with other parameters from a link (or Back to an address the app left): show the
-  // app there. Tab changes are the effect above's; the app's own moves were mirrored, not linked.
   useEffect(() => {
     const before = seenPass.current
     seenPass.current = { tab: activeTabId, key: urlPassKey }
-    // An address this page wrote itself from the app's reports (they can arrive faster than the
-    // router commits them) is where the app already is.
     const own = mirrored.current.delete(`${activeTabId ?? ''}|${urlPassKey}`)
     if (own || before.tab !== activeTabId || before.key === urlPassKey) return
-    // No page yet while the app's pages are still loading; an app without pages shows its root.
     if (activeTabId === null && !rootOnly.current) return
     mirrored.current.clear()
     const tab = activeTabId
@@ -312,7 +308,6 @@ function DataAppViewRoute() {
     const reopen = () => {
       arriving.current = null
       navigatesInPlace.current = false
-      // The frame may still be the page it first loaded while the app has moved to this one.
       frameTabRef.current = tab
       frameShows.current = tab
       setFrameTabId(tab)
@@ -347,7 +342,7 @@ function DataAppViewRoute() {
     navigatesInPlace.current = false
     frameTabRef.current = activeTabId
     frameShows.current = activeTabId
-    setFramePass(urlPassRef.current)
+    setFramePass(passFor.current(activeTabId))
     setFrameTabId(activeTabId)
   }, [opsOpen, activeTabId])
   const frameTab = declared.find((tab) => tab.id === frameTabId && tab.id !== ROOT_TAB) ?? activeTab
@@ -593,12 +588,9 @@ function DataAppViewRoute() {
     }
     setLocation(next)
     frameShows.current = tab
-    // An app without declared pages is one page: its root keeps its place too.
     const root = rootOnly.current
     if (!root && (tab === null || !knownTabs.current.has(tab))) return
     const sameTab = root || tab === currentTab.current
-    // The app's parameters for where it is now. An app that doesn't report them keeps the address's
-    // own on the same page; parameters never carry over to another page.
     const have = urlPassRef.current
     const reported = next.params ?? (sameTab ? (have ?? {}) : {})
     const want = Object.keys(reported).length > 0 ? reported : undefined
@@ -1024,7 +1016,7 @@ function DataAppViewRoute() {
             onRetry={() => {
               frameTabRef.current = currentTab.current
               frameShows.current = currentTab.current
-              setFramePass(urlPassRef.current)
+              setFramePass(passFor.current(currentTab.current))
               setFrameTabId(currentTab.current)
               setAttempt((n) => n + 1)
             }}
