@@ -7,9 +7,9 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-from src.brain_score.grading.answer import lone_figure, stated_values
+from src.brain_score.grading.answer import lone_figure, same_period, stated_values
 from src.brain_score.grading.numbers import Amount, find_amounts, half_unit, mentions_word, readings, rounded_match
-from src.brain_score.grading.trace import DOCUMENT_READS, is_dry_run, tool_numbers
+from src.brain_score.grading.trace import DOCUMENT_READS, is_dry_run, result_rows, tool_numbers
 from src.brain_score.types import Checks, PathGrade, ToolResult
 
 _TABLE = re.compile(r"\b(?:from|join)\s+([A-Za-z_\"`\[][\w.\"`\[\]]*)", re.IGNORECASE)
@@ -179,6 +179,18 @@ def support_value(a: Amount, n: Decimal, tolerance: Decimal) -> Decimal | None:
     return None
 
 
+def period_numbers(item: ToolResult, period: str | None) -> list[Decimal]:
+    rows = result_rows(item)
+    if not period or not rows:
+        return tool_numbers(item)
+    return [
+        n
+        for numbers, periods in rows
+        if not periods or any(same_period(year, month, period) for year, month in periods)
+        for n in numbers
+    ]
+
+
 def _supported(a: Amount, numbers: list[Decimal], tolerance: Decimal) -> bool:
     return any(support_value(a, n, tolerance) is not None for n in numbers)
 
@@ -212,7 +224,10 @@ def classify_path(
     trusted = trusted_calls(trace, _named(trusted_path), current_definition_hashes)
     numbers = {i: tool_numbers(trace[i]) for i in sources}
     lone = lone_figure(answer, checks) if not candidates else None
-    if lone is not None and any(_supported(lone, numbers.get(i, []), _tolerance(lone, checks)) for i in trusted):
+    period = checks.values[0].period if lone is not None else None
+    if lone is not None and any(
+        _supported(lone, period_numbers(trace[i], period), _tolerance(lone, checks)) for i in trusted
+    ):
         candidates = [lone]
     if not candidates:
         return PathGrade("none", evidence)

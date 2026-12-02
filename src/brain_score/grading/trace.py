@@ -20,6 +20,8 @@ _STAMP = re.compile(
 )
 _FENCE = re.compile(r"<<<[^\n]*")
 _DRY_FLAG = re.compile(r"(?<!\S)--dry-run(?![\w-])")
+_PERIOD_COLUMN = re.compile(r"year|period|date|month|quarter|fiscal|^fy|rok|obdob|datum|mesic", re.IGNORECASE)
+_ISO_PERIOD = re.compile(r"((?:19|20)\d{2})(?:-(0[1-9]|1[0-2])(?:-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?)?)?")
 DOCUMENT_READS = frozenset(
     {"knowledge_search", "brain_page", "knowledge_repository_read", "shared_knowledge_read", "collection_file_read"}
 )
@@ -201,6 +203,55 @@ def is_dry_run(item: ToolResult) -> bool:
         return True
     parsed = _parsed(item.result_text)
     return isinstance(parsed, dict) and parsed.get("dry_run") is True
+
+
+def _column_names(parsed: dict[str, Any]) -> list[str | None]:
+    columns = parsed.get("columns")
+    if not isinstance(columns, list):
+        return []
+    return [
+        c if isinstance(c, str) else str(c["name"]) if isinstance(c, dict) and c.get("name") else None for c in columns
+    ]
+
+
+def _cell_period(name: str | None, value: Any, wide: bool) -> tuple[str, int | None] | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return None
+    found = _ISO_PERIOD.fullmatch(str(value).strip())
+    if found is None:
+        return None
+    month = int(found.group(2)) if found.group(2) else None
+    named = name is not None and _PERIOD_COLUMN.search(name) is not None
+    if month is not None or named or (name is None and wide):
+        return found.group(1), month
+    return None
+
+
+def result_rows(item: ToolResult) -> list[tuple[list[Decimal], list[tuple[str, int | None]]]]:
+    if not item.ok or item.name not in ("query", "certified_query_run") or is_dry_run(item):
+        return []
+    parsed = _parsed(item.result_text)
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("rows"), list):
+        return []
+    names = _column_names(parsed)
+    out: list[tuple[list[Decimal], list[tuple[str, int | None]]]] = []
+    for row in parsed["rows"]:
+        if isinstance(row, dict):
+            cells: list[tuple[str | None, Any]] = [(str(k), v) for k, v in row.items()]
+        elif isinstance(row, list):
+            cells = [(names[i] if i < len(names) else None, v) for i, v in enumerate(row)]
+        else:
+            cells = [(None, row)]
+        numbers: list[Decimal] = []
+        periods: list[tuple[str, int | None]] = []
+        for name, value in cells:
+            period = _cell_period(name, value, len(cells) > 1)
+            if period is not None:
+                periods.append(period)
+            else:
+                _leaves(value, numbers)
+        out.append((numbers, periods))
+    return out
 
 
 def tool_numbers(item: ToolResult) -> list[Decimal]:

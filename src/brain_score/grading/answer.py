@@ -81,7 +81,7 @@ _MONTH_YEAR = re.compile(r"(?<!\d)(0?[1-9]|1[0-2])/((?:19|20)\d{2})(?!\d)")
 _MONTH_OF = {name: month for month, names in _MONTHS.items() for name in names}
 _POSTFIX = frozenset({"in", "for", "during", "v", "ve", "za", "behem"})
 _POSTFIX_REACH = 40
-_DATE_PREPOSITIONS = frozenset({"in", "during", "for", "since", "v", "ve", "za", "od", "do"})
+_DATE_PREPOSITIONS = frozenset({"in", "during", "for", "since", "v", "ve", "za", "od", "do", "fy", "year", "rok"})
 _CURRENCY_WORD = re.compile(r"kč|czk|eur|usd|€|\$", re.IGNORECASE)
 _ZERO_WORD = re.compile(r"\b(nula|zero|nulovy|nulova)\b")
 _CLOSERS = "*_)\"'”» \t\n"
@@ -413,9 +413,22 @@ def _value_claim(v: ExpectedValue) -> str:
     return f"The answer states {v.label} as {_fmt(v.value)}{unit}{period}."
 
 
-def _reporting_date(text: str, token: _PeriodToken) -> bool:
+def _reporting_date(text: str, token: _PeriodToken, amount: Amount) -> bool:
+    if token.month is not None:
+        return True
     before = _WORD.findall(text[: token.start])
-    return token.month is not None or (bool(before) and _fold(before[-1]) in _DATE_PREPOSITIONS)
+    if before and _fold(before[-1]) in _DATE_PREPOSITIONS:
+        return True
+    if text[token.end :].lstrip().startswith(":"):
+        return True
+    return token.end <= amount.start and not _WORD.search(text[token.end : amount.start])
+
+
+def same_period(year: str, month: int | None, period: str | None) -> bool:
+    expected = _expected_period(period) if period else None
+    if expected is None:
+        return True
+    return year == expected[0] and (month is None or expected[1] is None or month == expected[1])
 
 
 def lone_figure(answer: str, checks: Checks) -> Amount | None:
@@ -427,7 +440,7 @@ def lone_figure(answer: str, checks: Checks) -> Amount | None:
     only = reading.amounts[0]
     expected = checks.values[0]
     token = reading.period_of(only)
-    if token is not None and _reporting_date(reading.text, token) and _other_period(token, expected.period):
+    if token is not None and _reporting_date(reading.text, token, only) and _other_period(token, expected.period):
         return None
     return only if _compatible(only, expected.unit) else None
 

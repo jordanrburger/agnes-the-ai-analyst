@@ -535,6 +535,27 @@ def test_path_is_trusted_only_by_a_current_certified_run():
     assert detect_drift(moved, "In 2025 it was 1,300 CZK.", dated, last_right) is None
     assert detect_drift(moved, "In 2026 it was 1,300 CZK.", dated, last_right)["new_value"] == "1300"
     assert detect_drift(moved, "The 2025 cohort spent 1,300 CZK.", dated, last_right)["new_value"] == "1300"
+    certified = {"state": "certified", "definition_hash": "h1"}
+
+    def run_of(rows):
+        return build_trace(
+            [
+                _msg(
+                    _part(
+                        "mcp__agnes__certified_query_run",
+                        {"query_id": "cq1"},
+                        {"id": "cq1", "rows": rows, "certification": certified},
+                    )
+                )
+            ]
+        )
+
+    two_years = run_of([[2025, 1300], [2026, 1200]])
+    for answer in ("2025: 1,300 CZK.", "It was 1,300 CZK."):
+        assert detect_drift(two_years, answer, dated, last_right) is None
+    assert classify_path(two_years, "It was 1,300 CZK.", dated, None, current).grade == "none"
+    cohort = run_of([{"cohort": 2025, "year": 2026, "spend": 1300}])
+    assert detect_drift(cohort, "The 2025 cohort spent 1,300 CZK.", dated, last_right)["new_value"] == "1300"
 
 
 def test_review_text_hides_spelled_out_figures():
