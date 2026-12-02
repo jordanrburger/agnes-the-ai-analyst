@@ -6,6 +6,20 @@ import { focusField, useBuilderSchedules } from '../agent-settings/useBuilderSch
 
 export type ScheduleTarget = { kind: 'new' } | { kind: 'edit'; id: string; focus?: 'prompt' }
 
+const HOLD_FOCUS_MS = 3000
+
+function holdFocus(target: () => HTMLElement | null) {
+  const back = (event: FocusEvent) => {
+    const field = target()
+    if (field && event.target !== field) field.focus({ preventScroll: true })
+  }
+  const stop = () => window.removeEventListener('focusin', back, true)
+  window.addEventListener('focusin', back, true)
+  window.addEventListener('pointerdown', stop, { once: true, capture: true })
+  window.addEventListener('keydown', stop, { once: true, capture: true })
+  window.setTimeout(stop, HOLD_FOCUS_MS)
+}
+
 export function PanelScheduleEditor({
   api,
   agentId,
@@ -34,7 +48,10 @@ export function PanelScheduleEditor({
       loaded.current = row.id
       loadedEnabled.current = row.enabled
       state.startEdit(row)
-      if (promptFirst) focusField(() => state.promptRef.current)
+      if (promptFirst) {
+        focusField(() => state.promptRef.current)
+        holdFocus(() => state.promptRef.current)
+      }
       return
     }
     if (loadedEnabled.current === row.enabled) return

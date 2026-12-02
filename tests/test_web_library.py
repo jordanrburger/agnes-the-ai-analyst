@@ -144,3 +144,6 @@ def test_old_agent_template_library_links_open_agents_templates(seeded_app):
     new = c.get("/library?new=tpl-redirect-probe", headers=h, follow_redirects=False)
     assert new.status_code == 302
     assert new.headers["location"] == "/agents"
+    builtin = c.get("/library?new=builtin:weekly-kpi-digest", headers=h, follow_redirects=False)
+    assert builtin.status_code == 302
+    assert builtin.headers["location"] == "/agents"
