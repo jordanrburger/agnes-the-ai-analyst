@@ -105,7 +105,7 @@ export function runLanes(input: {
   loops?: LoopDrawing
   agentNames?: ReadonlyMap<string, string>
 }): RunLanes {
-  const { mode, model, definition, steps = [], agentRuns, starter, viewer, design = false } = input
+  const { mode, model, definition, steps = [], agentRuns, starter, viewer } = input
   const mine = new Set(
     [viewer?.name, viewer?.email]
       .filter((v): v is string => Boolean(v))
@@ -154,9 +154,11 @@ export function runLanes(input: {
   const laneFor = (node: FlowNodeSpec, index: number): string => {
     const meta = model.info.get(node.id)
     if (index === 0 && !meta?.stepKey) {
-      if (starter) return place(person(starter, 'Starter'))
-      if (design && node.lane === 'people' && viewer)
-        return place({ id: 'person:you', label: 'You', color: 'violet', glyph: 'person' })
+      if (node.lane === 'people') {
+        if (starter) return place(person(starter, 'Starter'))
+        if (viewer)
+          return place({ id: 'person:you', label: 'You', color: 'violet', glyph: 'person' })
+      }
       return place(AGNES)
     }
     if (follows(node)) return ''
@@ -173,9 +175,10 @@ export function runLanes(input: {
       const ref = step ? agentRuns?.[step.id] : undefined
       const slug = resolve(definition, body.agent)
       const name =
+        (slug ? input.agentNames?.get(slug) : undefined) ??
         ref?.agent_name ??
         (ref?.agent_slug ? (input.agentNames?.get(ref.agent_slug) ?? ref.agent_slug) : undefined) ??
-        (slug ? (input.agentNames?.get(slug) ?? slug) : '')
+        (slug || '')
       if (!name) return place(AGNES)
       const avatar = ref?.agent_slug ?? ref?.agent_id ?? (slug || name)
       return place({
@@ -191,7 +194,7 @@ export function runLanes(input: {
       if (str(body.human) === RUN_STARTER) {
         return place(person(starter ?? 'Whoever started the run', 'Assignee'))
       }
-      const who = lastStep(key)?.waits_for?.name || resolve(definition, body.human)
+      const who = resolve(definition, body.human) || lastStep(key)?.waits_for?.name
       return who ? place(person(who, 'Assignee')) : place(AGNES)
     }
     if (kind === 'call') {

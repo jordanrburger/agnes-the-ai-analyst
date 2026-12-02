@@ -36,16 +36,11 @@ describe('laneGraph', () => {
   const flat = laneGraph(model.nodes, model.edges)
   const node = (id: string) => flat.nodes.find((n) => n.id === id)
 
-  it('turns every group into a pill that keeps its id and leaves a flat graph', () => {
+  it('turns every loop into a pill that keeps its id, drops a fork frame and leaves a flat graph', () => {
     expect(supportsLaneRows(model.nodes)).toBe(false)
     expect(supportsLaneRows(flat.nodes)).toBe(true)
     expect(flat.nodes.some((n) => n.scope === 'branch')).toBe(false)
-    expect(node('n:fan')).toMatchObject({
-      shape: 'pill',
-      glyph: 'fork',
-      detail: 'at the same time',
-    })
-    expect(node('n:fan')?.branches).toBeUndefined()
+    expect(node('n:fan')).toBeUndefined()
     expect(node('n:again')).toMatchObject({ shape: 'pill', glyph: 'repeat' })
     expect(node('n:again')?.detail).toBe('repeat up to 2 times')
     expect(node('n:fix')?.detail).toBe('Repeats up to 2 times when rejected')
@@ -54,11 +49,11 @@ describe('laneGraph', () => {
 
   it('opens a fork into its branches and joins them into the next step', () => {
     const edges = pairs(flat.edges)
-    expect(edges).toContain('n:fan>n:one')
-    expect(edges).toContain('n:fan>n:right')
+    expect(edges).toContain('n:route~after>n:one')
+    expect(edges).toContain('n:route~after>n:right')
     expect(edges).toContain('n:one>n:again')
     expect(edges).toContain('n:right>n:again')
-    expect(edges.filter((edge) => edge.endsWith('>n:fan'))).toEqual(['n:route~after>n:fan'])
+    expect(edges.some((edge) => edge.endsWith('>n:fan') || edge.startsWith('n:fan>'))).toBe(false)
   })
 
   it('draws a loop and a rework block once with a connector back to their pill', () => {
@@ -93,7 +88,7 @@ describe('laneGraph', () => {
     expect(drawnAt('n:right', 'n:again')).toBe(modelAt('n:fan', 'n:again'))
     expect(drawnAt('n:route', 'n:send')).toBe(modelAt('n:route', 'n:route~case:0'))
     expect(drawnAt('n:draft', 'n:route')).toBe(modelAt('n:draft', 'n:route'))
-    expect(drawnAt('n:fan', 'n:one')).toBeNull()
+    expect(drawnAt('n:route~after', 'n:one')).toBe(modelAt('n:route~after', 'n:fan'))
     expect(drawnAt('n:work', 'n:again')).toBeNull()
     expect(flat.origins).toHaveLength(flat.edges.length)
   })

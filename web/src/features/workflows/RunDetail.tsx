@@ -81,6 +81,7 @@ import {
   stepPathText,
   startedBy,
   inReworkRound,
+  plainRunError,
   runFailure,
   runProblem,
   SENT_BACK,
@@ -147,7 +148,7 @@ export function InvocationFacts({ invocation }: { invocation: RunInvocation }) {
   const attempts = invocation.attempts
     .map(
       (attempt) =>
-        `${attempt.attempt_no}: ${attemptWord(attempt.state)}${attempt.error ? ` (${attempt.error})` : ''}`,
+        `${attempt.attempt_no}: ${attemptWord(attempt.state)}${attempt.error ? ` (${plainRunError(attempt.error)})` : ''}`,
     )
     .join('; ')
   const facts: Fact[] = [
@@ -365,7 +366,7 @@ function StepDetail({
   const approval = approvalOf(step)
   const refusal = approval && approval.outcome !== 'approved' ? approval : null
   const raw = typeof step.decision?.error === 'string' ? step.decision.error : null
-  const error = refusal && raw ? approvalCause(refusal, title) : raw
+  const error = refusal && raw ? approvalCause(refusal, title) : raw ? plainRunError(raw) : null
   const decidingNow = step.waits_for?.kind === 'approval' && step.waits_for.you
   const mine = invocationsOf(invocations, step).filter(
     (invocation) => !decidingNow || !WAITING_INVOCATION.has(invocation.state),
@@ -1023,6 +1024,15 @@ export function RunDetail({
     going ? runNote(run) : null,
   ].filter((part): part is NonNullable<typeof part> => Boolean(part))
 
+  const rerunNote =
+    rerunState?.problem &&
+    rerunState.run_id == null &&
+    !(rerunState.problem.code === 'version_changed' && show.active_version != null)
+      ? rerunProblemText(rerunState.problem, {
+          active: show.active_version != null,
+          paused: show.paused != null,
+        })
+      : null
   const runNotes = (
     <>
       {cause !== null && (
@@ -1038,6 +1048,7 @@ export function RunDetail({
         >
           <div className="tw:flex tw:flex-col tw:gap-2">
             <span>{cause}</span>
+            {rerunNote !== null && <span>{rerunNote}</span>}
             {blockedChecks.map((check) => (
               <CheckFix
                 key={`${check.code}:${check.subject ?? ''}`}
@@ -1060,12 +1071,9 @@ export function RunDetail({
           Run it again from that step.
         </Note>
       )}
-      {rerunState?.problem && rerunState.run_id == null && (
+      {!showNote && rerunNote !== null && (
         <Note tone="neutral" heading="Run again from the failed step is not offered">
-          {rerunProblemText(rerunState.problem, {
-            active: show.active_version != null,
-            paused: show.paused != null,
-          })}
+          {rerunNote}
         </Note>
       )}
     </>
@@ -1182,13 +1190,6 @@ export function RunDetail({
           open={embedded ? stepsOpen : undefined}
           onOpenChange={embedded ? setStepsOpen : undefined}
         >
-          {mayRunFromStep && !sameActivation && (
-            <Note tone="neutral" heading="Running from a step is not offered here">
-              {versionTest
-                ? 'This test ran a version that was not active. Start a new test of that version to run it again.'
-                : 'This run used a version that is not the active one now. Open a newer run to start from one of its steps.'}
-            </Note>
-          )}
           {items.length === 0 ? (
             <StateView state="empty" message="No step has started yet." />
           ) : (

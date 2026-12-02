@@ -306,12 +306,43 @@ const PLAIN_ERRORS: readonly [RegExp, string][] = [
   [/concurrency_cap/i, 'Too many of your sessions were running at once. Try again in a moment.'],
 ]
 
+const TURN_CODES: Record<string, string> = {
+  server_restarting: 'The chat server was restarting. Run it again.',
+  concurrency_cap: 'Too many of your sessions were running at once. Try again in a moment.',
+}
+
+function capitalised(text: string): string {
+  const trimmed = text.trim()
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
+}
+
+function turnFailure(error: string): string | null {
+  const at = error.indexOf('{')
+  if (at < 0 || !/turn_failed/.test(error.slice(0, at))) return null
+  try {
+    const body: unknown = JSON.parse(error.slice(at))
+    if (typeof body !== 'object' || body === null) return null
+    const { code, message } = body as { code?: unknown; message?: unknown }
+    if (typeof code === 'string' && TURN_CODES[code]) return TURN_CODES[code]
+    if (typeof message === 'string' && message.trim()) {
+      const cleaned = message.split(/\s+[\u2014-]\s+/)[0] ?? message
+      const sentence = capitalised(cleaned.replace(/[.!?]+$/, ''))
+      return `${sentence}. Run it again.`
+    }
+  } catch {
+    return 'The agent could not finish its turn. Run it again.'
+  }
+  return null
+}
+
 export function plainRunError(error: string, titles?: StepTitles): string {
+  const turn = turnFailure(error)
+  if (turn) return turn
   const known = PLAIN_ERRORS.find(([pattern]) => pattern.test(error))
   if (known) return known[1]
   if (LOST_REPLY.test(error))
     return "The agent's reply was lost before it reached the step. Run it again."
-  const named = error.replace(/\bstep ([A-Za-z0-9_.[\]~/-]+)/g, (match, path: string) => {
+  const named = error.replace(/\b[Ss]tep ([A-Za-z0-9_.[\]~/-]+)/g, (match, path: string) => {
     const bare = path.replace(/[.:]+$/, '')
     const title = titles?.get(bare)
     return title ? `'${title}'` : match

@@ -138,6 +138,7 @@ export function StepWaits({
         task={task}
         busy={answering}
         problem={problem}
+        answerFirst={buttonsFirst}
         onAnswer={(answer) => onAnswer(task, answer)}
       />
     )

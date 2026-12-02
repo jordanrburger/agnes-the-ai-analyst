@@ -1,8 +1,9 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
-import { AppLink, FactList, useNarrow, type Fact } from '../../patterns'
+import { FactList, useNarrow, type Fact } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import { formatUsd } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
@@ -100,16 +101,20 @@ function Summary({
   changeHref: string | null
   noChange?: string
 }) {
+  const router = useRouter()
   return (
     <SectionCard
       id={id}
       title={title}
       actions={
         changeHref ? (
-          <Button variant="secondary" size="small" asChild>
-            <AppLink href={changeHref} aria-label={`Change ${title.toLowerCase()}`}>
-              Change…
-            </AppLink>
+          <Button
+            variant="secondary"
+            size="small"
+            aria-label={`Change ${title.toLowerCase()}`}
+            onClick={() => void router.navigate({ href: changeHref, replace: true })}
+          >
+            Change…
           </Button>
         ) : noChange ? (
           <span className="tw:text-sm tw:text-muted-foreground">{noChange}</span>

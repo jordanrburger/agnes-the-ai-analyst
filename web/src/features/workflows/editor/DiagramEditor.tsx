@@ -485,7 +485,7 @@ export function useDiagramEditor({
       const { pathname, searchStr } = router.state.location
       const params = new URLSearchParams(searchStr)
       params.set('tab', 'settings')
-      void router.navigate({ href: `${pathname}?${params.toString()}` })
+      void router.navigate({ href: `${pathname}?${params.toString()}`, replace: true })
     }
     openKind.current = target?.kind
   }, [target, router])
@@ -915,17 +915,14 @@ export function useDiagramEditor({
         title: startsOlder
           ? `Starting from version ${editor.from}`
           : `Changes to version ${editor.base}`,
-        badges:
-          errors > 0 || (editor.checking && preview) ? (
-            <>
-              {errors > 0 ? (
-                <StatusMark tone="failed" label={pluralize(errors, 'problem')} />
-              ) : null}
-              {editor.checking && preview ? (
-                <StatusMark tone="running" label="Checking your changes…" />
-              ) : null}
-            </>
-          ) : undefined,
+        badges: (
+          <span className="tw:inline-flex tw:items-center tw:gap-2" style={{ minHeight: 24 }}>
+            {errors > 0 ? <StatusMark tone="failed" label={pluralize(errors, 'problem')} /> : null}
+            {editor.checking && preview ? (
+              <StatusMark tone="running" label="Checking your changes…" />
+            ) : null}
+          </span>
+        ),
         description: startsOlder
           ? `Saving adds a version after version ${editor.base}. Select a step to change it.`
           : `Select a step or the start to change it. Saving adds a new version; nothing runs until ${canActivate ? 'you activate' : 'the owner activates'} it.`,

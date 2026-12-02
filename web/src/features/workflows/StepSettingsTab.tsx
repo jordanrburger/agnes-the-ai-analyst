@@ -108,6 +108,11 @@ export function StepSettingsTab({
   if (present && edit && stepKey !== undefined)
     return (
       <div className="tw:flex tw:flex-col tw:gap-3">
+        {runVersion != null && runVersion !== edit.newest && (
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            {`Shows the values of version ${edit.newest}, the newest. This run used version ${runVersion}.`}
+          </p>
+        )}
         {edit.fields(stepKey)}
         <EditFooter edit={edit} stepKey={stepKey} runVersion={runVersion ?? null} />
         {onChange && (

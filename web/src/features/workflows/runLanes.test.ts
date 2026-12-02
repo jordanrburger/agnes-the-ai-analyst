@@ -90,7 +90,7 @@ describe('runLanes with loops and branches', () => {
       'dana@example.com',
       'writer',
     ])
-    expect(laneOf('n:fan')).toBe(laneOf('n:read'))
+    expect(laneOf('n:fan')).toBeUndefined()
     expect(laneOf('n:ask')).toBe('person:dana@example.com')
     expect(laneOf('n:count')).toBe('agnes')
     expect(laneOf('n:again')).toBe(laneOf('n:ask'))

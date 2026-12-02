@@ -194,11 +194,16 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   const otherRuns = runs?.filter((run) => run.id !== missingRunId)
   const fallbackRunId =
     missingRunId !== null ? (openRun(otherRuns)?.id ?? newestRun(otherRuns)?.id ?? null) : null
+  const fallbackIsOpen = missingRunId !== null && openRun(otherRuns) !== undefined
   useEffect(() => {
     if (missingRunId === null || fallbackRunId === null) return
-    toast.info('That run does not exist any more. Showing the newest run instead.')
+    toast.info(
+      fallbackIsOpen
+        ? 'That run does not exist any more. Showing the run that is still open.'
+        : 'That run does not exist any more. Showing the newest run.',
+    )
     goSearch((next) => next.set('run', fallbackRunId), true)
-  }, [missingRunId, fallbackRunId, goSearch])
+  }, [missingRunId, fallbackRunId, fallbackIsOpen, goSearch])
   const pickedRunId = onRunsTab && runParam === null ? shownRunId : null
   useEffect(() => {
     if (pickedRunId) goSearch((next) => next.set('run', pickedRunId), true)
@@ -769,7 +774,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
             >
               {onTab === 'definition' && !deputyView ? (
                 <div className="tw:flex tw:flex-col tw:gap-4">
-                  <div>
+                  <div className="tw:flex tw:items-center" style={{ minHeight: 47 }}>
                     <Button
                       type="button"
                       variant="invisible"

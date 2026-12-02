@@ -63,6 +63,23 @@ export function initialValues(fields: TaskField[]): Record<string, TaskValue> {
 
 export type BuiltAnswer = { answer: Record<string, unknown> } | { problem: string; field: string }
 
+export function missingText(field: TaskField): string {
+  return field.kind === 'choice' || field.kind === 'boolean'
+    ? 'Choose an answer first.'
+    : 'Write an answer first.'
+}
+
+export function firstMissing(
+  fields: TaskField[],
+  values: Record<string, TaskValue>,
+): TaskField | undefined {
+  return fields.find((field) => {
+    if (!field.required || (field.kind === 'boolean' && field.required)) return false
+    const raw = values[field.name]
+    return typeof raw !== 'string' || raw.trim() === ''
+  })
+}
+
 export function buildAnswer(fields: TaskField[], values: Record<string, TaskValue>): BuiltAnswer {
   const answer: Record<string, unknown> = {}
   for (const field of fields) {
@@ -73,7 +90,7 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
     }
     const text = typeof raw === 'string' ? raw.trim() : ''
     if (text === '') {
-      if (field.required) return { problem: `${field.label} needs an answer.`, field: field.name }
+      if (field.required) return { problem: missingText(field), field: field.name }
       continue
     }
     if (field.kind === 'boolean') {

@@ -82,6 +82,13 @@ export function overlayStatuses(
     const newest = meta?.stepKey ? last.get(meta.stepKey) : undefined
     if (newest && sentBack.has(newest.id))
       statuses[node.id] = { tone: 'stopped', label: STATUS_WORDS.stopped }
+    else if (
+      newest &&
+      meta?.outcomeWords &&
+      newest.decision?.case !== undefined &&
+      statuses[node.id]?.tone === 'running'
+    )
+      statuses[node.id] = { tone: 'ready', label: DONE_WORD, finished: true }
     else if (newest && stepState(newest) !== 'succeeded') {
       const approval = approvalOf(newest)
       if (approval && approval.outcome !== 'approved')

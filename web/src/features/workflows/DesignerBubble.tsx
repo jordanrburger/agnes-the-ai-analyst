@@ -57,6 +57,8 @@ export interface DesignerAbout {
 const IGNORE = () => undefined
 const SURFACE =
   'tw:flex-col tw:overflow-hidden tw:border tw:border-solid tw:border-border tw:rounded-popover tw:shadow-lg tw:bg-popover tw:text-popover-foreground'
+const AVOID_PILL =
+  '[data-avoid-pill], .flow-diagram__chip, .flow-diagram__dot, .flow-diagram__edge-label, .flow-diagram__card'
 const FRAME = 'tw:fixed tw:z-50 tw:flex tw:flex-col tw:justify-end tw:pointer-events-none'
 const PHONE_SIZE = 'tw:w-full tw:h-150'
 const WIDE_SIZE = 'tw:w-96 tw:max-w-[calc(100vw-1rem)] tw:h-150'
@@ -286,7 +288,7 @@ export function DesignerBubble({
       const bottom = top + pill.offsetHeight
       let next = 0
       let covers = false
-      for (const content of document.querySelectorAll('[data-avoid-pill]')) {
+      for (const content of document.querySelectorAll(AVOID_PILL)) {
         const r = content.getBoundingClientRect()
         if (r.width > 0 && r.left < right && r.right > left && r.top < bottom && r.bottom > top)
           covers = true

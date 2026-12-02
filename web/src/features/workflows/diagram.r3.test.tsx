@@ -56,7 +56,7 @@ describe('a group right after the start', () => {
   const laneOf = (out: ReturnType<typeof runLanes>, id: string) =>
     out.nodes.find((node) => node.id === id)?.lane
 
-  it('sits in the lane of its own steps on a run someone started, as on Design', () => {
+  it('keeps the start in the same lane on a run someone started as on Design', () => {
     const viewer = { name: 'Dana', email: 'dana@example.com' }
     const run = runLanes({
       mode: 'who',
@@ -67,9 +67,9 @@ describe('a group right after the start', () => {
       viewer,
     })
     const design = runLanes({ mode: 'who', model, definition: READS, viewer, design: true })
-    expect(laneOf(run, 'n:~trigger')).toBe('person:you')
-    expect(laneOf(run, 'n:read_data')).toBe('agnes')
-    expect(laneOf(design, 'n:read_data')).toBe('agnes')
+    expect(laneOf(run, 'n:~trigger')).toBe(laneOf(design, 'n:~trigger'))
+    expect(laneOf(run, 'n:costs')).toBe('agnes')
+    expect(laneOf(design, 'n:costs')).toBe('agnes')
   })
 
   it('names an agent lane the same on Design and on a run', () => {

@@ -7,6 +7,8 @@ import {
   choiceLabels,
   decisionAnswer,
   decisionOf,
+  firstMissing,
+  missingText,
   initialValues,
   takesNote,
   taskFields,
@@ -211,13 +213,25 @@ function groupParts(parts: TaskPart[]): PartGroup[] {
   return groups
 }
 
-function TaskQuestion({ task }: { task: WorkflowTask }) {
+function TaskQuestion({
+  task,
+  part = 'all',
+}: {
+  task: WorkflowTask
+  part?: 'all' | 'lead' | 'rest'
+}) {
   const parts = taskPartsOf(task.task_parts)
-  if (!parts) return <TaskText source={task.task} />
+  if (!parts) return part === 'rest' ? null : <TaskText source={task.task} />
+  const all = groupParts(parts)
+  const firstValues = all.findIndex((group) => group.kind === 'values')
+  const split = firstValues < 0 ? all.length : firstValues
+  const shown = part === 'lead' ? all.slice(0, split) : part === 'rest' ? all.slice(split) : all
+  const offset = part === 'rest' ? split : 0
   return (
     <>
-      {groupParts(parts).map((group, index) =>
-        group.kind === 'text' ? (
+      {shown.map((group, at) => {
+        const index = at + offset
+        return group.kind === 'text' ? (
           <TaskText key={index} source={group.text} />
         ) : (
           <FactList
@@ -236,8 +250,8 @@ function TaskQuestion({ task }: { task: WorkflowTask }) {
             }
             label="What this question is about"
           />
-        ),
-      )}
+        )
+      })}
     </>
   )
 }
@@ -264,16 +278,19 @@ export function TaskAnswerForm({
   onAnswer,
   busy,
   problem,
+  answerFirst = false,
 }: {
   task: WorkflowTask
   onAnswer: (answer: Record<string, unknown>) => void
   busy: boolean
   problem: string | undefined
+  answerFirst?: boolean
 }) {
   const fields = useMemo(() => taskFields(task.answer_schema), [task.answer_schema])
   const decision = useMemo(() => decisionOf(fields, task.step), [fields, task.step])
   const [values, setValues] = useState<Record<string, TaskValue>>(() => initialValues(fields))
   const [local, setLocal] = useState<{ field: string; text: string; attempt: number } | undefined>()
+  const missing = firstMissing(fields, values)
   const submit = () => {
     const built = buildAnswer(fields, values)
     if ('problem' in built) {
@@ -289,7 +306,7 @@ export function TaskAnswerForm({
   }
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      <TaskQuestion task={task} />
+      <TaskQuestion task={task} part={answerFirst ? 'lead' : 'all'} />
       {decision ? (
         <DecisionForm decision={decision} onAnswer={onAnswer} busy={busy} />
       ) : (
@@ -315,11 +332,19 @@ export function TaskAnswerForm({
       )}
       {!decision && (
         <div className="tw:flex tw:gap-2">
-          <Button type="button" variant="primary" size="small" isLoading={busy} onClick={submit}>
+          <Button
+            type="button"
+            variant="primary"
+            size="small"
+            isLoading={busy}
+            disabledReason={missing ? missingText(missing) : undefined}
+            onClick={submit}
+          >
             Send answer
           </Button>
         </div>
       )}
+      {answerFirst && <TaskQuestion task={task} part="rest" />}
       <WaitLine task={task} />
     </div>
   )

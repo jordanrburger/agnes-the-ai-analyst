@@ -87,6 +87,7 @@ import {
   insertPoint,
   isDot,
   laneZoom,
+  LANE_MIN_ZOOM,
   layoutFlow,
   layoutKey,
   marksStatus,
@@ -1437,14 +1438,26 @@ function Canvas({
   const fitLanes = () => {
     const inset = layout.lanes ? (layout.labelWidth ?? 0) : 0
     const roots = layout.nodes.filter((node) => !node.parent)
-    if (inset === 0 || roots.length === 0)
+    if (roots.length === 0 || (!layout.lanes && !compact))
       return fitView({ padding: FIT_PADDING, maxZoom: 1, duration: 0 })
     const left = Math.min(...roots.map((node) => node.x))
     const right = Math.max(...roots.map((node) => node.x + node.width))
-    const bounds = { x: left - inset, y: 0, width: right - left + inset, height: layout.height }
-    return setViewport(getViewportForBounds(bounds, width, height, MIN_ZOOM, 1, FIT_PADDING), {
-      duration: 0,
-    })
+    const bounds = {
+      x: left - inset,
+      y: 0,
+      width: right - left + inset + (compact ? CONTROLS_ROOM : 0),
+      height: layout.height,
+    }
+    const view = getViewportForBounds(
+      bounds,
+      width,
+      height,
+      compact ? LANE_MIN_ZOOM : MIN_ZOOM,
+      1,
+      FIT_PADDING,
+    )
+    const overflows = compact && bounds.width * view.zoom > width
+    return setViewport(overflows ? { ...view, x: -bounds.x * view.zoom } : view, { duration: 0 })
   }
   fitRef.current = fitLanes
   const revealRef = useRef(() => {})
@@ -1495,9 +1508,12 @@ function Canvas({
     const height = heightRef.current
     const focus = focusCurrent ? layout.nodes.find((node) => node.id === focusId) : undefined
     if (pinned) {
-      void setViewport(pinnedViewport(layout, width), { duration: 0 }).then(() =>
-        revealRef.current(),
-      )
+      const base = pinnedViewport(layout, width)
+      const target = !floating && startAt ? absoluteBox(layout, startAt) : undefined
+      const edge = width - CONTROLS_ROOM - REVEAL_GAP
+      const right = target ? (target.x + target.width) * base.zoom + base.x : 0
+      const view = target && right > edge ? { ...base, x: base.x + edge - right } : base
+      void setViewport(view, { duration: 0 }).then(() => revealRef.current())
     } else if (focus) {
       const zoom = Math.min(1, Math.max(0.65, (width - 32) / Math.max(1, focus.width + 32)))
       void setViewport(
@@ -1510,7 +1526,19 @@ function Canvas({
       )
     } else if (narrow) void setViewport(narrowViewport(layout, width, focusId), { duration: 0 })
     else void fitRef.current().then(() => revealRef.current())
-  }, [fitView, setViewport, layout, settledHeight, narrow, width, focusId, focusCurrent, pinned])
+  }, [
+    fitView,
+    setViewport,
+    layout,
+    settledHeight,
+    narrow,
+    width,
+    focusId,
+    focusCurrent,
+    pinned,
+    floating,
+    startAt,
+  ])
   useEffect(() => {
     revealRef.current()
   }, [coveredRight, selectedId, layout, width])
@@ -1588,7 +1616,7 @@ function Canvas({
               nodeId={selectedId}
               card={selectedCard}
               coveredRight={coveredRight}
-              onRoom={compact && (!floating || !layout.lanes) ? onCardRoom : undefined}
+              onRoom={compact ? onCardRoom : undefined}
               still={floating}
               align={
                 floating ? cardAlign(layout, selectedId, width) : layout.lanes ? 'start' : 'center'
@@ -2102,9 +2130,7 @@ function Diagram({
     const height = Math.max(
       minHeight,
       frameHeight(layout, width, narrow, compact),
-      compact && (!floating || layout.lanes === undefined) && selectedCard && selectedId
-        ? cardRoom
-        : 0,
+      compact && selectedCard && selectedId ? cardRoom : 0,
     )
     content = (
       <Frame height={height} banded={banded} floating={floating}>

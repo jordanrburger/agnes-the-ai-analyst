@@ -105,7 +105,7 @@ export function laneGraph(
   for (const group of groups) {
     const self = specs.get(group.id)
     if (!self) continue
-    const frame = self.scope === 'branch'
+    const frame = self.scope === 'branch' || self.branches === true
     const kids = kidsOf(group.id, specs.values())
     const inside = new Set(kids)
     const flow = wires.filter((wire) => !wire.back && !wire.edge.reference)
