@@ -87,13 +87,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/v1/own-settings/undo": (
         "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
     ),
-    "POST /api/v1/me/chief-of-staff/memories": (
+    "POST /api/me/agent/instructions": (
         "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
     ),
-    "POST /api/v1/me/chief-of-staff/rules": (
-        "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
-    ),
-    "PUT /api/v1/me/chief-of-staff/about": (
+    "PUT /api/me/agent/about": (
         "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
     ),
     "POST /api/admin/brain-score/sets": (
