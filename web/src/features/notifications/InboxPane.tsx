@@ -25,6 +25,7 @@ export interface InboxPaneProps {
   fullScreen: boolean
   agentProfiles: boolean
   now: Date
+  find?: string
   onClose: () => void
   onOpenPage: (item: NotificationItem, href: string) => void
   onMarkRead: (item: NotificationItem) => void
@@ -67,6 +68,7 @@ export function InboxPane({
   fullScreen,
   agentProfiles,
   now,
+  find,
   onClose,
   onOpenPage,
   onMarkRead,
@@ -257,6 +259,7 @@ export function InboxPane({
               now={now}
               onMarkRead={onMarkRead}
               onRemove={onRemove}
+              find={find}
               onViewDetails={setDetailsId}
               onOpenPage={onOpenPage}
               onLeave={onLeave}

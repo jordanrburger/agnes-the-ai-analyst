@@ -4,6 +4,7 @@ import re
 from typing import TypedDict
 
 from app.switches import switch_value
+from src.ingest.document_source_config import REVIEWED_MANIFESTS_HELP
 
 
 class _Field(TypedDict, total=False):
@@ -916,6 +917,15 @@ FIELDS: dict[str, _Field] = {
         "Before enabling, the operator must set persistent memory limits on every active "
         "container, including the HTTPS proxy and bots. Any uncapped container blocks new workloads.",
     },
+    "data_apps.home_number_refresh_minutes": {
+        "label": "Home app number refresh",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long Home shows the last value of a number a hosted app declares before asking the app again, "
+        "5 to 1440 minutes. Anything else means 30.",
+    },
     "data_apps.alerts.cooldown_minutes": {
         "label": "App error alert cooldown",
         "area": "server",
@@ -1086,7 +1096,7 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Retention",
         "tier": "advanced",
-        "help": "Comma-separated tables whose rows the daily check does not load. The full restore test loads them. Also list any table that references one of them through a foreign key, or the check fails on a healthy dump.",
+        "help": "Comma-separated tables whose rows the daily check does not load. The full restore test loads them. Tables that reference one of them through a foreign key or are partitions of one are skipped too; until the VM runs the current backup script, keep listing them.",
     },
     "artifacts.code_review.model": {
         "label": "Security check model",
@@ -1276,6 +1286,29 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "Seconds an unused allowance is kept before it is forgotten, 60 to 86400.",
+    },
+    "artifacts.prepared_numbers.window_start": {
+        "label": "Morning window for prepared numbers",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Start of the two-hour window, HH:MM, in which readers' numbers are prepared on working days.",
+    },
+    "artifacts.prepared_numbers.timezone": {
+        "label": "Time zone of the morning window",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "IANA time zone of the morning window and of the working days, for example Europe/Prague.",
+    },
+    "artifacts.prepared_numbers.inactive_working_days": {
+        "label": "Pause preparation after days without an open",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Working days without an open of the report after which a reader's preparation pauses, 1 to 30. "
+        "Weekends do not count.",
     },
     "artifacts.handover.request_budget_s": {
         "label": "Time one bulk reassign request may run",
@@ -1616,6 +1649,21 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
     },
+    "artifacts.limits.viewer_result_retention_s": {
+        "label": "Per-reader last good result kept",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a reader's own last good numbers of a per-reader report stay available to that "
+        "reader, so the report opens with them while newer ones are fetched. 0 to 2,592,000, never less than "
+        "two refresh cadences. Numbers from a table with a row policy for that reader, or from a report that "
+        "asks the warehouse as each person (passthrough), keep two cadences. At 0, numbers of a certified "
+        "query with MCP inputs are dropped after a failed refresh, other numbers are kept after a failed "
+        "refresh for up to two cadences as before, and numbers from an earlier day are not shown but "
+        "computed again. Only that reader sees them; every "
+        "open re-checks their access. Applies to the next refresh.",
+    },
     "artifacts.limits.max_working_copies_per_user": {
         "label": "Working copies per person",
         "area": "server",
@@ -1948,6 +1996,15 @@ FIELDS: dict[str, _Field] = {
         "help": "The most rows one live-data query of a report returns, 1 to 50,000. A query that names no "
         "max_rows gets this many; one that does gets the lower of the two.",
     },
+    "artifacts.limits.max_parameters_per_query": {
+        "label": "Reader parameters per live-data query",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many reader parameters (filters a reader sets) one live-data SQL query of an artifact may "
+        "declare, 1 to 100. Checked when an author publishes; artifacts already published keep working after "
+        "it is lowered.",
+    },
     "artifacts.limits.max_result_bytes": {
         "label": "Largest live-data result",
         "area": "server",
@@ -1957,6 +2014,16 @@ FIELDS: dict[str, _Field] = {
         "help": "The largest result one live-data query of a report may store, 64 KiB to 32 MiB. "
         "A larger result is refused. Results are parsed in server memory on every read, so raise it only "
         "as far as reports need.",
+    },
+    "artifacts.limits.publish_row_check_s": {
+        "label": "Row check time at publish",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long publishing a report with shared data may spend running its new or changed queries "
+        "once, 1 to 20 seconds, so the publish answers within the CLI and MCP timeouts. A query over its row cap stops the publish; one the check cannot finish in "
+        "time is published with a warning.",
     },
     "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
         "label": "Filtered result cache per report",
@@ -3358,11 +3425,12 @@ FIELDS: dict[str, _Field] = {
         "backend: on DuckDB an unset amount leaves scan OCR uncapped and an amount set stops it.",
     },
     "extraction.facts.enabled": {
-        "label": "Extract facts from documents",
+        "label": "Extract facts from documents (deprecated)",
         "area": "knowledge",
         "group": "Fact extraction",
         "tier": "basic",
-        "help": "Extracts facts from documents using AI. Off by default because this "
+        "help": "Deprecated: kept until the ontology search map replaces it. Extracts facts from "
+        "documents using AI under your ontology. Off by default because this "
         "is the one step that spends AI tokens on every document.",
         "control": "toggle",
         "essential": 23,
@@ -3814,6 +3882,65 @@ FIELDS: dict[str, _Field] = {
         "each closed block once. Turn off only if answers display "
         "oddly. On by default.",
     },
+    "features.brain_score": {
+        "label": "Brain Score",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "control": "toggle",
+        "help": "Lets admins write question sets and the answers expected from each persona. Stored sets are kept when it is off. On by default.",
+    },
+    "brain_score.weights.trusted": {
+        "label": "Points for a right answer by a trusted path",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "Share of a question's points an answer earns when a trusted path gave it. Between 0 and 1.",
+    },
+    "brain_score.weights.sourced": {
+        "label": "Points for a right answer by a cited source",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "Share of a question's points an answer earns when a source the assistant cites but does not trust yet gave it. Between 0 and 1.",
+    },
+    "brain_score.weights.improvised": {
+        "label": "Points for a right answer from nothing stored",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "Share of a question's points an answer earns when it rests on nothing stored. Between 0 and 1.",
+    },
+    "brain_score.weights.wrong": {
+        "label": "Points for a wrong answer",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "Share of a question's points a wrong answer earns. Between 0 and 1.",
+    },
+    "brain_score.default_budget_usd": {
+        "label": "Run budget",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "How much one Brain Score run may spend by default. Between 0 and 1000.",
+    },
+    "brain_score.parallel_attempts": {
+        "label": "People asked at once",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "How many personas Brain Score asks at the same time. Between 1 and 4.",
+    },
+    "brain_score.attempt_timeout_s": {
+        "label": "Time limit per question",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long one question may take before it is given up. Between 60 and 3600.",
+    },
     "features.adoption_usage_export": {
         "label": "Usage export",
         "area": "server",
@@ -4147,13 +4274,13 @@ FIELDS: dict[str, _Field] = {
         "way.",
     },
     "mcp.connector_ui_enabled": {
-        "label": "Show MCP connector pages",
+        "label": "Show cloud AI tool connectors",
         "area": "integrations",
         "group": "MCP access",
         "tier": "advanced",
-        "help": "Shows the pages where people connect AI tools via MCP. On by default. "
-        "Turn off if your instance is intranet-only and cloud tools cannot "
-        "reach it.",
+        "help": "Shows setup for Claude (claude.ai, Claude desktop) and ChatGPT, which "
+        "connect from their vendor's cloud. On by default. Turn off if your instance "
+        "is intranet-only; Claude Code, Cursor, VS Code and Codex setups stay.",
     },
     "features.mcp_edge_identity": {
         "label": "Trust an edge proxy's identity",
@@ -4721,6 +4848,30 @@ FIELDS: dict[str, _Field] = {
         "Only the person who owns a session can download it.",
         "control": "toggle",
     },
+    "document_sources.available_types": {
+        "label": "Available document sources",
+        "area": "data",
+        "group": "Data source",
+        "tier": "advanced",
+        "help": "Choose which document sources administrators can set up on this instance.",
+        "control": "checks",
+        "option_labels": {
+            "sharepoint_documents": ["SharePoint with reader access", "Verified access to an approved folder"],
+            "google_drive_documents": [
+                "Google Drive with reader access",
+                "Verified access to folders and shared drives",
+            ],
+            "confluence": ["Confluence Cloud", "Pages and attachments in selected spaces"],
+            "domino": ["HCL Domino", "Documents from a Domino REST view"],
+        },
+    },
+    "document_sources.reviewed_manifests": {
+        "label": "Reviewed evidence manifests",
+        "area": "data",
+        "group": "Data source",
+        "tier": "advanced",
+        "help": REVIEWED_MANIFESTS_HELP,
+    },
     "data_source.type": {
         "label": "Main data source",
         "area": "data",
@@ -4869,7 +5020,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Databricks",
         "tier": "advanced",
         "unit": "seconds",
-        "help": "How long a saved Databricks query may run before it is cancelled and marked failed. 0 turns it off.",
+        "help": "How long a saved Databricks query may run before it is cancelled and marked failed. Must be above 0. Default 900 seconds.",
     },
     "data_source.databricks.max_bytes_per_remote_query": {
         "label": "Remote query result cap",
@@ -5208,6 +5359,16 @@ FIELDS: dict[str, _Field] = {
         "Brain pages. No memory checks run and memory domains no longer limit who receives a fact. Off by default.",
         "control": "toggle",
     },
+    "features.brain_learned_page": {
+        "label": "What the Brain learned",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "A page in the Brain Space that shows what changed in company memory and why: facts learned, changed "
+        "and removed, contradictions to settle, each with the reason it was decided. People who may retire memory can undo a "
+        "fact there. Needs Brain pages. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_team_hint_scope": {
         "label": "Keep one team's knowledge with that team",
         "area": "knowledge",
@@ -5365,6 +5526,15 @@ FIELDS: dict[str, _Field] = {
         "next group sync. Off: a group appears when its first member is synced.",
         "control": "toggle",
     },
+    "features.agent_builder_retired": {
+        "label": "Retire the agent builder",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "+ on the Agents page creates an agent that asks for its job and names itself after it; the agent "
+        "panel sets it up and the rest is changed by asking it in its chat; the agent builder is gone. Off by default.",
+        "control": "toggle",
+    },
     "features.simple_agents_list": {
         "label": "Simple agents list",
         "area": "chat",
@@ -5457,18 +5627,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
-        "control": "toggle",
-    },
-    "features.chat_passthrough_read_only_autoallow": {
-        "label": "Read-only connected tools run without asking",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "A connected-service tool that an admin marked read-only (Admin > MCP sources > a source > "
-        "Registered tools for this source, Mark read-only) runs without an "
-        "approval card, also in runs nobody watches. Tools marked read-only only by their own server still ask. "
-        "Has no effect on the legacy DuckDB app-state backend, which does not store the admin's mark. "
-        "Off by default.",
         "control": "toggle",
     },
     "features.agent_opens_ready": {
@@ -6628,6 +6786,15 @@ FIELDS: dict[str, _Field] = {
         "after the last check. Turning this off deletes the copies on a phone the next time it connects.",
         "control": "toggle",
     },
+    "features.artifact_prepared_numbers": {
+        "label": "Keep my numbers ready",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Readers of a report where everyone sees their own numbers can have them kept encrypted and "
+        "prepared each working-day morning with their own sign-in. Turning this off deletes every kept number.",
+        "control": "toggle",
+    },
     "features.artifact_live_cursors": {
         "label": "Live cursors on artifact documents",
         "area": "integrations",
@@ -6773,12 +6940,28 @@ FIELDS: dict[str, _Field] = {
         "help": "Off: an instance that sets no built-in search model keeps BGE-small and embeds no stored text again. On: it moves to BGE-M3 and embeds its stored texts again in the background. Off by default.",
         "control": "toggle",
     },
-    "search.embeddings.builtin_model": {
-        "label": "Built-in search model",
+    "search.keboola_gpu_applied": {
+        "label": "Keboola GPU copied values",
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "The model built into the image. It reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Changing it re-embeds the stored texts in the background; until then a text matches by words only.",
+        "help": "What choosing Keboola GPU copied into the model settings. The server writes it.",
+        "hidden": "internal",
+    },
+    "features.keboola_gpu_search": {
+        "label": "Keboola GPU search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Lets the search model Keboola GPU be chosen. Whoever runs the server switches it on. Off by default.",
+        "hidden": "internal",
+    },
+    "search.embeddings.builtin_model": {
+        "label": "Search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
             "bge-small": [
@@ -6789,6 +6972,10 @@ FIELDS: dict[str, _Field] = {
                 "BGE-M3",
                 "Many languages, 1024 numbers per text. About 10 times slower on a CPU: set it on one instance and watch the CPU.",
             ],
+            "keboola-gpu": [
+                "Keboola GPU",
+                "A model service from Keboola. You add only its access key (agnes admin search-key set). Text of documents and artifacts is sent to it.",
+            ],
         },
     },
     "search.embeddings.background_cpu_percent": {
@@ -6797,6 +6984,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifact search",
         "tier": "advanced",
         "help": "How much of a CPU the built-in model may use to embed stored texts in the background. A smaller number leaves more room for the app and takes longer. Not used with a model address below.",
+        "unit": "percent",
+        "control": "number",
+    },
+    "search.embeddings.background_cpu_percent_max": {
+        "label": "Background embedding CPU ceiling",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "The most of a CPU that each background embedding job may use while the app is idle (two jobs can run at once). It starts at the share above, rises while nothing waits for CPU and falls back to it as soon as something does. Set it equal to the share above to keep it fixed. Not used with a model address below.",
         "unit": "percent",
         "control": "number",
     },
@@ -6845,6 +7041,21 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many sections indexing sends to the model at once.",
         "control": "number",
+    },
+    "search.reranker.builtin_model": {
+        "label": "Built-in re-ranking model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "A re-ranking model that runs on the instance CPU, for instances without a model server. Used when the re-ranking address and model below are empty. A model server is faster and more accurate when there is one.",
+        "control": "radio",
+        "option_labels": {
+            "none": ["None", "No re-ranking: results are ranked by meaning and words only. The default."],
+            "minilm-multilingual": [
+                "MiniLM, many languages",
+                "About 0.75 s for 10 passages on 4 cores. Raise the search time limit above 3000 ms.",
+            ],
+        },
     },
     "search.reranker.url": {
         "label": "Re-ranking model address",
@@ -7021,6 +7232,26 @@ FIELDS: dict[str, _Field] = {
         "instead of its owner's.",
         "control": "toggle",
     },
+    "features.account_email_change_and_merge": {
+        "label": "Change account emails and merge duplicate accounts",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "advanced",
+        "help": "An admin can change an account's email and merge a duplicate account into the original, and an "
+        "account linked through the External SSO Sign-in takes the new email its identity provider asserts when "
+        "that is safe. Postgres only.",
+        "control": "toggle",
+    },
+    "features.data_app_screenshots": {
+        "label": "App screenshots",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "After each new deployment reaches running, the server takes an app screenshot of the app's first "
+        "screen and shows it on the app's card, unless the author uploaded a cover. Off takes no new app "
+        "screenshots and cards show only author covers.",
+        "control": "toggle",
+    },
     "features.service_accounts_v2": {
         "label": "Service accounts for automations",
         "area": "access",
@@ -7168,6 +7399,24 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": 'With either setting above on, a name of three or more words also matches one that differs only in which word it starts from, such as "Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B". Never for a type whose ontology marks a person\'s name.',
+        "control": "toggle",
+    },
+    "features.ontology_query_map": {
+        "label": "Search Collections with the ontology's synonyms",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes.",
+        "control": "toggle",
+    },
+    "features.collections_search_index": {
+        "label": "Collections search from the one index",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Searches Collections in the one search index instead of the chunk table's own text index and vectors. "
+        "Who may find which passage does not change. Passages not yet copied into the index are not found. Needs the "
+        "search index copy. Off by default.",
         "control": "toggle",
     },
     "features.session_topic_name_fit_check": {
@@ -7496,6 +7745,14 @@ FIELDS: dict[str, _Field] = {
         "display_scale": 1024,
         "help": "Longer queries are refused, because checking them costs too much time and memory.",
     },
+    "query.max_rows": {
+        "label": "Max rows per query answer",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "A query answer returns up to this many rows. Larger request limits are clamped to this ceiling.",
+    },
     "query.max_result_bytes": {
         "label": "Max query answer size",
         "area": "costs",
@@ -7685,6 +7942,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "Longest a single render may take, browser start included.",
+    },
+    "render.capture_reserve_seconds": {
+        "label": "Render capture reserve",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Time kept free for each screen size still to capture while a render waits for live data.",
     },
     "render.retention_minutes": {
         "label": "Keep render results",
@@ -8495,6 +8760,29 @@ FIELDS: dict[str, _Field] = {
             "team": ["One team, group or project", ""],
         },
     },
+    "corporate_memory_v2.autopilot_reach": {
+        "label": "Who Brain autopilot knowledge reaches",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Under Brain autopilot. Everyone: company knowledge reaches everyone, and the autopilot may widen knowledge "
+        "kept for a group, except knowledge in a sensitive domain, holding a secret or from a private conversation. "
+        "Run the reach widening once to widen what is already kept for a group.",
+        "control": "radio",
+        "option_labels": {
+            "groups": ["The groups it was kept for", "Widening it to everyone waits for a person"],
+            "everyone": ["Everyone", "Except sensitive domains and secrets"],
+        },
+    },
+    "corporate_memory_v2.sensitive_domains": {
+        "label": "Sensitive domains",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Memory domains whose knowledge stays with its group when Brain autopilot knowledge reaches "
+        "everyone, for example HR or Legal. Name each by its id, slug or name.",
+        "control": "chips",
+    },
     "corporate_memory_v2.trust_upstream_approval": {
         "label": "Trust notes Kai already approved",
         "area": "knowledge",
@@ -8789,6 +9077,26 @@ for _key, (_label, _help) in _CHAT_ADMIN_TRUST_FIELDS.items():
     }
 
 
+_KEBOOLA_GPU_FIELDS = {
+    "embeddings_url": "Keboola GPU embeddings address",
+    "embeddings_model": "Keboola GPU embedding model",
+    "dimensions": "Keboola GPU embedding size",
+    "reranker_url": "Keboola GPU re-ranking address",
+    "reranker_model": "Keboola GPU re-ranking model",
+    "reranker_prompt_template": "Keboola GPU re-ranking prompt",
+    "timeout_ms": "Keboola GPU wait",
+}
+for _key, _label in _KEBOOLA_GPU_FIELDS.items():
+    FIELDS[f"search.keboola_gpu.{_key}"] = {
+        "label": _label,
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Part of the Keboola GPU preset. Whoever runs the server writes it into the instance configuration.",
+        "hidden": "internal",
+    }
+
+
 class _OnlyWhen(TypedDict):
     key: str
     values: list[str | bool]
@@ -8817,6 +9125,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.artifact_search_index",), {"key": "features.better_search", "values": [True]}),
+    (("features.collections_search_index",), {"key": "features.search_index_mirror", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (
         ("session_telemetry.claims_statement_timeout_s", "session_telemetry.claims_read_timeout_s"),

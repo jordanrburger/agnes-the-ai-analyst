@@ -25,6 +25,7 @@ from src.corporate_memory.autopilot import MAX_SWEEP_LIMIT as AUTOPILOT_MAX_SWEE
 from src.corporate_memory.autopilot import SWEEP_LIMIT as AUTOPILOT_SWEEP_LIMIT
 from src.corporate_memory.autopilot import rejudge_rejected as autopilot_rejudge
 from src.corporate_memory.autopilot import sweep as autopilot_sweep
+from src.corporate_memory.reach import reaches_everyone, widen_to_everyone
 from src.audit_helpers import log_safe
 from src.corporate_memory.check_drafting import gives_answer_away
 from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK, ROLE_REGRESSION
@@ -624,6 +625,47 @@ class MemoryEvidenceSummaryOut(BaseModel):
     signal_kinds: dict[str, int]
 
 
+class MemoryAgreedTermOut(BaseModel):
+    kind: Literal["metric", "glossary term"] = Field(
+        description="Whether the agreed definition is a metric or a glossary term."
+    )
+    name: str = Field(description="The metric's or glossary term's own name.")
+
+
+class MemoryHeldTermOut(BaseModel):
+    named: str = Field(description="The name in the proposal that matched an agreed definition.")
+    terms: list[MemoryAgreedTermOut] | None = Field(
+        description="The agreed definitions that name matches today, for an admin on a full-surface credential; "
+        "empty when it no longer matches any. Null for anyone else, who may not be allowed to read those "
+        "definitions (a reviewer who is not an admin, or a stack-scoped token), and when the definitions could not "
+        "be read."
+    )
+
+
+class MemoryHeldForPeopleOut(BaseModel):
+    reason: Literal[
+        "conflict",
+        "defined_terms",
+        "widens_item",
+        "admin_only",
+        "promotion",
+        "passed_to_owners",
+        "restricted_source",
+    ] = Field(
+        description="Why Brain autopilot leaves it to a person: conflict (it contradicts a stored item and is not "
+        "settled by agreement), defined_terms (it names an agreed definition), widens_item (it would reach more "
+        "people than the item does now), admin_only (an admin moved it from a source gap or the semantic layer), "
+        "promotion (a Memory Note suggested for everyone), passed_to_owners (a curator asked the Decision Owners), "
+        "restricted_source (the readers of its evidence files are unknown)."
+    )
+    explanation: str = Field(description="The reason in plain words, for a reviewer.")
+    defined_terms: list[MemoryHeldTermOut] = Field(
+        default_factory=list,
+        description="For defined_terms: each name in the proposal that matched, with the agreed definitions it "
+        "matches when the reviewer is an admin. Empty for any other reason.",
+    )
+
+
 class MemoryProposalOut(MemoryProposalSummaryOut):
     evidence: list[MemoryEvidenceOut]
     evidence_withheld: bool = Field(
@@ -638,6 +680,13 @@ class MemoryProposalOut(MemoryProposalSummaryOut):
         description="Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations "
         "sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of "
         "people; empty when Topic Findings are off.",
+    )
+    held_for_people: MemoryHeldForPeopleOut | None = Field(
+        None,
+        description="While Brain autopilot is on: why it leaves this open memory proposal to a person instead of "
+        "deciding it. It is the reason the proposal waits; `evaluation` and `verification` keep the last check run, "
+        "which autopilot does not use. Null when autopilot is off, the proposal is decided, or autopilot would "
+        "decide it on its next sweep.",
     )
     conflict_request: ProposalConflictRequestOut | None = Field(
         None,
@@ -970,6 +1019,12 @@ class MemoryRetireIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     note: str | None = Field(None, max_length=2000, description="Why the item is retired; kept on the item.")
+    expected_revision: int | None = Field(
+        None,
+        ge=1,
+        description="Retire only while the item is still at this revision; otherwise `409 item_changed`, so a "
+        "retire confirmed on an older wording never removes a newer one.",
+    )
 
 
 class MemoryReachPreviewOut(BaseModel):
@@ -994,6 +1049,37 @@ class MemoryAutopilotRunIn(BaseModel):
     rejected: bool = False
 
 
+class MemoryReachWideningIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dry_run: bool = False
+
+
+class MemoryReachWidenedOut(BaseModel):
+    id: str
+    title: str | None = None
+    from_scope: str | None = None
+    revision: int | None = None
+
+
+class MemoryReachKeptOut(BaseModel):
+    id: str
+    kind: Literal["item", "proposal"]
+    title: str | None = None
+    from_scope: str | None = None
+    reason: Literal["sensitive_domain", "secret", "private_source", "deleted_domain"]
+
+
+class MemoryReachWideningOut(BaseModel):
+    dry_run: bool
+    widened_items: int
+    widened_proposals: int
+    kept_narrow: int
+    items: list[MemoryReachWidenedOut]
+    proposals: list[MemoryReachWidenedOut]
+    kept: list[MemoryReachKeptOut]
+
+
 class MemoryAutopilotResultOut(BaseModel):
     proposal_id: str
     outcome: Literal["approved", "rejected", "held", "skipped", "error"]
@@ -1001,6 +1087,16 @@ class MemoryAutopilotResultOut(BaseModel):
     item_id: str | None
     seconds: float
     trimmed: bool = False
+
+
+class MemoryAutopilotMergeOut(BaseModel):
+    source_gap_id: str
+    into: str
+
+
+class MemoryAutopilotRepairOut(BaseModel):
+    converted: list[str] = Field(default_factory=list)
+    merged: list[MemoryAutopilotMergeOut] = Field(default_factory=list)
 
 
 class MemoryAutopilotRunOut(BaseModel):
@@ -1012,6 +1108,14 @@ class MemoryAutopilotRunOut(BaseModel):
     skipped: int
     error: int
     results: list[MemoryAutopilotResultOut]
+    repaired: MemoryAutopilotRepairOut = Field(default_factory=lambda: MemoryAutopilotRepairOut())
+    questions_answered: int = Field(
+        0, description="Open knowledge questions this run closed because a stored fact answers them."
+    )
+    budget_used: int | None = Field(
+        None,
+        description="How much of `limit` the run used: proposals decided, failed, or held after a model call.",
+    )
 
 
 class MemorySourceGapPromotionIn(BaseModel):
@@ -1271,7 +1375,9 @@ def _summary(
     shared_with = sharing.describe(scope, domain_ids).as_dict()
     return {
         "gap_kind": gap_kind(payload) if gap else None,
-        "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {}) if gap and row["status"] in OPEN_STATUSES else None,
+        "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {})
+        if gap and row["status"] in OPEN_STATUSES
+        else None,
         "id": row["id"],
         "target_kind": row["target_kind"],
         "action": row["action"],
@@ -1667,6 +1773,7 @@ def _proposal(
                 "evidence_withheld": True,
                 "evidence_summary": _evidence_summary(rows, evidence),
                 "verification": _verification(latest, reviewer),
+                "held_for_people": _held_for_people(row, reviewer),
                 "conflict_request": _conflict_request(row, reviewer),
             }
         )
@@ -1696,9 +1803,28 @@ def _proposal(
             "evidence": _evidence_list(rows, names, reviewer),
             "verification": _verification(latest, reviewer),
             "topic_findings": _teaching_findings(rows),
+            "held_for_people": _held_for_people(row, reviewer),
             "conflict_request": _conflict_request(row, reviewer),
         }
     )
+
+
+def _sees_definitions(reviewer: _Reviewer) -> bool:
+    from src.rbac import _credential_surface
+
+    return reviewer.curated is None and _credential_surface(reviewer.user) == "all"
+
+
+def _held_for_people(row: dict[str, Any], reviewer: _Reviewer) -> dict[str, Any] | None:
+    from src.corporate_memory.autopilot import autopilot_on, held_explained
+
+    if row["target_kind"] != TARGET_KIND_MEMORY or row["status"] not in OPEN_STATUSES or not autopilot_on():
+        return None
+    try:
+        return held_explained(row, show_definitions=_sees_definitions(reviewer))
+    except Exception:
+        logger.warning("memory review: could not say why %s waits for a person", row["id"], exc_info=True)
+        return None
 
 
 def _conflict_request(row: dict[str, Any], reviewer: _Reviewer) -> ProposalConflictRequestOut | None:
@@ -2201,7 +2327,9 @@ def decide_memory_proposal(
     if body.groups:
         raise HTTPException(status_code=422, detail={"error": "groups_not_applicable"})
     guard = {"expected_statement", "expected_title", "as_new_item", "groups"}
-    edits = body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
+    edits = (
+        body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
+    )
     as_decision_owner = reviewer.decides_as_owner(row)
     try:
         result = decide(
@@ -2654,7 +2782,13 @@ def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer =
     left open.
     """
     try:
-        retired = retire_item(item_id, curated=reviewer.curated, actor_id=reviewer.id, note=body.note)
+        retired = retire_item(
+            item_id,
+            curated=reviewer.curated,
+            actor_id=reviewer.id,
+            note=body.note,
+            expected_revision=body.expected_revision,
+        )
     except ReviewError as exc:
         if exc.code == "target_not_active" and _close_retire_proposals(item_id, reviewer, body.note):
             invalidate_counts()
@@ -2795,7 +2929,13 @@ def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(requ
     Goes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call
     each: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,
     a proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead
-    (a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.
+    (a conflict also gets its decision request), except a conflict settled by agreement: when more people
+    independently back one newer version than the stored item and every other version, and no person has settled
+    that item, the version is applied and the other conflicts on the item are rejected; only the proposal the run
+    reached is counted, under `approved` or `rejected`. A run makes at most `limit` such agreement model calls.
+    `remaining` counts the open proposals this run did not reach.
+    Before judging, an open source gap that carries `resolve_conflict` is turned into a memory contradiction, or
+    merged into the open contradiction about the same stored item; `repaired` lists both.
     With `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.
     """
     if not autopilot_on():
@@ -2808,10 +2948,46 @@ def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(requ
         params={
             "rejudged": body.rejected,
             **{key: swept.get(key, 0) for key in ("open", "remaining", "approved", "rejected", "held", "error")},
+            "converted": len((swept.get("repaired") or {}).get("converted") or []),
+            "merged": len((swept.get("repaired") or {}).get("merged") or []),
         },
         result="success",
     )
     return MemoryAutopilotRunOut(**{key: value for key, value in swept.items() if key != "status"})
+
+
+@admin_router.post("/autopilot/widenings", response_model=MemoryReachWideningOut)
+@refreshes_admin_queue
+def widen_memory_reach(body: MemoryReachWideningIn, _admin: dict = Depends(require_admin)) -> MemoryReachWideningOut:
+    """Widen group-kept company memory to everyone. Admins only; `404` while `brain_autopilot` is off.
+
+    Runs only when `corporate_memory_v2.autopilot_reach` is `everyone` (`409` `autopilot_reach_is_groups`
+    otherwise). Every active memory item kept for a group gets a new revision that reaches everyone, and every
+    open memory proposal kept for a group is proposed for everyone, so applying it does not narrow the item
+    again. An item or proposal stays as it is when it is in a domain listed under
+    `corporate_memory_v2.sensitive_domains`, when its title or statement holds a secret, or when it came from a
+    private conversation, or when it is linked to a deleted domain; `kept` lists each with its reason. Each widened item or proposal is audited as
+    `memory.reach_widened`. Safe to re-run: what already reaches everyone is left alone. With `dry_run: true`
+    nothing changes and the response lists what would.
+    """
+    if not autopilot_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    if not reaches_everyone():
+        raise HTTPException(status_code=409, detail={"error": "autopilot_reach_is_groups"})
+    widening = widen_to_everyone(actor_id=_admin.get("id"), dry_run=body.dry_run)
+    log_safe(
+        user_id=_admin.get("id"),
+        action="memory.reach_widening_run",
+        resource="memory_item:*",
+        params={
+            "dry_run": body.dry_run,
+            "widened_items": len(widening.items),
+            "widened_proposals": len(widening.proposals),
+            "kept_narrow": len(widening.kept),
+        },
+        result="success",
+    )
+    return MemoryReachWideningOut(**widening.to_dict())
 
 
 @admin_router.post("/proposals/{proposal_id}/promotion", response_model=MemoryProposalOut)

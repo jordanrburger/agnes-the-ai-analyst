@@ -295,6 +295,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/collections/search": ("collections search", "collections_search"),
     # Collections re-ingest (status-honesty, spec 2026-07-08).
     "/api/collections/{collection_id}/files/{file_id}/reingest": ("collections reingest", "collections_reingest"),
+    "/api/collections/{collection_id}/document-counts": ("collections document-counts", "collections_document_counts"),
+    "/api/collections/{collection_id}/exhaustive-query": (
+        "collections exhaustive-query",
+        "collections_exhaustive_query",
+    ),
     "/api/collections/{collection_id}/folder-reindex": ("collections reindex-folder", "collection_folder_reindex"),
     # Config-surface introspection (built-in marketplace spec Phase 1).
     "/api/admin/config-surface": ("admin config-surface", "admin_config_surface"),
@@ -541,9 +546,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/query-cost": ("app query-cost", "data_app_query_cost"),
     "/api/data-apps/{slug}/views": ("app views list", "data_app_views_list"),
     "/api/data-apps/{slug}/views/{view}/read": ("app views read", "data_app_view_read"),
-    "/api/data-apps/{slug}/signals": ("app signals list", "data_app_signals"),
-    "/api/data-apps/{slug}/signals/follow": ("app signals follow", "data_app_signals_follow"),
-    "/api/data-apps/{slug}/signals/snapshots": ("app signals refresh", "data_app_signals_refresh"),
+    "/api/data-apps/{slug}/notifications/{key}": ("app notifications send", "data_app_notify"),
     "/api/data-apps/{slug}/actions/{action}/call": ("app actions call", "data_app_action_call"),
     "/api/data-apps/{slug}/ui-commands": ("app ui run", "data_app_ui_command"),
     "/api/data-apps/{slug}/agent-access": ("app agent-info", "data_app_agent_info"),
@@ -683,6 +686,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # `_COHORT` entry plays), not a Task 4 defect.
     "/api/artifacts/{artifact_id}/data-settings": ("artifact data-settings", "artifact_data_settings"),
     "/api/artifacts/{artifact_id}/data": ("artifact data", "artifact_data"),
+    "/api/artifacts/{artifact_id}/live-data-status": ("artifact data-status", "artifact_data_status"),
     # `agnes artifact data --refresh` is a flag on the `data` command, not a
     # separate subcommand — the resolver below only walks group/command
     # names, so the row points at `artifact data` itself (real coverage is
@@ -1333,8 +1337,8 @@ _AGENT_QUESTION_ASK_REASON = (
 )
 _AGENT_TOPIC_REASON = (
     "agent topics — a person's own topics with an agent (list/create/rename/"
-    "close/reopen/mark-read). The CLI reaches them through `agnes chat topics` "
-    "and `agnes chat topic new|rename|close|reopen|read`. No MCP analogue by design: topics are "
+    "close/reopen/mark-read/continue/delete). The CLI reaches them through `agnes chat topics` "
+    "and `agnes chat topic new|rename|close|reopen|read|continue|delete`. No MCP analogue by design: topics are "
     "a person-to-agent surface next to the conversation, whose turns are an "
     "open SSE stream"
 )
@@ -2320,6 +2324,10 @@ _EXEMPT: dict[str, str] = {
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
     ),
+    "/api/data-apps/{slug}/screenshot": (
+        "the card picture behind the apps list and the App cards on /artifacts, web UI only; CLI and MCP callers "
+        "read it through `cover_url`, which `app show` and `data_app_get` already return"
+    ),
     "/api/artifacts/thumbs": (
         "bundle of card thumbnails behind the Artifacts list and Space cards, web UI only; CLI and MCP callers "
         "read the cover through `cover_url`, which `artifact show` and `artifact_get` already return"
@@ -2897,6 +2905,14 @@ _EXEMPT: dict[str, str] = {
         "the Issue Connector API (#7448): a connector adds a thread message to a linked report with its own scoped "
         "token. The caller is a machine; people comment through `agnes issue comment` and issue_comment"
     ),
+    "/api/issue-connector/v1/comments/{comment_id}/uploads": (
+        "the Issue Connector API (#8961): a connector attaches a file to a comment it added with its own scoped "
+        "token. The caller is a machine; people attach files in the web app's reply box and through issue_comment"
+    ),
+    "/api/issue-connector/v1/reports/{report_id}/screenshot": (
+        "the Issue Connector API (#8961): a connector attaches the screenshot of a report it filed with its own "
+        "scoped token. The caller is a machine; people attach one through `agnes issue report` and report_issue"
+    ),
     "/api/issue-connector/v1/resolve": (
         "the Issue Connector API (#7448): a connector resolves a linked report in a responder's name with its own "
         "scoped token. The caller is a machine; responders resolve through `agnes issue resolve` and "
@@ -3298,9 +3314,13 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/pins/{pin_id}": "removes one of the caller's own pinned Home tiles - Home page only",
     "/api/nav-pins": "caller's own pinned apps and app tabs in the left menu - a web-only arrangement of the rail, not data an agent reads or changes",
     "/api/nav-pins/{pin_id}": "removes one of the caller's own pinned apps or tabs from the left menu - rail arrangement only, web only",
+    "/api/app-menu": "the shared left-menu sections built from hosted apps' pages, filtered to apps the caller can open - feeds the web rail only, not data an agent reads or changes",
+    "/api/app-menu/{slug}": "an admin arranges one app's pages as a shared left-menu section from the app's settings sheet - web rail arrangement only",
     "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
     "/api/me/home/pins/metric": "pins a semantic-layer metric to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/metrics/{metric_id}": "one metric value for a Home tile - the CLI and MCP already read metrics and run their SQL through the query surfaces",
+    "/api/me/home/pins/app": "pins a number a hosted app declares as a metric to the caller's own Home from the Add numbers dialog - Home page only",
+    "/api/me/home/apps/{slug}/numbers/{metric}": "one hosted-app number for a Home tile - the CLI and MCP already read the same data through the app's own views and read-only actions",
     "/api/me/home/pins/usage": "pins a counted usage number to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/usage/{key}": "one usage number for a Home tile - the same counts are on the admin Adoption page and /me/activity, which the CLI already reads",
     "/api/me/preferences/language": (
@@ -3436,6 +3456,16 @@ _EXEMPT: dict[str, str] = {
         "admin relink of a user's SSO identity and SharePoint membership snapshot — CLI-reachable via "
         "`agnes admin relink-identity`, never MCP-exposed under the standing credential-provisioning "
         "exemption in CONTRIBUTING.md: it re-points which upstream identity the account authenticates as"
+    ),
+    "/api/users/{user_id}/email": (
+        "admin change of an account's email — CLI-reachable via `agnes admin change-email`, never "
+        "MCP-exposed: it changes which address an account signs in as and moves the person's data to it, "
+        "so a prompt-injected session must not be able to call it"
+    ),
+    "/api/users/{user_id}/merge": (
+        "admin merge of a duplicate account into the original — CLI-reachable via `agnes admin "
+        "merge-accounts`, never MCP-exposed: it moves everything one account owns to another and "
+        "deactivates the first, so a prompt-injected session must not be able to call it"
     ),
     "/api/admin/sso/identities/{user_id}": (
         "admin unlink of one external identity — CLI-reachable via `agnes "
@@ -3746,6 +3776,13 @@ _EXEMPT: dict[str, str] = {
         "CLI-reachable via `agnes admin ops-export setup`, deliberately never "
         "MCP-exposed per the 'admin credential-provisioning writes' standing "
         "exemption in CONTRIBUTING.md: the request body carries the Storage token"
+    ),
+    "/api/me/home-events": (
+        "the Home page's own channel for reporting that a person opened Home or "
+        "opened a number or a Needs you item from it — no CLI command and no MCP "
+        "tool, because only the web page knows what was on screen and clicked; a "
+        "person or an agent never invokes it. It records only the layout, what was "
+        "opened and a closed kind, never a title, an id or a value"
     ),
     "/api/me/product-events": (
         "the local MCP bridge's own channel for reporting a tool call it served "
@@ -4076,6 +4113,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}/topics": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}/read": _AGENT_TOPIC_REASON,
+    "/api/v1/agent-threads/{session_id}/continue": _AGENT_TOPIC_REASON,
     "/api/v1/agent-posts": _AGENT_POST_REASON,
     "/api/v1/agent-messages": _AGENT_MESSAGE_REASON,
     "/api/v1/conversational-agents": (
@@ -4515,6 +4553,7 @@ _EXEMPT: dict[str, str] = {
     # and renders the prompt read-only.
     "/api/admin/agents/{agent_id}/prompt-binding": _AGENT_PROMPT_BINDING_REASON,
     "/api/admin/agents/prompt-bindings": _AGENT_PROMPT_BINDING_REASON,
+    "/api/admin/adoption/home": _ADOPTION_REASON,
     "/api/admin/adoption/kpis": _ADOPTION_REASON,
     "/api/admin/adoption/series": _ADOPTION_REASON,
     "/api/admin/adoption/top-skills": _ADOPTION_REASON,
@@ -4570,6 +4609,15 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/source-connections/{connection_id}": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/source-connections/{connection_id}/secret": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/source-connections/{connection_id}/test": _SOURCE_CONNECTIONS_CRUD_REASON,
+    "/api/admin/source-connections/{connection_id}/document-readers": (
+        "Admin-only roster for assigning and reviewing delegated source credentials in Data Sources."
+    ),
+    "/api/admin/source-connections/{connection_id}/document-readers/{user_id}": (
+        "Admin-only credential provisioning, status and revocation for a person in Data Sources."
+    ),
+    "/api/admin/source-connections/{connection_id}/document-readers/{user_id}/verification-jobs": (
+        "Admin-only verification of a configured delegated credential with status shown in Data Sources."
+    ),
     "/api/admin/mcp-sources/{source_id}/grants": _MCP_SOURCE_GRANT_REASON,
     "/api/admin/mcp-sources/{source_id}/grants/{group_id}": _MCP_SOURCE_GRANT_REASON,
     "/api/admin/mcp-sources/{source_id}/instructions": (
@@ -4851,6 +4899,7 @@ _EXEMPT: dict[str, str] = {
         "per-run resync/force_reprocess options without a browser) but deliberately "
         "not MCP-exposed, same cost-surface reasoning as facts-extract below"
     ),
+    "/api/admin/document-reader-schedules/run-due": "Internal authenticated scheduler dispatch. Operators refresh one configured reader through the connection.",
     "/api/admin/sharepoint/extraction/run-due": (
         "scheduler-driven sweep firing corpus-extraction for every due SharePoint "
         "connection — admin/scheduler maintenance op, mirrors the "
@@ -4986,6 +5035,11 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
     "/api/memory/items/{item_id}/usage": "a reviewer reads which conversations used an item; CLI only, never MCP",
+    "/api/brain-pages/learned": (
+        "the What the Brain learned page in the web UI; the same changes are in the CLI (agnes admin memory "
+        "items, agnes admin memory proposals) and deliberately never MCP: an agent never undoes what goes into "
+        "its own memory"
+    ),
     "/api/brain-pages/pages/{artifact_id}/sentences": (
         "the viewer's list of a Brain Page's sentences, used only to place its margin dots; the page's "
         "text itself is the artifact's Markdown source, already readable through the CLI and MCP artifact reads"
@@ -5136,6 +5190,10 @@ _EXEMPT: dict[str, str] = {
         "an admin lets Agnes judge the open memory proposals now; CLI only (agnes admin memory autopilot run), "
         "never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/autopilot/widenings": (
+        "an admin widens company memory kept for a group to everyone; CLI only "
+        "(agnes admin memory autopilot widen), never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "
         "never MCP: an agent never curates (spec §7)"
@@ -5252,6 +5310,11 @@ _EXEMPT: dict[str, str] = {
         "deliberately not MCP-exposed: an unscoped call recomputes every "
         "collection in the graph, an operator decision no analyst query needs"
     ),
+    "/api/admin/graph/collections/{collection_id}/extract": (
+        "admin/ops trigger for fact extraction over one Collection — CLI-reachable "
+        "(agnes admin graph collection extract) but deliberately not MCP-exposed: it spends model tokens "
+        "on every new or changed document, an operator decision no analyst query needs"
+    ),
     "/api/admin/graph/merges": (
         "admin Knowledge Graph repair — CLI-reachable (agnes admin graph merges) but not MCP-exposed, "
         "because the undo and apply routes beside it rewrite which evidence a Node holds"
@@ -5332,6 +5395,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/ontology/drafts/{draft_id}/import": (
         "translate a pasted/uploaded ontology into the unsaved draft — admin-only "
         "builder action, no analyst CLI/MCP analogue"
+    ),
+    "/api/admin/ontology/drafts/{draft_id}/propose": (
+        "draft a wide starting ontology from a sample of a collection's documents via the server-side LLM — "
+        "admin-only builder action, no analyst CLI/MCP analogue"
     ),
     "/api/admin/ontology/drafts/{draft_id}/save": (
         "materialize the frozen draft into a semantic model — admin-only builder "
@@ -5479,11 +5546,6 @@ _EXEMPT: dict[str, str] = {
     "/api/me/preferences/admin-tools/agents/{agent_id}": (
         "an admin's own switch for admin tools in their web conversations with an agent; it refuses every chat, "
         "agent and personal token so an agent can never give itself admin tools, hence no CLI/MCP surface"
-    ),
-    "/api/v1/agents/{agent_id}/listing": (
-        "which shared agents the caller keeps in their own /agents web list - a web-only arrangement "
-        "of that page; agents and the CLI reach a shared agent by its name whether listed or not, "
-        "so no CLI/MCP surface"
     ),
     "/api/v1/agents/index": (
         "read model for the /agents web page — the caller's own and shared agents "
@@ -5898,8 +5960,8 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/artifacts/{artifact_id}/data-status": (
         "artifact viewer chrome state: freshness, refusals and holds of the version the viewer shows, read by the "
-        "viewer's own bar for the person in their browser session. Scripts and agents read live data and its "
-        "freshness from GET /api/artifacts/{id}/data (artifact data / artifact_data)"
+        "viewer's own bar for the person in their browser session. Scripts and agents read the same state from "
+        "GET /api/artifacts/{id}/live-data-status (artifact data-status / artifact_data_status)"
     ),
     "/api/artifacts/{artifact_id}/data-progress": (
         "polling for the artifact viewer's progress line while the reader's own fetch run is under way; it answers "
@@ -5912,6 +5974,14 @@ _EXEMPT: dict[str, str] = {
     "/api/me/artifact-live-cursors": (
         "consent to being shown to other readers is given by the person in a browser, never by a tool (ART-6): "
         "personal access tokens and agents are refused"
+    ),
+    "/api/me/prepared-numbers": (
+        "consent to prepared numbers is given and listed only by the reader in their own browser session, never "
+        "by a tool: personal access tokens and agents are refused, and an agent may neither consent nor read them"
+    ),
+    "/api/me/prepared-numbers/{artifact_id}": (
+        "consent to prepared numbers is given only by the reader in their own browser session, never by a tool: "
+        "personal access tokens and agents are refused, and an agent may neither consent nor read them"
     ),
     "/api/artifacts/{artifact_id}/embed-codes": (
         "UI-only helper for the compare modal's side-by-side frames and the chat's "
@@ -6257,6 +6327,60 @@ _EXEMPT: dict[str, str] = {
     "/api/artifacts/{artifact_id}/sheet/rebase": (
         "recovery after base_not_head, from the editor and `agnes artifact sheet rebase`; the publish tool "
         "tells the agent to hand it to the person, so no MCP tool"
+    ),
+    "/api/admin/brain-score/summary": (
+        "Brain Score authoring: the Brain menu line; the CLI shows the same score in `agnes brain-score sets "
+        "list`. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets list` and `agnes brain-score sets create`. No"
+        " MCP tool: authoring and persona choice stay with people (spec §7). The read-only MCP tool "
+        "brain_score_sets_list arrives with the run surfaces."
+    ),
+    "/api/admin/brain-score/sets/{set_id}": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets show` and `agnes brain-score sets rename`. No"
+        " MCP tool: authoring and persona choice stay with people (spec §7). The read-only MCP tool "
+        "brain_score_sets_list arrives with the run surfaces."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/archive": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets archive`. No MCP tool: authoring and persona "
+        "choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/unarchive": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets unarchive`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/pin": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets pin`. No MCP tool: authoring and persona "
+        "choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/questions": (
+        "Brain Score authoring; CLI surface `agnes brain-score questions add`. No MCP tool: authoring and persona"
+        " choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/questions/reorder": (
+        "Brain Score authoring; CLI surface `agnes brain-score questions reorder`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/questions/{question_id}": (
+        "Brain Score authoring; CLI surface `agnes brain-score questions edit` and `agnes brain-score questions "
+        "remove`. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/personas": (
+        "Brain Score authoring; CLI surface `agnes brain-score personas add`. No MCP tool: authoring and persona "
+        "choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/personas/{persona_id}": (
+        "Brain Score authoring; CLI surface `agnes brain-score personas remove`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/people": (
+        "Brain Score authoring: the web persona picker; the CLI `agnes brain-score personas add` takes an email "
+        "or id. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/definitions": (
+        "Brain Score authoring: the Should use picker; the CLI resolves `agnes brain-score questions add "
+        "--should-use` through it. No MCP tool: authoring and persona choice stay with people (spec §7)."
     ),
 }
 

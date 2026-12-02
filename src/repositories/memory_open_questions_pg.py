@@ -33,6 +33,7 @@ def _signals():
         "AND ms.prompt_version = coalesce((SELECT max(c.prompt_version) FROM memory_signal_captures c "
         "WHERE c.source = ms.source AND c.thread_id = ms.thread_id AND c.status = 'complete' "
         "AND c.prompt_version <= :pv), ms.prompt_version) "
+        "AND NOT EXISTS (SELECT 1 FROM memory_signal_placements p WHERE p.signal_id = ms.id AND p.place <> 'question') "
         f"AND {not_private_sql('ms')}"
     )
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 from urllib.parse import quote
@@ -423,29 +423,43 @@ def create_from_conversation(
 def _undo_creation(
     agent_id: str, owner: dict[str, Any], audit_params: dict[str, Any], source_agent_id: str | None = None
 ) -> dict[str, Any]:
-    from app.api.agent_settings_changes import _agent_lock
-
     agent = agents_repo().get_by_id(agent_id) if agent_id else None
     if agent is None or agent.get("deleted_at") is not None or str(agent.get("owner_user_id")) != str(owner["id"]):
         raise _err("agent_not_found", 404)
     record = idempotency_repo().creation_record(str(owner["id"]), agent_id)
     if record is None or (source_agent_id is not None and record["source_agent_id"] != source_agent_id):
         raise _err("creation_not_undoable")
+    delete_unused_agent(agent_id, owner, {"undo_of": "agent.create", **audit_params})
+    return {"agent_id": agent_id, "undone": True}
+
+
+def agent_in_use(agent: dict[str, Any], owner: dict[str, Any]) -> bool:
+    agent_id = str(agent["id"])
+    return bool(
+        chat_session_repo().agent_was_used(agent_id)
+        or agent_runs_repo().list_for_agent(agent_id, limit=1)
+        or chat_channel_repo().list_channels_for_agent(agent_id)
+        or _own_computer(agent, owner) is not None
+    )
+
+
+def delete_unused_agent(
+    agent_id: str,
+    owner: dict[str, Any],
+    audit_params: dict[str, Any],
+    still_eligible: Callable[[dict[str, Any]], bool] | None = None,
+) -> None:
+    from app.api.agent_settings_changes import _agent_lock
+
     with agent_delete_fence(agent_id), _agent_lock(agent_id):
         agent = agents_repo().get_by_id(agent_id)
         if agent is None or agent.get("deleted_at") is not None:
             raise _err("agent_not_found", 404)
-        if (
-            chat_session_repo().agent_was_used(agent_id)
-            or agent_runs_repo().list_for_agent(agent_id, limit=1)
-            or chat_channel_repo().list_channels_for_agent(agent_id)
-            or _own_computer(agent, owner) is not None
-        ):
+        if agent_in_use(agent, owner) or (still_eligible is not None and not still_eligible(agent)):
             raise _err("agent_in_use")
         refuse_undeletable(agent)
         agents_repo().soft_delete(agent_id)
-    delete_agent_profile(agent, owner, {"undo_of": "agent.create", **audit_params}, soft_deleted=True)
-    return {"agent_id": agent_id, "undone": True}
+    delete_agent_profile(agent, owner, audit_params, soft_deleted=True)
 
 
 @router.post(

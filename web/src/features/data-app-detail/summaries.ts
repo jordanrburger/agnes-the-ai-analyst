@@ -3,7 +3,6 @@ import { pluralize } from '../../patterns/pluralize'
 import { ownerNameOf, readsAs, whoCanOpen } from './accessWords'
 import type {
   AgentAccess,
-  AppSignals,
   DataAppDetail,
   DataAppFilesList,
   DataAppJob,
@@ -48,11 +47,6 @@ export const identitySummary = (app: DataAppDetail): string =>
     serviceAccountName: app.service_account?.name ?? null,
     serviceAccountActive: app.service_account?.active ?? null,
   })
-
-export const signalsSummary = (signals: AppSignals): string =>
-  signals.declared && signals.kinds.length > 0
-    ? pluralize(signals.kinds.length, 'signal')
-    : 'None declared'
 
 const sizeWord = (app: Pick<DataAppDetail, 'size' | 'resources'>): string | null => {
   const word = app.size ? SIZE_WORDS[app.size] : undefined

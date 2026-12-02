@@ -5,6 +5,7 @@ import {
   ChatCardActions,
   ChatCardHead,
   ChatCardStage,
+  ChatFold,
   dateTime,
   localTimeZone,
   StateView,
@@ -16,6 +17,7 @@ import {
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { useAppliedRefresh, useProposalActions } from './actions'
 import {
+  ACTIONS,
   actionOf,
   agentPath,
   agentSchedulesPath,
@@ -33,6 +35,13 @@ export function useScheduleProposal(client: ScheduleProposalsClient, id: string)
     queryFn: () => client.detail(id),
     retry: false,
   })
+}
+
+const foldSummary = (row: ScheduleProposal, outcome: string) => {
+  const agent = row.agent_name ?? 'Your agent'
+  return row.status === 'applied'
+    ? `${agent} ${ACTIONS[actionOf(row)].done}`
+    : `${agent}: proposal ${outcome.toLowerCase()}`
 }
 
 function Footer({ row }: { row: ScheduleProposal }) {
@@ -121,7 +130,7 @@ export function ScheduleProposalCard({
 
   const badge = proposalStatusBadge(row)
   const rows = rhythmRows(row)
-  return (
+  const card = (
     <ChatCard label={`Schedule proposal ${row.name}`}>
       <ChatCardHead
         mark={<AgentAvatar seed={row.agent_id} size={28} />}
@@ -146,5 +155,18 @@ export function ScheduleProposalCard({
         )}
       </ChatCardActions>
     </ChatCard>
+  )
+  if (row.status === 'pending') return card
+  return (
+    <ChatFold
+      summary={
+        <>
+          <AgentAvatar seed={row.agent_id} size={18} />
+          <span>{`${foldSummary(row, badge.label)} · ${row.name}`}</span>
+        </>
+      }
+    >
+      {card}
+    </ChatFold>
   )
 }

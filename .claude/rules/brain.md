@@ -126,7 +126,25 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    change: a conversation is proposed right after capture, without memory
    domains; no checks run; `ai_judge.py` approves or rejects each proposal
    with one model call as `agnes-autopilot`. Conflicts, defined terms and
-   widening an item stay with people (`held_for_people`).
+   widening an item stay with people (`held_for_people`); with
+   `corporate_memory_v2.autopilot_reach: everyone` (`reach.py`) knowledge is
+   proposed for everyone and a widening from a group is judged too, except in
+   a `sensitive_domains` domain, from a private conversation or holding a
+   secret; `POST /api/memory/autopilot/widenings` widens stored items once.
+   The exception to people is also a conflict
+   settled by agreement: more people behind one version than behind the
+   stored item (`agreement.py`). An open question a stored fact answers is
+   closed by Agnes (`answered_questions.py`).
+   Under autopilot the improvement run also sorts each `source_gap` and
+   `knowledge_missing` remark into one of five places (definition, brief,
+   data request, question, drop); a brief is one living source gap per
+   subject, and the open backlog is regrouped once the same way. A brief
+   older than `SORT_VERSION` (`remark_sort.py`) is sorted again remark by
+   remark and split, so a change to the sort prompt that changes subjects
+   bumps it. Open
+   definitions are shown only on Brain Pages, under "Not settled yet"
+   (`src/brain_pages/unsettled.py`, org-wide only). Conversation analysis
+   records access problems as source gaps on every instance.
 7. **Store.** Memory Items with a scope (`src/corporate_memory/scope.py`),
    Memory Notes, agent notes, definitions (`src/semantic/`), decisions
    (`src/company_decisions/`). A memory item that names a defined term waits
@@ -217,6 +235,9 @@ skip what does not apply, and say in the PR what you checked.
 ### D. How to run the checks
 
 - In the running app: [`verify-agnes-app`](../skills/verify-agnes-app/SKILL.md).
+- On a client's own instance and questions: `python -m scripts.eval.client_set ask`
+  ([runbook](../../docs/eval/client-question-sets.md)) asks a question set with known answers
+  and compares the scorecard with the previous run.
 - On the synthetic company: `python -m scripts.eval.run_eval check`, baseline arm
   against candidate arm
   ([runbook](../../docs/eval/company-brain-evaluator-runbook.md)), against an

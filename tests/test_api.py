@@ -563,7 +563,10 @@ class TestMetricsRBAC:
 
 class TestMetadataAPI:
     def test_save_and_get_metadata(self, seeded_client):
+        from src.repositories import table_registry_repo
+
         client, admin_token, _ = seeded_client
+        table_registry_repo().register(id="orders", name="Orders")
         resp = client.post(
             "/api/admin/metadata/orders",
             json={

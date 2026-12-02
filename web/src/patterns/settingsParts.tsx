@@ -17,6 +17,7 @@ import {
 } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
 import {
+  Fragment,
   useEffect,
   useId,
   useMemo,
@@ -128,6 +129,8 @@ export interface SettingItem {
   example?: string
   warning?: string
   emptyLabel?: string
+  removeOnly?: boolean
+  repairLabel?: string
 }
 
 export interface SettingsChange {
@@ -327,7 +330,7 @@ export function readable(n: number, unit?: string | null): string | null {
   return n >= 10000 ? formatNumber(n) : null
 }
 
-function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) {
+function TextAreaControl({ item, id, value, entry, disabled, onChange }: ControlProps) {
   const asText = (v: SettingValue): string =>
     item.kind === 'list'
       ? Array.isArray(v)
@@ -338,27 +341,30 @@ function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) 
         : JSON.stringify(v, null, 2)
   const [text, setText] = useState(asText(value))
   const [focused, setFocused] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const invalid = entry?.invalid
+  const hasError = !!invalid
+  const displayed = invalid?.text ?? text
   const serialized = JSON.stringify(value)
   useEffect(() => {
-    if (!focused) setText(asText(value))
+    if (!focused || hasError) setText(asText(value))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serialized, focused])
+  }, [serialized, focused, hasError])
   return (
     <>
       <Textarea
         id={id}
-        value={text}
+        value={displayed}
         disabled={disabled}
+        aria-invalid={hasError || undefined}
+        aria-describedby={invalid ? `${id}-error` : undefined}
         className={item.kind === 'list' ? undefined : 'settings__code'}
-        minRows={Math.min(14, Math.max(item.kind === 'list' ? 2 : 3, text.split('\n').length))}
+        minRows={Math.min(14, Math.max(item.kind === 'list' ? 2 : 3, displayed.split('\n').length))}
         placeholder={item.example ?? (item.kind === 'list' ? 'One item per line' : '{ }')}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onValueChange={(next: string) => {
-          setText(next)
           if (item.kind === 'list') {
-            setError(null)
+            setText(next)
             return onChange({
               value: next
                 .split('\n')
@@ -367,28 +373,29 @@ function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) 
             })
           }
           if (!next.trim()) {
-            setError(null)
+            setText(next)
             return onChange({ value: null })
           }
+          let parsed: SettingValue
           try {
-            const parsed = JSON.parse(next) as SettingValue
-            if (
-              item.kind === 'map' &&
-              (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
-            ) {
-              setError('Needs a { "key": "value" } object. Nothing is changed until it is.')
-              return
-            }
-            onChange({ value: parsed })
-            setError(null)
+            parsed = JSON.parse(next) as SettingValue
           } catch {
-            setError('Not valid JSON yet. Nothing is changed until it is.')
+            return onChange({ invalid: { text: next, message: 'Enter valid JSON.' } })
           }
+          if (
+            item.kind === 'map' &&
+            (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+          )
+            return onChange({
+              invalid: { text: next, message: 'Enter a JSON object, such as { "key": "value" }.' },
+            })
+          setText(next)
+          onChange({ value: parsed })
         }}
       />
-      {error && (
-        <p className="settings__error" role="alert">
-          {error}
+      {invalid && (
+        <p id={`${id}-error`} className="settings__error" role="alert">
+          {invalid.message}
         </p>
       )}
     </>
@@ -880,6 +887,15 @@ function Control(props: ControlProps) {
   )
 }
 
+function pathLabel(label: string): ReactNode {
+  return label.split(/(?<=[._])/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ))
+}
+
 export interface RowProps {
   item: SettingItem
   entry: DraftEntry | undefined
@@ -910,20 +926,25 @@ export function ConfigRow({
   const id = useId()
   const helpId = `${id}-help`
   const editable = isEditable(item) && !readOnly
+  const removeOnly = item.kind === 'readonly' && item.removeOnly
   const unsaved =
     item.kind === 'secret' || item.control === 'secret' ? secretEdited(entry) : !!entry
+  const repairLabel = editable && !unsaved ? item.repairLabel : undefined
   const overridden = item.overridden ?? item.source === 'changed'
   const resetTo = item.resetValue === undefined ? item.defaultValue : item.resetValue
   const canReset =
-    editable &&
-    item.kind !== 'secret' &&
-    item.control !== 'secret' &&
-    overridden &&
     !entry?.reset &&
-    !sameValue(value, resetTo) &&
-    !item.options?.find((o) => sameValue(o.value, resetTo))?.unavailable
-  const resetLabel =
-    item.resetFrom === 'config_file'
+    (removeOnly
+      ? !readOnly && !item.lockedReason
+      : editable &&
+        item.kind !== 'secret' &&
+        item.control !== 'secret' &&
+        overridden &&
+        !sameValue(value, resetTo) &&
+        !item.options?.find((o) => sameValue(o.value, resetTo))?.unavailable)
+  const resetLabel = removeOnly
+    ? 'Remove'
+    : item.resetFrom === 'config_file'
       ? `Use the server's value (${shownValue(item, resetTo)})`
       : `Use the default (${shownValue(item, resetTo) || 'none'})`
   const placeholder = inUse
@@ -946,8 +967,12 @@ export function ConfigRow({
     >
       <div className="settings__row-head">
         {stated ? (
-          <span className="settings__label" id={`${id}-label`} title={item.key}>
-            {item.label}
+          <span
+            className="settings__label"
+            id={`${id}-label`}
+            title={removeOnly ? item.label : item.key}
+          >
+            {removeOnly ? pathLabel(item.label) : item.label}
           </span>
         ) : (
           <label className="settings__label" htmlFor={id} title={item.key}>
@@ -975,7 +1000,9 @@ export function ConfigRow({
         {stated ? (
           <p className="settings__readonly" aria-labelledby={`${id}-label`}>
             {item.kind === 'readonly'
-              ? formatValue(item, value)
+              ? removeOnly && entry?.reset
+                ? 'Removed on save'
+                : formatValue(item, value)
               : item.kind === 'select'
                 ? shownValue(item, value ?? item.defaultValue)
                 : (value ?? item.defaultValue) === true
@@ -1004,6 +1031,7 @@ export function ConfigRow({
           </p>
         )}
         {(unsaved ||
+          repairLabel ||
           canReset ||
           (editable &&
             item.secretSet &&
@@ -1016,11 +1044,17 @@ export function ConfigRow({
                 Undo change
               </Button>
             )}
+            {repairLabel && (
+              <Button variant="inline" size="small" onClick={() => onEdit({ value, repair: true })}>
+                {repairLabel}
+              </Button>
+            )}
             {canReset && (
               <Button
                 variant="inline"
                 size="small"
-                onClick={() => onEdit({ value: resetTo, reset: true })}
+                aria-label={removeOnly ? `Remove ${item.label}` : undefined}
+                onClick={() => onEdit({ value: removeOnly ? null : resetTo, reset: true })}
               >
                 {resetLabel}
               </Button>
@@ -1089,6 +1123,8 @@ export function Review({
   const risky = changes.filter((c) => c.item.needsConfirmation)
   const restart = changes.filter((c) => c.item.effect !== 'live')
   const describe = (c: SettingsChange, side: 'before' | 'after') => {
+    if (side === 'before' && c.item.repairLabel) return 'Invalid saved value'
+    if (c.item.removeOnly && side === 'after' && c.reset) return 'Removed'
     const value = side === 'before' ? c.before : c.after
     if (c.item.kind !== 'secret' && c.item.control !== 'secret' && isEmptyValue(value)) {
       const meaning = emptyMeaning?.(c, side)
@@ -1119,7 +1155,9 @@ export function Review({
             const what = consequence?.(c) ?? (c.item.needsConfirmation ? c.item.help : undefined)
             return (
               <div key={c.item.key} className="settings__change">
-                <p className="settings__label">{c.item.label}</p>
+                <p className="settings__label">
+                  {c.item.removeOnly ? pathLabel(c.item.label) : c.item.label}
+                </p>
                 <p className="settings__diff">
                   <del>{describe(c, 'before')}</del> → <ins>{describe(c, 'after')}</ins>
                 </p>

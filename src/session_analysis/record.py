@@ -218,6 +218,7 @@ class ConversationRecord:
     delivery_readiness: str | None = None
     tool_results: tuple[ToolResult, ...] = ()
     public_host: str | None = None
+    reattributed_prompts: int = 0
 
     @property
     def has_error(self) -> bool:

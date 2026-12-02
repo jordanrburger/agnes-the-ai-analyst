@@ -165,6 +165,45 @@ def test_a_failed_upsert_keeps_the_last_successful_refresh_time(repos):
     assert failed["last_error"] == "down"
 
 
+def test_r8_a_failed_attempt_keeps_the_result_duration_only_while_it_keeps_the_result(repos):
+    pubs, data = repos
+    pub = _mk(pubs)
+    timing = ("result_duration_ms", "last_attempt_duration_ms", "last_attempt_status")
+
+    _upsert(
+        data,
+        pub["id"],
+        "revenue",
+        result_duration_ms=2000,
+        last_attempt_duration_ms=2000,
+        last_attempt_status="succeeded",
+    )
+    kept = _upsert(
+        data,
+        pub["id"],
+        "revenue",
+        succeeded=False,
+        last_error="boom",
+        result_duration_ms=None,
+        last_attempt_duration_ms=60000,
+        last_attempt_status="failed",
+    )
+    assert tuple(kept[k] for k in timing) == (2000, 60000, "failed")
+
+    dropped = _upsert(
+        data,
+        pub["id"],
+        "revenue",
+        succeeded=False,
+        last_error="denied",
+        object_key="",
+        result_duration_ms=None,
+        last_attempt_duration_ms=10,
+        last_attempt_status="failed",
+    )
+    assert tuple(dropped[k] for k in timing) == (None, 10, "failed")
+
+
 def test_a_first_upsert_that_failed_has_no_refresh_time(repos):
     pubs, data = repos
     pub = _mk(pubs)

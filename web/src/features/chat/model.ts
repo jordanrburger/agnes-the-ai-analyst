@@ -10,6 +10,7 @@ export type AgentQuestion = components['schemas']['AgentQuestionCard']
 export type ConversationArtifact = components['schemas']['ConversationArtifact']
 export type MessageSources = components['schemas']['MessageSources']
 export type SourceClaim = components['schemas']['SourceClaim']
+export type BrainSource = components['schemas']['BrainSource']
 export interface LiveStanding extends StoredStanding {
   messageId: string
 }
@@ -166,6 +167,7 @@ export interface ChatMessage {
   waiting?: boolean
   steering?: SteeringOutcome
   streaming?: boolean
+  arrivedLive?: boolean
   agentQuestion?: AgentQuestion
   standing?: readonly StoredStanding[]
   files?: readonly components['schemas']['MessageFile'][]
@@ -189,6 +191,7 @@ export type TranscriptItem =
   | { kind: 'message'; message: ChatMessage }
   | { kind: 'notice'; notice: ChatNotice }
   | { kind: 'cleared'; cleared: ContextCleared }
+  | { kind: 'continued'; continued: ContinuedFrom }
   | AdminChangeDoneItem
 
 export interface AdminChangeDoneItem {
@@ -198,6 +201,14 @@ export interface AdminChangeDoneItem {
   status: number | null
   failed: boolean
   turnId?: string
+}
+
+export interface ContinuedFrom {
+  id: string
+  sourceSessionId: string
+  sourceMessageId: string
+  sourceTitle: string
+  at: string
 }
 
 export interface ContextCleared {

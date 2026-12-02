@@ -7,7 +7,6 @@
     "spa": true,
     "title": "Connect editor",
     "chrome": "app",
-    "guard": "mcp_connector_ui",
     "admin": false
   },
   "gate": {}

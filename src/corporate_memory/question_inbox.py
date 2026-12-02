@@ -8,9 +8,9 @@ from typing import Any
 
 from src.corporate_memory.curator_routing import is_question
 from src.corporate_memory.open_questions import (
+    QUESTION_OPEN,
     OpenQuestion,
     OpenQuestionError,
-    QUESTION_OPEN,
     find_open_question,
     merge_open_questions,
     routed_open_groups,
@@ -279,11 +279,12 @@ def _group_for(question_id: str, groups: Sequence[OpenQuestion]) -> OpenQuestion
 def visible_lookalikes(
     user: Mapping[str, Any], question: OpenQuestion, groups: Sequence[OpenQuestion]
 ) -> list[tuple[str, str]]:
-    if not question.suggested:
+    by_words = [(other, subject) for other, subject in question.suggested if other not in question.meaning_only]
+    if not by_words:
         return []
-    wanted = {other for other, _ in question.suggested}
+    wanted = {other for other, _ in by_words}
     allowed = meant_for_ids(user, [g for g in groups if g.question_id in wanted])
-    return [(other, subject) for other, subject in question.suggested if other in allowed][:LOOKALIKES_SHOWN]
+    return [(other, subject) for other, subject in by_words if other in allowed][:LOOKALIKES_SHOWN]
 
 
 def _inline_for(

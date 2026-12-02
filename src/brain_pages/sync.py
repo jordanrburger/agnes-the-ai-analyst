@@ -14,6 +14,7 @@ from src.brain_pages.conflicts import run as run_conflicts
 from src.brain_pages.naming import HOME_SLUG, is_home
 from src.brain_pages.place import Bucket
 from src.brain_pages.restructure import revert_hook
+from src.brain_pages.unsettled import PURPOSE as DEFINITIONS_PURPOSE
 
 logger = logging.getLogger(__name__)
 
@@ -38,10 +39,11 @@ COUNTS = (
     "failed",
 )
 OPEN = "open"
-SPEND_PURPOSES = ("brain_pages_assign", "brain_pages_write", "brain_pages_check")
+SPEND_PURPOSES = ("brain_pages_assign", DEFINITIONS_PURPOSE, "brain_pages_write", "brain_pages_check")
 
 __all__ = [
     "HOME_SLUG",
+    "page_links_for_items",
     "page_url_for_item",
     "page_urls_for_items",
     "reading_order",
@@ -140,8 +142,10 @@ class Run:
         self.counts["items"] = len(items)
         self.counts["off_pages"] = len(items) - len(self.items)
         before: dict[str, dict[str, str]] = {}
+        sections: dict[str, dict[str, str]] = {}
         for row in self.repo.assignments():
             before.setdefault(str(row["audience_key"]), {})[row["item_id"]] = row["topic_id"]
+            sections.setdefault(str(row["audience_key"]), {})[row["item_id"]] = str(row["section_key"])
         for key, rows in before.items():
             for item_id in rows:
                 kept = {b.key for b in self.brains.get(item_id, [])}
@@ -161,6 +165,7 @@ class Run:
                 item_ids=ids,
                 items=self.items,
                 before=before.get(key, {}),
+                sections=sections.get(key, {}),
                 requests=[text for _, text in requests.get(tag, [])],
                 extractor=self.extractor,
                 requested_by=threads[0] if len(threads) == 1 else None,
@@ -213,6 +218,7 @@ class Run:
             now=self.now,
             counts=self.counts,
             opened=self.opened,
+            assigner=self.extractor,
         ).publish()
 
     def spend(self) -> dict[str, float]:
@@ -329,7 +335,7 @@ def reading_order(places: Iterable[dict]) -> list[dict]:
     return sorted(places, key=lambda p: (str(p["audience_key"]) == EVERYONE_KEY, str(p["audience_key"])))
 
 
-def page_urls_for_items(item_ids: Iterable[str], subject: Any) -> dict[str, str]:
+def page_links_for_items(item_ids: Iterable[str], subject: Any) -> dict[str, dict[str, str]]:
     from app.instance_config import artifacts_config
     from src.artifacts.service import reader_urls_for
     from src.brain_pages.access import reader_for
@@ -348,8 +354,8 @@ def page_urls_for_items(item_ids: Iterable[str], subject: Any) -> dict[str, str]
     sharing = DomainSharing.load()
     config = artifacts_config()
     may_read = reader_for(subject)
-    readers: dict[str, str | None] = {}
-    found: dict[str, str] = {}
+    readers: dict[str, dict[str, str] | None] = {}
+    found: dict[str, dict[str, str]] = {}
     for item_id, places in pages.items():
         item = items.get(item_id)
         keys = {b.key for b in brains_of(item, sharing)} if item else set()
@@ -360,12 +366,17 @@ def page_urls_for_items(item_ids: Iterable[str], subject: Any) -> dict[str, str]
                 artifact = artifacts_repo().get(artifact_id)
                 open_page = brain_pages_repo().audience_key_of(artifact_id) is not None
                 live = artifact if open_page and artifact is not None and artifact.get("status") != "trashed" else None
-                readers[artifact_id] = reader_urls_for(live, config).get("url") if live else None
-            url = readers[artifact_id]
-            if url:
-                found[item_id] = url
+                url = reader_urls_for(live, config).get("url") if live else None
+                readers[artifact_id] = {"url": url, "title": str(live.get("title") or "")} if live and url else None
+            link = readers[artifact_id]
+            if link:
+                found[item_id] = link
                 break
     return found
+
+
+def page_urls_for_items(item_ids: Iterable[str], subject: Any) -> dict[str, str]:
+    return {item_id: link["url"] for item_id, link in page_links_for_items(item_ids, subject).items()}
 
 
 def page_url_for_item(item_id: str, subject: Any) -> str | None:

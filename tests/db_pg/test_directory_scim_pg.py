@@ -178,6 +178,7 @@ def test_errors_use_the_scim_schema_and_the_token_works_nowhere_else(scim):
     instance_config._instance_config = None
     off = scim.call("GET", "/Groups")
     assert off.status_code == 503
+    assert off.headers["x-request-id"]
     assert off.json() == {
         "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
         "status": "503",

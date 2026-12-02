@@ -11,7 +11,6 @@ import {
 import { useAfterFrame } from '../../afterFrame'
 import { rememberSessionHints } from '../../features/agents-list/sessionHints'
 import type { ApiClient } from '../../api/client'
-import { validationMessage } from '../../api/errorMessages'
 import { AppLink } from '../../patterns/AppLink'
 import {
   agentEntries,
@@ -44,17 +43,6 @@ const CHEVRON = (
   <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <path
       d="m6 9 6 6 6-6"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-)
-const PLUS = (
-  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path
-      d="M12 5v14M5 12h14"
       stroke="currentColor"
       strokeWidth="2"
       strokeLinecap="round"
@@ -198,11 +186,7 @@ export function RailAgents({
   const afterFirst = useAfterFrame(1)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [closedOpen, setClosedOpen] = useState<Set<string>>(() => new Set())
-  const [newTopicOpen, setNewTopicOpen] = useState<Set<string>>(() => new Set())
   const [newTopicError, setNewTopicError] = useState<Map<string, string>>(() => new Map())
-  const [drafts, setDrafts] = useState<Map<string, string>>(() => new Map())
-  const [pending, setPending] = useState<Set<string>>(() => new Set())
-  const [focusAgent, setFocusAgent] = useState<string | null>(null)
   const [activeChannel, setActiveChannel] = useState<string | null>(null)
   const openHandler = useRef<OpenHandler | null>(null)
   const channelHandler = useRef<ChannelHandler | null>(null)
@@ -362,57 +346,6 @@ export function RailAgents({
     return next
   }
 
-  const startNewTopic = (row: AgentRow) => {
-    setExpanded((was) => new Set(was).add(row.agent_id))
-    setNewTopicOpen((was) => new Set(was).add(row.agent_id))
-    setNewTopicError((was) => withMap(was, row.agent_id, null))
-    setFocusAgent(row.agent_id)
-  }
-
-  const createTopic = async (row: AgentRow, raw: string) => {
-    const title = raw.trim()
-    if (!title || pending.has(row.agent_id)) return
-    setPending((was) => new Set(was).add(row.agent_id))
-    setNewTopicError((was) => withMap(was, row.agent_id, null))
-    let result: { ok: boolean; body: Record<string, unknown> | undefined }
-    try {
-      result = await json(
-        api.POST('/api/v1/agents/{agent_id}/topics', {
-          params: { path: { agent_id: row.agent_id } },
-          body: { title },
-        }),
-      )
-    } catch {
-      result = { ok: false, body: undefined }
-    }
-    setPending((was) => toggleIn(was, row.agent_id))
-    if (!result.ok) {
-      const detail = errorCode(result.body)
-      setFocusAgent(row.agent_id)
-      setNewTopicError((was) =>
-        withMap(
-          was,
-          row.agent_id,
-          detail.code === 'topic_limit_reached'
-            ? limitMessage(detail.limit)
-            : (validationMessage(result.body) ?? 'The topic could not be created. Try again.'),
-        ),
-      )
-      return
-    }
-    setNewTopicOpen((was) => {
-      const next = new Set(was)
-      next.delete(row.agent_id)
-      return next
-    })
-    setDrafts((was) => withMap(was, row.agent_id, null))
-    setExpanded((was) => new Set(was).add(row.agent_id))
-    const sessionId = String(result.body?.session_id ?? '')
-    const fresh = (await reload()).find((r) => r.agent_id === row.agent_id) ?? row
-    const created = (fresh.topics ?? []).find((t) => t.session_id === sessionId)
-    openTopic(fresh, created ?? { session_id: sessionId })
-  }
-
   const reopenTopic = async (row: AgentRow, topic: ClosedTopic) => {
     let result: { ok: boolean; body: Record<string, unknown> | undefined }
     try {
@@ -480,7 +413,6 @@ export function RailAgents({
             openHandler.current(row)
           }}
           onToggle={() => setExpanded((was) => toggleIn(was, row.agent_id))}
-          onNewTopic={() => startNewTopic(row)}
         />,
       )
       if (topicsOn && expanded.has(row.agent_id)) {
@@ -491,23 +423,7 @@ export function RailAgents({
             row={row}
             activeSession={activeSession}
             closedOpen={closedOpen.has(row.agent_id)}
-            newTopicOpen={newTopicOpen.has(row.agent_id)}
             error={newTopicError.get(row.agent_id) ?? null}
-            draft={drafts.get(row.agent_id) ?? ''}
-            pending={pending.has(row.agent_id)}
-            focus={focusAgent === row.agent_id}
-            onFocused={() => setFocusAgent(null)}
-            onDraft={(value) => setDrafts((was) => withMap(was, row.agent_id, value))}
-            onSubmit={(value) => void createTopic(row, value)}
-            onCancel={() => {
-              setNewTopicOpen((was) => {
-                const next = new Set(was)
-                next.delete(row.agent_id)
-                return next
-              })
-              setNewTopicError((was) => withMap(was, row.agent_id, null))
-              setDrafts((was) => withMap(was, row.agent_id, null))
-            }}
             onToggleClosed={() => {
               if (!closedOpen.has(row.agent_id))
                 queryClient.removeQueries({ queryKey: [CLOSED_KEY, row.agent_id] })
@@ -601,7 +517,6 @@ function AgentConversationRow({
   canChannel,
   onOpen,
   onToggle,
-  onNewTopic,
 }: {
   row: AgentRow
   active: boolean
@@ -610,7 +525,6 @@ function AgentConversationRow({
   canChannel: boolean
   onOpen: (e: MouseEvent<HTMLAnchorElement>) => void
   onToggle: () => void
-  onNewTopic: () => void
 }) {
   const openTopics = (row.topics ?? []).length
   const className = [
@@ -666,7 +580,6 @@ function AgentConversationRow({
             onToggle,
             { 'aria-expanded': expanded },
           )}
-          {action('rail-agent-new-topic', `New topic with ${row.agent_name}`, PLUS, onNewTopic)}
         </>
       ) : null}
       {canChannel ? (
@@ -745,15 +658,7 @@ function TopicsGroup({
   row,
   activeSession,
   closedOpen,
-  newTopicOpen,
   error,
-  draft,
-  pending,
-  focus,
-  onFocused,
-  onDraft,
-  onSubmit,
-  onCancel,
   onToggleClosed,
   onOpenTopic,
   openHandler,
@@ -763,29 +668,13 @@ function TopicsGroup({
   row: AgentRow
   activeSession: string | null
   closedOpen: boolean
-  newTopicOpen: boolean
   error: string | null
-  draft: string
-  pending: boolean
-  focus: boolean
-  onFocused: () => void
-  onDraft: (value: string) => void
-  onSubmit: (value: string) => void
-  onCancel: () => void
   onToggleClosed: () => void
   onOpenTopic: (topic: { session_id: string }) => void
   openHandler: { current: OpenHandler | null }
   onReopen: (topic: ClosedTopic) => void
 }) {
   const closed = useInfiniteQuery(closedTopicsQuery(api, row.agent_id, closedOpen))
-  const inputRef = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (!focus || !inputRef.current || pending) return
-    const input = inputRef.current
-    input.focus()
-    input.setSelectionRange(input.value.length, input.value.length)
-    onFocused()
-  }, [focus, pending, onFocused])
 
   const openClick = (topic: { session_id: string }) => (e: MouseEvent<HTMLAnchorElement>) => {
     if (!openHandler.current || !plainClick(e)) return
@@ -811,35 +700,6 @@ function TopicsGroup({
         role="list"
         aria-label={`${row.agent_name} topics`}
       >
-        {newTopicOpen ? (
-          <li className="rail-topic-new">
-            <form
-              className="rail-topic-new-form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                onSubmit(inputRef.current?.value ?? '')
-              }}
-            >
-              <input
-                ref={inputRef}
-                type="text"
-                className="rail-topic-new-input"
-                maxLength={400}
-                placeholder="Topic title"
-                data-agent-id={row.agent_id}
-                disabled={pending}
-                value={draft}
-                onChange={(e) => onDraft(e.target.value)}
-                aria-label={`New topic title for ${row.agent_name}`}
-                onKeyDown={(e) => {
-                  if (e.key !== 'Escape') return
-                  e.preventDefault()
-                  onCancel()
-                }}
-              />
-            </form>
-          </li>
-        ) : null}
         {error ? (
           <li className="rail-topic-new-error" role="alert">
             {error}

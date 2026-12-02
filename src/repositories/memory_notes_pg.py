@@ -438,6 +438,61 @@ class MemoryNotesPgRepository:
             )
         return True
 
+    def move_agent_notes_on(self, conn: Connection, *, agent_id: str, user_id: str) -> dict[str, int]:
+        from src.corporate_memory.personal_capture import near_duplicate
+        from src.repositories.improvement_proposals_pg import normalise_statement
+
+        target = Scope(KIND_USER, user_id=user_id)
+        _lock(conn, str(target))
+        _lock(conn, f"agent:{agent_id}")
+        current = _revisions.alias("r")
+        kept = [
+            str(text or "")
+            for (text,) in conn.execute(
+                sa.select(current.c.statement)
+                .select_from(
+                    _items.join(
+                        current,
+                        sa.and_(current.c.item_id == _items.c.id, current.c.revision == _items.c.current_revision),
+                    )
+                )
+                .where(_items.c.scope_kind == KIND_USER, _items.c.scope_user_id == user_id, _items.c.status == "active")
+            )
+        ]
+
+        def known(statement: str) -> bool:
+            wanted = normalise_statement(statement)
+            return any(normalise_statement(text) == wanted or near_duplicate(statement, text) for text in kept)
+
+        rows = conn.execute(
+            sa.select(_items)
+            .where(
+                _items.c.scope_agent_id == agent_id,
+                sa.or_(
+                    _items.c.scope_kind == KIND_AGENT,
+                    sa.and_(_items.c.scope_kind == KIND_AGENT_USER, _items.c.scope_user_id == user_id),
+                ),
+            )
+            .order_by(_items.c.created_at, _items.c.id)
+            .with_for_update()
+        ).all()
+        moved = duplicates = 0
+        now = datetime.now(UTC)
+        for item in rows:
+            statement = str(self._current_revision(conn, item).statement or "")
+            duplicate = item.status == "active" and known(statement)
+            self._add_revision(conn, item, now=now, scope=str(target))
+            values: dict[str, Any] = {"updated_at": now, "shared_at": None, **target.columns()}
+            if duplicate:
+                values.update(status=STATUS_RETIRED, retired_at=now)
+                duplicates += 1
+            else:
+                moved += 1
+                if item.status == "active":
+                    kept.append(statement)
+            conn.execute(sa.update(_items).where(_items.c.id == item.id).values(**values))
+        return {"moved": moved, "duplicates": duplicates}
+
     def pin_private(self, id: str, *, reader: MemoryReader) -> bool:
         with self._engine.begin() as conn:
             item = self._target(conn, id, reader, for_update=True)

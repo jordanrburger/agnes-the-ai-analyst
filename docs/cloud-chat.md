@@ -79,10 +79,12 @@ What to do:
   `/api/admin/kai/e2b-key` are gone.
 - The `customer-instance` module no longer runs the engine. Its per-instance
   `kai_agent_*` and `kai_sandbox_*` fields are ignored, the module-level
-  `kai_agent_*` and `kai_sandbox_image` inputs are ignored for one release and
-  then removed, and `chat_provider = "kai-agent"` fails the plan. Delete those
-  inputs from the root module and set `chat_provider = "docker"`. The one
-  exception is `kai_agent_jwt_secret` on a root whose VM ran the engine: it
+  `kai_agent_image`, `kai_sandbox_image`, `kai_agent_model`,
+  `kai_agent_utility_model` and `kai_agent_env` inputs are removed (a root that
+  still passes one fails the plan with an unsupported argument), and
+  `chat_provider = "kai-agent"` fails the plan. Delete those inputs from the
+  root module and set `chat_provider = "docker"`. The one exception is
+  `kai_agent_jwt_secret` on a root whose VM ran the engine: it
   keeps the VM's read access to that secret, which the VM's old startup script
   needs at every boot, so delete it in the apply that recreates the VM with
   `-replace`, or after.
@@ -1108,6 +1110,8 @@ clone the marketplace, which cannot work from there — the git endpoint is
 PAT-gated, the sandbox deliberately holds no PAT, and the in-sandbox relay
 routes no marketplace path. Shipping the marketplace as files is what makes the
 install offline, and therefore possible.
+`agnes refresh-marketplace`, `agnes update`, `agnes onboard` and `agnes global enable` stop in a
+chat sandbox with that answer (`cli/chat_sandbox.py`); `agnes auth import-token` refuses there.
 
 ### Corporate memory in a chat session
 
@@ -1569,7 +1573,7 @@ finds nothing.
 
 **Tools an admin marked read-only.** The runner gate treats every
 connected-service (passthrough) tool as a write, so each call raises a card.
-With the rollout switch `chat_passthrough_read_only_autoallow` on, the
+The
 manager answers such a request `allow` without a card when its name maps to
 exactly one enabled tool of an enabled source whose registry row has
 `mutating = false` and `admin_read_only = true` — the row an admin set

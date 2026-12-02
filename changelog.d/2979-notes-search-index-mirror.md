@@ -1,2 +1,0 @@
-### Internal
-- **Notes are mirrored into the new search index tables.** Every write of the personal notes index (a file replaced, moved or deleted, labels changed, a vector stored) also updates `search_documents` and `search_vectors` in the same transaction, behind a savepoint so a failing mirror never fails the note write; the notes index job and the relabel sweep copy and repair an owner in batches. Search still reads the old tables, so nothing changes for users.

@@ -1366,7 +1366,7 @@ class DataContext:
     artifact: dict
     #: ``None`` only for an anonymous reader of a published public snapshot
     #: (:func:`verify_data_token_or_public_snapshot`) -- read routes only.
-    user: dict
+    user: Any
     level: str
     claims: dict
     current_version: int | None = None
@@ -1377,7 +1377,9 @@ class DataContext:
 
     @property
     def user_id(self) -> str:
-        return str(self.user["id"])
+        from app.artifacts.access import human_id
+
+        return human_id(self.user)
 
     @property
     def reader(self) -> Any:
@@ -1507,9 +1509,8 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     not a refresh, so the view-as refresh refusal does not apply to it (the
     renewed token stays read-only and is refused a refresh as before).
     """
-    from app.artifacts.access import at_least
     from src.artifacts.errors import ArtifactError
-    from src.repositories import artifacts_repo, users_repo
+    from src.repositories import artifacts_repo
 
     header = request.headers.get("authorization") or ""
     if not header.lower().startswith("bearer "):
@@ -1526,7 +1527,43 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
         raise NotFound("no such artifact")
+    ctx = _data_context(artifact, claims, request.method, renewal, path=request.url.path)
+    _carry_render_conversation(request, ctx)
+    return ctx
+
+
+def _carry_render_conversation(request: Request, ctx: DataContext) -> None:
+    from src.artifacts.audience import READER_SESSION_KEY
+
+    if not render_bound(ctx.claims) or not isinstance(ctx.user, dict):
+        return
+    session_id = ctx.user.get(READER_SESSION_KEY)
+    if session_id:
+        request.state.chat_session_id = str(session_id)
+
+
+def reverify_data_context(ctx: DataContext) -> DataContext:
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(ctx.artifact_id)
+    if artifact is None or artifact.get("status") == "trashed":
+        raise NotFound("no such artifact")
+    return _data_context(artifact, ctx.claims, "POST", False)
+
+
+_FILTERED_RUN_PATH = re.compile(r"(?:/_pub)?/p/[^/]+/data/[^/]+/runs")
+
+
+def render_bound(claims: dict) -> bool:
+    binding = claims.get("bnd")
+    return isinstance(binding, dict) and binding.get("sb") == "render"
+
+
+def _data_context(artifact: dict, claims: dict, method: str, renewal: bool, path: str = "") -> DataContext:
+    from app.artifacts.access import at_least
     from src.artifacts.code_review import reader_view
+    from src.artifacts.errors import ArtifactError
+    from src.repositories import users_repo
 
     current_version = artifact.get("head_version")
     artifact = reader_view(artifact)
@@ -1567,23 +1604,59 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
             hint="reload the document to get a fresh token",
         )
 
-    user = _narrowed_to_binding(user, claims["bnd"])
-
-    level = reader_level(user, artifact)
+    rendering = claims["bnd"].get("sb") == "render"
+    level: str | None
+    if rendering:
+        user, level = _render_authority(artifact, claims["bnd"], subject)
+    else:
+        user = _narrowed_to_binding(user, claims["bnd"])
+        level = reader_level(user, artifact)
     if not at_least(level, "read"):
         raise NotFound("no such artifact")
     _require_password_epoch(artifact, level, claims)
-    if request.method in _MUTATING and not renewal and view_as_refresh_refused(artifact, claims):
+    filtered_run = rendering and bool(_FILTERED_RUN_PATH.fullmatch(path))
+    if method in _MUTATING and not renewal and not filtered_run and view_as_refresh_refused(artifact, claims):
         raise view_as_read_only_error()
 
     from src.artifacts.audience import require_audience
 
     viewing_as = bool(claims.get("vas"))
     require_audience(artifact, reader=bound_reader(user, claims["bnd"], view_as=viewing_as), status_code=403)
+    if rendering:
+        return DataContext(
+            artifact=artifact, user=user, level=str(level), claims=claims, current_version=current_version
+        )
     reader = dict(user)
     if claims.get("vas"):
         reader = _marked_view_as(reader)
     return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims, current_version=current_version)
+
+
+def _render_authority(artifact: dict, binding: dict, subject: str) -> tuple[Any, str]:
+    from app.render.grants import binding_authority
+    from src.artifacts.errors import ArtifactError
+
+    from src.repositories import artifacts_repo
+
+    authority = binding_authority(str(binding.get("job") or ""), subject, artifact)
+    if authority is None:
+        raise NotFound("no such artifact")
+    user, level, job = authority
+    if not isinstance(user, dict) and (artifact.get("data_mode") or "none") == "viewer":
+        raise ArtifactError(
+            "principal_not_supported",
+            403,
+            "viewer-mode live data belongs to each signed-in person; an agent's render cannot read it",
+        )
+    shown = artifacts_repo().get_version(str(artifact["id"]), int(job.get("version_number") or 0)) or {}
+    if str(shown.get("queries_hash") or "") != _head_queries_hash(artifact):
+        raise ArtifactError(
+            "version_not_current",
+            409,
+            "this render shows a version whose queries are not the ones its live data comes from",
+            hint="render the version readers see",
+        )
+    return user, level
 
 
 def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:
@@ -1843,6 +1916,7 @@ __all__ = [
     "reader_level",
     "reader_session_ended",
     "renew_data_token",
+    "reverify_data_context",
     "require_own_origin",
     "resolve_reader_context",
     "session_is_stale",

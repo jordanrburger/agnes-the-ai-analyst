@@ -1,2 +1,0 @@
-### Changed
-- **Changing the built-in embedding model no longer breaks search while the new vectors are built.** When `search.embeddings.builtin_model` changes (or the rollout switch `bge_m3_default` moves an instance to `bge-m3`), search keeps using the vectors of the model that is stored until every source holds the new model's vectors, then switches in one step and removes the old ones. No instance changes model by default: the switch stays off.

@@ -60,10 +60,14 @@ class PersonalAgent(Base):
     paused_reason: Mapped[str | None] = mapped_column(String, nullable=True)
     budget_notice_period: Mapped[str | None] = mapped_column(String, nullable=True)
     about: Mapped[str | None] = mapped_column(Text, nullable=True)
+    merged_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
 
-    __table_args__ = (CheckConstraint(_in("state", BINDING_STATES), name="ck_personal_agents_state"),)
+    __table_args__ = (
+        CheckConstraint(_in("state", BINDING_STATES), name="ck_personal_agents_state"),
+        Index("idx_personal_agents_merged_agent", "merged_agent_id"),
+    )
 
 
 class PersonalAgentBatch(Base):

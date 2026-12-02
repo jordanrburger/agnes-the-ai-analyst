@@ -5,6 +5,7 @@ from typing import Any
 
 CLEAR_COMMAND = "/clear"
 CONTEXT_CLEARED = "context_cleared"
+CONTINUED_FROM = "continued_from"
 LENGTH_LIMIT = "length_limit"
 TURN_RUNNING_MESSAGE = "Wait for the answer to finish, or stop it, before you clear the context."
 OWNED_ELSEWHERE_MESSAGE = "This conversation is running on another server right now. Try again in a moment."
@@ -43,6 +44,18 @@ def marker_parts(reason: str | None = None) -> list[dict]:
     if reason:
         return [{"type": CONTEXT_CLEARED, "reason": reason}]
     return [{"type": CONTEXT_CLEARED}]
+
+
+def continued_marker_parts(*, source_session_id: str, source_message_id: str, source_title: str, at: str) -> list[dict]:
+    return [
+        {
+            "type": CONTINUED_FROM,
+            "source_session_id": source_session_id,
+            "source_message_id": source_message_id,
+            "source_title": source_title,
+            "at": at,
+        }
+    ]
 
 
 def clear_reason(message: Any) -> str | None:

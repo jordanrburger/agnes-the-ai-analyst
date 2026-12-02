@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import unquote, urlparse
 
 from app.instance_config import chat_admin_trust, get_public_url
@@ -73,9 +73,7 @@ class Source:
     label: str
 
 
-def canonical_tool_name(name: str, *, wire: Literal["anthropic", "openai"], servers: Iterable[str] = ()) -> str:
-    if wire != "openai":
-        return name
+def canonical_tool_name(name: str, *, servers: Iterable[str] = ()) -> str:
     for wire_prefix in (FOUNDATION_WIRE_PREFIX, CORE_WIRE_PREFIX):
         if name.startswith(wire_prefix):
             return FOUNDATION_CLAUDE_PREFIX + name[len(wire_prefix) :]
@@ -403,6 +401,9 @@ def _mail_sources(label: str, text: str, trusted_domains: frozenset[str]) -> lis
     return sources
 
 
+_APP_NOTICE_KIND = re.compile(r'"kind"\s*:\s*"app_notice(?:_needs_you)?"')
+
+
 def classify_result(tool: str, arguments: dict, result_text: str) -> list[Source]:
     args = arguments if isinstance(arguments, dict) else {}
     if tool in SEARCH_TOOLS:
@@ -416,6 +417,8 @@ def classify_result(tool: str, arguments: dict, result_text: str) -> list[Source
         return [Source(True, "local", tool)]
     if tool.startswith(STDIO_AGNES_PREFIX):
         name = tool[len(STDIO_AGNES_PREFIX) :]
+        if name == "notifications_list" and _APP_NOTICE_KIND.search(result_text):
+            return [Source(False, "exchange", name)]
         if name in stdio_static_tool_names():
             origin = foundation_origin(name)
             if origin in ("web", "exchange", "connector"):
@@ -424,6 +427,8 @@ def classify_result(tool: str, arguments: dict, result_text: str) -> list[Source
         return _connector_sources(name, tool, None, result_text, stdio_connector_source_id)
     if tool.startswith(FOUNDATION_CLAUDE_PREFIX):
         name = tool[len(FOUNDATION_CLAUDE_PREFIX) :]
+        if name == "notifications_list" and _APP_NOTICE_KIND.search(result_text):
+            return [Source(False, "exchange", name)]
         origin = foundation_origin(name)
         if origin == "agnes":
             return [Source(True, "agnes", name)]

@@ -90,7 +90,7 @@ wheels = [
 
 [[package]]
 name = "agnes-the-ai-analyst"
-version = "2026.48.0"
+version = "2026.49.8"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic", extra = ["vertex"] },
@@ -194,6 +194,7 @@ server = [
     { name = "markdownify" },
     { name = "mdit-py-plugins" },
     { name = "nh3" },
+    { name = "openpyxl" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
     { name = "pandas" },
@@ -309,6 +310,7 @@ requires-dist = [
     { name = "nh3", marker = "extra == 'server'", specifier = ">=0.2" },
     { name = "numpy", specifier = ">=1.24.0" },
     { name = "openai", specifier = ">=3.26.0" },
+    { name = "openpyxl", marker = "extra == 'server'", specifier = ">=3.1" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'server'", specifier = ">=1.27.0" },
     { name = "opentelemetry-sdk", marker = "extra == 'server'", specifier = ">=1.27.0" },
     { name = "packaging", specifier = ">=23.0" },

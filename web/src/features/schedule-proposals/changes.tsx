@@ -62,6 +62,40 @@ function FieldChange({ field, before, after }: { field: string; before: Terms; a
   )
 }
 
+type ScheduleTool = ScheduleProposal['tools'][number]
+
+function bySource(tools: ScheduleTool[]): string {
+  const groups = new Map<string, string[]>()
+  for (const tool of tools) groups.set(tool.source, [...(groups.get(tool.source) ?? []), tool.name])
+  return [...groups].map(([source, names]) => `${source}: ${names.join(', ')}`).join(' · ')
+}
+
+function toolsHeading(row: ScheduleProposal): string | null {
+  if (row.status === 'applied') return 'Runs without asking you'
+  if (row.status === 'pending' && !row.stale) return 'Will run without asking you'
+  return null
+}
+
+function ScheduleTools({ row }: { row: ScheduleProposal }) {
+  const heading = toolsHeading(row)
+  if (row.tools.length === 0 || heading === null) return null
+  const reads = row.tools.filter((tool) => !tool.mutating)
+  const apps = row.tools.filter((tool) => tool.key.startsWith('app_append:'))
+  const writes = row.tools.filter((tool) => tool.mutating && !apps.includes(tool))
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
+      <span className="tw:font-semibold">{heading}</span>
+      {reads.length > 0 && <p className="tw:m-0">Reads with {bySource(reads)}</p>}
+      {writes.length > 0 && <p className="tw:m-0">Can change data with {bySource(writes)}</p>}
+      {apps.length > 0 && (
+        <p className="tw:m-0">
+          Can add rows to the tables of {apps.map((tool) => tool.name).join(', ')}
+        </p>
+      )}
+    </div>
+  )
+}
+
 function NextRuns({ row }: { row: ScheduleProposal }) {
   if (row.next_runs.length === 0) return null
   return (
@@ -90,6 +124,7 @@ export function ProposalChanges({
           </p>
         )}
         <PromptText prompt={row.prompt} />
+        <ScheduleTools row={row} />
         {!drawn && <NextRuns row={row} />}
       </div>
     )
@@ -98,12 +133,13 @@ export function ProposalChanges({
     const before = row.before
     const after = row.after
     const fields = row.changed_fields.filter((field) => !drawn || field !== 'schedule')
-    if (drawn && fields.length === 0) return null
+    if (drawn && fields.length === 0 && row.tools.length === 0) return null
     return (
       <div className="tw:flex tw:flex-col tw:gap-2">
         {fields.map((field) => (
           <FieldChange key={field} field={field} before={before} after={after} />
         ))}
+        <ScheduleTools row={row} />
         {!drawn && <NextRuns row={row} />}
       </div>
     )

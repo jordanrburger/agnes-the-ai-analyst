@@ -5258,7 +5258,9 @@ class GraphPgRepository:
             raise IngestBatchTooLarge({"reason": "too_many_claims", "count": total_claims, "cap": MAX_INGEST_CLAIMS})
 
         from src.repositories import corpus_chunks_repo, corpus_file_sources_repo, corpus_files_repo
+        from src.sharepoint_access.graph_ingest import require_supported_corpora, resolve_ordinary_document
 
+        require_supported_corpora(documents)
         cf_repo = corpus_files_repo()
         sources_repo = corpus_file_sources_repo()
         chunks_repo = corpus_chunks_repo()
@@ -5477,8 +5479,7 @@ class GraphPgRepository:
                 every doc_id already resolves" replay flow (spec §7.2).
                 Tier 3 here is the SOLE resolution mechanism by design
                 (dozens of existing callers depend on it), so it still
-                resolves via an unrestricted, deterministically ordered
-                global scan, unchanged from before this review.
+                resolves via a deterministically ordered scan of non-managed Collections.
             """
             if not doc_id:
                 return None
@@ -5489,17 +5490,7 @@ class GraphPgRepository:
                     return doc_id_resolution[key]
 
             if batch_corpus_ids:
-                row = conn.execute(
-                    sa.text(
-                        "SELECT cfs.corpus_id, cfs.corpus_file_id "
-                        "FROM corpus_file_sources cfs "
-                        "JOIN corpus_files cf ON cf.id = cfs.corpus_file_id "
-                        "WHERE cfs.corpus_id = ANY(:corpus_ids) AND cfs.source_doc_id = :doc_id "
-                        "ORDER BY cfs.corpus_id, (cf.processing_status = 'indexed') DESC, cfs.corpus_file_id "
-                        "LIMIT 1"
-                    ),
-                    {"corpus_ids": list(batch_corpus_ids), "doc_id": doc_id},
-                ).first()
+                row = resolve_ordinary_document(conn, doc_id, batch_corpus_ids)
                 if row is not None:
                     doc_id_resolution[(row[0], doc_id)] = row[1]
                     doc_id_to_corpus[doc_id] = row[0]
@@ -5507,25 +5498,11 @@ class GraphPgRepository:
                 # Not anchored in any corpus this batch declared. Probe
                 # (read-only, no write) whether it resolves at all, purely
                 # to pick the rejection reason — never resolve or write it.
-                probe = conn.execute(
-                    sa.text("SELECT 1 FROM corpus_file_sources WHERE source_doc_id = :doc_id LIMIT 1"),
-                    {"doc_id": doc_id},
-                ).first()
-                if probe is not None:
+                if resolve_ordinary_document(conn, doc_id) is not None:
                     ambiguous_doc_ids.add(doc_id)
                 return None
 
-            row = conn.execute(
-                sa.text(
-                    "SELECT cfs.corpus_id, cfs.corpus_file_id "
-                    "FROM corpus_file_sources cfs "
-                    "JOIN corpus_files cf ON cf.id = cfs.corpus_file_id "
-                    "WHERE cfs.source_doc_id = :doc_id "
-                    "ORDER BY cfs.corpus_id, (cf.processing_status = 'indexed') DESC, cfs.corpus_file_id "
-                    "LIMIT 1"
-                ),
-                {"doc_id": doc_id},
-            ).first()
+            row = resolve_ordinary_document(conn, doc_id)
             if row is None:
                 return None
             doc_id_resolution[(row[0], doc_id)] = row[1]

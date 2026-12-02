@@ -36,7 +36,6 @@ from app.instance_config import (
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_look_next_accent,
-    get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
     get_connect_page_enabled,
     get_knowledge_enabled,
@@ -815,10 +814,6 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": (_agents_waiting := _agent_attention_count(user)),
         "notifications_bell": _notifications_bell(user, _agents_waiting),
-        # MCP connector surface visibility (#1024), same reason as
-        # can_agent_profiles above — set independently here so it survives on
-        # every _chrome_ctx page too.
-        "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
         "can_metric_governance": get_metric_governance_enabled(),
         "can_company_decisions": company_decisions_available(),
         "can_workflows": workflows_available(user),

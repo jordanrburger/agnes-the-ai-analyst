@@ -12,4 +12,4 @@
 - A CI guard and edit-time check for the `settings-overview-outcomes` UX
   principle: a settings section that starts collapsed fails when its summary
   is missing or fixed text. Sections that hold no saved value are exempted with
-  a reason, and three known gaps are frozen as debt that may only go down.
+  a reason, and four known gaps are frozen as debt that may only go down.

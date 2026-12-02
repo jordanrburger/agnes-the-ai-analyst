@@ -8,6 +8,7 @@ behaves as ``require_admin`` until super admin mode is on.
 """
 
 import contextlib
+import copy
 import glob
 import json
 import logging
@@ -17,7 +18,8 @@ import re
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
-from functools import lru_cache
+from decimal import Decimal, InvalidOperation
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple
 
@@ -35,7 +37,11 @@ from app.api.server_config_overview import (
     ServerConfigHistoryResponse,
     ServerConfigOverviewResponse,
 )
-from app.api.server_config_settings import ServerConfigSettingsResponse, ServerConfigUpdateResponse
+from app.api.server_config_settings import (
+    ServerConfigSettingsResponse,
+    ServerConfigUpdateResponse,
+    StoredConfigIssue,
+)
 from app.api.tokens import MAX_PAT_TTL_DAYS
 from app.auth.access import (
     require_admin,
@@ -64,7 +70,6 @@ from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
 from connectors.jira import config as jira_config
 from connectors.sharepoint.facts_pass_limits import DEFAULT_DAILY_SPEND_CAP_USD
-from src.ingest.scan_ocr import DEFAULT_DAILY_SPEND_CAP_USD as DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD
 from connectors.snowflake.settings import (
     SF_PRIVATE_KEY_ENV,
     SF_PRIVATE_KEY_PASSPHRASE_ENV,
@@ -94,6 +99,14 @@ from src.identifier_validation import (
 from src.identifier_validation import (
     is_safe_quoted_identifier as _is_safe_quoted_identifier,
 )
+from src.ingest.document_source_config import (
+    DOCUMENT_SOURCE_CONFIGS,
+    REVIEWED_MANIFESTS_HELP,
+    available_document_source_types,
+    validate_available_types,
+    validate_reviewed_manifests,
+)
+from src.ingest.scan_ocr import DEFAULT_DAILY_SPEND_CAP_USD as DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD
 from src.orchestrator_security import (
     get_allowed_config_overlay_env_refs,
     is_anonymization_llm_key_env_allowed,
@@ -1218,27 +1231,21 @@ def _validate_chat_gateway_provider(prospective: dict, *, only_when_in_use: bool
         )
 
 
-def _validate_chat_gateway(before: dict, prospective: dict) -> None:
-    from app.chat.llm_gateway import (
-        BASE_URL_FIELD,
-        PROVIDER,
-        SET_KEY_COMMAND,
-        base_url_problem,
-        configured_base_url,
-        configured_provider,
-        host_allowed,
-    )
+def _validate_chat_gateway_block(gateway: Any, *, allow_removals: bool = False) -> None:
+    if gateway is None:
+        return
+    from app.chat.llm_gateway import SET_KEY_COMMAND
     from connectors.llm.providers import SECRET_KEYS
 
-    before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
-    if before_llm == after_llm:
-        return
-    gateway = after_llm.get("gateway")
-    if gateway is not None and not isinstance(gateway, dict):
+    if not isinstance(gateway, dict):
         raise _ai_routing_refusal(
             "chat_llm_gateway_invalid", "chat.llm.gateway", "chat.llm.gateway maps base_url to the gateway's address"
         )
-    for key in sorted(str(key) for key in (gateway or {}) if key not in ("base_url", "provider")):
+    for key in sorted(
+        str(key)
+        for key, value in gateway.items()
+        if key not in ("base_url", "provider") and not (allow_removals and value is None)
+    ):
         if key in SECRET_KEYS:
             raise _ai_routing_refusal(
                 "chat_llm_gateway_key_in_config",
@@ -1248,6 +1255,22 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         raise _ai_routing_refusal(
             "chat_llm_gateway_invalid", f"chat.llm.gateway.{key}", "chat.llm.gateway takes base_url and provider only"
         )
+
+
+def _validate_chat_gateway(before: dict, prospective: dict) -> None:
+    from app.chat.llm_gateway import (
+        BASE_URL_FIELD,
+        PROVIDER,
+        base_url_problem,
+        configured_base_url,
+        configured_provider,
+        host_allowed,
+    )
+
+    before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
+    if before_llm == after_llm:
+        return
+    _validate_chat_gateway_block(after_llm.get("gateway"))
     uses_gateway = _chat_llm_provider(after_llm) == PROVIDER
     _validate_chat_gateway_provider(prospective, only_when_in_use=False)
     named = configured_provider(after_llm)
@@ -2279,11 +2302,39 @@ def _validate_graph_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
+def _apply_search_model_choice(sections: dict[str, dict[str, Any]], current: Any) -> dict[str, dict[str, Any]]:
+    patch = sections.get("search")
+    embeddings = patch.get("embeddings") if isinstance(patch, dict) else None
+    if not isinstance(embeddings, dict) or "builtin_model" not in embeddings:
+        return sections
+    from src.artifacts import search_preset
+
+    sections = copy.deepcopy(sections)
+    search = sections["search"]
+    chosen = str(search["embeddings"]["builtin_model"]).strip().lower() == search_preset.CHOICE
+    if chosen:
+        reason = search_preset.unavailable_reason(current)
+        if reason:
+            raise HTTPException(status_code=422, detail={"error": "search_model_unavailable", "message": reason})
+        del search["embeddings"]["builtin_model"]
+    filled: dict[str, Any] = search_preset.selection(current) if chosen else search_preset.removal(current, search)
+    if chosen:
+        filled[search_preset.APPLIED] = copy.deepcopy(filled)
+    for part, values in filled.items():
+        sent = search.get(part) if isinstance(search.get(part), dict) else {}
+        if values is None:
+            search[part] = None
+        else:
+            search[part] = {**sent, **values} if chosen else {**values, **sent}
+    return sections
+
+
 def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
     section = sections.get("search")
     if not isinstance(section, dict):
         return
     from src.artifacts.search_models import TEMPLATE_MIN_ARTIFACTS_MAX
+    from src.ingest.builtin_models import BUILTIN_RERANKERS
     from src.orchestrator_security import is_llm_base_url_host_allowed
 
     for part in ("embeddings", "reranker"):
@@ -2337,6 +2388,9 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
     template = reranker.get("prompt_template") if isinstance(reranker, dict) else None
     if template is not None and str(template).strip().lower() not in ("", "none", "qwen3"):
         raise HTTPException(status_code=422, detail="search.reranker.prompt_template must be none or qwen3")
+    builtin = reranker.get("builtin_model") if isinstance(reranker, dict) else None
+    if builtin is not None and str(builtin).strip().lower() not in ("", "none", *BUILTIN_RERANKERS):
+        raise HTTPException(status_code=422, detail="search.reranker.builtin_model must be none or minilm-multilingual")
 
 
 def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -2415,16 +2469,24 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
         )
 
 
-_CLOSED_SCHEMA_SECTIONS: tuple[str, ...] = ("memory", "acl_sync", "mcp", "voice", "access_policies", "features")
 _MAX_SETTING_STRING_CHARS = 500_000
 _MAX_SETTING_NESTING = 12
+_MIN_POSITIVE_FLOAT = math.nextafter(0.0, math.inf)
+_MAX_FINITE_FLOAT = math.nextafter(math.inf, 0.0)
+_MAX_INT_CONVERTIBLE_TO_FLOAT = int(_MAX_FINITE_FLOAT) + int(math.ulp(_MAX_FINITE_FLOAT)) // 2 - 1
+
+_BoundedNumberRule = tuple[type | Literal["coerced_int", "coerced_float"], float, float | None]
 
 
-def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
+def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
     from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
     from app.instance_config import (
         AGENT_FINDINGS_FLOAT_BOUNDS,
         AGENT_FINDINGS_INT_BOUNDS,
+        BRAIN_SCORE_BUDGET_BOUNDS,
+        BRAIN_SCORE_PARALLEL_BOUNDS,
+        BRAIN_SCORE_TIMEOUT_BOUNDS,
+        BRAIN_SCORE_WEIGHT_DEFAULTS,
         COMPANY_DECISIONS_BOUNDS,
         MEMORY_CHECK_BUDGET_BOUNDS,
         MEMORY_CHECK_MARGIN_BOUNDS,
@@ -2454,7 +2516,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     from src.mcp_images import SETTINGS as MCP_IMAGE_SETTINGS
     from src.mcp_tooling import MIN_PASSTHROUGH_MAX_CHARS
 
-    rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
+    rules: dict[tuple[str, ...], _BoundedNumberRule] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("auth", "cli_elevation_max_minutes")] = (int, MIN_ELEVATION_MINUTES, MAX_ELEVATION_MINUTES)
     rules[("mcp", "passthrough_max_chars")] = (int, MIN_PASSTHROUGH_MAX_CHARS, None)
@@ -2529,6 +2591,11 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         ("fast_path_catch_target", MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS),
     ):
         rules[("corporate_memory_v2", key)] = (float, flo, fhi)
+    rules[("brain_score", "default_budget_usd")] = (float, BRAIN_SCORE_BUDGET_BOUNDS[1], BRAIN_SCORE_BUDGET_BOUNDS[2])
+    rules[("brain_score", "parallel_attempts")] = (int, BRAIN_SCORE_PARALLEL_BOUNDS[1], BRAIN_SCORE_PARALLEL_BOUNDS[2])
+    rules[("brain_score", "attempt_timeout_s")] = (int, BRAIN_SCORE_TIMEOUT_BOUNDS[1], BRAIN_SCORE_TIMEOUT_BOUNDS[2])
+    for key in BRAIN_SCORE_WEIGHT_DEFAULTS:
+        rules[("brain_score", "weights", key)] = (float, 0.0, 1.0)
     for key in ("max_members", "max_open_threads", "turn_lease_seconds", "message_max_chars", "max_scope_items"):
         rules[("chat_channels", key)] = (int, 1, None)
     for key in ("max_count", "max_chars"):
@@ -2562,6 +2629,87 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
 
     for key, (_default, lo, hi) in TOKEN_SETTING_BOUNDS.items():
         rules[(SETTINGS_SECTION, key)] = (int, lo, hi)
+
+    for key in ("min_lexical", "min_cosine"):
+        rules[("knowledge", "retrieval", key)] = ("coerced_float", 0.0, 1.0)
+    rules[("knowledge", "retrieval", "max_candidate_chunks")] = ("coerced_int", 1, None)
+    rules[("knowledge", "packaging", "max_chunks")] = ("coerced_int", 0, None)
+
+    for key in (
+        "max_concurrent_calls",
+        "agent_max_concurrent_calls",
+        "max_call_minutes",
+        "agent_monthly_minutes",
+        "user_daily_minutes",
+        "drain_timeout_s",
+        "context_turns",
+        "context_max_chars",
+    ):
+        rules[("voice", key)] = ("coerced_int", 0, None)
+    rules[("voice", "connect_timeout_s")] = ("coerced_int", 1, None)
+    rules[("voice", "outbound", "max_calls_per_day")] = ("coerced_int", 0, None)
+    rules[("voice", "outbound", "telephony_usd_per_minute")] = (Decimal, 0.0, None)
+
+    for key in (
+        "unresolved_alert_minutes",
+        "reconciliation_stale_minutes",
+        "reconciliation_urgent_minutes",
+        "attention_window_days",
+        "access_call_timeout_seconds",
+        "access_provision_timeout_seconds",
+        "access_max_result_bytes",
+        "access_max_receive_bytes",
+        "access_rate_limit_per_minute",
+        "access_expiry_notice_hours",
+        "access_balance_poll_minutes",
+        "access_recovery_retention_days",
+        "access_usage_unknown_after_seconds",
+        "access_operation_lease_seconds",
+        "export_max_concurrent",
+        "export_timeout_seconds",
+    ):
+        rules[("wallet", key)] = ("coerced_int", 1, None)
+    rules[("wallet", "manifest_refetch_seconds")] = ("coerced_int", 0, None)
+
+    for connector in ("bigquery", "databricks", "snowflake"):
+        rules[("data_source", connector, "max_bytes_per_materialize")] = ("coerced_int", 0, None)
+    rules[("data_source", "bigquery", "bq_max_scan_bytes")] = ("coerced_int", 0, None)
+    for key in ("query_timeout_ms", "session_pool_size"):
+        rules[("data_source", "bigquery", key)] = ("coerced_int", 0, None)
+    rules[("data_source", "bigquery", "materialize_fetch_timeout_seconds")] = ("coerced_float", 0.0, None)
+    rules[("data_source", "keboola", "remote_max_rows")] = ("coerced_int", 0, None)
+    rules[("data_source", "keboola", "local_rows_warning_threshold")] = (int, 0, None)
+    rules[("data_source", "databricks", "max_bytes_per_remote_query")] = ("coerced_int", 0, None)
+    rules[("data_source", "databricks", "scan_timeout_seconds")] = ("coerced_float", 0.0, None)
+    for key in ("statement_timeout_seconds", "remote_query_timeout_seconds"):
+        rules[("data_source", "databricks", key)] = ("coerced_float", _MIN_POSITIVE_FLOAT, None)
+
+    for key in (
+        "min_description_chars",
+        "min_command_description_chars",
+        "min_distinct_words",
+        "min_body_chars",
+        "lint_audit_min_interval_hours",
+        "lint_duplicate_top_n",
+        "lint_max_body_chars",
+    ):
+        rules[("guardrails", key)] = ("coerced_int", 1, None)
+    for key in (
+        "blocked_quota_per_day",
+        "dryrun_reviews_per_hour",
+        "blocked_bundle_ttl_days",
+        "stuck_review_grace_seconds",
+    ):
+        rules[("guardrails", key)] = ("coerced_int", 0, None)
+
+    for key in ("internal_max_concurrent", "internal_memory_limit_mb", "internal_max_queued"):
+        rules[("query", key)] = ("coerced_int", 1, _MAX_INT_CONVERTIBLE_TO_FLOAT)
+    for key in ("max_sql_bytes", "max_inspected_sql_bytes", "max_result_bytes"):
+        rules[("query", key)] = ("coerced_int", 1, None)
+    for key in ("timeout_s", "internal_queue_timeout_s"):
+        rules[("query", key)] = ("coerced_float", _MIN_POSITIVE_FLOAT, None)
+    for key in ("web_journeys_days", "session_transcripts_days"):
+        rules[("retention", key)] = ("coerced_int", 0, None)
     return rules
 
 
@@ -2573,18 +2721,38 @@ def _validate_bounded_numbers_in_patch(sections: dict[str, dict[str, Any]]) -> N
         if node is None:
             continue
         name = ".".join(path)
-        if kind is int:
-            ok = isinstance(node, int) and not isinstance(node, bool)
+        value: Any = node
+        if kind is int or kind == "coerced_int":
+            if kind == "coerced_int" and (isinstance(node, str) or (isinstance(node, float) and node.is_integer())):
+                try:
+                    value = int(node)
+                except ValueError:
+                    pass
+            ok = isinstance(value, int) and not isinstance(value, bool)
             noun = "a whole number"
-        else:
+        elif kind is Decimal:
             try:
-                ok = isinstance(node, int | float) and not isinstance(node, bool) and math.isfinite(node)
-            except OverflowError:
+                value = Decimal(str(node))
+                ok = value.is_finite()
+            except InvalidOperation:
                 ok = False
             noun = "a number"
-        if ok and node >= lo and (hi is None or node <= hi):
+        else:
+            try:
+                if kind == "coerced_float" and isinstance(node, str):
+                    value = float(node)
+                ok = isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+            except (ValueError, OverflowError):
+                ok = False
+            noun = "a number"
+        if ok and value >= lo and (hi is None or value <= hi):
             continue
-        span = f"from {lo} to {hi}" if hi is not None else f"{lo} or more"
+        if lo == _MIN_POSITIVE_FLOAT:
+            span = "above 0"
+        elif hi is not None:
+            span = f"from {lo} to {hi}"
+        else:
+            span = f"{lo} or more"
         raise HTTPException(status_code=422, detail=f"{name} must be {noun} {span}, got {node!r}")
 
 
@@ -2640,23 +2808,213 @@ def _validate_memory_auto_audience_hints_in_patch(sections: dict[str, dict[str, 
         )
 
 
+_OVERLAY_SETTING_LEAVES = {
+    "ai": ("provider", "model", "api_key", "anthropic_api_key", "verify_ssl"),
+    "auth": ("providers",),
+    "chat": (
+        "idle_ttl_seconds",
+        "per_tool_call_seconds",
+        "per_session_bq_scan_bytes",
+        "max_session_seconds",
+        "tool_calls_per_turn_budget",
+        "approval_timeout_seconds",
+        "question_timeout_seconds",
+        "marketplace_sha_debounce_seconds",
+        "docker_image",
+        "docker_network",
+        "docker_mem_limit",
+        "docker_cpus",
+        "docker_pids_limit",
+        "docker_egress_mode",
+        "docker_egress_allow_hosts",
+        "docker_egress_proxy_url",
+        "docker_max_total_sandboxes",
+        "on_detach",
+        "detach_linger_seconds",
+        "idle_grace_seconds",
+        "paused_ttl_seconds",
+        "agent_api_utility_models",
+        "agent_api_budget_cache_ttl_s",
+        "agent_api_artifact_max_bytes",
+        "agent_api_artifact_max_files",
+        "agent_api_webhook_max_failures",
+        "agent_memory_max_chars",
+        "agent_memory_writes_per_hour",
+        "agent_memory_max_pending",
+        "agent_memory_pending_ttl_days",
+        "llm.auth",
+        "llm.model",
+        "llm.vertex.project_id",
+        "llm.vertex.region",
+        "slack.transport",
+    ),
+    "collections": ("search_max_chunks",),
+    "data_source": (
+        "bigquery.materialize_fetch_timeout_seconds",
+        "bigquery.session_pool_size",
+        "databricks.token_env",
+        "keboola.token_env",
+    ),
+    "email": ("from_address",),
+    "extraction": (
+        "model",
+        "anonymization.hmac_key_env",
+        "anonymization.detector",
+        "anonymization.custom_terms",
+        "anonymization.detect.phones",
+        "anonymization.detect.ibans",
+        "anonymization.detect.national_ids",
+        "anonymization.llm.base_url",
+        "anonymization.llm.model",
+        "anonymization.llm.api_key_env",
+        "anonymization.llm.max_output_tokens",
+        "crawler.shard_target_docs",
+        "crawler.convert_recycle_after_docs",
+        "crawler.convert_recycle_rss_mb",
+        "crawler.max_converted_mb",
+        "crawler.unsupported_extensions",
+        "facts.max_doc_chars",
+        "facts.max_prompt_tokens",
+        "facts.llm_cache",
+        "facts.batch_size",
+        "facts.batch_poll_s",
+        "facts.retry_transport",
+        "scan_ocr.model",
+        "scan_ocr.provider",
+        "scan_ocr.max_pages",
+        "scan_ocr.concurrency",
+        "scan_ocr.triage.enabled",
+        "scan_ocr.triage.preview_pages",
+        "scan_ocr.triage.skip_path_patterns",
+        "scan_ocr.triage.full_path_patterns",
+        "scan_ocr.triage.max_size_mb",
+        "scan_ocr.triage.min_pages",
+        "scan_ocr.triage.max_pages_for_preview",
+    ),
+    "graph": ("single_valued_edges",),
+    "guardrails": ("lint_audit_min_interval_hours", "lint_duplicate_top_n", "lint_max_body_chars"),
+    "instance": (
+        "logo_mark_svg",
+        "overview",
+        "privacy_policy_url",
+        "workspace_dir",
+        "custom_preamble",
+        "brand_file",
+        "environment",
+        "experience",
+        "home_route",
+        "home.show_automode",
+        "home.show_status_frame",
+        "gws.client_id",
+        "gws.client_secret",
+        "gws.project_id",
+        "id",
+        "infra_repo_url",
+        "sync_interval",
+        "ui_layout",
+        "workload_type",
+    ),
+    "knowledge": ("retrieval.max_candidate_chunks",),
+    "retention": (
+        "agent_scope_snapshots_days",
+        "chat_feedback_days",
+        "llm_calls_days",
+        "llm_usage_days",
+        "sync_history_days",
+        "usage_events_days",
+    ),
+    "server": ("hostname",),
+    "session_analysis": (
+        "clustering.refit_drift_threshold",
+        "sensitivity.actions.*",
+        "sensitivity.categories.*.action",
+        "sensitivity.builtin.categories.*.question",
+        "sensitivity.builtin.categories.*.threshold",
+        "sensitivity.builtin.categories.*.aggregate",
+        "sensitivity.not_saved_hold_days",
+    ),
+    "telegram": ("domain_suffix",),
+    "theme": ("font_url",),
+}
+_OVERLAY_SETTING_MAPS = {
+    "chat": ("docker_images",),
+}
+_CUSTOM_CONFIG_VALIDATORS = frozenset({"group_sources", "jira", "ops_export", "product_events", "support", "teams"})
+
+
 def _closed_section_keys(section: str) -> set[str]:
-    from app.switches import SWITCHES
-
-    return set(_KNOWN_FIELDS[section]) | {s.config_keys[1] for s in SWITCHES if s.config_keys[0] == section}
+    return set(_config_schema(section))
 
 
-def _hide_unknown_closed_keys(sections: dict[str, Any]) -> list[str]:
-    hidden: list[str] = []
-    for section in _CLOSED_SCHEMA_SECTIONS:
-        patch = sections.get(section)
-        if not isinstance(patch, dict):
+@cache
+def _config_schema(section: str) -> dict[str, Any]:
+    def fields_tree(fields: dict[str, Any]) -> dict[str, Any]:
+        return {key: fields_tree(spec["fields"]) if "fields" in spec else spec["kind"] for key, spec in fields.items()}
+
+    from app.instance_config import SESSION_ANALYSIS_CLUSTERING_BOUNDS, THEME_CSS_VAR_MAP
+
+    tree = fields_tree(_KNOWN_FIELDS.get(section, {}))
+
+    def declare(path: tuple[str, ...], kind: str) -> None:
+        *parents, leaf = path
+        node = tree
+        for parent in parents:
+            node = node.setdefault(parent, {})
+        node.setdefault(leaf, kind)
+
+    for path in _OVERLAY_SETTING_LEAVES.get(section, ()):
+        declare(tuple(path.split(".")), "leaf")
+    for path in _OVERLAY_SETTING_MAPS.get(section, ()):
+        declare(tuple(path.split(".")), "map")
+    if section == "theme":
+        tree.update(dict.fromkeys(THEME_CSS_VAR_MAP, "string"))
+    if section == "session_analysis":
+        for key in SESSION_ANALYSIS_CLUSTERING_BOUNDS:
+            declare(("clustering", key), "int")
+    if section == "group_sources":
+        for source, keys in _GROUP_SOURCES_KEYS.items():
+            for key in keys:
+                declare((source, key), "leaf")
+    for switch in SWITCHES:
+        if len(switch.config_keys) > 1 and switch.config_keys[0] == section:
+            declare(tuple(switch.config_keys[1:]), switch.kind)
+    return tree
+
+
+def _config_shape_issues(
+    path: tuple[str, ...], patch: dict[str, Any], schema: dict[str, Any]
+) -> Iterator[tuple[tuple[str, ...], Literal["unknown", "invalid"], dict[str, Any]]]:
+    for key, value in patch.items():
+        if not isinstance(key, str):
             continue
-        allowed = _closed_section_keys(section)
-        for key in [key for key in patch if key not in allowed]:
-            patch.pop(key)
-            hidden.append(f"{section}.{key}")
-    return sorted(hidden)
+        here = (*path, key)
+        if key not in schema and "*" not in schema:
+            yield here, "unknown", schema
+            continue
+        spec = schema.get(key, schema.get("*"))
+        if value is None:
+            continue
+        if isinstance(spec, dict):
+            if isinstance(value, dict):
+                yield from _config_shape_issues(here, value, spec)
+            else:
+                yield here, "invalid", schema
+        elif spec in ("map", "object") and not isinstance(value, dict):
+            yield here, "invalid", schema
+
+
+def _section_shape_issues(
+    section: str, patch: dict[str, Any]
+) -> Iterator[tuple[tuple[str, ...], Literal["unknown", "invalid"], dict[str, Any]]]:
+    if section not in _FREE_FORM_EXPORT_SECTIONS and section not in _PARTIAL_SECTION_LEAVES:
+        yield from _config_shape_issues((section,), patch, _config_schema(section))
+
+
+def _config_path_parent(sections: dict[str, Any], path: tuple[str, ...]) -> dict[str, Any] | None:
+    node: Any = sections
+    for key in path[:-1]:
+        node = node.get(key) if isinstance(node, dict) else None
+    return node if isinstance(node, dict) else None
 
 
 def _validate_email_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -2678,37 +3036,71 @@ def _validate_email_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
-def _hide_invalid_stored_values(sections: dict[str, Any]) -> list[str]:
-    hidden: list[str] = []
+def _invalid_stored_values(sections: dict[str, Any]) -> list[tuple[str, ...]]:
+    hidden: list[tuple[str, ...]] = []
     patch = sections.get("corporate_memory_v2")
     if isinstance(patch, dict):
         try:
             _validate_memory_auto_audience_hints_in_patch({"corporate_memory_v2": patch})
         except HTTPException:
-            patch.pop("auto_audience_hints")
-            hidden.append("corporate_memory_v2.auto_audience_hints")
+            hidden.append(("corporate_memory_v2", "auto_audience_hints"))
     email = sections.get("email")
     if isinstance(email, dict):
         try:
             _validate_email_section({"email": email})
         except HTTPException:
-            email.pop("from_address")
-            hidden.append("email.from_address")
+            hidden.append(("email", "from_address"))
     return hidden
 
 
-def _validate_closed_sections_in_patch(sections: dict[str, dict[str, Any]]) -> None:
-    for section in _CLOSED_SCHEMA_SECTIONS:
-        patch = sections.get(section)
-        if not isinstance(patch, dict):
-            continue
-        allowed = _closed_section_keys(section)
-        unknown = sorted(key for key, value in patch.items() if key not in allowed and value is not None)
+def _stored_config_issues(sections: dict[str, Any]) -> list[StoredConfigIssue]:
+    issues = [
+        StoredConfigIssue(path=list(path), problem=problem)
+        for section in _EDITABLE_SECTIONS
+        if isinstance(patch := sections.get(section), dict)
+        for path, problem, _ in _section_shape_issues(section, patch)
+        if path not in _RETIRED_CONFIG_KEYS
+    ]
+    issues.extend(StoredConfigIssue(path=list(path), problem="invalid") for path in _invalid_stored_values(sections))
+    return sorted(issues, key=lambda issue: issue.path)
+
+
+def _split_config_patch(sections: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], list[tuple[str, ...]]]:
+    removals: list[tuple[str, ...]] = []
+    for section, patch in sections.items():
+        issues = sorted(_section_shape_issues(section, patch), key=lambda issue: issue[0])
+        unknown: dict[tuple[str, ...], tuple[list[str], dict[str, Any]]] = {}
+        for path, problem, schema in issues:
+            if problem == "invalid":
+                raise HTTPException(status_code=422, detail=f"{'.'.join(path)} must be an object")
+            parent = _config_path_parent(sections, path)
+            if parent is not None and parent[path[-1]] is None:
+                removals.append(path)
+            elif section not in _CUSTOM_CONFIG_VALIDATORS:
+                names, _ = unknown.setdefault(path[:-1], ([], schema))
+                names.append(path[-1] if len(path) == 2 else ".".join(path))
         if unknown:
+            parent_path, (names, schema) = next(iter(unknown.items()))
+            known = ", ".join(sorted(schema))
+            location = f" in {section}" if len(parent_path) == 1 else ""
             raise HTTPException(
                 status_code=422,
-                detail=f"unknown setting(s) in {section}: {', '.join(unknown)}. Known: {', '.join(sorted(allowed))}",
+                detail=f"unknown setting(s){location}: {', '.join(names)}. Known: {known}",
             )
+    if not removals:
+        return sections, removals
+    validated = copy.deepcopy(sections)
+    for path in removals:
+        _pop_config_path(validated, path)
+    return validated, removals
+
+
+def _pop_config_path(sections: dict[str, Any], path: tuple[str, ...]) -> None:
+    parent = _config_path_parent(sections, path)
+    if parent is not None:
+        parent.pop(path[-1], None)
+        if not parent and len(path) > 1:
+            _pop_config_path(sections, path[:-1])
 
 
 def _validate_setting_value_sizes_in_patch(sections: dict[str, dict[str, Any]]) -> None:
@@ -2864,8 +3256,11 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_cache_bytes_per_artifact",
         "max_viewer_cache_bytes_per_reader",
         "viewer_results_per_query",
+        "viewer_result_retention_s",
         "max_rows_per_query",
+        "max_parameters_per_query",
         "max_result_bytes",
+        "publish_row_check_s",
         "action_approval_ttl_seconds",
         "action_call_max_bytes",
         "max_working_copies_per_user",
@@ -2958,6 +3353,8 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
     "viewer_query_concurrency_per_reader": (1, 16),
     "viewer_query_concurrency_total": (1, 64),
+    "viewer_result_retention_s": (0, 2592000),
+    "publish_row_check_s": (1, 20),
 }
 
 _ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
@@ -2997,6 +3394,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "handover",
         "readable_link",
         "mcp_fetch_tools",
+        "prepared_numbers",
     }
 )
 
@@ -3011,6 +3409,8 @@ _ARTIFACTS_EDITABLE_FOLLOWS_KEYS: dict[str, tuple[int, int]] = {
 }
 
 _ARTIFACTS_EDITABLE_HANDOVER_KEYS: dict[str, tuple[int, int]] = {"request_budget_s": (1, 60)}
+
+_ARTIFACTS_PREPARED_NUMBERS_KEYS: frozenset[str] = frozenset({"window_start", "timezone", "inactive_working_days"})
 
 _ARTIFACTS_EDITABLE_READABLE_LINK_KEYS: dict[str, tuple[int, int]] = {
     "burst": (1, 100000),
@@ -3073,7 +3473,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 "artifacts.editor_assistant.*, artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.access_end_reminder_hours, artifacts.usage_telemetry.* and "
                 "artifacts.chat.enabled, artifacts.chat.selection_images, the live-data and form artifacts.limits.*, "
                 "artifacts.external_access, artifacts.reports.*, artifacts.engagement.*, artifacts.live_cursors.*, "
-                "artifacts.mcp_fetch_tools "
+                "artifacts.mcp_fetch_tools, artifacts.prepared_numbers.* "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -3261,6 +3661,20 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 status_code=422,
                 detail=f"artifacts.limits.max_rows_per_query must be an integer from 1 to {HARD_MAX_ROWS}",
             )
+        from src.semantic.certified_query import HARD_MAX_PARAMETERS
+
+        parameters = limits.get("max_parameters_per_query")
+        if parameters is not None and (
+            isinstance(parameters, bool)
+            or not isinstance(parameters, int)
+            or not 1 <= parameters <= HARD_MAX_PARAMETERS
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.limits.max_parameters_per_query must be an integer from 1 to {HARD_MAX_PARAMETERS}"
+                ),
+            )
         low, high = _ARTIFACTS_MAX_RESULT_BYTES_RANGE
         result_bytes = limits.get("max_result_bytes")
         if result_bytes is not None and (
@@ -3321,6 +3735,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         _validate_artifacts_live_cursors(patch["live_cursors"])
     if "handover" in patch:
         _validate_artifacts_handover(patch["handover"])
+    if "prepared_numbers" in patch:
+        _validate_artifacts_prepared_numbers(patch["prepared_numbers"])
     if "readable_link" in patch:
         _validate_artifacts_readable_link(patch["readable_link"])
     if "reports" in patch:
@@ -3465,6 +3881,41 @@ def _validate_artifacts_handover(handover: Any) -> None:
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
             raise HTTPException(
                 status_code=422, detail=f"artifacts.handover.{key} must be an integer from {low} to {high}"
+            )
+
+
+def _validate_artifacts_prepared_numbers(prepared: Any) -> None:
+    import re
+    from zoneinfo import ZoneInfo
+
+    if not isinstance(prepared, dict):
+        raise HTTPException(status_code=422, detail="artifacts.prepared_numbers must be an object")
+    for key, value in prepared.items():
+        if key not in _ARTIFACTS_PREPARED_NUMBERS_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.prepared_numbers.{key} cannot be changed here; only "
+                    f"{', '.join(sorted(_ARTIFACTS_PREPARED_NUMBERS_KEYS))} are."
+                ),
+            )
+        if value is None:
+            continue
+        if key == "window_start":
+            match = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", value) if isinstance(value, str) else None
+            if match is None:
+                raise HTTPException(status_code=422, detail="artifacts.prepared_numbers.window_start must be HH:MM")
+        elif key == "timezone":
+            try:
+                ZoneInfo(value if isinstance(value, str) else "")
+            except Exception:
+                raise HTTPException(
+                    status_code=422, detail="artifacts.prepared_numbers.timezone must be an IANA time zone name"
+                ) from None
+        elif isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 30:
+            raise HTTPException(
+                status_code=422,
+                detail="artifacts.prepared_numbers.inactive_working_days must be an integer from 1 to 30",
             )
 
 
@@ -3889,6 +4340,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "max_apps_per_user": (1, 1000),
         "max_idle_timeout_s": (60, 172800),
         "stop_paused_after_s": (0, 172800),
+        "home_number_refresh_minutes": (5, 1440),
     }
     allowed_top = {"object_store", "alerts", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
@@ -4473,6 +4925,8 @@ def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None
         if source not in section:
             continue
         values = section[source]
+        if values is None:
+            continue
         if not isinstance(values, dict):
             raise HTTPException(status_code=422, detail=f"group_sources.{source} must be a mapping")
         unknown = sorted(set(values) - allowed)
@@ -4491,6 +4945,41 @@ def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None
                     f"or `agnes admin group-source {source} disable`, which test the connection before turning "
                     "the source on and remove its memberships when it is turned off",
                 )
+
+
+def _group_source_restore_changes_settings(config: dict[str, Any], source: str) -> bool:
+    settings = _config_path_parent(config, ("group_sources", source, "enabled"))
+    if settings is None:
+        return False
+    if source != "google":
+        return settings.get("enabled") is True or bool(str(settings.get("group_prefix") or "").strip())
+
+    from app.auth.group_sources import google_config
+    from app.instance_config import coerce_flag_value
+
+    switch = get_switch(google_config.SWITCH)
+    features = _config_path_parent(config, switch.config_keys) or {}
+    return settings.get("enabled") is not None and coerce_flag_value(
+        features.get(switch.config_keys[-1]), switch.default
+    )
+
+
+def _validate_group_source_removals(
+    sections: dict[str, dict[str, Any]], overlay_before: dict[str, Any], prospective: dict[str, Any]
+) -> None:
+    for source, value in sections.get("group_sources", {}).items():
+        if value is not None:
+            continue
+        stored = _config_path_parent(overlay_before, ("group_sources", source)) or {}
+        previous = stored.get(source)
+        if previous is None or isinstance(previous, dict):
+            raise HTTPException(status_code=422, detail=f"group_sources.{source} must be a mapping")
+        if _group_source_restore_changes_settings(prospective, source):
+            raise HTTPException(
+                status_code=422,
+                detail=f"group_sources.{source}: removing this override would change the active group source "
+                "settings. Review the source in the Group sources panel first.",
+            )
 
 
 def _apply_jira_in_force(sections: dict[str, Any]) -> None:
@@ -4621,7 +5110,7 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
     if not isinstance(chat, dict):
         return
     message_cap = chat.get("max_message_chars")
-    if "max_message_chars" in chat and (
+    if message_cap is not None and (
         not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
     ):
         raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
@@ -5356,7 +5845,9 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 # A typo'd section in the request body is still rejected loudly rather than
 # being merged into the YAML root.
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
+    "document_sources",
     "instance",
+    "brain_score",
     "session_telemetry",
     "data_source",
     "email",
@@ -5449,7 +5940,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "data_apps.max_apps_per_user (apps one person may own), "
         "data_apps.max_idle_timeout_s (the longest idle timeout an owner may choose), "
         "data_apps.stop_paused_after_s (how long a paused app keeps its memory), "
-        "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
+        "data_apps.host_memory_reserve_bytes (shared container admission reserve), "
+        "data_apps.home_number_refresh_minutes (how often Home asks an app for a number) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
@@ -5467,8 +5959,11 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
         "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_viewer_cache_bytes_per_reader, "
-        "artifacts.limits.max_rows_per_query "
+        "artifacts.limits.viewer_result_retention_s, "
+        "artifacts.limits.max_rows_per_query, "
+        "artifacts.limits.max_parameters_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
+        "artifacts.limits.publish_row_check_s (the publish row check deadline) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
         "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and artifacts.limits.max_concurrent_imports (how many artifact ZIP imports run at once) and "
         "artifacts.limits.max_pages_per_new_document (the page cap of a new document) and "
@@ -5487,6 +5982,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.mcp_fetch_tools (the MCP tools artifact fetches may call) and "
         "artifacts.reports.* (the recommended report design and content system) and "
         "artifacts.handover.request_budget_s (the time budget of one bulk reassign request) and "
+        "artifacts.prepared_numbers.* (the morning window and pause of prepared numbers) and "
         "artifacts.readable_link.* (the slowdown of readable links); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -5529,6 +6025,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("deploy_wait_seconds",),
         ("query_cache_seconds",),
         ("host_memory_reserve_bytes",),
+        ("home_number_refresh_minutes",),
     ),
     "artifacts": (
         ("code_review", "model"),
@@ -5557,8 +6054,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_cache_bytes_per_artifact"),
         ("limits", "max_viewer_cache_bytes_per_reader"),
         ("limits", "viewer_results_per_query"),
+        ("limits", "viewer_result_retention_s"),
         ("limits", "max_rows_per_query"),
+        ("limits", "max_parameters_per_query"),
         ("limits", "max_result_bytes"),
+        ("limits", "publish_row_check_s"),
         ("limits", "max_working_copies_per_user"),
         ("limits", "max_working_copy_bytes"),
         ("limits", "max_transfer_bytes"),
@@ -5621,6 +6121,9 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("live_cursors", "max_sockets_per_process"),
         ("live_cursors", "max_unauthenticated_sockets"),
         ("handover", "request_budget_s"),
+        ("prepared_numbers", "window_start"),
+        ("prepared_numbers", "timezone"),
+        ("prepared_numbers", "inactive_working_days"),
         ("readable_link", "burst"),
         ("readable_link", "refill_seconds"),
         ("readable_link", "max_wait_seconds"),
@@ -5766,6 +6269,7 @@ def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -
 # in-process instance.yaml cache on every save, so any consumer that calls
 # `get_value`/`load_instance_config()` fresh sees the new value immediately).
 _SECTION_BASELINE_EFFECT: dict[str, str] = {
+    "document_sources": "live",
     # --- live: every consumer found reads the section fresh per call/run;
     # no module-level or app.state object caches the pre-save value past
     # the `reset_cache()` every save triggers.
@@ -5822,6 +6326,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "collections": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
+    "brain_score": "live",
     "company_decisions": "live",
     "memory": "live",
     "semantic_layer": "live",
@@ -6108,6 +6613,67 @@ def _chat_config_default(name: str):
 
 
 _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
+    "document_sources": {
+        "available_types": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Document connectors available for setup on this instance: "
+                "google_drive_documents, confluence, domino, sharepoint_documents."
+            ),
+        },
+        "reviewed_manifests": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": REVIEWED_MANIFESTS_HELP,
+        },
+    },
+    "brain_score": {
+        "weights": {
+            "kind": "object",
+            "hint": "Points a Brain Score answer earns, by how it was reached. Each between 0 and 1.",
+            "fields": {
+                "trusted": {
+                    "kind": "float",
+                    "default": 1.0,
+                    "hint": "Points for an answer a trusted path gives, as a share of the question's points. Between 0 and 1. Read on every call.",
+                },
+                "sourced": {
+                    "kind": "float",
+                    "default": 0.75,
+                    "hint": "Points for a right answer found by a source the assistant cites but does not trust yet. Between 0 and 1. Read on every call.",
+                },
+                "improvised": {
+                    "kind": "float",
+                    "default": 0.5,
+                    "hint": "Points for a right answer that rests on nothing stored. Between 0 and 1. Read on every call.",
+                },
+                "wrong": {
+                    "kind": "float",
+                    "default": 0.0,
+                    "hint": "Points for a wrong answer. Between 0 and 1. Read on every call.",
+                },
+            },
+        },
+        "default_budget_usd": {
+            "kind": "float",
+            "default": 15.0,
+            "hint": "How many US dollars one Brain Score run may spend by default. Between 0 and 1000. Read on every call.",
+        },
+        "parallel_attempts": {
+            "kind": "int",
+            "default": 2,
+            "hint": "How many people Brain Score asks at once. Between 1 and 4. Read on every call.",
+        },
+        "attempt_timeout_s": {
+            "kind": "int",
+            "default": 600,
+            "hint": "Seconds one Brain Score question may take before it is given up. Between 60 and 3600. Read on every call.",
+        },
+    },
     "session_telemetry": {
         "required_for_groups": {
             "kind": "array",
@@ -7284,6 +7850,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0,
             "hint": "Host memory reserved outside bounded containers; positive values enable shared allocation admission.",
         },
+        "home_number_refresh_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Minutes before Home asks a hosted app for a number again; between reads Home shows the last value. "
+                "5 to 1440; anything else means 30. Read on every request."
+            ),
+        },
         "object_store": {
             "kind": "object",
             "hint": (
@@ -7564,9 +8138,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "fields": {
                 "builtin_model": {
                     "kind": "select",
-                    "options": ["bge-m3", "bge-small"],
+                    "options": ["bge-m3", "bge-small", "keboola-gpu"],
                     "default": "bge-small",
                     "hint": (
+                        "keboola-gpu is not a built-in model: saving it copies search.keboola_gpu into the endpoint "
+                        "and re-ranker settings below and keeps the built-in model as it is. It needs the switch "
+                        "keboola_gpu_search. "
                         "The model built into the image, used when url and model are empty, by artifact search "
                         "and Collections, and always by notes, corporate memory and session analysis. Empty: "
                         "bge-small, or bge-m3 when the switch bge_m3_default is on. bge-small is English only with "
@@ -7584,6 +8161,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "built-in model. The job rests after each run so that its CPU seconds average this share of one CPU; a "
                         "smaller number leaves more room for the app and takes longer. Not used with an embedding "
                         "endpoint. Read on every call."
+                    ),
+                },
+                "background_cpu_percent_max": {
+                    "kind": "int",
+                    "default": 25,
+                    "hint": (
+                        "Ceiling, 1 to 100, for the share of a CPU that each background embedding job may use while the "
+                        "app container is idle; two jobs can run at once. After each run the share rises by 25 points from the floor above while no "
+                        "task waits for CPU and the container is not throttled, and falls back to the floor as soon as "
+                        "one does. Set it equal to the floor to turn this off. Read on every call."
                     ),
                 },
                 "url": {
@@ -7625,10 +8212,59 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "keboola_gpu": {
+            "kind": "object",
+            "hint": (
+                "The Keboola GPU model service, written by whoever runs the server. Choosing keboola-gpu as the "
+                "search model copies these into search.embeddings and search.reranker. The access key is not here: "
+                "it is the vault row search/api_key."
+            ),
+            "fields": {
+                "embeddings_url": {"kind": "string", "default": "", "hint": "Embeddings address of the service."},
+                "embeddings_model": {"kind": "string", "default": "", "hint": "Embedding model the service serves."},
+                "dimensions": {"kind": "int", "hint": "Length of the vectors the service returns. Unset: 1024."},
+                "reranker_url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Re-ranking address of the service. Empty together with reranker_model: no re-ranking.",
+                },
+                "reranker_model": {"kind": "string", "default": "", "hint": "Re-ranking model the service serves."},
+                "reranker_prompt_template": {
+                    "kind": "select",
+                    "options": ["none", "qwen3"],
+                    "hint": "Prompt the re-ranking model expects. Unset: none.",
+                },
+                "timeout_ms": {
+                    "kind": "int",
+                    "hint": "How long a search waits for each model, in milliseconds. Unset: the defaults.",
+                },
+            },
+        },
+        "keboola_gpu_applied": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "object",
+            "default": {},
+            "hint": (
+                "Written when keboola-gpu is chosen: the values it copied. Choosing a built-in model empties the "
+                "settings that still hold them. Do not edit."
+            ),
+        },
         "reranker": {
             "kind": "object",
-            "hint": "An optional re-ranking model that reorders the best artifact search results. Used only while better_search is on.",
+            "hint": "An optional re-ranking model that reorders the best artifact search results. Used only while better_search is on. With url and model empty, the model built into the image is used when builtin_model names one.",
             "fields": {
+                "builtin_model": {
+                    "kind": "select",
+                    "options": ["none", "minilm-multilingual"],
+                    "default": "none",
+                    "hint": (
+                        "A small re-ranking model that runs on the instance CPU, used when url and model are empty. "
+                        "none skips re-ranking. minilm-multilingual reads many languages (about 0.75 s for 10 "
+                        "passages of 400 characters on 4 cores). A search time limit above 3000 ms "
+                        "(search.deadline_ms) leaves room for it. Read on every call."
+                    ),
+                },
                 "url": {
                     "kind": "string",
                     "default": "",
@@ -7846,6 +8482,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 60,
             "hint": "Hard limit for one render, browser start included (10-110 s); past it the render fails with timeout. Read on every call.",
+        },
+        "capture_reserve_seconds": {
+            "kind": "int",
+            "default": 10,
+            "hint": "Seconds of the render's time limit kept for each viewport still to capture while live data loads (3-30); the data wait ends early enough to leave them. Read on every call.",
         },
         "retention_minutes": {
             "kind": "int",
@@ -8540,6 +9181,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every request; a save applies without a restart."
             ),
         },
+        "max_rows": {
+            "kind": "int",
+            "hint": (
+                "Maximum rows per /api/query answer. Larger request limits are clamped to this ceiling. "
+                "Default 1000000. When unset, an existing AGNES_MAX_QUERY_ROWS value still applies. "
+                "A save takes effect on the next request without a restart."
+            ),
+        },
         "max_result_bytes": {
             "kind": "int",
             "default": 268_435_456,
@@ -8753,9 +9402,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Tables, comma-separated, whose rows the daily quick restore check does not load into "
                 "the scratch database. Their rows are still read and decompressed from the dump, and "
                 "their schema and indexes are still created. The weekly full restore loads everything. "
-                "Read on every run. Also list any table that references a skipped table through a "
-                "foreign key: restoring that constraint otherwise fails and a healthy dump is reported "
-                "as failed. To load every table daily, name a table that does not exist, such as 'none'."
+                "Read on every run. Tables that reference a skipped table through a foreign key or are "
+                "partitions of one, directly or through other tables, are skipped too, so their "
+                "constraints still restore; until the VM runs the current backup script, keep listing them "
+                "here, such as corpus_chunk_vectors. "
+                "To load every table daily, name a table that does not exist, such as 'none'."
             ),
         },
     },
@@ -9143,6 +9794,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "prepared_numbers": {
+            "kind": "object",
+            "hint": (
+                "Prepared numbers for per-reader reports (switch artifact_prepared_numbers): when the morning "
+                "preparation runs and when it pauses."
+            ),
+            "fields": {
+                "window_start": {
+                    "kind": "string",
+                    "default": "05:00",
+                    "hint": (
+                        "Start of the two-hour morning window, HH:MM in the time zone below, in which readers' numbers "
+                        "are prepared on working days (Monday to Friday). A missed window is not made up. Read per tick."
+                    ),
+                },
+                "timezone": {
+                    "kind": "string",
+                    "default": "UTC",
+                    "hint": "IANA time zone of the morning window and of the working days, for example Europe/Prague.",
+                },
+                "inactive_working_days": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": (
+                        "Working days without an open of the report after which a reader's preparation pauses, 1 to 30 "
+                        "(weekends do not count). The reader's next open resumes it."
+                    ),
+                },
+            },
+        },
         "handover": {
             "kind": "object",
             "hint": "Reassigning a person's artifacts to another owner in bulk.",
@@ -9337,6 +10018,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 5,
                     "hint": (
                         "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
+                    ),
+                },
+                "viewer_result_retention_s": {
+                    "kind": "int",
+                    "default": 259200,
+                    "hint": (
+                        "Seconds a reader's own last good result of a certified query with MCP inputs or of a "
+                        "catalog query stays available to that reader while a newer one is fetched (0 to 2592000; "
+                        "never shorter than two refresh cadences). A catalog result over a table with a row policy "
+                        "for that reader, or in a passthrough artifact, keeps two cadences. At 0, a certified "
+                        "result with MCP inputs is dropped after a failed refresh, a catalog result is kept after a "
+                        "failed refresh for up to two cadences as before, and numbers from an earlier day are not "
+                        "shown but computed again. Read per refresh."
                     ),
                 },
                 "max_working_copies_per_user": {
@@ -9648,12 +10342,32 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "its own max_rows gets this many; a declared max_rows is clamped to it. Read per call."
                     ),
                 },
+                "max_parameters_per_query": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": (
+                        "Most reader parameters one live-data SQL query of an artifact may declare (1 to 100). "
+                        "Checked when an author publishes queries; already published artifacts keep working "
+                        "after it is lowered. Read per call."
+                    ),
+                },
                 "max_result_bytes": {
                     "kind": "int",
                     "default": 5242880,
                     "hint": (
                         "Largest stored live-data result, in bytes (65536 to 33554432). A larger result is "
                         "refused as result_too_large. Read per call."
+                    ),
+                },
+                "publish_row_check_s": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": (
+                        "Seconds a publish of a shared-data artifact may spend running its new or changed queries "
+                        "once to check their row cap (1 to 20), so a publish still answers within the CLI's 30 "
+                        "second and MCP's 60 second request timeouts. "
+                        "A query the check cannot finish in time is published with a row_check_unavailable "
+                        "warning. Read per call."
                     ),
                 },
                 "max_refreshes_per_day": {
@@ -10556,6 +11270,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "only that group; someone in several "
                 "waits for a person; someone in none stays organization-wide, and admins are told. A name that "
                 "matches no group makes that knowledge wait for a person. Read at the start of each improvement run."
+            ),
+        },
+        "autopilot_reach": {
+            "kind": "select",
+            "options": ["groups", "everyone"],
+            "default": "groups",
+            "hint": (
+                "Under Brain autopilot: who company knowledge reaches. groups (default): an item kept for a group "
+                "stays with it, and widening it waits for a person. everyone: new and changed knowledge reaches "
+                "everyone and the autopilot may widen an item kept for a group, except an item in a sensitive_domains domain, "
+                "one holding a secret (which the autopilot rejects) or one from a private conversation. "
+                "POST /api/memory/autopilot/widenings widens the items already kept for a group. Read on every call."
+            ),
+        },
+        "sensitive_domains": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Memory Domains (id, slug or name) whose knowledge keeps its group reach when autopilot_reach is "
+                "everyone, for example HR or Legal. Read on every call."
             ),
         },
         "check_daily_budget_usd": {
@@ -12672,6 +13407,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
+        "agent_builder_retired": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_builder_retired", False),
+            "hint": (
+                "Retire the agent builder: + creates an agent that names itself after its job, the agent panel "
+                "sets it up and the rest is changed by asking the agent in its chat; builder links open the "
+                "agent's chat. OFF by default. "
+                "Takes effect on the next page load."
+            ),
+        },
         "simple_agents_list": {
             "kind": "bool",
             "default": _flag_default("features", "simple_agents_list", False),
@@ -12719,14 +13464,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
-            ),
-        },
-        "chat_passthrough_read_only_autoallow": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_passthrough_read_only_autoallow", False),
-            "hint": (
-                "Connected-service tools an admin marked read-only run without an approval card in chat and "
-                "unattended runs. OFF by default. Takes effect on the next approval card."
             ),
         },
         "agent_opens_ready": {
@@ -12871,6 +13608,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "proposal with one model call (no checks, no domains), conflicts go to the people behind them as "
                 "decision cards, and conversations get company memory as Brain pages. OFF by default. Takes "
                 "effect on the next call."
+            ),
+        },
+        "brain_learned_page": {
+            "kind": "bool",
+            "default": _flag_default("features", "brain_learned_page", False),
+            "hint": (
+                "What the Brain learned: a page in the Brain Space that shows what changed in company memory and "
+                "why, with Undo for people who may retire memory and the refusals for admins. Needs Brain "
+                "pages on. OFF by default. Takes effect on the next page load."
             ),
         },
         "agent_instruction_proposals": {
@@ -13539,11 +14285,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("mcp", "connector_ui_enabled", True),
             "hint": (
-                "Expose the user-facing MCP connector surface — /me/ai-connector, "
-                "/mcp-connect, and the MCP tab of /home#connect, plus their "
-                "nav/palette entries. On by default. Turn off on a VPN/intranet-only "
-                "instance whose cloud-side MCP clients can never reach the endpoint, "
-                "so users are not shown a setup path that cannot work for them. UI "
+                "Show setup for MCP clients that reach the server from their vendor's "
+                "cloud: the Claude connector (claude.ai, Claude desktop) and ChatGPT. "
+                "On by default. Turn off on a VPN/intranet-only instance, which those "
+                "clients can never reach; in-network setups stay. UI "
                 "only — the MCP protocol endpoints keep serving in-network clients "
                 "regardless."
             ),
@@ -13899,7 +14644,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Client-side deadline on a materialize statement; on expiry "
                         "the statement is cancelled on the warehouse and the row "
-                        "errors. 0 disables. Default 900."
+                        "errors. Must be above 0. Default 900."
                     ),
                 },
                 "max_bytes_per_remote_query": {
@@ -14723,7 +15468,13 @@ def _redact(value: Any, key_hint: str = "") -> Any:
     return value
 
 
-def _diff_dicts(before: dict, after: dict, path: str = "") -> list[dict[str, Any]]:
+def _diff_dicts(
+    before: dict,
+    after: dict,
+    *,
+    removed_unknown: tuple[tuple[str, ...], ...] = (),
+    invalid_before: tuple[tuple[str, ...], ...] = (),
+) -> list[dict[str, Any]]:
     """Flat list of changed fields between two dicts.
 
     Output: [{"path": "email.smtp_host", "before": "...", "after": "..."}].
@@ -14741,57 +15492,30 @@ def _diff_dicts(before: dict, after: dict, path: str = "") -> list[dict[str, Any
     first time.
     """
     changes: list[dict[str, Any]] = []
-    keys = set(before.keys()) | set(after.keys())
-    for key in sorted(keys):
-        new_path = f"{path}.{key}" if path else key
-        b_val = before.get(key)
-        a_val = after.get(key)
-        b_is_dict = isinstance(b_val, dict)
-        a_is_dict = isinstance(a_val, dict)
-        # Dict-vs-dict (or dict-vs-None) → recurse for per-field paths.
-        if b_is_dict and a_is_dict:
-            changes.extend(_diff_dicts(b_val, a_val, new_path))
-        elif b_is_dict and a_val is None:
-            changes.extend(_diff_dicts(b_val, {}, new_path))
-        elif a_is_dict and b_val is None:
-            changes.extend(_diff_dicts({}, a_val, new_path))
-        # Dict↔scalar shape change is recorded as a single replacement at
-        # the parent path. Recursing with `{}` would lose the scalar side
-        # entirely (admin sets `keboola: {…}` to `keboola: "disabled"` —
-        # auditor would see members removed but never the new value).
-        # The dict side may itself contain secret-keyed children (e.g.
-        # `keboola: {token_env: ${KEBOOLA_TOKEN}}` resolved to cleartext);
-        # `_redact` masks those children even when the parent key isn't
-        # secret-named, so the audit log doesn't leak ${ENV_VAR}-resolved
-        # values when a section is replaced wholesale.
-        elif b_is_dict != a_is_dict:
-            if _is_secret_key(key):
-                changes.append(
-                    {
-                        "path": new_path,
-                        "before": _mask(b_val),
-                        "after": _mask(a_val),
-                    }
-                )
-            else:
-                changes.append(
-                    {
-                        "path": new_path,
-                        "before": _redact(b_val, key) if b_is_dict else b_val,
-                        "after": _redact(a_val, key) if a_is_dict else a_val,
-                    }
-                )
-        elif b_val != a_val:
-            if _is_secret_key(key):
-                changes.append(
-                    {
-                        "path": new_path,
-                        "before": _mask(b_val),
-                        "after": _mask(a_val),
-                    }
-                )
-            else:
-                changes.append({"path": new_path, "before": b_val, "after": a_val})
+    for path in _changed_leaf_paths(before, after):
+        key = path[-1]
+        previous = (_config_path_parent(before, path) or {}).get(key)
+        current = (_config_path_parent(after, path) or {}).get(key)
+        ignored = any(path[: len(parent)] == parent for parent in removed_unknown)
+        invalid = any(path[: len(parent)] == parent for parent in invalid_before)
+        secret = _is_secret_key(key)
+        change = {
+            "path": ".".join(path),
+            "before": _mask(previous)
+            if ignored or invalid or secret
+            else _redact(previous, key)
+            if isinstance(previous, dict)
+            else previous,
+            "after": _mask(current)
+            if ignored or secret
+            else _redact(current, key)
+            if isinstance(current, dict)
+            else current,
+        }
+        if ignored:
+            change["ignored_setting"] = True
+            change["path_parts"] = list(path)
+        changes.append(change)
     return changes
 
 
@@ -15234,9 +15958,11 @@ def _known_fields_resolved() -> dict:
     """
     import copy
 
+    from app.api.query import _default_max_query_rows
     from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS, preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
+    fields["query"]["max_rows"]["default"] = _default_max_query_rows()
     fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
@@ -15577,7 +16303,7 @@ async def get_server_config(
 
 
 @router.get("/server-config/overlay")
-async def get_server_config_overlay(
+def get_server_config_overlay(
     user: dict = Depends(require_admin),
 ):
     """Return the raw, editable-section-only instance.yaml OVERLAY.
@@ -15631,8 +16357,9 @@ async def get_server_config_overlay(
         if isinstance(raw.get(section), dict)
     }
     hidden_retired_keys = _hide_retired_keys(projected)
-    hidden_unknown_keys = _hide_unknown_closed_keys(projected)
-    hidden_invalid_keys = _hide_invalid_stored_values(projected)
+    stored_issues = _stored_config_issues(projected)
+    for issue in stored_issues:
+        _pop_config_path(projected, tuple(issue.path))
     omitted: list[str] = []
     sections = {
         section: _export_scrub(
@@ -15657,8 +16384,9 @@ async def get_server_config_overlay(
         "omitted_keys": sorted(omitted),
         "retired_keys": sorted(".".join(path) for path in _RETIRED_CONFIG_KEYS),
         "hidden_retired_keys": hidden_retired_keys,
-        "hidden_unknown_keys": hidden_unknown_keys,
-        "hidden_invalid_keys": hidden_invalid_keys,
+        "hidden_unknown_keys": [".".join(issue.path) for issue in stored_issues if issue.problem == "unknown"],
+        "hidden_invalid_keys": [".".join(issue.path) for issue in stored_issues if issue.problem == "invalid"],
+        "stored_issues": [issue.model_dump() for issue in stored_issues],
     }
 
 
@@ -15879,6 +16607,14 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "instance. Send null to remove a leftover value."
     ),
     ("features", "keboola_export_full_refresh"): ("it is ignored. Send null to remove a leftover value."),
+    ("library", "auto_share_admin_uploads"): (
+        "it is ignored; admin Library uploads are never shared with Everyone automatically. "
+        "Send null to remove a leftover value."
+    ),
+    ("mcp", "source_url_runtime_enforce"): (
+        "it is ignored; credentialed HTTP and SSE MCP calls always check the source url's scheme and literal IP. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "agents_inbox_next_enabled"): (
         "it is ignored; the Agents and Inbox workflow is on every instance. Send null to remove a leftover value."
     ),
@@ -16173,6 +16909,53 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
     return warnings
 
 
+def _validate_new_manifest_approvals(before: dict, approvals: dict[str, str]) -> None:
+    if not approvals:
+        return
+    from app.utils import get_data_dir
+    from src.ingest.reviewed_text_evidence import InvalidReviewedEvidence, load_review_manifest
+    from src.repositories import source_connections_repo
+
+    previous = before.get("document_sources")
+    try:
+        reviewed = (
+            validate_reviewed_manifests(previous.get("reviewed_manifests", {})) if isinstance(previous, dict) else {}
+        )
+    except ValueError:
+        reviewed = {}
+    changed = [
+        (connection_id, digest) for connection_id, digest in approvals.items() if reviewed.get(connection_id) != digest
+    ]
+    if not changed:
+        return
+
+    repo = source_connections_repo()
+    data_dir = get_data_dir()
+    for connection_id, digest in changed:
+        row = repo.get(connection_id)
+        if row is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Connection {connection_id} was not found. Copy the ID from the Data sources detail URL.",
+            )
+        model = DOCUMENT_SOURCE_CONFIGS.get(row.get("source_type") or "")
+        try:
+            collection_id = model.model_validate(row.get("config")).collection_id if model is not None else None
+        except ValueError:
+            collection_id = None
+        if collection_id is None:
+            raise HTTPException(
+                status_code=422, detail=f"Connection {connection_id} needs a valid document source configuration."
+            )
+        try:
+            load_review_manifest(data_dir, digest, connection_id, collection_id)
+        except InvalidReviewedEvidence as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Connection {connection_id}: {exc}. Check the staged file, its digest and Collection.",
+            ) from None
+
+
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
 def update_server_config(
     request: ServerConfigUpdateRequest,
@@ -16222,9 +17005,20 @@ def update_server_config(
             detail=f"section(s) {', '.join(danger_touched)} require confirm_danger=true",
         )
 
+    document_sources = request.sections.get("document_sources", {})
+    if not isinstance(document_sources, dict):
+        raise HTTPException(status_code=422, detail="document_sources must be an object")
+    reviewed_manifests = None
+    if "reviewed_manifests" in document_sources:
+        try:
+            reviewed_manifests = document_sources["reviewed_manifests"] = validate_reviewed_manifests(
+                document_sources["reviewed_manifests"], allow_removals=True
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     _validate_setting_value_sizes_in_patch(request.sections)
     _validate_retired_keys_in_patch(request.sections)
-    _validate_closed_sections_in_patch(request.sections)
     _validate_select_switches_in_patch(request.sections)
     _validate_memory_auto_audience_hints_in_patch(request.sections)
 
@@ -16243,44 +17037,57 @@ def update_server_config(
     _validate_ai_section(request.sections)
     _validate_ai_routing(request.sections)
     _validate_ai_vertex_model_regions(request.sections)
+    _validate_chat_gateway_block(_chat_llm_block(request.sections).get("gateway"), allow_removals=True)
 
-    _validate_server_section(request.sections)
+    sections, unknown_removals = _split_config_patch(request.sections)
+    requested = copy.deepcopy(sections)
+    sections = _apply_search_model_choice(sections, _load_current_instance_yaml().get("search"))
+    expanded = copy.deepcopy(sections)
+    _validate_server_section(sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via
     # the per-section patch (e.g. data_source.keboola.stack_url).
-    _validate_urls_in_patch(request.sections)
+    _validate_urls_in_patch(sections)
 
     # Field-level constraints for sections whose values have documented ranges.
-    _validate_materialize_section(request.sections)
-    _validate_disk_guard_section(request.sections)
+    _validate_materialize_section(sections)
+    _validate_disk_guard_section(sections)
 
     # extraction.*: field-level constraints AND the env-lock refusal (409
     # field_locked_by_deployment) for a leaf a deploy-time env var pins.
-    _validate_extraction_section(request.sections)
+    _validate_extraction_section(sections)
 
     # chat.concurrency_per_user: floor of 1 — the runtime ignores anything
     # lower, so storing it would leave the panel and the enforcement
     # disagreeing with nothing on screen to explain it.
-    _validate_chat_section(request.sections)
-    _validate_upload_section(request.sections)
+    _validate_chat_section(sections)
+    _validate_upload_section(sections)
 
-    _validate_retention_section(request.sections)
-    _validate_backup_section(request.sections)
-    _validate_mcp_edge_identity_section(request.sections)
-    _validate_graph_section(request.sections)
-    _validate_search_section(request.sections)
-    _validate_certified_queries_section(request.sections)
-    _validate_access_requests_section(request.sections)
-    _validate_email_section(request.sections)
+    _validate_retention_section(sections)
+    _validate_backup_section(sections)
+    _validate_mcp_edge_identity_section(sections)
+    _validate_graph_section(sections)
+    if "available_types" in document_sources:
+        try:
+            validate_available_types(document_sources["available_types"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _validate_search_section(sections)
+    _validate_certified_queries_section(sections)
+    query_rows = (sections.get("query") or {}).get("max_rows")
+    if query_rows is not None and (type(query_rows) is not int or query_rows < 1):
+        raise HTTPException(status_code=422, detail="query.max_rows must be a positive integer")
+    _validate_access_requests_section(sections)
+    _validate_email_section(sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a
     # typo surfaces to the operator who made it.
-    _validate_session_analysis_section(request.sections)
-    _validate_bounded_numbers_in_patch(request.sections)
-    _validate_agent_review_section(request.sections)
-    _validate_personal_agent_section(request.sections)
+    _validate_session_analysis_section(sections)
+    _validate_bounded_numbers_in_patch(sections)
+    _validate_agent_review_section(sections)
+    _validate_personal_agent_section(sections)
     facts_model_before = _facts_model_or_none()
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
@@ -16289,7 +17096,7 @@ def update_server_config(
     # the GET payload could otherwise overwrite real overlay secrets with
     # the placeholder shown in the form.
     scrubbed_sections: dict[str, dict[str, Any]] = {
-        section: _strip_redacted_sentinels(patch, section) for section, patch in request.sections.items()
+        section: _strip_redacted_sentinels(patch, section) for section, patch in sections.items()
     }
 
     # Runs on the SCRUBBED sections: the auth.providers availability check reads
@@ -16346,7 +17153,7 @@ def update_server_config(
 
     leased = _bigquery_project_lease_needed(
         lambda: _effective_config_after(config_path, scrubbed_sections),
-        touches_bigquery=_sections_touch_bigquery(scrubbed_sections),
+        touches_bigquery=_sections_touch_bigquery(request.sections),
     )
     with _bigquery_project_lease(leased), _overlay_write_lock:
         # Drop the in-process cache so we read the latest on-disk state,
@@ -16356,7 +17163,17 @@ def update_server_config(
         projects_before = resolved_bigquery_projects()
         before = _load_current_instance_yaml()
         overlay_before = _read_overlay_leniently(config_path)
+        if _apply_search_model_choice(requested, before.get("search")) != expanded:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "search_settings_changed",
+                    "message": "The search model settings changed while this save was running. Save again.",
+                },
+            )
 
+        if reviewed_manifests is not None:
+            _validate_new_manifest_approvals(before, reviewed_manifests)
         _validate_logo_mark_in_patch(before, request.sections)
         _validate_instance_slug_in_patch(before, request.sections)
 
@@ -16384,11 +17201,23 @@ def update_server_config(
                     status_code=422,
                     detail=f"section '{section}' must be an object, got {type(patch).__name__}",
                 )
-        prospective = _effective_config_after(config_path, scrubbed_sections)
+        write_sections = copy.deepcopy(scrubbed_sections) if unknown_removals else scrubbed_sections
+        removed_unknown = []
+        for path in unknown_removals:
+            parent = _config_path_parent(overlay_before, path)
+            if parent is None or path[-1] not in parent:
+                continue
+            node = write_sections
+            for key in path[:-1]:
+                node = node.setdefault(key, {})
+            node[path[-1]] = None
+            removed_unknown.append(path)
+        prospective = _effective_config_after(config_path, write_sections)
+        _validate_group_source_removals(scrubbed_sections, overlay_before, prospective)
         _validate_copilot_activation(before, prospective)
         _guard_connection_repoint(
             before,
-            scrubbed_sections,
+            write_sections,
             request.confirm_connection_change,
             prospective=prospective,
         )
@@ -16421,10 +17250,7 @@ def update_server_config(
         # static-evolution and the env-var-placeholder properties intact.
         reset_cache()
         _validate_group_sources_section(scrubbed_sections)
-        _write_overlay_sections(
-            config_path,
-            {section: patch for section, patch in scrubbed_sections.items() if section in _EDITABLE_SECTIONS},
-        )
+        _write_overlay_sections(config_path, write_sections)
         logger.info("server-config: wrote %d section(s) to %s", len(request.sections), config_path)
 
         # Invalidate cached instance config so subsequent reads pick up the
@@ -16471,7 +17297,14 @@ def update_server_config(
     # security-relevant changes from the audit log. We log even if no
     # fields changed so the operator's intent (touched the page, hit
     # save) is auditable.
-    diff = _diff_dicts(before, after)
+    diff = _diff_dicts(
+        before,
+        after,
+        removed_unknown=tuple(removed_unknown),
+        invalid_before=tuple(
+            tuple(issue.path) for issue in _stored_config_issues(overlay_before) if issue.problem == "invalid"
+        ),
+    )
     audit_repo().log(
         user_id=user.get("id"),
         action="instance_config.update",
@@ -16494,9 +17327,13 @@ def update_server_config(
         section: _effect_for_section(
             section,
             patch,
-            _section_changes(
-                before.get(section), after.get(section), overlay_before.get(section), overlay_after.get(section)
-            ),
+            [
+                leaf
+                for leaf in _section_changes(
+                    before.get(section), after.get(section), overlay_before.get(section), overlay_after.get(section)
+                )
+                if not any((section, *leaf)[: len(path)] == path for path in removed_unknown)
+            ],
         )
         for section, patch in request.sections.items()
     }
@@ -27064,6 +27901,39 @@ class SourceFileCell(BaseModel):
     last_run: SourceLastRun | None = None
 
 
+class SourceDriveResult(BaseModel):
+    added: int = 0
+    updated: int = 0
+    unchanged: int = 0
+    deleted: int = 0
+    failed_count: int = 0
+
+
+class SourceCollectionSyncCell(BaseModel):
+    schedule: str
+    collection_id: str | None = None
+    collection_name: str | None = None
+    collection_slug: str | None = None
+    last_run_at: str | None = None
+    last_result: SourceDriveResult | None = None
+    last_error: str | None = None
+    deletion_refused: bool = False
+
+
+class SourceDriveCell(SourceCollectionSyncCell):
+    """A Google Drive connection: its folder, Collection, schedule and last sync."""
+
+    folder_id: str
+    folder_name: str | None = None
+    recursive: bool = False
+
+
+class SourceConfluenceCell(SourceCollectionSyncCell):
+    site_url: str
+    space_id: str
+    service_account_email: str
+
+
 class SourceNextStep(BaseModel):
     """The one move that gets a source's data to a person."""
 
@@ -27105,6 +27975,8 @@ class DataSourceCard(BaseModel):
     semantic: SourceSemanticCell | None = None
     cost: SourceCostCell | None = None
     file_source: SourceFileCell | None = None
+    drive_sync: SourceDriveCell | None = None
+    confluence_sync: SourceConfluenceCell | None = None
     feeds: SourceFeedsCell | None = None
     keboola_import: KeboolaImport | None = None
 
@@ -27113,6 +27985,10 @@ class DataSourcesOverview(BaseModel):
     """Every source on this instance, connection rows first, derived ones last."""
 
     can_store_secrets: bool
+    available_document_source_types: list[str] = Field(default_factory=list)
+    google_drive_available: bool = False
+    confluence_service_available: bool = False
+    sharepoint_available: bool = False
     sources: list[DataSourceCard]
 
 
@@ -27202,6 +28078,10 @@ def _connection_subtitle(row: dict) -> str | None:
     source_type = row.get("source_type")
     if source_type == "sharepoint":
         return _sharepoint_identity(config)
+    if source_type == "google_drive":
+        return f"folder {config.get('folder_name') or config.get('folder_id') or '(none)'}"
+    if source_type == "confluence_service":
+        return f"Space {config.get('space_id') or '(none)'}"
     bits: list[str] = []
     if source_type == "bigquery":
         bits.append(f"project {config['project']}" if config.get("project") else "no project")
@@ -27244,6 +28124,8 @@ def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
         semantic=cells.get("semantic"),
         cost=cells.get("cost"),
         file_source=_file_source_cell(file_source) if file_source else None,
+        drive_sync=cells.get("drive_sync"),
+        confluence_sync=cells.get("confluence_sync"),
         feeds=cells.get("feeds"),
         keboola_import=_keboola_import(row),
     )
@@ -27261,12 +28143,19 @@ def get_data_sources_overview(
     """
     from app.secrets_vault import can_store_secrets
     from app.web.source_state import source_inventory
+    from connectors.google_drive.loader import google_drive_dependencies
+    from src.repositories import use_pg
 
     inventory = source_inventory(user=user)
     pipelines = inventory["pipelines"]
     rows = [*inventory["connections"], *inventory["derived"]]
+    postgres = use_pg()
     return DataSourcesOverview(
         can_store_secrets=can_store_secrets(),
+        available_document_source_types=available_document_source_types() if postgres else [],
+        google_drive_available=postgres and google_drive_dependencies()[0],
+        confluence_service_available=postgres,
+        sharepoint_available=bool(switch_value("sharepoint")),
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
 

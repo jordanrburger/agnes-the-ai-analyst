@@ -238,6 +238,27 @@ describe('CatalogPackageDetail — header', () => {
     expect(seen).toBe('browse')
   })
 
+  it.each(['from=123&source=123', 'from=admin&from=admin&source=browse&source=browse'])(
+    'uses the default back link and telemetry source for %s',
+    async (search) => {
+      const requests: string[] = []
+      mount(
+        `${PATH}?${search}`,
+        (request) => {
+          requests.push(new URL(request.url).search)
+          return json(pkg())
+        },
+        true,
+      )
+      await screen.findByRole('heading', { name: 'Revenue Core' })
+      expect(document.querySelector('.page-header__back')).toHaveAttribute(
+        'href',
+        '/library?section=data_package',
+      )
+      expect(requests).toEqual([''])
+    },
+  )
+
   it('re-reads the detail with the new source when only the source changes', async () => {
     const seen: (string | null)[] = []
     const { router } = mount(`${PATH}?source=browse`, (req) => {

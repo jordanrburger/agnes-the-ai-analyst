@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from src.corporate_memory.agreement import AGREEMENT_KEY
 from src.corporate_memory.scope import MemoryReader
 
 import logging
@@ -266,14 +267,20 @@ def _withdrawn_long_enough(conn: Connection, proposal_id: str) -> bool:
     return withdrawn is not None and withdrawn <= datetime.now(UTC) - EVIDENCE_WITHDRAWN_GRACE
 
 
-def _autopilot_allows(conn: Connection, proposal: dict[str, Any]) -> bool:
-    from src.corporate_memory.autopilot import autopilot_on, held_for_people
+def _autopilot_allows(conn: Connection, proposal: dict[str, Any], decision: str) -> bool:
+    from src.corporate_memory.autopilot import HELD_CONFLICT, autopilot_on, held_for_people
+    from src.corporate_memory.conflict_reports import SCREENED_KEY
 
     if not autopilot_on() or _withdrawn_at(conn, proposal["id"]) is not None:
         return False
     held = held_for_people(
         proposal, target_scope=_target_scope(proposal, conn), manifest_unknown=manifest_blocks_auto(proposal)
     )
+    if held == HELD_CONFLICT and decision == "reject":
+        payload = proposal.get("payload") or {}
+        agreement = payload.get(AGREEMENT_KEY)
+        lost = isinstance(agreement, dict) and bool(agreement.get("lost_to"))
+        return lost or not payload.get(SCREENED_KEY)
     return held is None
 
 
@@ -281,7 +288,7 @@ def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | N
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
 
     if actor_id == AUTOPILOT_ACTOR:
-        return _autopilot_allows(conn, proposal)
+        return _autopilot_allows(conn, proposal, decision)
     if decision == "reject":
         latest = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
         return actor_id is None and (
@@ -319,6 +326,8 @@ def decide(
     as_new_item: bool = False,
     skill_applied: dict[str, Any] | None = None,
 ) -> dict:
+    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
+
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
     if policy_decision not in POLICY_DECISIONS:
@@ -376,7 +385,7 @@ def decide(
         else:
             if decision == "approve" and edits and "new_text" in edits:
                 raise ReviewError("fields_not_editable", 422)
-            if decision == "approve":
+            if decision == "approve" or actor_id == AUTOPILOT_ACTOR:
                 _require_unchanged(proposal, expected_statement, expected_title)
             payload = merged_payload(original, edits) if decision == "approve" else original
             if decision == "approve":
@@ -424,7 +433,9 @@ def decide(
                 conn=conn,
             )
             if is_conflict(proposal):
-                closed_request = _close_conflict_request(conn, proposal_id, decision, actor_id, policy_decision)
+                closed_request = _close_conflict_request(
+                    conn, proposal_id, decision, actor_id, policy_decision, payload.get(AGREEMENT_KEY)
+                )
     if closed_request is not None:
         _announce_closed(closed_request, actor_id)
     if (
@@ -725,12 +736,27 @@ def _lock_conflict_request(conn: Connection, proposal_id: str) -> None:
     decision_requests_repo().lock_memory_conflict(conn, proposal_id)
 
 
+def lock_for_decision(conn: Connection, proposal_id: str) -> dict[str, Any] | None:
+    _lock_conflict_request(conn, proposal_id)
+    proposal = improvement_proposals_repo().lock(proposal_id, conn=conn)
+    if proposal is not None and proposal.get("target_id"):
+        memory_items_repo().lock_items(_locked_items(proposal, proposal.get("payload") or {}), conn=conn)
+    return proposal
+
+
 def _close_conflict_request(
-    conn: Connection, proposal_id: str, decision: str, actor_id: str | None, policy_decision: str
+    conn: Connection,
+    proposal_id: str,
+    decision: str,
+    actor_id: str | None,
+    policy_decision: str,
+    agreement: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     from src.repositories import decision_requests_repo
 
-    if policy_decision == "auto":
+    if agreement and agreement.get("note"):
+        note = f"Settled by agreement: {agreement['note']}"
+    elif policy_decision == "auto":
         note = "Applied automatically: the newer statement came from the knowledge's owner."
     elif decision == "approve":
         note = "Resolved in memory review: the newer statement was applied."
@@ -1009,7 +1035,12 @@ def _audit_policy_apply(proposal_id: str, result: dict, owner: str | None) -> No
 
 
 def retire_item(
-    item_id: str, *, curated: set[str] | None = None, actor_id: str | None = None, note: str | None = None
+    item_id: str,
+    *,
+    curated: set[str] | None = None,
+    actor_id: str | None = None,
+    note: str | None = None,
+    expected_revision: int | None = None,
 ) -> dict:
     items = memory_items_repo()
     with items.transaction() as conn:
@@ -1019,6 +1050,10 @@ def retire_item(
         _require_curated(
             curated, items.domain_ids_for([item_id], conn=conn, reader=MemoryReader.organisation()).get(item_id, [])
         )
+        if expected_revision is not None:
+            current = items.get(item_id, conn=conn, reader=MemoryReader.organisation()) or {}
+            if int(current.get("revision") or 0) != expected_revision:
+                raise ReviewError("item_changed", 409)
         if not items.retire(item_id, by=actor_id, note=note, conn=conn):
             raise ReviewError("target_not_active", 409)
         retired = items.get(item_id, conn=conn, reader=MemoryReader.organisation())

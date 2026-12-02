@@ -1,5 +1,4 @@
-import { Button, ButtonInline } from '@keboola/design'
-import { PlusIcon } from '@keboola/design/icons'
+import { ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { Fragment, useEffect, useState, type MouseEvent } from 'react'
 import {
@@ -13,6 +12,7 @@ import {
   StatusMark,
 } from '../../patterns'
 import { conversationApi, DONE_TOPICS_KEY } from '../agent-conversation/api'
+import { topicTitle } from '../chat/topicMenu'
 import type { TopicItem } from '../agent-conversation/model'
 import { useLookNext } from '../../patterns/look'
 import { useUrlSearchTerm } from '../../patterns/listState'
@@ -44,7 +44,7 @@ function TopicRow({
   onOpen: (sessionId: string) => void
   actions: TopicActions
 }) {
-  const title = topic.title || 'Untitled topic'
+  const title = topicTitle(topic.title)
   const unread = topic.unread && !done
   return (
     <ListRow
@@ -66,6 +66,7 @@ function TopicRow({
         <OverflowMenu
           label={`More actions for ${title}`}
           variant="invisible"
+          size="icon-xs"
           items={[
             { label: 'Rename…', onSelect: () => actions.onRename(topic) },
             done
@@ -84,22 +85,23 @@ export function TopicTree({
   topics,
   sessionId,
   onOpen,
-  onNew,
   actions,
+  doneMode = 'toggle',
 }: {
   agentId: string
   agentName: string
   topics: TopicItem[]
   sessionId: string | null
   onOpen: (sessionId: string) => void
-  onNew: () => void
   actions: TopicActions
+  doneMode?: 'toggle' | 'shown' | 'hidden'
 }) {
   const lookNext = useLookNext()
   const [showDone, setShowDone] = useState(false)
   const done = useQuery({
     queryKey: [DONE_TOPICS_KEY, agentId],
     queryFn: () => conversationApi.doneTopics(agentId),
+    enabled: doneMode !== 'hidden' || sessionId !== null,
     retry: false,
   })
   const { term, setTerm } = useUrlSearchTerm('topics_q', {
@@ -111,21 +113,27 @@ export function TopicTree({
   const allDone = done.data ?? []
   const [hiddenFor, setHiddenFor] = useState<string | null>(null)
   const needle = term.trim()
-  const hit = (t: TopicItem) => matchesAllTerms(t.title || 'Untitled topic', needle)
+  const hit = (t: TopicItem) => matchesAllTerms(topicTitle(t.title), needle)
   const open = allOpen.filter(hit)
   const doneTopics = allDone.filter(hit)
   const viewingDone = !!sessionId && allDone.some((t) => t.session_id === sessionId)
+  const found = !!needle && doneTopics.length > 0
+  const expanded =
+    doneMode === 'shown'
+      ? true
+      : doneMode === 'hidden'
+        ? viewingDone || found
+        : showDone || (found && hiddenFor !== needle)
   const searchable =
     (!!needle && allOpen.length + allDone.length > 0) ||
-    allOpen.length + (showDone ? allDone.length : 0) > QUICK_FILTER_THRESHOLD
-  const expanded = showDone || (!!needle && doneTopics.length > 0 && hiddenFor !== needle)
+    allOpen.length + (expanded ? allDone.length : 0) > QUICK_FILTER_THRESHOLD
   useEffect(() => {
     if (viewingDone) setShowDone(true)
   }, [viewingDone])
   const searchNode = searchable ? (
     <div className="agents-topics__search">
       <ListSearch
-        count={allOpen.length + (showDone || needle ? allDone.length : 0)}
+        count={allOpen.length + (expanded || needle ? allDone.length : 0)}
         noun={{ one: 'topic', other: 'topics' }}
         value={term}
         onChange={setTerm}
@@ -148,13 +156,9 @@ export function TopicTree({
       actions={actions}
     />
   )
-  const actionsNode = (
-    <div className="agents-topics__actions">
-      <Button type="button" variant="invisible" size="small" onClick={onNew}>
-        <PlusIcon aria-hidden size={14} />
-        New topic
-      </Button>
-      {doneTopics.length > 0 ? (
+  const actionsNode =
+    doneMode === 'toggle' && doneTopics.length > 0 ? (
+      <div className="agents-topics__actions">
         <ButtonInline
           color="muted"
           aria-expanded={expanded}
@@ -166,9 +170,8 @@ export function TopicTree({
         >
           {expanded ? 'Hide done' : `${doneTopics.length} done`}
         </ButtonInline>
-      ) : null}
-    </div>
-  )
+      </div>
+    ) : null
   const doneNode =
     expanded && doneTopics.length > 0 ? (
       <div className="agents-topics__done" role="group" aria-label="Done topics">
@@ -186,6 +189,7 @@ export function TopicTree({
         ))}
       </div>
     ) : null
+  if (!searchNode && !emptyNode && open.length === 0 && !actionsNode && !doneNode) return null
   if (!lookNext)
     return (
       <div className="agents-topics" role="group" aria-label={`Topics with ${agentName}`}>
@@ -208,7 +212,7 @@ export function TopicTree({
             {topicRow(t)}
           </BranchItem>
         ))}
-        <BranchItem>{actionsNode}</BranchItem>
+        {actionsNode ? <BranchItem>{actionsNode}</BranchItem> : null}
       </BranchList>
       {doneNode}
     </div>

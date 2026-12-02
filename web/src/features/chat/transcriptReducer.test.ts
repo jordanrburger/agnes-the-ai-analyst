@@ -488,6 +488,20 @@ describe('transcript reducer', () => {
     expect(state.turnInFlight).toBe(false)
   })
 
+  it('marks an answer that arrives finished in one frame as arrived live', () => {
+    const [answer] = messages(
+      run([
+        frame({
+          type: 'assistant_message',
+          content: 'Made it',
+          parts: [{ type: 'text', text: 'Made it' }],
+        }),
+      ]),
+    )
+    expect(answer?.streaming).toBe(false)
+    expect(answer?.arrivedLive).toBe(true)
+  })
+
   it('shows a question another tab sent, and does not repeat the one this tab sent', () => {
     const other = run([
       frame({
@@ -1533,5 +1547,38 @@ describe('a clear acknowledged and echoed to the tab', () => {
       frame({ type: 'user_msg', content: '/clear', message_id: 'marker', client_msg_id: 'c1' }),
     ])
     expect(state.items.map((item) => item.kind)).toEqual(['cleared'])
+  })
+})
+
+describe('continued topic marker', () => {
+  it('turns a continued_from row into a continued item', () => {
+    const row = {
+      id: 'm9',
+      role: 'system',
+      content: '',
+      created_at: '2026-11-30T10:44:00Z',
+      parts: [
+        {
+          type: 'continued_from',
+          source_session_id: 'chat_main',
+          source_message_id: 'msg_a1',
+          source_title: 'Revenue analyst',
+          at: '2026-11-30T10:44:00Z',
+        },
+      ],
+    } as unknown as HistoryMessage
+    const state = run([{ type: 'history', brand: 'Agnes', messages: [row] }])
+    expect(state.items).toEqual([
+      {
+        kind: 'continued',
+        continued: {
+          id: 'm9',
+          sourceSessionId: 'chat_main',
+          sourceMessageId: 'msg_a1',
+          sourceTitle: 'Revenue analyst',
+          at: '2026-11-30T10:44:00Z',
+        },
+      },
+    ])
   })
 })

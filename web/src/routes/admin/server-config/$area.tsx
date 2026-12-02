@@ -20,6 +20,7 @@ import {
   HISTORY_HREF,
   navFor,
   searchIndex,
+  storedIssueItems,
   toItems,
 } from '../../../features/admin-server-config/model'
 import { READ_ONLY_REASON } from '../../../features/admin-server-config/access'
@@ -75,8 +76,9 @@ function ServerConfigAreaRoute() {
         }
       }}
       nav={(data) => navFor(data, overview.data, area)}
-      settings={() =>
-        afterGroup(
+      settings={(data) => [
+        ...(area === 'server' ? storedIssueItems(data) : []),
+        ...afterGroup(
           items.filter(
             (i) =>
               i.area === area &&
@@ -103,8 +105,8 @@ function ServerConfigAreaRoute() {
                 : i.options,
           implicitValue:
             i.key === 'auth.providers' ? (overview.data?.signin_methods ?? null) : undefined,
-        }))
-      }
+        })),
+      ]}
       preview={
         area === 'look'
           ? (_, view) => (
@@ -115,7 +117,7 @@ function ServerConfigAreaRoute() {
             )
           : undefined
       }
-      notices={() => areaNotices(overview.data, area)}
+      notices={(data, reveal) => areaNotices(data, overview.data, area, reveal)}
       readOnly={canEdit ? undefined : READ_ONLY_REASON}
       connectionsFirst={providerList}
       connections={(data) =>

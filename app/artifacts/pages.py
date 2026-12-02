@@ -1378,7 +1378,7 @@ def status_bar_script_tag(
     if markdown_url:
         attrs.append(("data-markdown-url", markdown_url))
     rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
-    return f'<script src="/_static/status-bar.js"{rendered}></script>'
+    return f'<script src="/_static/when.js" data-hydrate="off"></script><script src="/_static/status-bar.js"{rendered}></script>'
 
 
 def present_script_tag(share_id: str, *, presentation: str = "available", entry: str | None = None) -> str:
@@ -1584,6 +1584,59 @@ def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: 
     )
 
 
+def prepared_numbers_consent_page(
+    share_id: str, *, csrf_token: str, state: dict, done: bool = False, error: str | None = None
+) -> str:
+    from app.instance_config import get_instance_brand_short
+
+    brand = get_instance_brand_short()
+    on = bool(state.get("consent")) and state.get("state") != "needs_reconsent"
+    explain = (
+        f"{brand} will keep your numbers for this report encrypted and compute them again each working-day "
+        "morning with your own sign-in, also while you are away. It hands them only to you: to no colleague, "
+        "author, admin or agent. Switching off deletes the kept numbers at once."
+    )
+    if error:
+        title = "Your numbers are not kept"
+        body = f"<p>{html.escape(error)}</p>"
+    elif done:
+        title = "Your numbers are kept ready" if on else "Your numbers are no longer kept"
+        body = "<p>You can close this tab and reload the report.</p>"
+    else:
+        action = html.escape("/p/" + quote(share_id, safe="") + "/prepared/consent", quote=True)
+        field = _csrf_field(csrf_token)
+        if on:
+            title = "Stop keeping your numbers ready?"
+            form = f"""<form method="post" action="{action}">
+{field}
+<input type="hidden" name="choice" value="off">
+<button type="submit" class="btn btn-wide">Stop and delete my kept numbers</button>
+</form>"""
+        else:
+            title = (
+                "This report changed. Keep your numbers ready?"
+                if state.get("state") == "needs_reconsent"
+                else "Keep your numbers ready?"
+            )
+            form = f"""<form method="post" action="{action}">
+{field}
+<input type="hidden" name="choice" value="on">
+<button type="submit" class="btn btn-primary btn-wide">Keep my numbers ready</button>
+</form>"""
+        body = f"<p>{html.escape(explain)}</p>\n{form}"
+    return _gate_page(
+        title,
+        "",
+        f"""<div class="gate">
+<div class="rule">reader host</div>
+<div class="card">
+<h1>{html.escape(title)}</h1>
+{body}
+</div>
+</div>""",
+    )
+
+
 def _guest_path(share_id: str, tail: str = "") -> str:
     return "/p/" + quote(share_id, safe="") + "/guest" + tail
 
@@ -1754,6 +1807,31 @@ def version_watch_script_tag(
 
 _DRAFT_LOAD = re.compile(r"[0-9a-f]{32}")
 
+_DATA_STARTER = (
+    "(function(){var s=document.currentScript;if(!s||typeof fetch!=='function'){return;}"
+    "var share=s.getAttribute('data-share')||'';if(!share){return;}"
+    "var token=s.getAttribute('data-token')||'';"
+    "function ask(url,runtime){var h={'Accept':'application/json'};"
+    "if(token){h.Authorization='Bearer '+token;}if(runtime){h['X-Agnes-Runtime']='1';}"
+    "var p=fetch(url,{method:'GET',headers:h,credentials:'omit',cache:'no-store'});"
+    "p.catch(function(){});return p;}"
+    "var at='/p/'+encodeURIComponent(share);"
+    "window.__agnesDataStart={share:share,token:token,data:ask(at+'/data',true),"
+    "prepared:token&&s.getAttribute('data-prepared')==='1'?ask(at+'/prepared',false):null};})();"
+)
+
+
+def live_data_starter_tag(share_id: str, token: str, *, prepared: bool = False) -> str:
+    return (
+        "<script"
+        f' data-share="{html.escape(share_id, quote=True)}"'
+        + (f' data-token="{html.escape(token, quote=True)}"' if token else "")
+        + (' data-prepared="1"' if prepared and token else "")
+        + ">"
+        + _DATA_STARTER
+        + "</script>"
+    )
+
 
 def live_data_script_tag(
     share_id: str,
@@ -1765,6 +1843,7 @@ def live_data_script_tag(
     version: int | None = None,
     screen: bool = False,
     draft_load: str = "",
+    prepared: bool = False,
 ) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
@@ -1792,6 +1871,7 @@ def live_data_script_tag(
         + (' data-form-responses="1"' if form_responses else "")
         + (f' data-version="{html.escape(version_text, quote=True)}"' if form_responses and version is not None else "")
         + (' data-screen="1"' if screen else "")
+        + (' data-prepared="1"' if prepared and token else "")
         + (_html_attr("data-draft-load", draft_load) if form_responses and _DRAFT_LOAD.fullmatch(draft_load) else "")
         + "></script>"
     )
@@ -2145,7 +2225,9 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
         ]
         missing = verification.get("missing_columns")
         if missing:
-            origin.append(("Input columns missing in every row", html.escape(", ".join(missing_columns.qualified(missing)))))
+            origin.append(
+                ("Input columns missing in every row", html.escape(", ".join(missing_columns.qualified(missing))))
+            )
         if verification.get("locked"):
             behind = verification.get("behind")
             lock = "Locked to an earlier version" if behind else "Locked to this version"

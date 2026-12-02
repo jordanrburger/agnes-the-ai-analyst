@@ -1974,7 +1974,15 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
 - Frame protocol of `/apps/view/{slug}` (`web/src/features/data-app-view/`): the app posts
   `agnes:ask` and `agnes:ready` to the page, the page posts `agnes:theme` and
   `agnes:command` (`{id, target, kind, parameters}`) to the app with the app's origin as target
-  origin. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
+  origin. When the app's pages are in a left-menu section, the page posts `agnes:menu
+  {shown}` so the app can hide its own sidebar; the app posts `agnes:location {tab, title,
+  period, company}` whenever it shows another page, and the page follows it (highlight, `?tab=`
+  replaced, header, Ask context), accepting it only from the framed window and origin. An app
+  whose `agnes:ready` carries `navigate: true` gets `agnes:navigate {tab, path}` when the person
+  picks another page in Agnes and should show it with `history.replaceState` (Agnes already
+  added the history entry) and answer with `agnes:location`; without an answer for that tab
+  within 1.5 seconds, or for an app that doesn't opt in, Agnes reloads the frame at the page's
+  path. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
   only from the framed window and origin, and reports a frame silent for 12 seconds as failed. A
   destructive target first shows an Allow / Decline bar; the app's own confirmation dialogs stay a
   human step.
@@ -2165,6 +2173,23 @@ guarantee how a page looks.
 read-only, so it asks for approval where tools do); CLI `agnes render` (waits
 and downloads them).
 
+**Live data.** An artifact render's page carries a read-only data token bound
+to the running job, answered with the caller's own authority (see
+[`artifacts.md` → Live data in a render](artifacts.md#live-data)). After the
+page loads, the driver polls `window.Agnes.settled()` (the page's own account
+of itself, which author code can change) until every data request has
+answered and every report component has drawn it, at a stable generation, or
+until the job deadline minus `render.capture_reserve_seconds` per viewport
+still to capture, rechecks the generation around each screenshot, and reports
+`live_data` per viewport; the app summarises it (`app/render/live_data.py`) and
+counts anything but `ready` or `not_applicable` as a finding. The job's
+absolute deadline (`deadline_at`, set when it is claimed) travels through the
+apps-runner to the driver, which caps every browser step by it; script
+evaluations are bounded on the driver's side, so a page whose scripts never
+answer still returns its screenshot. Each data call replays the credential that
+asked for the render through the same decision normal sign-in takes
+(`resolve_verified_claims`).
+
 **Jobs.** Postgres only (`render_jobs`, `render_evidence`, revision
 `0569_render_jobs`; repository `render_jobs_repo()`), no Redis. Statuses
 `queued`, `running`, `done` (outcome `rendered` or `errors_found`), `failed`
@@ -2342,6 +2367,111 @@ generation), and the metrics `agnes_artifact_preview_queue_depth`,
 `agnes_artifact_preview_outcomes_total` and
 `agnes_artifact_preview_recycles_total` (no artifact ids as labels).
 
+#### App screenshots
+
+The same preview container also takes the card picture of a hosted data app
+(cover source `rendered` on `GET /api/data-apps`), while the kill switch
+`data_app_screenshots`, `render.previews.enabled` and `data_apps.enabled` are
+on (`app_screenshot_grants.screenshots_enabled()`, read before every claim and
+again at store time). It does not need `artifact_static_previews`.
+
+**Queue.** Postgres only (`data_app_screenshots`, one row per app and
+deployment, repository `data_app_screenshots_repo()`). `_finish_deployment`
+adds a row when a `prod` deployment is recorded `succeeded` and its trigger is
+not `wake-redeploy` (a wake records its own deployment of the same code);
+resizes record no deployment and add nothing. A newer row supersedes the app's
+pending one. Every row has a deadline 15 minutes after it was queued. The
+`render-sweep` job also queues running, eligible apps with no row waiting or
+running, no stored picture of the same `deployed_sha` and fewer than
+three tries already spent on that `deployed_sha`, within
+`render.previews.backfill_per_hour`; it takes the current succeeded `prod`
+deployment whatever its trigger, so an app that only ever woke up still gets a
+first picture. The deployment hook and the current deployment queued after a
+superseded row skip a deployment whose trigger is `wake-redeploy`.
+A try is counted only when the browser is about to open the app (after the
+claim, under the lease), so a row claimed and then superseded or cancelled
+spends nothing. Each row stores the `deployed_sha` it was queued for; the queue,
+the claim, the opening and each retry add up the tries of the app's rows of that
+sha that hold no stored picture, so one deployed code opens the app at most three
+times without a stored picture, across wakes, redeploys and pruned deployment
+history. Eligible means hosted, not trashed, not a
+draft, deployed, data identity `owner` or a Service account (never `viewer`),
+no uploaded `_cover.*` file, and an instance with `data_apps.subdomain_base`;
+it is checked when a row is queued, when it is claimed and in the store
+transaction. Claims share the advisory lock of `artifact_previews` and wait
+while a row of either table holds a lease, so one browser job runs at a time.
+The two workers take turns (`app/render/browser_turn.py`): after each finished
+job, a worker whose other queue has a row due hands the browser over, wakes the
+other worker and stops claiming until that one hands it back (at most 30 s).
+After each run the worker sets one timer for the next row that falls due (a
+retry, a not-ready wait or a runner backoff), and a wake-up that arrives while
+it is finishing starts another run.
+
+**Worker.** `app/render/app_screenshots.py`, a daemon thread per process like
+the artifact worker. A row whose deployment is no longer current closes
+`superseded` and queues the current one (same trigger rule); an app still `deploying`, `starting`
+or `reloading` goes back to the queue without spending a try; a sleeping,
+stopped or failed app closes without being woken. Otherwise it mints a
+job-bound grant (`app/render/app_screenshot_grants.py`, token prefix `as.`,
+kept in coordination KV and bound to the app, host, deployment, lease and the
+app's data authority) and sends it to the runner as the browser's own
+`__Host-agnes_app_shot` cookie for `https://<slug>.<subdomain_base>/`, with an
+egress plan of exactly that host and port (`plan_for_app`) and
+`ready_marker: true` (the driver waits for `window.__agnesReady === true` or
+`<meta name="agnes-ready">` in the top document, else for network idle). The
+grant is revoked when the job ends. A runner that does not echo
+`accepted.cookies` (one older than the server) or refuses the new fields sends
+the row back without spending a try, as do a busy browser, a refused payload
+and a runner that could not be reached at all; a runner connection that fails
+after the request was sent spends the try (`runner_lost`), because the app may
+have been opened. A usable picture (same checks as above, except that a `4xx` on a request
+never fails it, and, unless the first screen set the ready marker, no request to
+the app's own host answered with a `5xx`; the driver reports that as
+`own_host_server_error`, apart from its capped list of failed requests) is
+normalised to the same 1200x900 JPEG and stored in the artifacts object store
+(the one artifact pictures use) at `data-app-screenshots/{app_id}/{deployment}-{lease}.jpg`,
+outside the `artifacts/` and `design-systems/` prefixes the artifact GC sweeps
+(a picture stored earlier in the data-app files store is still read from there,
+and deleting or replacing a picture removes it from both stores), only when the
+main document answered 2xx; one transaction then takes the app's advisory lock,
+a share lock on the app's row (so an owner, identity, trash or deployed-sha
+change either commits first and is seen, or waits for the store) and the row
+lock, re-checks the switch, eligibility, the current deployment and the data
+authority (identity, owner, Service account, deployed sha), and records it; any
+change deletes the file and closes the row. Up to three tries per deployment
+(30 s, then 2 min); a failure never replaces a stored picture. One
+`data_app.screenshot` audit row (system actor) per row that reaches an end
+state, including a passed deadline, an expired last lease, a superseded row and
+a switch-off cancellation. The `render-sweep` also deletes files under `data-app-screenshots/` that no
+stored picture refers to and that are older than an hour (a failed delete, a
+crash between upload and commit, a deleted app). It examines 200 files per run,
+resuming after the last file of the previous run (a cursor in coordination KV,
+starting over at the end), and deletes a file only while holding the app's
+advisory lock, after re-checking that no picture refers to it and that the app
+has no capture running.
+
+**Proxy.** The app proxy accepts the cookie only on the app's own subdomain and
+only as a screenshot request (a value that is not shaped like a grant is
+ignored, so an app cannot lock visitors out by setting the cookie itself); it
+allows `GET`, `HEAD` and `POST` (`405` otherwise), waits at most
+`render.previews.timeout_seconds` for the app to answer, never falls back to
+another credential, never
+wakes, resumes or restarts the app (`503 app_not_running`), writes no
+`data_app.access` row (also not for a session cookie sent along) and no idle touch, forwards a neutral viewer assertion
+(subject `agnes:screenshot`, no email, name or groups) and drops any
+`Set-Cookie` the app sends for a `__Host-agnes_*` name. A WebSocket opened with
+the grant closes when it is revoked or stops holding.
+
+**Serving.** `GET /api/data-apps/{slug}/screenshot` serves the picture to
+anyone who may open the app, `private, no-cache` with an `ETag`, only while
+the switch is on, the app has no uploaded cover, is eligible, still runs the
+`deployed_sha` the picture was taken of (a wake keeps it; a deploy records the
+full commit id its target resolves to) and still has the
+data identity, owner and Service account it had when the picture was taken.
+`cover_url` prefers an uploaded cover, then the picture, then nothing, and
+`cover_source` says which (`author`, `rendered` or `null`). Deleting an app
+removes its pictures; a replaced picture's file is deleted after the commit.
+
 ---
 
 ## Background Jobs
@@ -2405,7 +2535,9 @@ below). The `ingest` lane (8 slots) runs no jobs: it drains the telemetry inbox
 queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
 `agent_response` jobs. A process that runs `light` also spawns the implicit `workflow` lane, which runs only
 `workflow-run` jobs with `workflows.run_slots` slots (default 2, read on every poll); it is not an
-`AGNES_WORKER_LANES` token, the same way `interactive` comes with `extraction`. Mirrors `AGNES_ROLE`'s
+`AGNES_WORKER_LANES` token, the same way `interactive` comes with `extraction`. A process that runs `light` also
+spawns the implicit `person` lane (2 slots), which runs only `artifacts-filtered-run`, so a reader's filtered run
+never waits behind a long light-lane job such as `knowledge-packaging` or `artifacts-index`. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 
 **Kinds registry** (`app/worker/kinds.py::register_all_kinds()`,

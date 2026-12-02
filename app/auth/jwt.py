@@ -140,6 +140,9 @@ def _refuse_if_service_account_session(user_id: str, typ: str) -> None:
         raise ServiceAccountInteractiveLoginError(user_id)
 
 
+ISSUED_AT_MICROS_CLAIM = "iat_us"
+
+
 def create_access_token(
     user_id: str,
     email: str,
@@ -171,11 +174,13 @@ def create_access_token(
     row (issue #1534) — see :func:`_refuse_if_service_account_session`.
     """
     _refuse_if_service_account_session(user_id, typ)
+    issued = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
         "email": email,
         "typ": typ,
-        "iat": datetime.now(timezone.utc),
+        "iat": issued,
+        ISSUED_AT_MICROS_CLAIM: int(issued.timestamp() * 1_000_000),
         "jti": token_id or uuid.uuid4().hex,
     }
     if not omit_exp:
@@ -183,7 +188,7 @@ def create_access_token(
             expires_delta or timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)
         )
     if extra_claims:
-        _reserved = {"sub", "email", "typ", "iat", "jti", "exp"}
+        _reserved = {"sub", "email", "typ", "iat", ISSUED_AT_MICROS_CLAIM, "jti", "exp"}
         for k, v in extra_claims.items():
             if k in _reserved:
                 continue
@@ -191,24 +196,41 @@ def create_access_token(
     return jwt.encode(payload, _get_cached_secret_key(), algorithm=ALGORITHM)
 
 
+def signing_key_id() -> str:
+    import hashlib
+    import hmac
+
+    return hmac.new(_get_cached_secret_key().encode(), b"agnes-signing-key-id", hashlib.sha256).hexdigest()[:32]
+
+
+def _decode_token(token: str, *, verify_exp: bool = True) -> dict:
+    return jwt.decode(
+        token,
+        _get_cached_secret_key(),
+        algorithms=[ALGORITHM],
+        options={"verify_exp": verify_exp},
+    )
+
+
 def verify_token(token: str) -> Optional[dict]:
     """Verify and decode a JWT token. Returns payload dict or None."""
     try:
-        payload = jwt.decode(token, _get_cached_secret_key(), algorithms=[ALGORITHM])
-        return payload
-    except jwt.ExpiredSignatureError:
-        return None
+        return _decode_token(token)
     except jwt.InvalidTokenError:
         return None
 
 
+def verify_token_with_expiry(token: str) -> tuple[dict | None, bool]:
+    try:
+        return _decode_token(token), False
+    except jwt.ExpiredSignatureError:
+        return verify_token_allow_expired(token), True
+    except (jwt.InvalidTokenError, TypeError, OverflowError):
+        return None, False
+
+
 def verify_token_allow_expired(token: str) -> Optional[dict]:
     try:
-        return jwt.decode(
-            token,
-            _get_cached_secret_key(),
-            algorithms=[ALGORITHM],
-            options={"verify_exp": False},
-        )
+        return _decode_token(token, verify_exp=False)
     except jwt.InvalidTokenError:
         return None

@@ -268,7 +268,10 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "catalog",
         "collection_file_read",
         "collection_get",
+        "collections_document_counts",
+        "collections_exhaustive_query",
         "collections_list",
+        "collections_prepare_calculation",
         "collections_search",
         "data_app_alerts",
         "data_app_alerts_deliveries",
@@ -287,7 +290,6 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "data_app_ui_step",
         "data_app_agent_info",
         "data_app_views_list",
-        "data_app_signals",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -426,6 +428,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_comment_get",
         "artifact_comments",
         "artifact_data",
+        "artifact_data_status",
         "artifact_actions",
         "artifact_decisions",
         "artifact_diff",
@@ -480,7 +483,10 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "chat_suggestions",
         "collection_file_read",
         "collection_get",
+        "collections_document_counts",
+        "collections_exhaustive_query",
         "collections_list",
+        "collections_prepare_calculation",
         "collections_search",
         "content_system_check",
         "content_system_get",
@@ -502,7 +508,6 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "data_app_ui_step",
         "data_app_agent_info",
         "data_app_views_list",
-        "data_app_signals",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -4496,6 +4501,7 @@ async def _fake_agent_loop(
                     "model": "fake",
                 }
             )
+            _emit({"type": "done"})
 
 
 def _max_turns_from_env() -> int | None:

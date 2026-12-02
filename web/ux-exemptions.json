@@ -276,10 +276,6 @@
       "kind": "not-a-page",
       "reason": "A search inside the new-agent gallery dialog; it ends when the dialog closes."
     },
-    "features/agents-list/SharedAgentsDialog.tsx": {
-      "kind": "not-a-page",
-      "reason": "A search inside the Shared with you dialog; it ends when the dialog closes."
-    },
     "features/artifact-detail/AddArtifactsDialog.tsx": {
       "kind": "not-a-page",
       "reason": "The search finds artifacts inside the Add artifacts dialog, which closes when you save."
@@ -480,7 +476,7 @@
       }
     },
     "features/data-app-detail/sections.tsx": {
-      "count": 2,
+      "count": 3,
       "sections": {
         "code": {
           "kind": "not-settings",
@@ -489,6 +485,10 @@
         "alerts": {
           "kind": "debt",
           "reason": "Slack channels and webhooks load inside the section from the alerts endpoint; the summary needs that query lifted into the page's section summaries."
+        },
+        "app-menu": {
+          "kind": "debt",
+          "reason": "Whether the app shows in the left menu loads inside the section (AppMenuSettings); the summary needs that query lifted into the page's section summaries."
         }
       }
     },
@@ -546,6 +546,15 @@
         "workflow-steps": {
           "kind": "not-settings",
           "reason": "The diagram's steps as a list (D96), a second view of the diagram; not a settings section."
+        }
+      }
+    },
+    "features/admin-ontology/advanced.tsx": {
+      "count": 1,
+      "sections": {
+        "advanced": {
+          "kind": "not-settings",
+          "reason": "An import tool with read-only JSON and leftover previews of the draft; it holds no saved setting."
         }
       }
     }

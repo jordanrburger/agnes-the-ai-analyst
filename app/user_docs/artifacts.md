@@ -545,6 +545,18 @@ shown as locked blocks and kept exactly as written. Where focused artifact
 settings are enabled, a **Final** artifact remains editable and updates retain
 its Final status. Otherwise, reopen it as Draft before editing.
 
+## Publishing from a scheduled agent
+
+An agent whose run nobody watches, such as a schedule, cannot publish with `agnes artifact
+create` or `agnes artifact update` in a shell command: a shell command always waits for an
+approval card nobody answers. It publishes with the `artifact_create_from_file` and
+`artifact_update_from_file` tools instead. The agent writes the page to a file in its
+sandbox and passes the path, so a large report never has to fit in a tool argument; the file is
+read inside the sandbox. The tools call the same routes as the command line, so the same rules hold: an
+agent can only add versions to artifacts it can edit, an artifact starts private unless the agent
+asks for wider reach, and making it visible to everyone still waits for a person. List the tools
+when you ask for the schedule and they are approved for its unattended runs when it is saved.
+
 ## Let an agent edit content
 
 As an artifact's owner, you can explicitly let an agent edit its content.
@@ -738,9 +750,14 @@ same dialog:
 - **General access** decides who can open the link: **Private** (only the
   people and groups listed), **Everyone** signed in to {{ brand }}, or a
   **Public link** that opens without signing in.
-- **Copy link** copies the saved link. **Save** keeps your changes; **Done**
-  closes the dialog when nothing changed. **More options** opens the full
-  sharing section for passwords and access end dates.
+- **Copy link** copies the saved link and confirms who can open it today, from
+  the saved sharing, naming the owner unless that is you: access whose end date
+  has passed is left out, a public link with a password says the password is
+  needed, and when your admin has turned public links off it names only the
+  people and groups listed. While you have unsaved changes it adds that they are
+  not saved yet. **Save** keeps your changes; **Done** closes the dialog when
+  nothing changed. **More options** opens the full sharing section for passwords
+  and access end dates.
 
 When the artifact's live data runs under a service account, the **Share** dialog
 and the inline **Sharing** section also say who will get the numbers:
@@ -1371,6 +1388,16 @@ Markdown companion exactly.
 - If the answer was lost, repeat the command with the same idempotency key. You get the first receipt
   instead of a second version.
 
+The same edit can also change the title, summary or keywords, in the same new version, with or without a text
+change. What you leave out keeps the newest version's value, also when `--from-version` names an older page.
+An empty summary or keyword list clears it; a title cannot be empty. Where automatic summaries are on, {{ brand }} may write a new summary for a version whose summary you cleared, and keywords with it if the version has none; keywords you clear while the version keeps its summary stay cleared. Changing the title needs Editor access.
+The receipt names what changed, for example `v14 from v13: 0 text changes, markup unchanged, metadata changed:
+title, keywords; the look was not checked.` Access, data, mode and design are never changed this way.
+
+```bash
+agnes artifact edit <id> --base-version 13 --title "Q4 revenue review" --keywords "revenue, emea"
+```
+
 ### Editing into a working copy
 
 When your administrator has turned on the Agnes panel, `agnes artifact edit <id> --base-version 12 --old "Q3"
@@ -1435,7 +1462,12 @@ browser on the Agnes server and gives back:
 - the errors the page logged to its console and the scripts that failed;
 - requests that failed or answered with an error;
 - whether the page finished loading or ran out of time, the address it ended
-  on, and whether it is wider than the screen.
+  on, and whether it is wider than the screen;
+- for an artifact with live data, whether its numbers loaded. The render waits
+  for the data the page shows, within its time limit, and lists each query as
+  loaded, refused, failed, still running or not asked for by the page. A render
+  whose data did not load counts as having errors, so "no errors" never hides a
+  card that says Unavailable.
 
 An artifact render is tied to the exact version and its content hash, so you
 know which version the screenshots show.
@@ -1457,6 +1489,12 @@ browser at a few sizes can miss layouts, interactions and slow content.
 - An artifact version opens with **your own** read access. When an agent
   asks, it opens with the agent's access, never more than the person it works
   for. If you lose access while a render runs, the page does not open.
+- Live data in a render reads with the same access: your own rows when the
+  artifact shows each reader their own data, and never more. An agent's render
+  shows shared data the agent may read; data that belongs to each reader is
+  reported as refused for an agent. If you sign out or revoke the token you
+  asked with while a render runs, its data stops. A render of an older version
+  whose queries differ from the current ones reports its data as refused.
 - A web address opens with **no Agnes sign-in at all**, and only where your
   instance lets agent sandboxes reach: addresses inside your network and
   cloud metadata services are always refused. When sandbox internet access is
@@ -1629,6 +1667,14 @@ When a password is set or changed on the link, pages that are already open
 stop getting live data at once, except for the owner and Editors; readers
 reload the page and enter the password to continue.
 
+To see whether each query of a report loaded and how long it took, run
+`agnes artifact data-status ARTIFACT` or ask an assistant. It lists every
+query with its state, its row count, when it last ran, how long the run
+behind the numbers shown took and how the latest attempt went, a failed one
+included. It never runs a query. Numbers each reader computes for
+themselves appear only in that person's own browser, so a personal access
+token or an assistant sees that they cannot be observed, not that nothing ran.
+
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 A query over a warehouse table that is queried live can be published in one
@@ -1642,6 +1688,30 @@ query (5,000 unless they changed it). A query can ask for fewer with its own
 admin raises it. Queries published before October 2026 had 5,000 written
 in for them and keep that limit until you publish them again without
 `max_rows`.
+
+A query whose result would have more rows than that shows an error and no
+numbers, never the first part of its rows: "query 'orders' returns more than
+5000 rows; live data is never shown in part". The other queries of the report
+keep working. A query that returns exactly the allowance is complete. To fix
+it, sum or group the rows in the query, add a date the reader picks (a date
+parameter), keep a top list to `ORDER BY … LIMIT 20`, or build a hosted data
+App for a report that needs every row. An admin can also raise the allowance,
+up to 50,000.
+
+With shared data, publishing a report or a new version of it runs each new or
+changed query once first. If one returns more rows than its allowance, the
+publish is refused with that message and nothing is published. If the check
+cannot run in time or the data source does not answer, the report is
+published anyway and the publish answer warns that the query was not checked
+(`agnes artifact create` and `update` print the warning). With per-reader
+data nothing is checked at publish, because every reader's rows differ. When
+a later refresh of shared data turns a query into this error, the report's
+owner gets one notification in the inbox.
+
+A report with shared data can only use tables that are in the catalog.
+Publishing one whose query reads a table that is not, such as a local copy
+nobody registered, is refused with the table named and marked "not in the
+table catalog". Ask an admin to register the table, then publish again.
 
 Per-reader data is the recommended mode, and a new report uses it unless you
 name an account for shared data that covers everyone the report is shared
@@ -1671,7 +1741,10 @@ interval is refused. Until the next refresh
 is allowed, *Refresh data* in the document menu stays greyed out and says, in
 your local time, when it becomes available again; it turns back on by itself
 at that time. While a refresh is running, *Refresh data* says *Refreshing
-data…* and stays off until it finishes. A reload or a second tab that has no
+data…* and stays off until it finishes. When the data runs as each reader,
+each number appears as soon as it is ready instead of after the whole
+refresh; if you close the tab, the refresh starts no further queries. A
+reload or a second tab that has no
 numbers yet waits for that refresh instead of starting another one; a tab
 that already has numbers shows those and does not wait. If the refresh runs
 longer than the waiting limit (three minutes unless an admin changed the
@@ -1728,9 +1801,51 @@ applies. Numbers from your own SQL stay marked *Not verified*. A period
 someone already picked is answered from a short-lived cache, and each new one
 counts against the report's hourly limit. From the command line use `agnes
 artifact query <id> <name> --param from=2026-01-01 --param to=2026-03-31`; a
-relative date is written `--param from=date:months_ago:12`. A
+relative date is written `--param from=date:months_ago:12`. One query
+declares at most 20 parameters unless your admin raised the limit (up to
+100); a lower limit set later never stops an artifact you already published. A
 read-only report with a period control is an artifact; an app is for readers
 who need to type free-form input or change data.
+
+**Other choices readers pick.** The same SQL can declare other parameters,
+such as a region or a list of accounts, and the report offers them with a
+filter: `<agnes-filter param="region">` drives the parameter of that name on
+the components listed in `for`, or with `scope="report"` on every component
+whose query declares it. Without `multiple` the reader picks one value from a
+list; with `multiple` (list parameters only) they tick several and choose
+*Apply*. A text parameter that holds a month can add `"format": "year_month"`,
+so only a month written `2026-01` (month 01 to 12) is accepted: a default,
+an option or a reader's choice such as `2026-13` or `2026-1` is refused with
+"must be a year and month YYYY-MM". The choices come from
+`options="EMEA,US"` or from another query of the report with
+`options-query` and `options-column`, and a search box appears when there
+are more than six. A list parameter is declared as
+`string[]` or `int[]` and goes in the SQL as `account IN ($accounts)`; order
+and repeats do not matter, and a reader can pick up to 100 values. An empty
+choice matches nothing unless the query guards for it with
+`($accounts IS NULL OR account IN ($accounts))`; only then does the filter
+offer *All*. The report opens on the published default, and each choice runs
+the query again with the same access, cache and hourly limit as a period.
+From the command line repeat the name for a list, `--param accounts=A
+--param accounts=B`, or send an empty list with `--param accounts=list:`.
+
+**Click a bar or a row to filter.** A bar chart or a table can set a
+parameter itself: `<agnes-chart type="bar" drill="accounts">` or
+`<agnes-table drill="accounts">` filters every other number whose query
+declares `accounts` when a reader clicks a bar or a row (`drill-for="id,id"`
+limits it to those components, `drill-column` names the column the value
+comes from). The chart or table itself keeps all its bars and rows and
+marks the picked ones; a line above it says what is selected and offers
+*Reset*, which returns to the published default. A second click on the
+picked value also clears it, and Ctrl or Cmd-click adds or removes one
+value of a list. On a chart, *Choose values* lists every bar as a button
+for keyboard and phone readers (200 at a time, then *Show more*). For a path such as account, campaign, ad
+group, add `drill-clears="campaigns"` to the account chart so picking
+another account also clears the campaign choice. Each click runs the
+affected queries again with the same access, cache and hourly limit as any
+other filter. A signed-out reader of a public snapshot sees the published
+numbers with every filter, period picker and clickable chart or table
+turned off and a note to sign in to filter them.
 
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish. After that the report follows the
@@ -1754,7 +1869,13 @@ next month. Dates are counted in UTC and worked out again at every refresh, so a
 without publishing again. When a new UTC day changes the resolved dates, the
 numbers of the earlier dates are hidden and the entry is refreshed when the
 report is opened; while an admin has metric governance turned off they can stay
-hidden until it is turned on again.
+hidden until it is turned on again. A certified query that reads MCP inputs in
+a report that shows each reader their own data is the exception while your
+admin keeps last numbers (72 hours by default, off when set to zero): your
+numbers from the earlier day stay visible, labelled with when they were
+fetched, until the new day's numbers arrive or that time runs out. A refusal,
+or a change to the query, its certification or your connection, hides them
+sooner (see below).
 
 To keep a report on the version that is certified today, use **Lock version** next
 to the query in the report's **Data** settings (owners and Editors). The report then keeps that
@@ -1779,6 +1900,29 @@ report names the column, for example `sales.amount`. Another reader with a full
 answer is not affected, and the next refresh with a full answer clears it.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
+
+When you open such a report again, or any report that uses each reader's own
+access, it shows your own last numbers at once and fetches newer ones behind
+them; the numbers update when the newer ones arrive. When those numbers are
+older than one refresh period, are from an earlier day, or the last update
+failed, the status bar and the artifact viewer's data menu say **Numbers as
+of** *time* (the time the oldest number on the page was fetched), add **The
+last update failed.** when it did, and name the numbers that are not shown or
+not computed yet. Numbers from an earlier day keep the period they were
+computed for: a report set to *today* shows yesterday's figures for yesterday
+until the new ones arrive, and their verification says the dates moved. If
+fetching newer numbers fails for a passing reason (the tool timed out, was
+busy or over its limit, or returned only part of its answer), you keep seeing
+your last numbers with a note about the failed attempt. Your last numbers are
+kept for you alone, for at most 72 hours by default, and are checked against
+your current access every time you open the report: losing access, a changed
+query or a new certification hides them at once. Numbers from a table with a
+row filter for you, or from a report that asks the warehouse with your own
+account, are kept only for two refresh periods. When your admin has turned
+keeping last numbers off, numbers from an earlier day are not kept: they are
+computed again when you open the report. Numbers that need your own sign-in to
+a tool are then not kept after a failed update; other numbers stay for up to
+two refresh periods, as before.
 
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a
@@ -1809,8 +1953,11 @@ minutes: the cards then say it is still running and fill in when the numbers
 are ready, so there is no need to pick it again. A card the filter does not
 apply to says which restriction stops it: the metric's owner has switched that
 filter off, the number does not support that dimension, or the report does not
-offer that filter for it. A target that ignores the filter says so. *Reset* returns to the report as published, and *Check numbers*
-opens the proof of exactly the filtered result.
+offer that filter for it. A target that ignores the filter says so. *Reset*
+clears only that filter's choice: a filter on a choice from the author's own
+SQL goes back to its published default, any other filter to the report as
+published, and the other filters stay. *Check numbers* opens the proof of
+exactly the filtered result.
 
 **For authors: binding charts to their data.** For **Pick** and **Region**
 to hand {{ brand }} the numbers behind an element, the element must say
@@ -1852,7 +1999,8 @@ or not the report shows its document menu:
 - **Daily limit reached for these numbers.** The report has used up its
   calls to the tool for today (the day is counted in UTC). It keeps showing
   the numbers from its last refresh, with their date, until they expire,
-  which is at most two refresh periods after that refresh.
+  which is at most two refresh periods after that refresh (for a certified
+  query, the time your admin keeps your last numbers, 72 hours by default).
 
 The **Connect** link shows once per tool, however many numbers on the report
 need it. When several numbers hit the daily limit, the artifact viewer dates
@@ -1879,6 +2027,37 @@ Asking a tool page by page is not an exact snapshot: an item that changes
 while the report reads can be repeated or missed. Use these reports
 for an up-to-date view, not as a record you need to reconcile to the last
 item.
+
+### Keep my numbers ready
+
+A report where everyone sees their own numbers computes them for you when you
+open it, which can take half a minute when {{ brand }} has nothing kept for
+you, for example after it restarted. Where your administrator turned this on,
+the report's data menu offers **Keep my numbers ready**, and after a slow open
+it asks *These numbers took 34 s. Keep them ready?*
+
+When you switch it on, {{ brand }} keeps your numbers for this report encrypted
+and computes them again each working-day morning with your own sign-in, also
+while you are away. It hands them only to you, in your own browser: no
+colleague, author, admin or agent can read them. When you open the report you
+see them at once, labelled *Prepared for you today 6:12 · only you can see
+this*, and the usual refresh then replaces them with fresh numbers.
+
+- Kept numbers are valid for at most 72 hours after they were computed.
+- Morning preparation pauses when you have not opened the report for three
+  working days (weekends do not count), after three failures in a row, or when
+  the report's daily limit is used up; your next open resumes it.
+- When the author changes the report's queries, its data mode, or you sign in
+  to the tool again, nothing is prepared until you confirm: the report says
+  *This report changed. Keep your numbers ready?*
+- When your sign-in to the tool expires, the report asks you to reconnect.
+- **Stop keeping my numbers ready** deletes your kept numbers at once.
+  Disconnecting the tool on the connections page does the same for every
+  report.
+
+**Reports kept ready with this sign-in** (`/me/prepared-numbers`) lists the
+reports {{ brand }} keeps ready for you, with **Stop keeping ready** for one and **Stop for all
+reports**.
 
 ### Actions in a report
 
@@ -2312,7 +2491,8 @@ it is presented.
 An artifact with live data shows when its data was last updated next to the
 **Live data** mark; that menu has **Refresh data**, or says when the next
 refresh may run when the author limits how often it refreshes, how a refresh
-is going, and whether numbers may be incomplete, older or cut at a row limit.
+is going, and whether numbers may be incomplete or older, or a query returns
+more rows than live data allows.
 The notice under the bar says when a source needs connecting (**Connect …**
 opens Settings → Connections in a new tab), when you have no access to a
 source, when the daily limit was reached, and when a refresh did not start or

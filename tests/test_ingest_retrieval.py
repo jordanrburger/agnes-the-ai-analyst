@@ -133,7 +133,7 @@ def test_search_idf_ranks_distinctive_term_over_common_term(e2e_env):
     # "kubernetes" is unique to kube.txt (high IDF); "data" is common to the
     # other four files (low IDF) — the distinctive-term match must win.
     assert res[0]["filename"] == "kube.txt"
-    assert res[0]["score"] > res[1]["score"]
+    assert all(res[0]["score"] > other["score"] for other in res[1:])
 
 
 def test_search_tiny_corpus_small_margin_is_low_confidence(e2e_env):
@@ -987,14 +987,36 @@ def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fai
         ],
     )
     scope = collection_scope([cid])
-    query = "invoice payment terms"
+    query = "which invoice payment terms apply to this contract"
     plain = search(scope, query, k=2)
+    lookups = (
+        "invoice payment terms",
+        "Invoice Payment Terms Contract Overview",
+        "which invoice payment terms apply to INV-42",
+        "invoice payment terms apply",
+        "which Invoice Payment terms apply",
+        "what\u2019s the invoice payment",
+    )
+    questions = (
+        "which invoice payment terms apply",
+        "which Invoice Payment terms apply to this contract",
+        "Which Acme invoice payment terms apply",
+    )
+    lookup_plain = [search(scope, text, k=2) for text in lookups]
     assert len(plain) == 2
     assert 3 not in [h["ordinal"] for h in plain]
     assert rerank_endpoint["requests"] == []
 
     on["collections_rerank"] = True
-    rerank_endpoint.update(mode="error", favour="zzmarker")
+    rerank_endpoint.update(mode="ok", favour="zzmarker")
+    assert [search(scope, text, k=2) for text in lookups] == lookup_plain
+    assert rerank_endpoint["requests"] == []
+    for text in questions:
+        before = len(rerank_endpoint["requests"])
+        search(scope, text, k=2)
+        assert len(rerank_endpoint["requests"]) == before + 1, text
+
+    rerank_endpoint.update(mode="error")
     failed = search(scope, query, k=2)
     assert [h["chunk_id"] for h in failed] == [h["chunk_id"] for h in plain]
 

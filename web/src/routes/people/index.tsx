@@ -13,6 +13,7 @@ import {
   resolvePeopleView,
   writeStoredView,
 } from '../../features/people/peopleView'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/people/')({
   validateSearch: parsePeopleSearch,
@@ -28,7 +29,7 @@ export const Route = createFileRoute('/people/')({
 
 function PeopleRoute() {
   const { bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const narrow = useNarrow(PHONE_QUERY)
   const view = resolvePeopleView(search, undefined, narrow)
   useEffect(() => writeStoredView(view), [view])

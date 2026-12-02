@@ -12,6 +12,7 @@ import {
 } from '../../features/library-classic/state'
 import { pluginsDestinationOn } from '../../features/library-classic/switch'
 import { clearWhenChanged } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type RouteSearch = Record<string, string | 1 | undefined>
 
@@ -69,7 +70,7 @@ function LibraryRoute() {
 
 function usePluginsEraLibrary(): LibraryView {
   const { api, bootstrap } = Route.useRouteContext()
-  const raw = Route.useSearch()
+  const raw = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(raw), [raw])
   const navigate = Route.useNavigate()
   const library = useLibraryPage({
@@ -91,7 +92,7 @@ function usePluginsEraLibrary(): LibraryView {
 
 function useClassicLibrary(): LibraryView {
   const { api, bootstrap } = Route.useRouteContext()
-  const raw = Route.useSearch()
+  const raw = useValidatedSearch(Route)
   const search = useMemo(() => classicValidateSearch(raw), [raw])
   const navigate = Route.useNavigate()
   const library = useClassicLibraryPage({

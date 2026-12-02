@@ -317,6 +317,76 @@ def test_update_always_sends_require_head_and_no_require_head_sends_false(runner
     assert api.calls[-1][2]["json"]["require_head"] is False
 
 
+class _Server:
+    def __init__(self) -> None:
+        self.routes: dict[tuple[str, str], object] = {}
+        self.posted: list[dict] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            self.posted.append(json.loads(request.content))
+        handler = self.routes.get((request.method, request.url.path))
+        if handler is None:
+            return httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such route"}})
+        return handler(request) if callable(handler) else handler
+
+
+@pytest.fixture
+def server(monkeypatch, tmp_path) -> _Server:
+    fake = _Server()
+    real_client = httpx.Client
+
+    class _Client(real_client):
+        def __init__(self, *args, **kwargs) -> None:
+            kwargs["transport"] = httpx.MockTransport(fake)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", _Client)
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("AGNES_SERVER", "http://agnes.test")
+    monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
+    return fake
+
+
+def test_update_refusal_lists_each_finding_and_json_keeps_the_detail(runner, server, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    detail = {
+        "error": "invalid_queries",
+        "message": "2 queries in this artifact cannot be published",
+        "findings": [
+            {"index": 0, "name": "by_country", "error": "at most 20 parameters are allowed"},
+            {"index": 1, "error": "names a remote table"},
+        ],
+    }
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(422, json={"detail": detail})
+    base = ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"]
+    result = runner.invoke(app, base)
+    assert result.exit_code == 1
+    assert "  by_country: at most 20 parameters are allowed" in result.stderr.splitlines()
+    assert "  #1: names a remote table" in result.stderr.splitlines()
+    result = runner.invoke(app, [*base, "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {**detail, "status": 422}
+    unavailable = {"error": "requires_postgres_backend", "feature": "artifacts", "detail": "Needs Postgres"}
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(501, json=unavailable)
+    result = runner.invoke(app, [*base, "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {
+        "error": "requires_postgres_backend",
+        "feature": "artifacts",
+        "message": "Needs Postgres",
+        "status": 501,
+    }
+    invalid = [{"loc": ["body", "title"], "msg": "String should have at most 500 characters"}]
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(422, json={"detail": invalid})
+    result = runner.invoke(app, base)
+    assert result.exit_code == 1
+    assert "  body.title: String should have at most 500 characters" in result.stderr.splitlines()
+    result = runner.invoke(app, [*base, "--json"])
+    assert json.loads(result.stdout)["errors"] == invalid
+
+
 def test_data_shows_manifest(runner, api):
     api.route(
         "GET",
@@ -1038,3 +1108,54 @@ def test_create_sends_the_queries_file_and_never_drops_fetches(runner, api, tmp_
     result = runner.invoke(app, ["artifact", "create", "--markdown", str(page), "--queries", str(bundle)])
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["json"]["queries"] == sent
+
+
+def test_query_repeats_a_param_into_a_list_and_list_colon_sends_an_empty_one(runner, api):
+    api.route(
+        "POST",
+        "/api/artifacts/p1/data/q1/runs",
+        httpx.Response(200, json={"status": "ready", "columns": ["n"], "rows": [[1]], "error": None}),
+    )
+    repeated = runner.invoke(
+        app,
+        ["artifact", "query", "p1", "q1", "--param", "accounts=B", "--param", "accounts=A", "--param", "ids=int:7"],
+    )
+    assert repeated.exit_code == 0, repeated.output
+    assert api.calls[-1][2]["json"] == {"params": {"accounts": ["B", "A"], "ids": 7}}
+    emptied = runner.invoke(app, ["artifact", "query", "p1", "q1", "--param", "accounts=list:"])
+    assert emptied.exit_code == 0, emptied.output
+    assert api.calls[-1][2]["json"] == {"params": {"accounts": []}}
+    mixed = runner.invoke(app, ["artifact", "query", "p1", "q1", "--param", "a=list:", "--param", "a=x"])
+    assert mixed.exit_code != 0 and "list:" in mixed.output
+    prefixed = runner.invoke(app, ["artifact", "query", "p1", "q1", "--param", "tag=list:active"])
+    assert prefixed.exit_code == 0, prefixed.output
+    assert api.calls[-1][2]["json"] == {"params": {"tag": "list:active"}}
+
+
+def test_data_status_prints_the_servers_withheld_and_failed_lists(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/live-data-status",
+        httpx.Response(
+            200,
+            json={
+                "mode": "shared",
+                "version": 2,
+                "scope": "shared",
+                "reason": None,
+                "queries": [{"name": "rev", "state": "withheld"}, {"name": "tickets", "state": "ready"}],
+                "withheld": ["rev"],
+                "failed_updates": ["tickets"],
+                "not_computed": [],
+                "last_error": {"query": "tickets", "code": "refresh_failed", "message": "The last refresh failed."},
+                "refresh": {"state": "running"},
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "data-status", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "withheld: rev" in result.output
+    assert "failed updates: tickets" in result.output
+    assert "last error: tickets: The last refresh failed." in result.output
+    assert "refresh: running" in result.output
+    assert result.output.rstrip().endswith("source: server")

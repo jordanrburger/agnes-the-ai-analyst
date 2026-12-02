@@ -1,5 +1,6 @@
+import type { ReadPrivateDocumentQuery } from './PrivateDocumentAnswers'
 import type { ApiClient } from '../../api/client'
-import { ChatThinking, chatReading } from '../../patterns'
+import { ChatThinking, ChatTimeMark, chatReading } from '../../patterns'
 import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel, activityMoment } from './activityLabel'
@@ -16,10 +17,11 @@ import {
 } from './AssistantMessage'
 import type { Citations } from './citation'
 import { ContextClearedDivider } from './ContextClearedDivider'
+import { ContinuedFromDivider } from './ContinuedFromDivider'
 import { AdminChangeDoneRow } from './AdminChangeDoneRow'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
-import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
+import type { ChatNotice, ContinuedFrom, TranscriptItem, TranscriptState } from './model'
 import { askedBefore, questionBefore, replyAfter } from './answerHandoff'
 import type { DocumentPreview } from './documentPreview'
 import type { PinToHome } from './pinHome'
@@ -41,7 +43,9 @@ import type { ConversationalAgentsClient } from '../conversational-agents/api'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
 import type { PackageAccessClient } from '../package-access/api'
+import { timeMarks } from './timeMarks'
 import { UserMessage, type Viewer } from './UserMessage'
+import { AnswerBubblesContext } from './TextBubble'
 import { PICKED_PREFIX } from '../chat-connections/pickedCards'
 
 const OLDER_TRIGGER_PX = 160
@@ -72,6 +76,7 @@ export interface TranscriptProps {
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
   workflowRunCards?: WorkflowRunCardClient
+  readPrivateDocumentQuery?: ReadPrivateDocumentQuery
   packageAccess?: PackageAccessClient
   fileChips: FileChipsContext | null
   citations: Citations | null
@@ -86,6 +91,9 @@ export interface TranscriptProps {
   canFixAnswer?: boolean
   resultOnly?: boolean
   waitingLabel?: string | null
+  onContinueTopic?: (turnId: string) => void
+  onOpenContinuedSource?: (continued: ContinuedFrom) => void
+  answerBubbles?: boolean
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -118,9 +126,11 @@ const itemKey = (item: TranscriptItem | undefined) =>
       ? item.notice.id
       : item.kind === 'cleared'
         ? `cleared-${item.cleared.id}`
-        : item.kind === 'admin_change_done'
-          ? `admin-change-done-${item.requestId}`
-          : item.message.id
+        : item.kind === 'continued'
+          ? `continued-${item.continued.id}`
+          : item.kind === 'admin_change_done'
+            ? `admin-change-done-${item.requestId}`
+            : item.message.id
     : ''
 
 const POINTER_FOCUS_MS = 100
@@ -157,6 +167,7 @@ export const Transcript = ({
   conversationalAgents,
   chatConnections,
   workflowRunCards,
+  readPrivateDocumentQuery,
   packageAccess,
   fileChips,
   citations,
@@ -169,8 +180,11 @@ export const Transcript = ({
   onRunDetails,
   onBadAnswer,
   canFixAnswer = false,
+  onContinueTopic,
+  onOpenContinuedSource,
   resultOnly = false,
   waitingLabel = null,
+  answerBubbles = false,
 }: TranscriptProps) => {
   const tail = state.items[state.items.length - 1]
   const busy =
@@ -204,6 +218,7 @@ export const Transcript = ({
     [state.items, state.liveStanding],
   )
   const exchanges = useMemo(() => exchangePlan(state.items), [state.items])
+  const marks = useMemo(() => timeMarks(state.items), [state.items])
   const placedRuns = useMemo(
     () =>
       placeRuns(
@@ -321,6 +336,16 @@ export const Transcript = ({
     if (item.kind === 'admin_change_done') {
       return <AdminChangeDoneRow key={itemKey(item)} item={item} />
     }
+    if (item.kind === 'continued') {
+      const continued = item.continued
+      return (
+        <ContinuedFromDivider
+          key={itemKey(item)}
+          continued={continued}
+          onView={onOpenContinuedSource ? () => onOpenContinuedSource(continued) : null}
+        />
+      )
+    }
     if (item.kind === 'notice') {
       return (
         <NoticeRow
@@ -374,9 +399,6 @@ export const Transcript = ({
           }
           identity={identity}
           onFeedback={onFeedback}
-          onAskAgain={
-            !message.producerRunId && index === lastAnswer && onAskAgain ? onAskAgain : undefined
-          }
           latest={index === lastAnswer}
           failed={
             message.status === 'failed' ||
@@ -399,6 +421,7 @@ export const Transcript = ({
           conversationalAgents={conversationalAgents}
           chatConnections={chatConnections}
           workflowRunCards={workflowRunCards}
+          readPrivateDocumentQuery={readPrivateDocumentQuery}
           packageAccess={packageAccess}
           chatId={notes.chatId ?? undefined}
           fileChips={fileChips ?? undefined}
@@ -409,6 +432,11 @@ export const Transcript = ({
           pinToHome={pinToHome}
           onBadAnswer={onBadAnswer}
           canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}
+          onContinueTopic={
+            onContinueTopic && message.turnId && !message.producerRunId
+              ? () => onContinueTopic(message.turnId!)
+              : undefined
+          }
           resultOnly={resultOnly}
           exchangeAt={
             rowsAt && rowsAt.size > 0
@@ -433,7 +461,7 @@ export const Transcript = ({
     )
   }
 
-  return (
+  const frame = (
     <div className="chat-transcript-frame tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
       <div
         ref={ref}
@@ -443,6 +471,7 @@ export const Transcript = ({
           if (hidden > (hideAbove ? clearedAt : 0)) flush()
           else if (hasOlder && !hideAbove) onOlder()
         }}
+        data-answer-bubbles={answerBubbles ? '' : undefined}
         className={`chat-gutter chat-transcript tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
         tabIndex={scrollable ? 0 : -1}
@@ -475,6 +504,7 @@ export const Transcript = ({
           {shown.map((item, offset) => (
             <Fragment key={itemKey(item)}>
               {cardsAt(offset + from)}
+              {marks.has(offset + from) && <ChatTimeMark value={marks.get(offset + from) ?? ''} />}
               {renderItem(item, offset + from)}
             </Fragment>
           ))}
@@ -495,5 +525,8 @@ export const Transcript = ({
         className="chat-jump-latest tw:absolute tw:bottom-2 tw:left-1/2 tw:-translate-x-1/2"
       />
     </div>
+  )
+  return (
+    <AnswerBubblesContext.Provider value={answerBubbles}>{frame}</AnswerBubblesContext.Provider>
   )
 }

@@ -10,13 +10,15 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.account_email_changes import AccountEmailChange
+from src.models.account_merges import AccountMerge
 from src.models.admin_queue_notification_state import AdminQueueNotificationState
 from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
 from src.models.sharing_rules import AgentExchangePolicy
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.computers import Computer, ComputerAssignment, ComputerLogin, ComputerRecording
-from src.models.render import ArtifactPreview, RenderEvidence, RenderJob
+from src.models.render import ArtifactPreview, DataAppScreenshot, RenderEvidence, RenderJob
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
@@ -50,6 +52,7 @@ from src.models.artifact_guests import (
     ArtifactGuestInvite,
 )
 from src.models.artifact_ownership_transfers import ArtifactOwnershipTransfer
+from src.models.artifact_prepared_numbers import ArtifactPreparedConsent, ArtifactPreparedResult
 from src.models.artifact_reader_drafts import ArtifactReaderDraft
 from src.models.artifact_response_receipts import ArtifactResponseReceipt
 from src.models.artifact_thumbs import ArtifactThumb
@@ -123,13 +126,22 @@ from src.models.client_sessions import (
     OtlpInboxRow,
     TelemetryBatch,
 )
-from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
+from src.models.collections import (
+    CorpusChunk,
+    CorpusFile,
+    CorpusFileEvent,
+    CorpusFileSource,
+    DocumentReaderAccess,
+    DocumentReaderFile,
+    DocumentReaderWorkbook,
+    DocumentSourceCollection,
+    FileCorpus,
+)
 from src.models.company_decisions import CompanyDecision, DecisionOffer
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.agent_flags import AgentFlag
 from src.models.data_app_collaborators import DataAppCollaborator
-from src.models.data_app_signals import DataAppSignal, DataAppSignalFollow, DataAppSignalReport
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
 from src.models.access_policy_writers import AccessPolicyWriter
@@ -199,9 +211,17 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.data_package_quality_reports import DataPackageQualityReport
-from src.models.brain_pages import BrainArea, BrainAssignment, BrainCommentLink, BrainPageState, BrainRestructure, BrainTopic
+from src.models.brain_pages import (
+    BrainArea,
+    BrainAssignment,
+    BrainCommentLink,
+    BrainPageState,
+    BrainRestructure,
+    BrainTopic,
+)
 from src.models.home_pins import HomePin
 from src.models.nav_pins import NavPin
+from src.models.app_menu_sections import AppMenuSection
 from src.models.monitoring import (
     MonitoringDeliveryReceipt,
     MonitoringEvaluation,
@@ -258,6 +278,15 @@ from src.models.improvement_proposals import ImprovementProposal, ImprovementPro
 from src.models.mcp_source_instructions import MCPSourceInstructions
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
+from src.models.brain_score import (
+    BrainScoreAttempt,
+    BrainScoreExpectation,
+    BrainScoreExpectationHistory,
+    BrainScorePersona,
+    BrainScoreQuestion,
+    BrainScoreRun,
+    BrainScoreSet,
+)
 from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
 from src.models.memory_detection_runs import MemoryDetectionRun
 from src.models.memory_items import (
@@ -273,6 +302,7 @@ from src.models.memory_signals import (
     MemoryQuestionAsk,
     MemorySignal,
     MemorySignalCapture,
+    MemorySignalPlacement,
 )
 from src.models.misc import (
     NewsTemplate,
@@ -351,7 +381,13 @@ from src.models.session_topics import (
 from src.models.share_requests import ShareRequest
 from src.models.connection_access_requests import ConnectionAccessRequest
 from src.models.package_access_requests import PackageAccessRequest
-from src.models.embedding_serving import CorpusChunkVector, EmbeddingServing, KnowledgeRepositoryChunkVector
+from src.models.embedding_serving import (
+    CorpusChunkReuse,
+    CorpusChunkVector,
+    EmbeddingFill,
+    EmbeddingServing,
+    KnowledgeRepositoryChunkVector,
+)
 from src.models.sharepoint_access import SpContentDependency
 from src.models.sharepoint_state import (
     SharepointConnectionState,
@@ -491,6 +527,8 @@ __all__ = [
     "WalletNotice",
     "WalletPurchase",
     "AccessPolicyRevision",
+    "AccountEmailChange",
+    "AccountMerge",
     "Agent",
     "AgentArtifact",
     "AgentCredential",
@@ -501,6 +539,7 @@ __all__ = [
     "ComputerLogin",
     "ComputerRecording",
     "ArtifactPreview",
+    "DataAppScreenshot",
     "RenderEvidence",
     "RenderJob",
     "AgentContact",
@@ -557,6 +596,8 @@ __all__ = [
     "ArtifactWorkingCopy",
     "ArtifactReaderDraft",
     "ArtifactResponseReceipt",
+    "ArtifactPreparedConsent",
+    "ArtifactPreparedResult",
     "ArtifactThumb",
     "ArtifactSheetDraft",
     "ArtifactSheetDraftChange",
@@ -613,13 +654,14 @@ __all__ = [
     "CorpusFile",
     "CorpusFileEvent",
     "CorpusFileSource",
+    "DocumentReaderAccess",
+    "DocumentReaderFile",
+    "DocumentReaderWorkbook",
+    "DocumentSourceCollection",
     "Correction",
     "DataApp",
     "AgentFlag",
     "DataAppCollaborator",
-    "DataAppSignal",
-    "DataAppSignalFollow",
-    "DataAppSignalReport",
     "KnowledgeRepository",
     "KnowledgeRepositoryChunk",
     "KnowledgeRepositoryFile",
@@ -695,6 +737,7 @@ __all__ = [
     "BrainTopic",
     "HomePin",
     "NavPin",
+    "AppMenuSection",
     "MonitoringDeliveryReceipt",
     "MonitoringEvaluation",
     "MonitoringEvaluationRequest",
@@ -735,6 +778,13 @@ __all__ = [
     "MarketplacePluginHistory",
     "MarketplacePluginVersionEvent",
     "MarketplaceRegistry",
+    "BrainScoreAttempt",
+    "BrainScoreExpectation",
+    "BrainScoreExpectationHistory",
+    "BrainScorePersona",
+    "BrainScoreQuestion",
+    "BrainScoreRun",
+    "BrainScoreSet",
     "MemoryCheck",
     "MemoryCheckAttempt",
     "MemoryCheckEvaluation",
@@ -752,6 +802,7 @@ __all__ = [
     "MemoryQuestionAsk",
     "MemorySignal",
     "MemorySignalCapture",
+    "MemorySignalPlacement",
     "MetricDefinition",
     "NewsTemplate",
     "Notification",
@@ -826,7 +877,9 @@ __all__ = [
     "ShareRequest",
     "ConnectionAccessRequest",
     "PackageAccessRequest",
+    "CorpusChunkReuse",
     "CorpusChunkVector",
+    "EmbeddingFill",
     "EmbeddingServing",
     "KnowledgeRepositoryChunkVector",
     "SharepointConnectionState",

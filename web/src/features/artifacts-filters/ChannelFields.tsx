@@ -107,7 +107,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
             <p className={NOTE}>
               Created {draft.created.name} and selected it.{' '}
               <AppLink href={`/agents?open=${encodeURIComponent(draft.created.id)}`}>
-                Review it in the agent builder
+                Review the agent
               </AppLink>
             </p>
           )}
@@ -118,7 +118,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
               <p className={NOTE}>
                 An agent reads each change and tells you what it means. You have none yet — one
                 click creates <strong>Artifact watcher</strong> with this instruction and selects it
-                here. You can fine-tune it later in the agent builder.
+                here. You can fine-tune it later on the Agents page.
               </p>
               <p className="tw:m-0 tw:text-sm tw:italic">{DEFAULT_INSTRUCTION}</p>
               <div className="tw:flex tw:flex-wrap tw:gap-2">
