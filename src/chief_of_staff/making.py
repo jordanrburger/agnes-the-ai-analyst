@@ -64,7 +64,7 @@ def making_section(agent_row: dict[str, Any]) -> str:
         if not provisioning.is_chief_of_staff(agent_row) or not available():
             return ""
     except Exception:
-        log.warning("chief of staff: making section unavailable for %s", agent_row.get("id"), exc_info=True)
+        log.warning("default agent: making section unavailable for %s", agent_row.get("id"), exc_info=True)
         return ""
     craft = craft_text()
     if not craft:
