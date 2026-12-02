@@ -55,6 +55,17 @@ jobs:
           set -euo pipefail
           python3 scripts/release_cut.py --version "$VERSION" --dry-run --json > /dev/null
 
+      - name: Refuse a week whose release branch exists
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          BRANCH="release/$(sed -E 's/^([0-9]+)\.([0-9]+)\..*/\1.\2/' <<< "$VERSION")"
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+            echo "::error::$BRANCH exists already, so a later version of its week is a patch on that branch (release_cut.py --patch), never a cut from main. To run more of main on one instance before the next week's release, pin a main build instead: docs/RELEASING.md § A later version of a week"
+            exit 1
+          fi
+
       - name: Refuse while a release-branch cut is not merged back
         run: |
           set -euo pipefail

@@ -324,6 +324,30 @@ A patch that carries an Alembic revision whose parent is not the release's head
 first lifts it on `main`: see
 [`migrations.md`](migrations.md#a-migration-a-patch-release-carries).
 
+### A later version of a week
+
+Once `release/YYYY.W` exists, every later version of week `W` is a patch on
+that branch (`release_cut.py --patch`), never a cut from `main`.
+`daily-cut.yml` and `release-branch-cut.yml` both refuse a week-`W` version
+while the branch exists. A cut from `main` in that week would share the
+version numbers with the branch but not its code: in 2026.49, `.0` to `.5`
+lived on `release/2026.49` while `.7` and `.8` were cut from `main`, so the
+next patch of the branch could not take a number in order and the next
+release had to be tested from both lines.
+
+To get changes onto one instance before the next week's release, pick one of:
+
+| Option | What | When |
+|---|---|---|
+| A. A pinned `main` build | A `rel-dev-trial-*` fleet manifest of one `main` build (`stable-YYYY.MM.N`), pinned on the instance with `release_channel = "none"`; outside the fleet, the instance pins that build's image. No version, no tag. | Preferred when a patch would carry too many commits or migrations. |
+| B. `follow_tag` | The instance follows `daily`, `stable` or a `dev-*` tag (`release_channel = "none"`, `auto_upgrade = true`) and runs whatever that tag names. | Test and internal instances only: nothing tests what it pulls. |
+| D. A patch | Cherry-picks on `release/YYYY.W`, cut with `release_cut.py --patch`; a migration it carries is lifted on `main` first. | A few fixes. |
+
+With A or B the instance has every migration of that build: it cannot go back
+to the release line and rejoins its channel with the next week's release. The
+fleet procedure for each is keboola/agnes-fleet's `agnes-release` skill,
+`references/hotfix.md`.
+
 ### Ticket before PR creation
 
 Before an agent opens any PR, including a draft or a manual release-cut,
@@ -742,6 +766,8 @@ cut PR above.
 
 See § The version: `YYYY.W.P` above: this week's year and week, and `P` one
 above the highest `vYYYY.W.*` tag of the week (0 when there is none).
+While `release/YYYY.W` exists, the week has no cut from `main` left:
+see § A later version of a week.
 `scripts/release_cut.py` reads the CURRENT version straight out of
 `pyproject.toml` and refuses one that is not above it — since only the cut PR
 itself ever writes that field, there is no drift to reconcile.
