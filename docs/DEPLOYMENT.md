@@ -1345,6 +1345,31 @@ on either image, so an upload containing one is refused in the response rather
 than accepted and rejected afterwards. Mail exported as `.eml` works
 everywhere.
 
+### Moving Collections to a model server
+
+On an instance with stored built-in vectors, setting `search.embeddings.url` and
+`.model` starts a fill: search keeps the built-in model until the new vectors are
+there ([Configuration](CONFIGURATION.md)). For more than a million chunks:
+
+1. Upgrade with the endpoint unset and wait until the Postgres row
+   `embedding_serving` with `key = 'search'` and `model = 'builtin'` exists (any
+   search or run of `corpus-chunks-embed` writes it). The instance then cannot be
+   taken for one that already uses an endpoint.
+2. Check that `idx_corpus_chunks_missing_embedding` exists and is valid; the
+   upgrade skips it on a large table and logs the `CREATE INDEX CONCURRENTLY`
+   statement. Without it the job keeps walking the whole table after the switch.
+3. Plan the disk: a vector goes beside the old one where a chunk already has one,
+   about 4 KB per chunk for 1024 dimensions. Old vectors are not removed after
+   the switch. Keep the `search_index_mirror` switch off while an instance moves
+   this way: the search index does not yet copy these vectors correctly. Nothing
+   reads Collections from that index.
+4. Set the endpoint. Progress is the table `embedding_fill` (`after_id` is the
+   position, `found` the chunks embedded in this pass); `done` means a full pass
+   found nothing left.
+
+Rolling the application back to an earlier version after the switch makes it
+embed again, in place, the chunks whose new vector is stored beside the old one.
+
 ## Which path should I pick?
 
 | | Terraform | Docker Compose |
