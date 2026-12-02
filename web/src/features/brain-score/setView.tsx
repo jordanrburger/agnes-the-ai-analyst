@@ -119,7 +119,7 @@ export function setHeader(set: SetDetail, ctx: SetHeaderContext): DetailHeader {
         : undefined
   return {
     title: set.set.title,
-    crumbs: [{ href: '/knowledge/score', label: 'Brain Score' }],
+    back: { href: '/knowledge/score', label: 'Brain Score' },
     subtitle,
     status: ctx.activeRun
       ? { tone: 'running', label: `Running · ${doneOf(ctx.activeRun)}` }
