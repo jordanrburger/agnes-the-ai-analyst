@@ -348,6 +348,8 @@ _COMPUTER_RUNNER_RETRY_DELAYS = (2.0, 5.0, 10.0)
 _PREWARM_COOLDOWN_SECONDS = 30.0
 _PREWARM_STARTUP_SECONDS = 60.0
 _PREWARM_IDLE_SECONDS = 60.0
+HAND_WARM_SECONDS = 30 * 60.0
+HAND_WARM_POLL_SECONDS = 15.0
 
 _ARTIFACT_STATE_RECHECK_S = 0.25
 
@@ -1974,6 +1976,7 @@ class ChatManager:
         self._config = config
         self._live: dict[str, LiveSession] = {}
         self._computer_spawns: set[str] = set()
+        self._hand_warm_until: dict[str, float] = {}
         self._idle_task: asyncio.Task | None = None
         #: Set by :meth:`shutdown` before it snapshots the live sessions —
         #: see :class:`ChatShuttingDown`. Never cleared: a manager whose
@@ -4205,11 +4208,26 @@ class ChatManager:
     def list_live(self) -> list[LiveSession]:
         return list(self._live.values())
 
+    def keep_warm_for_hand(self, chat_id: str, seconds: float = HAND_WARM_SECONDS) -> None:
+        self._hand_warm_until[chat_id] = time.monotonic() + seconds
+
+    def release_hand_warmth(self, chat_id: str) -> None:
+        self._hand_warm_until.pop(chat_id, None)
+
+    def _hand_warm(self, chat_id: str) -> bool:
+        until = self._hand_warm_until.get(chat_id)
+        if until is None:
+            return False
+        if time.monotonic() < until:
+            return True
+        self._hand_warm_until.pop(chat_id, None)
+        return False
+
     async def release_idle_on_computer(self, computer_id: str) -> None:
         for chat_id, live in list(self._live.items()):
             if self._live_computer_id(live) != computer_id or live.state == SessionState.DEAD:
                 continue
-            if live.turn_in_flight:
+            if live.turn_in_flight or self._hand_warm(chat_id):
                 continue
             try:
                 if live.state == SessionState.ACTIVE:
@@ -6382,6 +6400,8 @@ class ChatManager:
         # window elapses — the existing detach-linger/reaper machinery is
         # unchanged, only the sleep duration's canonical knob is renamed.
         await asyncio.sleep(self._config.idle_grace_seconds)
+        while self._hand_warm(live.chat_id) and not live.sinks and live.state == SessionState.ACTIVE:
+            await asyncio.sleep(HAND_WARM_POLL_SECONDS)
         if live.sinks or live.state != SessionState.ACTIVE:
             return  # a sink came back, or state already changed
         await self._pause_live(live)
@@ -15430,7 +15450,11 @@ class ChatManager:
                 to_kill.append((chat_id, "max_session_seconds"))
                 continue
             # Idle TTL: last_activity recency check.
-            if not live._resume_lock.locked() and (now - live.last_activity).total_seconds() > idle_cutoff:
+            if (
+                not live._resume_lock.locked()
+                and not self._hand_warm(chat_id)
+                and (now - live.last_activity).total_seconds() > idle_cutoff
+            ):
                 if self._config.on_detach != "pause":
                     # Same exemption as the pause branch below, extended to
                     # kill mode (#2834 / TEAG-215): idle_ttl_seconds and
@@ -15483,6 +15507,7 @@ class ChatManager:
                 and live.state in (SessionState.ACTIVE, SessionState.IDLE)
                 and not live.turn_in_flight
                 and not live._resume_lock.locked()
+                and not self._hand_warm(chat_id)
                 and (datetime.now(UTC) - live.last_activity).total_seconds() > idle_cutoff
             ):
                 try:

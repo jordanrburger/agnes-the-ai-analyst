@@ -4,8 +4,8 @@ import asyncio
 import hashlib
 import http.server
 import json
-import time
 import threading
+import time
 import uuid
 
 import pytest
@@ -116,9 +116,7 @@ def test_first_visit_creates_the_default_computer(world):
     rows = world.http.get("/api/v1/computers", headers=world.owner).json()
     assert [(r["name"], r["is_default"], r["status"]) for r in rows] == [("My computer", True, "stopped")]
     cid = rows[0]["id"]
-    assert rows[0]["view_path"] == (
-        f"/computers/{cid}/view/vnc.html?autoconnect=1&resize=scale&path=computers/{cid}/view/websockify"
-    )
+    assert rows[0]["view_path"] == (f"/computers/{cid}/view/agnes-screen.html?path=computers/{cid}/view/websockify")
     assert len(world.http.get("/api/v1/computers", headers=world.owner).json()) == 1
 
 
@@ -490,6 +488,16 @@ def test_view_relay_passes_ordinary_paths_unchanged(world, upstream, path):
     row = make(world, status="running")
     assert world.http.get(f"/computers/{row['id']}/view/{path}", headers=world.owner).status_code == 200
     assert upstream[0]["path"] == f"/computers/{row['incus_name']}/proxy/6080/{path}"
+
+
+@pytest.mark.parametrize("path", ["agnes-screen.html", "screen-2/agnes-screen.html"])
+def test_view_serves_its_own_screen_page_without_the_computer(world, upstream, path):
+    row = make(world, status="running")
+    response = world.http.get(f"/computers/{row['id']}/view/{path}?path=x", headers=world.owner)
+    assert response.status_code == 200
+    assert "import RFB from './core/rfb.js'" in response.text
+    assert upstream == []
+    assert world.http.get(f"/computers/{row['id']}/view/{path}", headers=world.other).status_code == 404
 
 
 @pytest.mark.parametrize("path", ["a/../b", "a?x=1", "a\\b", "%2e%2e/x", "a#b", "a%00"])

@@ -1,6 +1,6 @@
 import { ChatProcess } from '../../patterns'
 import { computersAvailable } from '../computers/api'
-import { HandRequestStep, isHandRequestTool } from '../computers/HandRequestStep'
+import { HandRequestStep, isHandRequestTool, type HandAsker } from '../computers/HandRequestStep'
 import type { ToolPart } from './model'
 import { ProgressLine } from './ProgressLine'
 import { semanticWarnings } from './toolText'
@@ -16,6 +16,8 @@ export const StepRun = (props: {
   recovered: boolean
   failed?: boolean
   quietDocumentErrors?: boolean
+  chatId?: string
+  asker?: HandAsker
 }) => {
   const handsOn = computersAvailable()
   const hands = handsOn ? props.parts.filter((part) => isHandRequestTool(part.tool)) : []
@@ -27,7 +29,13 @@ export const StepRun = (props: {
     <ChatProcess>
       {group}
       {hands.map((part) => (
-        <HandRequestStep key={part.tool_use_id} args={part.args} />
+        <HandRequestStep
+          key={part.tool_use_id}
+          args={part.args}
+          result={part.result}
+          follow={{ sessionId: props.chatId, agentId: props.asker?.seed }}
+          asker={props.asker}
+        />
       ))}
     </ChatProcess>
   )

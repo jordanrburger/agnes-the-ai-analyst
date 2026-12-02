@@ -47,7 +47,7 @@ def view_port_index(path: str) -> tuple[int | None, str]:
 
 def view_path(computer_id: str, index: int | None = None) -> str:
     base = f"/computers/{computer_id}/view/" + (f"screen-{index}/" if index else "")
-    return f"{base}vnc.html?autoconnect=1&resize=scale&path={base[1:]}websockify"
+    return f"{base}agnes-screen.html?path={base[1:]}websockify"
 
 
 def _guest(computer: dict, cmd: list[str], timeout: int) -> tuple[int, bytes, bytes]:

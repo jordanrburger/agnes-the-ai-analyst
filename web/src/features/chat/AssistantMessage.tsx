@@ -414,6 +414,8 @@ export const AssistantMessage = ({
           recovered={recovered}
           failed={failed}
           quietDocumentErrors={documentErrorShown}
+          chatId={chatId}
+          asker={identity}
         />
       )}
     </>

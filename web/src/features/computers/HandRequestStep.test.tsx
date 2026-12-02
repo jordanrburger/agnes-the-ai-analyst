@@ -2,38 +2,56 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { onDockOpen } from './dock'
-import { HandRequestStep, isHandRequestTool } from './HandRequestStep'
+import { askedAt, HandRequestStep, isHandRequestTool } from './HandRequestStep'
+
+const SCREEN = {
+  agent_id: 'a1',
+  agent_name: 'Shopper',
+  session_id: 's1',
+  display: ':100',
+  view_path:
+    '/computers/c1/view/screen-1/agnes-screen.html?path=computers/c1/view/screen-1/websockify',
+}
 
 const computer = (fields: object) => ({
   id: 'c1',
   name: 'My computer',
   status: 'running',
+  ready: true,
   is_default: true,
   browser: true,
   held: false,
   hand_request: null,
+  view_path: '/computers/c1/view/agnes-screen.html?path=computers/c1/view/websockify',
+  screens: [SCREEN],
   ...fields,
 })
 
-const OPEN = { hand_request: { reason: 'Sign in', requested_at: 'r1' } }
+const OPEN = { hand_request: { reason: 'Tick the check', session_id: 's1', requested_at: 'r1' } }
 
-function show(fields: object) {
+function show(fields: object, result?: unknown) {
   const calls: string[] = []
+  let held = false
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? 'GET'} ${url}`)
-      return new Response(
-        JSON.stringify(computer(url.endsWith('/take-control') ? { held: true } : fields)),
-        { status: 200 },
-      )
+      if (url.endsWith('/take-control')) held = true
+      const body = held
+        ? computer({ ...fields, held: true, held_screen: SCREEN })
+        : computer(fields)
+      return new Response(JSON.stringify(body), { status: 200 })
     }),
   )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <HandRequestStep args={{ computer_id: 'c1', reason: 'Sign in' }} />
+      <HandRequestStep
+        args={{ computer_id: 'c1', reason: 'Tick the check' }}
+        result={result}
+        follow={{ sessionId: 's1', agentId: 'a1' }}
+        asker={{ name: 'Shopper', seed: 'a1' }}
+      />
     </QueryClientProvider>,
   )
   return calls
@@ -41,44 +59,34 @@ function show(fields: object) {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  window.sessionStorage.clear()
 })
 
 describe('HandRequestStep', () => {
-  it('knows the tool by its bare name', () => {
+  it('knows the tool by its bare name and reads the request time from its result', () => {
     expect(isHandRequestTool('mcp__agnes-foundation__computer_request_person')).toBe(true)
     expect(isHandRequestTool('Bash')).toBe(false)
+    expect(askedAt(JSON.stringify({ hand_request: { requested_at: 'r1' } }))).toBe('r1')
+    expect(askedAt([{ type: 'text', text: '{"hand_request":{"requested_at":"r2"}}' }])).toBe('r2')
   })
 
-  it('offers an enabled Take control that takes control and opens the dock', async () => {
-    const opened: string[] = []
-    const stop = onDockOpen((id) => opened.push(id))
+  it('shows the agent screen in the conversation and takes control of it there', async () => {
     const calls = show(OPEN)
-    const take = await screen.findByRole('button', { name: /take control/i })
-    expect(take).toBeEnabled()
-    await userEvent.click(take)
-    await waitFor(() => expect(calls.some((call) => call.endsWith('/take-control'))).toBe(true))
-    await waitFor(() => expect(opened).toEqual(['c1']))
-    stop()
+    expect(await screen.findByTitle('Screen of Shopper')).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: /take control/i }))
+    await waitFor(() =>
+      expect(calls.some((call) => call === 'POST /api/v1/computers/c1/take-control')).toBe(true),
+    )
+    expect(await screen.findByRole('button', { name: /hand back/i })).toBeInTheDocument()
   })
 
-  it('hides the actions once the owner took control', async () => {
-    const calls = show({ held: true })
-    await waitFor(() => expect(calls.length).toBeGreaterThan(0))
-    await waitFor(() => expect(screen.queryByRole('button')).toBeNull())
-    expect(screen.getByText(/took control/i)).toBeInTheDocument()
-  })
-
-  it('hides the actions once the request is gone', async () => {
-    const calls = show({})
-    await waitFor(() => expect(calls.length).toBeGreaterThan(0))
-    await waitFor(() => expect(screen.getByText(/handed back/i)).toBeInTheDocument())
-    expect(screen.queryByRole('button')).toBeNull()
-  })
-
-  it('stops offering the action after Not now', async () => {
-    show(OPEN)
-    await userEvent.click(await screen.findByRole('button', { name: /not now/i }))
+  it('folds once the screen is handed back', async () => {
+    show({})
+    expect(await screen.findByText(/needed your hand · handed back/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /take control/i })).toBeNull()
+  })
+
+  it('folds an older request when a newer one is open', async () => {
+    show(OPEN, { hand_request: { requested_at: 'r0' } })
+    expect(await screen.findByText(/handed back/i)).toBeInTheDocument()
   })
 })

@@ -1000,7 +1000,11 @@ def _vault_extension_config(home: str) -> str | None:
             {
                 "browser": {
                     "launchOptions": {
-                        "args": [f"--disable-extensions-except={target}", f"--load-extension={target}"],
+                        "args": [
+                            f"--disable-extensions-except={target}",
+                            f"--load-extension={target}",
+                            "--hide-crash-restore-bubble",
+                        ],
                         "ignoreDefaultArgs": ["--disable-extensions"],
                     }
                 }
