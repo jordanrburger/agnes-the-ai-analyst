@@ -164,12 +164,20 @@ def asks_owner(row: Mapping[str, Any]) -> bool:
     return not (row.get("trigger_kind") == "schedule" and row.get("triggered_by_user_id"))
 
 
+_FIX_REQUESTS = {
+    "approvals": "Allow the tool {tool} for your unattended runs. Your last run stopped because it needed it.",
+    "approvals_any": "Which tools do you need me to allow for your unattended runs?",
+    "execution": "Raise your run budget. Your last run stopped because it used it up.",
+    "boundaries": "What is your monthly token cap, and how much of it is left?",
+}
+
+
 #: What fixes a failed or waiting run, by the code it ended with — the "Fix →"
 #: beside every failure on the Schedules tab. Each entry is
 #: ``(kind, label, section)``:
 #:
-#: - ``section``: a link into the agent's builder at that section (the owner
-#:   can change what caused it);
+#: - ``section``: a link that opens the agent's chat with a ready request for
+#:   that section (the owner can change what caused it);
 #: - ``retry``: usually temporary — the way out is to try again, via Run now;
 #: - ``admin``: not the owner's to fix — say who can, with no link.
 #:
@@ -220,19 +228,23 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
     agent = agent_id or row.get("agent_id")
     session = row.get("session_id")
 
-    def builder(section: str | None) -> str | None:
+    def builder(section: str | None, tool: str | None = None) -> str | None:
         if not agent:
             return None
-        return f"/agents?open={quote(str(agent), safe='')}" + (f"&section={section}" if section else "")
+        href = f"/agents?open={quote(str(agent), safe='')}"
+        if not section:
+            return href
+        href += f"&section={section}"
+        if tool:
+            href += "&tool=" + quote(tool, safe="")
+        key = "approvals_any" if section == "approvals" and not tool else section
+        return href + "&ask=" + quote(_FIX_REQUESTS[key].format(tool=tool), safe="")
 
     if status == "needs_input" and session:
         return {"kind": "conversation", "label": "Answer it", "href": f"/chat?session={quote(str(session), safe='')}"}
     if status == "needs_attention":
-        href = builder("approvals")
         tool = row.get("attention_tool")
-        if href and tool:
-            # The approvals list opens on this tool rather than on all of them.
-            href += "&tool=" + quote(str(tool), safe="")
+        href = builder("approvals", str(tool) if tool else None)
         return {"kind": "section", "label": "Allow the tool it needed", "href": href}
     action = FIX_ACTIONS.get(str(row.get("error_code") or ""))
     if action is not None:

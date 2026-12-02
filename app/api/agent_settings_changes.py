@@ -1457,11 +1457,7 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
 
 
 def lifecycle_choices() -> list[str]:
-    from app.instance_config import get_agent_builder_retired
-
-    if get_agent_builder_retired():
-        return ["duplicate", "delete"]
-    return ["duplicate", "save_as_template", "delete"]
+    return ["duplicate", "delete"]
 
 
 def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: bool) -> dict[str, Any]:

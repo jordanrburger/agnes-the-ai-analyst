@@ -14,10 +14,10 @@ PLACEHOLDERS_SINCE = datetime(2026, 11, 30, tzinfo=UTC)
 
 def remove_untouched_new_agents(now: datetime | None = None) -> list[str]:
     from app.api.conversational_agents import delete_unused_agent
-    from app.instance_config import get_agent_builder_retired
+    from src.agent_chat_setup import switch as chat_setup
     from src.repositories import agents_repo, use_pg, users_repo
 
-    if not use_pg() or not get_agent_builder_retired():
+    if not use_pg() or not chat_setup.available():
         return []
     cutoff = (now or datetime.now(UTC)) - UNTOUCHED_FOR
     removed: list[str] = []

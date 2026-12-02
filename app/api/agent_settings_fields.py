@@ -619,31 +619,18 @@ def _no_read(agent: dict[str, Any]) -> None:
 
 
 def _action_plan(requested: Any, current: Any, agent: dict[str, Any]) -> str:
-    from app.instance_config import get_agent_builder_retired
-
-    if requested == "save_as_template" and get_agent_builder_retired():
+    if requested == "save_as_template":
         raise _refused("templates_retired", "Agent templates are no longer available.")
     return str(requested)
 
 
 def _action_apply(agent: dict[str, Any], value: str | None, ctx: Ctx) -> None:
-    from app.api.agents_admin import SaveAgentTemplateRequest, delete_agent, duplicate_agent, save_agent_as_template
+    from app.api.agents_admin import delete_agent, duplicate_agent
 
     agent_id = str(agent["id"])
     if value == "duplicate":
         copy = asyncio.run(duplicate_agent(agent_id, ctx.owner, ctx.conn))
         ctx.reveals.append({"label": f"Copy: {copy.name}", "url": _copy_url(str(copy.id))})
-    elif value == "save_as_template":
-        if ctx.request is None:
-            raise NotAvailable("lifecycle")
-        background = BackgroundTasks()
-        asyncio.run(
-            save_agent_as_template(
-                agent_id, SaveAgentTemplateRequest(**ctx.template), background, ctx.request, ctx.owner, ctx.conn
-            )
-        )
-        asyncio.run(background())
-        ctx.reveals.append({"label": f"Template: {agent.get('name')}", "url": "/agents?view=templates"})
     elif value == "delete":
         asyncio.run(delete_agent(agent_id, ctx.owner, ctx.conn))
 
@@ -868,6 +855,4 @@ SETTINGS: dict[str, Setting] = {
 
 
 def _copy_url(agent_id: str) -> str:
-    from app.instance_config import get_agent_builder_retired
-
-    return f"/agents?open={agent_id}" if get_agent_builder_retired() else f"/agents/build?open={agent_id}"
+    return f"/agents?open={agent_id}"

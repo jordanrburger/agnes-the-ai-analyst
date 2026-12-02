@@ -49,9 +49,9 @@ def test_untouched_new_agents_go_after_a_day_and_the_rest_stay(settings_world):
     world.client.put(f"/api/v1/agents/{renamed['id']}", headers=_auth(world.owner), json={"name": "Loads"})
 
     now = datetime.now(UTC)
-    world.flags["agent_builder_retired"] = False
+    world.flags["agent_chat_setup"] = False
     assert remove_untouched_new_agents(now + timedelta(hours=25)) == []
-    world.flags["agent_builder_retired"] = True
+    world.flags["agent_chat_setup"] = True
     assert remove_untouched_new_agents(now + timedelta(hours=23)) == []
     assert remove_untouched_new_agents(now + timedelta(hours=25)) == [untouched["id"]]
     assert agents_repo().get_by_id(untouched["id"])["deleted_at"] is not None

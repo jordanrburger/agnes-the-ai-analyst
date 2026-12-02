@@ -1682,7 +1682,7 @@ def test_an_agent_address_opens_it_beside_the_list(shared_app, path: str, target
     assert r.headers["location"] == target
 
 
-@pytest.mark.parametrize(("path", "is_spa"), [("/agents/build", True), ("/agents/schedules", True)])
+@pytest.mark.parametrize(("path", "is_spa"), [("/agents/schedules", True)])
 def test_the_agents_sub_pages_are_not_agent_addresses(seeded_app_fresh, path: str, is_spa: bool) -> None:
     token = seeded_app_fresh["analyst_token"]
     r = seeded_app_fresh["client"].get(path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
@@ -1705,7 +1705,9 @@ def test_the_default_agents_builder_address_opens_chat(seeded_app_fresh) -> None
     r = get(default["id"])
     assert r.status_code == 302
     assert r.headers["location"] == "/chat"
-    assert get("named-agent").status_code == 200
+    named = get("named-agent")
+    assert named.status_code == 302
+    assert named.headers["location"] == "/agents?open=named-agent"
 
 
 @pytest.mark.parametrize(("focus", "expected"), [(True, "home"), (False, "home-classic")])
@@ -1727,8 +1729,7 @@ def test_page_skeleton_matches_the_home_layout_in_use(
     assert str(spa.page_skeleton("/dashboard")) == expected
 
 
-def test_builder_links_open_the_agent_chat_once_retired(seeded_app, monkeypatch) -> None:
-    from app import switches
+def test_builder_links_open_the_agent_chat(seeded_app) -> None:
     from src.repositories import agents_repo
 
     agents_repo().create(id="retired-agent", owner_user_id="analyst1", name="Named", slug="retired-agent")
@@ -1739,14 +1740,10 @@ def test_builder_links_open_the_agent_chat_once_retired(seeded_app, monkeypatch)
         return r.headers.get("location") if r.status_code in (302, 303, 307) else None
 
     old = "/agents/build?open=retired-agent&section=schedules&schedule=s1"
-    assert location(old) is None
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "agent_builder_retired" else real(name))
-    assert location(old) is None
-    from src.agent_chat_setup import switch as chat_setup
-
-    monkeypatch.setattr(chat_setup, "available", lambda: True)
     assert location(old) == "/agents?open=retired-agent&schedule=s1"
+    assert location("/agents/build?open=retired-agent&ask=Raise%20my%20budget") == (
+        "/agents?open=retired-agent&ask=Raise+my+budget"
+    )
     assert location("/agents/build?template=builtin%3Aweekly-kpi-digest") == "/agents"
     assert location("/agents/build?new=1") == "/agents"
     assert location("/agents?open=retired-agent&section=triggers") == "/agents?open=retired-agent"

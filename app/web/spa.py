@@ -76,7 +76,6 @@ from app.instance_config import (
     get_plugins_destination_enabled,
     get_privacy_policy_url,
     get_semantic_source_vault_token_enabled,
-    get_agent_builder_retired,
     get_simple_agents_list_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
@@ -482,24 +481,20 @@ REQUIRES: Final[dict[str, Callable[..., Any]]] = {
 
 def _retired_builder_target(query: Any) -> str:
     if query.get("open"):
-        kept = [(key, query.get(key)) for key in ("open", "schedule") if query.get(key)]
+        kept = [(key, query.get(key)) for key in ("open", "schedule", "ask") if query.get(key)]
         return "/agents?" + urlencode(kept)
     return "/agents"
 
 
 def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     query = request.query_params
-    if get_agent_builder_retired():
-        if query.get("open") and query.get("section"):
-            return _retired_builder_target(query)
-        return "/agents" if query.get("new") or query.get("template") else None
-    if (query.get("open") and query.get("section")) or query.get("new") or query.get("template"):
-        return "/agents/build?" + urlencode(list(query.items()))
-    return None
+    if query.get("open") and query.get("section"):
+        return _retired_builder_target(query)
+    return "/agents" if query.get("new") or query.get("template") else None
 
 
 def _skill_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
-    return "/agents?view=templates" if request.query_params.get("type") == "agent" else None
+    return "/agents" if request.query_params.get("type") == "agent" else None
 
 
 def _agent_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -508,7 +503,7 @@ def _agent_builder_redirect(request: Request, _user: dict[str, Any] | None) -> s
     open_id = request.query_params.get("open")
     if open_id and is_default_agent(open_id):
         return "/chat"
-    return _retired_builder_target(request.query_params) if get_agent_builder_retired() else None
+    return _retired_builder_target(request.query_params)
 
 
 def _chat_conversation_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
@@ -2385,7 +2380,6 @@ def build_bootstrap(
         "watch_channel_edit": get_watch_channel_edit_enabled(),
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
-        "agent_builder_retired": get_agent_builder_retired(),
         "agent_topics": agent_topics_nav_enabled(raw_user),
         "agent_chat_setup": agent_chat_setup_available(),
         "agent_opens_ready": bool(switch_value("agent_opens_ready")),

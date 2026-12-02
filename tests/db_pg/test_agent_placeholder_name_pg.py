@@ -17,7 +17,7 @@ CHANGES = "/api/v1/agent-settings-changes"
 
 def _asking(world):
     world.flags["approval_levels"] = True
-    world.flags["agent_builder_retired"] = True
+    world.flags["agent_chat_setup"] = True
     _level("ask")
     return world
 
@@ -91,7 +91,7 @@ def test_a_name_the_person_gave_is_never_replaced(settings_world):
     assert proposed.json()["status"] != "applied"
     assert agents_repo().get_by_id(created["id"])["name"] == "Loads"
 
-    world.flags["agent_builder_retired"] = False
+    world.flags["agent_chat_setup"] = False
     plain = world.client.post("/api/v1/agents", headers=_auth(world.owner), json={"created_via": "agents_plus"})
     assert plain.status_code == 201, plain.text
     assert plain.json()["name"] != "New agent"

@@ -413,27 +413,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="agent_builder_retired",
-        purpose="rollout",
-        issue=8799,
-        introduced="2026-11-30",
-        config_keys=("features", "agent_builder_retired"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "On, together with agent_chat_setup, agent conversations and agent profiles: + on the Agents page creates an agent at once, which asks for its "
-            "job and names itself after it; the agent panel sets the agent up (about, what it works with, when "
-            "it runs, where you reach it), the rest is changed by asking the agent, there are no agent templates, "
-            "and /agents/build links open the agent's chat. It has no effect while agent_chat_setup is off, "
-            "because chat setup is what replaces the builder. Off: the agent builder as before. Read on every "
-            "request."
-        ),
-    ),
-    Switch(
         name="person_initials_avatars",
         purpose="rollout",
         issue=7252,

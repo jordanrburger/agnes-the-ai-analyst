@@ -13319,16 +13319,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
-        "agent_builder_retired": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_builder_retired", False),
-            "hint": (
-                "Retire the agent builder: + creates an agent that names itself after its job, the agent panel "
-                "sets it up and the rest is changed by asking the agent in its chat; builder links open the "
-                "agent's chat. OFF by default. "
-                "Takes effect on the next page load."
-            ),
-        },
         "simple_agents_list": {
             "kind": "bool",
             "default": _flag_default("features", "simple_agents_list", False),
@@ -16526,6 +16516,9 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("mcp", "source_url_runtime_enforce"): (
         "it is ignored; credentialed HTTP and SSE MCP calls always check the source url's scheme and literal IP. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "agent_builder_retired"): (
+        "it is ignored; the agent builder is gone on every instance. Send null to remove a leftover value."
     ),
     ("features", "agents_inbox_next_enabled"): (
         "it is ignored; the Agents and Inbox workflow is on every instance. Send null to remove a leftover value."

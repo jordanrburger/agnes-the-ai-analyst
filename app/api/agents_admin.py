@@ -927,10 +927,10 @@ def _validated_agent_name(value: Any) -> str:
 
 
 def _placeholder_name(payload: CreateAgentRequest) -> str:
-    from app.instance_config import get_agent_builder_retired
+    from src.agent_chat_setup import switch as chat_setup
     from src.agent_chat_setup.names import PLACEHOLDER_AGENT_NAME
 
-    if payload.created_via == "agents_plus" and get_agent_builder_retired():
+    if payload.created_via == "agents_plus" and chat_setup.available():
         return PLACEHOLDER_AGENT_NAME
     return ""
 
