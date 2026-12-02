@@ -29403,6 +29403,7 @@ export interface components {
                 [key: string]: number;
             };
             assistants_retired?: string[];
+            brain_score_people_archived: number;
             deactivated_credentials_revoked: {
                 [key: string]: number;
             };

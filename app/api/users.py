@@ -1357,6 +1357,12 @@ class AccountMergeResponse(BaseModel):
         "move (reason `ownership_transfer`, as a hand-over pauses them) so their schedules, triggers and activations "
         "do not run until the new owner resumes them."
     )
+    brain_score_people_archived: int = Field(
+        default=0,
+        description="Brain Score people (`brain_score_personas`) that named the merged account, taken out of their "
+        "sets: their expected answers were written for that account's access, so they stay on it; add the original "
+        "to those sets again.",
+    )
     files_status: str
     files: dict[str, str] = Field(description="What this call's files step did per path; empty when it ran none.")
     duration_ms: dict[str, int] = Field(description="How long each phase this call ran took: `database`, `files`.")
@@ -1459,6 +1465,7 @@ async def merge_user_accounts(
                         "agent_trigger_secrets_revoked", 0
                     ),
                     "workflows_paused": recorded.workflows_paused,
+                    "brain_score_people_archived": recorded.brain_score_people_archived,
                     "assistant_merged": dict(recorded.assistant_merged),
                     "assistants_retired": list(recorded.assistants_retired),
                 },

@@ -2749,6 +2749,12 @@
             "title": "Assistants Retired",
             "type": "array"
           },
+          "brain_score_people_archived": {
+            "default": 0,
+            "description": "Brain Score people (`brain_score_personas`) that named the merged account, taken out of their sets: their expected answers were written for that account's access, so they stay on it; add the original to those sets again.",
+            "title": "Brain Score People Archived",
+            "type": "integer"
+          },
           "deactivated_credentials_revoked": {
             "additionalProperties": {
               "type": "integer"
@@ -194694,7 +194700,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.49.0"
   },
   "openapi": "3.1.0",
   "paths": {
