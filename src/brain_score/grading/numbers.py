@@ -47,6 +47,7 @@ class Amount:
     paren: bool = False
     currency_code: str | None = None
     alt_value: Decimal | None = None
+    extra: tuple[Decimal, ...] = ()
 
     @property
     def is_year(self) -> bool:
@@ -249,15 +250,27 @@ def word_scale(word: str) -> Decimal | None:
     return None
 
 
-def header_scale(name: str) -> Decimal:
+def header_currency(name: str) -> str | None:
     for word in header_words(name):
+        code = CURRENCY_CODES.get(word.casefold())
+        if code is not None:
+            return code
+    return None
+
+
+def header_scale(name: str) -> Decimal:
+    words = header_words(name)
+    for index, word in enumerate(words):
         scale = word_scale(word)
-        if scale is not None:
-            return scale
+        if scale is None or index > 0 and words[index - 1].casefold() == "per":
+            continue
+        if word.casefold() == "m" and header_currency(name) is None:
+            continue
+        return scale
     return Decimal(1)
 
 
-def scaled_by(amount: Amount, factor: Decimal) -> Amount:
+def scaled_by(amount: Amount, factor: Decimal, keep: bool = False) -> Amount:
     if factor == 1 or amount.scaled or amount.percent:
         return amount
     digits = "".join(str(d) for d in abs(amount.value).as_tuple().digits)
@@ -267,28 +280,36 @@ def scaled_by(amount: Amount, factor: Decimal) -> Amount:
         alt_value=None if amount.alt_value is None else amount.alt_value * factor,
         scaled=True,
         significant=len(digits.lstrip("0")) or 1,
+        extra=tuple(readings(amount)) if keep else (),
     )
 
 
+def _in_column(amount: Amount, factor: Decimal, code: str | None) -> Amount:
+    read = scaled_by(amount, factor, keep=True)
+    if code is None or read.percent or read.currency_code is not None:
+        return read
+    return replace(read, currency=True, currency_code=code)
+
+
 def with_table_scales(text: str, amounts: list[Amount]) -> list[Amount]:
-    spans: list[tuple[int, int, Decimal]] = []
+    spans: list[tuple[int, int, Decimal, str | None]] = []
     for table in markdown_tables(text):
-        header = table.rows[0]
-        for index, (lo, hi) in enumerate(header):
-            factor = header_scale(text[lo:hi])
-            if factor != 1:
-                spans.extend((row[index][0], row[index][1], factor) for row in table.rows[1:] if index < len(row))
+        for index, (lo, hi) in enumerate(table.rows[0]):
+            factor, code = header_scale(text[lo:hi]), header_currency(text[lo:hi])
+            if factor != 1 or code is not None:
+                spans.extend((row[index][0], row[index][1], factor, code) for row in table.rows[1:] if index < len(row))
     if not spans:
         return amounts
     out = []
     for a in amounts:
-        factor = next((f for lo, hi, f in spans if lo <= a.start < hi), Decimal(1))
-        out.append(scaled_by(a, factor))
+        column = next(((f, c) for lo, hi, f, c in spans if lo <= a.start < hi), None)
+        out.append(a if column is None else _in_column(a, *column))
     return out
 
 
 def readings(a: Amount) -> list[Decimal]:
-    return [a.value] if a.alt_value is None else [a.value, a.alt_value]
+    stated = [a.value] if a.alt_value is None else [a.value, a.alt_value]
+    return stated + [v for v in a.extra if v not in stated]
 
 
 def half_unit(a: Amount) -> Decimal:

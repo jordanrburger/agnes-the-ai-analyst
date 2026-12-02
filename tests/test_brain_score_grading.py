@@ -495,6 +495,18 @@ def test_derive_checks_reads_every_figure_of_a_table_without_the_model(monkeypat
     assert len(stub.seen) == 1 and len(with_prose.values) == 7
     with pytest.raises(AmbiguousFigure, match="'1.368' can be read either way"):
         derive_checks("ARPA?", "| month | arpa |\n|---|---|\n| 2024-01 | 1.368 |\n| 2024-02 | 12 |\n")
+    literal = [ExpectedValue("arpa", Decimal("70.317"), None, None, Decimal("0.0005"))]
+    copied = "| month | arpa_k_usd |\n|---|---|\n| 2024-02 | 70.317 |\n"
+    held = _Judge(JudgeVerdict(True, [("The answer states arpa as 70.317.", True)]))
+    assert grade_answer(copied, _checks(values=literal), "", judge=held).grade == "right"
+    usd = [ExpectedValue("revenue", Decimal("5000"), "USD", None, Decimal("0.5"))]
+    euros = "| region | revenue_k_eur |\n|---|---|\n| EU | 5 |\n"
+    assert grade_answer(euros, _checks(values=usd), "", judge=_Judge()).grade != "right"
+    units = "| city | distance (m) | cases per million |\n|---|---|---|\n| Brno | 12.5 | 40 |\n"
+    assert {(v.label, v.value) for v in derive_checks("Distance?", units).checks.values} == {
+        ("Brno distance m", Decimal("12.5")),
+        ("Brno cases per million", Decimal("40")),
+    }
     dated = derive_checks("Returns?", "| Orders | Month | Returns |\n|---|---|---|\n| 2031 | 2024-01 | 3 |\n").checks
     assert sorted((v.label, v.value, v.period) for v in dated.values) == [
         ("Orders", Decimal("2031"), "2024-01"),

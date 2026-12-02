@@ -300,12 +300,15 @@ def _readable(block: list[list[str]], context: str) -> bool:
 
 
 def _heading(name: str) -> tuple[str, str]:
+    scale = header_scale(name)
     unit = ""
     words = []
     for word in header_words(name):
         if word.casefold() in _HEADER_UNITS and not unit:
             unit = _HEADER_UNITS[word.casefold()]
-        elif word_scale(word) is None:
+        elif scale != 1 and word_scale(word) == scale:
+            scale = Decimal(1)
+        else:
             words.append(word)
     return " ".join(words), unit
 
