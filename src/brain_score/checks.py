@@ -9,7 +9,7 @@ from typing import Any
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMFormatError
 from connectors.llm.prompt_text import fenced
-from src.brain_score.grading.numbers import CURRENCY_CODES, Amount, find_amounts
+from src.brain_score.grading.numbers import CURRENCY_CODES, Amount, counted, find_amounts
 from src.brain_score.types import KINDS, Checks, DerivedChecks, ExpectedValue
 from src.corporate_memory.check_judge import JUDGE_ERRORS
 from src.observability import llm_context
@@ -142,7 +142,7 @@ def _figure(
     name = _collapse(label)
     if at < 0 or not name:
         return None
-    found = [a for a in find_amounts(piece) if not a.is_year]
+    found = [a for a in find_amounts(piece) if not a.is_year or counted(text, at + a.end, unit)]
     if len(found) != 1:
         return None
     amount = found[0]

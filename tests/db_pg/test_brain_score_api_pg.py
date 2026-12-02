@@ -22,7 +22,7 @@ def _pg_only(seeded_app_both) -> None:
 def _seed() -> dict:
     repo = brain_score_repo()
     s = repo.create_set("Finance month-end", "admin1")
-    q = repo.add_question(s["id"], "Salaries of my reports?", None)
+    q = repo.add_question(s["id"], "Salaries of my reports?", {"metric_id": "payroll"})
     p = repo.add_persona(s["id"], "analyst1", "Analyst", None)
     checks = {"outcome": "answer", "kind": "number", "values": [], "known_wrong": [], "forbidden": [], "statements": []}
     repo.upsert_expectation(
@@ -47,6 +47,13 @@ def test_admin_without_view_as_rights_sees_no_content_and_cannot_add_that_person
     assert "expected_text" not in item and "checks_summary" not in item
     assert "386,500" not in hidden.text
     assert hidden.json()["personas"][0]["may_view"] is False
+    question, persona = hidden.json()["questions"][0], hidden.json()["personas"][0]
+    reworded = c.patch(
+        f"/api/admin/brain-score/questions/{question['id']}",
+        json={"question": "Salaries of my reports in 2026?", "persona_ids": [persona["id"]]},
+        headers=admin,
+    )
+    assert (reworded.status_code, reworded.json()["detail"]["error"]) == (403, "hidden_expectations")
     shown = c.get(f"/api/admin/brain-score/sets/{s['id']}", headers=root).json()["questions"][0]["expectations"][0]
     assert shown["expected_text"] == "386,500 CZK a month" and "content_hidden" not in shown
     other = brain_score_repo().create_set("Second", "admin1")

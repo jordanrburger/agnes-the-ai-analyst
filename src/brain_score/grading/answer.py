@@ -13,6 +13,7 @@ from src.brain_score.grading.judge import Judge, JudgeUnavailable
 from src.brain_score.grading.numbers import (
     CURRENCY_CODES,
     Amount,
+    counted,
     find_amounts,
     first_mention,
     half_unit,
@@ -227,7 +228,8 @@ def _bind(text: str, amounts: list[Amount], clauses: list[tuple[int, int]], chec
 
 def _read(answer: str, checks: Checks) -> _Reading:
     text = unicodedata.normalize("NFC", answer)
-    amounts = [a for a in find_amounts(text) if not _is_period(a)]
+    units = {v.unit for v in (*checks.values, *checks.known_wrong) if v.unit}
+    amounts = [a for a in find_amounts(text) if not _is_period(a) or any(counted(text, a.end, u) for u in units)]
     clauses = _clauses(text)
     labels = _bind(text, amounts, clauses, checks)
     return _Reading(text, amounts, labels, clauses, [a.start for a in amounts], [a.end for a in amounts])

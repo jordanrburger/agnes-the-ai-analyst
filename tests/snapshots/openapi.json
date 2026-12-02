@@ -201447,7 +201447,7 @@
     },
     "/api/admin/brain-score/definitions": {
       "get": {
-        "description": "Readable approved metrics and certified queries matching `q` (the Should use picker), at most 20.",
+        "description": "Readable approved metrics and certified queries matching `q` (the Should use picker), at most 20.\n\nWith `exact=true` only definitions named exactly `q` (ignoring case) are listed, filtered before the cut.",
         "operationId": "find_definitions_api_admin_brain_score_definitions_get",
         "parameters": [
           {
@@ -201459,6 +201459,16 @@
               "maxLength": 200,
               "title": "Q",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "exact",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Exact",
+              "type": "boolean"
             }
           },
           {
@@ -201695,7 +201705,7 @@
         ]
       },
       "patch": {
-        "description": "Edit a question and its expected answers.\n\nSend `versions` for each expected answer you change; a newer save answers 409 `expectation_changed`.\nA missing `trusted_path` keeps it, null clears it. Expected answers of personas you may not view as stay untouched.",
+        "description": "Edit a question and its expected answers.\n\nSend `versions` for each expected answer you change; a newer save answers 409 `expectation_changed`.\nA missing `trusted_path` keeps it, null clears it. Expected answers of personas you may not view as stay untouched,\nso rewording the question while one of them has an expected answer answers 403 `hidden_expectations`.",
         "operationId": "edit_question_api_admin_brain_score_questions__question_id__patch",
         "parameters": [
           {
