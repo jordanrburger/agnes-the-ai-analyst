@@ -965,6 +965,19 @@ def show_story(
     typer.echo("source: server")
 
 
+def _story_loader() -> Any:
+    import yaml
+
+    class TextDates(yaml.SafeLoader):
+        pass
+
+    TextDates.yaml_implicit_resolvers = {
+        first: [r for r in resolvers if r[0] != "tag:yaml.org,2002:timestamp"]
+        for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+    return TextDates
+
+
 @story_app.command("set")
 def set_story(
     set_ref: str = typer.Argument(..., metavar="SET", help="Set id or exact title"),
@@ -980,14 +993,13 @@ def set_story(
 
     try:
         with open(file, encoding="utf-8") as handle:
-            document = yaml.safe_load(handle)
+            document = yaml.load(handle, Loader=_story_loader())
     except (OSError, yaml.YAMLError) as exc:
         raise _stop(f"Could not read {_plain(file)}: {_plain(exc)}") from None
     if not isinstance(document, dict) or "steps" not in document:
         raise _stop("The file must hold a mapping with a `steps` list.")
-    steps = json.loads(json.dumps(document["steps"], default=str))
     set_id = _resolve_set(set_ref)
-    story = _ok(api_put(f"{_BASE}/sets/{encode_segment(set_id)}/story", json={"steps": steps}))
+    story = _ok(api_put(f"{_BASE}/sets/{encode_segment(set_id)}/story", json={"steps": document["steps"]}))
     if _emit(story, as_json):
         return
     for line in _story_lines(story):
