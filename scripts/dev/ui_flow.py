@@ -792,6 +792,7 @@ def review_todo(root: Path, sandbox: Sandbox, mode: str, stamp: str | None) -> T
     signed = REVIEW_SIGNATURE.match(text)
     if signed is None or len(text) < REVIEW_MIN_CHARS:
         return Todo("review", how + f"{where} (the file there is not a review written by the reviewer)" + after)
+    count_review_round(root)
     capped = review_rounds(root) >= MAX_REVIEW_ROUNDS
     if capped:
         how = (

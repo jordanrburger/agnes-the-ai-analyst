@@ -229,17 +229,19 @@ def test_done_needs_every_inventory_state_captured_a_note_and_a_review_that_walk
     sandbox.evidence("checked.md", NOTE.replace("Simulated: nothing", "Simulated: the comment counts"), later)
     assert sandbox.codes() == ["simulated"]
     sandbox.evidence("checked.md", NOTE, later)
+    flow.reset_review_rounds(sandbox.root)
     sandbox.evidence("states.md", STATES.replace("Open comments", "Share"))
     assert sandbox.codes() == ["state-capture", "review-stale"]
     newer = later + 5
     os.utime(sandbox.root / UI_FILE, (newer, newer))
     assert sandbox.codes() == ["state-capture", "state-capture", "note-stale", "review-stale"]
     assert flow.review_round_refusal(sandbox.root) is None
-    flow.count_review_round(sandbox.root)
-    flow.count_review_round(sandbox.root)
+    review_file = flow.evidence(flow.sandbox_of(sandbox.root), sandbox.mode, "review.md")
+    os.utime(review_file, (newer, newer))
+    sandbox.codes()
+    sandbox.codes()
     assert flow.review_rounds(sandbox.root) == 1
     for extra in range(1, flow.MAX_REVIEW_ROUNDS):
-        review_file = flow.evidence(flow.sandbox_of(sandbox.root), sandbox.mode, "review.md")
         os.utime(review_file, (newer + extra, newer + extra))
         flow.count_review_round(sandbox.root)
     assert sandbox.codes() == ["state-capture", "state-capture", "note-stale"]
