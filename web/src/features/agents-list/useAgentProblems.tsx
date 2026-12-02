@@ -206,7 +206,7 @@ export function useAgentProblems({
       a.count > 1 && a.all_failed && since
         ? (failedOfLast(a.first_at, windowOf(s)) ?? `Failed ${a.count}× ${since}`)
         : when
-          ? `Failed ${when}`
+          ? `${failed ? 'Failed' : 'Ran'} ${when}`
           : null
     const admin = aiSetup
       ? isAdmin

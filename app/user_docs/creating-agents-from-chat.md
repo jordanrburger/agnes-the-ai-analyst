@@ -109,13 +109,16 @@ A schedule runs when nobody is watching, so the agent checks the tools its runs 
 the schedule is saved. A tool that would otherwise ask you, such as reading your email or
 calendar, is approved for the agent's runs nobody watches when the schedule is saved, and the
 card lists those tools under **Will run without asking you**, with the ones that can change data
-listed apart. When a tool can never run without you (sending an email, sending a Slack message,
+listed apart. A run may need a read the agent did not name, so when a schedule uses a connection,
+every tool of that connection that only reads is approved with it (the card says "everything it
+can read"); tools that change data are approved only by name. When a tool can never run without you (sending an email, sending a Slack message,
 a service you are not signed in to, a tool your groups may not use), the agent tells you why and
 saves nothing until you sort it out or leave that step out. **Undo** on the card reverses
 the schedule change but keeps those approvals; a schedule that needs an approval the agent
 does not hold yet always waits for the button on its card, at any level, and one whose
 approvals the agent already holds is saved as the level says; remove them in the agent's **Unattended approvals**
-section if you no longer want them.
+section if you no longer want them. A run nobody watches is offered only the connected tools it
+may use without asking, so it never stops on a tool you were not there to approve.
 
 A schedule that adds rows to a hosted data app's tables names that app, and the same
 rule holds: it is checked before the schedule is saved. The app has to be published, agent access to

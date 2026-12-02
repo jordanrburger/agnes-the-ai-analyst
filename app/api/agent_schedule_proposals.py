@@ -181,6 +181,7 @@ class ScheduleToolOut(BaseModel):
     source: str
     mutating: bool
     standing: bool = False
+    implied: bool = False
 
 
 class ScheduleTermsOut(BaseModel):
@@ -576,7 +577,7 @@ def _recheck_tools(
         return None
 
     def added(grants: list[dict[str, Any]]) -> set[str]:
-        return {str(grant["key"]) for grant in grants if not grant.get("standing")}
+        return {str(grant["key"]) for grant in grants if not grant.get("standing") and not grant.get("implied")}
 
     fresh = _checked_tools(
         agent, owner_id, list(names), _CONFIRM_MESSAGES, apps=list(proposal.get("tool_apps") or [])

@@ -131,6 +131,7 @@ describe('ScheduleProposalCard', () => {
           source: 'Agnes',
           mutating: true,
           standing: false,
+          implied: false,
         },
         {
           key: 'app_append:app1',
@@ -138,6 +139,7 @@ describe('ScheduleProposalCard', () => {
           source: 'Data app',
           mutating: true,
           standing: false,
+          implied: false,
         },
       ],
     })

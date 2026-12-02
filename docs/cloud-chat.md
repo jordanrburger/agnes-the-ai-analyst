@@ -1570,6 +1570,16 @@ connection scope are still enforced where the call is forwarded. On the
 DuckDB app-state backend the table does not exist, and the lookup quietly
 finds nothing.
 
+A `Surface.API` session is never offered a passthrough tool it could only be
+refused: `GET /api/mcp/passthrough/tools`, called by the sandbox's stdio
+server with the session's chat JWT, leaves out every tool that would raise a
+card (not marked read-only by an admin, a Slack send, or critical) and that
+no `tool:` / `source:` approval of the agent covers, unless the owner's
+approval level for the agent is `everything` (criticals and Slack sends are
+left out then too). The run never ends on a denied passthrough call; a
+failure of this lookup lists every tool as before
+(`tool_approvals.unattended_refused_tool_ids`).
+
 **Tools an admin marked read-only.** The runner gate treats every
 connected-service (passthrough) tool as a write, so each call raises a card.
 The
