@@ -241,6 +241,7 @@ def _fetch_bq_sample_as_user(
         _check_daily_budget_http,
         _concurrent_slot_http,
         _default_remote_query_cap_bytes,
+        _quota_key,
     )
     from app.auth.session_binding import request_chat_session_id
     from connectors.bigquery import delegated as sa_bq
@@ -248,8 +249,7 @@ def _fetch_bq_sample_as_user(
     from src.source_access.session_origin import assert_session_reads_as_person
 
     quota = _build_quota_tracker()
-    audit_uid, audit_email = identity_for_audit(user)
-    quota_user = audit_email or audit_uid or "anon"
+    quota_user = _quota_key(user)
     _check_daily_budget_http(quota, quota_user)
     if job_info is not None:
         job_info["credential"] = "delegated"

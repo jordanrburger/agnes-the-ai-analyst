@@ -38,6 +38,7 @@ import {
   endpointText,
   isOauth,
   isPerUser,
+  settingsSummary,
   lastCheckLines,
   MEMBER_ACCESS_OFF,
   myConnectionState,
@@ -850,6 +851,7 @@ function settingsSection(source: MCPSourceDetail, ctx: SourceSectionsContext): D
   return {
     id: 'advanced-settings',
     title: 'Advanced settings',
+    meta: settingsSummary(source),
     collapsible: 'closed',
     body: ctx.form(section),
   }

@@ -869,6 +869,7 @@ session whose origin is refused answer `principal_unresolvable` with a
 | shared by its starter with someone else (`shared`, set by an invite) | refused from then on |
 | started by an agent webhook trigger (`webhook`) or an artifact watch (`artifact_watch`) | refused; nobody is asking in person. Ask the question yourself in a new conversation |
 | service credential (`service`) | refused |
+| a Brain Score attempt run as another person (`brain_score`) | refused, even when the person who started the run is the one it runs as |
 | sessions with no recorded origin | mapped by surface: web chat reads as `session`, a Slack direct message as `slack_dm`; agent-API and other API sessions, Teams and Slack threads are refused |
 | any other value (`unknown`), including an origin a background job carried that is not in this table | refused |
 

@@ -81,7 +81,7 @@ def notice_key(transfer_id: str) -> str:
 
 
 def _person_id(actor: Any) -> str:
-    if not _is_person_account(actor) or _view_as_active():
+    if not _is_person_account(actor) or _view_as_active(actor):
         raise InsufficientLevel("this action needs a signed-in person")
     return str(actor["id"])
 
@@ -273,7 +273,7 @@ def present(row: dict, viewer: Any = None) -> dict:
 
 
 def detail_for(artifact: dict, actor: Any) -> dict | None:
-    if not _is_person_account(actor) or _view_as_active():
+    if not _is_person_account(actor) or _view_as_active(actor):
         return None
     row = _transfers().pending_for_artifact(None, artifact["id"])
     if row is None or str(actor["id"]) not in (str(row["from_user_id"]), str(row["to_user_id"])):

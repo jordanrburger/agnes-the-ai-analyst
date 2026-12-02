@@ -325,7 +325,6 @@ def test_merge_rolls_back_when_the_self_check_finds_a_reference_left_behind(env)
 def test_merge_losing_the_race_for_the_final_address_is_refused(env):
     from src.repositories import account_merges_repo
 
-    _switch_on(env)
     with env.engine.begin() as conn:
         conn.execute(
             sa.text(
@@ -424,12 +423,6 @@ def test_chained_merge_finishes_files_into_the_current_survivor(env):
     assert not (sessions / "analyst1").exists()
 
 
-def _switch_on(env) -> None:
-    body = {"sections": {"features": {"account_email_change_and_merge": True}}}
-    saved = env.client.post("/api/admin/server-config", json=body, headers=env.admin)
-    assert saved.status_code == 200, saved.text
-
-
 def _api_merge(env, **body):
     payload = {"merged_user_id": "dup1", "keep_email": "survivor", **body}
     return env.client.post("/api/users/analyst1/merge", json=payload, headers=env.admin)
@@ -438,7 +431,6 @@ def _api_merge(env, **body):
 def test_merge_moves_pat_and_it_authenticates_as_survivor(env):
     from app.auth.jwt import create_access_token
 
-    _switch_on(env)
     session = create_access_token("dup1", DUPLICATE)
     minted = env.client.post(
         "/auth/tokens",
@@ -458,7 +450,6 @@ def test_merge_moves_pat_and_it_authenticates_as_survivor(env):
 
 
 def test_activate_refuses_merged_account(env):
-    _switch_on(env)
     assert _api_merge(env).status_code == 200
 
     refused = env.client.post("/api/users/dup1/activate", headers=env.admin)
@@ -472,7 +463,6 @@ def test_activate_refuses_merged_account(env):
 
 
 def test_merged_account_stays_locked_after_its_survivor_is_deleted(env):
-    _switch_on(env)
     pat = _mint_pat(env, "dup1", DUPLICATE)
     assert _api_merge(env).status_code == 200
     assert env.client.get("/api/me", headers=pat).status_code == 200
@@ -511,7 +501,6 @@ def test_pat_of_deactivated_unmerged_account_stays_refused(env):
 
 
 def test_pat_row_not_moved_to_the_survivor_stays_refused(env):
-    _switch_on(env)
     pat = _mint_pat(env, "dup1", DUPLICATE)
     assert _api_merge(env).status_code == 200
     with env.engine.begin() as conn:
@@ -751,7 +740,6 @@ def _resolve_on_agent_surface(token: str):
 
 
 def test_agent_pat_of_a_moved_agent_authenticates_as_survivor(env):
-    _switch_on(env)
     token = _merged_agent_pat(env)
 
     user, reason = _resolve_on_agent_surface(token)
@@ -769,7 +757,6 @@ def test_agent_pat_of_a_moved_agent_authenticates_as_survivor(env):
     ids=["token-row", "agent"],
 )
 def test_agent_pat_left_with_the_merged_account_stays_refused(env, left_behind):
-    _switch_on(env)
     token = _merged_agent_pat(env)
     with env.engine.begin() as conn:
         conn.execute(sa.text(left_behind))
@@ -809,7 +796,6 @@ def _mcp_oauth_token(**claims) -> str:
 
 
 def test_mcp_oauth_token_of_merged_account_authenticates_as_survivor(env):
-    _switch_on(env)
     token = _mcp_oauth_token()
     assert _api_merge(env).status_code == 200
 
@@ -822,7 +808,6 @@ def test_mcp_oauth_token_of_merged_account_authenticates_as_survivor(env):
 def test_mcp_oauth_token_whose_row_stayed_with_the_merged_account_stays_refused(env):
     from app.auth.jwt import create_access_token
 
-    _switch_on(env)
     token = _mcp_oauth_token()
     browser_session = create_access_token("dup1", DUPLICATE)
     assert _api_merge(env).status_code == 200
@@ -847,7 +832,6 @@ def _streamable_accepts(token: str) -> bool:
 
 @pytest.mark.parametrize("ended", ["revoked_at = now()", "expires_at = 1"], ids=["revoked", "expired"])
 def test_ended_mcp_oauth_token_of_merged_account_stays_refused(env, ended):
-    _switch_on(env)
     token = _mcp_oauth_token()
     with env.engine.begin() as conn:
         conn.execute(sa.text(f"UPDATE oauth_access_tokens SET {ended}"))
@@ -865,7 +849,6 @@ def test_merge_does_not_bring_back_mcp_tokens_an_earlier_session_revocation_ende
         def now(cls, tz=None):
             return datetime.now(tz) - timedelta(minutes=30)
 
-    _switch_on(env)
     with monkeypatch.context() as clock:
         clock.setattr("app.auth.jwt.datetime", _HalfAnHourAgo)
         stale = _mcp_oauth_token()
@@ -901,7 +884,6 @@ def test_merging_an_already_deactivated_duplicate_does_not_bring_back_its_creden
     from app.auth.mcp_oauth import AgnesMCPOAuthProvider
     from src.repositories import oauth_clients_repo
 
-    _switch_on(env)
     pat = _mint_pat(env, "dup1", DUPLICATE)["Authorization"].removeprefix("Bearer ")
     agent_token = _agent_pat(env)
     mcp_token = _mcp_oauth_token()
@@ -937,7 +919,6 @@ def test_merging_an_already_deactivated_duplicate_releases_its_phone_numbers_and
     from src.repositories import agent_pauses_repo, agents_repo, user_phone_numbers_repo, user_phone_pins_repo
     from src.voice.enrolment import code_hash, verify_enrolment
 
-    _switch_on(env)
     _agent("dup1")
     default = agents_repo().get_or_create_default("dup1")["id"]
     with env.engine.begin() as conn:
@@ -1033,7 +1014,6 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
 
     final = ORIGINAL if keep_email == "survivor" else DUPLICATE
     env.client.app.state.chat_repo = ChatRepository(None)
-    _switch_on(env)
     admin_group = _join_admin_group("dup1")
     owned_group = _own_group(env, "dup1", "Team of the duplicate")
     _agent("admin1")
@@ -1278,7 +1258,6 @@ def test_merge_moves_notices_about_the_duplicate_without_duplicating_open_ones(e
 
 
 def test_merge_flags_the_groups_the_duplicate_brings_and_hands_over_the_ones_it_owns(env):
-    _switch_on(env)
     admin_group = _join_admin_group("dup1")
     owned_group = _own_group(env, "dup1", "Team of the duplicate")
 
@@ -1293,7 +1272,6 @@ def test_merge_flags_the_groups_the_duplicate_brings_and_hands_over_the_ones_it_
 
 
 def test_merge_whose_files_step_fails_after_the_commit_is_still_audited(env):
-    _switch_on(env)
     with env.engine.begin() as conn:
         conn.execute(
             sa.text(
@@ -1345,7 +1323,6 @@ def test_streamable_mcp_caller_after_a_merge_is_the_survivor(env, monkeypatch):
 def test_replayed_merge_through_the_api_revokes_and_stops_nothing_again(env, monkeypatch):
     import app.api.users as users_api
 
-    _switch_on(env)
     stopped = []
     original = users_api.stop_user_sessions
 
@@ -1399,7 +1376,6 @@ def test_merge_folds_the_duplicates_assistant_into_the_survivors_and_a_dry_run_o
         return None
 
     monkeypatch.setattr(users_api, "stop_user_sessions", stopped)
-    _switch_on(env)
     _chief_of_staff_on(monkeypatch)
     kept, _ = _assistant(env, "analyst1", ORIGINAL, "I run analytics.")
     gone, chat = _assistant(env, "dup1", DUPLICATE, "I like short answers.")
@@ -1532,7 +1508,6 @@ def test_merging_a_deactivated_duplicate_turns_off_its_legacy_assistants_automat
         return None
 
     monkeypatch.setattr(users_api, "stop_user_sessions", stopped)
-    _switch_on(env)
     _chief_of_staff_on(monkeypatch)
     kept, _ = _assistant(env, "analyst1", ORIGINAL, "I run analytics.")
     _assistant(env, "dup1", DUPLICATE, "I like short answers.")
@@ -1585,9 +1560,12 @@ def test_merging_a_deactivated_duplicate_turns_off_its_legacy_assistants_automat
     assert fired.status_code == 401, fired.text
 
 
-def test_merge_with_the_chief_of_staff_switch_off_leaves_both_assistants_as_before(env):
+def test_merge_with_the_chief_of_staff_switch_off_leaves_both_assistants_as_before(env, monkeypatch):
+    from app import switches
     from src.repositories import agents_repo, personal_agents_repo
 
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chief_of_staff" else real(name))
     kept, _ = _assistant(env, "analyst1", ORIGINAL, "I run analytics.")
     gone, chat = _assistant(env, "dup1", DUPLICATE, "I like short answers.")
 

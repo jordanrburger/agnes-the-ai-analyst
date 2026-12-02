@@ -11,12 +11,18 @@ pytestmark = pytest.mark.pg_only
 
 def _switches(monkeypatch, *on: str) -> None:
     from app import switches
+    from src.chief_of_staff import provisioning
 
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
+    monkeypatch.setattr(provisioning, "_chat_runtime_on", lambda: True)
 
 
 def test_off_answers_disabled(tmp_path, monkeypatch, pg_engine):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chief_of_staff" else real(name))
     client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
     tokens = _make_owner_and_group()
     resp = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["owner_token"]))
@@ -325,7 +331,17 @@ def test_landing_is_onboarding_then_chat_unless_the_operator_set_a_home(tmp_path
     assert resolve_post_login_redirect("owner1") == "/home#connect"
 
     users_repo().update("owner1", onboarded=True)
-    assert resolve_post_login_redirect("owner1").startswith("/chat")
+    assert not resolve_post_login_redirect("owner1").startswith("/chat")
+
+    from src.chief_of_staff import provisioning
+    from src.personal_agent import conversation
+
+    monkeypatch.setattr(conversation, "_may_chat", lambda user_id: True)
+    assert resolve_post_login_redirect("owner1").startswith("/chat?session=")
+
+    monkeypatch.setattr(provisioning, "_chat_runtime_on", lambda: False)
+    assert not resolve_post_login_redirect("owner1").startswith("/chat")
+    monkeypatch.setattr(provisioning, "_chat_runtime_on", lambda: True)
 
     monkeypatch.setenv("AGNES_HOME_ROUTE", "/catalog")
     assert resolve_post_login_redirect("owner1") == "/catalog"
