@@ -529,7 +529,7 @@ const scenarios = {
 
   async refresh_seeds_rows() {
     routes = {
-      'GET /': [MANIFEST],
+      'GET /': [[200, {...MANIFEST[1], queries: [...MANIFEST[1].queries, {name: 'bad'}, {name: 'c'}]}]],
       'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: ['b'],
         snapshots: {a: {columns: ['v'], rows: [['a']]}, bad: {rows: 'x'}},
         refused: {c: {status: 409, body: {error: 'refresh_required'}}}}]],
@@ -837,7 +837,7 @@ const scenarios = {
 
   async renewal_refused_disconnects() {
     routes = {
-      'GET /': [[200, {mode: 'shared', queries: [], can_refresh: true}]],
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}], can_refresh: true}]],
       'GET /a': [[403, {error: 'invalid_data_token'}]],
       'POST /token': [[403, {error: 'invalid_data_token'}]],
     };
@@ -1596,7 +1596,7 @@ context.fetch = async (url, init) => {
   return {ok: !refused, status: refused ? 403 : 200,
           json: async () => refused ? {error: 'invalid_data_token'} : {mode: 'viewer', queries: [
             {name: 'mrr', complete: true, completeness: {complete: true}, missing_columns: {sales: ['<b>amount']}},
-            {name: 'both', missing_columns: {sales: ['amount'], crm: ['amount']}}]}};
+            {name: 'both', missing_columns: {sales: ['amount'], crm: ['amount']}}, {name: 'a'}]}};
 };
 const attrs = {'data-share': 'sh1', 'data-token': 'tok0', 'data-token-ttl': '900'};
 document.currentScript = {getAttribute: n => (n in attrs ? attrs[n] : null)};
