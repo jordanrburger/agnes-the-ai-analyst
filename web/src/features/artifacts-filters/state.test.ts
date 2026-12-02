@@ -21,6 +21,7 @@ import {
   splitValues,
   validateSearch,
   withSelection,
+  withoutStatusFilter,
 } from './state'
 
 describe('validateSearch', () => {
@@ -170,6 +171,14 @@ describe('sorting and loading', () => {
 })
 
 describe('filters', () => {
+  it('drops a Draft or Final filter, old ?status= links included, while Draft/Final is off', () => {
+    expect(withoutStatusFilter(validateSearch({ status: 'draft', view: 'mine' }))).toEqual({
+      view: 'mine',
+    })
+    expect(withoutStatusFilter({ state: 'Final,Running' })).toEqual({ state: 'Running' })
+    expect(withoutStatusFilter({ status: 'trashed' })).toEqual({ status: 'trashed' })
+  })
+
   it('maps the URL to a multi-value selection and back', () => {
     const sel = selectionOf({ owner: 'You,Priya Raman', data: 'Live data' })
     expect(sel).toEqual({ data: ['Live data'], owner: ['You', 'Priya Raman'] })

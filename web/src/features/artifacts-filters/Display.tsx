@@ -284,7 +284,13 @@ function keysOf(
     case 'status':
       return [
         statusMark(row)?.label ??
-          (row.app ? (isUnpublished(row.app) ? NOT_PUBLISHED : 'Running') : 'Draft'),
+          (row.app
+            ? isUnpublished(row.app)
+              ? NOT_PUBLISHED
+              : 'Running'
+            : row.status === 'draft'
+              ? 'Draft'
+              : UNKNOWN),
       ]
     case 'owner':
       return [ownerName(row, me, readable)]
@@ -366,6 +372,7 @@ export function ArtifactDisplayMenu({
   kinds = false,
   cards = false,
   cardTags = false,
+  statuses = true,
   onChange,
   onLayout,
   onPatch,
@@ -377,6 +384,7 @@ export function ArtifactDisplayMenu({
   kinds?: boolean
   cards?: boolean
   cardTags?: boolean
+  statuses?: boolean
   onChange: (next: DisplayPrefs) => void
   onLayout?: (next: Layout) => void
   onPatch: (next: Partial<FiltersSearch>) => void
@@ -395,7 +403,9 @@ export function ArtifactDisplayMenu({
         },
       }}
       grouping={{
-        items: kinds ? GROUPINGS : GROUPINGS.filter((g) => g.value !== 'kind'),
+        items: GROUPINGS.filter(
+          (g) => (kinds || g.value !== 'kind') && (statuses || g.value !== 'status'),
+        ),
         value: prefs.group,
         onChange: (next) => {
           const group = GROUPINGS.find((g) => g.value === next)?.value

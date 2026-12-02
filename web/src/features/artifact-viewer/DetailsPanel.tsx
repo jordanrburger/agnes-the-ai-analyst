@@ -29,7 +29,7 @@ import {
   mapNodes,
   nodeCaption,
 } from '../artifact-detail/knowledge'
-import { validUntilDate } from '../artifact-detail/settings'
+import { artifactStatusWord, validUntilDate } from '../artifact-detail/settings'
 import { joinValues } from '../artifacts-filters/state'
 import type { ArtifactView, ViewerContext } from './api'
 import { AiOff } from './DecisionsPanel'
@@ -320,7 +320,7 @@ export function Related({ ctx }: { ctx: DetailsContext }) {
         id: r.id,
         kind: 'artifact',
         name: r.title || 'Untitled artifact',
-        meta: r.status === 'final' ? 'Final' : 'Draft',
+        meta: artifactStatusWord(r.status) ?? undefined,
       }))
   }
   return (
@@ -379,7 +379,7 @@ export function Related({ ctx }: { ctx: DetailsContext }) {
                     href={`/artifacts/${encodeURIComponent(r.id)}`}
                     title={r.title || 'Untitled artifact'}
                     sub={[
-                      r.status === 'final' ? 'Final' : 'Draft',
+                      artifactStatusWord(r.status),
                       g.label !== 'Related' && r.source_version ? `v${r.source_version}` : null,
                     ]
                       .filter(Boolean)

@@ -260,6 +260,15 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
   return out
 }
 
+export function withoutStatusFilter(search: FiltersSearch): FiltersSearch {
+  if (!search.state) return search
+  const kept = joinValues(splitValues(search.state).filter((v) => v !== DRAFT && v !== FINAL))
+  const out = { ...search }
+  if (kept) out.state = kept
+  else delete out.state
+  return out
+}
+
 const LEGACY_KEYS = new Set(['made_by', 'live', 'tag', 'keyword'])
 
 export function nextSearch(next: FiltersSearch): FiltersSearch {

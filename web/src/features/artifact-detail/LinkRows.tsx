@@ -1,6 +1,7 @@
 import { Badge, Button } from '@keboola/design'
 import { AppLink, ListSearch, QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns'
 import type { LinkItem } from './api'
+import { artifactStatusWord } from './settings'
 import { useUrlSearchTerm } from '../../patterns/listState'
 
 export function LinkRows({
@@ -40,9 +41,11 @@ export function LinkRows({
         shown.map((row) => (
           <div key={`${row.kind}-${row.id}`} className="tw:flex tw:items-center tw:gap-2">
             <AppLink href={`/artifacts/${encodeURIComponent(row.id)}`}>{row.title}</AppLink>
-            <Badge variant="pill" color="gray-inverse">
-              {row.status === 'final' ? 'Final' : 'Draft'}
-            </Badge>
+            {artifactStatusWord(row.status) && (
+              <Badge variant="pill" color="gray-inverse">
+                {artifactStatusWord(row.status)}
+              </Badge>
+            )}
             {row.source_version ? (
               <span className="tw:text-muted-foreground">v{row.source_version}</span>
             ) : null}

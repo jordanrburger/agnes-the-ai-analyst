@@ -228,6 +228,7 @@ export function useArtifactDetailPage(
   agentProfiles: boolean,
   sheetsEnabled: boolean,
   enabled = true,
+  statusOn = true,
 ): DetailPageProps<ArtifactPage> {
   const client = useMemo(() => artifactDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -344,6 +345,7 @@ export function useArtifactDetailPage(
     redesigned,
     Boolean(page.data?.context.is_owner),
     agentProfiles,
+    statusOn,
   )
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
@@ -589,7 +591,10 @@ export function useArtifactDetailPage(
       const remaining = expires - Date.now()
       const reminder = (artifact.effective_expiry_reminder_days ?? 0) * 86400000
       const needsReview =
-        context.settings_redesign_enabled && Number.isFinite(expires) && remaining <= reminder
+        statusOn &&
+        context.settings_redesign_enabled &&
+        Number.isFinite(expires) &&
+        remaining <= reminder
       const items: NoteItem[] = (context.settings_redesign_enabled ? context.reach.checks : [])
         .filter((check) => check.tone !== 'ok')
         .map((check, index) => ({
@@ -729,7 +734,12 @@ export function useArtifactDetailPage(
             ]
           : []),
         ...(context.settings_redesign_enabled && can.manage && !can.trashed
-          ? [{ label: 'Settings…', onSelect: () => openSection('lifecycle') }]
+          ? [
+              {
+                label: 'Settings…',
+                onSelect: () => openSection(statusOn ? 'lifecycle' : 'pd-readers'),
+              },
+            ]
           : []),
         ...(can.rename ? [{ label: 'Rename…', onSelect: () => setPrompt('rename') }] : []),
         ...(can.rotate ? [{ label: 'Rotate link', onSelect: () => openConfirm('rotate') }] : []),
@@ -806,17 +816,21 @@ export function useArtifactDetailPage(
                   ? `Version ${artifact.head_version}`
                   : 'No published version',
               },
-              {
-                label: 'Status',
-                value:
-                  artifact.status === 'final'
-                    ? artifact.expires_at && Date.parse(artifact.expires_at) <= Date.now()
-                      ? 'Final · Check validity'
-                      : 'Final · Ready for use'
-                    : artifact.status === 'trashed'
-                      ? 'In trash'
-                      : 'Draft',
-              },
+              ...(statusOn || artifact.status === 'trashed'
+                ? [
+                    {
+                      label: 'Status',
+                      value:
+                        artifact.status === 'final'
+                          ? artifact.expires_at && Date.parse(artifact.expires_at) <= Date.now()
+                            ? 'Final · Check validity'
+                            : 'Final · Ready for use'
+                          : artifact.status === 'trashed'
+                            ? 'In trash'
+                            : 'Draft',
+                    },
+                  ]
+                : []),
               ...(versions.data?.data
                 .filter(
                   (version) => version.number === artifact.head_version && version.finalized_at,
@@ -937,18 +951,22 @@ export function useArtifactDetailPage(
                   { label: 'Your access', value: roleName(context.level) },
                   { label: 'Live data', value: context.reach.data.text },
                   ...systems,
-                  {
-                    label: 'Content valid until',
-                    value: artifact.expires_at ? (
-                      <Timestamp
-                        value={validUntilDate(artifact.expires_at)}
-                        mode="absolute"
-                        dateOnly
-                      />
-                    ) : (
-                      'No end date'
-                    ),
-                  },
+                  ...(statusOn
+                    ? [
+                        {
+                          label: 'Content valid until',
+                          value: artifact.expires_at ? (
+                            <Timestamp
+                              value={validUntilDate(artifact.expires_at)}
+                              mode="absolute"
+                              dateOnly
+                            />
+                          ) : (
+                            'No end date'
+                          ),
+                        },
+                      ]
+                    : []),
                   {
                     label: 'Created',
                     value: (
@@ -1051,6 +1069,7 @@ export function useArtifactDetailPage(
                             apiClient={api}
                             artifact={{ id: artifactId, title: artifact.title ?? '' }}
                             agentProfiles={agentProfiles}
+                            statusEvents={statusOn}
                           />
                         </div>
                       </div>
@@ -1467,6 +1486,7 @@ export function useArtifactDetailPage(
                     client={client}
                     apiClient={api}
                     finalEventsEnabled={Boolean(context.settings_redesign_enabled)}
+                    statusEventsEnabled={statusOn}
                     artifact={{ id: artifactId, title: artifact.title ?? '' }}
                     agentProfiles={agentProfiles}
                     trashed={can.trashed}
@@ -1489,6 +1509,7 @@ export function useArtifactDetailPage(
                       artifact={{ id: artifactId, title: artifact.title ?? '' }}
                       agentProfiles={agentProfiles}
                       canManage={can.manage}
+                      statusEvents={statusOn}
                     />
                   ),
                 },

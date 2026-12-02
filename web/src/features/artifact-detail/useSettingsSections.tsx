@@ -50,6 +50,7 @@ export function useSettingsSections(
   redesigned = false,
   reminderOwner = false,
   agentProfiles = false,
+  statusOn = true,
 ): SettingsSections {
   const forms = useFormSections()
   const formRecord = useRef<{ artifact: ArtifactDetail; context: PageContext } | null>(null)
@@ -361,7 +362,7 @@ export function useSettingsSections(
             recordKey,
           ),
         })
-      return sections
+      return statusOn ? sections : sections.filter((section) => section.id !== 'lifecycle')
     },
   }
 }

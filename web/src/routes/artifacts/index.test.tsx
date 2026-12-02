@@ -1624,6 +1624,41 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(patches).toEqual([{ status: 'final' }]))
   })
 
+  it('offers no Draft or Final filter, bulk action or row action while the instance turns them off', async () => {
+    const user = userEvent.setup()
+    const editable = {
+      capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
+    }
+    mount(
+      {
+        'GET /api/artifacts': listHandler([
+          { ...artifact('n1', 'Board pack', 'draft', editable), status: null },
+          { ...artifact('n2', 'Price list', 'final', editable), status: null },
+        ] as unknown as typeof ROWS),
+        'GET /api/artifacts/facets': () => json({ ...FACETS, status: { trashed: 0 }, total: 2 }),
+      },
+      '/artifacts?status=draft',
+      false,
+      false,
+      false,
+      false,
+      false,
+      { status_enabled: false },
+    )
+    expect(await screen.findByText('Board pack')).toBeInTheDocument()
+    expect(screen.getByText('Price list')).toBeInTheDocument()
+    expect(screen.queryByText('Draft')).not.toBeInTheDocument()
+    expect(screen.queryByText('Final')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+    const bar = screen.getByRole('region', { name: 'Selected artifacts' })
+    expect(within(bar).queryByRole('button', { name: 'Mark as final' })).not.toBeInTheDocument()
+    expect(within(bar).queryByRole('button', { name: 'Reopen as draft' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+    expect(await screen.findByRole('menuitem', { name: 'Move to trash' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Mark as final' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Reopen as draft' })).not.toBeInTheDocument()
+  })
+
   it('an empty trash says so', async () => {
     mount({ 'GET /api/artifacts': listHandler([]) }, '/artifacts?status=trashed')
     expect(await screen.findByText('Trash is empty')).toBeInTheDocument()
