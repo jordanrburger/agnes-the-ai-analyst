@@ -27,6 +27,7 @@ export const useHideOnScroll = (railRef: RefObject<HTMLElement | null>, place: s
         !!rail?.classList.contains('is-nav-open') ||
         !!rail?.querySelector(OPEN_POPUP) ||
         !!document.querySelector('dialog[open]') ||
+        !!document.querySelector('.view-as-banner') ||
         isTextField(active) ||
         (!!rail && !!active && rail.contains(active))
       )

@@ -1,10 +1,12 @@
 export const HIDE_AFTER_PX = 48
 const JITTER_PX = 2
+const JUMP_PX = 400
 
 export const CONTENT_SCROLL_EVENT = 'agnes:content-scroll'
 
 export const nextHidden = (hidden: boolean, previousY: number, y: number): boolean => {
   if (y <= HIDE_AFTER_PX) return false
+  if (Math.abs(y - previousY) > JUMP_PX) return hidden
   if (y < previousY - JITTER_PX) return false
   if (y > previousY + JITTER_PX) return true
   return hidden
