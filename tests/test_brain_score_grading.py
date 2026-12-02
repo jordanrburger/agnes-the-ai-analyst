@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import time
 from decimal import Decimal
 
 import pytest
 
 from connectors.llm.exceptions import LLMFormatError
-from src.brain_score.checks import AmbiguousFigure, NoCheckableClaim, derive_checks
+from src.brain_score.checks import AmbiguousFigure, DeriveTooSlow, NoCheckableClaim, derive_checks
 from src.brain_score.drift import detect_drift
 from src.brain_score.grading.answer import grade_answer
 from src.brain_score.grading.judge import JudgeUnavailable, JudgeVerdict
@@ -390,6 +391,12 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
         derive_checks("Orders?", "1 397 orders in total").summary
         == "We'll check that the answer says number of orders is 1,397."
     )
+    seen_before = len(stub.seen)
+    with pytest.raises(DeriveTooSlow):
+        derive_checks("Revenue?", "Revenue 1,200 CZK.", deadline=time.monotonic() + 5)
+    with pytest.raises(NoCheckableClaim, match="16,000"):
+        derive_checks("Revenue?", "x" * 16001)
+    assert len(stub.seen) == seen_before
     with pytest.raises(AmbiguousFigure, match="Write 12345% or 12.3450%"):
         derive_checks("Churn?", "Churn is 12.345%.")
     with pytest.raises(AmbiguousFigure, match="Write 1200% or 1.2%"):

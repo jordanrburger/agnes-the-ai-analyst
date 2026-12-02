@@ -36397,7 +36397,7 @@
           "expected_text": {
             "anyOf": [
               {
-                "maxLength": 4000,
+                "maxLength": 16000,
                 "type": "string"
               },
               {
@@ -36408,7 +36408,7 @@
           },
           "per_persona": {
             "additionalProperties": {
-              "maxLength": 4000,
+              "maxLength": 16000,
               "type": "string"
             },
             "maxProperties": 20,
@@ -36465,7 +36465,7 @@
           "expected_text": {
             "anyOf": [
               {
-                "maxLength": 4000,
+                "maxLength": 16000,
                 "type": "string"
               },
               {
@@ -36476,7 +36476,7 @@
           },
           "per_persona": {
             "additionalProperties": {
-              "maxLength": 4000,
+              "maxLength": 16000,
               "type": "string"
             },
             "maxProperties": 20,

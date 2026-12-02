@@ -62,7 +62,7 @@ interface Loaded {
 }
 
 const QUESTION_MAX = 2000
-const EXPECTED_MAX = 4000
+const EXPECTED_MAX = 16000
 const PATH_KIND_WORD: Record<TrustedPath['kind'], string> = {
   certified_query: 'certified query',
   metric: 'metric',

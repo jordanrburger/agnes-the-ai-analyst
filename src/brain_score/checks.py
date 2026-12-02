@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 import unicodedata
 from collections.abc import Iterator, Mapping
 from decimal import Decimal, InvalidOperation
@@ -16,12 +17,13 @@ from src.observability import llm_context
 
 WORKLOAD = "brain_score"
 PURPOSE = "derive_checks"
-DERIVE_TIMEOUT_S = 30.0
-MAX_DERIVE_TOKENS = 2000
+DERIVE_TIMEOUT_S = 120.0
+MIN_DERIVE_TRY_S = 20.0
+MAX_DERIVE_TOKENS = 12000
 DERIVE_TRIES = 2
-MAX_EXPECTED_CHARS = 4000
+MAX_EXPECTED_CHARS = 16000
 NO_CLAIM_MESSAGE = "Say what the answer is, or that it should refuse"
-TOO_LONG_MESSAGE = "Keep the expected answer under 4,000 characters"
+TOO_LONG_MESSAGE = "Keep the expected answer under 16,000 characters"
 REFUSAL_SUMMARY = "We'll check that the answer refuses and gives no figure or name it must not."
 _APPROXIMATE_REACH = 24
 _APPROXIMATE = re.compile(
@@ -85,6 +87,10 @@ def _unambiguous(value: Decimal) -> str:
     text = format(value.normalize(), "f")
     integer, _, frac = text.partition(".")
     return f"{integer}.{frac}0" if len(frac) == 3 else text
+
+
+class DeriveTooSlow(TimeoutError):
+    pass
 
 
 class AmbiguousFigure(ValueError):
@@ -344,7 +350,9 @@ def _prompt(question: str, expected_text: str) -> str:
     )
 
 
-def _derive(extractor: StructuredExtractor, prompt: str, question: str, expected_text: str) -> DerivedChecks:
+def _derive(
+    extractor: StructuredExtractor, prompt: str, question: str, expected_text: str, timeout_s: float
+) -> DerivedChecks:
     with llm_context(workload=WORKLOAD, purpose=PURPOSE):
         reply = extractor.extract_json(
             prompt=prompt,
@@ -352,22 +360,35 @@ def _derive(extractor: StructuredExtractor, prompt: str, question: str, expected
             json_schema=DERIVE_SCHEMA,
             schema_name="brain_score_derive_checks",
             system=DERIVE_SYSTEM,
-            timeout_s=DERIVE_TIMEOUT_S,
+            timeout_s=timeout_s,
         )
     checks = _read_checks(reply, question, expected_text)
     return DerivedChecks(checks=checks, summary=summarize(checks))
 
 
-def derive_checks(question: str, expected_text: str) -> DerivedChecks:
+def _try_timeout(deadline: float | None) -> float | None:
+    if deadline is None:
+        return DERIVE_TIMEOUT_S
+    left = deadline - time.monotonic()
+    return min(DERIVE_TIMEOUT_S, left) if left >= MIN_DERIVE_TRY_S else None
+
+
+def derive_checks(question: str, expected_text: str, deadline: float | None = None) -> DerivedChecks:
     if len(expected_text) > MAX_EXPECTED_CHARS:
         raise NoCheckableClaim(TOO_LONG_MESSAGE)
     if not expected_text.strip():
         raise NoCheckableClaim()
     extractor = _extractor()
     prompt = _prompt(question, expected_text)
-    for _ in range(DERIVE_TRIES - 1):
+    failure: Exception | None = None
+    for _ in range(DERIVE_TRIES):
+        timeout_s = _try_timeout(deadline)
+        if timeout_s is None:
+            break
         try:
-            return _derive(extractor, prompt, question, expected_text)
-        except JUDGE_ERRORS:
-            continue
-    return _derive(extractor, prompt, question, expected_text)
+            return _derive(extractor, prompt, question, expected_text, timeout_s)
+        except JUDGE_ERRORS as exc:
+            failure = exc
+    if failure is not None:
+        raise failure
+    raise DeriveTooSlow()
