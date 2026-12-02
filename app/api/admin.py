@@ -12870,7 +12870,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "chief_of_staff_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "chief_of_staff_enabled", False),
+            "default": _flag_default("features", "chief_of_staff_enabled", True),
             "hint": (
                 "Chief of Staff: every person in the personal agent audience gets one personal agent, bound to "
                 "them, that they land on after sign-in and that answers agnes ask without an agent name. OFF "
