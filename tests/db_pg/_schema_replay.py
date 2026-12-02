@@ -1,6 +1,6 @@
 """``migrate_to_head``: a db_pg test's schema at alembic head, from one real migration per process.
 
-- Setup calls ``migrate_to_head(cfg)`` where it would call ``command.upgrade(cfg, "heads")``.
+- Setup calls ``migrate_to_head(cfg)`` where it would call ``command.upgrade(cfg, "head")``.
 - The first call in a process on an empty ``public`` runs the real migrations and keeps a
   ``pg_dump -n public`` of the result; later calls replay that dump.
 - A non-empty ``public``, or a dump that cannot be taken, runs alembic.
