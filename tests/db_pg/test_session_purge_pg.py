@@ -295,6 +295,35 @@ def test_scrubbing_a_run_keeps_what_it_cost_and_drops_what_was_said(store):
     assert kept["session_id"] == "c2"
 
 
+def test_scrubbing_a_flagged_run_forgets_the_tool_it_could_not_use(store):
+    from src.agent_runs import attention_text, denied_tool
+
+    runs = agent_runs_repo()
+    runs.open_run(
+        id="run-flagged",
+        agent_id="ag_1",
+        owner_user_id=OWNER,
+        trigger_kind="schedule",
+        prompt="p",
+        started_at=NOW,
+        session_id="c1",
+    )
+    runs.close_run(
+        "run-flagged",
+        "needs_attention",
+        finished_at=NOW,
+        attention_reason="Couldn't use it.",
+        attention_tool="mcp__agnes__Linear.Linear_whoami",
+    )
+
+    assert runs.scrub_sessions(["c1"]) == 1
+
+    gone = runs.get("run-flagged")
+    assert gone["attention_tool"] is None
+    assert attention_text(gone) is None
+    assert denied_tool(gone) is None
+
+
 def test_purging_a_user_deletes_their_runs_and_scrubs_the_ones_they_triggered(store):
     _seed_run("own", session_id="c1", owner=OWNER)
     _seed_run("on-shared-agent", session_id="c2", owner=OTHER, triggered_by=OWNER)

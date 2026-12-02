@@ -220,7 +220,7 @@ export function useAgentProblems({
         ? 'It has to be set up on the server.'
         : 'An admin needs to set it up.'
       : needsAnAdmin(s, isAdmin)
-        ? `${a.fix?.reason ?? 'It needs a change on the server'}. Only an admin can fix this.`
+        ? `${a.fix?.reason ?? a.fix?.label ?? 'It needs a change on the server'}. Only an admin can fix this.`
         : null
     return {
       id: s.id,

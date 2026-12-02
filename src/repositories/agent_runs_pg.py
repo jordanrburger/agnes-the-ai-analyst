@@ -60,7 +60,7 @@ _BASE_COLS = (
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
     "started_at, finished_at, duration_ms, turn_id, dispatched_at, "
     "cancel_requested_at, cancel_requested_by, cancel_signalled_at, cancel_signal_attempts, cancel_confirmed_at, "
-    "completion_verified_at, compactions, end_detail, report_kind, headline, home_session_id"
+    "completion_verified_at, compactions, end_detail, report_kind, headline, home_session_id, scrubbed_at"
 )
 
 _TASK_YIELD_COL = (
@@ -143,7 +143,8 @@ class RunDispatchRefused(RuntimeError):
 _ATTENTION_STATUSES_SQL = ", ".join(f"'{s}'" for s in sorted(ATTENTION_STATUSES))
 
 _SCRUBBED_CONTENT_SQL = (
-    "prompt = '', summary = NULL, outcome_json = NULL, attention_reason = NULL, error_message = NULL, "
+    "prompt = '', summary = NULL, outcome_json = NULL, attention_reason = NULL, attention_tool = NULL, "
+    "error_message = NULL, "
     "end_detail = NULL, headline = NULL, scrubbed_at = COALESCE(scrubbed_at, :now)"
 )
 

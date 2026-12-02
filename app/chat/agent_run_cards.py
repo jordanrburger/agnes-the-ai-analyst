@@ -25,6 +25,7 @@ _FILE_KINDS = {
 
 AI_SETUP_FIX = "Ask an admin to connect an AI model"
 INSTANCE_RUN_BUDGET_FIX = "Ask an admin to raise the spending limits for background runs in Instance settings"
+INSTANCE_RUN_BUDGET_REASON = "It hit the spending limit for background runs, set in Instance settings"
 
 _KNOWN_ERRORS: dict[str, tuple[str, str]] = {
     "kai_integration_not_configured": ("The AI service isn't set up on this workspace.", "ai_setup"),
@@ -201,7 +202,12 @@ def run_fix(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
     budget = (load_effective_profile(agent_id or row.get("agent_id")) or {}).get("run_budget_usd")
     if budget is None:
         if _copilot_background_run(row.get("id")):
-            return {"kind": "admin", "label": INSTANCE_RUN_BUDGET_FIX, "href": None}
+            return {
+                "kind": "admin",
+                "label": INSTANCE_RUN_BUDGET_FIX,
+                "href": None,
+                "reason": INSTANCE_RUN_BUDGET_REASON,
+            }
         return fix
     return {**fix, "label": f"{fix['label']} (now ${float(budget):,.2f} a run)"}
 

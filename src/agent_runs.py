@@ -332,6 +332,8 @@ def denial_reason(tool: str | None, count: int = 1) -> str:
 
 def attention_text(row: Mapping[str, Any]) -> str | None:
     reason = row.get("attention_reason")
+    if row.get("scrubbed_at") is not None:
+        return reason
     if row.get("status") == "needs_attention" and (
         not reason or str(reason).startswith(_LEGACY_DENIAL_PREFIX)
     ):
@@ -340,7 +342,7 @@ def attention_text(row: Mapping[str, Any]) -> str | None:
 
 
 def denied_tool(row: Mapping[str, Any]) -> str | None:
-    if row.get("status") != "needs_attention":
+    if row.get("status") != "needs_attention" or row.get("scrubbed_at") is not None:
         return None
     return denied_tool_phrase(row.get("attention_tool"))
 
