@@ -10,6 +10,7 @@ import {
 export interface MineUnit {
   path: string | undefined
   pending: boolean
+  none?: boolean
 }
 
 export const effectiveHighlights = (

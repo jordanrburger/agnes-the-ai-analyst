@@ -52,7 +52,7 @@ export function usePeopleChartPage({
   const lit = groups && hovered && layer.coloured.includes(hovered) ? hovered : undefined
   const scope = chartScope(search, { isAdmin, mine, coloured: layer.coloured })
   const teamShape = teamShaped(search, isAdmin)
-  const noUnitOfMine = search.who === 'mine' && !mine.path && !mine.pending
+  const noUnitOfMine = search.who === 'mine' && mine.none === true
   const waiting = !teamShape && (scope.waiting === true || (groups && layer.deciding))
   const pickShape = (shape: ChartShape) =>
     go(
