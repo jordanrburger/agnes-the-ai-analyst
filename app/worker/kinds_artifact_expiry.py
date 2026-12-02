@@ -521,9 +521,13 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
 
 
 def deliver_pending(repo: Any, svc: Any, *, now: datetime | None = None) -> dict:
+    from src.artifacts.lifecycle import status_enabled
+
     now = now or datetime.now(UTC)
     counts = {"delivered": 0, "stale": 0, "skipped": 0}
     for notice in repo.pending_expiry_notices(limit=DELIVERY_BATCH):
+        if not status_enabled():
+            break
         try:
             counts[deliver_one(repo, svc, notice, now=now)] += 1
         except Exception:
@@ -542,12 +546,20 @@ def run_expiry_reminders(payload: dict) -> dict:
         return {"status": "skipped", "reason": "requires_postgres_backend"}
     if not artifacts_config().get("enabled"):
         return {"status": "skipped", "reason": "artifacts_disabled"}
+    from src.artifacts.access_requests import reconcile_open_notices
+    from src.artifacts.lifecycle import status_enabled
+
+    if not status_enabled():
+        return {
+            "status": "skipped",
+            "reason": "artifact_status_disabled",
+            "access_notices_closed": reconcile_open_notices(),
+        }
     from src.artifacts.service import service
 
     svc = service()
     now = datetime.now(UTC)
     claimed = scan(svc.repo, svc, now=now)
-    from src.artifacts.access_requests import reconcile_open_notices
 
     return {
         "status": "ok",

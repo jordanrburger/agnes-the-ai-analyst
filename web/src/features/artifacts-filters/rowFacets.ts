@@ -71,6 +71,7 @@ export function rowFacets(
   tagMatch?: TagMatch,
   now = new Date(),
   readable = false,
+  statusOn = true,
 ): RowFacet[] {
   const facets: RowFacet[] = [
     {
@@ -103,13 +104,15 @@ export function rowFacets(
       values: (row) =>
         row.app
           ? appStatusValues(row.app)
-          : row.status === 'final'
-            ? [FINAL]
-            : row.status === 'draft'
-              ? [DRAFT]
-              : [],
-      order: [DRAFT, FINAL, ...APP_STATES],
-      options: [DRAFT, FINAL],
+          : !statusOn
+            ? []
+            : row.status === 'final'
+              ? [FINAL]
+              : row.status === 'draft'
+                ? [DRAFT]
+                : [],
+      order: statusOn ? [DRAFT, FINAL, ...APP_STATES] : [...APP_STATES],
+      options: statusOn ? [DRAFT, FINAL] : [],
     },
     {
       key: 'data',

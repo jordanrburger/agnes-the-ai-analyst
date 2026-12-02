@@ -428,10 +428,10 @@ def test_the_viewer_payload_carries_the_status_bar_settings_as_currently_configu
     monkeypatch.setattr(instance_config, "artifacts_config", lambda: {**real(), **settings})
     url = f"/api/artifacts/{artifact['id']}?include=viewer"
     first = world.client.get(url, headers=world.tokens[BOB]).json()["viewer"]["status_bars"]
-    assert first == {"draft_mode": "full", "expiry_warning_days": 3}
+    assert first == {"draft_mode": "full", "expiry_warning_days": 3, "status_enabled": True}
     settings.update(status_bars_draft_mode="badge", status_bars_expiry_warning_days=21)
     second = world.client.get(url, headers=world.tokens[BOB]).json()["viewer"]["status_bars"]
-    assert second == {"draft_mode": "badge", "expiry_warning_days": 21}
+    assert second == {"draft_mode": "badge", "expiry_warning_days": 21, "status_enabled": True}
     comments = world.client.get(f"/api/artifacts/{artifact['id']}/comments", headers=world.tokens[BOB]).json()
     assert isinstance(comments["page_passages"], bool)
 

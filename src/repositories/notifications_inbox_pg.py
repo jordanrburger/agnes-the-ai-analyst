@@ -31,7 +31,21 @@ _OFF_INBOX = (
     "AND EXISTS (SELECT 1 FROM artifacts hidden WHERE hidden.id = notifications.target_id "
     f"AND hidden.import_state IS NOT NULL)) AND {_SHOWN}"
 )
-_OFF_INBOX_NOW = _OFF_INBOX.replace("now()", "clock_timestamp()")
+
+
+def _off_inbox() -> str:
+    from src.artifacts.lifecycle import hidden_inbox_kinds
+
+    hidden = hidden_inbox_kinds()
+    if not hidden:
+        return _OFF_INBOX
+    return _OFF_INBOX + " AND kind NOT IN (" + ", ".join(f"'{kind}'" for kind in hidden) + ")"
+
+
+def _off_inbox_now() -> str:
+    return _off_inbox().replace("now()", "clock_timestamp()")
+
+
 _PUSHED = "NOT (CAST(:kind AS text) = ANY(CAST(:xk AS text[])))"
 _PUSH_ON_INSERT = f"CASE WHEN {_PUSHED} THEN '{INBOX_PUSH_PENDING}' END, CASE WHEN {_PUSHED} THEN 1 ELSE 0 END"
 _PUSH_PARAMS = {"xk": sorted(INBOX_EXCLUDED_KINDS)}
@@ -486,7 +500,7 @@ class NotificationsInboxPgRepository:
         section: str | None = None,
         needs_you_kinds: Sequence[str] = (),
     ) -> list[dict[str, Any]]:
-        clauses = ["user_id = :uid", _OFF_INBOX]
+        clauses = ["user_id = :uid", _off_inbox()]
         params: dict[str, Any] = {"uid": user_id, "limit": limit, "nyk": list(needs_you_kinds)}
         if unread_only:
             clauses.append("read_at IS NULL AND resolved_at IS NULL")
@@ -506,7 +520,9 @@ class NotificationsInboxPgRepository:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text(f"SELECT {_COLUMNS} FROM notifications WHERE id = :id AND user_id = :uid AND {_OFF_INBOX}"),
+                    sa.text(
+                        f"SELECT {_COLUMNS} FROM notifications WHERE id = :id AND user_id = :uid AND {_off_inbox()}"
+                    ),
                     {"id": notification_id, "uid": user_id},
                 )
                 .mappings()
@@ -522,7 +538,7 @@ class NotificationsInboxPgRepository:
         row = (
             conn.execute(
                 sa.text(
-                    f"SELECT {_COLUMNS}, push_generation, ({_OFF_INBOX_NOW}) AS shown FROM notifications "
+                    f"SELECT {_COLUMNS}, push_generation, ({_off_inbox_now()}) AS shown FROM notifications "
                     "WHERE id = :id AND user_id = :uid"
                 ),
                 {"id": notification_id, "uid": user_id},
@@ -549,7 +565,7 @@ class NotificationsInboxPgRepository:
             conn.execute(
                 sa.text(
                     "SELECT id, user_id, kind, event_key, target_type, target_id, push_generation, expires_at, "
-                    f"(read_at IS NULL AND resolved_at IS NULL AND ({_OFF_INBOX}) "
+                    f"(read_at IS NULL AND resolved_at IS NULL AND ({_off_inbox()}) "
                     "AND GREATEST(created_at, COALESCE(visible_after, created_at)) "
                     "> now() - make_interval(mins => :age) "
                     f"AND NOT ({roll_up_sql()} AND EXISTS (SELECT 1 FROM push_deliveries d "
@@ -596,7 +612,7 @@ class NotificationsInboxPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT count(*) FROM notifications "
-                        f"WHERE user_id = :uid AND {_OFF_INBOX} AND read_at IS NULL AND resolved_at IS NULL"
+                        f"WHERE user_id = :uid AND {_off_inbox()} AND read_at IS NULL AND resolved_at IS NULL"
                     ),
                     {"uid": user_id},
                 ).scalar()
@@ -634,7 +650,7 @@ class NotificationsInboxPgRepository:
                         f"AS updates_unread, "
                         f"CAST(floor(extract(epoch FROM statement_timestamp()) * 1000) AS bigint) "
                         f"AS needs_you_new_as_of "
-                        f"FROM notifications WHERE user_id = :uid AND {_OFF_INBOX}"
+                        f"FROM notifications WHERE user_id = :uid AND {_off_inbox()}"
                     ),
                     {"uid": user_id, "nyk": list(needs_you_kinds), "upk": list(upkeep_kinds)},
                 )
@@ -694,14 +710,14 @@ class NotificationsInboxPgRepository:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    f"DELETE FROM notifications WHERE user_id = :uid AND {_OFF_INBOX} AND read_at IS NOT NULL AND NOT {_NEEDS_YOU}"
+                    f"DELETE FROM notifications WHERE user_id = :uid AND {_off_inbox()} AND read_at IS NOT NULL AND NOT {_NEEDS_YOU}"
                 ),
                 {"uid": user_id, "nyk": list(needs_you_kinds)},
             )
             return _signalled(int(result.rowcount or 0), CLOSED)
 
     def mark_all_read(self, user_id: str, *, section: str | None = None, needs_you_kinds: Sequence[str] = ()) -> int:
-        where = f"user_id = :uid AND {_OFF_INBOX} AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
+        where = f"user_id = :uid AND {_off_inbox()} AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
         if section is not None:
             where += f" AND {_section_clause(section)}"
         with self._engine.begin() as conn:

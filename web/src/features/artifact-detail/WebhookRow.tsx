@@ -10,9 +10,16 @@ export interface WebhookRowProps {
   onTest: () => Promise<DeliveryTestResult>
   onGuide?: () => void
   onRemove?: () => void
+  statusEvents?: boolean
 }
 
-export function WebhookRow({ webhook, onTest, onGuide, onRemove }: WebhookRowProps) {
+export function WebhookRow({
+  webhook,
+  onTest,
+  onGuide,
+  onRemove,
+  statusEvents = true,
+}: WebhookRowProps) {
   const [result, setResult] = useState<Line | null>(null)
   const [testing, setTesting] = useState(false)
   const failures = failureText(webhook)
@@ -38,7 +45,7 @@ export function WebhookRow({ webhook, onTest, onGuide, onRemove }: WebhookRowPro
         {webhook.active === false && <StatusMark tone="paused" compact />}
       </div>
       <span className="tw:text-muted-foreground">
-        {eventList(webhook.events)}
+        {eventList(webhook.events, statusEvents)}
         {webhook.auth_header_name && ` · Auth header: ${webhook.auth_header_name}`}
       </span>
       {failures && <StatusMark tone="failed" label={failures} />}

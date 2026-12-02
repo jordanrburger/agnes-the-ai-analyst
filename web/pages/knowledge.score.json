@@ -1,0 +1,19 @@
+{
+  "path": "/knowledge/score",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Brain Score",
+    "chrome": "app",
+    "full_width": true,
+    "guard": "knowledge_brain_score",
+    "admin": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Behind the knowledge switch, which is off on the gate server, so the route answers 404 there. Covered by its route test under web/src/routes/knowledge."
+  }
+}

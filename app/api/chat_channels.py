@@ -478,9 +478,9 @@ def _person(
 ) -> dict:
     if agent_id_from_request(request) is not None:
         raise _error(403, "agent_pat_not_allowed")
-    from app.auth.view_as import active_ticket
+    from src.source_access.principal import is_view_as
 
-    if active_ticket() is not None:
+    if is_view_as(user):
         raise _error(403, "channel_not_available_in_view_as")
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
         raise _error(403, "chat_access_denied")

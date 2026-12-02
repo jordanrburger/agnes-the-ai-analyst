@@ -17,9 +17,10 @@ export interface WatchListProps {
   api: ArtifactWatchesApi
   watches: MyWatch[]
   onChanged: () => void
+  statusOn?: boolean
 }
 
-export function WatchList({ api, watches, onChanged }: WatchListProps) {
+export function WatchList({ api, watches, onChanged, statusOn = true }: WatchListProps) {
   if (!watches.length)
     return (
       <StateView
@@ -47,7 +48,13 @@ export function WatchList({ api, watches, onChanged }: WatchListProps) {
         ) : (
           <div className="tw:flex tw:flex-col">
             {visible.map((watch) => (
-              <WatchRow key={watch.id} api={api} watch={watch} onChanged={onChanged} />
+              <WatchRow
+                key={watch.id}
+                api={api}
+                watch={watch}
+                onChanged={onChanged}
+                statusOn={statusOn}
+              />
             ))}
           </div>
         )
@@ -60,10 +67,12 @@ function WatchRow({
   api,
   watch,
   onChanged,
+  statusOn,
 }: {
   api: ArtifactWatchesApi
   watch: MyWatch
   onChanged: () => void
+  statusOn: boolean
 }) {
   const [busy, setBusy] = useState(false)
   const artifactId = watch.artifact_id ?? ''
@@ -95,7 +104,7 @@ function WatchRow({
         <span className="tw:flex tw:flex-col tw:gap-1">
           <span>
             → {watch.channel_name}
-            {watch.channel_is_default ? ' (default)' : ''} · {eventList(watch.events)}
+            {watch.channel_is_default ? ' (default)' : ''} · {eventList(watch.events, statusOn)}
           </span>
           <span className={watch.last_status === 'skipped' ? 'tw:text-destructive' : undefined}>
             {status.text}

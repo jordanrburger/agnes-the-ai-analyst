@@ -36,9 +36,10 @@ _SAME_SECTION = (
 )
 
 
-def nearest_artifacts_sql(model: str, dimensions: int) -> str:
+def nearest_section_keys_sql(model: str, dimensions: int) -> str:
     return (
-        "SELECT d.owner_ref AS artifact_id FROM search_vectors v "
+        "SELECT d.owner_ref AS artifact_id, d.metadata ->> 'page_id' AS page_id, "
+        "CAST(d.metadata ->> 'ordinal' AS integer) AS ordinal FROM search_vectors v "
         f"JOIN search_documents d ON d.id = v.doc_id AND d.kind = '{KIND}' WHERE v.model = '{model}' "
         f"ORDER BY v.embedding::halfvec({dimensions}) <=> CAST(:qv AS halfvec({dimensions})) LIMIT :ann"
     )

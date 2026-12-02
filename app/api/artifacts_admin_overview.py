@@ -6,6 +6,7 @@ import uuid
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.artifacts.access import human_id
@@ -282,6 +283,64 @@ class PreviewRetryResponse(_Out):
     cap: int
 
 
+class AdminArtifactInventoryOwner(_Out):
+    user_id: str
+    name: str | None = None
+    email: str | None = None
+    kind: Literal["person", "service_account"]
+    state: Literal["active", "deactivated", "unknown"] = Field(
+        description="unknown when the owner's account no longer exists."
+    )
+
+
+class AdminArtifactInventoryVersion(_Out):
+    number: int
+    at: str | None = None
+
+
+class AdminArtifactInventoryRow(_Out):
+    artifact_id: str
+    title: str
+    title_hidden: bool
+    kind: Literal["document", "sheet", "space"]
+    status: str
+    import_state: str | None = None
+    origin: str
+    owner: AdminArtifactInventoryOwner
+    sharing: Literal["private", "people", "groups", "everyone", "public_link"]
+    public_link: bool
+    public_link_password: bool
+    everyone: bool
+    groups: bool
+    people: bool
+    guests: bool
+    live_data: bool
+    data_mode: str
+    created_at: str | None = None
+    original_created_at: str | None = None
+    last_version: AdminArtifactInventoryVersion | None = None
+    opens: int
+    readers: int
+    opens_recorded: bool
+    last_opened_at: str | None = None
+    last_changed_at: str | None = None
+    last_activity_at: str | None = None
+
+
+class AdminArtifactInventoryPage(_Out):
+    data: list[AdminArtifactInventoryRow]
+    has_more: bool
+    next_cursor: str | None = None
+    total: int
+    as_of: str
+    window_days: int
+    opens_recorded_from: str | None = None
+    open_counts_on: bool
+    titles_shown: bool
+    csv_row_cap: int = Field(description="The most rows one CSV download holds.")
+    definitions: dict[str, str] = {}
+
+
 def _gate(user: Any = Depends(require_admin)) -> None:
     from app.artifacts.access import ensure_artifacts_enabled
     from src.repositories import artifacts_overview_repo
@@ -323,6 +382,133 @@ def artifacts_overview(
             status_code=422, detail={"error": "invalid_window", "message": "window must be 7, 30 or 90 days"}
         )
     return overview(section, window, user, page, q)
+
+
+@router.get(
+    "/inventory",
+    response_model=AdminArtifactInventoryPage,
+    dependencies=[Depends(_gate)],
+)
+def artifacts_inventory(
+    q: str = Query(
+        "",
+        max_length=200,
+        description="Search titles you can see, owner names and emails and artifact ids. Every word must match.",
+    ),
+    sharing: list[str] | None = Query(
+        None, description="private, people, groups, everyone or public_link; repeat for several."
+    ),
+    guests: bool | None = Query(None, description="Only artifacts with (true) or without (false) active guests."),
+    owner_state: list[str] | None = Query(None, description="active, deactivated or unknown; repeatable."),
+    owner: str | None = Query(
+        None, max_length=200, description="Only artifacts this owner has: a user id or an exact email."
+    ),
+    status: list[str] | None = Query(None, description="draft, final or trashed; repeatable. Default all."),
+    kind: list[str] | None = Query(None, description="document, sheet or space; repeatable."),
+    live_data: bool | None = Query(None, description="Only artifacts with (true) or without (false) live data."),
+    max_opens: int | None = Query(None, ge=0, le=1_000_000_000, description="At most this many opens in window."),
+    inactive_days: int | None = Query(None, ge=0, le=36_500, description="Last activity is older than this many days."),
+    min_age_days: int | None = Query(
+        None, ge=0, le=36_500, description="Created in this instance at least this many days ago."
+    ),
+    window: int = Query(30, description="Days counted for opens and readers: 7, 30 or 90."),
+    sort: str = Query(
+        "last_activity",
+        description="title, owner, sharing, status, created, last_version, opens, last_opened or last_activity.",
+    ),
+    direction: str = Query("desc", description="asc or desc; empty values sort last either way."),
+    limit: int | None = Query(None, ge=1, le=200, description="Rows a page, default 50, at most 200."),
+    cursor: str | None = Query(None, max_length=8192, description="The next_cursor of the previous page."),
+    format: Literal["json", "csv"] = Query("json", description="csv downloads every matching row, no paging."),
+    user: Any = Depends(require_admin),
+) -> Any:
+    """Every artifact on the instance as one filterable list (admin): title,
+    owner, sharing, status, versions, opens and last activity, never content.
+    Every admin sees every title, from the web, the CLI or an agent token,
+    except a Brain page they cannot read, which stays "Hidden artifact". Built
+    once per window from Postgres and reused for
+    ``artifacts.admin_overview.cache_seconds``. The cursor is sealed and
+    carries the last row's sort position, so the next page continues after it on any process,
+    even when the list was read again in between; a row whose sort value
+    changed between pages can move, and the CSV is the one consistent copy.
+    ``422 invalid_cursor`` or ``cursor_mismatch`` for a cursor of another
+    list, ``422 too_many_rows``
+    when a CSV would exceed ``csv_row_cap`` (50,000) rows. Audit read
+    ``artifact.admin.inventory``."""
+    from app.services.artifacts_overview import (
+        INVENTORY_PAGE_SIZE,
+        InventoryRequestError,
+        inventory_csv,
+        inventory_filters,
+        inventory_page,
+    )
+    from src.repositories.artifacts_overview_pg import InventoryTooLarge
+
+    try:
+        if format == "csv" and (cursor is not None or limit is not None):
+            raise InventoryRequestError(
+                422, "csv_not_paged", "a CSV download holds every matching row; leave out cursor and limit"
+            )
+        filters = inventory_filters(
+            window=window,
+            q=q,
+            sharing=sharing,
+            guests=guests,
+            owner_state=owner_state,
+            owner=owner,
+            status=status,
+            kind=kind,
+            live_data=live_data,
+            max_opens=max_opens,
+            inactive_days=inactive_days,
+            min_age_days=min_age_days,
+            sort=sort,
+            direction=direction,
+        )
+        if format == "csv":
+            export = inventory_csv(user, filters)
+            rows, total, titles_shown, as_of = export.rows, export.total, export.titles_shown, export.as_of
+        else:
+            body = inventory_page(user, filters, limit or INVENTORY_PAGE_SIZE, cursor)
+            rows, total, titles_shown, as_of = len(body["data"]), body["total"], body["titles_shown"], body["as_of"]
+    except InventoryRequestError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
+    except InventoryTooLarge as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "too_many_artifacts",
+                "message": f"the instance holds {exc.artifacts} artifacts, more than the inventory lists ({exc.cap})",
+            },
+        ) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.admin.inventory",
+        resource="artifacts/inventory",
+        params={
+            "format": format,
+            "window": window,
+            "sort": filters.sort,
+            "direction": filters.direction,
+            "filters": filters.used(),
+            "q_chars": len(filters.q),
+            "rows": rows,
+            "total": total,
+            "titles_shown": titles_shown,
+            "paged": cursor is not None,
+        },
+    )
+    if format == "csv":
+        return StreamingResponse(
+            export.lines,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="artifact-inventory-{as_of[:10]}.csv"',
+                "Cache-Control": "no-store",
+                "X-Export-As-Of": as_of,
+            },
+        )
+    return body
 
 
 def _owner_notice(artifact_id: str, reason: str, ref: str) -> dict[str, Any]:

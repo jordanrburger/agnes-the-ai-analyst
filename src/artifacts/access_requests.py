@@ -67,10 +67,10 @@ def _is_person_account(user: Any) -> bool:
     return not isinstance(user, PRINCIPAL_TYPES) and is_person(user) and user.get("active") is not False
 
 
-def _view_as_active() -> bool:
-    from app.auth import view_as
+def _view_as_active(user: Any) -> bool:
+    from src.source_access.principal import is_view_as
 
-    return view_as.active_ticket() is not None
+    return is_view_as(user)
 
 
 def resolve_link(share_id: str) -> dict | None:
@@ -82,7 +82,7 @@ def resolve_link(share_id: str) -> dict | None:
 
 
 def may_ask_for_access(user: Any) -> bool:
-    return _is_person_account(user) and not _view_as_active()
+    return _is_person_account(user) and not _view_as_active(user)
 
 
 def request_eligible(artifact: dict, user: Any) -> bool:
@@ -326,7 +326,7 @@ def list_requests(
     offset: int = 0,
 ) -> list[dict]:
     _gate()
-    if not _is_person_account(user) or _view_as_active():
+    if not _is_person_account(user) or _view_as_active(user):
         raise InsufficientLevel("this action needs a signed-in person")
     admin = _is_admin(user)
     owner_filter: str | None = None if admin else str(user["id"])
@@ -382,7 +382,7 @@ def _load_for_decision(request_id: str, decider: Any) -> tuple[dict, dict]:
     artifact = _artifacts().get(row["artifact_id"])
     if artifact is None or not _may_decide(artifact, decider):
         raise NotFound("request not found")
-    if _view_as_active():
+    if _view_as_active(decider):
         raise InsufficientLevel("a view-as session cannot decide access requests")
     if row["status"] != "pending":
         raise RequestClosed("this request was already answered")
@@ -457,7 +457,7 @@ def get_for_decider(request_id: str, user: Any) -> dict:
 
     _gate()
     repo = _repo()
-    if not quick_share_enabled() or not _is_person_account(user) or _view_as_active():
+    if not quick_share_enabled() or not _is_person_account(user) or _view_as_active(user):
         raise NotFound("request not found")
     row = repo.get(request_id)
     if row is None:
@@ -555,7 +555,7 @@ def decline(request_id: str, decider: Any, *, notify: bool = True) -> dict:
 
 def request_page_state(share_id: str, user: Any) -> tuple[RequestState, dict | None, dict]:
     artifact = resolve_link(share_id)
-    if artifact is None or not _is_person_account(user) or _view_as_active():
+    if artifact is None or not _is_person_account(user) or _view_as_active(user):
         raise NotFound("artifact not found")
     state, request = page_state(artifact, user)
     return state, request, artifact

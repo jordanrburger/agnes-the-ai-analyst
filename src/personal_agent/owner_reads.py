@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.artifacts.errors import ArtifactError
+from src.artifacts.lifecycle import visible_status
 
 MAX_READ_CHARS = 20000
 MAX_COMMENT_THREADS = 40
@@ -169,7 +170,7 @@ class OwnerReads:
         return {
             "artifact_id": artifact["id"],
             **artifact_identity(artifact),
-            "status": artifact.get("status"),
+            "status": visible_status(artifact.get("status")),
             "head_version": artifact.get("head_version"),
             "updated_at": artifact.get("updated_at"),
             **svc.head_summary(artifact),
