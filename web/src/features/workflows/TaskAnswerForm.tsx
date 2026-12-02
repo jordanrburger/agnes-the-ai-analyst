@@ -106,10 +106,12 @@ function DecisionForm({
   decision,
   onAnswer,
   busy,
+  final,
 }: {
   decision: TaskDecision
   onAnswer: (answer: Record<string, unknown>) => void
   busy: boolean
+  final: boolean
 }) {
   const noteId = useId()
   const [note, setNote] = useState('')
@@ -171,7 +173,9 @@ function DecisionForm({
       </div>
       {decision.kind === 'named' && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          Your answer goes to the next step. It does not stop the run.
+          {final
+            ? 'Your answer ends the run.'
+            : 'Your answer goes to the next step. It does not stop the run.'}
         </p>
       )}
     </>
@@ -285,12 +289,14 @@ export function TaskAnswerForm({
   busy,
   problem,
   answerFirst = false,
+  final = false,
 }: {
   task: WorkflowTask
   onAnswer: (answer: Record<string, unknown>) => void
   busy: boolean
   problem: string | undefined
   answerFirst?: boolean
+  final?: boolean
 }) {
   const fields = useMemo(() => taskFields(task.answer_schema), [task.answer_schema])
   const decision = useMemo(() => decisionOf(fields, task.step), [fields, task.step])
@@ -314,7 +320,7 @@ export function TaskAnswerForm({
     <div className="tw:flex tw:flex-col tw:gap-3">
       <TaskQuestion task={task} part={answerFirst ? 'lead' : 'all'} />
       {decision ? (
-        <DecisionForm decision={decision} onAnswer={onAnswer} busy={busy} />
+        <DecisionForm decision={decision} onAnswer={onAnswer} busy={busy} final={final} />
       ) : (
         fields.map((field) => (
           <FieldInput

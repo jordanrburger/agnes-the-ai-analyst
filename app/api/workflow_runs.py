@@ -624,6 +624,19 @@ _STEP_IN_ERROR = re.compile(r"^\s*step ([^\s:]+)", re.IGNORECASE)
 _BUDGET_SENTENCE = "{step} stopped at its budget: the next answer would have cost more than what was left."
 
 
+def _app_job_title(body: Any) -> str | None:
+    if not isinstance(body, dict) or str(body.get("call") or body.get("action") or "") != "app.run_job":
+        return None
+    values = body.get("input") if isinstance(body.get("input"), dict) else {}
+    job, app = values.get("job"), values.get("app")
+    if not isinstance(job, str) or not isinstance(app, str) or not job or not app:
+        return None
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(app)
+    return f"Runs {job} of {(row or {}).get('name') or app}"
+
+
 def _failed_step_titles(rows: list[dict]) -> dict[str, str]:
     from src.repositories import workflow_engine_repo
     from src.workflows.approvals import step_title
@@ -643,7 +656,8 @@ def _failed_step_titles(rows: list[dict]) -> dict[str, str]:
             pinned = workflow_engine_repo().definition_for(str(activation))
             definitions[str(activation)] = (pinned or {}).get("definition") or {}
         definition = definitions.get(str(activation), {}) if activation else {}
-        title = step_title(step_body(definition, leaf)) if definition else None
+        body = step_body(definition, leaf) if definition else None
+        title = step_title(body) or _app_job_title(body)
         found[str(row["id"])] = title or " ".join(leaf.replace("_", " ").replace("-", " ").split())
     return found
 

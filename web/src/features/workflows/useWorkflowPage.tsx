@@ -9,7 +9,7 @@ import { stopRunBody } from './RunDetail'
 import { ApiError } from '../../api/errors'
 import { forgetRun, newestRun, openRun, rememberRun, runToShow } from './runPick'
 import { canCancel, isOpen } from './runs'
-import { WaitingLine, stopTitle } from './RunStrip'
+import { WaitingLine, runName, stopTitle } from './RunStrip'
 import { useNow } from './useNow'
 import {
   askAbout,
@@ -188,22 +188,22 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     failedRunId !== null &&
     failedRunId === runParam &&
     shownRun.error instanceof ApiError &&
-    shownRun.error.status === 404
+    [400, 404, 422].includes(shownRun.error.status)
       ? failedRunId
       : null
   const otherRuns = runs?.filter((run) => run.id !== missingRunId)
   const fallbackRunId =
     missingRunId !== null ? (openRun(otherRuns)?.id ?? newestRun(otherRuns)?.id ?? null) : null
   const fallbackIsOpen = missingRunId !== null && openRun(otherRuns) !== undefined
+  const fallbackName = otherRuns?.find((run) => run.id === fallbackRunId)
+  const fallbackLabel = fallbackName ? runName(fallbackName, new Date(), otherRuns) : null
   useEffect(() => {
     if (missingRunId === null || fallbackRunId === null) return
     toast.info(
-      fallbackIsOpen
-        ? 'That run does not exist any more. Showing the run that is still open.'
-        : 'That run does not exist any more. Showing the newest run.',
+      `That run no longer exists. Showing ${fallbackLabel ?? 'another run'} instead, ${fallbackIsOpen ? 'the run that is still open' : 'the newest run'}.`,
     )
     goSearch((next) => next.set('run', fallbackRunId), true)
-  }, [missingRunId, fallbackRunId, fallbackIsOpen, goSearch])
+  }, [missingRunId, fallbackRunId, fallbackIsOpen, fallbackLabel, goSearch])
   const pickedRunId = onRunsTab && runParam === null ? shownRunId : null
   useEffect(() => {
     if (pickedRunId) goSearch((next) => next.set('run', pickedRunId), true)

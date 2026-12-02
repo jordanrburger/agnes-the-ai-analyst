@@ -172,6 +172,16 @@ export function endedBadly(state: string | undefined): boolean {
   return state !== undefined && ENDED_BADLY.has(state)
 }
 
+export const REFUSED_WORD = 'Refused'
+
+export function refusalMark(step: StepLike): Mark | null {
+  const approval = (step as { approval?: { outcome: string } | null }).approval
+  if (!approval || approval.outcome === 'approved') return null
+  return approval.outcome === 'expired'
+    ? { tone: 'stopped', label: STATUS_WORDS.stopped }
+    : { tone: 'failed', label: REFUSED_WORD }
+}
+
 export function stepMark(step: StepLike): Mark {
   if (step.waits_for && stepState(step) === 'running') {
     return { tone: 'needs-you', label: STATUS_WORDS['needs-you'] }
@@ -410,9 +420,12 @@ function failureSentence(step: string, error: string, titles: StepTitles): strin
     : `${step} failed. ${detail}`
 }
 
-export function runFailure(detail: WorkflowRunDetail): RunFailure {
+export function runFailure(
+  detail: WorkflowRunDetail,
+  appNames?: ReadonlyMap<string, string>,
+): RunFailure {
   const run = detail.run
-  const titles = stepTitles(detail.console?.definition as Definition | null | undefined)
+  const titles = stepTitles(detail.console?.definition as Definition | null | undefined, appNames)
   const steps = detail.steps as unknown as RunStep[]
   const sentBack = sentBackSteps(steps)
   const refused = steps.find((step) => {

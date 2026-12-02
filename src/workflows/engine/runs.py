@@ -791,7 +791,11 @@ def paths_report(
         for name in (step_names(definitions.get(run["id"]) or {}) if definitions.get(run["id"]) else [])
     }
     shown = [s for s in steps if not internal_step(s["step_path"]) and s["run_id"] in owners]
-    ran = {label(s["run_id"], s["step_path"]) for s in shown if s["state"] != "pending"}
+    ran = {
+        label(s["run_id"], s["step_path"])
+        for s in shown
+        if s["state"] != "pending" and not (s["state"] == "cancelled" and s.get("output") is None)
+    }
 
     def flagged(key: str) -> list[str]:
         return sorted({label(s["run_id"], s["step_path"]) for s in shown if (s["decision"] or {}).get(key)})

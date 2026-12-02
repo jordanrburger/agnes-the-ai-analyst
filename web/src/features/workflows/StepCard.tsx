@@ -16,7 +16,14 @@ import type { StepDetail, StepTitles } from './present'
 import { QueryRows } from './QueryRows'
 import { queryResultOf } from './queryResult'
 import { agentTextOf, StepAnswer, supportCode } from './RunDetail'
-import { approvalCause, approvalOf, previewOf, stepErrorCode, stepState } from './runs'
+import {
+  approvalCause,
+  approvalOf,
+  previewOf,
+  simulatedReceipt,
+  stepErrorCode,
+  stepState,
+} from './runs'
 import { StepActivity } from './StepActivity'
 import { StepCardHead } from './StepCardHead'
 import { StepSettingsTab } from './StepSettingsTab'
@@ -209,6 +216,12 @@ function InThisRun({
   const last = steps[steps.length - 1]
   const goesOn = last !== undefined && stepState(last) === 'succeeded'
   const answered = person && goesOn ? personAnswer(last.output) : null
+  const simulated =
+    goesOn &&
+    (simulatedReceipt(last) !== null ||
+      (typeof last.output === 'object' &&
+        last.output !== null &&
+        (last.output as Record<string, unknown>).simulated === true))
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       {last === undefined ? (
@@ -225,6 +238,10 @@ function InThisRun({
               <p className="tw:m-0 tw:font-medium">{`Answered: ${answered.verdict}`}</p>
               {answered.note && <p className="tw:m-0 tw:whitespace-pre-wrap">{answered.note}</p>}
             </div>
+          ) : simulated ? (
+            <p className="tw:m-0 tw:text-sm">
+              Test run: nothing was changed, and the approval was simulated, so nobody was asked.
+            </p>
           ) : (
             <>
               {stepState(last) === 'succeeded' && outputSummary(last.output) !== null && (
@@ -354,6 +371,7 @@ export function StepCard({
                   runId={runId}
                   step={last}
                   titles={titles}
+                  final={to.length === 0}
                 />
               ) : undefined
             }

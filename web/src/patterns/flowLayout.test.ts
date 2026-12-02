@@ -566,7 +566,7 @@ describe('laneRows', () => {
     const small = base(nodes)
     small.nodes = small.nodes.map((node) => ({ ...node, width: 84, height: 40 }))
     const out = laneRows(small, nodes, [{ from: 'a', to: 'b' }], ['x', 'y'], true)
-    expect(out.lanes?.[0]?.height).toBe(54)
+    expect(out.lanes?.[0]?.height).toBe(72)
     expect(out.labelWidth).toBe(160)
   })
 

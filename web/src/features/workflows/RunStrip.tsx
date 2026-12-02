@@ -1,10 +1,12 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { ChevronDownIcon } from '@keboola/design/icons'
 import { AppLink, OverflowMenu, StatusMark, useNarrow } from '../../patterns'
-import { momentText } from '../../patterns/moment'
+import { dateTime, momentText } from '../../patterns/moment'
 import { pluralize } from '../../patterns/pluralize'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
-import { isOpen, modeLabel, rejectedWord, runElapsed, runMark, runNote } from './runs'
+import { isOpen, modeLabel, rejectedWord, runElapsed, runMark, runNote, stepName } from './runs'
+import type { StepTitles } from './present'
+import { personAnswer } from './taskAnswer'
 import type { RunStep, WorkflowRun } from './types'
 import { useNow } from './useNow'
 
@@ -14,18 +16,25 @@ const MENU_RUNS = 10
 
 const startOf = (run: WorkflowRun): string => run.started_at ?? run.created_at
 
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000
+
+export function runWhen(run: WorkflowRun, now: Date): string {
+  const at = startOf(run)
+  return now.getTime() - new Date(at).getTime() >= WEEK_MS
+    ? dateTime(at, now)
+    : momentText(at, now, { withDay: true })
+}
+
 export function runName(run: WorkflowRun, now: Date, among?: readonly WorkflowRun[]): string {
-  const name = `${modeLabel(run)} · ${momentText(startOf(run), now, { withDay: true })}`
+  const name = `${modeLabel(run)} · ${runWhen(run, now)}`
   const twin = among?.some(
-    (other) =>
-      other.id !== run.id &&
-      `${modeLabel(other)} · ${momentText(startOf(other), now, { withDay: true })}` === name,
+    (other) => other.id !== run.id && `${modeLabel(other)} · ${runWhen(other, now)}` === name,
   )
   return twin ? `${name} · ${shortRunId(run.id)}` : name
 }
 
 export function stopTitle(run: WorkflowRun, now: Date, among?: readonly WorkflowRun[]): string {
-  const when = (item: WorkflowRun) => momentText(startOf(item), now, { withDay: true })
+  const when = (item: WorkflowRun) => runWhen(item, now)
   const name = `${modeLabel(run).toLowerCase()} of ${when(run)}`
   const twin = among?.some(
     (other) => other.id !== run.id && other.mode === run.mode && when(other) === when(run),
@@ -37,7 +46,9 @@ export function shortRunId(id: string): string {
   return id.replace(/^wfr_/, '').slice(0, 6)
 }
 
-type OutcomeStep = Partial<Pick<RunStep, 'state' | 'output'>> & {
+type OutcomeStep = Partial<
+  Pick<RunStep, 'state' | 'output' | 'step_path' | 'branch' | 'iteration'>
+> & {
   approval?: { outcome: string; reason: string | null } | null
 }
 
@@ -51,6 +62,33 @@ export function runOutcome(
     if (approval && approval.outcome !== 'approved') return rejectedWord(approval.reason)
   }
   return 'Rejected'
+}
+
+const NOT_OK = new Set(['Reject', 'Rejected', 'Not OK', 'No'])
+
+export function answeredNotOk(
+  steps: readonly OutcomeStep[] | undefined,
+  titles?: StepTitles,
+): string | null {
+  for (const step of [...(steps ?? [])].reverse()) {
+    if (step.state !== 'succeeded') continue
+    const answer = personAnswer(step.output)
+    if (!answer) continue
+    if (!NOT_OK.has(answer.verdict)) return null
+    const where =
+      step.step_path !== undefined
+        ? stepName(
+            {
+              step_path: step.step_path,
+              branch: step.branch ?? '',
+              iteration: step.iteration ?? 0,
+            },
+            titles,
+          )
+        : null
+    return `Answered ${answer.verdict === 'Reject' || answer.verdict === 'Rejected' ? 'Not OK' : answer.verdict}${where ? ` at ${where}` : ''}`
+  }
+  return null
 }
 
 export function runSentence(
@@ -99,8 +137,10 @@ export function RunStatus({
   onShowVersion,
   onReadAsText,
   picker,
+  titles,
 }: {
   run: WorkflowRun
+  titles?: StepTitles
   steps?: readonly (Pick<RunStep, 'waits_for'> & OutcomeStep)[]
   cost?: string | null
   designVersion?: number
@@ -113,7 +153,8 @@ export function RunStatus({
   const sentence = runSentence(run, steps)
   const waiting = sentence?.startsWith('Waiting for') === true
   const mark = runMark(run)
-  const outcome = runOutcome(run, steps)
+  const outcome =
+    runOutcome(run, steps) ?? (run.state === 'succeeded' ? answeredNotOk(steps, titles) : null)
   const ranOn = run.definition_version ?? null
   const name = runName(run, now, picker?.runs)
   const facts = [
@@ -130,6 +171,7 @@ export function RunStatus({
       >
         <StatusMark
           size="md"
+          className="tw:shrink-0"
           tone={waiting ? 'needs-you' : mark.tone}
           label={waiting && sentence ? sentence : mark.label}
           glyph={!waiting && mark.tone === 'stopped'}

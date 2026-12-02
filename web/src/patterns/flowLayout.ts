@@ -163,16 +163,7 @@ const COMPACT_GROUP_MIN = 200
 const COMPACT_LANE = { label: 160, pad: 7, gap: 14 } as const
 
 const GROUP_PADDING = '[top=46,left=16,bottom=14,right=16]'
-const GROUP_TITLE_CHAR = 6.4
-const GROUP_TITLE_MAX = 420
-
-function groupMinWidth(node: FlowNodeSpec): number {
-  const text = node.title.length + (node.detail ? node.detail.length + 2 : 0)
-  return Math.min(
-    GROUP_TITLE_MAX,
-    Math.max(COMPACT_GROUP_MIN, Math.ceil(text * GROUP_TITLE_CHAR) + 72),
-  )
-}
+const COMPACT_GROUP_FIT = 120
 const EMPTY_GROUP = { width: 200, height: 84 }
 
 export const CARD_TYPE = {
@@ -326,7 +317,7 @@ export function buildElkGraph(
           'elk.padding': GROUP_PADDING,
           'elk.direction': vertical ? 'DOWN' : 'RIGHT',
           'elk.nodeSize.constraints': 'MINIMUM_SIZE',
-          'elk.nodeSize.minimum': `(${compact ? groupMinWidth(node) : COMPACT_GROUP_MIN}, 0)`,
+          'elk.nodeSize.minimum': `(${compact ? COMPACT_GROUP_FIT : COMPACT_GROUP_MIN}, 0)`,
         },
         children: kids.map(build),
       }
@@ -687,12 +678,15 @@ export function laneRows(
     xs.set(node.id, x)
     seats.set(node.id, { lane, track })
   }
-  const heights = tracks.map((rights) => {
+  const natural = tracks.map((rights) => {
     const count = Math.max(1, rights.length)
     return count * cell + (count + 1) * pad
   })
+  const heights = natural.map((h) => Math.max(h, LANE_MIN_HEIGHT))
+  const slack = heights.map((h, index) => (h - (natural[index] as number)) / 2)
   const tops = heights.map((_, index) => heights.slice(0, index).reduce((sum, h) => sum + h, 0))
-  const trackTop = (seat: Seat) => (tops[seat.lane] as number) + pad + seat.track * (cell + pad)
+  const trackTop = (seat: Seat) =>
+    (tops[seat.lane] as number) + (slack[seat.lane] as number) + pad + seat.track * (cell + pad)
   const placed = new Map<string, PlacedNode>()
   for (const node of row.nodes) {
     const seat = seats.get(node.id)
@@ -779,7 +773,8 @@ export function laneRows(
 }
 
 export const LANE_MIN_ZOOM = 0.85
-export const LANE_MIN_FRAME = 150
+export const LANE_MIN_FRAME = 260
+export const LANE_MIN_HEIGHT = 72
 
 export const laneZoom = (layout: Pick<FlowLayout, 'width'>, width: number): number =>
   Math.max(LANE_MIN_ZOOM, Math.min(1, width / Math.max(layout.width, 1)))

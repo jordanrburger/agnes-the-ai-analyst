@@ -150,6 +150,21 @@ export interface StepEdit {
   discardNow: () => void
 }
 
+function alignInScroller(element: Element) {
+  let parent = element.parentElement
+  while (parent) {
+    const { overflowY } = getComputedStyle(parent)
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll') &&
+      parent.scrollHeight > parent.clientHeight
+    ) {
+      parent.scrollTop += element.getBoundingClientRect().top - parent.getBoundingClientRect().top
+      return
+    }
+    parent = parent.parentElement
+  }
+}
+
 export function useDiagramEditor({
   api,
   show,
@@ -502,7 +517,7 @@ export function useDiagramEditor({
     if (section) {
       const reach = (left: number) => {
         const group = document.querySelector(`[data-settings-group="${CSS.escape(section)}"]`)
-        if (group) group.scrollIntoView({ block: 'start' })
+        if (group) alignInScroller(group)
         else if (left > 0) window.setTimeout(() => reach(left - 1), 120)
       }
       window.setTimeout(() => reach(8), 60)

@@ -376,13 +376,21 @@ export function stepLabel(name: string, body: Record<string, unknown> | StepBody
 
 export type StepTitles = ReadonlyMap<string, string>
 
-export function stepTitles(definition: Definition | null | undefined): StepTitles {
+export function stepTitles(
+  definition: Definition | null | undefined,
+  appNames?: ReadonlyMap<string, string>,
+): StepTitles {
   const out = new Map<string, string>()
   if (!definition) return out
   const visit = (entries: [string, Obj][]) => {
     for (const [name, body] of entries) {
       const title = stepLabel(name, body)
-      if (title !== humanize(name) && !out.has(name)) out.set(name, title)
+      if (title !== humanize(name)) {
+        if (!out.has(name)) out.set(name, title)
+      } else if ((body.call ?? body.action) === APP_JOB && !out.has(name)) {
+        const sentence = appJobSentence(body.input, appNames)
+        if (sentence !== 'Runs a job of an app') out.set(name, sentence)
+      }
       for (const [, nested] of children(body)) visit(nested)
     }
   }

@@ -116,6 +116,7 @@ export function StepWaits({
   titles,
   showButtons = true,
   buttonsFirst = false,
+  final = false,
   onAnswer,
   onDecide,
 }: {
@@ -128,6 +129,7 @@ export function StepWaits({
   titles: StepTitles
   showButtons?: boolean
   buttonsFirst?: boolean
+  final?: boolean
   onAnswer: (task: WorkflowTask, answer: Record<string, unknown>) => void
   onDecide: (choice: Choice) => void
 }) {
@@ -139,6 +141,7 @@ export function StepWaits({
         busy={answering}
         problem={problem}
         answerFirst={buttonsFirst}
+        final={final}
         onAnswer={(answer) => onAnswer(task, answer)}
       />
     )

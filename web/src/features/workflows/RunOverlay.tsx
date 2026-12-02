@@ -390,7 +390,7 @@ export function RunOverlayDiagram({
         : [],
     [model, definition, detail.data, rootSteps, pinned?.initiator_name, pinned?.agent_runs],
   )
-  const passTitles = useMemo(() => stepTitles(definition), [definition])
+  const passTitles = useMemo(() => stepTitles(definition, appNames), [definition, appNames])
   const openRow = useMemo(() => {
     const id = openPass(passes, picked)
     return passes.find((pass) => pass.id === id)

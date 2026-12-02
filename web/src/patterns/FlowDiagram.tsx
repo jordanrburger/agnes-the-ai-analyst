@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -931,7 +932,7 @@ function toFlow(
   const paints = lanePaint(props.lanes)
   const byLane = new Map((props.lanes ?? []).map((lane) => [lane.id, lane]))
   const view = props.bandWidth ?? layout.width
-  const bandSpan = Math.max(layout.width, view / laneZoom(layout, view))
+  const bandSpan = Math.max(layout.width, view / laneZoom(layout, view)) + CARD_WIDTH
   const bands: Node[] = (layout.lanes ?? []).map(
     (band) =>
       ({
@@ -1361,8 +1362,14 @@ function Canvas({
   layout: FlowLayout
   onCardRoom?: (room: number) => void
 }) {
-  const gutter =
-    compact && !preview && !narrow && !fitsPinned(layout, frameWidth) ? CONTROLS_GUTTER : 0
+  const controlled = compact && !preview && !narrow && !fitsPinned(layout, frameWidth)
+  const baseWidth = frameWidth - CONTROLS_GUTTER
+  const showMap =
+    controlled &&
+    layout.height > MAP_MIN_HEIGHT &&
+    layout.width * laneZoom(layout, baseWidth) > baseWidth
+  const gutter = !controlled ? 0 : showMap ? MAP_GUTTER : CONTROLS_GUTTER
+  const [zoomHost, setZoomHost] = useState<HTMLDivElement | null>(null)
   const width = frameWidth - gutter
   const specs = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
   const titles = useMemo(() => edgeTitles(edges), [edges])
@@ -1469,19 +1476,9 @@ function Canvas({
     const start = (layout.lanes ? (layout.labelWidth ?? 0) * view.zoom : 0) + REVEAL_GAP
     let shift = right > edge ? edge - right : 0
     if (left + shift < start) shift = start - left
-    const origin = startAt ? absoluteBox(layout, startAt) : undefined
-    if (layout.lanes && origin && origin.x * view.zoom + view.x + shift < start) {
-      const keep = start - (origin.x * view.zoom + view.x)
-      if (left + keep <= edge - 80) shift = keep
-    }
     if (layout.lanes) {
-      for (const node of layout.nodes.filter((placed) => !placed.parent)) {
-        const nodeLeft = node.x * view.zoom + view.x + shift
-        const nodeRight = nodeLeft + node.width * view.zoom
-        if (nodeLeft >= start || nodeRight <= start) continue
-        if (right + shift + (start - nodeLeft) <= edge) shift += start - nodeLeft
-        else if (left + shift - (nodeRight - start) >= start) shift -= nodeRight - start
-      }
+      const first = leftmostRoot(layout)
+      shift = Math.max(shift, start - (first * view.zoom + view.x))
     }
     if (shift === 0) return
     beforeReveal.current ??= view
@@ -1523,7 +1520,16 @@ function Canvas({
       const target = !floating && startAt ? absoluteBox(layout, startAt) : undefined
       const edge = width - REVEAL_GAP
       const right = target ? (target.x + target.width) * base.zoom + base.x : 0
-      const view = target && right > edge ? { ...base, x: base.x + edge - right } : base
+      const moved = target && right > edge ? { ...base, x: base.x + edge - right } : base
+      const view = layout.lanes
+        ? {
+            ...moved,
+            x: Math.max(
+              moved.x,
+              ((layout.labelWidth ?? 0) - leftmostRoot(layout)) * moved.zoom + REVEAL_GAP,
+            ),
+          }
+        : moved
       void setViewport(view, { duration: 0 }).then(() => revealRef.current())
     } else if (focus) {
       const zoom = Math.min(1, Math.max(0.65, (width - 32) / Math.max(1, focus.width + 32)))
@@ -1571,7 +1577,10 @@ function Canvas({
             layout.lanes
               ? [
                   [-BAND_OVERHANG, -BAND_OVERHANG],
-                  [layout.width + BAND_OVERHANG, layout.height + BAND_OVERHANG],
+                  [
+                    layout.width + BAND_OVERHANG + (gutter > 0 ? CARD_WIDTH : 0),
+                    layout.height + BAND_OVERHANG,
+                  ],
                 ]
               : undefined
           }
@@ -1615,17 +1624,23 @@ function Canvas({
           }
           aria-label={label}
         >
-          {gutter > 0 && wider ? (
-            <MiniMap
-              className="flow-diagram__minimap"
-              position="bottom-left"
-              pannable
-              zoomable
-              ariaLabel="Overview of the whole diagram"
-              nodeBorderRadius={3}
-              style={{ width: 120, height: 64 }}
-            />
-          ) : null}
+          {showMap && zoomHost
+            ? createPortal(
+                <MiniMap
+                  className="flow-diagram__minimap"
+                  pannable
+                  zoomable
+                  ariaLabel="Overview of the whole diagram"
+                  nodeBorderRadius={3}
+                  nodeColor={miniMapColor}
+                  nodeStrokeColor={miniMapColor}
+                  maskStrokeColor="var(--ds-text-primary)"
+                  maskStrokeWidth={2}
+                  style={{ width: 120, height: 64 }}
+                />,
+                zoomHost,
+              )
+            : null}
           {selectedCard && selectedId && specs.has(selectedId) ? (
             <SelectedCardView
               nodeId={selectedId}
@@ -1640,7 +1655,12 @@ function Canvas({
           ) : null}
         </ReactFlow>
         {gutter > 0 ? (
-          <div className="flow-diagram__zoom" data-flow-control style={{ width: gutter }}>
+          <div
+            ref={setZoomHost}
+            className="flow-diagram__zoom"
+            data-flow-control
+            style={{ width: gutter }}
+          >
             <IconButton
               variant="invisible"
               label="Zoom in"
@@ -1676,6 +1696,11 @@ function Canvas({
   )
 }
 
+function leftmostRoot(layout: FlowLayout): number {
+  const roots = layout.nodes.filter((node) => !node.parent)
+  return roots.length > 0 ? Math.min(...roots.map((node) => node.x)) : 0
+}
+
 function cardAlign(layout: FlowLayout, id: string, width: number): 'start' | 'center' | 'end' {
   const node = absolutize(layout.nodes).find((placed) => placed.id === id)
   if (!node) return 'start'
@@ -1709,6 +1734,10 @@ function editable(target: EventTarget | null): boolean {
 const REVEAL_GAP = 24
 const CONTROLS_ROOM = 40
 const CONTROLS_GUTTER = 48
+const MAP_GUTTER = 144
+const MAP_MIN_HEIGHT = 220
+const miniMapColor = (node: Node): string =>
+  node.type === 'lane' ? 'var(--ds-border)' : 'var(--ds-text-secondary)'
 const CARD_OFFSET = 10
 const CARD_WIDTH = 440
 const CARD_MIN = 240

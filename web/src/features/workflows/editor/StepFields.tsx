@@ -338,7 +338,7 @@ export function StepFields({
               }))}
             />
           ) : null}
-          {groups.map((group) => {
+          {groups.map((group, position) => {
             const form = (
               <PanelForm
                 key={`${targetKey(target)}:${group.id}:${editor.revision}:${structure?.key ?? ''}`}
@@ -359,7 +359,11 @@ export function StepFields({
             return group.title === null ? (
               form
             ) : (
-              <div key={group.id} data-settings-group={group.id}>
+              <div
+                key={group.id}
+                data-settings-group={group.id}
+                className={position > 0 ? 'tw:pt-4' : undefined}
+              >
                 <SidePanelSection title={group.title} description={group.description}>
                   {form}
                 </SidePanelSection>

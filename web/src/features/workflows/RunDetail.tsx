@@ -36,6 +36,7 @@ import {
 import { DestinationView, MarkdownValue, SentView, type MarkdownView } from './ApprovalContent'
 import { ApprovalConfirm } from './ApprovalDecision'
 import { StepDataReads } from './StepDataReads'
+import { useServiceAppNames } from './ServiceJobPicker'
 import { StepWaits, useViewerWaits, waitRef } from './StepWaits'
 import { answerRows, type AnswerRow } from './taskAnswer'
 import { useAnswerTask } from './useAnswerTask'
@@ -75,6 +76,8 @@ import {
   plannedAction,
   type PlannedTestAction,
   simulatedReceipt,
+  refusalMark,
+  REFUSED_WORD,
   stepMark,
   stepState,
   stepName,
@@ -144,7 +147,13 @@ export function SettleUnknown({
 
 const WAITING_INVOCATION = new Set(['planned', 'claimed'])
 
-export function InvocationFacts({ invocation }: { invocation: RunInvocation }) {
+export function InvocationFacts({
+  invocation,
+  refused = false,
+}: {
+  invocation: RunInvocation
+  refused?: boolean
+}) {
   const attempts = invocation.attempts
     .map(
       (attempt) =>
@@ -153,7 +162,13 @@ export function InvocationFacts({ invocation }: { invocation: RunInvocation }) {
     .join('; ')
   const facts: Fact[] = [
     { label: 'Action', value: invocation.contract_name },
-    { label: 'Result', value: invocationWord(invocation.state) },
+    {
+      label: 'Result',
+      value:
+        refused && invocation.state === 'cancelled'
+          ? REFUSED_WORD
+          : invocationWord(invocation.state),
+    },
     ...(attempts
       ? [{ label: 'Attempts', value: attempts }]
       : WAITING_INVOCATION.has(invocation.state)
@@ -409,7 +424,10 @@ function StepDetail({
               onSettle={(outcome) => onSettle(invocation, outcome)}
             />
           )}
-          <InvocationFacts invocation={invocation} />
+          <InvocationFacts
+            invocation={invocation}
+            refused={refusal !== null && refusal.outcome !== 'expired'}
+          />
         </div>
       ))}
       <StepDataReads step={step} title={title} names={dataNames} />
@@ -646,6 +664,7 @@ export function RunDetail({
   picker?: RunPicker
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
+  const appNames = useServiceAppNames(client, show.instance === true)
   const queryClient = useQueryClient()
   const now = useNow()
   const id = show.artifact_id
@@ -877,7 +896,7 @@ export function RunDetail({
     )
   }
   const run = detail.run
-  const titles = stepTitles(detail.console?.definition as Definition | null | undefined)
+  const titles = stepTitles(detail.console?.definition as Definition | null | undefined, appNames)
   const dataNames = collectionNames(detail.console?.definition)
   const steps = detail.steps as unknown as RunStep[]
   const invocations = detail.invocations as unknown as RunInvocation[]
@@ -924,7 +943,9 @@ export function RunDetail({
   const sentBack = sentBackSteps(steps)
   const items: CollapsibleListItem[] = steps.map((step) => {
     const wasSentBack = sentBack.has(step.id)
-    const mark = stepMark(wasSentBack ? { state: SENT_BACK } : step)
+    const mark = wasSentBack
+      ? stepMark({ state: SENT_BACK })
+      : (refusalMark(step) ?? stepMark(step))
     const wait = step.waits_for ?? null
     const waitId = waitRef(step)
     if (wait?.you) waitedForYou.current.add(step.id)
@@ -983,7 +1004,7 @@ export function RunDetail({
     }
   })
 
-  const failure = runFailure(detail)
+  const failure = runFailure(detail, appNames)
   const cause = failure.reason
   const showNote = cause !== null
   const raiseAction =
@@ -1092,6 +1113,7 @@ export function RunDetail({
           <RunStatus
             run={run}
             steps={steps}
+            titles={titles}
             cost={cost}
             designVersion={show.active_version ?? show.versions[0]?.version_number ?? undefined}
             onShowVersion={onShowVersion}

@@ -14,12 +14,14 @@ export function StepWaitPanel({
   runId,
   step,
   titles,
+  final = false,
 }: {
   api: ApiClient
   workflowId: string
   runId: string
   step: RunStep
   titles: StepTitles
+  final?: boolean
 }) {
   const viewerWait = useViewerWaits(api, workflowId, step.run_id, [step])
   const answers = useAnswerTask(api, [RUN_KEY(workflowId, runId)])
@@ -40,6 +42,7 @@ export function StepWaitPanel({
         answering={waitId !== null && answers.busyTaskId === waitId}
         problem={(waitId && answers.problems[waitId]) || undefined}
         titles={titles}
+        final={final}
         onAnswer={answers.answer}
         onDecide={decision.choose}
       />
