@@ -245,8 +245,8 @@ body:has(.viewer-page[data-page-scroll]) {
 @media (max-width: 1024px) {
   .viewer-page > .record-bar {
     transition:
-      margin-top 0.2s ease,
-      transform 0.2s ease;
+      margin-top var(--ds-motion-med) var(--ds-ease-standard),
+      transform var(--ds-motion-med) var(--ds-ease-standard);
   }
 
   [data-chrome-hidden] .viewer-page:not([data-page-scroll]) > .record-bar:not(:focus-within) {

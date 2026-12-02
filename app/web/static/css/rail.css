@@ -4281,7 +4281,7 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         top: 0;
     }
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) {
-        transition: transform 0.2s ease, margin-bottom 0.2s ease;
+        transition: transform var(--ds-motion-med) var(--ds-ease-standard), margin-bottom var(--ds-motion-med) var(--ds-ease-standard);
     }
     html[data-ui-layout="rail"][data-chrome-hidden] .rail:not(.is-nav-open):not(:focus-within) {
         transform: translateY(-100%);
