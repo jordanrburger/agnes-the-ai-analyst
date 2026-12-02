@@ -7214,14 +7214,14 @@ FIELDS: dict[str, _Field] = {
         "instead of its owner's.",
         "control": "toggle",
     },
-    "features.account_email_change_and_merge": {
-        "label": "Change account emails and merge duplicate accounts",
+    "features.sso_email_follow": {
+        "label": "Follow the email the identity provider asserts",
         "area": "access",
         "group": "Sign-in",
         "tier": "advanced",
-        "help": "An admin can change an account's email and merge a duplicate account into the original, and an "
-        "account linked through the External SSO Sign-in takes the new email its identity provider asserts when "
-        "that is safe. Postgres only.",
+        "help": "An account linked through the External SSO Sign-in takes the new email its identity provider "
+        "asserts when that is safe. Turn off to keep every account's email as it is; admins can still change an "
+        "email or merge accounts by hand. Postgres only.",
         "control": "toggle",
     },
     "features.data_app_screenshots": {

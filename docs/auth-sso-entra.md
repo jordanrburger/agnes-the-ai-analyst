@@ -255,8 +255,8 @@ that contained:
   `(tid, oid)` pair. Subject binding beats email — an email change in the
   customer tenant cannot re-target the login onto a different existing Agnes
   account. When the token asserts a different email than the linked account
-  holds, the account follows it only with the `account_email_change_and_merge`
-  switch on, and only when no other account holds the new address, neither
+  holds, the account follows it (unless the `sso_email_follow` switch is
+  turned off), but only when no other account holds the new address, neither
   the old nor the new address grants admin rights by address
   (`access.super_admins`, `SEED_ADMIN_EMAIL`), nothing is stored under the
   new address yet (no chat, upload, access list entry, workflow person or
@@ -272,11 +272,15 @@ that contained:
   sign-in tries again. Otherwise the account keeps its email and the
   admin sees an `sso.identity.email_drift` audit row whose `reason`
   (`email_taken`, `address_has_references`, `privileged_address`,
-  `not_a_person`, `invalid_email`) says why; `email_taken` means a second
+  `not_a_person`, `invalid_email`, `other_email_sign_in`) says why; `email_taken` means a second
   account holds the address, and the fix is to merge it into this one;
   `address_has_references` means records already exist under the address,
   and an admin decides: `agnes admin change-email --dry-run` lists what the
-  account would adopt, and the same command without `--dry-run` applies it. With the switch off the drift is only logged. The
+  account would adopt, and the same command without `--dry-run` applies it. `other_email_sign_in` means the instance also offers Google,
+  Microsoft or Keboola sign-in, which find the account by email: renaming it
+  would send the next such sign-in under the old address to a new account,
+  so an admin changes the email with `change-email` instead. With the
+  `sso_email_follow` switch off the drift is only logged. The
   tenant is trusted: when a linked identity starts asserting an address no
   account holds yet (from an allowed domain), the account takes it, and the
   person who really owns that address is later refused with
