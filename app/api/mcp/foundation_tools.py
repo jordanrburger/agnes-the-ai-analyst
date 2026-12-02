@@ -21113,7 +21113,20 @@ def register_foundation_tools(
         summary (status, outcome rendered or errors_found, per viewport:
         console errors, uncaught exceptions, failed requests, final URL,
         ready or timed_out, horizontal overflow, text length, the version
-        hash) followed by one PNG per viewport. status failed with an error
+        hash) followed by one PNG per viewport. An artifact with live data
+        waits for its displayed queries to load within the render's time
+        budget and reports live_data (state ready, partial, unstable,
+        refused, failed, timed_out or unobservable, a summary, and per
+        viewport and query its state, reason and row count); anything but
+        ready or not_applicable is errors_found, so never call such a page
+        done. One exception: unobservable with reason runner_without_live_data
+        (a render runner older than this server) is reported but not counted,
+        so the outcome can be rendered although live data was not checked;
+        say so when you see it. Failures of the live-data helper's own
+        requests are reported in live_data, not as failed requests.
+        live_data is the page's own account of itself (author code can
+        change it): it catches data that did not load, it never proves the
+        numbers are right. status failed with an error
         means the render itself did not run (browser unavailable, timeout,
         queue full); it says nothing about the page. Look at the screenshots
         before you say the page is done and quote the findings; a screenshot

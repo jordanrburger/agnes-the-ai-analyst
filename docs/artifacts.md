@@ -1249,6 +1249,88 @@ with "Reload the page to filter these numbers". A switched-off control or
 click-to-filter source carries `data-agnes-filter-off="sign_in"` or
 `"disconnected"`.
 
+**Live data in a render.** A render of an artifact version (`artifact_render`,
+`agnes render`, `POST /api/render-jobs`) opens the page with a data token of
+its own: read-only, bound to the running render job (`bnd.sb = "render"`), and
+alive only while that job runs, its caller can still read the artifact and the
+credential that asked for the render is still live. The job records that
+credential when it is queued (its verified claims and the digest of the token,
+never the token) and every page grant, media request and data call replays
+them through the same decision normal sign-in takes
+(`app.auth.pat_resolver.resolve_verified_claims`): expiry, signing out, a
+revoked PAT or ancestor, a revoked or expired MCP connector token, a paused or
+deleted agent, a yielded task. The credential must still resolve to the same
+caller the render was asked for, so a record cannot be moved to another job.
+A render asked for from a chat also ends when that chat is archived or
+deleted, and a chat-runner token also ends when its person signs out. The
+recorded claims are trusted server state, not a signed credential: whoever can
+write the render job row can rebind it. A Storage API token is verified against Keboola on every request and
+has no local record, so a render it asks for gets no data token and reports
+live data as `refused` with `reason: credential_not_bindable`. The data routes answer the
+token with exactly the caller's authority: a person reads as themselves,
+narrowed to the credential surface recorded when the render was asked for (a
+`stack` PAT stays `stack`) and, when the request came from a conversation, to
+that conversation's audience (`reader_session_id`); an agent reads with its
+current authority intersection, and in `viewer` mode it is refused
+(`403 principal_not_supported`), as on `GET /api/artifacts/{id}/data/{name}`,
+because viewer rows belong to each person. The token reads only when the
+rendered version's query set is the one live data comes from; rendering an
+older version with other queries answers `409 version_not_current`, reported as
+`refused`, so a historical render never reads the current queries. It may run
+filtered reads (`POST /p/{s}/data/{name}/runs`) in both modes and never
+refreshes a `shared` snapshot.
+
+The helper counts every `Agnes.data` and `Agnes.run` request as one
+generation. The report components report, per element, whether they drew
+their latest request and each query's outcome, a refusal they decided on their
+own (a filter the query does not take) included; a request an element
+replaced is no longer counted. `Agnes.settled()` says whether every request of
+author code has answered and every component has drawn, and the state of each
+query (`ready`, `failed`, `refused`, `timed_out`, `pending` while an element
+that shows it has not drawn, `not_requested` for one the page never asked for);
+an answer that carries no rows because the snapshot is unavailable or withheld
+is `failed` with its reason. A later request of a query from author code
+(`Agnes.run` with other parameters) replaces the earlier one, and any change
+in what a component shows moves the generation.
+
+`live_data` is the page's own account of itself: the render reads
+`window.Agnes.settled()` from the page, and author code in the same page can
+change what it says. It catches live data that did not load; it never proves
+that the numbers on the page are right.
+
+The render waits for two settled observations at the same generation inside
+one deadline, the job's own deadline from the moment it was claimed, which the
+runner passes to the browser; navigation, the network-idle wait, the data
+wait and each screenshot are capped by it, and `render.capture_reserve_seconds`
+stays free for each viewport still to capture. It checks the generation right
+before and after each screenshot and, when it moved, waits and captures once
+more. It reports `live_data` per viewport and for the whole render: `ready`,
+`partial`, `unstable` (the data kept changing), `refused`, `failed`,
+`timed_out` (queries still running carry `reason: still_running`),
+`unobservable` (the page has no helper) or `not_applicable` (no live data, or
+a URL render). A failed or refused manifest stays a finding even when single
+queries answered. Anything but `ready` or `not_applicable` makes the outcome
+`errors_found`, except `unobservable` with `reason: runner_without_live_data`:
+a render runner older than the app reports no live data, which is shown but
+not counted as a finding. In an artifact-version render (not a URL render),
+requests the live-data helper itself makes (it marks them with an
+`X-Agnes-Runtime: 1` header) to its own artifact's
+live-data routes (`/p/{share}/data` and below, on the reader host) are not
+listed as failed requests or console errors: their outcome is in `live_data`
+per query, which tells failed, refused and withheld apart. Every other request,
+author code's own fetches to those routes included, is reported as usual, and
+every manifest load, later reloads included, records its outcome in
+`live_data`. When no time is left
+to read the page's live data, the viewport reports `timed_out` with reason
+`no_time_to_check`; each viewport's data wait is capped at its fair share of
+the time left, so waiting never costs a later viewport its screenshot. Console messages and failed-request addresses the
+render collects have tokens (JWT-shaped values, bearer values, token query
+parameters) replaced with `REDACTED`. A finished render's report stays
+readable to its caller for its retention period, also after the
+`artifact_content_and_design_separation` switch is turned off; new renders are
+then refused, and a render claimed but not yet started is cancelled
+(`cancelled_switch_off`) without opening the page or storing screenshots.
+
 **Reader-filtered runs of verified-metric entries.** A metric entry in
 `queries.json` can opt in with `"reader_filters": ["region", ...]` and
 `"reader_time_range": true`; publishing validates the names against the

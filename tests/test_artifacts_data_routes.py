@@ -703,6 +703,8 @@ def test_the_data_preflight_from_a_sandboxed_document_is_answered(data_client, p
     assert response.status_code == 204, response.text
     assert response.headers["access-control-allow-origin"] == "null"
     assert "authorization" in response.headers["access-control-allow-headers"]
+    marked = "x-agnes-runtime" in response.headers["access-control-allow-headers"]
+    assert marked is path.startswith("/data")
     assert set(response.headers["access-control-allow-methods"].replace(" ", "").split(",")) == {"GET", "POST"}
     assert int(response.headers["access-control-max-age"]) > 0
     assert "access-control-allow-credentials" not in response.headers

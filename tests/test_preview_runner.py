@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 
@@ -261,16 +262,16 @@ class _Ctx:
         self.page = page
         self.cookies: list[dict] = []
 
-    def add_init_script(self, script) -> None:
+    async def add_init_script(self, script) -> None:
         pass
 
-    def add_cookies(self, cookies) -> None:
+    async def add_cookies(self, cookies) -> None:
         self.cookies.extend(cookies)
 
-    def new_page(self):
+    async def new_page(self):
         return self.page
 
-    def close(self) -> None:
+    async def close(self) -> None:
         pass
 
 
@@ -278,7 +279,7 @@ class _Browser:
     def __init__(self, page) -> None:
         self.context = _Ctx(page)
 
-    def new_context(self, **kwargs):
+    async def new_context(self, **kwargs):
         return self.context
 
 
@@ -294,7 +295,7 @@ class _Page:
     def on(self, name, handler) -> None:
         self.handlers[name] = handler
 
-    def goto(self, url, wait_until, timeout):
+    async def goto(self, url, wait_until, timeout):
         from types import SimpleNamespace
 
         self.handlers["console"](SimpleNamespace(type="error", text=f"saw {TOKEN}"))
@@ -304,7 +305,7 @@ class _Page:
             self.handlers["response"](SimpleNamespace(status=status, url=url))
         return SimpleNamespace(status=200)
 
-    def wait_for_function(self, script, timeout, polling) -> None:
+    async def wait_for_function(self, script, timeout, polling) -> None:
         self.steps.append("marker")
         self.marker_timeouts.append(timeout)
         outcome = self.marker.pop(0)
@@ -313,16 +314,20 @@ class _Page:
         if outcome == "absent":
             raise TimeoutError("waiting for function")
 
-    def wait_for_load_state(self, state, timeout) -> None:
+    async def wait_for_load_state(self, state, timeout) -> None:
         self.steps.append(state)
 
-    def wait_for_timeout(self, ms) -> None:
+    async def wait_for_timeout(self, ms) -> None:
         pass
 
-    def evaluate(self, script) -> dict:
+    async def evaluate(self, script) -> dict | None:
+        from services.render import render_driver
+
+        if script == render_driver.SETTLED_JS:
+            return None
         return {"horizontal_overflow": False, "text_chars": 10, "document_height": 768}
 
-    def screenshot(self, **kwargs) -> bytes:
+    async def screenshot(self, **kwargs) -> bytes:
         return b"png"
 
 
@@ -335,7 +340,8 @@ def _shoot(page, deadline_s: float = 60, **spec_extra) -> tuple[dict, _Browser]:
     browser = _Browser(page)
     target = {"label": "desktop", "width": 1024, "height": 768, "url": f"https://{APP_HOST}/"}
     spec = {"cookies": [cookie_spec(TOKEN, APP_HOST)], "wait_ms": 15000, **spec_extra}
-    return render_driver.render_one(browser, target, spec, time.monotonic() + deadline_s), browser
+    result = asyncio.run(render_driver.render_one(browser, target, spec, time.monotonic() + deadline_s))
+    return result, browser
 
 
 def test_the_grant_cookie_reaches_the_browser_context_and_never_the_diagnostics():
