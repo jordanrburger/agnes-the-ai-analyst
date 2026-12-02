@@ -13,11 +13,13 @@ export const NoticeRow = ({
   notice,
   onContinue,
   onRetry,
+  onSetupEngine = null,
   inline = false,
 }: {
   notice: Notice
   onContinue: (() => void) | null
   onRetry: (() => void) | null
+  onSetupEngine?: (() => void) | null
   inline?: boolean
 }) => {
   if (inline && isStoppedNotice(notice))
@@ -31,7 +33,11 @@ export const NoticeRow = ({
     )
   const action = notice.action
     ? { label: notice.action.label, run: notice.action.run }
-    : notice.resumable && onContinue
+    : notice.cause === 'engine'
+      ? onSetupEngine
+        ? { label: 'Set up chat', run: onSetupEngine }
+        : null
+      : notice.resumable && onContinue
       ? { label: 'Continue', run: onContinue }
       : (notice.retry || notice.reask) && onRetry
         ? { label: notice.resendId ? 'Send again' : 'Ask again', run: onRetry }

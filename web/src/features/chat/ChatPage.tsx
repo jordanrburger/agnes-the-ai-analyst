@@ -136,7 +136,7 @@ import {
   targetFrom,
 } from './artifactTarget'
 import { intentOf, type DiscussSearch } from './discussLink'
-import { chatErrorCopy } from './errorCopy'
+import { chatErrorCopy, openEngineSetup } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
 import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
@@ -2551,6 +2551,7 @@ export const ChatPage = ({
               </div>
             ) : (
               <Transcript
+                onSetupEngine={admin ? openEngineSetup : null}
                 onContinueTopic={
                   canContinueTopic ? (turnId) => continueTopic.mutate(turnId) : undefined
                 }

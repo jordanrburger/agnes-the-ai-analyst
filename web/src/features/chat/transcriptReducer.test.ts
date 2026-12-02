@@ -790,6 +790,67 @@ describe('transcript reducer', () => {
     ])
   })
 
+  describe('when no chat engine is set up', () => {
+    const engineMissing = frame({
+      type: 'error',
+      kind: 'provider_not_configured',
+      message: 'no chat engine',
+      client_msg_id: 'm1',
+      persisted: true,
+    })
+    const awaitingImport = frame({
+      type: 'error',
+      kind: 'session_awaiting_import',
+      message: readOnlyCopy('session_awaiting_import'),
+      client_msg_id: 'm1',
+      persisted: true,
+    })
+
+    it('says so once, without an Ask again that cannot work', () => {
+      const state = run([
+        { type: 'send', clientMsgId: 'm1', text: 'Why did revenue drop?', at: 'now' },
+        engineMissing,
+      ])
+      expect(notices(state)).toEqual([
+        expect.objectContaining({
+          text: "Chat isn't set up on this instance yet, so Agnes can't answer. Your question is saved.",
+          cause: 'engine',
+          retry: false,
+          askAgainId: undefined,
+        }),
+      ])
+    })
+
+    it('drops the misleading "started before the upgrade" notice that follows it', () => {
+      const state = run([
+        { type: 'send', clientMsgId: 'm1', text: 'Why did revenue drop?', at: 'now' },
+        engineMissing,
+        awaitingImport,
+      ])
+      expect(notices(state).map((n) => n.cause)).toEqual(['engine'])
+      expect(state.readOnly).toBeFalsy()
+    })
+
+    it('replaces it when the engine notice arrives second', () => {
+      const state = run([
+        { type: 'send', clientMsgId: 'm1', text: 'Why did revenue drop?', at: 'now' },
+        awaitingImport,
+        engineMissing,
+      ])
+      expect(notices(state).map((n) => n.cause)).toEqual(['engine'])
+      expect(state.readOnly).toBeFalsy()
+    })
+
+    it('keeps the upgrade notice when the engine is fine', () => {
+      const state = run([
+        { type: 'send', clientMsgId: 'm1', text: 'Hi', at: 'now' },
+        awaitingImport,
+      ])
+      expect(notices(state)).toHaveLength(1)
+      expect(state.readOnly).toBe(true)
+    })
+  })
+
   it('finalises the answer an error cut short instead of opening a second one', () => {
     const state = run([
       { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },

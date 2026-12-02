@@ -30,6 +30,7 @@ import { accessChip } from '../../features/data-app-view/accessSummary'
 import { ownerLabel, unavailableView } from '../../features/data-app-view/unavailable'
 import { UnavailableState } from '../../features/data-app-view/UnavailableState'
 import { useAnswering, useFrameGrace } from '../../features/data-app-view/useAnswering'
+import { openEngineSetup } from '../../features/chat/errorCopy'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { CommandConfirmBar } from '../../features/data-app-view/CommandConfirmBar'
 import { useAppUiCommands } from '../../features/data-app-view/useAppUiCommands'
@@ -832,6 +833,7 @@ function DataAppViewRoute() {
                   }
                 : null
             }
+            onSetupEngine={bootstrap.user.is_admin ? openEngineSetup : null}
             unavailable={availability.enabled ? null : availability.reason}
             onNew={() => {
               ask.openChat(null)

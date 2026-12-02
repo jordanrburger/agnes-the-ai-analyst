@@ -22,6 +22,7 @@ export function AppAskThread({
   onPick,
   onSend,
   onAskAgain,
+  onSetupEngine = null,
   unavailable,
   empty,
 }: {
@@ -35,6 +36,7 @@ export function AppAskThread({
   onPick: (text: string) => void
   onSend: (text: string) => void
   onAskAgain: (() => void) | null
+  onSetupEngine?: (() => void) | null
   unavailable: string | null
   empty: { about: string; starters: string[] }
 }) {
@@ -119,6 +121,7 @@ export function AppAskThread({
         onContinue={() => session.send('continue')}
         onFeedback={feedback}
         onAskAgain={unavailable === null ? onAskAgain : null}
+        onSetupEngine={onSetupEngine}
         onAskAgainMessage={unavailable === null ? session.askAgain : null}
         decisionHandlers={decisionHandlers}
         notes={{ client, chatId, agentId }}
