@@ -917,6 +917,15 @@ FIELDS: dict[str, _Field] = {
         "Before enabling, the operator must set persistent memory limits on every active "
         "container, including the HTTPS proxy and bots. Any uncapped container blocks new workloads.",
     },
+    "data_apps.home_number_refresh_minutes": {
+        "label": "Home app number refresh",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long Home shows the last value of a number a hosted app declares before asking the app again, "
+        "5 to 1440 minutes. Anything else means 30.",
+    },
     "data_apps.alerts.cooldown_minutes": {
         "label": "App error alert cooldown",
         "area": "server",
@@ -1087,7 +1096,7 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Retention",
         "tier": "advanced",
-        "help": "Comma-separated tables whose rows the daily check does not load. The full restore test loads them. Also list any table that references one of them through a foreign key, or the check fails on a healthy dump.",
+        "help": "Comma-separated tables whose rows the daily check does not load. The full restore test loads them. Tables that reference one of them through a foreign key or are partitions of one are skipped too; until the VM runs the current backup script, keep listing them.",
     },
     "artifacts.code_review.model": {
         "label": "Security check model",
@@ -8750,6 +8759,29 @@ FIELDS: dict[str, _Field] = {
             "org-wide": ["Everyone in the organization", ""],
             "team": ["One team, group or project", ""],
         },
+    },
+    "corporate_memory_v2.autopilot_reach": {
+        "label": "Who Brain autopilot knowledge reaches",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Under Brain autopilot. Everyone: company knowledge reaches everyone, and the autopilot may widen knowledge "
+        "kept for a group, except knowledge in a sensitive domain, holding a secret or from a private conversation. "
+        "Run the reach widening once to widen what is already kept for a group.",
+        "control": "radio",
+        "option_labels": {
+            "groups": ["The groups it was kept for", "Widening it to everyone waits for a person"],
+            "everyone": ["Everyone", "Except sensitive domains and secrets"],
+        },
+    },
+    "corporate_memory_v2.sensitive_domains": {
+        "label": "Sensitive domains",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Memory domains whose knowledge stays with its group when Brain autopilot knowledge reaches "
+        "everyone, for example HR or Legal. Name each by its id, slug or name.",
+        "control": "chips",
     },
     "corporate_memory_v2.trust_upstream_approval": {
         "label": "Trust notes Kai already approved",

@@ -12287,6 +12287,7 @@ Behind the `home_dashboard` switch (default off): every route answers `404 {"err
 
 `tile-candidates` also carries `metrics`: the semantic-layer metrics the caller may read, each `{metric_id, label, description, category, unit, pinned}`, sorted by label. A metric is offered when it has SQL and the caller can read every table it names (the same check as `GET /api/metrics/{id}`). `metrics` is empty while the `home_semantic_metric_numbers` switch is off.
 
+`POST /api/me/home/pins/app` — body `{app, metric}`: pin one number a hosted app declares as a metric in `agnes-config/views.json`. `201` with the pin (`kind: app`, `artifact_id` the app's slug, `query_name` the metric name), `200` when it was already pinned, `404 app_number_not_found` (unknown app or metric, an app the caller cannot open, an app whose agent access is off or whose description is not synced, a metric with no `view` or `action`, one whose source needs a parameter that has no default, or the `agent_data_app_access` switch off), `409 pin_limit`. Audited as `home.pin.add`. A metric declares its source as a catalog `view` or a read-only `action` (`422 metric_source_ambiguous` for both, `metric_action_unknown`, `metric_action_not_read_only` or `metric_parameter_required` (an `action` with a required parameter that has no default) at sync). The source answers exactly one row with a numeric `value` and, optionally, `previous`, `target`, `period` and `unit`; anything else shows as "couldn't read". `GET /api/me/home/apps/{slug}/numbers/{metric}` — `200` the number in the live-data result shape (`columns` `value, previous, target, period, unit`, one row), for a number the caller pinned (`404 app_number_not_found` otherwise, or when the app or metric is gone or no longer readable by the caller). The value is stored per pin and read from the app only when the stored one is older than `data_apps.home_number_refresh_minutes` (default 30, allowed 5 to 1440, read on every request) or `?refresh=true` is sent (at most once a minute); a read that finds the app asleep or starting (`app_asleep`, `app_starting`) is not recorded, so the next request asks again, while any other failure (stopped, failed, no answer, bad answer) is recorded and keeps the window closed. Two reads of one pin at once run once. While the app is asleep, starting, stopped or its data account is gone the stored value comes back with `stale: true`, `stale_seconds` and the reason in `refusal.kind` (`app_asleep`, `app_starting`, `app_not_running`, `app_failed`, `app_error`, `app_not_deployed`, `app_unreachable`, `app_timed_out`, `acting_identity_unavailable`, `no_access`, `bad_answer`, `read_failed`); with no stored value `error` carries the reason in words and there are no rows. A catalog `view` source does not need the app to run; an `action` source needs it running, and a read never wakes or starts an app. A read the caller is refused (`no_access`) removes the stored number, so it is not shown again after access is lost. The stored number belongs to the app and the source it was read from: it is not shown for a different app that reuses the slug (the pin then reads `unavailable_reason: removed`) or after the metric names a different source. Everything is off while the hosted-apps feature is off. Audited as `home.app_number.read`. `GET /api/me/home/tile-candidates` also lists `apps` (`{app, app_name, metric, label, description, unit, pinned}`). Indicator monitoring checks an app number through the same read: its source is `{kind: app, app, metric}`, created only by pinning (a pin starts personal monitoring, an unpin ends it), read as the pin's owner, and a read that failed in the last window is an unavailable observation (the reason is the code above), never the stored value. A pinned number whose app was deleted shows `unavailable_reason: removed`, one whose agent access was turned off or whose metric is no longer runnable `app_off` or `metric_gone`, and one the caller can no longer open `no_access`.
 `POST /api/me/home/pins/metric` — body `{metric_id}`: pin one metric. `201` with the pin, `200` when it was already pinned, `404 metric_not_found` (unknown id, switch off, or a table the caller can't read), `422 metric_not_a_number` (its current result is not one number or a `(period, number)` series; the reason is in `message`), `409 pin_limit`. Audited as `home.pin.add`. `GET /api/me/home/metrics/{metric_id}` — `200` the metric's value in the live-data result shape, computed by running the metric's own SQL as the caller through the same path as `POST /api/query`, so catalog access and table access policies apply. One row with one number becomes `{value, unit}`; rows of `(period, number)` become up to the 12 latest `{period, value, unit}`, in date order when the periods are ISO dates and in the query's order otherwise; a series whose latest period has no value comes back with `error` set rather than showing an older period as current. Any other result, more than 1,000 rows, or a refused query comes back `200` with `error` set and no rows. A value is computed on every read with the caller's own credential and is not shared between credentials. `404 metric_not_found` as above. Audited as `home.metric.read`. A pinned metric that was deleted shows `unavailable_reason: metric_gone`, one whose switch was turned off `metrics_off`, and one the caller can no longer read `no_access`.
 
 `GET /api/me/home/day/{kind}?tz=&fresh=` — `kind` is `meetings` or `tasks`. `200 {state, items, message, more_url}`: today's meetings from the caller's Google Calendar connection, or their open assigned Linear issues, read through the caller's own connection with the same grant, sign-in, rate-limit and audit path as a passthrough tool call. `state` is `ready`, `not_connected`, `expired` (sign in again), `unavailable` (the connection offers nothing Home can list) or `error` (the upstream read failed; `message` says so). `tz` is the viewer's IANA zone and sets what today means (UTC when omitted, `422 unknown_time_zone` when not recognised); a successful answer that isn't a readable list is reported as `error`, Linear results are followed across up to four pages, and access is rechecked before a kept answer is served; answers are kept two minutes per user, zone and day unless `fresh=true`. Each item is `{id, title, url, start, end, all_day, join_url, context, organizer, location, attendees, description, status, status_name, stage, priority, updated_at, labels, due, project}`: `attendees` are the other people invited (by name or email, up to 20), `description` is the agenda or issue text as plain text (up to 1,500 characters), `status` is `todo`, `in_progress` or `blocked` (a Linear status or label named Blocked), `stage` is `backlog`, `triage`, `todo`, `in_progress`, `in_review` (a started status named like review, QA or verify) or `blocked`, and `priority` is 1 (urgent) to 4 (low) or `null`; for tasks the answer also carries `backlog_count`, Backlog issues being listed last for meeting matching; all-day events start and end at local midnight. `404` while Home is off.
@@ -12300,8 +12301,10 @@ REST + web UI only: Home is a page a person arranges for themselves, so there is
 - /api/me/home/day/{kind}
 - /api/me/home/day/tasks/{key}
 - /api/me/home/layout
+- /api/me/home/apps/{slug}/numbers/{metric}
 - /api/me/home/metrics/{metric_id}
 - /api/me/home/pins
+- /api/me/home/pins/app
 - /api/me/home/pins/from-query
 - /api/me/home/pins/metric
 - /api/me/home/pins/order
@@ -13025,6 +13028,7 @@ access token.
 - /api/memory-domain-suggestions/mine
 - /api/memory/admin/detection-runs
 - /api/memory/autopilot/runs
+- /api/memory/autopilot/widenings
 - /api/memory/bundle
   The token-budgeted bundle of memory items that reach the caller, selected
   from memory items — see `docs/corporate-memory-v2.md` → *Delivery (M3)*;
@@ -13775,6 +13779,28 @@ proposals this run did not reach) and one row per proposal in `results`
 Agnes stored a statement shortened to the person's own words). CLI:
 `agnes admin memory autopilot run`, which repeats the call until nothing is
 left. Audited as `memory.autopilot_run`.
+
+`POST /api/memory/autopilot/widenings` widens company memory kept for a group
+to everyone, for an admin only, while `brain_autopilot` is on (`404 not_found`
+otherwise) and `corporate_memory_v2.autopilot_reach` is `everyone`
+(`409 autopilot_reach_is_groups` otherwise). Body: `{"dry_run"?}` (default
+`false`). Every active memory item kept for a group gets a new revision that
+reaches everyone, and every open memory proposal kept for a group is proposed
+for everyone. An item or proposal in a domain listed under
+`corporate_memory_v2.sensitive_domains`, holding a secret or what reads as a
+credential (a password, key or token with its value, a URL with a password),
+from a private conversation, or linked to a deleted domain keeps its reach and
+is listed under `kept` with its `reason` (`sensitive_domain`, `secret`,
+`private_source`, `deleted_domain`). A widened item keeps its wording, domains,
+proposal link and SharePoint source files; an item changed while the call runs
+is left for the next run. The answer gives `dry_run`,
+the counts `widened_items`, `widened_proposals` and `kept_narrow`, and the rows
+`items` and `proposals` (`id`, `title`, `from_scope`, and `revision` for a
+widened item) and `kept` (`id`, `kind`, `title`, `from_scope`, `reason`). With
+`"dry_run": true` nothing changes. Re-running it changes nothing that already
+reaches everyone. CLI: `agnes admin memory autopilot widen [--dry-run]`.
+Audited as `memory.reach_widening_run`, and each widened item or proposal as
+`memory.reach_widened`.
 
 `PUT /api/memory/proposals/{proposal_id}/statement` rewrites the statement of a
 waiting memory proposal and checks it again. Body: `{"statement",

@@ -137,6 +137,31 @@ async function followRun(Agnes) {
 }
 
 const scenarios = {
+  async prepared_rows_are_asked_with_the_early_manifest() {
+    attrs['data-prepared'] = '1';
+    let release = null;
+    const held = new Promise(r => { release = r; });
+    const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
+    routes = {'GET /': [['defer', held]],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: new Date(clock + 3600000).toISOString(), snapshots: {a: {columns: ['n'], rows: [[7]]}}, refused: {}}]]};
+    window.__agnesDataStart = {share: 'sh1', token: 'tok0', data: fetch('/p/sh1/data', {method: 'GET', headers: {}}), prepared: null};
+    const Agnes = load();
+    await settle();
+    const pending = {manifest: count('GET /'), prepared: count('GET /p/sh1/prepared')};
+    release(manifest);
+    await settle();
+    const rows = (await Agnes.data('a')).rows;
+    return {pending, rows, manifests: count('GET /'), prepared: count('GET /p/sh1/prepared'), reads: count('GET /a')};
+  },
+
+  async an_unlisted_query_is_refused_without_asking_the_server() {
+    routes = {'GET /': [MANIFEST]};
+    const Agnes = load();
+    await settle();
+    const refused = await Agnes.data('nope').then(() => null, e => ({code: e.code, status: e.status, body: e.detail.error}));
+    return {refused, asked: count('GET /nope')};
+  },
+
   async certified_prepared_rows_count_as_computed() {
     const manifest = [200, {...MANIFEST[1], queries: [{name: 'a', refreshed_at: '2026-12-01T05:00:00+00:00'}, {name: 'b'}],
       prepared: {available: true, consent: true, state: 'active'}}];
@@ -504,7 +529,7 @@ const scenarios = {
 
   async refresh_seeds_rows() {
     routes = {
-      'GET /': [MANIFEST],
+      'GET /': [[200, {...MANIFEST[1], queries: [...MANIFEST[1].queries, {name: 'bad'}, {name: 'c'}, {name: 'd'}]}]],
       'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: ['b'],
         snapshots: {a: {columns: ['v'], rows: [['a']]}, bad: {rows: 'x'}},
         refused: {c: {status: 409, body: {error: 'refresh_required'}}}}]],
@@ -812,7 +837,7 @@ const scenarios = {
 
   async renewal_refused_disconnects() {
     routes = {
-      'GET /': [[200, {mode: 'shared', queries: [], can_refresh: true}]],
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}], can_refresh: true}]],
       'GET /a': [[403, {error: 'invalid_data_token'}]],
       'POST /token': [[403, {error: 'invalid_data_token'}]],
     };
@@ -1362,6 +1387,10 @@ def test_a_query_over_its_row_cap_rejects_alone_with_its_message_and_drops_its_c
     }
     result = _run("row_cap_refusal")
     assert result == expected
+    assert _run("an_unlisted_query_is_refused_without_asking_the_server") == {
+        "refused": {"code": "no_such_query", "status": 404, "body": "no_such_query"},
+        "asked": 0,
+    }
 
 
 def test_the_token_is_renewed_before_it_expires():
@@ -1414,6 +1443,14 @@ def test_a_refusal_drops_rows_and_a_refused_renewal_disconnects_and_asks_for_a_r
 
 
 def test_prepared_rows_are_never_served_after_an_audience_refusal():
+    early = _run("prepared_rows_are_asked_with_the_early_manifest")
+    assert early == {
+        "pending": {"manifest": 1, "prepared": 1},
+        "rows": [[7]],
+        "manifests": 1,
+        "prepared": 1,
+        "reads": 0,
+    }
     result = _run("prepared_rows_are_dropped_on_a_refusal")
     assert result["shownAt"] == "2026-12-02T06:12:00Z"
     assert result["bySibling"] == "audience_exceeded"
@@ -1559,7 +1596,7 @@ context.fetch = async (url, init) => {
   return {ok: !refused, status: refused ? 403 : 200,
           json: async () => refused ? {error: 'invalid_data_token'} : {mode: 'viewer', queries: [
             {name: 'mrr', complete: true, completeness: {complete: true}, missing_columns: {sales: ['<b>amount']}},
-            {name: 'both', missing_columns: {sales: ['amount'], crm: ['amount']}}]}};
+            {name: 'both', missing_columns: {sales: ['amount'], crm: ['amount']}}, {name: 'a'}]}};
 };
 const attrs = {'data-share': 'sh1', 'data-token': 'tok0', 'data-token-ttl': '900'};
 document.currentScript = {getAttribute: n => (n in attrs ? attrs[n] : null)};

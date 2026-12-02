@@ -746,6 +746,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/home/pins/from-query": "home.pin.add",
     "POST /api/me/home/pins/usage": "home.pin.add",
     "POST /api/me/home/pins/metric": "home.pin.add",
+    "POST /api/me/home/pins/app": "home.pin.add",
     "PUT /api/me/home/pins/order": "home.pin.reorder",
     "DELETE /api/me/home/pins/{pin_id}": "home.pin.remove",
     "POST /api/nav-pins": "nav_pin.created",
@@ -1049,6 +1050,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/memory/proposals/{proposal_id}/statement": "memory.proposal_statement_edited",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "memory.proposal_retargeted",
     "POST /api/memory/autopilot/runs": "memory.autopilot_run",
+    "POST /api/memory/autopilot/widenings": "memory.reach_widening_run",
     "POST /api/memory/proposals/{proposal_id}/merge": "memory.proposals_merged",
     "PUT /api/memory/proposals/{proposal_id}/cosign": "memory.proposal_cosign",
     "POST /api/memory/proposals/{proposal_id}/promotion": "memory.source_gap_promoted",
@@ -1831,6 +1833,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/home/tile-candidates": "exempt:self",
     "GET /api/me/home/usage/{key}": "home.usage.read",
     "GET /api/me/home/metrics/{metric_id:path}": "home.metric.read",
+    "GET /api/me/home/apps/{slug}/numbers/{metric}": "home.app_number.read",
     # -- app.api.activity --
     "GET /api/admin/activity": "activity.read",
     "GET /api/admin/activity/health": "activity.read",

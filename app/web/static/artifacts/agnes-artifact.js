@@ -60,6 +60,11 @@
   var preparedUntil = 0;
   var preparedGate = null;
   var preparedOpen = null;
+  var preparedEarly = null;
+  var preparedEarlyEpoch = 0;
+  var started = window.__agnesDataStart;
+  window.__agnesDataStart = null;
+  if (!started || started.share !== share || started.token !== token) { started = null; }
   var lastRefreshMs = null;
   var listeners = [];
   var progressListeners = [];
@@ -341,7 +346,7 @@
     return out;
   }
 
-  function send(url, method, payload) {
+  function send(url, method, payload, started) {
     var init = {
       method: method,
       headers: headers(url),
@@ -353,7 +358,7 @@
       init.body = JSON.stringify(payload);
     }
     var epoch = disclosureEpoch;
-    return fetch(url, init).then(function (response) {
+    return (started || fetch(url, init)).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
           var error = new Error(errorText(body, "http_" + response.status));
@@ -385,7 +390,7 @@
       : Promise.resolve();
     return ready.then(function () {
       if (disconnected) { throw disconnectedError(); }
-      return send(url, method, payload).catch(function (error) {
+      return send(url, method, payload, options && options.started).catch(function (error) {
         if (!token || disconnected || error.status !== 403 || error.code !== "invalid_data_token") { return locked(error); }
         return renew().then(function () { return send(url, method, payload).catch(locked); }, function () { throw error; });
       });
@@ -444,9 +449,11 @@
   }
 
   function takePrepared() {
+    var early = preparedEarly;
+    preparedEarly = null;
     if (!preparedWanted()) { return Promise.resolve(false); }
-    var asked = disclosureEpoch;
-    return call("", { method: "GET", url: preparedUrl }).then(function (body) {
+    var asked = early ? preparedEarlyEpoch : disclosureEpoch;
+    return (early || call("", { method: "GET", url: preparedUrl })).then(function (body) {
       if (refusedSince(asked)) { return false; }
       var snapshots = body && body.snapshots && typeof body.snapshots === "object" ? body.snapshots : {};
       var names = Object.keys(snapshots);
@@ -504,12 +511,12 @@
 
   var manifestLoads = 0;
 
-  function loadManifest() {
+  function loadManifest(early) {
     var load = ++manifestLoads;
     requestLog.manifest = "pending";
     requestLog.manifestReason = null;
     requestLog.generation += 1;
-    return call("", { method: "GET" }).then(function (body) {
+    return call("", { method: "GET", started: early }).then(function (body) {
       if (load !== manifestLoads) { return body; }
       manifest = body;
       requestLog.manifest = "ready";
@@ -1278,6 +1285,22 @@
     };
   }
 
+  function listed(name) {
+    if (!manifest || !Array.isArray(manifest.queries)) { return true; }
+    return manifest.queries.some(function (query) { return !!query && query.name === name; });
+  }
+
+  function unknownQuery(name) {
+    var error = helperError("no_such_query", "no_such_query");
+    error.status = 404;
+    error.detail = {
+      error: "no_such_query",
+      message: "this artifact has no query named '" + String(name) + "'",
+      hint: "GET /p/{share_id}/data lists the queries this artifact publishes"
+    };
+    return error;
+  }
+
   var Agnes = {
     /* One query's rows. Resolves with `{columns, rows, refreshed_at,
        stale_seconds, truncated, generation}`; in `viewer` mode a query that
@@ -1298,6 +1321,7 @@
           });
         });
       }
+      if (!listed(name)) { return Promise.reject(unknownQuery(name)); }
       var epoch = disclosureEpoch;
       var generation = generationOf(name);
       var read = readOnce(name);
@@ -2114,7 +2138,12 @@
     if (token) {
       preparedGate = new Promise(function (resolve) { preparedOpen = resolve; });
     }
-    loadManifest().then(function () {
+    if (token && script.getAttribute("data-prepared") === "1") {
+      preparedEarlyEpoch = disclosureEpoch;
+      preparedEarly = call("", { method: "GET", url: preparedUrl, started: started && started.prepared })
+        .then(null, function () { return null; });
+    }
+    loadManifest(started && started.data).then(function () {
       return openPrepared(true);
     }, function (error) {
       openPrepared(false);

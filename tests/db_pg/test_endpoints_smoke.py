@@ -1643,6 +1643,27 @@ class TestMemoryReviewSmoke:
         again = c.post("/api/memory/autopilot/runs", json={"limit": 5, "rejected": True}, headers=h)
         assert again.status_code == 200 and again.json()["open"] == 0, again.text
 
+    def test_reach_widening_is_admin_only_and_needs_autopilot_and_everyone_reach(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        analyst = c.post("/api/memory/autopilot/widenings", json={}, headers=_analyst_headers(seeded_app_both))
+        assert analyst.status_code == 403, analyst.text
+        off = c.post("/api/memory/autopilot/widenings", json={}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert off.status_code == 501, off.text
+            return
+        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "brain_autopilot" or real(name))
+        monkeypatch.setattr("app.instance_config.get_memory_config", lambda: {"approval_policy": "review"})
+        groups = c.post("/api/memory/autopilot/widenings", json={}, headers=h)
+        assert groups.status_code == 409 and groups.json()["detail"]["error"] == "autopilot_reach_is_groups"
+        monkeypatch.setattr("src.corporate_memory.reach.autopilot_reach", lambda: "everyone")
+        dry = c.post("/api/memory/autopilot/widenings", json={"dry_run": True}, headers=h)
+        assert dry.status_code == 200, dry.text
+        assert dry.json()["dry_run"] is True and dry.json()["widened_items"] == 0
+
     def test_merge_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
         from app import switches
 

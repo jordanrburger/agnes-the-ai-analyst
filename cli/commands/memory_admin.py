@@ -1397,3 +1397,51 @@ def autopilot_run(
         f"approved {totals['approved']}, rejected {totals['rejected']}, held for people {totals['held']}, "
         f"errors {totals['error']}, not reached {run['remaining']}"
     )
+
+
+_KEPT_NARROW_REASONS = {
+    "sensitive_domain": "in a sensitive domain",
+    "secret": "holds a secret",
+    "private_source": "from a private conversation",
+    "deleted_domain": "linked to a deleted domain",
+}
+
+
+@autopilot_app.command("widen")
+def autopilot_widen(
+    dry_run: bool = typer.Option(False, "--dry-run", help="List what would reach everyone without changing it"),
+    as_json: bool = typer.Option(False, "--json", help="Print the raw results"),
+):
+    """Widen company memory kept for a group so it reaches everyone.
+
+    Needs Brain autopilot and corporate_memory_v2.autopilot_reach set to everyone. Items and open proposals in a
+    sensitive domain, holding a secret or from a private conversation keep their reach. Safe to run again.
+    """
+    resp = api_post("/api/memory/autopilot/widenings", json={"dry_run": dry_run}, timeout=_AUTOPILOT_TIMEOUT_SECONDS)
+    if resp.status_code == 404:
+        typer.echo("Failed to widen memory: brain_autopilot is off on this instance.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 409:
+        typer.echo(
+            "Failed to widen memory: corporate_memory_v2.autopilot_reach is not everyone on this instance.", err=True
+        )
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp, "widen memory")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    verb = "would reach" if body["dry_run"] else "now reaches"
+    for row in body["items"]:
+        typer.echo(f"{row['id']}: item {verb} everyone (was {row['from_scope']}) {_plain_excerpt(row['title'] or '')}")
+    for row in body["proposals"]:
+        typer.echo(f"{row['id']}: open proposal {verb} everyone {_plain_excerpt(row['title'] or '')}")
+    for row in body["kept"]:
+        reason = _KEPT_NARROW_REASONS.get(row["reason"], row["reason"])
+        typer.echo(f"{row['id']}: {row['kind']} kept for its group, {reason}")
+    prefix = "would widen" if body["dry_run"] else "widened"
+    typer.echo(
+        f"{prefix} {body['widened_items']} items and {body['widened_proposals']} open proposals, "
+        f"kept {body['kept_narrow']} for their group"
+    )

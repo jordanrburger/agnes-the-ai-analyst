@@ -2655,6 +2655,9 @@ CATALOG: dict[str, AuditEvent] = {
     "home.metric.read": AuditEvent(
         "home.metric.read", "read", "A person read a semantic-layer metric's value on their Home."
     ),
+    "home.app_number.read": AuditEvent(
+        "home.app_number.read", "read", "A person's Home read a number a hosted app declares as a metric."
+    ),
     "agent.save_template": AuditEvent(
         "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."
     ),
@@ -3564,6 +3567,19 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin let Agnes judge open memory proposals now: approved ones were stored by Agnes, rejected ones "
         "closed with a reason, and conflicts were held for people.",
+    ),
+    "memory.reach_widening_run": AuditEvent(
+        "memory.reach_widening_run",
+        "mutation",
+        "An admin widened company memory kept for a group to everyone under Brain autopilot, or listed what "
+        "would widen in a dry run; items in a sensitive domain, holding a secret or from a private conversation "
+        "kept their reach.",
+    ),
+    "memory.reach_widened": AuditEvent(
+        "memory.reach_widened",
+        "mutation",
+        "One memory item got a revision that reaches everyone instead of a group, or one open memory proposal "
+        "kept for a group was proposed for everyone, by an admin's reach widening under Brain autopilot.",
     ),
     "memory.proposal_retargeted": AuditEvent(
         "memory.proposal_retargeted",
