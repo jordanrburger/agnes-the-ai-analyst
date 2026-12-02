@@ -255,8 +255,8 @@ that contained:
   `(tid, oid)` pair. Subject binding beats email — an email change in the
   customer tenant cannot re-target the login onto a different existing Agnes
   account. When the token asserts a different email than the linked account
-  holds, the account follows it only with the `account_email_change_and_merge`
-  switch on, and only when no other account holds the new address, neither
+  holds, the account follows it (unless the `sso_email_follow` switch is
+  turned off), but only when no other account holds the new address, neither
   the old nor the new address grants admin rights by address
   (`access.super_admins`, `SEED_ADMIN_EMAIL`), nothing is stored under the
   new address yet (no chat, upload, access list entry, workflow person or

@@ -329,9 +329,7 @@ current: [Admin guide: the directory](/documentation/admin-directory).
 
 A person's address can change (a rename, a move to another identity provider).
 These tools keep their chats, files, tokens and access with them. Both need
-the `account_email_change_and_merge` switch on in **Instance settings** and an
-instance on Postgres; until the switch is on, both answer `404 feature_disabled`.
-Run them from the CLI as an admin.
+an instance on Postgres. Run them from the CLI as an admin.
 
 1. **No account under the new address yet.** Before the person's first
    sign-in under the new address, run

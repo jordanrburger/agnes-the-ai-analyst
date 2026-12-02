@@ -151,8 +151,8 @@ same shape. It follows the same rules as the Entra preset:
 - **Every later sign-in** matches by `(provider_type, issuer, sub)` first.
   Subject binding beats email: an email change in Okta cannot re-target the
   login onto a different existing account.
-- **An email changed in Okta** is followed by the account only with the
-  `account_email_change_and_merge` switch on, and only when no other account
+- **An email changed in Okta** is followed by the account (unless the
+  `sso_email_follow` switch is turned off), but only when no other account
   holds the new address, nothing is stored under it yet (no chat, upload,
   access list entry, workflow person or connection owner names it), neither
   the old nor the new address grants admin rights by address

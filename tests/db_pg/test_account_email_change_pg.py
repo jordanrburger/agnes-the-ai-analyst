@@ -27,12 +27,6 @@ def env(tmp_path, monkeypatch, pg_engine):
     )
 
 
-def _switch_on(env) -> None:
-    body = {"sections": {"features": {"account_email_change_and_merge": True}}}
-    saved = env.client.post("/api/admin/server-config", json=body, headers=env.admin)
-    assert saved.status_code == 200, saved.text
-
-
 def _change(env, email: str = NEW, **body):
     return env.client.post("/api/users/analyst1/email", json={"email": email, **body}, headers=env.admin)
 
@@ -59,7 +53,6 @@ def test_change_email_moves_chats_uploads_and_workdir(env):
     from app.utils import local_md_filename
     from src.repositories import chat_session_repo, chat_uploads_repo
 
-    _switch_on(env)
     chat_id = _seed_analyst(env)
     orphan_md = env.data_dir / "user_local_md" / local_md_filename(NEW)
     orphan_md.parent.mkdir(parents=True)
@@ -90,7 +83,6 @@ def test_change_email_moves_chats_uploads_and_workdir(env):
 def test_change_email_refuses_an_address_another_account_holds(env, held, asked, code):
     from src.repositories import users_repo
 
-    _switch_on(env)
     users_repo().create(id="other1", email=held, name="Other")
 
     refused = _change(env, asked)
@@ -107,7 +99,6 @@ def test_change_email_refuses_listed_address(env):
     state.mkdir(parents=True, exist_ok=True)
     (state / "instance.yaml").write_text(yaml.dump({"access": {"super_admins": [NEW]}}))
     reset_cache()
-    _switch_on(env)
 
     refused = _change(env)
 
@@ -119,7 +110,6 @@ def test_change_email_refuses_listed_address(env):
 def test_change_email_dry_run_writes_nothing(env):
     from src.repositories import chat_session_repo
 
-    _switch_on(env)
     chat_id = _seed_analyst(env)
 
     preview = _change(env, dry_run=True)
@@ -134,18 +124,9 @@ def test_change_email_dry_run_writes_nothing(env):
     assert not (env.data_dir / "users" / NEW).exists()
 
 
-def test_change_email_404_when_switch_off(env):
-    refused = _change(env)
-
-    assert refused.status_code == 404, refused.text
-    assert refused.json()["detail"]["code"] == "feature_disabled"
-    assert _email_of("analyst1") == OLD
-
-
 def test_relink_removes_sign_in_links_and_reports_whether_any_existed(env):
     from src.repositories import group_sync_state_repo, user_external_identities_repo
 
-    _switch_on(env)
     user_external_identities_repo().link(
         user_id="analyst1", provider_type="entra_oidc", tenant_id="t1", subject="sub-1", email_at_link=OLD
     )
@@ -164,7 +145,6 @@ def test_relink_removes_sign_in_links_and_reports_whether_any_existed(env):
 
 
 def test_rename_losing_the_race_for_the_address_is_refused_not_a_500(env):
-    _switch_on(env)
     with env.engine.begin() as conn:
         conn.execute(
             sa.text(
@@ -192,7 +172,6 @@ def test_rename_losing_the_race_for_the_address_is_refused_not_a_500(env):
 
 @pytest.mark.parametrize("address", ["new @example.com", "new@localhost"])
 def test_change_email_refuses_malformed_address(env, address):
-    _switch_on(env)
 
     refused = _change(env, address)
 
@@ -239,7 +218,6 @@ def _mode(path, mode: int):
 
 @ROOT_IGNORES_MODES
 def test_a_rename_whose_file_step_failed_finishes_when_the_same_change_is_repeated(env):
-    _switch_on(env)
     _seed_analyst(env)
 
     with _mode(env.data_dir / "users", 0o500):
@@ -264,7 +242,6 @@ def test_a_rename_whose_file_step_failed_finishes_when_the_same_change_is_repeat
 
 @ROOT_IGNORES_MODES
 def test_a_repeated_rename_keeps_a_path_the_failed_attempt_already_moved(env):
-    _switch_on(env)
     _seed_analyst(env)
     _seed_instructions(env)
 
@@ -286,7 +263,6 @@ def test_a_repeated_rename_keeps_a_path_the_failed_attempt_already_moved(env):
 
 @ROOT_IGNORES_MODES
 def test_unreadable_instructions_do_not_hold_back_the_workspace(env):
-    _switch_on(env)
     _seed_analyst(env)
     _seed_instructions(env)
 
@@ -306,7 +282,6 @@ def test_unreadable_instructions_do_not_hold_back_the_workspace(env):
 
 
 def test_a_repeated_rename_keeps_moved_paths_whose_outcome_was_never_recorded(env):
-    _switch_on(env)
     _seed_analyst(env)
     _seed_instructions(env)
     with env.engine.begin() as conn:
