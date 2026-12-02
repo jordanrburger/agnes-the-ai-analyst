@@ -854,6 +854,16 @@ def test_unresolved_doc_id_with_documents_omitted_rejects_whole_batch(pg_env, re
     assert exc.value.unresolved == ["doc_never_seen"]
 
 
+def test_graph_document_resolution_distinguishes_empty_collection_scope(pg_env):
+    from src.sharepoint_access.graph_ingest import resolve_ordinary_document
+
+    doc_id = _seed_ready_doc(pg_env, file_id="cf_scoped", doc_id="scope_probe")
+    with pg_env.connect() as conn:
+        assert resolve_ordinary_document(conn, doc_id, []) is None
+        assert resolve_ordinary_document(conn, doc_id, [CORPUS_A]).corpus_file_id == "cf_scoped"
+        assert resolve_ordinary_document(conn, doc_id).corpus_file_id == "cf_scoped"
+
+
 def test_unresolved_doc_id_with_documents_present_is_itemized_not_whole_batch(pg_env, repo):
     """When `documents[]` IS supplied but one entry still can't resolve
     (content never uploaded), that single claim is itemized in

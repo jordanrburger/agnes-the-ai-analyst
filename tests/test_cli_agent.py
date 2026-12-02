@@ -717,9 +717,25 @@ class TestAskWithoutSlug:
         assert posted.call_args.args[0] == "/api/v1/agents/chief-of-staff/responses"
         assert posted.call_args.kwargs["json"]["input"] == "what is on today?"
 
-    def test_switch_off_names_an_agent_instead(self):
+    def test_switch_off_asks_the_default_agent(self):
         off = _resp(404, {"detail": {"code": "chief_of_staff_disabled"}})
-        with patch("cli.lib.chief_of_staff.api_get", return_value=off), patch("cli.commands.agent.api_post") as posted:
+        listed = _resp(
+            200, {"data": [{"id": "ag_x", "slug": "research"}, {"id": "ag_d", "slug": "default", "is_default": True}]}
+        )
+        with (
+            patch("cli.lib.chief_of_staff.api_get", side_effect=[off, listed]),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as posted,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "what is on today?"])
+        assert result.exit_code == 0, result.output
+        assert posted.call_args.args[0] == "/api/v1/agents/default/responses"
+
+    def test_no_default_either_names_an_agent_instead(self):
+        off = _resp(404, {"detail": {"code": "chief_of_staff_disabled"}})
+        with (
+            patch("cli.lib.chief_of_staff.api_get", side_effect=[off, _resp(200, {"data": []})]),
+            patch("cli.commands.agent.api_post") as posted,
+        ):
             result = runner.invoke(app, ["agent", "ask", "what is on today?"])
         assert result.exit_code == 1
         assert "agnes agent ask <slug>" in result.output

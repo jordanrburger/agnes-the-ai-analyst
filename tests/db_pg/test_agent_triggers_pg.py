@@ -325,6 +325,30 @@ class TestManagement:
         assert _agnes_fire(env, t, delivery="old").status_code == 401
         assert _agnes_fire(env, {**t, "secret": new_secret}, delivery="new").status_code == 202
 
+    def test_a_revoked_secret_blocks_turning_on_until_rotated(self, trig_env):
+        import sqlalchemy as sa
+
+        env = trig_env
+        t = _created(env)
+        url = f"/api/v1/agents/coder/triggers/{t['id']}"
+        with env["engine"].begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agent_triggers SET enabled = false, secret_enc = decode('', 'hex') WHERE id = :i"),
+                {"i": t["id"]},
+            )
+
+        r = env["client"].patch(url, json={"enabled": True}, headers=env["owner"])
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "trigger_secret_missing"
+
+        r = env["client"].post(f"{url}/rotate-secret", headers=env["owner"])
+        assert r.status_code == 200, r.text
+        new_secret = r.json()["secret"]
+        r = env["client"].patch(url, json={"enabled": True}, headers=env["owner"])
+        assert r.status_code == 200, r.text
+        assert r.json()["enabled"] is True
+        assert _agnes_fire(env, {**t, "secret": new_secret}, delivery="after-rotate").status_code == 202
+
     def test_delete_removes_the_trigger(self, trig_env):
         env = trig_env
         t = _created(env)

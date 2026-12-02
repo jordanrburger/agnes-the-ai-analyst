@@ -79,18 +79,38 @@ def screenshot_prefix(app_id: str) -> str:
 
 
 def _store() -> Any:
-    from src.data_apps.files_store import files_object_store
-
-    return files_object_store()
-
-
-def _store_blocked() -> str | None:
-    from src.data_apps.files_store import FilesStoreUnavailable
+    from src.artifacts.store import ArtifactsStoreUnavailable, artifacts_object_store
 
     try:
-        _store()
-    except FilesStoreUnavailable as exc:
-        return exc.reason
+        return artifacts_object_store()
+    except ArtifactsStoreUnavailable:
+        raise
+    except Exception as exc:
+        raise ArtifactsStoreUnavailable(f"artifacts object store could not be built: {type(exc).__name__}") from exc
+
+
+def _legacy_store() -> Any | None:
+    from src.data_apps.files_store import FilesStoreUnavailable, files_object_store
+
+    try:
+        return files_object_store()
+    except FilesStoreUnavailable:
+        return None
+
+
+def _store_blocked(*, probe: bool = False) -> str | None:
+    from src.artifacts.store import ArtifactsStoreUnavailable
+
+    try:
+        store = _store()
+    except ArtifactsStoreUnavailable as exc:
+        return "object_store_not_configured" if "is not configured" in str(exc) else "object_store_invalid"
+    if probe:
+        try:
+            next(iter(store.list_keys(SCREENSHOTS_ROOT)), None)
+        except Exception:  # noqa: BLE001
+            logger.warning("app screenshots: the artifacts object store did not answer", exc_info=True)
+            return "object_store_unreachable"
     return None
 
 
@@ -413,7 +433,7 @@ def process(row: dict[str, Any]) -> str:
         return _release(row, "waiting_not_running", NOT_READY_DELAY_S)
     if state != "running":
         return _finish(row, status="cancelled", outcome="skipped_not_running", slug=slug)
-    blocked = _store_blocked()
+    blocked = _store_blocked(probe=True)
     if blocked == "object_store_not_configured":
         return _finish(row, status="cancelled", outcome="skipped_no_store", slug=slug)
     if blocked is not None:
@@ -502,10 +522,10 @@ def _store_picture(
         outcome, replaced = _commit(row, key, normalized.sha256, authority)
     except Exception:  # noqa: BLE001
         logger.warning("app screenshots: could not record the picture of %s", app_id, exc_info=True)
-        _discard(store, key)
+        _discard_picture(store, key)
         return _retry(row, "record_failed", render_s, slug)
     if outcome != "rendered":
-        _discard(store, key)
+        _discard_picture(store, key)
         closed = outcome != "discarded_lease_lost" and _repo().close(
             app_id, deployment_id, lease, status="cancelled", outcome=outcome
         )
@@ -514,7 +534,7 @@ def _store_picture(
             _audit(row, outcome, slug)
         return outcome
     for old in replaced:
-        _discard(store, old)
+        _discard_picture(store, old)
     _log(row, outcome=outcome, render_s=render_s, bytes=len(normalized.data))
     _audit(row, outcome, slug)
     return outcome
@@ -544,6 +564,17 @@ def _commit(row: Mapping[str, Any], key: str, sha256: str, authority: dict[str, 
             conn, app_id, deployment_id, lease, cover_key=key, cover_sha256=sha256, authority=authority
         )
     return "rendered", replaced
+
+
+def _discard_picture(store: Any, key: str) -> None:
+    _discard(store, key)
+    try:
+        legacy = _legacy_store()
+    except Exception:  # noqa: BLE001
+        logger.warning("app screenshots: the data-app files store is unavailable", exc_info=True)
+        return
+    if legacy is not None and legacy is not store:
+        _discard(legacy, key)
 
 
 def _discard(store: Any, key: str) -> bool:
@@ -684,21 +715,46 @@ def picture_url(slug: str, picture: Mapping[str, Any]) -> str:
     return f"/api/data-apps/{slug}/screenshot?h={str(picture['cover_sha256'])[:16]}"
 
 
+def _get_bytes(store: Any, key: str) -> bytes | None:
+    try:
+        return store.get_bytes(key)
+    except KeyError:
+        return None
+
+
 def read_picture(key: str) -> bytes | None:
     try:
-        return _store().get_bytes(key)
+        data = _get_bytes(_store(), key)
     except Exception:  # noqa: BLE001
-        logger.warning("app screenshots: could not read the picture %s", key, exc_info=True)
+        logger.warning("app screenshots: the artifacts object store could not read %s", key, exc_info=True)
+        data = None
+    if data is not None:
+        return data
+    try:
+        legacy = _legacy_store()
+        return _get_bytes(legacy, key) if legacy is not None else None
+    except Exception:  # noqa: BLE001
+        logger.warning("app screenshots: the data-app files store could not read %s", key, exc_info=True)
         return None
 
 
 def purge_app(app_id: str) -> int:
+    purged = 0
+    stores: list[Any] = []
     try:
-        store = _store()
-        keys = list(store.list_keys(screenshot_prefix(app_id)))
+        stores.append(_store())
     except Exception:  # noqa: BLE001
-        logger.warning("app screenshots: could not list the pictures of app %s", app_id, exc_info=True)
-        return 0
-    for key in keys:
-        _discard(store, key)
-    return len(keys)
+        logger.warning("app screenshots: the artifacts object store is unavailable for app %s", app_id, exc_info=True)
+    legacy = _legacy_store()
+    if legacy is not None:
+        stores.append(legacy)
+    for store in stores:
+        try:
+            keys = list(store.list_keys(screenshot_prefix(app_id)))
+        except Exception:  # noqa: BLE001
+            logger.warning("app screenshots: could not list the pictures of app %s", app_id, exc_info=True)
+            continue
+        for key in keys:
+            _discard(store, key)
+        purged += len(keys)
+    return purged

@@ -404,3 +404,14 @@ def test_page_visible_rows_keeps_paging_past_any_number_of_hidden_pages():
     found = page_visible_rows(fetch, lambda row: not row["hidden"], 5)
 
     assert [row["id"] for row in found] == ["visible"]
+
+
+def test_unified_search_keeps_a_term_found_only_through_a_see_also_name(seeded_app):
+    from src.repositories import glossary_repo
+    from src.search.unified import unified_search
+
+    glossary_repo().create(id="t-svc", term="service", definition="A running system.", see_also=["attrition"])
+
+    hits = unified_search("attrition", scope=collection_scope([]), tables=[], glossary_visible=None, k=10)
+
+    assert "t-svc" in {h["id"] for h in hits if h["type"] == "glossary"}

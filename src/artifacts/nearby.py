@@ -413,7 +413,6 @@ def _ann(req: _Request, sources: list[SourceSection]) -> tuple[dict[tuple[str, s
             pool=pool,
             page_level=page_level,
             threshold=NEARBY_MIN_SIMILARITY,
-            index_model=index_model,
             **req.common(),
         )
     matches: dict[tuple[str, str], list[Match]] = defaultdict(list)

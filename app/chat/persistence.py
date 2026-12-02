@@ -292,6 +292,7 @@ class ChatRepository:
         limit: int | None = None,
         include_profiled: bool = False,
         hide_agent_threads: tuple[str, ...] = (),
+        keep_main_of: str | None = None,
     ) -> list[ChatSession]:
         """The caller's conversations, pinned first then by last message.
 
@@ -324,6 +325,7 @@ class ChatRepository:
                 user_email,
                 include_profiled=include_profiled,
                 hide_agent_threads=hide_agent_threads,
+                keep_main_of=keep_main_of,
                 include_archived=include_archived,
                 archived_only=archived_only,
                 after=after,

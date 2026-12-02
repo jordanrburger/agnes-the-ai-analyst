@@ -21,6 +21,7 @@ BASELINE_FAILING = ("failed", "xfailed")
 BASELINE_RAN = ("passed", "failed", "xfailed")
 BASELINE_ABSENT = "absent"
 REMOTE_TESTS_PREFIX = "tests/remote/"
+DOMAIN_MAP = "domains.yaml"
 OUTSIDE_KNOWN_NOTE = " (fails outside its known issue; the baseline did not pass, it failed only the known way)"
 TRACKED_ENTRY_KEYS = ("issue", "note", "match", "intermittent")
 TRACKER_ID = re.compile(r"^(?:TEAG-[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*)$")
@@ -246,7 +247,7 @@ def failed_outside_known_issue(summary: Summary, nid: str, baseline_outcome: str
         nid in summary.outside_known
         and baseline_outcome == "xfailed"
         and module_of(nid) not in changed
-        and all(_is_test_module(path) for path in changed)
+        and all(_is_test_module(path) or path == DOMAIN_MAP for path in changed)
     )
 
 

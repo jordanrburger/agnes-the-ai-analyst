@@ -321,6 +321,12 @@ export const SHOWS_IN: Record<string, string> = {
 export function consequence(change: SettingsChange): string | undefined {
   const v = change.after
   switch (change.item.key) {
+    case 'search.embeddings.builtin_model':
+      return v === 'keboola-gpu'
+        ? "Saving replaces the embedding and re-ranking model settings with this server's Keboola GPU setup. Text of documents and artifacts, and the access key stored now (search/api_key), are then sent to that service."
+        : change.before === 'keboola-gpu'
+          ? 'The embedding and re-ranking model settings that Keboola GPU filled in are emptied.'
+          : undefined
     case 'ai.provider':
       return v === 'vertex'
         ? 'AI calls go through your Google Cloud project instead of an AI key. They need the Vertex project under Advanced settings; without it, summaries, analysis and checks stop working.'

@@ -1140,6 +1140,7 @@ class ArtifactsService:
                 inherit_keywords=inherit_keywords,
                 publish_token=publish_token,
                 properties=properties,
+                summary_source=summary_source,
             )
 
         try:  # upload
@@ -2026,6 +2027,7 @@ class ArtifactsService:
         section_source_kind: str | None = None,
         check_row_cap: bool = True,
         data_reader: Any = None,
+        summary_source: str | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -2178,6 +2180,7 @@ class ArtifactsService:
             queries=manifest,
             actions=sealed_actions,
             summary=checked["summary"],
+            summary_source=summary_source,
             keywords=keywords,
             inherit_keywords=keywords is None,
             rename_to=title.strip() if title is not None else None,
@@ -2846,6 +2849,12 @@ class ArtifactsService:
     # live data (wave 2, spec §2.1)
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def reattribute_merged_author(conn: Connection, merged_id: str, survivor_id: str) -> int:
+        from src.repositories import artifacts_repo
+
+        return int(artifacts_repo().reattribute_author(conn, merged_id, survivor_id))
+
     def data_settings(self, artifact_id: str) -> dict:
         """What the artifact currently does with live data."""
         artifact = self._require(artifact_id)
@@ -3297,7 +3306,8 @@ class ArtifactsService:
                 409,
                 f"the backing account {name} cannot read: {', '.join(missing)}",
                 hint="ask an admin to give the account access to these tables (a data package granted to "
-                "one of its groups), or pick another account",
+                "one of its groups) and to register any table that is not in the table catalog, "
+                "or pick another account",
                 extra={"tables": missing},
             )
 

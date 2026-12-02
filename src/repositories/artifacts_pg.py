@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import time
 import unicodedata
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -41,6 +41,7 @@ from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
 from src.artifacts.properties import as_map
 from src.artifacts.snippet_text import plain_markdown
 from src.artifacts.topics import normalize_topic
+from src.db_pg import capped_statements, exceeded_statement_bound, statement_budget_ms
 from src.repositories.artifact_previews_pg import rendered_lateral
 from src.request_memo import memoized_repo_read
 
@@ -393,6 +394,12 @@ def _keywords(value: Any) -> list[str]:
     return [str(k) for k in value] if isinstance(value, list) else []
 
 
+def _summary_source(summary: str | None, source: str | None) -> str | None:
+    if not summary:
+        return None
+    return source if source in ("author", "llm") else "author"
+
+
 def _json(value: Any) -> str | None:
     return json.dumps(value) if value is not None else None
 
@@ -429,6 +436,7 @@ def _row(mapping: Any) -> dict[str, Any] | None:
 
 
 _ANN_MAX_SECTIONS = 1000
+_ANN_MAX_INDEX_SECTIONS = 2000
 
 
 _MEMORY_SIMS = (
@@ -504,10 +512,6 @@ def _memory_candidates_sql(where: str, *, pages: bool) -> str:
     """
 
 
-def _section_source(index_model: str | None) -> str:
-    return search_mirror.section_source() if index_model else "artifact_search_sections s"
-
-
 def _semantic_candidates_sql(
     where: str, dims: int | None, *, pages: bool = True, index_model: str | None = None
 ) -> str:
@@ -544,7 +548,7 @@ def _semantic_candidates_sql(
         WITH {pool}scored AS (
           SELECT s.artifact_id, p.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,
                  s.version_number, {_WINDOW_COLUMNS}, {sim} AS sim, {near} AS near
-            FROM {_section_source(index_model)}
+            FROM artifact_search_sections s
             JOIN artifacts p ON p.id = s.artifact_id
             LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
             LEFT JOIN users u ON u.id = p.owner_user_id
@@ -711,14 +715,14 @@ def _nearby_pool_sql(page_level: bool) -> str:
     return f"EXISTS (SELECT 1 FROM ({pool}) c WHERE {match})"
 
 
-def _nearby_exact_sql(where: str, dims: int, pages: bool, page_level: bool, index_model: str | None = None) -> str:
+def _nearby_exact_sql(where: str, dims: int, pages: bool, page_level: bool) -> str:
     group = "s.artifact_id, s.page_id" if page_level else "s.artifact_id"
     return f"""
         WITH q AS MATERIALIZED ({_nearby_queries(dims)}),
         t AS MATERIALIZED (
           SELECT s.artifact_id, s.page_id, s.ordinal, s.heading_path, s.version_number, s.page_version, s.generation,
                  s.embedding::vector({dims}) AS embedding, count(*) OVER (PARTITION BY {group}) AS total
-            FROM {_section_source(index_model)}
+            FROM artifact_search_sections s
             {_NEARBY_JOINS}
            WHERE {_nearby_pool_sql(page_level)} AND p.id <> :source AND vector_dims(s.embedding) = {dims}
              AND {_nearby_live(where, pages)}
@@ -1767,14 +1771,20 @@ class ArtifactsPgRepository:
         include_ids: Collection[str] = (),
         dimensions: int | None = None,
         ann_sections: int = 400,
+        ann_enough: int | None = None,
         include_pages: bool = True,
         memory: Callable[[int, bool], dict[str, Any]] | None = None,
         memory_deadline: float | None = None,
         windows: int = CANDIDATE_WINDOWS,
         index_model: str | None = None,
+        on_exact_cut: Callable[[], None] | None = None,
         **filters: Any,
     ) -> list[dict[str, Any]]:
-        from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
+        from src.repositories.artifact_search_sections_pg import (
+            HNSW_MAX_DIMENSIONS,
+            hnsw_ef_search,
+            hnsw_index_state,
+        )
 
         where, params, _personal = self._list_view_where(user_id, q=None, **self._candidate_scope(filters))
         params.update(
@@ -1808,19 +1818,34 @@ class ArtifactsPgRepository:
                         break
                     pool *= 4
             return _semantic_entries(rows)
+        rows: Sequence[Any] = []
         with self._engine.connect() as conn:
             if index_model or (0 < dims <= HNSW_MAX_DIMENSIONS and hnsw_index_state(conn, dims) is True):
                 if index_model:
                     _enable_iterative_scan(conn)
-                first = max(1, min(int(ann_sections), _ANN_MAX_SECTIONS))
-                for ann in dict.fromkeys((first, _ANN_MAX_SECTIONS)):
-                    conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(max(100, ann))})
+                widest = _ANN_MAX_INDEX_SECTIONS if index_model else _ANN_MAX_SECTIONS
+                first = max(1, min(int(ann_sections), widest))
+                enough = min(params["limit"], ann_enough or params["limit"])
+                for ann in dict.fromkeys((first, widest)):
+                    conn.execute(
+                        sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(hnsw_ef_search(ann))}
+                    )
                     statement = _semantic_candidates_sql(where, dims, pages=include_pages, index_model=index_model)
                     rows = conn.execute(sa.text(statement), {**params, "ann": ann}).mappings().all()
-                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
+                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= enough:
                         return _semantic_entries(rows)
-            statement = _semantic_candidates_sql(where, None, pages=include_pages, index_model=index_model)
-            rows = conn.execute(sa.text(statement), params).mappings().all()
+            statement = _semantic_candidates_sql(where, None, pages=include_pages)
+            remaining = statement_budget_ms()
+            has_nearest = any(r["in_top"] for r in rows)
+            cap = max(1, remaining // 2) if has_nearest and remaining is not None else 0
+            try:
+                with capped_statements(cap):
+                    rows = conn.execute(sa.text(statement), params).mappings().all()
+            except sa.exc.DBAPIError as exc:
+                if not cap or not exceeded_statement_bound(exc):
+                    raise
+                if on_exact_cut is not None:
+                    on_exact_cut()
         return _semantic_entries(rows)
 
     def _nearby_where(self, user_id: str, scope: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -1971,7 +1996,6 @@ class ArtifactsPgRepository:
         page_level: bool,
         threshold: float,
         templates: bool = True,
-        index_model: str | None = None,
     ) -> list[dict[str, Any]]:
         if not queries or not pool:
             return []
@@ -1989,7 +2013,7 @@ class ArtifactsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text(_nearby_exact_sql(where, int(dimensions), pages, page_level, index_model)),
+                    sa.text(_nearby_exact_sql(where, int(dimensions), pages, page_level)),
                     params,
                 )
                 .mappings()
@@ -3211,6 +3235,22 @@ class ArtifactsPgRepository:
         ).scalar()
         return int(n) if n is not None else None
 
+    def reattribute_author(self, conn: Connection, merged_id: str, survivor_id: str) -> int:
+        params = {
+            "merged": merged_id,
+            "survivor": survivor_id,
+            "merged_reviewer": f"admin:{merged_id}",
+            "survivor_reviewer": f"admin:{survivor_id}",
+        }
+        statements = (
+            "UPDATE artifact_versions SET author_user_id = :survivor WHERE author_user_id = :merged",
+            "UPDATE artifact_page_versions SET author_user_id = :survivor WHERE author_user_id = :merged",
+            "UPDATE artifact_versions SET code_review_reviewer = :survivor_reviewer "
+            "WHERE code_review_reviewer = :merged_reviewer",
+            "UPDATE artifacts SET data_identity_user_id = :survivor WHERE data_identity_user_id = :merged",
+        )
+        return sum(int(conn.execute(sa.text(sql), params).rowcount or 0) for sql in statements)
+
     def reserve_version(
         self,
         conn: Connection,
@@ -3237,6 +3277,7 @@ class ArtifactsPgRepository:
         inherit_keywords: bool = False,
         properties: dict[str, Any] | None = None,
         workbook_key: str | None = None,
+        summary_source: str | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -3282,7 +3323,7 @@ class ArtifactsPgRepository:
                 "properties": json.dumps(properties),
                 "summary": summary,
                 "keywords": _json(keywords),
-                "ssource": "author" if summary else None,
+                "ssource": _summary_source(summary, summary_source),
                 "ptoken": publish_token,
                 "pid": artifact_id,
                 "n": number,

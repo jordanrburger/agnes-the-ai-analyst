@@ -100,6 +100,7 @@ class Judging:
     neighbours: Callable[[str], list] | None = None
     defined_terms: frozenset[str] | None = None
     results: list[Settled] = field(default_factory=list)
+    answered: int = 0
 
     def model(self):
         if self.extractor is None:
@@ -230,6 +231,8 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
     settled = done(APPROVED if verdict.approve else REJECTED, verdict.reason, item.get("id"))
     settled.trimmed = edits is not None
     _audit(settled, proposal)
+    if settled.outcome == APPROVED and settled.item_id:
+        _answer_questions(settled.item_id, judging)
     logger.info(
         "brain autopilot: proposal %s %s in %.1fs: %s", proposal_id, settled.outcome, settled.seconds, verdict.reason
     )
@@ -286,6 +289,27 @@ def _hold_conflict(proposal: dict[str, Any], judging: Judging, done: Callable[..
         improvement_proposals_repo().set_payload_value(proposal_id, SCREENED_KEY, True)
     file_for_proposal(proposal_id)
     return done("held", HELD_CONFLICT)
+
+
+def _answer_questions(item_id: str, judging: Judging) -> None:
+    from src.corporate_memory.answered_questions import after_store
+
+    try:
+        judging.answered += len(after_store(item_id, judging))
+    except Exception:
+        logger.exception("brain: open questions answered by %s could not be checked; the next sweep retries", item_id)
+
+
+def _sweep_questions(judging: Judging, deadline: float | None = None) -> int:
+    from src.corporate_memory.answered_questions import sweep as sweep_answered
+
+    if deadline is not None and time.monotonic() >= deadline:
+        return 0
+    try:
+        return len(sweep_answered(judging, deadline=deadline))
+    except Exception:
+        logger.exception("brain: open questions could not be checked against stored facts")
+        return 0
 
 
 def _edited_meanwhile(proposal_id: str, statement: str) -> bool:
@@ -411,7 +435,11 @@ def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=
         result = settle_quietly(proposal_id, judging)
         if result is None or result.outcome in (APPROVED, REJECTED, "error"):
             judged += 1
-    return {**_summary(judging, opened=len(ids), remaining=remaining), "repaired": repaired}
+    return {
+        **_summary(judging, opened=len(ids), remaining=remaining),
+        "repaired": repaired,
+        "questions_answered": judging.answered + _sweep_questions(judging, deadline),
+    }
 
 
 def improve_at_once(source: str, thread_id: str, status: Any) -> bool:

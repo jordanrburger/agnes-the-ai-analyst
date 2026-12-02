@@ -23,6 +23,7 @@ TELEMETRY_STATUS = {GREEN: "info", AMBER: "warning", RED: "error"}
 SLACK_EMOJI = {GREEN: "🟢", AMBER: "🟠", RED: "🔴"}
 DIGEST_PREFIX = "sha256:"
 SHORT_HASH = 12
+RUN_TITLE = {"release": "Release regression", "daily": "Daily regression"}
 
 CLASS_REGRESSION = "product regression"
 CLASS_IN_PRODUCTION = "already in production"
@@ -44,7 +45,8 @@ TESTS_PREFIX = "tests/remote/"
 TEST_MODULE_PREFIX = "test_"
 TEST_MODULE_SUFFIX = ".py"
 KNOWN_ISSUES_FILE = "tests/remote/known_issues.yaml"
-NOT_TEST_CODE = (KNOWN_ISSUES_FILE,)
+DOMAINS_FILE = "tests/remote/domains.yaml"
+NOT_TEST_CODE = (KNOWN_ISSUES_FILE, DOMAINS_FILE)
 FINISHED_JOB_RESULTS = ("success", "failure")
 PYTEST_FINISHED = ("0", "1")
 PYTEST_EXIT = {"2": "interrupted", "3": "internal error", "4": "usage error", "5": "no tests collected"}
@@ -107,6 +109,7 @@ class Candidate:
     commit: str
     run_url: str
     commit_url: str = ""
+    kind: str = "release"
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,10 @@ class Baseline:
     test_commit: str
     build_tag: str
     changed: frozenset[str]
+
+    @property
+    def changed_modules(self) -> list[str]:
+        return sorted(path for path in self.changed if is_test_module(path))
 
     @property
     def shared_changes(self) -> list[str]:
@@ -130,10 +137,13 @@ def test_file(node_id: str) -> str:
     return TESTS_PREFIX + node_id.split("::", 1)[0]
 
 
-def is_shared_test_code(path: str) -> bool:
+def is_test_module(path: str) -> bool:
     name = path.rsplit("/", 1)[-1]
-    is_module = name.startswith(TEST_MODULE_PREFIX) and name.endswith(TEST_MODULE_SUFFIX)
-    return path.startswith(TESTS_PREFIX) and not is_module and path not in NOT_TEST_CODE
+    return path.startswith(TESTS_PREFIX) and name.startswith(TEST_MODULE_PREFIX) and name.endswith(TEST_MODULE_SUFFIX)
+
+
+def is_shared_test_code(path: str) -> bool:
+    return path.startswith(TESTS_PREFIX) and not is_test_module(path) and path not in NOT_TEST_CODE
 
 
 def unfinished_step(tests_result: str, outcome: dict[str, str] | None) -> str | None:
@@ -250,7 +260,7 @@ def _baseline_line(baseline: Baseline | None) -> str:
     return (
         f"Baseline: {summ.clean(baseline.build_tag or 'unknown build')}, test commit "
         f"`{summ.clean(baseline.test_commit[:12] or 'unknown')}` ({summ.clean(baseline.run_url)}); "
-        f"{len(baseline.changed)} test files differ from the candidate's, and their failures are not compared."
+        f"{len(baseline.changed_modules)} test files differ from the candidate's, and their failures are not compared."
         + _shared_line(baseline)
     )
 
@@ -827,12 +837,17 @@ def tests_did_not_run(final: FinalVerdict) -> bool:
     return final.stage_unfinished in (S0, S1)
 
 
+def run_title(candidate: Candidate) -> str:
+    return RUN_TITLE[candidate.kind]
+
+
 def heading(final: FinalVerdict, candidate: Candidate) -> str:
     tag = summ.clean(candidate.tag)
+    title = run_title(candidate)
     if final.verdict == NO_VERDICT:
         what = "the tests did not run" if tests_did_not_run(final) else "the tests did not finish"
-        return f"Release regression {tag}: {what}, no verdict ({final.stage_unfinished})"
-    return f"Release regression {tag}: {final.verdict}"
+        return f"{title} {tag}: {what}, no verdict ({final.stage_unfinished})"
+    return f"{title} {tag}: {final.verdict}"
 
 
 def tests_line(final: FinalVerdict) -> str:
@@ -916,7 +931,7 @@ def render_final_slack(
         sections.append(
             f"*{_slack_text(FINDING_TITLE[cls])}*\n" + "\n".join(_capped(items, max_items, "• … and {n} more"))
         )
-    sections.append(slack.link(candidate.run_url, "Release regression run"))
+    sections.append(slack.link(candidate.run_url, f"{run_title(candidate)} run"))
     return slack.message(headline, sections, colour=colours[final.verdict], fields=fields)
 
 
@@ -945,6 +960,12 @@ def verdict_main(argv: Sequence[str]) -> int:
     parser.add_argument("--slack-none", required=True, type=slack.hex_colour, help="#RRGGBB bar of 'no verdict'")
     parser.add_argument("--previous-last-green", type=Path)
     parser.add_argument(
+        "--run-kind",
+        choices=sorted(RUN_TITLE),
+        default="release",
+        help="release: a release candidate on rc-qa; daily: the daily build on the daily instance",
+    )
+    parser.add_argument(
         "--no-upgrade-check",
         action="store_true",
         help="S2 is not part of this run: a missing upgrade record is not unfinished",
@@ -964,6 +985,7 @@ def verdict_main(argv: Sequence[str]) -> int:
         commit=args.candidate_commit,
         run_url=args.run_url,
         commit_url=args.commit_url,
+        kind=args.run_kind,
     )
     colours = {GREEN: args.slack_green, AMBER: args.slack_amber, RED: args.slack_red, NO_VERDICT: args.slack_none}
     try:
@@ -976,6 +998,7 @@ def verdict_main(argv: Sequence[str]) -> int:
     last_green = next_last_green(final.verdict, candidate, previous)
     record = {
         "verdict": final.verdict,
+        "run_kind": candidate.kind,
         "telemetry_status": FINAL_TELEMETRY_STATUS[final.verdict],
         "stage_unfinished": final.stage_unfinished,
         "unfinished": final.unfinished,

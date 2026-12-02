@@ -10,6 +10,7 @@ import yaml
 
 from src.ingest import embeddings
 from src.ingest.embeddings import builtin_dimension
+from src.ingest.markdown_sections import heading, markdown_sections
 from src.knowledge_repository import paths as kr_paths
 from src.knowledge_repository import privacy, storage
 from src.knowledge_repository.reader import RepositoryReader
@@ -22,7 +23,6 @@ FILL_BATCH = 8
 FILL_SECONDS = 60.0
 MAX_INDEXED_BYTES = 2 * 1024 * 1024
 _MAX_PASSES = 5
-_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _WIKILINK = re.compile(r"!?\[\[([^\[\]|#\n]+)(?:#[^\[\]|\n]*)?(?:\|([^\[\]\n]*))?\]\]")
 
 
@@ -94,39 +94,15 @@ def _scalar(value: Any) -> str | None:
     return None
 
 
-def _sections(body: str) -> list[tuple[str | None, str]]:
-    trail: list[tuple[int, str]] = []
-    sections: list[tuple[str | None, str]] = []
-    current: list[str] = []
-
-    def flush() -> None:
-        chunk = "\n".join(current).strip()
-        if chunk:
-            sections.append((" > ".join(title for _, title in trail) or None, chunk))
-
-    for line in body.splitlines():
-        heading = _HEADING.match(line)
-        if heading:
-            flush()
-            current = [line]
-            level = len(heading.group(1))
-            trail = [(lvl, title) for lvl, title in trail if lvl < level]
-            trail.append((level, heading.group(2).strip()))
-            continue
-        current.append(line)
-    flush()
-    return sections
-
-
 def _title(path: str, fm: dict[str, Any], sections: list[tuple[str | None, str]]) -> str:
     for key in ("title", "name"):
         value = _scalar(fm.get(key))
         if value:
             return value
     for _, text in sections:
-        heading = _HEADING.match(text.splitlines()[0]) if text else None
-        if heading:
-            return heading.group(2).strip()[:300]
+        found = heading(text.splitlines()[0]) if text else None
+        if found:
+            return found[1][:300]
     stem = path.rsplit("/", 1)[-1]
     return stem[:-3] if stem.lower().endswith(".md") else stem
 
@@ -169,7 +145,7 @@ def _index_file(
     text = data[:MAX_INDEXED_BYTES].decode("utf-8", errors="replace").replace("\x00", "")
     fm = _frontmatter(text) if label.visibility_source != "forced" else {}
     body = _body(text)
-    sections = _sections(body)
+    sections = markdown_sections(body)
     index.replace_file(
         user_id,
         file={

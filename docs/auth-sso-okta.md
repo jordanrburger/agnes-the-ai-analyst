@@ -150,8 +150,37 @@ same shape. It follows the same rules as the Entra preset:
   the domain allowlist has passed.
 - **Every later sign-in** matches by `(provider_type, issuer, sub)` first.
   Subject binding beats email: an email change in Okta cannot re-target the
-  login onto a different existing account (drift is logged, never
-  rewritten).
+  login onto a different existing account.
+- **An email changed in Okta** is followed by the account only with the
+  `account_email_change_and_merge` switch on, and only when no other account
+  holds the new address, nothing is stored under it yet (no chat, upload,
+  access list entry, workflow person or connection owner names it), neither
+  the old nor the new address grants admin rights by address
+  (`access.super_admins`, `SEED_ADMIN_EMAIL`), and the account is a person.
+  The rename runs right after the sign-in response: this sign-in completes
+  under the old email, the person's running conversations are stopped, and
+  the account carries the new email moments later. The database change
+  commits first and the chat workspace folder moves right after it; if that
+  move fails, the account keeps the new email, the unfinished move is
+  recorded, and the person's next sign-in finishes it (so does repeating
+  `agnes admin change-email <user id> <same address>`, which then only moves
+  the files). If the rename itself fails, nothing changed and the next
+  sign-in tries again. Otherwise the account keeps its
+  email and the admin sees an `sso.identity.email_drift` audit row whose
+  `reason` (`email_taken`, `address_has_references`, `privileged_address`,
+  `not_a_person`, `invalid_email`) says why; `email_taken` means a second
+  account holds the address, and the fix is to merge it into this one;
+  `address_has_references` means records already exist under the address,
+  and an admin decides: `agnes admin change-email --dry-run` lists what the
+  account would adopt, and the same command without `--dry-run` applies it. With the switch off the drift is only logged.
+  Okta is trusted: when a linked user starts asserting an address no account
+  holds yet (from an allowed domain), the account takes it, and the person
+  who really owns that address is later refused with `sso_identity_conflict`
+  at their first sign-in. Correct the address in Okta and rename the account
+  back (`agnes admin change-email`); do not unlink it, or the owner's next
+  sign-in would attach to that account by email. Renaming back moves
+  everything stored under the contested address to the old one, including
+  anything created under it in the meantime.
 - **A different Okta user** resolving to an already-bound mailbox is refused
   with `sso_identity_conflict` (email recycling after offboarding); recovery
   is `agnes admin sso unlink <user-id>` or deactivating the old account.

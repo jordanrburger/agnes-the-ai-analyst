@@ -3,6 +3,7 @@
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import Literal, cast
 
 import duckdb
 from argon2 import PasswordHasher
@@ -14,8 +15,8 @@ from sqlalchemy import exc as sa_exc
 from app.api._display_name import normalize_display_name, require_visible_display_name
 from app.api.data_apps_identity import revoke_account_credentials
 from app.auth.access import is_user_admin, require_admin
-from app.auth.group_sources import group_labels
 from app.auth.dependencies import _get_db
+from app.auth.group_sources import group_labels
 from app.auth.super_admin import (
     guard_listed_email,
     guard_protected_account,
@@ -25,13 +26,14 @@ from app.auth.super_admin import (
     list_super_admin_members,
     listed_super_admin_accounts,
     require_super_admin,
+    require_super_admin_not_agent_token,
     super_admin_mode,
     with_listed_super_admin_membership,
 )
 from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
+from src import owned_groups
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
-from src import owned_groups
 from src.password_policy import PASSWORD_TOO_SHORT_MESSAGE, password_too_short
 from src.product_events import emit as product_events
 from src.repositories import (
@@ -40,7 +42,7 @@ from src.repositories import (
     users_repo,
 )
 from src.request_memo import ensure_request_memo, memoized, prime, request_memo_scope
-from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
+from src.session_purge import PERMANENT_DELETE_KILL_REASON, PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
 from src.user_list import USER_LIST_MAX
 
@@ -153,6 +155,29 @@ class UserResponse(BaseModel):
     # signal, and a browser-driven manifest peek is the only false positive.
     data_package_count: int = 0
     last_pull_at: str | None = None
+    merged_into: str | None = None
+
+
+def _merged_into_many(user_ids: list[str]) -> dict[str, str]:
+    from src.repositories import RequiresPostgresBackend, account_merges_repo
+
+    try:
+        return account_merges_repo().merged_into_many(user_ids)
+    except RequiresPostgresBackend:
+        return {}
+
+
+def _merged_into(user_id: str) -> str | None:
+    return _merged_into_many([user_id]).get(user_id)
+
+
+def _is_merged(user_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, account_merges_repo
+
+    try:
+        return account_merges_repo().is_merged(user_id)
+    except RequiresPostgresBackend:
+        return False
 
 
 def _resolve_role(u: dict, conn: duckdb.DuckDBPyConnection | None = None) -> str:
@@ -289,6 +314,7 @@ def _to_response(
     pkg_grants: dict | None = None,
     domain_warning: str | None = None,
     viewer_super: bool = False,
+    merged_into: str | None = None,
 ) -> UserResponse:
     groups = _user_groups(u, viewer_super=viewer_super)
     # See UserResponse for why this is derived rather than stored, and why an
@@ -314,6 +340,7 @@ def _to_response(
         invite_email_sent=invite_email_sent,
         data_package_count=len(reachable),
         last_pull_at=str(u["last_pull_at"]) if u.get("last_pull_at") else None,
+        merged_into=merged_into,
     )
 
 
@@ -428,7 +455,11 @@ def list_users(
     with ensure_request_memo():
         _prime_page(rows)
         pkg_grants = _data_package_grants_by_group()
-        return [_to_response(u, pkg_grants=pkg_grants, viewer_super=viewer_super) for u in rows]
+        merged = _merged_into_many([u["id"] for u in rows])
+        return [
+            _to_response(u, pkg_grants=pkg_grants, viewer_super=viewer_super, merged_into=merged.get(u["id"]))
+            for u in rows
+        ]
 
 
 @router.get("/summary", response_model=UsersSummaryResponse)
@@ -456,10 +487,17 @@ async def get_user(
     """Single-user payload used by the /admin/users/{id} detail page header
     and the account-status block. Same shape as the list endpoint, so the
     page can reuse the same response shape."""
-    target = users_repo().get_by_id(user_id)
-    if not target:
+
+    def load() -> UserResponse | None:
+        target = users_repo().get_by_id(user_id)
+        if not target:
+            return None
+        return _to_response(target, viewer_super=is_super_admin_session(user), merged_into=_merged_into(user_id))
+
+    response = await run_in_threadpool(load)
+    if response is None:
         raise HTTPException(status_code=404, detail="User not found")
-    return _to_response(target, viewer_super=is_super_admin_session(user))
+    return response
 
 
 @router.post("", response_model=UserResponse, status_code=201)
@@ -587,12 +625,18 @@ async def update_user(
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     target_is_admin = is_user_admin(target["id"], conn)
+    merged_into = await run_in_threadpool(_merged_into, target["id"])
 
     updates: dict = {}
     if payload.name is not None and payload.name != target.get("name"):
         updates["name"] = normalize_display_name(payload.name)
 
     if payload.active is not None:
+        if payload.active and await run_in_threadpool(_is_merged, target["id"]):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "account_merged", "message": "this account was merged into another account"},
+            )
         guard_protected_account(target["id"], user, conn)
         if target["id"] == user["id"] and payload.active is False:
             raise HTTPException(status_code=409, detail="Cannot deactivate yourself")
@@ -632,7 +676,9 @@ async def update_user(
             _drop_reader_drafts(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
-    return _to_response(repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn))
+    return _to_response(
+        repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn), merged_into=merged_into
+    )
 
 
 def _sync_owned_agent_declines(user_id: str) -> None:
@@ -735,9 +781,7 @@ def _purge_user_chat_data(
         from app.chat.persistence import ChatRepository
 
         chat_repo = ChatRepository(conn)
-        chat_ids = [
-            s.id for s in chat_repo.list_sessions(user_email, include_archived=True, include_profiled=True)
-        ]
+        chat_ids = [s.id for s in chat_repo.list_sessions(user_email, include_archived=True, include_profiled=True)]
         sessions_purged = chat_repo.hard_delete_user_sessions(user_email)
     except Exception:
         logger.exception("GDPR purge: chat_repo.hard_delete_user_sessions failed for %s", user_email)
@@ -851,27 +895,42 @@ def _disarm_wallet(user_id: str, actor_id: str) -> None:
         ) from None
 
 
-async def _stop_before_purge(
-    request, conn: duckdb.DuckDBPyConnection, user_id: str, user_email: str, *, actor_id: str
+async def stop_user_sessions(
+    request,
+    conn: duckdb.DuckDBPyConnection | None,
+    user_id: str,
+    user_email: str,
+    *,
+    actor_id: str,
+    canceller: str,
+    kill_reason: str,
+    fence_user_runs: bool,
+    disarm_wallet: bool = False,
 ) -> None:
     import asyncio
 
     from app.api.chat import fence_runs_before_teardown, tear_down_for_purge
     from app.chat.persistence import ChatRepository
 
-    chat_ids = [
-        s.id for s in ChatRepository(conn).list_sessions(user_email, include_archived=True, include_profiled=True)
-    ]
-    await asyncio.to_thread(fence_runs_before_teardown, chat_ids, user_id=user_id)
-    await asyncio.to_thread(_disarm_wallet, user_id, actor_id)
+    sessions = await asyncio.to_thread(
+        lambda: ChatRepository(cast(duckdb.DuckDBPyConnection, conn)).list_sessions(
+            user_email, include_archived=True, include_profiled=True
+        )
+    )
+    chat_ids = [s.id for s in sessions]
+    await asyncio.to_thread(
+        fence_runs_before_teardown, chat_ids, user_id=user_id if fence_user_runs else None, canceller=canceller
+    )
+    if disarm_wallet:
+        await asyncio.to_thread(_disarm_wallet, user_id, actor_id)
     for chat_id in chat_ids:
-        torn_down, why = await tear_down_for_purge(request, chat_id)
+        torn_down, why = await tear_down_for_purge(request, chat_id, reason=kill_reason)
         if not torn_down:
             raise HTTPException(
                 status_code=503,
                 detail={
                     "code": "session_teardown_failed",
-                    "message": "a conversation of this user could not be stopped, so nothing was deleted; retry",
+                    "message": "a conversation of this user could not be stopped, so nothing was changed; retry",
                     "session_id": chat_id,
                     "reason": why,
                 },
@@ -944,7 +1003,19 @@ async def delete_user(
         raise _owned_content_conflict(owned)
     target_email = target["email"]
     if hard:
-        await _stop_before_purge(request, conn, target["id"], target_email, actor_id=user["id"])
+        from src.repositories.agent_runs_pg import SESSION_PURGE_CANCELLER
+
+        await stop_user_sessions(
+            request,
+            conn,
+            target["id"],
+            target_email,
+            actor_id=user["id"],
+            canceller=SESSION_PURGE_CANCELLER,
+            kill_reason=PERMANENT_DELETE_KILL_REASON,
+            fence_user_runs=True,
+            disarm_wallet=True,
+        )
     if owned_count:
         owned_groups.delete_all_for_owner(target["id"], user["id"])
     offer_ids = _pending_offer_ids(user_id)
@@ -1085,3 +1156,325 @@ def relink_user_identity(user_id: str, user: dict = Depends(require_super_admin)
         params={"identity_removed": removed, "snapshot_dropped": dropped},
     )
     return IdentityRelinkResponse(user_id=user_id, identity_removed=removed, snapshot_dropped=dropped)
+
+
+def require_account_changes_on() -> None:
+    from src.accounts import feature_on
+
+    if not feature_on():
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "feature_disabled",
+                "message": "changing an account's email and merging accounts are turned off on this instance",
+            },
+        )
+
+
+class ChangeEmailRequest(BaseModel):
+    email: str = Field(min_length=1, max_length=320)
+    relink: bool = False
+    dry_run: bool = False
+
+
+class ColumnRewrite(BaseModel):
+    before: int
+    moved: int
+    kept_conflict: int
+    kept_invalid: int = Field(
+        description="Rows that stayed because moving them would break a check, foreign key or not-null rule."
+    )
+
+
+class EmailChangeResponse(BaseModel):
+    user_id: str
+    old_email: str
+    new_email: str
+    rewritten: dict[str, ColumnRewrite]
+    orphans_replaced: int
+    orphans_adopted: dict[str, int]
+    files: dict[str, str]
+    relinked: bool
+    linked_identity_warning: bool
+    dry_run: bool
+    replay: bool = Field(
+        description="The address was already changed but its file step had not finished: this call only finished "
+        "the files step, `files` is what it moved now, `old_email` is the address the files were still under, and "
+        "no rows were rewritten."
+    )
+
+
+@router.post("/{user_id}/email", response_model=EmailChangeResponse)
+async def change_user_email(
+    user_id: str,
+    payload: ChangeEmailRequest,
+    request: Request,
+    user: dict = Depends(require_super_admin_not_agent_token),
+    _switch_on: None = Depends(require_account_changes_on),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Change an account's email and move everything keyed by the old address to the new one.
+
+    Stops the person's running conversations first unless `dry_run`. `relink` also removes the account's
+    linked SSO identity, group-sync links and SharePoint membership snapshot. Postgres only."""
+    import asyncio
+    from dataclasses import asdict
+
+    from src.accounts.email_change import EMAIL_CHANGE_KILL_REASON, change_account_email, check_email_change
+    from src.accounts.errors import AccountChangeRefused
+    from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER
+
+    try:
+        target = await asyncio.to_thread(check_email_change, user_id, payload.email)
+        if not payload.dry_run:
+            await stop_user_sessions(
+                request,
+                conn,
+                user_id,
+                target["email"],
+                actor_id=user["id"],
+                canceller=ACCOUNT_EMAIL_CHANGE_CANCELLER,
+                kill_reason=EMAIL_CHANGE_KILL_REASON,
+                fence_user_runs=False,
+            )
+        report = await asyncio.to_thread(
+            change_account_email,
+            user_id,
+            payload.email,
+            actor_id=user["id"],
+            source="admin",
+            relink=payload.relink,
+            dry_run=payload.dry_run,
+        )
+    except AccountChangeRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message}
+        ) from None
+    return EmailChangeResponse(**asdict(report))
+
+
+class AccountMergeRequest(BaseModel):
+    merged_user_id: str = Field(min_length=1, max_length=200)
+    keep_email: Literal["survivor", "merged"] = "merged"
+    dry_run: bool = False
+
+
+class GroupBrought(BaseModel):
+    name: str
+    privileged: bool
+
+
+class AccountMergeResponse(BaseModel):
+    survivor_id: str
+    merged_id: str
+    survivor_email: str
+    merged_email: str
+    final_email: str
+    kept_email: str
+    moved: dict[str, ColumnRewrite]
+    kept_by_policy: dict[str, str]
+    identity_swaps: dict[str, str]
+    user_fields: dict[str, str]
+    unhandled_json: dict[str, int] = Field(
+        description="JSON columns the merge does not rewrite that mention the duplicate's id or an address that goes "
+        "away, by `table.column`, with the number of rows, counted just before the merge; these mentions stay. "
+        "Columns with a rewrite handler, such as workflow person bindings, are rewritten and not counted. `-1` marks "
+        "a column the scan did not check (each column is cut off after 5 seconds, and no column starts once the "
+        "next one could end past 60 seconds)."
+    )
+    access_kept: list[str] = Field(
+        description="When the merged account was already deactivated before the merge: the access it held that stays "
+        "with it instead of moving, by name (`group <name> (<id>)`, marked `(privileged)` for Admin, Super admin and "
+        "any group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, "
+        "`data app <slug> (<role>)`, `chat channel <id> (<role>)`, `chat session <id> (<role>)`, `workflow approval "
+        "<id>`, `workflow task <id>`, `issue <id>`, `workflow deputy <id>`, `spending mandate <id>`, `wallet allowance "
+        "<id>`, `metric owner <id>`, `owned group <name> (<id>)`, rights named by its address such as `agent exchange "
+        "allow-list of <owner id>`, "
+        "`workflow person binding <id>` or `source connection owner <id>`, then its own credentials to outside "
+        "systems by type and id, "
+        "never their values, such as `source connection credential <key>` or `MCP source secret <id>`). Add any of "
+        "them to the surviving account deliberately."
+    )
+    groups_brought: dict[str, GroupBrought] = Field(
+        description="When the merged account is active: the groups its memberships bring to the surviving account "
+        "(groups the survivor was not in), keyed by group id, each with its display `name` and `privileged: true` "
+        "for Admin, Super admin, or a group that grants transcript or audit log access."
+    )
+    owned_groups_brought: dict[str, str] = Field(
+        description="When the merged account is active: its owned groups (groups whose members their owner manages), "
+        "whose ownership moves to the surviving account, keyed by group id, with the group name. "
+        "A merged account that was already deactivated keeps its owned groups; they are listed in `access_kept`."
+    )
+    oauth_tokens_revoked: int = Field(
+        description="MCP OAuth access tokens of the merged account issued before its sessions were last revoked "
+        "(sign-out, password reset, admin revoke), revoked so the merge does not bring them back."
+    )
+    deactivated_credentials_revoked: dict[str, int] = Field(
+        description="Per table, the credentials of a merged account that was already deactivated before the merge, "
+        "ended so they do not come back as the survivor: personal access and agent tokens, MCP OAuth access and "
+        "refresh tokens, unused MCP authorization codes and setup tokens are revoked, an unlocked phone PIN is "
+        "locked and pending phone enrolments expire; the PIN and the enrolments stay on the deactivated account."
+    )
+    phone_numbers_released: int = Field(
+        description="Phone numbers of a merged account that was already deactivated before the merge, released "
+        "instead of moving: the link from each number to that account is deleted, so a call from it is not "
+        "recognised as the survivor and the person can enrol and verify it again on the survivor."
+    )
+    agents_paused: int = Field(
+        description="Agents of a merged account that was already deactivated before the merge that moved to the "
+        "survivor paused, so their schedules and triggers do not start again by themselves; its default agent is not "
+        "paused (see `default_agent_disabled`)."
+    )
+    default_agent_disabled: dict[str, int] = Field(
+        description="Per table, the enabled schedules and inbound triggers of the default agent of a merged account "
+        "that was already deactivated before the merge, and of a separate assistant still bound to it, switched off "
+        "before they move or merge because a default agent cannot be paused; `agent_trigger_secrets_revoked` counts "
+        "the inbound triggers of those agents whose signing secret was revoked, so earlier senders stay refused."
+    )
+    assistant_merged: dict[str, int] = Field(
+        default_factory=dict,
+        description="What the merge moved into the survivor's personal assistant (its default agent) from every "
+        "assistant it retired, counted per kind and never with content: conversations, notes, schedules and runs, "
+        "standing instructions, credentials, follows, `agent_webhooks_disabled`, `agent_keys_revoked`, "
+        "`agent_tasks_cancelled`; `binding_dropped` when the survivor kept its own assistant binding, `about_moved` "
+        "or `about_kept_as_instruction` for the merged account's About section, `retired` for the agents retired. "
+        "A dry run reports what the merge would do. Empty while the `chief_of_staff` switch is off, when the "
+        "merge leaves the assistants as they were.",
+    )
+    assistant_kept: str | None = Field(
+        default=None,
+        description="The agent that stays the survivor's personal assistant when the merge retired another one; "
+        "null when no assistant was retired.",
+    )
+    assistants_retired: list[str] = Field(
+        default_factory=list,
+        description="Agents the merge folded into `assistant_kept` and retired, in order: an older separate Chief "
+        "of Staff or artifact assistant of either account first, then the merged account's default agent. Their "
+        "ids and slugs keep resolving to `assistant_kept`.",
+    )
+    workflows_paused: int = Field(
+        description="Workflows of a merged account that was already deactivated before the merge, paused as they "
+        "move (reason `ownership_transfer`, as a hand-over pauses them) so their schedules, triggers and activations "
+        "do not run until the new owner resumes them."
+    )
+    files_status: str
+    files: dict[str, str] = Field(description="What this call's files step did per path; empty when it ran none.")
+    duration_ms: dict[str, int] = Field(description="How long each phase this call ran took: `database`, `files`.")
+    replay: bool = Field(
+        description="The pair was already merged: this call only finished the files step, `files` is what it moved "
+        "now, and the row counts in `moved` are those the original merge recorded."
+    )
+    dry_run: bool
+
+
+@router.post("/{user_id}/merge", response_model=AccountMergeResponse)
+async def merge_user_accounts(
+    user_id: str,
+    payload: AccountMergeRequest,
+    request: Request,
+    user: dict = Depends(require_super_admin_not_agent_token),
+    _switch_on: None = Depends(require_account_changes_on),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Merge a duplicate account (`merged_user_id`) into this one (the account that survives).
+
+    Everything the duplicate owns moves to this account; the duplicate is deactivated and cannot be
+    activated again. `keep_email` picks which address the surviving account ends up with. Unless
+    `dry_run`, the duplicate's running conversations are stopped first (and the survivor's too when its
+    address changes), and the duplicate's web sessions are revoked. Postgres only."""
+    import asyncio
+    from dataclasses import asdict
+
+    from src.accounts.email_change import EMAIL_CHANGE_KILL_REASON
+    from src.accounts.errors import AccountChangeRefused
+    from src.accounts.merge import (
+        MERGE_KILL_REASON,
+        MergeReport,
+        check_merge,
+        merge_accounts,
+        workflow_versions_rebound,
+    )
+    from src.audit_helpers import log_safe
+    from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER, MERGE_CANCELLER
+
+    try:
+        survivor, merged, replay = await asyncio.to_thread(
+            check_merge, user_id, payload.merged_user_id, payload.keep_email, actor_id=user["id"]
+        )
+        if not payload.dry_run and not replay:
+            await stop_user_sessions(
+                request,
+                conn,
+                merged["id"],
+                merged["email"],
+                actor_id=user["id"],
+                canceller=MERGE_CANCELLER,
+                kill_reason=MERGE_KILL_REASON,
+                fence_user_runs=True,
+            )
+            final_email = survivor["email"] if payload.keep_email == "survivor" else merged["email"]
+            if normalize_email(final_email) != normalize_email(survivor["email"]):
+                await stop_user_sessions(
+                    request,
+                    conn,
+                    survivor["id"],
+                    survivor["email"],
+                    actor_id=user["id"],
+                    canceller=ACCOUNT_EMAIL_CHANGE_CANCELLER,
+                    kill_reason=EMAIL_CHANGE_KILL_REASON,
+                    fence_user_runs=False,
+                )
+
+        def audit(recorded: MergeReport) -> None:
+            log_safe(
+                user_id=user["id"],
+                action="user.merge",
+                resource=f"user:{recorded.survivor_id}",
+                params={
+                    "survivor_id": recorded.survivor_id,
+                    "merged_id": recorded.merged_id,
+                    "kept_email": recorded.kept_email,
+                    "replay": replay,
+                    "dry_run": recorded.dry_run,
+                    "rows_moved": sum(result.moved for result in recorded.moved.values()),
+                    "rows_kept": sum(result.kept_conflict for result in recorded.moved.values()),
+                    "rows_invalid": sum(result.kept_invalid for result in recorded.moved.values()),
+                    "workflow_versions_rebound": workflow_versions_rebound(recorded),
+                    "access_kept": len(recorded.access_kept),
+                    "groups_brought": len(recorded.groups_brought),
+                    "owned_groups_brought": len(recorded.owned_groups_brought),
+                    "privileged_groups_brought": sum(
+                        1 for group in recorded.groups_brought.values() if group["privileged"]
+                    ),
+                    "oauth_tokens_revoked": recorded.oauth_tokens_revoked,
+                    "deactivated_credentials_revoked": sum(recorded.deactivated_credentials_revoked.values()),
+                    "phone_numbers_released": recorded.phone_numbers_released,
+                    "agents_paused": recorded.agents_paused,
+                    "default_agent_disabled": sum(
+                        count
+                        for table, count in recorded.default_agent_disabled.items()
+                        if table != "agent_trigger_secrets_revoked"
+                    ),
+                    "agent_trigger_secrets_revoked": recorded.default_agent_disabled.get(
+                        "agent_trigger_secrets_revoked", 0
+                    ),
+                    "workflows_paused": recorded.workflows_paused,
+                    "assistant_merged": dict(recorded.assistant_merged),
+                    "assistants_retired": list(recorded.assistants_retired),
+                },
+            )
+
+        report = await asyncio.to_thread(
+            merge_accounts,
+            user_id,
+            payload.merged_user_id,
+            keep_email=payload.keep_email,
+            actor_id=user["id"],
+            dry_run=payload.dry_run,
+            on_recorded=audit,
+        )
+    except AccountChangeRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message}
+        ) from None
+    return AccountMergeResponse(**asdict(report))

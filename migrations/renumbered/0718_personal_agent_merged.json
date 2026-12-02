@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0718_session_event_telemetry_row",
+    "0719_section_vectors_in_row"
+  ],
+  "stamp": "0720_personal_agent_merged"
+}

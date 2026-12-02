@@ -21,7 +21,7 @@ export type PanelSpec =
   | { name: 'correction_confirm'; correctionId: string }
   | { name: 'question_ask'; askId: string }
   | { name: 'owner_digest' }
-  | { name: 'app_signal'; slug: string; signalId: string }
+  | { name: 'app_notice'; slug: string }
   | { name: 'agent_flag'; flagId: string }
 
 type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'> &
@@ -112,11 +112,9 @@ export function panelFor(item: PanelItem): PanelSpec | null {
   if (item.kind === 'agent_flag') {
     return { name: 'agent_flag', flagId: artifactId }
   }
-  if (item.kind === 'data_app_signal') {
+  if (item.kind === 'app_notice' || item.kind === 'app_notice_needs_you') {
     const slug = APP_VIEW_PATH.exec(item.url ?? '')?.[1]
-    const signalId = artifactId.slice(artifactId.indexOf(':') + 1)
-    if (!slug || !signalId) return null
-    return { name: 'app_signal', slug: decodeURIComponent(slug), signalId }
+    return slug ? { name: 'app_notice', slug: decodeURIComponent(slug) } : null
   }
   return null
 }

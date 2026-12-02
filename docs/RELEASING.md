@@ -350,7 +350,8 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   PR left in draft gets none of it. So: `gh pr ready <N>`, turn on the CI
   monitor's autofix (Claude Code desktop's CI popover, or `ccd_pr set_monitor`
   with `auto_fix` + `address_comments`) so the session is woken on CI failures,
-  merge conflicts and review comments, and arm auto-merge. The only manual step
+  merge conflicts and review comments, and arm auto-merge once `pr-next-step`
+  says so, after Devin's verdict. The only manual step
   left is addressing what the review finds. The monitor does not see the merge
   queue: CI there runs on `gh-readonly-queue/main/pr-<N>-<sha>` branches, so an
   ejection (`failed_checks`, or a conflict with a PR queued ahead) leaves the
@@ -1404,21 +1405,96 @@ run reads it. Run it now with
 
 ### Release regression: `rc-regression.yml`
 
-The deterministic regression of a release candidate. It has no schedule: the
-`agnes-release` skill in keboola/agnes-fleet dispatches it once the fleet has
-deployed the candidate to rc-qa. One dispatch runs everything, including the
-comparison with qa-baseline (the instance that runs the release customers run
-now); there is no separate baseline run to start first. The only Slack output
-is one verdict message per candidate, posted at the end.
+The deterministic regression of a build. It runs on two kinds of build, chosen
+by the `target` input:
 
-- **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`.
-  One run at a time owns rc-qa and qa-baseline (concurrency group
-  `rc-instance-rc-qa-and-qa-baseline`, because a job-level group would
+- **A release candidate** (`target: rc-qa`, the default): the `agnes-release`
+  skill in keboola/agnes-fleet dispatches it once the fleet has deployed the
+  candidate to rc-qa.
+- **The daily build** (`target: daily`): `rc-regression-daily.yml` dispatches
+  it after each successful `Promote :daily` against the daily instance (qa-butter, repository variable
+  `RC_DAILY_URL`), which follows `:daily` and auto-upgrades every five minutes.
+
+One dispatch runs everything, including the comparison with qa-baseline (the
+instance that runs the release customers run now); there is no separate
+baseline run to start first. The only Slack output is one verdict message per
+run, posted at the end; its heading says "Release regression" for a release
+candidate and "Daily regression" for the daily build.
+
+- **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`, and
+  `target` (`rc-qa` or `daily`). The target picks the instance the candidate
+  runs on: rc-qa with `RC_QA_URL` / `RC_QA_ADMIN_PAT`, or the daily instance
+  with `RC_DAILY_URL` / `RC_DAILY_ADMIN_PAT`; a missing one stops the run in S0,
+  never falls back to the other instance. Both kinds share qa-baseline, so one
+  run at a time owns the target and qa-baseline (concurrency group
+  `rc-instance-rc-qa-and-qa-baseline` for both kinds, because a job-level group would
   serialise the shards of one run). A running run is never cancelled, but GitHub
   keeps one queued run per group: a second dispatch while one is running and
-  another is queued replaces the queued one.
+  another is queued replaces the queued one. The run name ends in
+  `on <target>`.
+- **Daily dispatch.** `rc-regression-daily.yml` runs when a `Promote :daily`
+  run (`promote-daily.yml` on the default branch of this repository, started by its schedule or a manual dispatch) completes with success (a failed or cancelled
+  promotion dispatches nothing), and on `workflow_dispatch`. The promotion
+  trigger runs on the default branch; a manual dispatch runs on the ref you
+  select. Either dispatches `rc-regression.yml` on its own ref. It first
+  reads the repository variable `RC_DAILY_HOLD`: empty or malformed fails the
+  run with an error naming it, `none` lets it proceed, and a UTC time
+  `YYYY-MM-DDTHH:MM:SSZ` holds the daily regression until then (skipped, exit
+  green, the end of the hold in the step summary; a time in the past lets it
+  proceed). A release holds it because the release regression, exploratory
+  QA and cleanup use qa-baseline, and QA and cleanup do so outside GitHub's
+  concurrency group. The hold is never cleared by hand; it only expires, so
+  an abandoned release, a hotfix or a trial never leaves the daily regression
+  off, and one release finishing cannot end another release's hold. A release
+  sets the hold to three days ahead (keeping a later time already set),
+  re-runs that step before the hold ends when QA or cleanup takes longer, and
+  never clears it. The full procedure (fail fast on an unreadable variable,
+  cancel the dispatcher runs that started before the hold, wait until no
+  dispatcher and no `rc-regression.yml` run is unfinished) is in
+  keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3.
+  Next it reads the build the promotion put on `:daily` from the
+  `daily-promotion-<attempt>` artifact of the promotion run's attempt (`daily-promotion.json`: build tag, digest,
+  commit): `promote-daily.yml` resolves the source tag to a digest once, writes
+  the record from that digest's image config (`AGNES_BUILD_TAG`,
+  `AGNES_COMMIT_SHA`) and uploads it before it moves `:daily` and `:standard`
+  to exactly that digest, and keeps it for `DAILY_PROMOTION_RETENTION_DAYS`. A
+  promotion that fails after the upload leaves a record, but its run is not
+  successful, so nothing reads it. An image that names no valid build tag and
+  commit (a rollback to an old build) is still promoted, with a warning and
+  no record, and the daily regression of that promotion fails closed. The promotion trigger reads the artifact of
+  the promotion run that triggered it; a manual dispatch reads the record of
+  the newest successful `promote-daily.yml` run on the default branch started
+  by its schedule or a manual dispatch, never an artifact of the same name from
+  another workflow or branch, and fails when that run or its record is missing.
+  The dispatcher validates the three values
+  again and never talks to the registry. It skips, saying so in its step
+  summary and exiting green, when that build tag equals the tag of the most
+  recent successful daily run (`rc-regression.yml` dispatched with
+  `target=daily`, run name ending in ` on daily`, among the last
+  `RC_RECENT_RUNS` successful dispatches) on the same ref and that run's
+  semaphore reached a GREEN, AMBER or RED verdict (a no-verdict run, such as
+  an S1 mismatch, does not count, and neither does a run whose semaphore
+  artifact expired or cannot be read: the build is tested again). It also skips when
+  a `rc-regression.yml` run is queued or running, because a queued daily run
+  would replace a queued release run; it checks that before the wait and
+  again right before the dispatch. The busy check is best effort: GitHub
+  keeps one pending run per concurrency group, so a release dispatched in the
+  seconds between the last check and the daily dispatch can still be
+  replaced; the hold removes that window during releases. Between the two
+  checks it waits up to `RC_DAILY_WAIT_ATTEMPTS` × `RC_DAILY_WAIT_DELAY_S`
+  (about an hour) for the daily instance's `/api/version` to name that build
+  tag, fails when it never does, and dispatches `rc-regression.yml` with
+  `target=daily`.
 - **Stages.** Progress of each stage is in the run's step summary, not in Slack.
-  - **S0 readiness.** Validates the inputs, requires rc-qa's `/api/version` to
+  - **S0 readiness.** For `target=daily`, refuses to start while
+    `RC_DAILY_HOLD` holds a time in the future, so a direct dispatch of a
+    daily run cannot touch qa-baseline during a release. Two gaps remain, so
+    never start a daily run by hand during a hold: a direct dispatch still
+    enters the shared concurrency group before S0 refuses it and can replace
+    a queued release run, and "Re-run failed jobs" reuses a passed S0. A manual promotion or
+    rollback of `:daily` while a daily run is testing qa-butter is not
+    detected: later shards test the new build under the old candidate's name,
+    so do not move `:daily` by hand while a daily run is in progress. Validates the inputs, requires the target instance's `/api/version` to
     name the candidate's build tag (the digest is recorded as handed over, not
     checked against the instance), reads qa-baseline's version to learn the
     previous release `<prev>` (refusing a qa-baseline that runs the candidate),
@@ -1456,7 +1532,7 @@ is one verdict message per candidate, posted at the end.
     [TEAG-1254](https://linear.app/keboola/issue/TEAG-1254). The semaphore is
     called with `--no-upgrade-check`, so a missing upgrade record is not "no
     verdict" and the summary says the upgrade check is not enabled.
-  - **S3 suite.** The candidate's `tests/remote` runs on rc-qa and on qa-baseline,
+  - **S3 suite.** The candidate's `tests/remote` runs on the target instance and on qa-baseline,
     split into the shards of `tests/remote/shards.yaml` (`api`, `content`,
     `chat`, `surfaces`, `ui`, `codex`) that run in parallel on each instance,
     then the exclusive shards (`instance`: anything that changes server
@@ -1476,7 +1552,7 @@ is one verdict message per candidate, posted at the end.
 - **Scope.** `remote and not sadpath and not disposable`, with `AGNES_RC_LLM=1`
   and `AGNES_RC_VOLUME=heavy` (the `heavy` tests), plus `codex and not llm`
   (a fake model). `sadpath` stays out: it is an unconfirmed hypothesis.
-  `disposable` tests run only on the ephemeral stack (S2), never on rc-qa or
+  `disposable` tests run only on the ephemeral stack (S2), never on the target instance or
   qa-baseline. Phone widths are out of scope until the mobile interface is
   supported. UI pages run in Chromium, Firefox and WebKit at 768 and 1440 px.
   Resolved issue reports cannot be deleted and stay.
@@ -1517,10 +1593,67 @@ is one verdict message per candidate, posted at the end.
   expression does not find is an ordinary failure. PR CI checks the format
   (`tests/test_rc_known_issues.py`).
 - **Where it goes.** Slack #agnes-release-semafor (secret
-  `RC_SEMAPHORE_SLACK_WEBHOOK`), the run's step summary, the
-  `rc-regression-semaphore` artifact, `rc-last-green` on GREEN, and test
-  telemetry (`service:agnes-rc-regression`, `suite:rc-regression`).
-  keboola/agnes-fleet draws the telemetry on a Datadog dashboard.
+  `RC_SEMAPHORE_SLACK_WEBHOOK`) for both kinds, the run's step summary, the
+  `rc-regression-semaphore` artifact, `rc-last-green` on GREEN (release
+  candidates only: a daily run never writes it), test telemetry
+  (`service:agnes-rc-regression`, `suite:rc-regression`, `env` the target),
+  and Linear. keboola/agnes-fleet draws the telemetry on a Datadog dashboard,
+  which shows release runs only (`env:rc-qa`); daily runs are tagged with
+  their own target and are not on it.
+- **Linear report.** After the verdict is posted, `scripts/rc/linear_report.py`
+  files the findings of `result.json` in Linear team TEAG, project
+  `RC_LINEAR_PROJECT_ID`, for both kinds; every text it writes names the kind
+  ("Daily regression run …" or "Release regression run …", from `run_kind` in
+  `result.json`). Each day has one parent issue in that project,
+  "Regression tests findings YYYY-MM-DD" (the Europe/Prague date the first
+  attempt of the GitHub run started, so a re-run files under the same day),
+  labelled QA and Bug; it is created only when the run files a
+  new issue, so a day with only repeat findings creates no parent and its
+  comments go to the existing issues. A finding of a filed class (`regression`, `pre_existing`,
+  `new_coverage`, `upgrade`) becomes a child issue labelled QA, Bug and the
+  `domain:*` label `scripts/rc/domains.py` maps its test to (an upgrade
+  check that is not a test takes `RC_LINEAR_UPGRADE_DOMAIN`). Findings of
+  filed classes with the same key (the same test failing in several
+  browsers, say) are one item: one issue or comment that lists every class,
+  node id, variant and message, titled after the most severe class (upgrade,
+  regression, pre-existing, new coverage). Each issue
+  carries an `rc-fingerprint` of the finding key, so a later run comments on
+  the open issue with the same fingerprint instead of filing it again, and
+  files a new related issue when the earlier one was closed (the fingerprint
+  lookup covers the whole team, so an issue moved to another project still
+  counts). Once the new issues of a run would exceed `RC_LINEAR_MAX_NEW`,
+  every new finding of that run goes instead into one summary issue per
+  `domain:*` label, which lists each finding with its fingerprint. Every
+  issue and comment it writes carries a line `rc-run: <run url> <fingerprint>`
+  for each finding it covers (the parent carries `rc-run: <run url>`); a
+  finding whose matched issue (open or closed) already has its exact line in
+  its description or a comment is counted as already reported, so re-running
+  the same GitHub run neither comments twice nor re-creates an issue it
+  created that was closed since, and a shared summary issue does not hide a
+  finding the earlier attempt did not report. Issue URLs in the plan and the
+  summary are `https://linear.app/<workspace>/issue/<identifier>`, without
+  the title slug. In `dry-run` the summary and the log say "would create" and
+  "would comment". Known limits: a re-run of a run that failed half-way
+  through filing an over-cap run may file the rest individually; an over-cap
+  summary issue carries no relation to a closed predecessor (the summary
+  names it in the text); a relation to a closed predecessor that failed to be
+  written is not repaired on a re-run; the lookup reads the first 50 matching
+  issues and their first 100 comments each; findings of one class and key
+  keep one message (the semaphore groups browsers before the reporter sees
+  them); a manual dispatch after an older promotion run was re-run reads the
+  newest successful run by creation, not the one that moved `:daily` last. A
+  culprit is linked only when it is a pull request URL of this repository.
+  The report runs after the semaphore artifact and telemetry are kept, with
+  its own 10-minute limit. The repository variable `RC_LINEAR_REPORT_MODE` picks the
+  mode: `off` (the summary says "Linear report off"), `dry-run` (reads Linear,
+  writes nothing, shows the plan) or `on`; an empty or other value fails the
+  step. The plan (actions, keys, fingerprints, titles, labels and issue identifiers and URLs, no Linear text) is kept as `linear-plan.json` in the `rc-regression-linear-plan` artifact, the
+  summary is appended to the step summary once the secret scanner passes it,
+  and a failed report fails the semaphore job.
+- **Configuration.** Variables `RC_QA_URL`, `RC_DAILY_URL`, `RC_DAILY_HOLD`, `RC_BASELINE_URL`,
+  `RC_LINEAR_REPORT_MODE`, `RC_LINEAR_PROJECT_ID`; secrets `RC_QA_ADMIN_PAT`,
+  `RC_DAILY_ADMIN_PAT`, `RC_BASELINE_ADMIN_PAT`, `RC_SEMAPHORE_SLACK_WEBHOOK`,
+  `RC_LINEAR_API_KEY` (read in `dry-run` too), and the test telemetry URLs.
 - **It never blocks a release.** The verdict is input for the person who
   starts the release: no required check, no gate, no waiver. The exploratory
   half of release testing is the `agnes-rc-regression` skill; it starts after
@@ -1531,6 +1664,14 @@ Dispatch by hand only when the release skill is not driving the release:
 ```bash
 gh workflow run rc-regression.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
 ```
+
+Run the daily regression now (it applies the same hold and skip rules as the automatic trigger):
+
+```bash
+gh workflow run rc-regression-daily.yml --ref main
+```
+
+Hold it only with the hold block in keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3: it keeps a later time already set, never clears the hold, cancels in-flight dispatchers and waits until no regression runs. Do not set `RC_DAILY_HOLD` by hand.
 
 #### Adding a test to the suite
 

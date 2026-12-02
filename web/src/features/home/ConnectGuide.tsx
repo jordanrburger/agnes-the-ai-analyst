@@ -77,6 +77,7 @@ export function guideSteps(
   brand: string,
   url: string,
   brandShort?: string,
+  claudeConnector = true,
 ): GuideStep[] {
   const verifyTitle = 'Ask your first question'
   const key = serverKey(brandShort || brand)
@@ -143,12 +144,12 @@ export function guideSteps(
               value={`claude mcp add --scope user --transport http ${key} ${url}`}
             />
           ),
-          extra: (
+          extra: claudeConnector ? (
             <p>
               Already connected {brand} in Claude on the web with the same account? Skip this, it's
               already in Claude Code.
             </p>
-          ),
+          ) : null,
         },
         {
           title: 'Sign in',
@@ -360,13 +361,15 @@ export function ConnectGuide({
   brand,
   url,
   brandShort,
+  claudeConnector,
 }: {
   agentId: string
   brand: string
   url: string
   brandShort?: string
+  claudeConnector: boolean
 }) {
-  const steps = guideSteps(agentId, brand, url, brandShort)
+  const steps = guideSteps(agentId, brand, url, brandShort, claudeConnector)
   return (
     <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:p-0">
       {steps.map((step, index) => (

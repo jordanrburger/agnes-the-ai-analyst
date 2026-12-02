@@ -1,5 +1,6 @@
 import {
   Button,
+  ButtonInline,
   Checkbox,
   FileUpload,
   FormGroup,
@@ -57,7 +58,14 @@ import {
   type SpSearchMode,
 } from './sharepoint'
 import { ConnectionSaveError } from './snowflake'
-import type { SpScope, SpTreeItem } from './types'
+import { DocumentPreparationHelp } from './DocumentSourceFields'
+import {
+  LEGACY_GPU_PREPARATION,
+  PREPARATION_PROFILES,
+  configuredPreparationProfile,
+  preparationProfile,
+} from './documentSources'
+import type { SpScope, SpScopeBody, SpTreeItem } from './types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type SharePointEntry = { kind: 'new' } | { kind: 'scope' | 'share'; connectionId: string }
@@ -67,6 +75,7 @@ export interface SharePointPanelProps {
   onOpenChange: (open: boolean) => void
   client: AdminDataSourcesClient
   entry: SharePointEntry
+  documentPreparation?: boolean
 }
 
 const NEW_CONNECTION = '__new__'
@@ -276,6 +285,18 @@ const ANONYMIZE_COLUMNS: EditableColumn[] = [
   { id: 'anonymize', kind: 'toggle', header: 'Anonymize' },
 ]
 
+const PREPARATION_COLUMNS: EditableColumn[] = [
+  ...ANONYMIZE_COLUMNS,
+  {
+    id: 'preparation_profile',
+    kind: 'select',
+    header: 'Document preparation',
+    options: PREPARATION_PROFILES,
+  },
+]
+
+type ScopeSettingsPatch = Pick<Partial<SpScopeBody>, 'anonymize' | 'preparation_profile'>
+
 function CollectionChip({ scope }: { scope: SpScope }) {
   return scope.collection ? (
     <ResourceChip kind="collection" name={scope.collection.name} size="sm" />
@@ -285,18 +306,29 @@ function CollectionChip({ scope }: { scope: SpScope }) {
 function ScopeRows({
   scopes,
   busy,
-  onAnonymize,
+  documentPreparation,
+  onSettings,
 }: {
   scopes: readonly SpScope[]
   busy: boolean
-  onAnonymize: (scope: SpScope, on: boolean) => void
+  documentPreparation: boolean
+  onSettings: (scope: SpScope, patch: ScopeSettingsPatch) => void
 }) {
   if (scopes.length === 0) return null
+  const hasLegacyProfile =
+    documentPreparation &&
+    scopes.some((scope) => scope.preparation_profile === LEGACY_GPU_PREPARATION)
   return (
     <SidePanelSection
       title="Confirmed scopes"
       description="Each confirmed site, library or folder is indexed into its own collection."
     >
+      {documentPreparation && (
+        <Note tone="neutral">
+          <DocumentPreparationHelp sharePoint />
+          {hasLegacyProfile && ' The saved GPU setting maps to Docling on CPU.'}
+        </Note>
+      )}
       <EditableRows<SpScope>
         label="Confirmed scopes"
         rows={scopes}
@@ -307,16 +339,45 @@ function ScopeRows({
           cell: (s) => (
             <>
               {s.display_path ?? s.source_scope_id} <CollectionChip scope={s} />
+              {documentPreparation && s.preparation_profile === LEGACY_GPU_PREPARATION && (
+                <span className="tw:block tw:text-sm tw:text-muted-foreground">
+                  Saved GPU setting
+                </span>
+              )}
             </>
           ),
         }}
-        columns={ANONYMIZE_COLUMNS}
-        initial={(s) => ({ anonymize: s.anonymize ? 'true' : 'false' })}
+        columns={documentPreparation ? PREPARATION_COLUMNS : ANONYMIZE_COLUMNS}
+        initial={(s) => ({
+          anonymize: s.anonymize ? 'true' : 'false',
+          preparation_profile: preparationProfile(s.preparation_profile).value,
+        })}
         disabled={busy}
+        rowActions={{
+          quick: (scope) =>
+            documentPreparation && scope.preparation_profile === LEGACY_GPU_PREPARATION ? (
+              <ButtonInline
+                disabled={busy}
+                aria-label={`Save ${scope.display_path ?? scope.source_scope_id ?? 'scope'} as Docling on CPU`}
+                onClick={() => onSettings(scope, { preparation_profile: 'docling-cpu' })}
+              >
+                Save as Docling on CPU
+              </ButtonInline>
+            ) : null,
+        }}
         onChange={(entries) => {
           for (const { row, values } of entries) {
             const on = values.anonymize === 'true'
-            if (on !== row.anonymize) onAnonymize(row, on)
+            const patch: ScopeSettingsPatch = {}
+            if (on !== row.anonymize) patch.anonymize = on
+            const profile = configuredPreparationProfile(values.preparation_profile)
+            if (
+              documentPreparation &&
+              profile &&
+              profile.value !== preparationProfile(row.preparation_profile).value
+            )
+              patch.preparation_profile = profile.value
+            if (Object.keys(patch).length) onSettings(row, patch)
           }
         }}
       />
@@ -324,7 +385,13 @@ function ScopeRows({
   )
 }
 
-export function SharePointPanel({ open, onOpenChange, client, entry }: SharePointPanelProps) {
+export function SharePointPanel({
+  open,
+  onOpenChange,
+  client,
+  entry,
+  documentPreparation = false,
+}: SharePointPanelProps) {
   const queryClient = useQueryClient()
   const [form, setForm] = useState<SpForm>(EMPTY_SP_FORM)
   const [chosen, setChosen] = useState(NEW_CONNECTION)
@@ -535,15 +602,29 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     }
   }
 
+  const parentProfile = (proposal: ParentScopeProposal) => {
+    const profiles = new Set(
+      proposal.picked.map(
+        (pick) =>
+          preparationProfile(
+            scopeList.find((scope) => scope.source_scope_id === pick.node.id)?.preparation_profile,
+          ).value,
+      ),
+    )
+    return profiles.size === 1 ? [...profiles][0] : undefined
+  }
   const proposals =
     parentScopeProposalOn() && !scopeBusy
-      ? parentScopeProposals(levels, scopeIds).filter((p) => !notNow.has(p.parent.node.id))
+      ? parentScopeProposals(levels, scopeIds).filter(
+          (p) => !notNow.has(p.parent.node.id) && parentProfile(p),
+        )
       : []
 
   const swapToParent = async (proposal: ParentScopeProposal) => {
     if (!connectionId) return
     const name = proposal.parent.node.name
     setScopeBusy(true)
+    const profile = parentProfile(proposal)
     const parentId = proposal.parent.node.id
     const driveId = proposal.parent.trail[1]?.id ?? drives.current.get(parentId)
     const anonymize = proposal.picked.some(
@@ -556,6 +637,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           connectionId,
           scopeBody(parentId, proposal.parent.path, undefined, {
             anonymize,
+            ...(profile && profile !== 'default' ? { preparation_profile: profile } : {}),
             ...(driveId ? { drive_id: driveId } : {}),
           }),
         ),
@@ -617,17 +699,26 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     }
   })
 
-  const anonymize = async (scope: SpScope, on: boolean) => {
+  const updateScopeSettings = async (scope: SpScope, patch: ScopeSettingsPatch) => {
     if (!connectionId || !scope.source_scope_id) return
+    setScopeNote(null)
     setScopeBusy(true)
     try {
       const id = scope.source_scope_id
       await serially(() =>
-        client.spConfirmScope(
-          connectionId,
-          scopeBody(id, scope.display_path ?? '', scope, { anonymize: on }),
-        ),
+        client.spConfirmScope(connectionId, scopeBody(id, scope.display_path ?? '', scope, patch)),
       )
+      if (
+        patch.preparation_profile &&
+        patch.preparation_profile !== preparationProfile(scope.preparation_profile).value
+      ) {
+        setScopeNote(
+          <Note tone="neutral" role="status">
+            All documents in {scope.display_path || 'this scope'} will be prepared again on the next
+            scheduled crawl.
+          </Note>,
+        )
+      }
     } catch (error) {
       setScopeNote(<Note tone="danger">{`Could not confirm that scope: ${detailOf(error)}`}</Note>)
     } finally {
@@ -791,7 +882,8 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           <ScopeRows
             scopes={scopeList}
             busy={scopeBusy}
-            onAnonymize={(s, on) => void anonymize(s, on)}
+            documentPreparation={documentPreparation}
+            onSettings={(s, patch) => void updateScopeSettings(s, patch)}
           />
         )}
         {scopeNote}
