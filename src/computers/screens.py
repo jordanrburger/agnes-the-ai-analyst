@@ -56,7 +56,7 @@ def _guest(computer: dict, cmd: list[str], timeout: int) -> tuple[int, bytes, by
     return runner_client().exec(computer["incus_name"], cmd, timeout)
 
 
-def live_screens(computer: dict) -> list[dict[str, Any]]:
+def read_screens(computer: dict) -> list[dict[str, Any]] | None:
     if computer.get("status") != "running":
         return []
     try:
@@ -66,19 +66,32 @@ def live_screens(computer: dict) -> list[dict[str, Any]]:
             LIST_TIMEOUT_SECONDS + 4,
         )
         if code != 0:
-            return []
+            return None
         items = json.loads(out.decode(errors="replace") or "[]")
     except Exception:
         logger.warning("computer %s: the screens could not be listed", computer.get("id"), exc_info=True)
-        return []
+        return None
+    if not isinstance(items, list):
+        return None
     return [item for item in items if isinstance(item, dict) and isinstance(item.get("index"), int)]
 
 
+def live_screens(computer: dict) -> list[dict[str, Any]]:
+    return read_screens(computer) or []
+
+
 def screens_for(computer: dict) -> list[dict[str, Any]]:
+    return known_screens(computer) or []
+
+
+def known_screens(computer: dict) -> list[dict[str, Any]] | None:
     from src.repositories import agents_repo
 
+    items = read_screens(computer)
+    if items is None:
+        return None
     result = []
-    for item in live_screens(computer):
+    for item in items:
         agent_id = item.get("agent_id")
         agent = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
         result.append(

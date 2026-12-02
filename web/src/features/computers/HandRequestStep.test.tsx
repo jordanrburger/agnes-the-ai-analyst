@@ -35,7 +35,7 @@ function show(fields: object, result?: unknown) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
-      calls.push(`${init?.method ?? 'GET'} ${url}`)
+      calls.push(`${init?.method ?? 'GET'} ${url}${init?.body ? ` ${String(init.body)}` : ''}`)
       if (url.endsWith('/take-control')) held = true
       const body = held
         ? computer({ ...fields, held: true, held_screen: SCREEN })
@@ -74,7 +74,9 @@ describe('HandRequestStep', () => {
     expect(await screen.findByTitle('Screen of Shopper')).toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: /take control/i }))
     await waitFor(() =>
-      expect(calls.some((call) => call === 'POST /api/v1/computers/c1/take-control')).toBe(true),
+      expect(calls.some((call) => call.startsWith('POST /api/v1/computers/c1/take-control'))).toBe(
+        true,
+      ),
     )
     expect(await screen.findByRole('button', { name: /hand back/i })).toBeInTheDocument()
   })
@@ -92,18 +94,28 @@ describe('HandRequestStep', () => {
 
   it('keeps an older card folded while its conversation holds the screen for a newer request', async () => {
     show({ ...OPEN, held: true, held_screen: SCREEN }, { hand_request: { requested_at: 'r0' } })
-    expect(await screen.findByText(/handed back/i)).toBeInTheDocument()
+    expect(await screen.findByText(/asked for your hand/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /hand back/i })).toBeNull()
+  })
+
+  it('offers to open the page again once the agent browser closed while it waited', async () => {
+    const calls = show({ ...OPEN, screens: [] })
+    expect(await screen.findByText(/browser closed while it waited/i)).toBeInTheDocument()
+    expect(screen.queryByTitle('Screen of Shopper')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /ask shopper to open it again/i }))
+    await waitFor(() =>
+      expect(calls).toContain('POST /api/v1/computers/c1/hand-back {"note":"","reopen":true}'),
+    )
   })
 
   it('folds once the screen is handed back', async () => {
     show({})
-    expect(await screen.findByText(/needed your hand · handed back/i)).toBeInTheDocument()
+    expect(await screen.findByText(/asked for your hand/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /take control/i })).toBeNull()
   })
 
   it('folds an older request when a newer one is open', async () => {
     show(OPEN, { hand_request: { requested_at: 'r0' } })
-    expect(await screen.findByText(/handed back/i)).toBeInTheDocument()
+    expect(await screen.findByText(/asked for your hand/i)).toBeInTheDocument()
   })
 })

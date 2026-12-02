@@ -1,5 +1,12 @@
 import { Button } from '@keboola/design'
-import { ChatCard, ChatCardActions, ChatCardHead, ChatCardStage, ChatFold } from '../../patterns'
+import {
+  ChatCard,
+  ChatCardActions,
+  ChatCardHead,
+  ChatCardStage,
+  ChatFold,
+  StateView,
+} from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { useComputer, useHand } from './api'
 import {
@@ -8,7 +15,7 @@ import {
   useScreenPick,
   type ScreenFollow,
 } from './ComputerScreen'
-import { handControl, type Computer } from './model'
+import { handControl, isAsleep, type Computer } from './model'
 
 export const HAND_TOOL = 'computer_request_person'
 export const HAND_CARD_NOTE = 'Sent to your phone too'
@@ -48,6 +55,11 @@ export function askedAt(result: unknown): string | null {
   const request = (value as { hand_request?: { requested_at?: unknown } }).hand_request
   return typeof request?.requested_at === 'string' ? request.requested_at : null
 }
+
+export const browserClosedLine = (name: string): string =>
+  `${name}'s browser closed while it waited, so the page is gone.`
+
+export const HAND_LOOKING = "Looking for the agent's screen"
 
 export const HAND_OTHER_SCREEN_HELD =
   'You hold another screen on this computer. Hand it back on the computer first.'
@@ -112,7 +124,7 @@ function Settled({ asker, reason }: { asker: HandAsker; reason: string }) {
       summary={
         <>
           <AgentAvatar seed={asker.seed} kind={asker.isDefault ? 'default' : 'named'} size={18} />
-          <span>{`${asker.name} needed your hand · handed back`}</span>
+          <span>{`${asker.name} asked for your hand`}</span>
         </>
       }
     >
@@ -137,6 +149,26 @@ function Live({
   const hand = useHand()
   const pick = useScreenPick(computer, follow, true)
   const shown = pick.shown?.display
+  if (
+    !computer.held &&
+    (isAsleep(computer) ||
+      computer.status === 'error' ||
+      (computer.status === 'running' && computer.screens != null && !shown))
+  )
+    return (
+      <ChatCard label={`Hand request from ${asker.name}`}>
+        <Head asker={asker} reason={reason} waiting />
+        <ChatCardActions note={browserClosedLine(asker.name)}>
+          <Button
+            size="small"
+            disabled={hand.reopen.isPending}
+            onClick={() => hand.reopen.mutate(computer)}
+          >
+            {hand.reopen.isPending ? 'Asking…' : `Ask ${asker.name} to open it again`}
+          </Button>
+        </ChatCardActions>
+      </ChatCard>
+    )
   const held = Boolean(computer.held) && shown != null && computer.held_screen?.display === shown
   const blocked =
     handControl(computer).disabledReason ??
@@ -146,7 +178,11 @@ function Live({
     <ChatCard label={`Hand request from ${asker.name}`}>
       <Head asker={asker} reason={reason} waiting={!held} />
       <ChatCardStage>
-        <ComputerScreen computer={computer} pick={pick} />
+        {held || shown ? (
+          <ComputerScreen computer={computer} pick={pick} />
+        ) : (
+          <StateView state="loading" message={HAND_LOOKING} />
+        )}
       </ChatCardStage>
       <ChatCardActions note={held ? HAND_CARD_HELD_NOTE : HAND_CARD_NOTE}>
         {held ? (

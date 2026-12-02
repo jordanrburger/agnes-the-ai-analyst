@@ -41749,6 +41749,7 @@ export interface components {
         };
         HandBackBody: {
             note: string;
+            reopen: boolean;
         };
         HandRequestBody: {
             reason: string;

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, Literal
@@ -82,6 +83,10 @@ class SnapshotOut(BaseModel):
 
 class HandBackBody(BaseModel):
     note: str = Field(default="", max_length=500)
+    reopen: bool = Field(
+        default=False,
+        description="The agent's browser closed while it waited: ask the agent to open the page again and ask once more, instead of carrying on.",
+    )
 
 
 class TakeControlBody(BaseModel):
@@ -150,7 +155,8 @@ class ComputerOut(BaseModel):
     screens: list[ScreenOut] | None = Field(
         default=None,
         description="The agents' screens open on a running computer, besides the owner's own screen at `view_path`; "
-        "present only with the `computer_browser` switch on and only on the single-computer read.",
+        "present only with the `computer_browser` switch on and only on the single-computer read; null when they "
+        "could not be read this time.",
     )
 
 
@@ -307,7 +313,11 @@ def _with_screens(out: ComputerOut, row: dict) -> ComputerOut:
         return out
     from src.computers import screens
 
-    out.screens = [ScreenOut(**item) for item in screens.screens_for(row)] if row.get("status") == "running" else []
+    if row.get("status") == "running":
+        known = screens.known_screens(row)
+        out.screens = None if known is None else [ScreenOut(**item) for item in known]
+    else:
+        out.screens = []
     return _with_held_screen(out, row)
 
 
@@ -547,13 +557,19 @@ def take_control(
 async def hand_back(
     computer_id: str, request: Request, body: HandBackBody | None = None, user: dict = Depends(_caller)
 ) -> ComputerOut:
-    """Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. Only the owner, signed in as a person. Audited as `computer.hand_back`."""
+    """Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. With `reopen`, used when the agent's browser closed while it waited, the message asks the agent to open the page again and ask once more. The message is an automatic one the conversation does not show. Only the owner, signed in as a person. Audited as `computer.hand_back`."""
     deny_non_human(user, request, what="Handing a computer back")
+    reopen = body is not None and body.reopen
     row = await asyncio.to_thread(owned_computer, computer_id, user)
     updated, session_id = await asyncio.to_thread(hand.hand_back, row, user)
     if session_id and await asyncio.to_thread(_session_of, session_id, user):
-        await _resume(request, session_id, hand.resume_text(body.note if body is not None else ""), user)
+        text = hand.reopen_text() if reopen else hand.resume_text(body.note if body is not None else "")
+        await _resume(request, session_id, text, user)
     return _out(updated)
+
+
+def _automatic_msg_id() -> str:
+    return f"card:computer-hand:{uuid.uuid4().hex}"
 
 
 def _session_of(session_id: str, user: dict) -> bool:
@@ -570,14 +586,18 @@ async def _resume(request: Request, session_id: str, text: str, user: dict) -> N
     try:
         manager = get_current_chat_manager()
         if manager is not None:
-            await manager.send_user_message(session_id, text, sender_email=user["email"])
+            await manager.send_user_message(
+                session_id, text, sender_email=user["email"], client_msg_id=_automatic_msg_id()
+            )
             return
         repo = getattr(request.app.state, "chat_repo", None)
         config = getattr(request.app.state, "chat_config", None)
         if repo is None or config is None:
             logger.warning("hand back: no chat runtime on this process to resume %s", session_id)
             return
-        await produce_inbound_user_message(repo, config, session_id, text, sender_email=user["email"])
+        await produce_inbound_user_message(
+            repo, config, session_id, text, sender_email=user["email"], client_msg_id=_automatic_msg_id()
+        )
     except Exception:
         logger.info("hand back: conversation %s could not be resumed", session_id, exc_info=True)
 

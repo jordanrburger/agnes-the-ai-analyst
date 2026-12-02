@@ -229,6 +229,10 @@ def test_an_agent_asks_for_the_hand_the_owner_takes_control_and_hands_back(world
     assert back.status_code == 200, back.text
     assert (back.json()["held"], back.json()["hand_request"]) == (False, None)
     assert resolved == ["Handed back"] and resumed[0][0] == "s-1" and resumed[0][1].endswith("Done.")
+    world.http.post(f"{base}/hand-request", json={"reason": "Tick the check"}, headers=world.owner)
+    again = world.http.post(f"{base}/hand-back", json={"reopen": True}, headers=world.owner)
+    assert (again.status_code, again.json()["hand_request"]) == (200, None)
+    assert resumed[1] == ("s-1", hand.reopen_text())
 
 
 def _screens_world(world, monkeypatch, request_session):

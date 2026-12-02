@@ -129,7 +129,7 @@ def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any]
         cleared.update(dict.fromkeys(_REQUEST_FIELDS))
     updated = computers_repo().update(row["id"], **cleared)
     recording_id = _stop_recording(row["id"])
-    if profile is None:
+    if profile is None and row.get("held_by_user_id"):
         _request_capture(row["id"])
     write_audit(
         user_email=user["email"],
@@ -226,6 +226,13 @@ def _resolve(row: dict[str, Any], word: str) -> None:
     from app.notifications import resolve_target_notifications
 
     resolve_target_notifications(HAND_KIND, HAND_TARGET, row["id"], word, user_id=str(row["owner_user_id"]))
+
+
+def reopen_text() -> str:
+    return (
+        "Your browser closed while you waited for my hand, so I could not do that step. Open the page again "
+        "where you stopped, get back to that step, then call computer_request_person again and end your turn."
+    )
 
 
 def resume_text(note: str) -> str:

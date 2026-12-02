@@ -374,13 +374,17 @@ def computer_take_control(
 def computer_hand_back(
     computer_id: str = typer.Argument(..., help="The computer's id"),
     note: str = typer.Option("", "--note", help="A note for the agent that asked for your hand"),
+    reopen: bool = typer.Option(
+        False, "--reopen", help="The agent's browser closed while it waited: ask it to open the page again and ask once more"
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
     """Hand a computer back to its agents.
 
-    An agent that asked for your hand gets a message to carry on.
+    An agent that asked for your hand gets a message to carry on, or with
+    --reopen to open the page again and ask once more.
     """
-    resp = api_post(f"{_base(computer_id)}/hand-back", json={"note": note})
+    resp = api_post(f"{_base(computer_id)}/hand-back", json={"note": note, "reopen": reopen})
     if resp.status_code != 200:
         _fail(resp)
     row = resp.json()
