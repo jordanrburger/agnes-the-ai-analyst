@@ -6329,6 +6329,60 @@ _EXEMPT: dict[str, str] = {
         "recovery after base_not_head, from the editor and `agnes artifact sheet rebase`; the publish tool "
         "tells the agent to hand it to the person, so no MCP tool"
     ),
+    "/api/admin/brain-score/summary": (
+        "Brain Score authoring: the Brain menu line; the CLI shows the same score in `agnes brain-score sets "
+        "list`. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets list` and `agnes brain-score sets create`. No"
+        " MCP tool: authoring and persona choice stay with people (spec §7). The read-only MCP tool "
+        "brain_score_sets_list arrives with the run surfaces."
+    ),
+    "/api/admin/brain-score/sets/{set_id}": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets show` and `agnes brain-score sets rename`. No"
+        " MCP tool: authoring and persona choice stay with people (spec §7). The read-only MCP tool "
+        "brain_score_sets_list arrives with the run surfaces."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/archive": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets archive`. No MCP tool: authoring and persona "
+        "choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/unarchive": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets unarchive`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/pin": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets pin`. No MCP tool: authoring and persona "
+        "choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/questions": (
+        "Brain Score authoring; CLI surface `agnes brain-score questions add`. No MCP tool: authoring and persona"
+        " choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/questions/reorder": (
+        "Brain Score authoring; CLI surface `agnes brain-score questions reorder`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/questions/{question_id}": (
+        "Brain Score authoring; CLI surface `agnes brain-score questions edit` and `agnes brain-score questions "
+        "remove`. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/personas": (
+        "Brain Score authoring; CLI surface `agnes brain-score personas add`. No MCP tool: authoring and persona "
+        "choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/personas/{persona_id}": (
+        "Brain Score authoring; CLI surface `agnes brain-score personas remove`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/people": (
+        "Brain Score authoring: the web persona picker; the CLI `agnes brain-score personas add` takes an email "
+        "or id. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/definitions": (
+        "Brain Score authoring: the Should use picker; the CLI resolves `agnes brain-score questions add "
+        "--should-use` through it. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
 }
 
 

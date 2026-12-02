@@ -3882,6 +3882,65 @@ FIELDS: dict[str, _Field] = {
         "each closed block once. Turn off only if answers display "
         "oddly. On by default.",
     },
+    "features.brain_score": {
+        "label": "Brain Score",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "control": "toggle",
+        "help": "Lets admins write question sets and the answers expected from each persona. Stored sets are kept when it is off. On by default.",
+    },
+    "brain_score.weights.trusted": {
+        "label": "Points for a right answer by a trusted path",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "Share of a question's points an answer earns when a trusted path gave it. Between 0 and 1.",
+    },
+    "brain_score.weights.sourced": {
+        "label": "Points for a right answer by a cited source",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "Share of a question's points an answer earns when a source the assistant cites but does not trust yet gave it. Between 0 and 1.",
+    },
+    "brain_score.weights.improvised": {
+        "label": "Points for a right answer from nothing stored",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "Share of a question's points an answer earns when it rests on nothing stored. Between 0 and 1.",
+    },
+    "brain_score.weights.wrong": {
+        "label": "Points for a wrong answer",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "Share of a question's points a wrong answer earns. Between 0 and 1.",
+    },
+    "brain_score.default_budget_usd": {
+        "label": "Run budget",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "How much one Brain Score run may spend by default. Between 0 and 1000.",
+    },
+    "brain_score.parallel_attempts": {
+        "label": "People asked at once",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "How many personas Brain Score asks at the same time. Between 1 and 4.",
+    },
+    "brain_score.attempt_timeout_s": {
+        "label": "Time limit per question",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long one question may take before it is given up. Between 60 and 3600.",
+    },
     "features.adoption_usage_export": {
         "label": "Usage export",
         "area": "server",
@@ -3953,15 +4012,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows Report a problem in the menus, along with the My reports "
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
-    },
-    "features.semantic_source_vault_token_enabled": {
-        "label": "Store semantic source git tokens in the vault",
-        "area": "knowledge",
-        "group": "Semantic layer",
-        "tier": "advanced",
-        "help": "Lets admins paste the access token of a private-repository semantic source on the source "
-        "instead of naming a server environment variable. On by default.",
-        "control": "toggle",
     },
     "features.data_app_autoscaling_enabled": {
         "label": "Autoscale hosted app backends",
@@ -5269,15 +5319,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Each SharePoint connection can set a date, and fact extraction then reads only documents "
         "changed in SharePoint on or after it, so turning extraction on does not read the whole backlog. "
         "Off by default.",
-        "control": "toggle",
-    },
-    "features.memory_defined_term_guard": {
-        "label": "Keep changes to agreed definitions out of automatic approval",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
-        "and is offered to the metric's owner as a suggested change. On by default.",
         "control": "toggle",
     },
     "features.brain_fast_path": {
@@ -7173,14 +7214,14 @@ FIELDS: dict[str, _Field] = {
         "instead of its owner's.",
         "control": "toggle",
     },
-    "features.account_email_change_and_merge": {
-        "label": "Change account emails and merge duplicate accounts",
+    "features.sso_email_follow": {
+        "label": "Follow the email the identity provider asserts",
         "area": "access",
         "group": "Sign-in",
         "tier": "advanced",
-        "help": "An admin can change an account's email and merge a duplicate account into the original, and an "
-        "account linked through the External SSO Sign-in takes the new email its identity provider asserts when "
-        "that is safe. Postgres only.",
+        "help": "An account linked through the External SSO Sign-in takes the new email its identity provider "
+        "asserts when that is safe. Turn off to keep every account's email as it is; admins can still change an "
+        "email or merge accounts by hand. Postgres only.",
         "control": "toggle",
     },
     "features.data_app_screenshots": {
@@ -7300,15 +7341,6 @@ FIELDS: dict[str, _Field] = {
         "help": "New chats begin with a short summary of the person's tables, so answers come faster.",
         "control": "toggle",
         "essential": 10,
-    },
-    "features.chat_user_memory": {
-        "label": "Remember each person's preferences",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "basic",
-        "help": "Chat keeps notes about a person and uses them next time. Each person can undo a note or turn it off.",
-        "control": "toggle",
-        "essential": 9,
     },
     "features.graph_merge_tools": {
         "label": "Knowledge Graph merge tools",
@@ -8733,15 +8765,6 @@ FIELDS: dict[str, _Field] = {
         "once its memory check passes.",
         "control": "toggle",
     },
-    "corporate_memory_v2.check_early_stop": {
-        "label": "Stop memory checks that cannot succeed",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "End a memory check as soon as the proposal can no longer be verified, instead of paying for every "
-        "remaining attempt. The proposal ends as unverified with the reason no lift.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.settle_unproven": {
         "label": "Settle proposals checks show no gain for",
         "area": "knowledge",
@@ -8749,15 +8772,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Under automatic approval, close a new item the assistant already answers right without, and draft "
         "checks again once when they fail with and without it.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.proposal_merge": {
-        "label": "Merge related memory proposals",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
-        "task, and let reviewers merge two waiting proposals of one domain.",
         "control": "toggle",
     },
     "corporate_memory_v2.question_domain_coverage": {

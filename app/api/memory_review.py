@@ -71,7 +71,6 @@ from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, cha
 from src.corporate_memory.knowledge_scope import TEAM_HINT_CHOICES_KEY, TEAM_HINT_GROUP_KEY, team_hint_scope_on
 from src.corporate_memory.neighbour_checks import fairly_scored, neighbour_hold, skipped_neighbours
 from src.corporate_memory.policy import SCOPE_HELD_KEY, SCOPE_KEEPING_ACTIONS
-from src.corporate_memory.proposal_combine import merge_enabled
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.review import (
     MERGEABLE_ACTIONS,
@@ -535,7 +534,7 @@ class MemoryProposalSummaryOut(BaseModel):
     can_merge: bool = Field(
         False,
         description="Whether the signed-in reviewer may merge this proposal with another open one of the same "
-        "domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.",
+        "domains and scope: a waiting memory `create` or `update` they may decide.",
     )
     merged_into: str | None = Field(
         None, description="For a proposal closed as `merged`: the id of the proposal that now holds its knowledge."
@@ -1558,7 +1557,6 @@ def _mergeable(row: dict[str, Any]) -> bool:
         and row["action"] in MERGEABLE_ACTIONS
         and row["status"] in OPEN_STATUSES
         and row["status"] != STATUS_EVALUATING
-        and merge_enabled()
     )
 
 
@@ -2575,10 +2573,7 @@ def merge_memory_proposal(
     statement retired, and its checks are requested as after an edit (`checks`). The other proposal closes as
     `merged` with `merged_into` naming this one, so it is never approved or delivered. `expected_statement` and
     `expected_other_statement` are what the reviewer saw; a different current one is `409 statement_changed`.
-    `404 proposal_merge_disabled` while proposal merging is off.
     """
-    if not merge_enabled():
-        raise HTTPException(status_code=404, detail={"error": "proposal_merge_disabled"})
     try:
         result = merge_proposals(
             proposal_id,

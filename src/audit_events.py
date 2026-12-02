@@ -111,7 +111,8 @@ CATALOG: dict[str, AuditEvent] = {
         "An SSO sign-in asserted a different email than the account holds and the account kept its email; the "
         "reason says why (email_taken: merge the other account into this one; address_has_references: records "
         "already exist under the asserted address, an admin changes the email with change-email after its dry run; "
-        "privileged_address, not_a_person, invalid_email).",
+        "privileged_address, not_a_person, invalid_email; other_email_sign_in: Google, Microsoft or Keboola sign-in, "
+        "which find the account by email, is offered too, so an admin changes the email with change-email).",
     ),
     "slack.bind": AuditEvent("slack.bind", "auth", "A Slack account was bound to an Agnes user."),
     "teams.bind": AuditEvent("teams.bind", "auth", "A Microsoft Teams account was linked to an Agnes user."),
@@ -6617,6 +6618,66 @@ CATALOG: dict[str, AuditEvent] = {
         "user.daily_budget_topup.remove",
         "mutation",
         "An admin removed the extra AI budget given to one person for the current UTC day.",
+    ),
+    "brain_score_set.create": AuditEvent(
+        "brain_score_set.create",
+        "mutation",
+        "An admin created a Brain Score set.",
+    ),
+    "brain_score_set.update": AuditEvent(
+        "brain_score_set.update",
+        "mutation",
+        "An admin renamed a Brain Score set.",
+    ),
+    "brain_score_set.archive": AuditEvent(
+        "brain_score_set.archive",
+        "mutation",
+        "An admin archived a Brain Score set.",
+    ),
+    "brain_score_set.unarchive": AuditEvent(
+        "brain_score_set.unarchive",
+        "mutation",
+        "An admin brought an archived Brain Score set back.",
+    ),
+    "brain_score_set.pin": AuditEvent(
+        "brain_score_set.pin",
+        "mutation",
+        "An admin pinned a Brain Score set, so the Brain menu shows its score.",
+    ),
+    "brain_score_set.read": AuditEvent(
+        "brain_score_set.read",
+        "read",
+        "An admin read a Brain Score set with the expected answers they may see.",
+    ),
+    "brain_score_question.create": AuditEvent(
+        "brain_score_question.create",
+        "mutation",
+        "An admin added a question with its expected answers to a Brain Score set.",
+    ),
+    "brain_score_question.update": AuditEvent(
+        "brain_score_question.update",
+        "mutation",
+        "An admin changed a Brain Score question or its expected answers.",
+    ),
+    "brain_score_question.archive": AuditEvent(
+        "brain_score_question.archive",
+        "mutation",
+        "An admin removed a question from a Brain Score set.",
+    ),
+    "brain_score_question.reorder": AuditEvent(
+        "brain_score_question.reorder",
+        "mutation",
+        "An admin put the questions of a Brain Score set in a new order.",
+    ),
+    "brain_score_persona.add": AuditEvent(
+        "brain_score_persona.add",
+        "mutation",
+        "An admin added a person whose access Brain Score runs use to a set.",
+    ),
+    "brain_score_persona.remove": AuditEvent(
+        "brain_score_persona.remove",
+        "mutation",
+        "An admin removed a persona from a Brain Score set.",
     ),
 }
 

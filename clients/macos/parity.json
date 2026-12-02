@@ -498,9 +498,6 @@
         "routes": [
           "me.memories"
         ],
-        "switches": [
-          "chat_user_memory"
-        ],
         "docs": [
           "chat-memory"
         ],
@@ -517,6 +514,9 @@
       "retired_sources": {
         "rail": [
           "/me/memories"
+        ],
+        "switches": [
+          "chat_user_memory"
         ]
       }
     },

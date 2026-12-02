@@ -141,7 +141,7 @@ def _gate_wallet() -> bool:
     return bool(switch_value("wallet"))
 
 
-def _gate_chat_user_memory() -> bool:
+def _gate_user_memory() -> bool:
     from app.chat.user_memory import chat_user_memory_available
 
     return chat_user_memory_available()
@@ -508,7 +508,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "wallet": _gate_wallet,
     "channel_shared_context": _gate_channel_shared_context,
     "collaborative_sessions": _gate_collaborative_sessions,
-    "chat_user_memory": _gate_chat_user_memory,
+    "user_memory": _gate_user_memory,
     "chat_data_overview": _gate_chat_data_overview,
     "agent_conversations": _gate_agent_conversations,
     "agent_topics": _gate_agent_topics,
