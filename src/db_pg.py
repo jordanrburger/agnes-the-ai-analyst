@@ -44,6 +44,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from src.audit_context import auto_correlation_id
+from src.brain_testing.context import every_test_run
 from src.observability import worker_load
 
 
@@ -1355,6 +1356,7 @@ def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
             )
 
 
+@every_test_run()
 def ensure_pg_at_head() -> None:
     """Bring the Postgres schema to the head Alembic revision at startup.
 

@@ -3083,6 +3083,12 @@ def _run_ops_export(payload: dict) -> dict:
     )
 
 
+def _run_brain_test_cleanup(payload: dict) -> dict:
+    from app.worker.kinds_brain_test_cleanup import run_brain_test_cleanup
+
+    return run_brain_test_cleanup(payload)
+
+
 def _run_extraction_runs_prune(payload: dict) -> dict:
     from app.worker.kinds_extraction_runs_prune import run_extraction_runs_prune
 
@@ -4127,6 +4133,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="extraction-runs-prune",
             handler=_run_extraction_runs_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="brain-test-cleanup",
+            handler=_run_brain_test_cleanup,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

@@ -3493,6 +3493,7 @@ JOB_POSTURE: dict[str, str] = {
     "corporate-memory-check": "job.run",
     "corporate-memory-recheck": "job.run",
     "brain-pages-sync": "job.run",
+    "brain-test-cleanup": "job.run",
     "brain-pages-settle": "job.run",
     "brain-pages-audit": "job.run",
     "jira-refresh": "job.run",

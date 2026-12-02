@@ -23,6 +23,7 @@ from typing import Any
 from sqlalchemy import Engine, delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from src.brain_testing.visibility import visible
 from src.ingest.embeddings import BUILTIN_MODELS, builtin_dimension
 from src.models.session_facets import SessionFacet
 from src.session_analysis.facet_text import EMBEDDING_VERSION
@@ -51,7 +52,7 @@ class SessionFacetEmbeddingsPgRepository:
             SessionFacetEmbedding.text_sha256,
             SessionFacetEmbedding.embedding_version,
             SessionFacetEmbedding.embedding_model,
-        )
+        ).where(visible(SessionFacetEmbedding.__table__))
         if embedding_model is not None:
             stmt = stmt.where(SessionFacetEmbedding.embedding_model == embedding_model)
         with self._engine.connect() as conn:
@@ -105,7 +106,15 @@ class SessionFacetEmbeddingsPgRepository:
     def stored_models(self) -> set[str]:
         key_by_name = {name: key for key, (name, _) in BUILTIN_MODELS.items()}
         with self._engine.connect() as conn:
-            names = conn.execute(select(SessionFacetEmbedding.embedding_model).distinct()).scalars().all()
+            names = (
+                conn.execute(
+                    select(SessionFacetEmbedding.embedding_model)
+                    .where(visible(SessionFacetEmbedding.__table__))
+                    .distinct()
+                )
+                .scalars()
+                .all()
+            )
         return {key_by_name[n] for n in names if n in key_by_name}
 
     def has_missing_embeddings(self, model: str) -> bool:
@@ -149,6 +158,7 @@ class SessionFacetEmbeddingsPgRepository:
             .where(
                 (SessionFacetEmbedding.embedding_version == embedding_version)
                 & (SessionFacetEmbedding.embedding_model == embedding_model)
+                & visible(SessionFacetEmbedding.__table__)
             )
             .order_by(SessionFacetEmbedding.source, SessionFacetEmbedding.thread_id)
         )
@@ -210,7 +220,8 @@ class SessionFacetEmbeddingsPgRepository:
                     SessionFacetEmbedding.__table__,
                     (SessionFacet.source == SessionFacetEmbedding.source)
                     & (SessionFacet.thread_id == SessionFacetEmbedding.thread_id)
-                    & (SessionFacetEmbedding.embedding_model == embedding_model),
+                    & (SessionFacetEmbedding.embedding_model == embedding_model)
+                    & visible(SessionFacetEmbedding.__table__),
                 )
             )
             .where(
@@ -225,6 +236,7 @@ class SessionFacetEmbeddingsPgRepository:
                     | (SessionFacetEmbedding.embedding_model.is_distinct_from(embedding_model))
                 )
                 & has_text
+                & visible(SessionFacet.__table__)
             )
         )
         with self._engine.connect() as conn:

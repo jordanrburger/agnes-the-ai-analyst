@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
+from src.brain_testing.visibility import visible
 from src.models.company_decisions import DecisionOffer, DecisionRequest
 
 OFFER_KINDS = ("two_answers", "rule_vs_definition", "not_confirmed")
@@ -65,20 +66,20 @@ class DecisionOffersPgRepository:
 
     def get(self, offer_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
-            row = conn.execute(sa.select(self._table).where(self._table.c.id == offer_id)).first()
+            row = conn.execute(sa.select(self._table).where(self._table.c.id == offer_id, visible(self._table))).first()
         return dict(row._mapping) if row is not None else None
 
     def for_conversation(self, surface: str, chat_id: str) -> dict[str, Any] | None:
         t = self._table
         with self._engine.connect() as conn:
-            row = conn.execute(sa.select(t).where(t.c.surface == surface, t.c.chat_id == chat_id)).first()
+            row = conn.execute(sa.select(t).where(t.c.surface == surface, t.c.chat_id == chat_id, visible(t))).first()
         return dict(row._mapping) if row is not None else None
 
     def open_for_user_item(self, user_id: str, item_key: str) -> dict[str, Any] | None:
         t = self._table
         stmt = (
             sa.select(t)
-            .where(t.c.user_id == user_id, t.c.item_key == item_key, t.c.outcome.is_(None))
+            .where(t.c.user_id == user_id, t.c.item_key == item_key, t.c.outcome.is_(None), visible(t))
             .order_by(t.c.offered_at.desc())
             .limit(1)
         )
@@ -103,7 +104,7 @@ class DecisionOffersPgRepository:
         t = self._table
         stmt = (
             sa.select(t.c.user_id, t.c.reading)
-            .where(t.c.result_ref == result_ref, t.c.item_key == item_key, t.c.outcome == "answered")
+            .where(t.c.result_ref == result_ref, t.c.item_key == item_key, t.c.outcome == "answered", visible(t))
             .order_by(t.c.outcome_at)
         )
         with self._engine.connect() as conn:
@@ -113,7 +114,7 @@ class DecisionOffersPgRepository:
         t = self._table
         stmt = (
             sa.select(t.c.user_id, t.c.reading)
-            .where(t.c.item_key == item_key, t.c.outcome == "answered")
+            .where(t.c.item_key == item_key, t.c.outcome == "answered", visible(t))
             .order_by(t.c.outcome_at)
         )
         with self._engine.connect() as conn:
@@ -123,7 +124,7 @@ class DecisionOffersPgRepository:
         t = self._table
         stmt = (
             sa.select(t)
-            .where(t.c.user_id == user_id, t.c.asked_by.is_not(None), t.c.outcome.is_(None))
+            .where(t.c.user_id == user_id, t.c.asked_by.is_not(None), t.c.outcome.is_(None), visible(t))
             .order_by(t.c.offered_at)
         )
         with self._engine.connect() as conn:
@@ -133,7 +134,7 @@ class DecisionOffersPgRepository:
         t = self._table
         stmt = (
             sa.select(t)
-            .where(t.c.user_id == user_id, t.c.surface.in_(CONVERSATION_SURFACES), t.c.outcome.is_(None))
+            .where(t.c.user_id == user_id, t.c.surface.in_(CONVERSATION_SURFACES), t.c.outcome.is_(None), visible(t))
             .order_by(t.c.offered_at)
         )
         with self._engine.connect() as conn:
@@ -152,7 +153,7 @@ class DecisionOffersPgRepository:
         if surface not in OFFER_SURFACES:
             raise ValueError(f"unknown_offer_surface:{surface}")
         t = self._table
-        taken = sa.exists().where(t.c.surface == surface, t.c.chat_id == chat_id)
+        taken = sa.exists().where(t.c.surface == surface, t.c.chat_id == chat_id, visible(t))
         stmt = (
             sa.update(t)
             .where(t.c.id == offer_id, t.c.user_id == user_id, t.c.outcome.is_(None), ~taken)
@@ -166,7 +167,7 @@ class DecisionOffersPgRepository:
     def history(self, user_id: str) -> list[dict[str, Any]]:
         t = self._table
         stmt = sa.select(t.c.item_key, t.c.surface, t.c.offered_at, t.c.outcome, t.c.asked_by).where(
-            t.c.user_id == user_id
+            t.c.user_id == user_id, visible(t)
         )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
@@ -175,7 +176,7 @@ class DecisionOffersPgRepository:
         t = self._table
         stmt = (
             sa.select(t)
-            .where(t.c.item_key == item_key, t.c.outcome.in_(["settled", "disagreed"]))
+            .where(t.c.item_key == item_key, t.c.outcome.in_(["settled", "disagreed"]), visible(t))
             .order_by(t.c.outcome_at)
         )
         with self._engine.connect() as conn:
@@ -206,14 +207,15 @@ class DecisionOffersPgRepository:
     def settled_keys(self) -> set[str]:
         t = self._table
         requests = cast(sa.Table, DecisionRequest.__table__)
-        decided = sa.select(requests.c.id).where(requests.c.status == "decided")
+        decided = sa.select(requests.c.id).where(requests.c.status == "decided", visible(requests))
         stmt = (
             sa.select(t.c.item_key)
             .where(
+                visible(t),
                 sa.or_(
                     t.c.outcome == "settled",
                     sa.and_(t.c.outcome == "answered", t.c.result_ref.in_(decided)),
-                )
+                ),
             )
             .distinct()
         )
@@ -223,7 +225,11 @@ class DecisionOffersPgRepository:
     def counts_since(self, since: datetime) -> dict[str, int]:
         t = self._table
         outcome = sa.func.coalesce(t.c.outcome, sa.literal_column("'open'")).label("outcome")
-        stmt = sa.select(outcome, sa.func.count()).where(t.c.offered_at >= since).group_by(sa.literal_column("1"))
+        stmt = (
+            sa.select(outcome, sa.func.count())
+            .where(t.c.offered_at >= since, visible(t))
+            .group_by(sa.literal_column("1"))
+        )
         with self._engine.connect() as conn:
             found = {str(k): int(v) for k, v in conn.execute(stmt)}
         counts = {key: found.get(key, 0) for key in (*OFFER_OUTCOMES, "open")}
@@ -234,13 +240,13 @@ class DecisionOffersPgRepository:
         t = self._table
         first = (
             sa.select(t.c.item_key, sa.func.min(t.c.offered_at).label("first_at"))
-            .where(t.c.offered_at >= since)
+            .where(t.c.offered_at >= since, visible(t))
             .group_by(t.c.item_key)
             .subquery()
         )
         settled = (
             sa.select(t.c.item_key, sa.func.min(t.c.outcome_at).label("settled_at"))
-            .where(t.c.outcome == "settled")
+            .where(t.c.outcome == "settled", visible(t))
             .group_by(t.c.item_key)
             .subquery()
         )

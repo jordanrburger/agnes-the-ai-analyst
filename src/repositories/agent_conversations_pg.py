@@ -13,6 +13,7 @@ from sqlalchemy.engine import Connection, Engine
 from app.chat.types import ChatMessage, ChatSession, Surface
 from src.repositories.chat_messages_pg import _decode_json_column, _gen_id, insert_message_on
 from src.repositories.chat_sessions_pg import _row_to_session
+from src.brain_testing.context import stamp_value
 
 MAIN_THREAD = "main"
 TOPIC_THREAD = "topic"
@@ -185,8 +186,9 @@ class AgentConversationPgRepository:
                 sa.text(
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, started_at, message_count, archived, agent_id, "
-                    "delegation_depth, agent_thread, thread_segment_started_at, pinned_at) "
-                    f"VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now, {_HOME_PIN}) "
+                    "delegation_depth, agent_thread, thread_segment_started_at, pinned_at, test_run_id) "
+                    f"VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now, {_HOME_PIN}, "
+                    ":test_run_id) "
                     "ON CONFLICT (user_email, agent_id) WHERE agent_thread = 'main' DO NOTHING "
                     "RETURNING id"
                 ),
@@ -196,6 +198,7 @@ class AgentConversationPgRepository:
                     "surface": surface.value,
                     "now": now,
                     "agent_id": agent_id,
+                    "test_run_id": stamp_value(),
                 },
             ).first()
         main = self.get_main(user_email, agent_id)
@@ -558,8 +561,9 @@ class AgentConversationPgRepository:
             sa.text(
                 "INSERT INTO chat_sessions "
                 "(id, user_email, surface, started_at, message_count, archived, agent_id, "
-                "delegation_depth, agent_thread, thread_segment_started_at, pinned_at) "
-                f"VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now, {_HOME_PIN}) "
+                "delegation_depth, agent_thread, thread_segment_started_at, pinned_at, test_run_id) "
+                f"VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now, {_HOME_PIN}, "
+                ":test_run_id) "
                 "ON CONFLICT (user_email, agent_id) WHERE agent_thread = 'main' DO NOTHING"
             ),
             {
@@ -568,6 +572,7 @@ class AgentConversationPgRepository:
                 "surface": Surface.WEB.value,
                 "now": datetime.now(UTC),
                 "agent_id": agent_id,
+                "test_run_id": stamp_value(),
             },
         )
         row = (
@@ -603,8 +608,9 @@ class AgentConversationPgRepository:
             sa.text(
                 "INSERT INTO chat_sessions "
                 "(id, user_email, surface, started_at, message_count, archived, agent_id, delegation_depth, "
-                "agent_thread, thread_segment_started_at, title, thread_created_by) "
-                "VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'topic', :now, :title, :created_by)"
+                "agent_thread, thread_segment_started_at, title, thread_created_by, test_run_id) "
+                "VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'topic', :now, :title, :created_by, "
+                ":test_run_id)"
             ),
             {
                 "id": session_id,
@@ -614,6 +620,7 @@ class AgentConversationPgRepository:
                 "agent_id": agent_id,
                 "title": title[:TITLE_MAX_CHARS] if title else None,
                 "created_by": created_by,
+                "test_run_id": stamp_value(),
             },
         )
         topic = self._fetch_session(conn, session_id)

@@ -159,6 +159,22 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    (`sync.py`, job `brain-pages-sync`, per audience, so a page never shows more
    than a session would receive); `knowledge_search` hits carry `page_url`.
 
+**Hidden test data.** A Brain Score run that tests the loop on a real instance
+writes real rows tagged with its run id in `test_run_id`
+(`src/brain_testing/`). Every table in `TAGGED_TABLES` carries the tag; Core
+inserts stamp it from the bound run, a raw `INSERT` writes `stamp_value()`.
+Every read of a table in `GATED_TABLES` skips tagged rows unless their run is
+bound: `MemoryReader` clauses do it, any other query adds `visible(table)` or,
+in raw SQL, `visible_sql(alias)` run with `with_run(params)`. A new tagged table
+goes into `TAGGED_TABLES` with an Alembic revision. Checks:
+`tests/brain_testing/test_hidden_test_data.py` (schema, raw SQL) and the
+autouse guard in `tests/conftest.py`, which fails any test whose SQL reads a
+gated table without the gate. Chat tables are tagged but owner-scoped: only the
+Brain's own walks over chats (`list_completed_between`, the conversation
+export) skip test chats. The ops export views and `session_conversation_paths`
+skip tagged rows. Maintenance paths that must see every row (migrations,
+account merge, cleanup) run under `every_test_run()`.
+
 Switches: `session_analysis`, `corporate_memory_v2` and
 `personal_memory_capture` start off, so an instance without them has no loop.
 Full list: `app/switches.py`. Name the
