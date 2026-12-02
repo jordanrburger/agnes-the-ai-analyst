@@ -7382,6 +7382,14 @@ FIELDS: dict[str, _Field] = {
         "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes.",
         "control": "toggle",
     },
+    "features.ontology_auto_proposal": {
+        "label": "Draft the ontology from imported documents",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Once a day at most, newly imported documents of collections shared with everyone are sent to the model. An empty ontology draft is filled, and a draft with types gets suggested ones to add or dismiss. Nothing is published, and the cost counts against the daily extraction spend cap.",
+        "control": "toggle",
+    },
     "features.collections_search_index": {
         "label": "Collections search from the one index",
         "area": "knowledge",
