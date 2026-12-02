@@ -220,7 +220,7 @@ def proposals_show(proposal_id: str, as_json: bool = typer.Option(False, "--json
 def _agreed_terms(entry: dict) -> str:
     named = _plain_excerpt(entry["named"])
     if entry.get("terms") is None:
-        return named
+        return f"{named} (matched definition not shown: admins with full access see it when the definitions can be read)"
     terms = ", ".join(f"{_plain_excerpt(t['kind'])} {_plain_excerpt(t['name'])}" for t in entry["terms"])
     return f"{named} ({terms or 'no longer matches an agreed definition'})"
 

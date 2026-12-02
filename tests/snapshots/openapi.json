@@ -104929,7 +104929,7 @@
                 "type": "null"
               }
             ],
-            "description": "The agreed definitions that name matches today, for an admin; empty when it no longer matches any. Null for a reviewer who is not an admin, who may not be allowed to read those definitions, and when the definitions could not be read.",
+            "description": "The agreed definitions that name matches today, for an admin on a full-surface credential; empty when it no longer matches any. Null for anyone else, who may not be allowed to read those definitions (a reviewer who is not an admin, or a stack-scoped token), and when the definitions could not be read.",
             "title": "Terms"
           }
         },

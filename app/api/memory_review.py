@@ -634,9 +634,10 @@ class MemoryAgreedTermOut(BaseModel):
 class MemoryHeldTermOut(BaseModel):
     named: str = Field(description="The name in the proposal that matched an agreed definition.")
     terms: list[MemoryAgreedTermOut] | None = Field(
-        description="The agreed definitions that name matches today, for an admin; empty when it no longer matches "
-        "any. Null for a reviewer who is not an admin, who may not be allowed to read those definitions, and when "
-        "the definitions could not be read."
+        description="The agreed definitions that name matches today, for an admin on a full-surface credential; "
+        "empty when it no longer matches any. Null for anyone else, who may not be allowed to read those "
+        "definitions (a reviewer who is not an admin, or a stack-scoped token), and when the definitions could not "
+        "be read."
     )
 
 
@@ -1776,13 +1777,19 @@ def _proposal(
     )
 
 
+def _sees_definitions(reviewer: _Reviewer) -> bool:
+    from src.rbac import _credential_surface
+
+    return reviewer.curated is None and _credential_surface(reviewer.user) == "all"
+
+
 def _held_for_people(row: dict[str, Any], reviewer: _Reviewer) -> dict[str, Any] | None:
     from src.corporate_memory.autopilot import autopilot_on, held_explained
 
     if row["target_kind"] != TARGET_KIND_MEMORY or row["status"] not in OPEN_STATUSES or not autopilot_on():
         return None
     try:
-        return held_explained(row, show_definitions=reviewer.curated is None)
+        return held_explained(row, show_definitions=_sees_definitions(reviewer))
     except Exception:
         logger.warning("memory review: could not say why %s waits for a person", row["id"], exc_info=True)
         return None
