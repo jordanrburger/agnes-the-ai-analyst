@@ -685,12 +685,14 @@ def decide(payload: dict, root: Path, environ: Mapping[str, str] | None = None) 
         )
     if problem:
         return _not_run(root, trigger, problem)
-    if found.source and not (
-        found.source.startswith(LOCAL_BRANCH_PREFIX)
-        or _git(root, "rev-parse", "--verify", "--quiet", f"{LOCAL_BRANCH_PREFIX}{found.source}")
-    ):
-        return _not_run(root, trigger, f"`{found.source}` is not HEAD or a local branch, and only those are checked")
-    source = found.source or "HEAD"
+    source = "HEAD"
+    if found.source:
+        full = _git(root, "rev-parse", "--symbolic-full-name", found.source)
+        source = full.strip() if full else ""
+        if not source.startswith(LOCAL_BRANCH_PREFIX):
+            return _not_run(
+                root, trigger, f"`{found.source}` is not HEAD or a local branch, and only those are checked"
+            )
     resolved = _git(root, "rev-parse", "--verify", "--quiet", f"{source}^{{commit}}")
     if not resolved:
         return _not_run(root, trigger, f"cannot resolve the pushed revision `{source}`")
