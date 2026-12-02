@@ -51,6 +51,9 @@ class HandRequestOut(BaseModel):
     reason: str
     session_id: str | None = None
     requested_at: str | None = None
+    on_its_screen: bool = Field(
+        default=False, description="The owner holds the screen of the agent that asked, so Hand back answers it."
+    )
 
 
 class HoldStateOut(BaseModel):
@@ -86,6 +89,10 @@ class HandBackBody(BaseModel):
     reopen: bool = Field(
         default=False,
         description="The agent's browser closed while it waited: ask the agent to open the page again and ask once more, instead of carrying on.",
+    )
+    requested_at: str | None = Field(
+        default=None,
+        description="With `reopen`: the `requested_at` of the hand request being answered; a request replaced meanwhile answers `409 hand_request_replaced`.",
     )
 
 
@@ -559,12 +566,23 @@ async def hand_back(
 ) -> ComputerOut:
     """Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. With `reopen`, used when the agent's browser closed while it waited, the message asks the agent to open the page again and ask once more. The message is an automatic one the conversation does not show. Only the owner, signed in as a person. Audited as `computer.hand_back`."""
     deny_non_human(user, request, what="Handing a computer back")
-    reopen = body is not None and body.reopen
     row = await asyncio.to_thread(owned_computer, computer_id, user)
+    if body is not None and body.reopen:
+        return await _reopen(request, row, body.requested_at, user)
     updated, session_id = await asyncio.to_thread(hand.hand_back, row, user)
     if session_id and await asyncio.to_thread(_session_of, session_id, user):
-        text = hand.reopen_text() if reopen else hand.resume_text(body.note if body is not None else "")
-        await _resume(request, session_id, text, user)
+        await _resume(request, session_id, hand.resume_text(body.note if body is not None else ""), user)
+    return _out(updated)
+
+
+async def _reopen(request: Request, row: dict, requested_at: str | None, user: dict) -> ComputerOut:
+    with _mapped():
+        session_id = await asyncio.to_thread(hand.reopen_target, row, requested_at)
+    if not await asyncio.to_thread(_session_of, session_id, user):
+        raise HTTPException(status_code=409, detail="hand_request_without_conversation")
+    if not await _deliver(request, session_id, hand.reopen_text(), user):
+        raise HTTPException(status_code=409, detail="reopen_not_delivered")
+    updated = await asyncio.to_thread(hand.close_reopened, row, user, requested_at)
     return _out(updated)
 
 
@@ -581,6 +599,10 @@ def _session_of(session_id: str, user: dict) -> bool:
 
 
 async def _resume(request: Request, session_id: str, text: str, user: dict) -> None:
+    await _deliver(request, session_id, text, user)
+
+
+async def _deliver(request: Request, session_id: str, text: str, user: dict) -> bool:
     from app.chat.manager import get_current_chat_manager, produce_inbound_user_message
 
     try:
@@ -589,17 +611,19 @@ async def _resume(request: Request, session_id: str, text: str, user: dict) -> N
             await manager.send_user_message(
                 session_id, text, sender_email=user["email"], client_msg_id=_automatic_msg_id()
             )
-            return
+            return True
         repo = getattr(request.app.state, "chat_repo", None)
         config = getattr(request.app.state, "chat_config", None)
         if repo is None or config is None:
             logger.warning("hand back: no chat runtime on this process to resume %s", session_id)
-            return
+            return False
         await produce_inbound_user_message(
             repo, config, session_id, text, sender_email=user["email"], client_msg_id=_automatic_msg_id()
         )
     except Exception:
         logger.info("hand back: conversation %s could not be resumed", session_id, exc_info=True)
+        return False
+    return True
 
 
 def _agent_side(request: Request, user: Any) -> tuple[dict, str | None]:

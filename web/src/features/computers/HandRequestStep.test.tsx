@@ -38,7 +38,12 @@ function show(fields: object, result?: unknown) {
       calls.push(`${init?.method ?? 'GET'} ${url}${init?.body ? ` ${String(init.body)}` : ''}`)
       if (url.endsWith('/take-control')) held = true
       const body = held
-        ? computer({ ...fields, held: true, held_screen: SCREEN })
+        ? computer({
+            ...fields,
+            held: true,
+            held_screen: SCREEN,
+            hand_request: { ...OPEN.hand_request, on_its_screen: true },
+          })
         : computer(fields)
       return new Response(JSON.stringify(body), { status: 200 })
     }),
@@ -82,8 +87,22 @@ describe('HandRequestStep', () => {
   })
 
   it('still offers Hand back when the held agent screen went away', async () => {
-    show({ ...OPEN, screens: [], held: true, held_screen: null })
+    show({
+      hand_request: { ...OPEN.hand_request, on_its_screen: true },
+      screens: [],
+      held: true,
+      held_screen: null,
+    })
     expect(await screen.findByRole('button', { name: /hand back/i })).toBeInTheDocument()
+  })
+
+  it('offers no Hand back while the owner holds their own screen', async () => {
+    show({ ...OPEN, held: true, held_screen: null })
+    expect(await screen.findByRole('button', { name: /take control/i })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    expect(screen.queryByRole('button', { name: /hand back/i })).toBeNull()
   })
 
   it('offers no Hand back on the card while another screen is held', async () => {
@@ -109,7 +128,9 @@ describe('HandRequestStep', () => {
     expect(screen.queryByTitle('Screen of Shopper')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: /ask shopper to open it again/i }))
     await waitFor(() =>
-      expect(calls).toContain('POST /api/v1/computers/c1/hand-back {"note":"","reopen":true}'),
+      expect(calls).toContain(
+        'POST /api/v1/computers/c1/hand-back {"note":"","reopen":true,"requested_at":"r1"}',
+      ),
     )
   })
 

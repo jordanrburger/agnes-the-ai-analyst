@@ -172,7 +172,6 @@ function Live({
 }) {
   const hand = useHand()
   const pick = useScreenPick(computer, follow, true)
-  const ownPick = useScreenPick(computer, follow, false)
   const shown = pick.shown?.display
   if (
     !computer.held &&
@@ -187,16 +186,20 @@ function Live({
           <Button
             size="small"
             disabled={hand.reopen.isPending}
-            onClick={() => hand.reopen.mutate(computer)}
+            onClick={() =>
+              hand.reopen.mutate({
+                id: computer.id,
+                requestedAt: computer.hand_request?.requested_at ?? null,
+              })
+            }
           >
             {hand.reopen.isPending ? 'Asking…' : `Ask ${asker.name} to open it again`}
           </Button>
         </ChatCardActions>
       </ChatCard>
     )
-  const heldDisplay = computer.held_screen?.display
-  const heldElsewhere = Boolean(computer.held) && heldDisplay != null && heldDisplay !== shown
-  const held = Boolean(computer.held) && !heldElsewhere
+  const held = Boolean(computer.held) && Boolean(computer.hand_request?.on_its_screen)
+  const heldElsewhere = Boolean(computer.held) && !held
   const blocked =
     handControl(computer).disabledReason ??
     (heldElsewhere ? HAND_OTHER_SCREEN_HELD : undefined) ??
@@ -207,8 +210,6 @@ function Live({
       <ChatCardStage>
         {shown ? (
           <ComputerScreen computer={computer} pick={pick} />
-        ) : held ? (
-          <ComputerScreen computer={computer} pick={ownPick} />
         ) : (
           <StateView state="loading" message={HAND_LOOKING} />
         )}

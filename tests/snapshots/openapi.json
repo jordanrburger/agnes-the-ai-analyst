@@ -87605,6 +87605,18 @@
             "description": "The agent's browser closed while it waited: ask the agent to open the page again and ask once more, instead of carrying on.",
             "title": "Reopen",
             "type": "boolean"
+          },
+          "requested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `reopen`: the `requested_at` of the hand request being answered; a request replaced meanwhile answers `409 hand_request_replaced`.",
+            "title": "Requested At"
           }
         },
         "title": "HandBackBody",
@@ -87627,6 +87639,12 @@
       },
       "HandRequestOut": {
         "properties": {
+          "on_its_screen": {
+            "default": false,
+            "description": "The owner holds the screen of the agent that asked, so Hand back answers it.",
+            "title": "On Its Screen",
+            "type": "boolean"
+          },
           "reason": {
             "title": "Reason",
             "type": "string"

@@ -384,7 +384,14 @@ def computer_hand_back(
     An agent that asked for your hand gets a message to carry on, or with
     --reopen to open the page again and ask once more.
     """
-    resp = api_post(f"{_base(computer_id)}/hand-back", json={"note": note, "reopen": reopen})
+    body: dict[str, Any] = {"note": note}
+    if reopen:
+        current = api_get(_base(computer_id))
+        if current.status_code != 200:
+            _fail(current)
+        request = current.json().get("hand_request") or {}
+        body.update(reopen=True, requested_at=request.get("requested_at"))
+    resp = api_post(f"{_base(computer_id)}/hand-back", json=body)
     if resp.status_code != 200:
         _fail(resp)
     row = resp.json()

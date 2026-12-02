@@ -27,8 +27,16 @@ def state(row: dict[str, Any]) -> dict[str, Any]:
             "reason": row.get("hand_request_reason") or "",
             "session_id": row.get("hand_request_session_id"),
             "requested_at": _iso(row.get("hand_requested_at")),
+            "on_its_screen": _held_for_request(row),
         }
     return {"held": bool(row.get("held_by_user_id")), "held_at": _iso(row.get("held_at")), "hand_request": request}
+
+
+def _held_for_request(row: dict[str, Any]) -> bool:
+    profile = held_profile(row)
+    if not profile:
+        return False
+    return _asking_profile(row) == profile
 
 
 def hold(row: dict[str, Any], user: dict[str, Any], display: str | None = None) -> dict[str, Any]:
@@ -226,6 +234,34 @@ def _resolve(row: dict[str, Any], word: str) -> None:
     from app.notifications import resolve_target_notifications
 
     resolve_target_notifications(HAND_KIND, HAND_TARGET, row["id"], word, user_id=str(row["owner_user_id"]))
+
+
+def reopen_target(row: dict[str, Any], requested_at: str | None) -> str:
+    from src.computers.errors import ComputerError
+
+    if not row.get("hand_requested_at") or _iso(row.get("hand_requested_at")) != requested_at:
+        raise ComputerError(409, "hand_request_replaced", "That request was answered or replaced by a newer one.")
+    if row.get("held_by_user_id"):
+        raise ComputerError(409, "computer_held", "Hand the screen back before asking the agent to open the page again.")
+    session_id = row.get("hand_request_session_id")
+    if not session_id:
+        raise ComputerError(409, "hand_request_without_conversation", "No conversation is waiting on that request.")
+    return str(session_id)
+
+
+def close_reopened(row: dict[str, Any], user: dict[str, Any], requested_at: str | None) -> dict[str, Any]:
+    fresh = computers_repo().get(row["id"]) or row
+    if _iso(fresh.get("hand_requested_at")) != requested_at or fresh.get("held_by_user_id"):
+        return fresh
+    updated = computers_repo().update(row["id"], **dict.fromkeys(_REQUEST_FIELDS))
+    write_audit(
+        user_email=user["email"],
+        action="computer.hand_back",
+        details={"computer_id": row["id"], "resumes": True, "reopen": True},
+        user_id=user["id"],
+    )
+    _resolve(fresh, "Asked again")
+    return updated
 
 
 def reopen_text() -> str:

@@ -69,8 +69,9 @@ export const computersApi = {
     call('POST', `${base(id)}/services/${encodeURIComponent(container)}/stop`),
   takeControl: (id: string, display?: string | null): Promise<Computer> =>
     call('POST', `${base(id)}/take-control`, display ? { display } : undefined),
-  handBack: (id: string, reopen = false): Promise<Computer> =>
-    call('POST', `${base(id)}/hand-back`, { note: '', reopen }),
+  handBack: (id: string): Promise<Computer> => call('POST', `${base(id)}/hand-back`, { note: '' }),
+  reopenHand: (id: string, requestedAt: string | null): Promise<Computer> =>
+    call('POST', `${base(id)}/hand-back`, { note: '', reopen: true, requested_at: requestedAt }),
   snapshots: (id: string): Promise<ComputerSnapshot[]> => call('GET', `${base(id)}/snapshots`),
   takeSnapshot: (id: string): Promise<ComputerSnapshot> => call('POST', `${base(id)}/snapshots`),
   restoreSnapshot: (id: string, name: string): Promise<Computer> =>
@@ -127,7 +128,8 @@ export function useHand() {
     onSuccess: settle,
   })
   const reopen = useMutation({
-    mutationFn: (computer: Pick<Computer, 'id'>) => computersApi.handBack(computer.id, true),
+    mutationFn: (target: { id: string; requestedAt: string | null }) =>
+      computersApi.reopenHand(target.id, target.requestedAt),
     meta: { success: 'Asked the agent to open the page again and ask once more' },
     onSuccess: settle,
   })
