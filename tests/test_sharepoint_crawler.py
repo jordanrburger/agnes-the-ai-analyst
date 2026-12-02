@@ -17,6 +17,7 @@ wrappers exist to provide.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import logging
@@ -148,6 +149,7 @@ class FakeIngestor:
     _location_of: Dict[str, tuple] = {}
     _source_url_of: dict[str, str | None] = {}
     _modified_of: dict[str, datetime | None] = {}
+    _modified_by_of: dict[str, str | None] = {}
     _written_at: Dict[str, datetime] = {}
 
     @classmethod
@@ -157,6 +159,7 @@ class FakeIngestor:
         cls._location_of.clear()
         cls._source_url_of.clear()
         cls._modified_of.clear()
+        cls._modified_by_of.clear()
         cls._written_at.clear()
 
     def __init__(self) -> None:
@@ -178,6 +181,7 @@ class FakeIngestor:
         image_count: int = 0,
         source_url: str | None = None,
         modified_at: datetime | None = None,
+        modified_by: str | None = None,
     ):
         self.ingested.append(
             {
@@ -190,6 +194,7 @@ class FakeIngestor:
                 "image_count": image_count,
                 "source_url": source_url,
                 "modified_at": modified_at,
+                "modified_by": modified_by,
             }
         )
         was_new = stable_id not in FakeIngestor._collection_of
@@ -197,6 +202,7 @@ class FakeIngestor:
         FakeIngestor._location_of[stable_id] = (collection_id, path, filename)
         FakeIngestor._source_url_of[stable_id] = source_url
         FakeIngestor._modified_of[stable_id] = modified_at
+        FakeIngestor._modified_by_of[stable_id] = modified_by
         FakeIngestor._written_at[stable_id] = datetime.now(timezone.utc)
         return f"file-{len(FakeIngestor._collection_of)}", was_new
 
@@ -233,6 +239,7 @@ class FakeIngestor:
         filename: str,
         source_url: str | None = None,
         modified_at: datetime | None = None,
+        modified_by: str | None = None,
     ) -> bool:
         """Stands in for the real ``_Ingestor.rename`` — same contract:
         False when nothing is resolved yet or the stored location already
@@ -241,6 +248,7 @@ class FakeIngestor:
         if current is None or current[0] != collection_id:
             return False
         FakeIngestor._modified_of[stable_id] = modified_at
+        FakeIngestor._modified_by_of[stable_id] = modified_by
         if FakeIngestor._source_url_of.get(stable_id) != source_url:
             FakeIngestor._source_url_of[stable_id] = source_url
             self.synced.append({"stable_id": stable_id, "source_url": source_url})
@@ -349,6 +357,7 @@ def _file_item(
     parent_path: str = "/drives/b!drive1/root:/Reports",
     modified: Optional[str] = None,
     web_url: str | None = ITEM_WEB_URL,
+    modified_by: str | None = None,
 ) -> Dict[str, Any]:
     item: Dict[str, Any] = {
         "id": item_id,
@@ -362,6 +371,8 @@ def _file_item(
         item["lastModifiedDateTime"] = modified
     if web_url is not None:
         item["webUrl"] = web_url
+    if modified_by is not None:
+        item["lastModifiedBy"] = {"user": {"displayName": modified_by, "email": "someone@example.com"}}
     return item
 
 
@@ -557,6 +568,53 @@ def _run(
 
 
 class TestDeltaFlow:
+    def test_preparation_profile_replays_only_its_scope_and_keeps_source_hash(self, crawl_env, monkeypatch):
+        scopes = [_drive_scope(), _drive_scope(source_scope_id="b!other", collection_id="other")]
+        connection = _connection(scopes)
+        other_delta = f"{GRAPH}/drives/b!other/root/delta"
+        selected_ctag = "first-version"
+
+        def handler(request):
+            if request.url.path.endswith("/content"):
+                return _content_response()
+            other = "b!other" in request.url.path
+            item = _file_item(item_id="other" if other else "item1", ctag="other-version" if other else selected_ctag)
+            delta = other_delta if other else DRIVE_DELTA
+            return httpx.Response(200, json={"value": [item], "@odata.deltaLink": delta + "?token=saved"})
+
+        monkeypatch.setattr(
+            "src.ingest.document_preparation.preparation_with_docling",
+            lambda: lambda path, mime, *, source_path: ConvertResult(f"# cpu {source_path}"),
+        )
+        seen = _install_graph(monkeypatch, handler)
+        assert _run(connection, monkeypatch)["new"] == 2
+        source_hash = FakeIngestor.instances[-1].ingested[0]["source_sha256"]
+        scopes[0].update(preparation_profile="docling-cuda", preparation_revision="first")
+        seen.clear()
+        _run(connection, monkeypatch)
+        (prepared,) = FakeIngestor.instances[-1].ingested
+        assert prepared["collection_id"] == "col1" and prepared["markdown"].startswith("# cpu ")
+        assert prepared["source_sha256"] == source_hash
+        assert any("b!other/root/delta?token=saved" in request for request in seen)
+        assert not any("b!drive1/root/delta?token=saved" in request for request in seen)
+        legacy = crawler.load_state("conn1")
+        legacy["preparation_profiles"]["b!drive1"]["b!drive1"] = "docling-cuda:first"
+        legacy["ctags"]["graph:item1"] = "docling-cuda:first\nfirst-version"
+        crawler.save_state("conn1", legacy)
+        scopes[0]["preparation_profile"] = "docling-cpu"
+        seen.clear()
+        _run(connection, monkeypatch)
+        assert not FakeIngestor.instances[-1].ingested
+        assert any("b!drive1/root/delta?token=saved" in request for request in seen)
+        selected_ctag = "second-version"
+        _run(connection, monkeypatch)
+        (updated,) = FakeIngestor.instances[-1].ingested
+        assert updated["collection_id"] == "col1" and updated["markdown"].startswith("# cpu ")
+        scopes[0].update(preparation_profile="default", preparation_revision="second")
+        _run(connection, monkeypatch)
+        (original,) = FakeIngestor.instances[-1].ingested
+        assert original["source_sha256"] == source_hash and original["markdown"] == "# converted"
+
     def test_pages_through_delta_and_persists_the_delta_link(self, crawl_env, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
@@ -821,6 +879,26 @@ class TestResume:
         assert _run(connection, monkeypatch)["unchanged"] == 1
         assert FakeIngestor._modified_of["graph:item1"] == datetime(2026, 6, 1, tzinfo=timezone.utc)
 
+    def test_who_last_changed_the_item_is_recorded_on_ingest_and_backfilled_on_an_unchanged_walk(
+        self, crawl_env, monkeypatch
+    ):
+        author = {"value": None}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            item = _file_item(modified="2026-05-04T09:30:00Z", modified_by=author["value"])
+            return httpx.Response(200, json={"value": [item], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+
+        connection = _connection([_drive_scope()])
+        _install_graph(monkeypatch, handler)
+        assert _run(connection, monkeypatch)["new"] == 1
+        assert FakeIngestor.instances[-1].ingested[0]["modified_by"] is None
+
+        author["value"] = "  Anna   Fields "
+        assert _run(connection, monkeypatch)["unchanged"] == 1
+        assert FakeIngestor._modified_by_of["graph:item1"] == "Anna Fields"
+
     def test_a_changed_ctag_re_ingests_the_same_stable_id(self, crawl_env, monkeypatch):
         ctag = {"value": "ctag-1"}
 
@@ -937,7 +1015,13 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
 
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
         ingestor._sources_repo = type(
-            "R", (), {"resolve": staticmethod(lambda *a, **kw: None), "get": staticmethod(lambda *a: None)}
+            "R",
+            (),
+            {
+                "resolve": staticmethod(lambda *a, **kw: None),
+                "get": staticmethod(lambda *a: None),
+                "document_write_lock": staticmethod(lambda *a, **kw: contextlib.nullcontext(None)),
+            },
         )()
 
         with pytest.raises(RuntimeError, match="ingest_error: NUL byte"):
@@ -975,6 +1059,9 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         synced: list[tuple[str, str | None]] = []
 
         class _Sources:
+            def document_write_lock(self, *a, **kw):
+                return contextlib.nullcontext(None)
+
             def resolve(self, *a, **kw):
                 return None
 
@@ -2110,6 +2197,7 @@ class TestAnonymizeFailClosed:
                         _file_item(
                             name="Northwind Logistics Merger Brief.docx",
                             parent_path="/drives/b!drive1/root:/Client Files/Northwind Deal",
+                            modified_by="Anna Fields",
                         )
                     ],
                     "@odata.deltaLink": f"{DRIVE_DELTA}?t=1",
@@ -2133,6 +2221,7 @@ class TestAnonymizeFailClosed:
         )
         assert row["filename"] == "REDACTED[Northwind Logistics Merger Brief].md"
         assert row["source_url"] is None
+        assert row["modified_by"] is None
 
     def test_a_renamed_item_on_an_anonymized_scope_updates_the_redacted_path_too(self, crawl_env, monkeypatch):
         """D.18's rename gate runs `_anonymize_identity` on an anonymize-
@@ -4589,7 +4678,13 @@ class TestBundledShardCrawlsEachScopeIntoItsOwnCollection:
         _install_fake_state_store(monkeypatch, FakeStateStore())
         _install_runs_repo(monkeypatch)
         scope_a = _drive_scope(drive_id="b!drive1")
-        scope_b = _drive_scope(source_scope_id="b!drive2", collection_id="col2", drive_id="b!drive2")
+        scope_b = _drive_scope(
+            source_scope_id="b!drive2", collection_id="col2", drive_id="b!drive2", preparation_profile="docling-cuda"
+        )
+        monkeypatch.setattr(
+            "src.ingest.document_preparation.preparation_with_docling",
+            lambda: lambda path, mime, *, source_path: ConvertResult("prepared on cpu"),
+        )
         connection = _connection([scope_a, scope_b])
         monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
 
@@ -4621,6 +4716,8 @@ class TestBundledShardCrawlsEachScopeIntoItsOwnCollection:
 
         landed = {row["stable_id"]: row["collection_id"] for row in FakeIngestor.instances[-1].ingested}
         assert landed == {"graph:itemA": "col1", "graph:itemB": "col2"}
+        markdown = {row["stable_id"]: row["markdown"] for row in FakeIngestor.instances[-1].ingested}
+        assert markdown == {"graph:itemA": "# converted", "graph:itemB": "prepared on cpu"}
 
 
 class TestKnownTargetTotals:
@@ -7185,6 +7282,7 @@ class TestFactsStreaming:
         rather than silently skipping at the readiness check."""
         monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
         monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+        monkeypatch.setattr("connectors.sharepoint.facts_gate.facts_waiting_for_ontology", lambda: False)
 
     def _two_page_two_file_crawl(self, monkeypatch) -> None:
         """Two delta pages, one new file each — two page boundaries for
@@ -10703,6 +10801,7 @@ class TestShardFactsStreamingCollapse:
     def _enable_facts_switches(self, monkeypatch) -> None:
         monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
         monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+        monkeypatch.setattr("connectors.sharepoint.facts_gate.facts_waiting_for_ontology", lambda: False)
 
     def test_k_children_streaming_collapse_onto_one_deduped_facts_job(self, crawl_env, monkeypatch):
         """Each shard child streams on its OWN counters
@@ -11041,6 +11140,9 @@ class TestIngestorDatabaseBound:
         def __init__(self) -> None:
             self.seen: list[int | None] = []
 
+        def document_write_lock(self, *a, **kw):
+            return contextlib.nullcontext(None)
+
         def resolve(self, collection_id, stable_id):
             from src import db_pg
 
@@ -11061,7 +11163,26 @@ class TestIngestorDatabaseBound:
         assert ingestor.delete("c", "graph:1") is False
 
         assert len(sources.seen) == 2
-        assert all(v is not None and 6000 < v <= 7000 for v in sources.seen)
+        assert sources.seen == [7000, 7000]
+
+    def test_time_an_item_spends_outside_the_database_does_not_shrink_the_bound(self, monkeypatch):
+        from src import db_pg
+
+        clock = {"now": 1000.0}
+        monkeypatch.setattr(db_pg.time, "monotonic", lambda: clock["now"])
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 7)
+        ingestor, sources = self._ingestor()
+        resolve = sources.resolve
+
+        def resolve_after_a_long_embedding(collection_id, stable_id):
+            clock["now"] += 500
+            return resolve(collection_id, stable_id)
+
+        sources.resolve = resolve_after_a_long_embedding
+
+        assert ingestor.delete("c", "graph:1") is False
+
+        assert sources.seen == [7000]
 
     def test_ingest_runs_under_the_item_bound(self, monkeypatch):
         from src import db_pg, file_storage
@@ -11081,20 +11202,31 @@ class TestIngestorDatabaseBound:
                 collection_id="c", stable_id="graph:1", path="p", filename="f.md", markdown="x", source_sha256="0" * 64
             )
 
-        assert len(seen) == 1 and seen[0] is not None and 8000 < seen[0] <= 9000
+        assert seen == [9000]
 
-    def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(self, crawl_env, monkeypatch):
+    @pytest.mark.parametrize("rejected_by_ingest_file", [False, True])
+    def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(
+        self, crawl_env, monkeypatch, rejected_by_ingest_file
+    ):
         import sqlalchemy as sa
+
+        from connectors.sharepoint import failure_class
 
         class _Cancelled(Exception):
             sqlstate = "57014"
 
         outcome = {"fail": True}
 
+        def cancelled() -> Exception:
+            if rejected_by_ingest_file:
+                reason = "ingest_error: (psycopg.errors.QueryCanceled) canceling statement due to statement timeout"
+                return failure_class.IngestRejected("Book.md", {"reason": reason, "database_bound": True})
+            return sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
+
         class _BlockedIngestor(FakeIngestor):
             def ingest(self, **kwargs):
                 if outcome["fail"]:
-                    raise sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
+                    raise cancelled()
                 return super().ingest(**kwargs)
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -11482,3 +11614,214 @@ class TestListingReconcileOwnership:
 
         assert report["reconciled_deleted"] == 0
         assert "graph:gone" in FakeIngestor._collection_of
+
+
+LABEL_ID = "11111111-2222-3333-4444-555555555555"
+EXCLUDED_BODY = {"labels": [{"sensitivityLabelId": LABEL_ID, "assignmentMethod": "standard"}]}
+UNLABELLED_BODY = {"labels": []}
+
+
+class FakeLabelObservations:
+    def __init__(self) -> None:
+        self.rows: List[Dict[str, Any]] = []
+
+    def record(self, row: Dict[str, Any]) -> None:
+        self.rows.append(row)
+
+
+class LabelGraph:
+    def __init__(self, monkeypatch, items: List[Dict[str, Any]]) -> None:
+        self.page = {"value": items, "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"}
+        self.label_response = (200, UNLABELLED_BODY)
+        self.requests: List[httpx.Request] = []
+        self.seen = _install_graph(monkeypatch, self._handle)
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if request.url.path.endswith("/extractSensitivityLabels"):
+            return httpx.Response(self.label_response[0], json=self.label_response[1])
+        if str(request.url).endswith("/content"):
+            return _content_response()
+        return httpx.Response(200, json=self.page)
+
+    def next_page(self, items: List[Dict[str, Any]]) -> None:
+        self.page = {"value": items, "@odata.deltaLink": f"{DRIVE_DELTA}?t=2"}
+
+    def calls(self, suffix: str) -> int:
+        return sum(1 for request in self.requests if request.url.path.endswith(suffix))
+
+
+class TestSensitivityLabelFilter:
+    @pytest.fixture
+    def label_env(self, crawl_env, monkeypatch):
+        import yaml
+
+        from app.instance_config import reset_cache
+        from app.secrets import _state_dir
+        from connectors.sharepoint import purview_labels
+
+        observations = FakeLabelObservations()
+        monkeypatch.setattr("src.repositories.sharepoint_label_observations_repo", lambda: observations)
+        monkeypatch.setattr(purview_labels, "use_pg", lambda: True)
+
+        async def no_sleep(_seconds: float) -> None:
+            return None
+
+        monkeypatch.setattr(crawler, "_sleep", no_sleep)
+
+        def configure(mode: str, **extra: Any) -> None:
+            overlay = _state_dir() / "instance.yaml"
+            overlay.parent.mkdir(parents=True, exist_ok=True)
+            label_filter = {"mode": mode, "excluded_label_ids": [LABEL_ID.upper()], **extra}
+            overlay.write_text(yaml.safe_dump({"sharepoint": {"label_filter": label_filter}}))
+            reset_cache()
+
+        yield configure, observations
+        reset_cache()
+
+    @pytest.mark.parametrize(
+        "mode, downloaded, skipped, decision",
+        [("off", True, 0, None), ("audit", True, 0, "audit_only"), ("enforce", False, 1, "skip_label")],
+    )
+    def test_a_changed_file_that_gained_an_excluded_label(
+        self, label_env, crawl_env, monkeypatch, mode, downloaded, skipped, decision
+    ):
+        configure, observations = label_env
+        graph = LabelGraph(monkeypatch, [_file_item()])
+        graph.label_response = (200, EXCLUDED_BODY)
+        connection = _connection([_drive_scope()])
+        _run(connection, monkeypatch)
+        assert "graph:item1" in FakeIngestor._collection_of
+        graph.requests.clear()
+
+        configure(mode)
+        graph.next_page([_file_item(ctag="ctag-2")])
+        report = _run(connection, monkeypatch)
+
+        label_calls = graph.requests
+        assert (graph.calls("/extractSensitivityLabels") > 0) == (mode != "off")
+        assert all(r.method == "POST" and r.content == b"" for r in label_calls if "Labels" in r.url.path)
+        assert (graph.calls("/content") > 0) is downloaded
+        assert report["label_skips"] == skipped
+        assert ("graph:item1" not in FakeIngestor._collection_of) is (mode == "enforce")
+        assert [row["decision"] for row in observations.rows] == ([decision] if decision else [])
+        if mode == "enforce":
+            row = report["skipped_items"][0]
+            assert (row["reason_type"], row["path"], row["item_id"]) == ("sensitivity_label", None, "item1")
+            assert observations.rows[0]["purged"] is True
+            assert "graph:item1" not in _state(crawl_env)["ctags"]
+
+    def test_the_audit_read_cap_stops_reading_but_not_crawling(self, label_env, crawl_env, monkeypatch):
+        configure, observations = label_env
+        configure("audit", max_reads_per_run=1)
+        graph = LabelGraph(monkeypatch, [_file_item("a"), _file_item("b")])
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert graph.calls("/extractSensitivityLabels") == 1
+        assert graph.calls("/content") == 2
+        assert report["label_reads"] == 1
+        assert set(FakeIngestor._collection_of) == {"graph:a", "graph:b"}
+
+    def test_a_connection_outside_the_filter_is_not_read(self, label_env, crawl_env, monkeypatch):
+        configure, observations = label_env
+        configure("enforce", connection_ids=["other"])
+        graph = LabelGraph(monkeypatch, [_file_item()])
+        graph.label_response = (200, EXCLUDED_BODY)
+
+        _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert graph.calls("/extractSensitivityLabels") == 0
+        assert "graph:item1" in FakeIngestor._collection_of
+
+    @pytest.mark.parametrize(
+        "recovered, stored",
+        [(EXCLUDED_BODY, False), (UNLABELLED_BODY, True)],
+        ids=["excluded-label-found", "no-label-found"],
+    )
+    def test_enforce_holds_a_file_back_until_its_label_is_read(
+        self, label_env, crawl_env, monkeypatch, recovered, stored
+    ):
+        configure, observations = label_env
+        configure("enforce")
+        graph = LabelGraph(monkeypatch, [_file_item()])
+        graph.label_response = (500, {"error": {"code": "generalException"}})
+        connection = _connection([_drive_scope()])
+
+        first = _run(connection, monkeypatch)
+
+        assert graph.calls("/content") == 0
+        assert "graph:item1" not in FakeIngestor._collection_of
+        assert first["label_skips"] == 1
+        assert first["skipped_items"][0]["reason_type"] == "label_unread"
+        assert observations.rows[-1]["decision"] == "skip_unread"
+        assert "graph:item1" in _state(crawl_env)["failed_items"]
+
+        graph.label_response = (200, recovered)
+        graph.next_page([])
+        _run(connection, monkeypatch)
+
+        assert ("graph:item1" in FakeIngestor._collection_of) is stored
+        assert (graph.calls("/content") > 0) is stored
+        assert "graph:item1" not in _state(crawl_env).get("failed_items", {})
+
+    def test_a_failing_purge_does_not_abort_the_crawl_and_is_retried(self, label_env, crawl_env, monkeypatch):
+        configure, observations = label_env
+        graph = LabelGraph(monkeypatch, [_file_item("a"), _file_item("b")])
+        graph.label_response = (200, EXCLUDED_BODY)
+        connection = _connection([_drive_scope()])
+        _run(connection, monkeypatch)
+        configure("enforce")
+        graph.next_page([_file_item("a", ctag="ctag-2"), _file_item("b", ctag="ctag-2")])
+
+        working_delete = FakeIngestor.delete
+        broken = {"on": True}
+
+        def failing_delete(self, collection_id, stable_id):
+            if broken["on"]:
+                raise RuntimeError("database unavailable")
+            return working_delete(self, collection_id, stable_id)
+
+        monkeypatch.setattr(FakeIngestor, "delete", failing_delete)
+        report = _run(connection, monkeypatch)
+
+        assert report["label_skips"] == 2
+        assert [row["purged"] for row in observations.rows] == [False, False]
+        assert not {"graph:a", "graph:b"} & set(_state(crawl_env)["ctags"])
+        assert set(_state(crawl_env)["failed_items"]) == {"graph:a", "graph:b"}
+        assert graph.calls("/content") == 2
+
+        broken["on"] = False
+        graph.next_page([])
+        _run(connection, monkeypatch)
+
+        assert not {"graph:a", "graph:b"} & set(FakeIngestor._collection_of)
+        assert not _state(crawl_env).get("failed_items")
+        assert [row["purged"] for row in observations.rows[2:]] == [True, True]
+        assert graph.calls("/content") == 2
+
+    def test_an_unreadable_encrypted_file_is_skipped_and_purged_when_asked(self, label_env, crawl_env, monkeypatch):
+        configure, observations = label_env
+        graph = LabelGraph(monkeypatch, [_file_item()])
+        connection = _connection([_drive_scope()])
+        _run(connection, monkeypatch)
+        configure("enforce", on_unreadable="skip")
+        graph.label_response = (415, {"error": {"code": "notSupported"}})
+        graph.next_page([_file_item(ctag="ctag-2")])
+
+        report = _run(connection, monkeypatch)
+
+        assert report["label_skips"] == 1
+        assert "graph:item1" not in FakeIngestor._collection_of
+        assert (observations.rows[-1]["decision"], observations.rows[-1]["purged"]) == ("skip_unreadable", True)
+
+    def test_a_new_labelled_file_has_nothing_to_purge(self, label_env, crawl_env, monkeypatch):
+        configure, observations = label_env
+        configure("enforce")
+        graph = LabelGraph(monkeypatch, [_file_item()])
+        graph.label_response = (200, EXCLUDED_BODY)
+
+        _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert graph.calls("/content") == 0
+        assert (observations.rows[0]["decision"], observations.rows[0]["purged"]) == ("skip_label", False)

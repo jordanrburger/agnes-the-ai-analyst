@@ -31,8 +31,7 @@ PROMPT = (
 def _current(bridge: Any, invocation: Any, turn_id: str | None = None) -> str:
     canonical = TOOLS.get(invocation.tool_name)
     if (
-        not bridge.fast_conversation
-        or not bridge.background_runs
+        not bridge.background_runs
         or not bridge.active
         or not bridge.turn_id
         or (turn_id is not None and bridge.turn_id != turn_id)

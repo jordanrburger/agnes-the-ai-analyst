@@ -77,19 +77,13 @@ def test_paused_never_logs_god_mode_bypass(system_conn, caplog):
     assert not [r for r in caplog.records if "god_mode_bypass" in r.getMessage()]
 
 
-def test_paused_admin_loses_the_full_surface_bypass_only_with_the_switch_on(system_conn, monkeypatch):
-    from app import switches
+def test_paused_admin_loses_the_full_surface_bypass(system_conn):
     from app.api.query import _allowed_tables_for_gates, _caller_is_unrestricted_admin
     from src.repositories import table_registry_repo
 
     admin = {"id": "admin1", "email": "admin@test.com"}
     token = elevation.set_paused_for_request(True)
     try:
-        assert access.is_unrestricted_admin(admin, system_conn) is True
-        real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
-        )
         assert access.is_unrestricted_admin(admin, system_conn) is False
         assert _caller_is_unrestricted_admin(admin, system_conn) is False
         gated = _allowed_tables_for_gates(admin, system_conn)
@@ -376,7 +370,6 @@ def test_a_non_admin_is_neither_admin_nor_paused(seeded_app):
 
 
 def test_admin_reach_is_the_one_read_path_decision(system_conn, monkeypatch):
-    from app import switches
     from app.auth.session_principal import AgentPrincipal
     from src.company_decisions.rights import user_holds_rights
 
@@ -394,15 +387,9 @@ def test_admin_reach_is_the_one_read_path_decision(system_conn, monkeypatch):
     caller = elevation.set_caller_for_request("admin1")
     try:
         assert elevation.admin_reach("admin1", system_conn) is False
-        assert elevation.admin_reach(admin, system_conn, rolling_out=True) is True
-        assert user_holds_rights("admin1", None) is True
-        real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
-        )
-        assert elevation.admin_reach(admin, system_conn, rolling_out=True) is False
+        assert elevation.admin_reach(admin, system_conn) is False
         assert user_holds_rights("admin1", None) is False
-        assert elevation.admin_reach("km_admin1", system_conn, rolling_out=True) is access.is_user_admin(
+        assert elevation.admin_reach("km_admin1", system_conn) is access.is_user_admin(
             "km_admin1", system_conn
         )
     finally:
@@ -419,7 +406,6 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/agents_admin.py": 2,
     "app/api/artifacts_admin.py": 1,
     "app/api/artifacts_handover.py": 1,
-    "app/api/collections.py": 1,
     "app/api/data_apps.py": 5,
     "app/api/data_apps_git.py": 1,
     "app/api/data_apps_tables.py": 3,
@@ -431,6 +417,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/mcp_policy.py": 1,
     "app/api/me.py": 3,
     "app/api/memory_review.py": 2,
+    "app/api/query.py": 1,
     "app/api/recipes.py": 2,
     "app/api/semantic_model_builder.py": 1,
     "app/api/semantic_models.py": 3,
@@ -438,6 +425,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/stack.py": 1,
     "app/api/store.py": 14,
     "app/api/users.py": 3,
+    "app/api/v2_catalog.py": 1,
     "app/api/v2_marketplace.py": 1,
     "app/artifacts/watch_delivery.py": 1,
     "app/auth/access.py": 3,
@@ -460,10 +448,12 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "src/agent_tool_preflight.py": 1,
     "src/artifacts/editor_assistant.py": 1,
     "src/artifacts/mentions.py": 1,
+    "src/artifacts/service.py": 1,
     "src/artifacts/watches.py": 1,
     "src/audience_classes.py": 1,
+    "src/brain_score/access.py": 1,
+    "src/brain_score/service.py": 2,
     "src/content_systems/resolve.py": 1,
-    "src/issue_connectors.py": 1,
     "src/repositories/workflow_authority_pg.py": 1,
     "src/sharepoint_access/scope.py": 1,
     "src/voice/instructions.py": 1,

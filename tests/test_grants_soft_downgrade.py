@@ -297,16 +297,15 @@ class TestSoftDowngradePerf:
         conn.execute(
             "INSERT INTO user_groups(id, name, description, created_by) VALUES ('g_perf', 'PerfGroup', '', 'test')"
         )
-        for i in range(1000):
-            uid = f"uperf_{i:04d}"
-            conn.execute(
-                "INSERT INTO users(id, email) VALUES (?, ?)",
-                [uid, f"{uid}@x.test"],
-            )
-            conn.execute(
-                "INSERT INTO user_group_members(user_id, group_id, source) VALUES (?, 'g_perf', 'test')",
-                [uid],
-            )
+        conn.execute(
+            "INSERT INTO users(id, email) "
+            "SELECT 'uperf_' || lpad(i::VARCHAR, 4, '0'), 'uperf_' || lpad(i::VARCHAR, 4, '0') || '@x.test' "
+            "FROM range(1000) t(i)"
+        )
+        conn.execute(
+            "INSERT INTO user_group_members(user_id, group_id, source) "
+            "SELECT 'uperf_' || lpad(i::VARCHAR, 4, '0'), 'g_perf', 'test' FROM range(1000) t(i)"
+        )
         conn.execute("INSERT INTO data_packages(id, slug, name) VALUES ('pkg_perf', 'pkg-perf', 'PerfPkg')")
         grant_id = _seed_grant(
             conn,

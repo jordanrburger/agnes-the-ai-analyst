@@ -122,7 +122,7 @@ function mount(path: string, knowledge: boolean) {
       { path: '/library', spa: true },
       { path: '/knowledge', spa: true },
     ],
-    switches: { plugins_destination: true, agents_inbox_next: false, knowledge },
+    switches: { plugins_destination: true, knowledge },
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   render(

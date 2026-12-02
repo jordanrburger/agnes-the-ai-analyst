@@ -8,7 +8,7 @@ stream in, with tool calls as their own cards; a new user also gets the
 
 - `chat-page` renders `/chat` for a user with the chat grant.
 - `chat-turn` sends a message and renders a streamed reply, tool cards and
-  tables, persisted across a reload.
+  tables, persisted across a reload (needs the docker provider and a key).
 - `chat-onboarding` the rail's "Getting started" checklist and its journey state.
 
 ## How to get to it (user POV)
@@ -22,10 +22,10 @@ stream in, with tool calls as their own cards; a new user also gets the
 Preconditions:
 
 - For `chat-page` and `chat-onboarding`: the plain `agnes-verify` launch.
-- For `chat-turn`: `preview_start` `agnes-verify-chat` instead of
-  `agnes-verify` (`.claude/launch.json`). It launches with
-  `AGNES_VERIFY_CHAT=stub`, which also starts the scripted stand-in for the
-  chat engine on the app port + 1 (`9101`), no model, no key.
+- For `chat-turn`: the docker chat provider and a real LLM key, set up as in
+  the secret-card recipe in [Data apps](./data-apps.md) (a built
+  `agnes-chat-sandbox:*` image, the apps-runner sidecar, `chat.provider:
+  docker`, `ANTHROPIC_API_KEY`). The plain launch cannot answer a turn.
 - `doctor: OK`.
 - The chat grant for `Everyone`. A fresh Postgres instance already has it;
   to confirm, `curl http://127.0.0.1:9100/api/admin/groups` → the `id` of
@@ -36,14 +36,11 @@ Preconditions:
 - **Page.** Navigate to `http://127.0.0.1:9100/chat`; `read_page` with
   `filter: interactive` shows `textbox "Message"` and `button "Send"`, and
   `read_console_messages` with `onlyErrors` is empty.
-- **Turn.** Click `textbox "Message"`, type a keyword that picks the stub's
-  turn shape, click `button "Send"`: `interleaved` (text → tool → text → tool
-  → text), `table`, `fail`, `approval`, `error`, `markdown`. For
-  `interleaved`, within a few seconds the URL gains `?session=<id>` and
-  `get_page_text` shows `Used Server info`, `Queried web_sessions` and `CZ
-  leads with 1204 sessions, ahead of DE at 998.`
-- **Persistence.** Reload the page (`location.reload()`); `find "CZ leads"`
-  still matches.
+- **Turn.** With the docker provider up, click `textbox "Message"`, type a
+  question, click `button "Send"`: within a few seconds the URL gains
+  `?session=<id>` and a streamed reply appears.
+- **Persistence.** Reload the page (`location.reload()`); the reply is still
+  there.
 - **Onboarding row.** Navigate to `http://127.0.0.1:9100/chat?preview=member`
   (or open the rail's `Local dev only` menu and pick `Member`). `find
   "Getting started"` returns `button "Getting started — 2 of 3 steps
@@ -59,13 +56,13 @@ Preconditions:
 
 ## Gotchas
 
-- Without the stub, `/chat` renders but no message can be answered: there is
+- On the plain launch `/chat` renders but no message can be answered: there is
   no LLM key and no provider. That is enough for layout and onboarding work,
   not for anything a turn touches.
 - Never fake frames by injecting into the WebSocket `onmessage` handler from
   the console. Nothing reaches the server, so nothing is persisted, no title
   is generated and a reload shows an empty session — defects of the harness,
-  not the product. Use the stub engine.
+  not the product. Run a real turn on the docker provider instead.
 - With no LLM key the session title is a cut of your first message; a
   model-written title needs a key.
 - Without the chat grant the rail's "Getting started" row does not appear.
@@ -79,5 +76,3 @@ Preconditions:
   code gated on visibility (pollers) does not run there. Override
   `document.visibilityState`/`document.hidden` with `javascript_tool` and
   dispatch `visibilitychange`, then check state with JS, not screenshots.
-- Stub engine knobs, compose profile and fidelity limits:
-  [`docs/kai-agent-local-dev.md`](../../../../docs/kai-agent-local-dev.md).

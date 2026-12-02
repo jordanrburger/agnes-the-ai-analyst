@@ -1,7 +1,7 @@
 import { useBlocker } from '@tanstack/react-router'
 import { ConfirmAction } from './ConfirmAction'
 
-type GuardedLocation = { pathname: string; search: object }
+export type GuardedLocation = { pathname: string; search: object }
 
 function withoutParam(search: object, param: string): string {
   return JSON.stringify(
@@ -17,6 +17,20 @@ function onlyTabChanged(current: GuardedLocation, next: GuardedLocation, tabPara
     current.pathname === next.pathname &&
     withoutParam(current.search, tabParam) === withoutParam(next.search, tabParam)
   )
+}
+
+export function onlyParamsChanged(
+  current: GuardedLocation,
+  next: GuardedLocation,
+  params: readonly string[],
+) {
+  const kept = (search: object) =>
+    JSON.stringify(
+      Object.entries(search)
+        .filter(([key]) => !params.includes(key))
+        .sort(([a], [b]) => a.localeCompare(b)),
+    )
+  return current.pathname === next.pathname && kept(current.search) === kept(next.search)
 }
 
 export interface LeaveCopy {
@@ -42,17 +56,20 @@ export function LeaveGuard({
   dirty,
   tabParam,
   samePage = false,
+  allows,
   copy = DEFAULT_COPY,
 }: {
   dirty: boolean
   tabParam?: string
   samePage?: boolean
+  allows?: (current: GuardedLocation, next: GuardedLocation) => boolean
   copy?: LeaveCopy
 }) {
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) =>
       dirty &&
       !(samePage && current.pathname === next.pathname) &&
+      !(allows?.(current, next) ?? false) &&
       !onlyTabChanged(current, next, tabParam),
     enableBeforeUnload: () => dirty,
     withResolver: true,

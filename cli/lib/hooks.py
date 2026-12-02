@@ -90,6 +90,8 @@ from pathlib import Path
 SESSION_START_CONTEXT_HOOK_CMD = 'bash -c "agnes statusline --session-start 2>/dev/null ; true"'
 CONTENT_POLICY_HOOK_MARKER = "agnes hook content-policy"
 CONTENT_POLICY_HOOK_CMD = f'bash -c "{CONTENT_POLICY_HOOK_MARKER} 2>/dev/null ; true"'
+OPEN_ITEMS_HOOK_MARKER = "agnes hook open-items"
+OPEN_ITEMS_HOOK_CMD = f'bash -c "{OPEN_ITEMS_HOOK_MARKER} 2>/dev/null ; true"'
 SESSION_END_PUSH_HOOK_CMD = (
     'bash -c "( nohup agnes push --quiet --client claude-code --workspace . </dev/null >/dev/null 2>&1 & ) ; true"'
 )
@@ -106,6 +108,7 @@ _OUR_COMMAND_MARKERS = (
     "agnes mark-private",
     "agnes statusline",
     "agnes hook",
+    OPEN_ITEMS_HOOK_MARKER,
     "agnes init",
     "da sync",
 )
@@ -283,6 +286,7 @@ def install_claude_hooks(workspace: Path) -> None:
         "SessionEnd",
         [SESSION_END_PUSH_HOOK_CMD],
     )
+    _replace_or_add("Stop", [OPEN_ITEMS_HOOK_CMD])
 
     _install_statusline(cfg)
     _install_permissions(cfg)

@@ -2970,11 +2970,24 @@ def _fetch_and_write_rules(workspace: Path, errors: list[dict] | None = None) ->
         decisions = decisions_resp.json()
 
     approved = bundle.get("approved", []) or []
-    files = render_rule_files(bundle.get("mandatory", []) or [], approved, writer=WRITER_PULL, decisions=decisions)
+    page_info = bundle.get("pages") if isinstance(bundle.get("pages"), dict) else None
+    files = render_rule_files(
+        bundle.get("mandatory", []) or [],
+        approved,
+        writer=WRITER_PULL,
+        decisions=decisions,
+        pages=page_info,
+    )
     rules_dir = workspace / ".claude" / "rules"
     rule_count = write_rule_files(rules_dir, files)
     if rule_count if files else not any(rules_dir.glob("km_*.md")):
-        record_bundle(workspace, approved)
+        paged = [
+            {"id": ref[0], "revision": ref[1]}
+            for ref in (page_info or {}).get("refs") or []
+            if isinstance(ref, list | tuple) and len(ref) == 2
+        ]
+        seen = {(item.get("id"), item.get("revision")) for item in approved}
+        record_bundle(workspace, [*approved, *(ref for ref in paged if (ref["id"], ref["revision"]) not in seen)])
     return rule_count
 
 
@@ -3332,7 +3345,21 @@ def _write_access_policy_rules(manifest: dict, workspace: Path) -> int:
         "slice, not the whole table (the server also flags this per-response "
         "as `row_scope`). Before summarizing a result from one of these "
         "tables, state that qualification -- never present a count or "
-        "aggregate over one as an organization-wide figure.",
+        "aggregate over one as an organization-wide figure. When a "
+        "response lists a table under `row_scope.restricted_tables`, it is "
+        "restricted for this person: start with that, state no count or figure "
+        "from it (not even qualified), and never present its empty or zero result. "
+        "In a web chat the `query` tool and `agnes query` in Bash show a card by itself (Request access, or "
+        "only the restricted notice and package link when requests are not set up; "
+        "then never say they can request access, tell them to ask the people who "
+        "manage the data) only when the table "
+        "has a non-empty `request_access_packages`; then do not "
+        "repeat the package link. Otherwise give the package page link, or with no "
+        "package say they should ask the people who manage the data. For a source "
+        "refusal: when the output gives "
+        "a package page link, call `package_access_offer` in a web chat; when it gives "
+        "none, do not call it and say they should ask the people who manage the data, "
+        "without claiming which data packages they can see.",
         "",
     ]
     lines += [f"- `{name}`" for name in names]

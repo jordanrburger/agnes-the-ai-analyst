@@ -70,7 +70,10 @@ const IMPACT = {
 }
 
 function render(overrides: Record<string, unknown> = {}, path = '/admin/improvement/health') {
-  renderAt(path, { 'GET /api/memory/pipeline': () => json({ ...PIPELINE, ...overrides }) })
+  renderAt(path, {
+    'GET /api/memory/pipeline': () => json({ ...PIPELINE, ...overrides }),
+    'GET /api/memory/impact': () => json(IMPACT),
+  })
 }
 
 describe('/admin/improvement/health', () => {
@@ -99,9 +102,10 @@ describe('/admin/improvement/health', () => {
     expect(screen.getByText('$0.60')).toBeTruthy()
   })
 
-  it('shows a finished job as Finished with its time, not the raw status', async () => {
+  it('leaves a finished job unmarked and never shows the raw status', async () => {
     render()
-    expect(await screen.findByText('Finished')).toBeTruthy()
+    expect(await screen.findByText('Memory re-checks')).toBeTruthy()
+    expect(screen.queryByText('Finished')).toBeNull()
     expect(screen.queryByText('done')).toBeNull()
   })
 
@@ -170,30 +174,22 @@ describe('/admin/improvement/health', () => {
     expect(await screen.findByText('No job has run in the last 30 days.')).toBeTruthy()
   })
 
-  it('shows Is it running and Is it helping under one window when Improvement has five tabs', async () => {
-    renderAt(
-      '/admin/improvement/health',
-      {
-        'GET /api/memory/pipeline': () => json(PIPELINE),
-        'GET /api/memory/impact': () => json(IMPACT),
-      },
-      { isAdmin: true, memoryReview: { curator: true, metric_owner: false, five_tabs: true } },
-    )
+  it('shows Is it running and Is it helping under one window', async () => {
+    renderAt('/admin/improvement/health', {
+      'GET /api/memory/pipeline': () => json(PIPELINE),
+      'GET /api/memory/impact': () => json(IMPACT),
+    })
     expect(await screen.findByRole('heading', { name: 'Is it running' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Is it helping' })).toBeTruthy()
     expect(await screen.findByText('75% (6 of 8 decided)')).toBeTruthy()
     expect(screen.getByText('Signals stored, last 14 days')).toBeTruthy()
   })
 
-  it('sends an Impact link to the Is it helping section when Improvement has five tabs', async () => {
-    const router = renderAt(
-      '/admin/improvement/impact?days=30',
-      {
-        'GET /api/memory/pipeline': () => json(PIPELINE),
-        'GET /api/memory/impact': () => json(IMPACT),
-      },
-      { isAdmin: true, memoryReview: { curator: true, metric_owner: false, five_tabs: true } },
-    )
+  it('sends an Impact link to the Is it helping section', async () => {
+    const router = renderAt('/admin/improvement/impact?days=30', {
+      'GET /api/memory/pipeline': () => json(PIPELINE),
+      'GET /api/memory/impact': () => json(IMPACT),
+    })
     await waitFor(() => expect(router.state.location.pathname).toBe('/admin/improvement/health'))
     expect(router.state.matches.at(-1)?.search).toMatchObject({ days: 30 })
     expect(router.state.location.hash).toBe('helping')
@@ -239,43 +235,39 @@ describe('/admin/improvement/health', () => {
       items: [],
       items_total: 0,
     }
-    renderAt(
-      '/admin/improvement/health',
-      {
-        'GET /api/memory/pipeline': () =>
-          json({
-            ...PIPELINE,
-            honest_numbers: true,
-            judgement: [
-              {
-                signal_kind: 'user_taught',
-                approved_as_is: 25,
-                approved_edited: 0,
-                rejected: 0,
-                open: 0,
-                approved_auto: 22,
-                rejected_auto: 0,
-              },
-            ],
-          }),
-        'GET /api/memory/impact': () =>
-          json({
-            ...IMPACT,
-            honest_numbers: true,
-            items_delivered: 0,
-            items_reached: 2,
-            conversations_attributed: 2,
-            attributed_success_rate: 1,
-            proposals_decided: 31,
-            proposals_applied: 31,
-            proposals_applied_auto: 28,
-            proposals_rejected_auto: 0,
-            categories: [node],
-            topics: [small],
-          }),
-      },
-      { isAdmin: true, memoryReview: { curator: true, metric_owner: false, five_tabs: true } },
-    )
+    renderAt('/admin/improvement/health', {
+      'GET /api/memory/pipeline': () =>
+        json({
+          ...PIPELINE,
+          honest_numbers: true,
+          judgement: [
+            {
+              signal_kind: 'user_taught',
+              approved_as_is: 25,
+              approved_edited: 0,
+              rejected: 0,
+              open: 0,
+              approved_auto: 22,
+              rejected_auto: 0,
+            },
+          ],
+        }),
+      'GET /api/memory/impact': () =>
+        json({
+          ...IMPACT,
+          honest_numbers: true,
+          items_delivered: 0,
+          items_reached: 2,
+          conversations_attributed: 2,
+          attributed_success_rate: 1,
+          proposals_decided: 31,
+          proposals_applied: 31,
+          proposals_applied_auto: 28,
+          proposals_rejected_auto: 0,
+          categories: [node],
+          topics: [small],
+        }),
+    })
     expect(
       await screen.findByText('Conversations an item reached did worse in 1 place'),
     ).toBeTruthy()

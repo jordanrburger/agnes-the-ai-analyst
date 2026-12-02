@@ -24,6 +24,14 @@ def stored_session_turns(session: dict) -> list[dict]:
     )
 
 
+def projected_stored_turns(session: dict, allowed: frozenset[tuple[str, str]]) -> tuple[list[dict], str | None, bool]:
+    from src.session_sensitivity.projection import project_store_rows
+
+    rows, last, cut = project_store_rows(client_sessions_repo().events(session["id"]), allowed)
+    turns = legacy_turns(rows, client_session_id=session["client_session_id"], client=session["client"])
+    return turns, last, cut
+
+
 def owned_stored_session(legacy_keys: Iterable[str], user_id: str) -> dict | None:
     for key in legacy_keys:
         session = find_stored_session(key)

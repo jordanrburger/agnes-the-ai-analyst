@@ -93,6 +93,58 @@ for _route in list(router.routes):
 del _route
 
 
+class CollectionExtractJob(BaseModel):
+    job_id: str
+    status: str
+
+
+class CollectionExtractResult(CollectionExtractJob):
+    jobs: List[CollectionExtractJob]
+
+
+@router.post(
+    "/collections/{collection_id}/extract",
+    status_code=202,
+    response_model=CollectionExtractResult,
+    dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential)],
+)
+def graph_collection_extract(
+    collection_id: str, user: dict = Depends(require_admin_all_surface)
+) -> CollectionExtractResult:
+    from app.api.facts_run_options import facts_run_plan
+    from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
+    from src.facts.collection_scope import ledger_key, requires_reader_scope
+    from src.repositories import file_corpora_repo, use_pg
+    from src.sharepoint_access.connection_removal import collection_routed
+
+    if not use_pg():
+        raise HTTPException(status_code=501, detail="requires_postgres_backend")
+    if file_corpora_repo().get(collection_id) is None:
+        raise HTTPException(status_code=404, detail="collection_not_found")
+    if requires_reader_scope(collection_id):
+        raise HTTPException(status_code=409, detail="managed_document_graph_ingest_unavailable")
+    if collection_routed(collection_id):
+        raise HTTPException(status_code=409, detail={"error": "collection_fed_by_sharepoint"})
+    facts_run_plan(ledger_key(collection_id), None)
+    jobs = enqueue_facts_extraction_passes(ledger_key(collection_id))
+    if all(job["deduped"] for job in jobs):
+        raise HTTPException(
+            status_code=409, detail={"error": "facts_extraction_already_running", "job_id": jobs[0]["id"]}
+        )
+    user_id, _email = identity_for_audit(user)
+    log_safe(
+        user_id=user_id,
+        action="graph.collection.extract",
+        resource=f"collection:{collection_id}",
+        params={"jobs": len(jobs)},
+    )
+    return CollectionExtractResult(
+        job_id=jobs[0]["id"],
+        status=jobs[0]["status"],
+        jobs=[CollectionExtractJob(job_id=job["id"], status=job["status"]) for job in jobs],
+    )
+
+
 class AliasProvenanceRebuildRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -190,7 +242,7 @@ def graph_records_reconcile(
     kinds = (payload.kind,) if payload.kind else RECORD_KINDS
     try:
         result = run_reconcile(kinds=kinds, allow_large_delete=payload.allow_large_delete)
-    except RecordRouteOff:
+    except RecordRouteOff as exc:
         log_safe(user_id=user_id, action="graph.records.reconcile", params=audit, result="error.off")
         raise HTTPException(
             status_code=409,
@@ -198,13 +250,13 @@ def graph_records_reconcile(
                 "code": "record_route_off",
                 "hint": "Turn on graph.record_route and graph.source_anchors; document mode keeps this off.",
             },
-        )
-    except RecordReconcileBusy:
+        ) from exc
+    except RecordReconcileBusy as exc:
         log_safe(user_id=user_id, action="graph.records.reconcile", params=audit, result="error.in_progress")
         raise HTTPException(
             status_code=409,
             detail={"code": "record_reconcile_in_progress", "hint": "A sweep is running. Try again when it ends."},
-        )
+        ) from exc
     log_safe(
         user_id=user_id,
         action="graph.records.reconcile",
@@ -248,7 +300,7 @@ def graph_records_remove(
     refuse_agent_surface_credential(request)
     try:
         result = remove_records(body.kind)
-    except RecordSwitchOn:
+    except RecordSwitchOn as exc:
         log_safe(user_id=user_id, action="graph.records.remove", params=audit, result="error.switch_on")
         raise HTTPException(
             status_code=409,
@@ -256,13 +308,13 @@ def graph_records_remove(
                 "code": "record_switch_on",
                 "hint": "Turn off graph.record_skills_memory first, or the next sweep writes these back.",
             },
-        )
-    except RecordReconcileBusy:
+        ) from exc
+    except RecordReconcileBusy as exc:
         log_safe(user_id=user_id, action="graph.records.remove", params=audit, result="error.in_progress")
         raise HTTPException(
             status_code=409,
             detail={"code": "record_reconcile_in_progress", "hint": "A sweep is running. Try again when it ends."},
-        )
+        ) from exc
     log_safe(user_id=user_id, action="graph.records.remove", params=result)
     return RecordRemoveResult(**result)
 
@@ -311,16 +363,16 @@ def graph_organisations_review(
 
     try:
         return OrganisationReviewResult(**organisation_review(user, limit=limit))
-    except CallerCannotReadOrganisationList:
+    except CallerCannotReadOrganisationList as err:
         raise HTTPException(
             status_code=403,
             detail={"code": "organisation_list_not_readable", "hint": "You need read access to the Entity List table."},
-        )
+        ) from err
     except OrganisationListUnreadable as exc:
         raise HTTPException(
             status_code=409,
             detail={"code": "organisation_list_unreadable", "hint": f"The Entity List can't be read: {exc}."},
-        )
+        ) from exc
 
 
 MAX_MERGES_PER_REQUEST = 100

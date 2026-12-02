@@ -70,7 +70,7 @@ async def ingest_web_journeys(
 ) -> None:
     """Store a batch of client-measured journey samples.
 
-    A restricted principal (co-session / agent-session) is refused like every
+    A restricted principal (agent-session) is refused like every
     other chat-adjacent write — there is no per-caller meaning to a journey
     timing anyway, but the guard is cheap and consistent. The kill switch
     (``features.web_journey_metrics``) makes this a no-op 204 rather than a

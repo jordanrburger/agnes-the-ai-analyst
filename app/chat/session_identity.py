@@ -5,7 +5,7 @@ the narrower question every content-delivery seam has to ask before it writes
 text into a sandbox: *for which identity* is this marketplace tree, this set of
 corporate-memory rules, this catalog listing?
 
-Three answers, and the difference between them is the whole point:
+Two answers, and the difference between them is the whole point:
 
 - a plain solo conversation → the session user themselves;
 - a co-drive session → a ``SessionPrincipal`` carrying the live participants'
@@ -27,7 +27,7 @@ directory over, and sharing this resolver is what stops a third surface from
 learning it a third time.
 
 **Fail-closed.** Any resolution failure — a deleted agent row, an unresolvable
-owner, a co-session with no live participants — answers ``None``, which every
+owner — answers ``None``, which every
 caller must read as "deliver nothing", never as "deliver the un-narrowed
 caller's".
 """
@@ -44,7 +44,7 @@ def content_principal(session: Any, owner: dict[str, Any] | None) -> Any:
     """The identity this session's delivered content resolves for.
 
     Returns ``owner`` unchanged for a plain solo session, a restricted
-    principal for a co-session or a narrowing agent session, or ``None`` when
+    principal for a narrowing agent session, or ``None`` when
     the identity cannot be resolved (deliver nothing).
 
     Mirrors ``_mint_identity_jwt``'s decision exactly, so the text a sandbox
@@ -53,28 +53,13 @@ def content_principal(session: Any, owner: dict[str, Any] | None) -> Any:
     """
     if session is None or owner is None:
         return owner
-    if getattr(session, "is_co_session", False):
-        try:
-            from app.auth.session_principal import SessionPrincipal
-            from src.grant_intersection import compute_grant_intersection
-            from src.repositories import chat_session_participants_repo
+    from src.source_access.channel_reach import channel_principal, is_channel_session
 
-            # The same construction the co-session token resolver performs
-            # (`app.auth.pat_resolver`): live participants are the whole
-            # authority, no single owner.
-            participants = chat_session_participants_repo().get_session_participants(getattr(session, "id", ""))
-            participants = [p for p in participants if getattr(p, "left_at", None) is None]
-            if not participants:
-                return None
-            emails = [p.user_email for p in participants]
-            return SessionPrincipal(
-                session_id=getattr(session, "id", ""),
-                participant_user_ids=[p.user_id for p in participants],
-                participant_emails=emails,
-                intersection=compute_grant_intersection(emails),
-            )
+    if is_channel_session(session):
+        try:
+            return channel_principal(session, owner)
         except Exception:
-            logger.warning("session identity: co-session narrowing failed — resolving to nothing", exc_info=True)
+            logger.warning("session identity: channel narrowing failed — resolving to nothing", exc_info=True)
             return None
     agent_id = getattr(session, "agent_id", None)
     if not agent_id:
@@ -123,8 +108,6 @@ def _rides_owner_identity(session: Any, agent: dict[str, Any], owner: dict[str, 
 def session_narrows_the_caller(session: Any, owner: dict[str, Any] | None) -> bool:
     if session is None or owner is None:
         return False
-    if getattr(session, "is_co_session", False):
-        return True
     agent_id = getattr(session, "agent_id", None)
     if not agent_id:
         return False

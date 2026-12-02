@@ -176,6 +176,7 @@ def _nest(dotted, value):
         pytest.param("timeout_s", [59, 86401], id="timeout_s_out_of_range"),
         pytest.param("folder_reindex_timeout_s", [59, 86401, "900", True], id="folder_reindex_timeout_s_refused"),
         pytest.param("stall_after_s", [59, 86401], id="stall_after_s_out_of_range"),
+        pytest.param("retry_replay_budget_s", [59, 86401, "900", True], id="retry_replay_budget_s_refused"),
         pytest.param("crawl_overdue_alert_hours", [0, 721, "24", True], id="crawl_overdue_alert_hours_refused"),
         pytest.param("webhook_min_interval_s", [-1, 86401], id="webhook_min_interval_s_out_of_range"),
         pytest.param("webhook_min_interval_s", ["soon", True], id="webhook_min_interval_s_not_int"),
@@ -228,6 +229,7 @@ def test_run_knobs_out_of_range_or_wrong_type_are_refused(seeded_app, monkeypatc
         pytest.param("timeout_s", [60, 86400], id="timeout_s_boundaries"),
         pytest.param("folder_reindex_timeout_s", [60, 86400], id="folder_reindex_timeout_s_boundaries"),
         pytest.param("stall_after_s", [60, 86400], id="stall_after_s_boundaries"),
+        pytest.param("retry_replay_budget_s", [60, 86400], id="retry_replay_budget_s_boundaries"),
         pytest.param("crawl_overdue_alert_hours", [1, 720], id="crawl_overdue_alert_hours_boundaries"),
         pytest.param("webhook_min_interval_s", [0, 86400], id="webhook_min_interval_s_boundaries"),
         pytest.param("crawler.concurrency", [1, 32], id="crawler_concurrency_boundaries"),
@@ -314,6 +316,9 @@ def test_extraction_readiness_flips_after_a_web_save_no_restart(seeded_app, monk
     usable, err = _extraction_readiness()
     assert usable is False
     assert err["error"] == "extraction_disabled"
+    overview = client.get("/api/admin/data-sources/overview", headers=headers)
+    assert overview.status_code == 200, overview.text
+    assert overview.json()["sharepoint_available"] is False
 
     resp = client.post(
         "/api/admin/server-config",
@@ -326,6 +331,9 @@ def test_extraction_readiness_flips_after_a_web_save_no_restart(seeded_app, monk
     # write above is the only thing that changed.
     usable, err = _extraction_readiness()
     assert usable is True, err
+    overview = client.get("/api/admin/data-sources/overview", headers=headers)
+    assert overview.status_code == 200, overview.text
+    assert overview.json()["sharepoint_available"] is True
 
 
 def test_extraction_trigger_endpoint_picks_up_web_saved_switch(seeded_app, monkeypatch):
@@ -707,7 +715,7 @@ def test_run_knobs_are_known_fields_with_the_stages_own_defaults(seeded_app, mon
     assert facts["stream_every"] == {**facts["stream_every"], "kind": "int", "default": 0}
     assert facts["run_timeout_s"]["default"] == DEFAULT_STANDALONE_TIMEOUT_S
     assert facts["concurrency_passes"] == {**facts["concurrency_passes"], "kind": "int", "default": 4}
-    assert facts["transport"]["default"] == "sync"
+    assert facts["transport"]["default"] == "batch"
     assert facts["retry_mode"]["default"] == "on_gate_fail"
     assert facts["provider"] == {**facts["provider"], "kind": "string", "default": "inherit"}
     assert facts["vertex_region"] == {**facts["vertex_region"], "kind": "string", "default": ""}

@@ -33,6 +33,11 @@ SUPPLIER_STORE = "supplier_store_core_name"
 REUSED_FORMER_NAME = "reused_former_name"
 LEGAL_FORM_ONLY = "legal_form_only"
 SHARED_ACRONYM = "shared_acronym"
+REVERSED_PERSON = "reversed_person_name"
+REVERSED_ORGANISATION = "reversed_organisation_name"
+REVERSED_PLACE = "reversed_place_name"
+ROTATED_PRODUCT = "rotated_product_name_other_sku"
+ROTATED_ORGANISATION = "rotated_organisation_name"
 KINDS = (
     INITIAL_SURNAME,
     INITIAL_ONLY,
@@ -42,6 +47,11 @@ KINDS = (
     REUSED_FORMER_NAME,
     LEGAL_FORM_ONLY,
     SHARED_ACRONYM,
+    REVERSED_PERSON,
+    REVERSED_ORGANISATION,
+    REVERSED_PLACE,
+    ROTATED_PRODUCT,
+    ROTATED_ORGANISATION,
 )
 
 PLANT_PLACES = (
@@ -84,6 +94,15 @@ ACRONYM_SHAPES = (
     (("Tundra", "Trail"), ("Trail Sandal", "Tarp Shelter")),
 )
 SKU_SHAPES = (("Summit", "Rain Shell"), ("Ridge", "Base Layer"), ("Valley", "Dome Tent"), ("Alpine", "Headlamp"))
+PLANT_SWAPPABLE_NAMES = (("Ellis", "Morgan"), ("Grant", "Hayes"), ("Rowan", "Blake"), ("Lowry", "Pierce"))
+PLANT_ORGANISATION_WORDS = (("Quarry", "Ashcombe"), ("Ropeworks", "Dunmere"), ("Tannery", "Kelloway"))
+PLANT_PLACE_PAIRS = (("Ashcombe", "Kelloway"), ("Dunmere", "Pellbury"), ("Rookhurst", "Wendlow"))
+PLANT_ROTATED_ORGANISATIONS = (
+    ("Corrow", "Union", "Bank"),
+    ("Thistlebank", "Federal", "Looms"),
+    ("Marrick", "Mutual", "Trust"),
+)
+PLANT_ROTATED_PRODUCTS = (("Pellbury", "Approach Shoe"), ("Rookhurst", "Water Filter"), ("Wendlow", "Camp Chair"))
 
 
 @dataclass(frozen=True)
@@ -288,6 +307,50 @@ class _Planter:
             made = [self.supplier(f"{stem} {short}", (f"{stem} {short}", f"{stem} {long}")) for short, long in forms]
             self.pair(LEGAL_FORM_ONLY, made[0], made[1], stem)
 
+    def store(self, stem: str) -> Entity:
+        store = self.add(
+            Entity(
+                id=f"store:{slugify(stem + ' Store')}", type="store", name=f"{stem} Store", aliases=(f"{stem} Store",)
+            )
+        )
+        self.world.add_fact("region", store.id, value=self.rng.choice(REGIONS), audience="Ops")
+        sales = self.rng.randrange(400_000, 9_000_000, 500)
+        for year in FISCAL_YEARS:
+            self.world.add_fact("sales", store.id, value=sales, period=year, audience="Ops")
+            self.world.add_fact("rating", store.id, value=self.rng.randrange(30, 50) / 10, period=year, audience="Ops")
+            sales += self.rng.randrange(-200_000, 500_000, 500)
+        return store
+
+    def reversed_names(self) -> None:
+        names = list(PLANT_SWAPPABLE_NAMES)
+        self.rng.shuffle(names)
+        for first, second in names[:PAIRS_PER_KIND]:
+            a = self.staff(f"{first} {second}", (f"{first} {second}",))
+            b = self.staff(f"{second} {first}", (f"{second} {first}",))
+            self.pair(REVERSED_PERSON, a, b, f"{first} {second}")
+        for trade, place in PLANT_ORGANISATION_WORDS:
+            short, long = self.rng.choice(SUPPLIER_SUFFIXES)
+            a = self.supplier(f"{trade} of {place} {short}", (f"{trade} of {place} {short}", f"{trade} of {place}"))
+            b = self.supplier(f"{place} {trade} {long}", (f"{place} {trade} {long}", f"{place} {trade}"))
+            self.pair(REVERSED_ORGANISATION, a, b, f"{place} {trade}")
+        for first, second in PLANT_PLACE_PAIRS:
+            self.pair(REVERSED_PLACE, self.store(f"{first} {second}"), self.store(f"{second} {first}"), first)
+        for place, line in PLANT_ROTATED_PRODUCTS:
+            made = []
+            for name in (f"{place} {line}", f"{line} {place}"):
+                prefix = "".join(w[0] for w in name.split()).upper()
+                made.append(self.product(name, line, f"{prefix}-{self.digits()}"))
+            self.pair(ROTATED_PRODUCT, made[0], made[1], f"{place} {line}")
+        for place, word, trade in PLANT_ROTATED_ORGANISATIONS:
+            forms = self.rng.sample(SUPPLIER_SUFFIXES, 2)
+            made = [
+                self.supplier(f"{name} {short}", (f"{name} {short}", name, f"{name} {long}"))
+                for name, (short, long) in zip(
+                    (f"{place} {word} {trade}", f"{word} {trade} {place}"), forms, strict=True
+                )
+            ]
+            self.pair(ROTATED_ORGANISATION, made[0], made[1], f"{place} {word} {trade}")
+
 
 def plant_collisions(world: World, seed: int) -> list[Collision]:
     planter = _Planter(world, seed)
@@ -296,6 +359,7 @@ def plant_collisions(world: World, seed: int) -> list[Collision]:
     planter.acronyms()
     planter.skus()
     planter.suppliers()
+    planter.reversed_names()
     return planter.pairs
 
 

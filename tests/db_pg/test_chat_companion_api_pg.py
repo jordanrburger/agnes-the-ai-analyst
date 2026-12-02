@@ -739,20 +739,3 @@ def test_another_readers_bound_conversation_is_never_found(api):
     api["client"].app.dependency_overrides[get_current_user] = lambda: other
     assert _find_bound(api, "shr_cur") == []
 
-
-@pytest.mark.parametrize("on_engine", [True, False])
-def test_the_finder_refuses_a_row_the_engine_cannot_refresh(api, on_engine):
-    """The pin's instructions changed since the conversation was created. On
-    the kai-agent engine (which cannot refresh a running persona) every turn
-    would be refused with `companion_persona_changed`, so the finder says so
-    and the page starts a new conversation; a native provider respawns with
-    the new persona, so the row stays adoptable there."""
-    resp = _post_bound(api)
-    assert resp.status_code == 201, resp.text
-    api["client"].app.state.chat_manager._provider.provides_own_credentials = on_engine
-    api["state"]["agents"] = _AgentsRepo([_agent(system_prompt="You are someone else now.")])
-    (row,) = _find_bound(api, "shr_cur")
-    if on_engine:
-        assert row["artifact_chat"] == {"bound": True, "refused": "companion_persona_changed"}
-    else:
-        assert row["artifact_chat"] == {"bound": True}

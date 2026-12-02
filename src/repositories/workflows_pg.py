@@ -23,10 +23,15 @@ class WorkflowsPgRepository:
 
     def create_in(self, conn: Connection, artifact_id: str, owner_user_id: str, schema_version: int) -> None:
         artifact = conn.execute(
-            sa.text("SELECT owner_user_id, status FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}
+            sa.text("SELECT owner_user_id, status, import_state FROM artifacts WHERE id = :id FOR UPDATE"),
+            {"id": artifact_id},
         ).first()
-        owner = artifact[0] if artifact else owner_user_id
-        trashed = bool(artifact) and artifact[1] == "trashed"
+        if artifact is not None and artifact[2] is not None:
+            from src.workflows.errors import NotEligible
+
+            raise NotEligible("an artifact that is still being imported cannot become a workflow")
+        owner = artifact[0] if artifact is not None else owner_user_id
+        trashed = artifact is not None and artifact[1] == "trashed"
         conn.execute(
             sa.text(
                 "INSERT INTO workflows (artifact_id, owner_user_id, schema_version, paused_at, paused_reason) "
@@ -158,6 +163,20 @@ class WorkflowsPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
+    def version_outlines(self, pairs: list[tuple[str, int]]) -> dict[str, dict[str, Any]]:
+        if not pairs:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT v.artifact_id, v.definition->'do' AS steps, v.definition->'trigger' AS trigger "
+                    "FROM workflow_versions v WHERE (v.artifact_id, v.version_number) IN "
+                    "(SELECT * FROM unnest(CAST(:ids AS VARCHAR[]), CAST(:versions AS INTEGER[])))"
+                ),
+                {"ids": [a for a, _ in pairs], "versions": [int(n) for _, n in pairs]},
+            ).mappings()
+            return {str(r["artifact_id"]): {"steps": r["steps"], "trigger": r["trigger"]} for r in rows}
+
     def list_workflows_after(self, limit: int, after: tuple[Any, str] | None = None) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -167,7 +186,9 @@ class WorkflowsPgRepository:
                     "(SELECT MAX(v.version_number) FROM workflow_versions v WHERE v.artifact_id = w.artifact_id) "
                     "AS latest_version, "
                     "(SELECT a.version_number FROM workflow_activations a WHERE a.artifact_id = w.artifact_id "
-                    "AND a.state = 'active') AS active_version "
+                    "AND a.state = 'active') AS active_version, "
+                    "(SELECT a.authority_epoch FROM workflow_activations a WHERE a.artifact_id = w.artifact_id "
+                    "AND a.state = 'active') AS active_authority_epoch "
                     "FROM workflows w WHERE (CAST(:ts AS TIMESTAMPTZ) IS NULL "
                     "OR (w.updated_at, w.artifact_id) < (CAST(:ts AS TIMESTAMPTZ), CAST(:aid AS TEXT))) "
                     "ORDER BY w.updated_at DESC, w.artifact_id DESC LIMIT :limit"

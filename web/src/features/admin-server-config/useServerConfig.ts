@@ -1,9 +1,11 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { RestartState, SettingsChange, SettingValue } from '../../patterns/settingsParts'
 import { useCanEdit } from './access'
+import { valueOf } from './connections/shared'
 import {
+  GOOGLE_GROUP_SOURCE_QUERY_KEY,
   OVERVIEW_QUERY_KEY,
   patchFor,
   serverConfigApi,
@@ -19,7 +21,20 @@ export function useServerConfig(api: ApiClient) {
   const settings = useQuery({ queryKey: SETTINGS_QUERY_KEY, queryFn: client.settings })
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
+  const refresh = async () => {
+    await queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY })
+    const state = queryClient.getQueryState<SettingsResponse>(SETTINGS_QUERY_KEY)
+    const settled =
+      state?.status === 'success' && state.fetchStatus === 'idle' && !state.isInvalidated
+    const fresh = settled ? state.data : undefined
+    const skipped = new Set([hashKey(SETTINGS_QUERY_KEY)])
+    if (!fresh || valueOf(fresh, 'features.google_group_source') !== true)
+      skipped.add(hashKey(GOOGLE_GROUP_SOURCE_QUERY_KEY))
+    await queryClient.invalidateQueries({
+      queryKey: ['server-config'],
+      predicate: (q) => !skipped.has(q.queryHash),
+    })
+  }
 
   const save = async (changes: SettingsChange[], confirmations: string[]): Promise<string> => {
     const data = settings.data

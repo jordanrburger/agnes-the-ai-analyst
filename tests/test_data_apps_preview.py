@@ -235,6 +235,15 @@ class TestPreviewGrantEndpoint:
         r = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(env["other_pat"]))
         assert r.status_code == 403
 
+    def test_the_in_agnes_view_purpose_is_owner_only(self, preview_api_env):
+        env = preview_api_env
+        r = env["client"].post(
+            "/api/data-apps/dash/preview-grant", json={"purpose": "view"}, headers=_auth(env["grantee_pat"])
+        )
+        assert r.status_code == 403 and r.json()["detail"] == "preview_owner_only"
+        chat = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(env["grantee_pat"]))
+        assert chat.status_code == 200
+
     def test_missing_app_404s(self, preview_api_env):
         env = preview_api_env
         r = env["client"].post("/api/data-apps/does-not-exist/preview-grant", headers=_auth(env["owner_pat"]))

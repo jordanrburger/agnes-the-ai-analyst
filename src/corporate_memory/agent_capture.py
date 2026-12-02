@@ -36,11 +36,13 @@ def _lookback_start() -> datetime:
 def _shared_or_memory_off(thread_id: str) -> bool:
     from app.chat.agent_profile import memory_audience_is_public
 
+    from src.source_access.outside_text import session_is_outside_text
+
     session = chat_session_repo().get_session(thread_id)
     return (
         session is None
+        or session_is_outside_text(session)
         or bool(session.memory_off)
-        or bool(session.is_co_session)
         or memory_audience_is_public(session)
     )
 

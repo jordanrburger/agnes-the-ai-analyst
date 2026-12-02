@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 from urllib.parse import quote
@@ -13,7 +13,14 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.api.agent_topics import require_posting_session
-from app.api.agents_admin import CreateAgentRequest, create_agent_profile
+from app.api.agents_admin import (
+    CreateAgentRequest,
+    _own_computer,
+    agent_delete_fence,
+    create_agent_profile,
+    delete_agent_profile,
+    refuse_undeletable,
+)
 from app.api.agents_builder_shared import (
     _canonical_plugin_id,
     _classify_knowledge,
@@ -22,9 +29,11 @@ from app.api.agents_builder_shared import (
 from app.api.mcp_passthrough import _visible_passthrough_tools
 from app.api.mcp_policy import CallerAuthority, agent_principal_authority, caller_authority
 from app.auth.access import require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.auth.session_principal import AgentPrincipal
 from app.chat.agent_conversations import new_thread_session_id, require_conversations_enabled
+from src.agent_chat_setup.check_before import CHECK_BEFORE, with_check_before
+from src.agent_instruction_history import RevisionMeta
 from src.agent_chat_setup.names import generated_agent_name
 from src.agent_chat_setup.opening import seed_opening
 from src.agent_chat_setup.switch import require_enabled
@@ -33,7 +42,9 @@ from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human
 from src.repositories import (
     agent_action_policy_repo,
     agent_conversation_repo,
+    agent_runs_repo,
     agents_repo,
+    chat_channel_repo,
     chat_session_repo,
     idempotency_repo,
     mcp_sources_repo,
@@ -65,12 +76,14 @@ class ConversationalAgentRequest(BaseModel):
     description: str | None = Field(default=None, max_length=1000)
     role: str | None = Field(default=None, max_length=1000)
     tone: str | None = Field(default=None, max_length=200)
+    greeting: str | None = Field(default=None, max_length=1000)
+    check_before: str | None = Field(default=None, max_length=32)
     knowledge: list[str] = Field(default_factory=list, max_length=100)
     plugins: list[str] = Field(default_factory=list, max_length=100)
     connections: list[str] = Field(default_factory=list, max_length=100)
     template_entity_id: str | None = None
 
-    @field_validator("name", "instructions")
+    @field_validator("name", "instructions", "greeting", "check_before")
     @classmethod
     def blank_is_unset(cls, value: str | None) -> str | None:
         stripped = (value or "").strip()
@@ -85,6 +98,11 @@ class ConversationalAgentOut(BaseModel):
     url: str
     web_url: str | None = None
     created: bool
+
+
+class ConversationalAgentUndoOut(BaseModel):
+    agent_id: str
+    undone: bool
 
 
 def _err(code: str, status: int = 409) -> HTTPException:
@@ -111,6 +129,28 @@ def _human_owner(principal: tuple[str, str, str]) -> tuple[dict[str, Any], dict[
     except HumanTurnRefused as exc:
         raise _err(exc.code, 403) from exc
     return user, witness
+
+
+def _require_known_check_before(body: ConversationalAgentRequest) -> None:
+    if body.check_before is not None and body.check_before not in CHECK_BEFORE:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_check_before",
+                "message": f"check_before is one of: {', '.join(CHECK_BEFORE)}.",
+            },
+        )
+
+
+def _with_requested_check(agent: dict[str, Any], check_before: str | None, owner_id: str) -> dict[str, Any]:
+    if check_before is None:
+        return agent
+    current = str(agent.get("system_prompt") or "")
+    wanted = with_check_before(current, check_before)
+    if wanted == current:
+        return agent
+    agents_repo().update(agent["id"], revision=RevisionMeta(by=owner_id), system_prompt=wanted)
+    return agents_repo().get_by_id(agent["id"]) or agent
 
 
 def _require_name_for_stated_purpose(body: ConversationalAgentRequest) -> None:
@@ -247,8 +287,15 @@ def create_from_conversation(
     `key` identifies this creation within that human message; an identical retry returns the same agent
     and main conversation. Changed terms under the same key return `409 idempotency_conflict`.
     Requested resources must be available to both the human and the current agent session.
+    `greeting` is the sentence the new agent opens its conversation with. With `agent_opens_ready` on, the
+    conversation opens with the greeting alone (a default one when it is empty). Off, when `instructions`
+    already say what to check before acting (their last line), it opens with the greeting alone and asks
+    no setup questions; when only that check is open, the greeting leads the one question.
+    `check_before` (`writes`, `outside`, `deletes`, `every_step`) sets that check: it replaces any check
+    line in `instructions`; any other value answers `422 invalid_check_before`.
     No owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.
     """
+    _require_known_check_before(body)
     owner, witness = _human_owner(principal)
     owner_id = str(owner["id"])
     _validate_scope(owner_id, witness["agent_id"], authenticated, body.knowledge, body.plugins, body.connections)
@@ -323,7 +370,7 @@ def create_from_conversation(
         else:
             source_policy = _inherited_policy(witness["agent_id"], body.connections)
             payload = CreateAgentRequest(
-                **body.model_dump(exclude={"key", "name"}, exclude_unset=True),
+                **body.model_dump(exclude={"key", "name", "check_before"}, exclude_unset=True),
                 name=body.name or generated_agent_name(operation),
                 slug=slug,
                 status="draft",
@@ -341,6 +388,7 @@ def create_from_conversation(
                     owner_id, witness["agent_id"], authenticated, knowledge, plugins, connections
                 ),
             )
+        created = _with_requested_check(created, body.check_before, owner_id)
         _hold_lease(
             replay,
             key,
@@ -370,3 +418,71 @@ def create_from_conversation(
             response.status_code = 200
             result["created"] = False
         return result
+
+
+def _undo_creation(
+    agent_id: str, owner: dict[str, Any], audit_params: dict[str, Any], source_agent_id: str | None = None
+) -> dict[str, Any]:
+    agent = agents_repo().get_by_id(agent_id) if agent_id else None
+    if agent is None or agent.get("deleted_at") is not None or str(agent.get("owner_user_id")) != str(owner["id"]):
+        raise _err("agent_not_found", 404)
+    record = idempotency_repo().creation_record(str(owner["id"]), agent_id)
+    if record is None or (source_agent_id is not None and record["source_agent_id"] != source_agent_id):
+        raise _err("creation_not_undoable")
+    delete_unused_agent(agent_id, owner, {"undo_of": "agent.create", **audit_params})
+    return {"agent_id": agent_id, "undone": True}
+
+
+def agent_in_use(agent: dict[str, Any], owner: dict[str, Any]) -> bool:
+    agent_id = str(agent["id"])
+    return bool(
+        chat_session_repo().agent_was_used(agent_id)
+        or agent_runs_repo().list_for_agent(agent_id, limit=1)
+        or chat_channel_repo().list_channels_for_agent(agent_id)
+        or _own_computer(agent, owner) is not None
+    )
+
+
+def delete_unused_agent(
+    agent_id: str,
+    owner: dict[str, Any],
+    audit_params: dict[str, Any],
+    still_eligible: Callable[[dict[str, Any]], bool] | None = None,
+) -> None:
+    from app.api.agent_settings_changes import _agent_lock
+
+    with agent_delete_fence(agent_id), _agent_lock(agent_id):
+        agent = agents_repo().get_by_id(agent_id)
+        if agent is None or agent.get("deleted_at") is not None:
+            raise _err("agent_not_found", 404)
+        if agent_in_use(agent, owner) or (still_eligible is not None and not still_eligible(agent)):
+            raise _err("agent_in_use")
+        refuse_undeletable(agent)
+        agents_repo().soft_delete(agent_id)
+    delete_agent_profile(agent, owner, audit_params, soft_deleted=True)
+
+
+@router.post(
+    "/{agent_id}/undo", response_model=ConversationalAgentUndoOut, dependencies=[Depends(require_session_token)]
+)
+def undo_agent_creation(agent_id: str, user: dict = Depends(require_human_credential)) -> dict[str, Any]:
+    """Undo the creation of an agent made in chat, from the owner's browser, where the created-agent card offers it. The agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after a creation made in chat by any of the owner's agents (`409 creation_not_undoable` otherwise), and only while nobody has written to the new agent in any conversation, it sits in no channel, it has no computer and it has not run (`409 agent_in_use`). Anyone but the owner gets `404 agent_not_found`."""
+    owner = users_repo().get_by_id(str(user["id"]))
+    if owner is None or owner.get("active") is False:
+        raise _err("agent_not_found", 404)
+    return _undo_creation(agent_id, owner, {"undone_via": "card"})
+
+
+@router.post("/{agent_id}/undo-in-chat", response_model=ConversationalAgentUndoOut)
+def undo_agent_creation_in_chat(
+    agent_id: str,
+    principal: tuple[str, str, str] = Depends(require_posting_session),
+) -> dict[str, Any]:
+    """Undo the creation of an agent from the owner's live chat, when the person takes it back in this turn: the agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after the agent of this chat made it (`409 creation_not_undoable` for any other agent), and only while nobody has written to the new agent in any conversation, it sits in no channel, it has no computer and it has not run (`409 agent_in_use`). `403 not_your_agent` from a chat with an agent someone else owns; `403 human_turn_required` from a scheduled, triggered or delegated run; `404 agent_not_found` for an agent the person does not own."""
+    owner, witness = _human_owner(principal)
+    return _undo_creation(
+        agent_id,
+        owner,
+        {"undone_via": "chat", "session_id": principal[0], "via_agent_id": witness["agent_id"]},
+        source_agent_id=witness["agent_id"],
+    )

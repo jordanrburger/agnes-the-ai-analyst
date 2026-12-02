@@ -1,23 +1,8 @@
-"""Creating an out-of-domain account warns, and deliberately does not refuse.
-
-`app/api/users.py` never read `get_allowed_domains()`, so on an instance with
-`auth.allowed_domain` set an admin could create an account, complete the whole
-invite flow and tick the setup checklist for someone who can never sign in.
-
-It warns rather than refuses on purpose: Google, Microsoft and the magic-link
-provider all enforce the allowlist, but `keboola`, `password` and `sso` do
-not, so an out-of-domain account is legitimate on an instance offering one of
-those. Refusing would break that configuration.
-"""
-
 import pytest
 
 
 @pytest.fixture
 def client(seeded_app):
-    """`POST /api/users` is admin-gated, so this needs a real admin token —
-    an unauthenticated client returns 401 and every assertion on the body
-    passes vacuously."""
     c = seeded_app["client"]
     c.headers.update({"Authorization": f"Bearer {seeded_app['admin_token']}"})
     return c
@@ -29,37 +14,62 @@ def _allow(monkeypatch, domains):
     monkeypatch.setattr(ic, "get_allowed_domains", lambda: domains)
 
 
-class TestDomainWarning:
-    def test_an_out_of_domain_address_is_still_created(self, client, monkeypatch):
-        """Warn, never refuse — some providers do not check the domain."""
+def _exists(client, email):
+    return any(u["email"] == email for u in client.get("/api/users", params={"search": email}).json())
+
+
+class TestOutsideDomainConfirmation:
+    def test_an_out_of_domain_address_is_refused_until_confirmed(self, client, monkeypatch):
         _allow(monkeypatch, ["acme.com"])
         r = client.post("/api/users", json={"email": "x@elsewhere.com", "name": "X"})
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "outside_domain_needs_confirmation"
+        assert r.json()["detail"]["allowed_domains"] == ["acme.com"]
+        assert not _exists(client, "x@elsewhere.com")
+
+    def test_a_confirmed_out_of_domain_address_is_created_with_a_warning(self, client, monkeypatch):
+        _allow(monkeypatch, ["acme.com"])
+        r = client.post(
+            "/api/users",
+            json={"email": "y@elsewhere.com", "name": "Y", "confirm_outside_domain": True},
+        )
         assert r.status_code == 201
+        assert r.json()["domain_warning"]
 
-    def test_it_carries_a_warning_naming_the_allowed_domains(self, client, monkeypatch):
+    def test_a_token_cannot_confirm_an_out_of_domain_address(self, client, monkeypatch):
         _allow(monkeypatch, ["acme.com"])
-        body = client.post("/api/users", json={"email": "y@elsewhere.com", "name": "Y"}).json()
-        assert body.get("domain_warning")
-        assert "acme.com" in body["domain_warning"]
+        pat = client.post("/auth/tokens", json={"name": "cli", "expires_in_days": 1}).json()["token"]
+        r = client.post(
+            "/api/users",
+            json={"email": "z@elsewhere.com", "name": "Z", "send_invite": True, "confirm_outside_domain": True},
+            headers={"Authorization": f"Bearer {pat}"},
+        )
+        assert r.status_code == 403
+        assert r.json()["detail"]["code"] == "interactive_session_required"
+        assert not _exists(client, "z@elsewhere.com")
 
-    def test_the_warning_says_what_will_not_work(self, client, monkeypatch):
-        """A bare "outside the allowlist" leaves the admin to guess the effect."""
+    def test_a_token_cannot_activate_an_out_of_domain_account(self, client, monkeypatch):
         _allow(monkeypatch, ["acme.com"])
-        body = client.post("/api/users", json={"email": "z@elsewhere.com", "name": "Z"}).json()
-        assert "sign in" in body["domain_warning"].lower()
+        created = client.post(
+            "/api/users",
+            json={"email": "w@elsewhere.com", "name": "W", "confirm_outside_domain": True},
+        ).json()
+        assert client.post(f"/api/users/{created['id']}/deactivate").status_code == 200
+        pat = client.post("/auth/tokens", json={"name": "cli", "expires_in_days": 1}).json()["token"]
+        refused = client.post(f"/api/users/{created['id']}/activate", headers={"Authorization": f"Bearer {pat}"})
+        assert refused.status_code == 403
+        assert refused.json()["detail"]["code"] == "interactive_session_required"
+        assert client.get(f"/api/users/{created['id']}").json()["active"] is False
+        assert client.post(f"/api/users/{created['id']}/activate").status_code == 200
 
-    def test_an_in_domain_address_is_not_warned_about(self, client, monkeypatch):
+    def test_an_in_domain_address_needs_no_confirmation(self, client, monkeypatch):
         _allow(monkeypatch, ["acme.com"])
-        body = client.post("/api/users", json={"email": "ok@acme.com", "name": "OK"}).json()
-        assert body.get("domain_warning") is None
+        r = client.post("/api/users", json={"email": "Mixed@ACME.com", "name": "M"})
+        assert r.status_code == 201
+        assert r.json().get("domain_warning") is None
 
-    def test_the_check_is_case_insensitive(self, client, monkeypatch):
-        _allow(monkeypatch, ["acme.com"])
-        body = client.post("/api/users", json={"email": "Mixed@ACME.com", "name": "M"}).json()
-        assert body.get("domain_warning") is None
-
-    def test_no_allowlist_means_no_warning(self, client, monkeypatch):
-        """The default instance pins no domain; every address is legitimate."""
+    def test_no_allowlist_means_no_confirmation(self, client, monkeypatch):
         _allow(monkeypatch, [])
-        body = client.post("/api/users", json={"email": "any@wherever.io", "name": "A"}).json()
-        assert body.get("domain_warning") is None
+        r = client.post("/api/users", json={"email": "any@wherever.io", "name": "A"})
+        assert r.status_code == 201
+        assert r.json().get("domain_warning") is None

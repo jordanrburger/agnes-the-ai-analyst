@@ -12,6 +12,7 @@ from app.artifacts.access import require_artifacts_enabled
 from app.cursor import MAX_OFFSET
 from src.artifacts.embeds import publish_notices
 from src.artifacts.errors import ArtifactError
+from src.brain_pages.access import require_version_shown
 
 router = APIRouter(
     prefix="/api/artifacts",
@@ -179,6 +180,7 @@ def read_page(
     svc: Any = Depends(_pages),
 ) -> dict:
     try:
+        require_version_shown(user[0], user[1], version)
         return svc.read(
             actor=_actor(user[0], level=user[2]),
             artifact_id=artifact_id,
@@ -349,6 +351,7 @@ class SectionFrame(BaseModel):
     status: Literal["ok", "no_source", "too_many"]
     source_sha256: str | None = None
     parser_version: int
+    source_kind: Literal["markdown", "html_companion", "composed_reading"] | None = None
 
 
 class PageOutline(SectionFrame):
@@ -427,6 +430,7 @@ def page_outline(
     editor: Any = Depends(_sections),
 ) -> dict:
     try:
+        require_version_shown(user[0], user[1], version)
         return editor.outline(
             actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id, version=version
         )
@@ -446,6 +450,7 @@ def read_section(
     editor: Any = Depends(_sections),
 ) -> dict:
     try:
+        require_version_shown(user[0], user[1], version)
         return editor.read(
             actor=_actor(user[0], level=user[2]),
             artifact_id=artifact_id,

@@ -20,6 +20,12 @@ def _decisions_switch() -> bool:
     return get_company_decisions_enabled()
 
 
+def _people_switch() -> bool:
+    from src.people.switch import people_enabled
+
+    return people_enabled()
+
+
 @dataclass(frozen=True)
 class OffFeature:
     name: str
@@ -54,9 +60,6 @@ FEATURES: dict[str, OffFeature] = {
     "issue_reports": OffFeature(
         "Reports", "Report a wrong answer or a problem and follow it to a fix.", "issue_reports"
     ),
-    "mcp_connector_ui": OffFeature(
-        "Editor connection", "Connect your code editor or desktop assistant to Agnes.", "mcp_connector_ui"
-    ),
     "data_apps": OffFeature("Apps", "Interactive tools built on your data, shared with your team.", "data_apps"),
     "sharepoint": OffFeature(
         "SharePoint extraction", "Documents from SharePoint, extracted and kept in sync for Agnes.", "sharepoint"
@@ -79,6 +82,11 @@ FEATURES: dict[str, OffFeature] = {
         "Whether session telemetry is being refused, kept up with and complete.",
         "telemetry_health",
     ),
+    "artifact_data_approvals": OffFeature(
+        "Data approvals",
+        "Who an admin allowed the live data of which artifact.",
+        "artifact_data_approvals",
+    ),
     "open_counts": OffFeature(
         "App usage",
         "How often each app is opened and by how many people.",
@@ -91,7 +99,16 @@ FEATURES: dict[str, OffFeature] = {
         "service_accounts_v2",
     ),
     "wallet": OffFeature(
-        "Wallet", "Budgets and purchases of paid data and tools, in one place.", "wallet", lambda: _wallet_available()
+        "Agent Wallet",
+        "Budgets and purchases of paid data and tools, in one place.",
+        "wallet",
+        lambda: _wallet_available(),
+    ),
+    "people": OffFeature(
+        "People", "Who is who, whom they report to and what they answer for.", "people", _people_switch
+    ),
+    "directory": OffFeature(
+        "Directory", "Where people sit in the company: imports, admin edits and the directory sync.", "directory"
     ),
 }
 
@@ -110,10 +127,11 @@ def _switch_on(name: str) -> bool:
 def _wallet_available() -> bool:
     if _switch_on("wallet"):
         return True
+    from app.auth.access import _any_wallet_exists
     from src.repositories import RequiresPostgresBackend, wallet_repo
 
     try:
-        return bool(wallet_repo().any_wallet_exists())
+        return _any_wallet_exists(wallet_repo())
     except RequiresPostgresBackend:
         return False
 

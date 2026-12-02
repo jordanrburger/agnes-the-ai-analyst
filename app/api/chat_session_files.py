@@ -44,54 +44,31 @@ Scope and posture:
   and previewed with no live sandbox involved at all. The sandbox is still
   consulted and still WINS for anything it holds — it has the fresher bytes
   and it also holds files outside ``outputs/``, which are never harvested —
-  but it is a fallback now, not the source of truth. An engine outage
-  degrades to the harvested copies instead of a 502; only a session with
-  nothing harvested still surfaces the outage.
-- **Provider-gated.** The host walk above is only correct for providers
-  whose sandbox works directly on the host session dir (``docker``). Under
-  ``chat.provider: kai-agent`` — the default — the agent runs in the
-  engine's own remote sandbox and its files never land on this host, while
-  the host session dir still exists and holds nothing but workspace-template
-  symlinks (``prepare_session_dir`` runs for every provider). Walking it
-  would list hundreds of template files that are not session output, so
-  engine-backed sessions never touch the host walk: they answer with
-  ``source="engine"`` and either the engine's actual sandbox files (proxied
-  via ``app.chat.kai_engine_files``) or ``supported=false`` when the engine
-  exposes no files channel for the chat.
+  but it is a fallback now, not the source of truth.
 """
 
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import logging
 import mimetypes
 import os
 import stat
 import time
-from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
-import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from starlette.background import BackgroundTask
 
 from app.api.artifacts_models import ArtifactOut
 from app.auth.access import require_chat_access
 from app.chat.artifact_harvest import sanitize_filename
-from app.chat.kai_engine_files import (
-    ENGINE_SANDBOX_PROVIDERS,
-    EngineFilesUnavailable,
-    EngineFileTooLarge,
-    fetch_engine_file_bytes,
-    fetch_engine_listing,
-    open_engine_download,
-)
 from app.chat.sandbox_uploads import visible_upload_paths
 from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.thumbnail_gate import GateSaturated, ThumbnailGate
@@ -114,78 +91,9 @@ from src.source_access import session_audience
 
 logger = logging.getLogger(__name__)
 
+_DARWIN_MAXPATHLEN = 1024
+
 router = APIRouter(prefix="/api/chat", tags=["chat"])
-
-#: Chat ids whose engine-listing failure has already logged a full
-#: traceback this process. The Files panel polls a live session every few
-#: seconds, so an outage lasting minutes used to write one full traceback
-#: PER POLL for the identical stack (observed live: 8 and 3 occurrences
-#: across two sessions in one evening) — the stack carries no new
-#: information on the second poll onward, so only the first occurrence for
-#: a given chat id gets one; later polls still warn, just without repeating
-#: it. Bounded FIFO (oldest-inserted evicted first) so a long-running
-#: process accumulating many distinct failing sessions cannot grow this
-#: without limit.
-_ENGINE_LISTING_FAILURE_LOGGED: OrderedDict[str, None] = OrderedDict()
-_ENGINE_LISTING_FAILURE_LOGGED_MAX = 512
-
-
-# There used to be a per-base-URL memo here, fed by "a chat that HAS a
-# sandbox got a `None` listing ⇒ the engine lacks the files channel". It was
-# wrong: a legacy `chat_<hex>` session (minted before the instance's
-# provider switched to `kai-agent`) carries a `sandbox_id` too —
-# `KaiEngineProvider._handle` mints a (dead) handle for a malformed legacy
-# id, and the manager persists every spawned handle before the engine ever
-# creates a chat — so "this chat has a sandbox" does not mean "this `None`
-# is the ENGINE speaking about itself". It can just as easily be that one
-# chat's id, or a chat the engine has never heard of, neither of which says
-# anything about the engine's capability. One legacy chat 400ing at its
-# root used to brand the whole engine unsupported and hand every later,
-# unrelated sandboxless chat a false "upgrade your engine" warning.
-#
-# The engine's own 404 body for an unknown chat happens to be a distinct,
-# structured shape today (`{"error": {"type": "KaiError", ...}}`), which
-# looks like it could discriminate "this chat" from "this engine" without
-# relying on `sandbox_id` at all. It was deliberately not used for that:
-# sniffing an error body to prove a NEGATIVE is the same mistake relocated
-# one layer down — a future engine version that changes that shape (with no
-# reason to know this client depends on it) would misclassify a plain
-# "chat not found" as "route absent" and reintroduce this exact bug class
-# under a discriminator that looked sound today.
-#
-# The asymmetry is the actual fix: a successful listing PROVES the channel
-# exists; no failure — 400, 404, malformed id, unknown chat, or a genuinely
-# missing route — proves it does not, because nothing here can tell those
-# apart with certainty. So capability is only ever recorded in the direction
-# that can be proven, which means there is nothing left worth caching: the
-# unproven state and the "prove it" default below are the same value
-# (`True`), so a memo that could only ever agree with its own default would
-# just be a second mechanism for one fact. See `list_session_files` for what
-# an individual chat's own request still answers when IT has a sandbox and
-# ITS OWN listing fails — that per-request answer is unaffected by any of
-# this and never was the bug.
-
-
-def _engine_listing_recovered(chat_id: str) -> None:
-    """Forget ``chat_id``'s suppression after a listing succeeds.
-
-    Without this the first outage silences the traceback for the rest of the
-    process: a later, unrelated failure for the same chat would log only the
-    one-line warning, and the stack that explains it would never be written.
-    """
-    _ENGINE_LISTING_FAILURE_LOGGED.pop(chat_id, None)
-
-
-def _first_engine_listing_failure(chat_id: str) -> bool:
-    """``True`` the first time this chat id's listing failure is seen this
-    process, ``False`` for every later call with the same id."""
-    first = chat_id not in _ENGINE_LISTING_FAILURE_LOGGED
-    _ENGINE_LISTING_FAILURE_LOGGED[chat_id] = None
-    _ENGINE_LISTING_FAILURE_LOGGED.move_to_end(chat_id)
-    while len(_ENGINE_LISTING_FAILURE_LOGGED) > _ENGINE_LISTING_FAILURE_LOGGED_MAX:
-        _ENGINE_LISTING_FAILURE_LOGGED.popitem(last=False)
-    return first
-
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -211,16 +119,7 @@ _SKIP_DIR_NAMES = _PRIVATE_ROOT_NAMES | frozenset({".git", "node_modules", "__py
 #: was never going to be reachable there either. The workspace prompt now
 #: tells the agent to write deliverables to ``outputs/`` instead.
 #:
-#: This set is deliberately the SHIPPED inventory and nothing more, unlike
-#: the engine walk (``app/chat/kai_engine_files.py``), which derives its set
-#: from the template it packs. The two differ because what lands in the
-#: session differs: ``WorkdirManager.prepare_session_dir`` links exactly these
-#: entries into a host session dir, so an operator's own top-level tree (a
-#: ``docs/`` the ``initial_workspace`` ships) never appears there — and when a
-#: name like ``docs/`` DOES appear at the top of a host session, the turn
-#: created it, and it is the deliverable this listing exists to show. The
-#: engine sandbox, by contrast, receives the whole template tarball, the
-#: operator's own trees included, which is why it needs the wider set.
+
 _TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 #: Deliverables live here by convention (the workspace prompt says so, and the
@@ -427,92 +326,11 @@ def _deck_state(chat_id: str, rel: str, name: str, key: str) -> DeckPreviewRespo
     return None
 
 
-# ---------------------------------------------------------------------------
-# Provider gating
-# ---------------------------------------------------------------------------
-
-#: Providers whose sessions run in a remote engine sandbox: their files are
-#: never on this host, so the routes below must not walk the host session dir
-#: for them. Mirrors the provider-branching resolver pattern of
-#: ``app.chat.skills_catalog.marketplace_delivery``. Defined once in
-#: ``app.chat.kai_engine_files`` and shared with the turn-end harvest, so the
-#: browse surface and the harvest surface can never disagree about which
-#: provider keeps its files in the engine.
-_ENGINE_SANDBOX_PROVIDERS = ENGINE_SANDBOX_PROVIDERS
-
-
-def _files_source(chat_config: object, sandbox_id: str | None = None) -> str:
-    """``"host"`` or ``"engine"`` — where this instance's session files live.
-
-    Defensive ``getattr`` on purpose: a config double without ``provider``
-    (and a MagicMock-style object) must resolve to the local, no-outbound-HTTP
-    host path — the same duck-typed-double rule the provider capability flags
-    follow (see tests/test_kai_engine_provider.py).
-    """
-    if str(getattr(chat_config, "provider", "")) == "docker":
-        return "host"
-    if isinstance(sandbox_id, str):
-        if sandbox_id.startswith("kai-engine:"):
-            return "engine"
-        if sandbox_id.startswith("agnes-chatsbx-"):
-            return "host"
-    provider = str(getattr(chat_config, "provider", "") or "").strip().lower()
-    return "engine" if provider in _ENGINE_SANDBOX_PROVIDERS else "host"
-
-
-@dataclass(frozen=True)
-class _SessionFilesConfig:
-    base: object
-    provider: str
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.base, name)
-
-
-def config_for_session_files(chat_config: object, sandbox_id: str | None) -> object:
-    source = _files_source(chat_config, sandbox_id)
-    if source == _files_source(chat_config):
-        return chat_config
-    return _SessionFilesConfig(chat_config, "kai-agent" if source == "engine" else "docker")
-
-
 def _chat_config(request: Request):
     """One definition of "the chat config", shared with the skills catalog."""
     from app.api.chat import _chat_config_for_delivery
 
-    cfg = _chat_config_for_delivery(request)
-    return config_for_session_files(cfg, getattr(request.state, "chat_files_sandbox_id", None))
-
-
-#: Test seam: swaps the engine HTTP transport (httpx.ASGITransport onto the
-#: stub app / MockTransport) — same injection idea as KaiEngineProvider's
-#: ``transport=`` constructor arg, adapted to a module without a constructor.
-_ENGINE_TRANSPORT: httpx.AsyncBaseTransport | None = None
-
-#: Hard ceiling on one proxied engine download. The engine enforces its own
-#: (smaller) cap; this bounds the proxy even against a misbehaving engine.
-_MAX_PROXY_DOWNLOAD_BYTES = 100 * 1024 * 1024
-
-
-def _engine_base_url(chat_config: object) -> str:
-    url = str(getattr(chat_config, "kai_agent_url", "") or "").strip()
-    if not url:
-        # provider says kai-agent but no engine URL — operator misconfig.
-        raise _engine_unavailable_502()
-    return url
-
-
-def _engine_unavailable_502() -> HTTPException:
-    return HTTPException(status_code=502, detail={"kind": "engine_files_unavailable"})
-
-
-async def _engine_token(user: dict, chat_id: str) -> str:
-    """Session JWT for the engine calls — the provider's own mint, off-loop
-    (it is synchronous and does a repo write; its 503 propagates as-is)."""
-    from app.api.kai import mint_engine_session_token
-
-    token, _expires = await asyncio.to_thread(mint_engine_session_token, user["email"], chat_id)
-    return token
+    return _chat_config_for_delivery(request)
 
 
 # ---------------------------------------------------------------------------
@@ -532,8 +350,6 @@ class SessionFileEntry(BaseModel):
 class SessionFilesResponse(BaseModel):
     files: list[SessionFileEntry]
     truncated: bool
-    #: Where the listing came from: "host" (docker session dir) or "engine"
-    #: (the kai-agent engine's remote sandbox).
     source: str = "host"
     #: False when THIS request's engine listing came back empty-handed (a
     #: chat id the engine could not serve, or a route it does not have) —
@@ -663,7 +479,7 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
-        raise HTTPException(status_code=403, detail="co_session cannot browse session files")
+        raise HTTPException(status_code=403, detail="restricted principal cannot browse session files")
     try:
         validate_chat_session_id(chat_id)
     except ValueError:
@@ -804,10 +620,6 @@ def _chat_upload_entries(email: str, chat_id: str) -> list[dict]:
     ]
 
 
-def _in_output_subfolder(path: str) -> bool:
-    return path.startswith(_OUTPUTS_PREFIX) and "/" in path[len(_OUTPUTS_PREFIX) :]
-
-
 def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     """Collect files reachable from the session dir (symlinks followed while
     they stay inside the containment bases), deliverables first, capped.
@@ -852,6 +664,8 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
         dirs[:] = kept_dirs
 
         for fname in files:
+            if at_top and fname == "runner.py":
+                continue
             if scanned >= _MAX_SCAN_FILES:
                 truncated = True
                 break
@@ -1089,26 +903,7 @@ async def list_session_files(
     their deliverables), skipping machine noise (``.git``, ``__pycache__``,
     …) and anything resolving outside your own session/workspace. Returns at
     most 300 entries, deliverables first; ``truncated`` reports when more
-    existed. Sessions on an engine-sandbox provider (``kai-agent``) never
-    walk the host dir — see the module docstring; they report
-    ``source="engine"``.
-
-    An engine-sandbox session with no ``sandbox_id`` yet (a brand-new chat,
-    or one whose sandbox was torn down) never asks the engine at all: this
-    route is polled the instant a conversation opens, well before the first
-    turn can mint a sandbox, and the engine has no way to know a chat id it
-    has never seen — every such poll used to land a "chat not found" 404 on
-    the engine's own log for no reason. The answer is the same shape a 404
-    from the engine gives today, just without the round trip.
-
-    ``supported`` in that no-sandbox answer is always ``True`` — not a claim
-    that this engine is known to expose the files channel, but the honest
-    absence of a claim that it does not. Nothing available before a sandbox
-    exists can establish the negative (see the block comment above
-    ``_ENGINE_LISTING_FAILURE_LOGGED``), so the drawer shows "no files here
-    yet" rather than an unearned "upgrade your engine" warning. A genuinely
-    outdated engine still surfaces that warning honestly once THIS chat has
-    its own sandbox and its own listing fails — see ``_list_engine_files``.
+    existed.
     """
     user, session = await asyncio.to_thread(_owned_session_and_row_or_404, request, chat_id, user)
     cfg = _chat_config(request)
@@ -1118,13 +913,9 @@ async def list_session_files(
 async def list_files_for_chat(
     user: dict, chat_id: str, cfg: object, *, sandbox_id: str | None, live: bool = True
 ) -> SessionFilesResponse:
-    """Engine/host branch shared by the web chat file browser
+    """Listing shared by the web chat file browser
     (:func:`list_session_files`) and the agent-job files route
-    (``app.api.agent_runtime.list_agent_job_files``) — the two call sites
-    must never independently decide where a session's files live, which is
-    exactly the discrepancy Devin Review flagged on #3082: the job route
-    originally always walked the host dir, so a job running on the
-    ``kai-agent`` engine listed nothing while its run was still in flight.
+    (``app.api.agent_runtime.list_agent_job_files``).
 
     ``sandbox_id`` is the caller's own lookup (a session row's field for the
     web route, the job's session row for the job route) — this function does
@@ -1133,99 +924,9 @@ async def list_files_for_chat(
     harvested = await asyncio.to_thread(_harvested_entries, chat_id)
     uploads = await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id)
     stored = uploads + harvested
-    if _files_source(cfg, sandbox_id) == "engine":
-        if not live:
-            return _merge_harvested(
-                SessionFilesResponse(files=[], truncated=False, source="engine", supported=True),
-                stored,
-            )
-        if not sandbox_id:
-            # Still validate the engine URL: a provider misconfiguration
-            # (kai-agent with no kai_agent_url) is a fixed fact about this
-            # instance, not a capability guess, and must surface even before
-            # any chat has a sandbox.
-            _engine_base_url(cfg)
-            return _merge_harvested(
-                SessionFilesResponse(files=[], truncated=False, source="engine", supported=True),
-                stored,
-            )
-        try:
-            live = await _list_engine_files(user, chat_id, cfg)
-            _engine_listing_recovered(chat_id)
-        except HTTPException as exc:
-            if exc.status_code != 503:
-                raise
-            return _merge_harvested(
-                SessionFilesResponse(files=[], truncated=False, source="engine", supported=True),
-                stored,
-            )
-        except EngineFilesUnavailable:
-            # The traceback is identical every poll of the same outage, so
-            # only the first one for this chat id is worth its weight in
-            # the log — see _first_engine_listing_failure.
-            loud = _first_engine_listing_failure(chat_id)
-            repeat_note = "" if loud else " (repeat poll, traceback suppressed — see the first occurrence)"
-            if not harvested:
-                logger.warning(
-                    "chat_session_files: engine listing unavailable for session %s%s",
-                    chat_id,
-                    repeat_note,
-                    exc_info=loud,
-                )
-                raise _engine_unavailable_502() from None
-            logger.warning(
-                "chat_session_files: engine listing unavailable for session %s — serving %d stored file(s)%s",
-                chat_id,
-                len(stored),
-                repeat_note,
-                exc_info=loud,
-            )
-            live = SessionFilesResponse(files=[], truncated=False, source="engine", supported=False)
-        return _merge_harvested(live, stored)
     files, truncated = await asyncio.to_thread(_walk_session_files, user["email"], chat_id)
     host = SessionFilesResponse(files=[SessionFileEntry(**f) for f in files], truncated=truncated)
     return _merge_harvested(host, stored)
-
-
-async def _list_engine_files(user: dict, chat_id: str, cfg: object) -> SessionFilesResponse:
-    """Proxy the listing from the engine's sandbox file browser.
-
-    Raises :class:`EngineFilesUnavailable` rather than mapping it to a 502
-    here: whether an unreachable engine is fatal depends on what has been
-    harvested for this session, which only the caller knows.
-    """
-    token = await _engine_token(user, chat_id)
-    listing = await fetch_engine_listing(
-        base_url=_engine_base_url(cfg),
-        chat_id=chat_id,
-        token=token,
-        max_files=_MAX_LIST_FILES,
-        transport=_ENGINE_TRANSPORT,
-    )
-    if listing is None:
-        # This chat's own listing came back empty-handed — a malformed or
-        # unknown chat id, or a genuinely absent route, and this call cannot
-        # tell those apart (see the comment above `_ENGINE_LISTING_FAILURE_
-        # LOGGED`). `supported=False` here is scoped to THIS response only:
-        # it is never written anywhere the no-sandbox branch (or any other
-        # chat) could read it back as evidence about the engine itself.
-        return SessionFilesResponse(files=[], truncated=False, source="engine", supported=False)
-    entries, truncated = listing
-    files: list[SessionFileEntry] = []
-    for entry in entries:
-        # Engine listings reflect agent-chosen names — re-validate each path
-        # with the same rule the download route enforces, drop what fails.
-        try:
-            _validate_rel_path(entry["path"])
-        except HTTPException:
-            continue
-        if _in_output_subfolder(entry["path"]):
-            continue
-        files.append(SessionFileEntry(**entry))
-    # Engine listings carry no mtime to sort by, but the deliverables-first
-    # promise holds: outputs/ ahead of everything, then stable by path.
-    files.sort(key=lambda f: (not f.path.startswith(_OUTPUTS_PREFIX), f.path))
-    return SessionFilesResponse(files=files, truncated=truncated, source="engine", supported=True)
 
 
 @router.get("/sessions/{chat_id}/files/download")
@@ -1267,10 +968,8 @@ async def download_file_for_chat(
     :func:`list_files_for_chat`'s docstring for why the two must share one
     definition of where a session's files live.
     """
-    if _files_source(cfg) == "engine":
-        return await _download_engine_file(user, chat_id, rel, cfg)
     try:
-        resolved = _resolve_file_or_404(user["email"], chat_id, rel)
+        resolved = await asyncio.to_thread(_resolve_file_or_404, user["email"], chat_id, rel)
     except HTTPException:
         harvested = await _harvested_download(chat_id, rel)
         if harvested is None:
@@ -1278,9 +977,7 @@ async def download_file_for_chat(
         return harvested
 
     if within_outputs:
-        if not _in_outputs_tree(user["email"], chat_id, resolved):
-            raise HTTPException(status_code=404, detail="file not found")
-        opened = _open_outputs_file(user["email"], chat_id, resolved)
+        opened = await _open_checked_outputs_file_off_loop(user["email"], chat_id, resolved)
         if opened is None:
             raise HTTPException(status_code=404, detail="file not found")
         return _fd_file_response(opened[0], opened[1], resolved.name)
@@ -1289,6 +986,29 @@ async def download_file_for_chat(
         media_type=_download_media_type(resolved.name),
         headers=_attachment_headers(resolved.name),
     )
+
+
+def _open_checked_outputs_file(email: str, chat_id: str, resolved: Path) -> tuple[int, int] | None:
+    if not _in_outputs_tree(email, chat_id, resolved):
+        return None
+    return _open_outputs_file(email, chat_id, resolved)
+
+
+def _close_unclaimed_descriptor(opening: asyncio.Future) -> None:
+    if opening.cancelled() or opening.exception() is not None:
+        return
+    opened = opening.result()
+    if opened is not None:
+        os.close(opened[0])
+
+
+async def _open_checked_outputs_file_off_loop(email: str, chat_id: str, resolved: Path) -> tuple[int, int] | None:
+    opening = asyncio.ensure_future(asyncio.to_thread(_open_checked_outputs_file, email, chat_id, resolved))
+    try:
+        return await asyncio.shield(opening)
+    except asyncio.CancelledError:
+        opening.add_done_callback(_close_unclaimed_descriptor)
+        raise
 
 
 def _in_outputs_tree(email: str, chat_id: str, resolved: Path) -> bool:
@@ -1300,13 +1020,20 @@ def _in_outputs_tree(email: str, chat_id: str, resolved: Path) -> bool:
 
 def _fd_real_path(fd: int, fallback: Path) -> Path | None:
     proc_path = f"/proc/self/fd/{fd}"
-    if not os.path.islink(proc_path):
-        logger.warning("chat_session_files: /proc/self/fd unavailable, refusing descriptor re-check for %s", fallback)
-        return None
-    try:
-        return Path(os.readlink(proc_path))
-    except OSError:
-        return None
+    if os.path.islink(proc_path):
+        try:
+            return Path(os.readlink(proc_path))
+        except OSError:
+            return None
+    get_path = getattr(fcntl, "F_GETPATH", None)
+    if get_path is not None:
+        try:
+            raw = fcntl.fcntl(fd, get_path, bytes(_DARWIN_MAXPATHLEN))
+        except OSError:
+            return None
+        return Path(os.fsdecode(raw.split(b"\0", 1)[0]))
+    logger.warning("chat_session_files: no descriptor path source, refusing descriptor re-check for %s", fallback)
+    return None
 
 
 def _open_outputs_file(email: str, chat_id: str, resolved: Path) -> tuple[int, int] | None:
@@ -1348,26 +1075,6 @@ def _fd_file_response(fd: int, size: int, filename: str) -> StreamingResponse:
 
 
 async def file_exists_for_chat(user: dict, chat_id: str, rel: str, cfg: object, within_outputs: bool = False) -> bool:
-    if _files_source(cfg) == "engine":
-        token = await _engine_token(user, chat_id)
-        try:
-            opened = await open_engine_download(
-                base_url=_engine_base_url(cfg),
-                chat_id=chat_id,
-                path=rel,
-                token=token,
-                max_bytes=_MAX_PROXY_DOWNLOAD_BYTES,
-                transport=_ENGINE_TRANSPORT,
-            )
-        except EngineFileTooLarge:
-            return False
-        except EngineFilesUnavailable:
-            return _harvested_row_for_path(chat_id, rel) is not None
-        if opened is None:
-            return _harvested_row_for_path(chat_id, rel) is not None
-        _iterator, handle = opened
-        await handle.aclose()
-        return True
     try:
         resolved = _resolve_file_or_404(user["email"], chat_id, rel)
     except HTTPException:
@@ -1384,52 +1091,6 @@ def _download_media_type(filename: str) -> str:
     if media_type in _ACTIVE_CONTENT_TYPES:
         media_type = "application/octet-stream"
     return media_type
-
-
-async def _download_engine_file(user: dict, chat_id: str, rel: str, cfg: object) -> Response:
-    """Stream one engine sandbox file through, with the exact response
-    posture of the host path (attachment + nosniff + pinned media type).
-
-    Falls back to the harvested copy when the engine no longer has the file
-    (404 — the sandbox is gone) or cannot be reached at all: those are the
-    two ways a produced deliverable used to become unreachable.
-    """
-    token = await _engine_token(user, chat_id)
-    try:
-        opened = await open_engine_download(
-            base_url=_engine_base_url(cfg),
-            chat_id=chat_id,
-            path=rel,
-            token=token,
-            max_bytes=_MAX_PROXY_DOWNLOAD_BYTES,
-            transport=_ENGINE_TRANSPORT,
-        )
-    except EngineFileTooLarge:
-        raise HTTPException(status_code=413, detail="File exceeds the download size ceiling.") from None
-    except EngineFilesUnavailable:
-        harvested = await _harvested_download(chat_id, rel)
-        if harvested is not None:
-            logger.warning(
-                "chat_session_files: engine download unavailable for session %s — serving the harvested copy",
-                chat_id,
-                exc_info=True,
-            )
-            return harvested
-        logger.warning("chat_session_files: engine download unavailable for session %s", chat_id, exc_info=True)
-        raise _engine_unavailable_502() from None
-    if opened is None:
-        harvested = await _harvested_download(chat_id, rel)
-        if harvested is not None:
-            return harvested
-        raise HTTPException(status_code=404, detail="file not found")
-    iterator, handle = opened
-    name = rel.rsplit("/", 1)[-1]
-    return StreamingResponse(
-        iterator,
-        media_type=_download_media_type(name),
-        headers=_attachment_headers(name),
-        background=BackgroundTask(handle.aclose),
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1459,28 +1120,6 @@ async def _preview_bytes(user: dict, chat_id: str, rel: str, cfg: object, max_by
         if upload.stat().st_size > max_bytes:
             raise _TooLargeToPreview
         return await asyncio.to_thread(upload.read_bytes)
-    if _files_source(cfg) == "engine":
-        token = await _engine_token(user, chat_id)
-        try:
-            data = await fetch_engine_file_bytes(
-                base_url=_engine_base_url(cfg),
-                chat_id=chat_id,
-                path=rel,
-                token=token,
-                max_bytes=max_bytes,
-                transport=_ENGINE_TRANSPORT,
-            )
-        except EngineFileTooLarge:
-            raise _TooLargeToPreview from None
-        except EngineFilesUnavailable:
-            harvested = await _harvested_preview_bytes(chat_id, rel, max_bytes)
-            if harvested is not None:
-                return harvested
-            logger.warning("chat_session_files: engine preview unavailable for session %s", chat_id, exc_info=True)
-            raise _engine_unavailable_502() from None
-        if data is not None:
-            return data
-        return await _harvested_preview_bytes(chat_id, rel, max_bytes)
     try:
         resolved = _resolve_file_or_404(user["email"], chat_id, rel)
     except HTTPException:
@@ -1501,7 +1140,7 @@ async def read_session_file_bytes(request: Request, session: Any, rel_path: str,
     from app.api.chat import _chat_config_for_delivery
 
     rel = _validate_rel_path(rel_path)
-    cfg = config_for_session_files(_chat_config_for_delivery(request), getattr(session, "sandbox_id", None))
+    cfg = _chat_config_for_delivery(request)
     try:
         return await _preview_bytes({"email": session.user_email}, session.id, rel, cfg, max_bytes=max_bytes)
     except _TooLargeToPreview:
@@ -1686,8 +1325,6 @@ async def raw_session_file(
             ),
         )
 
-    cfg = _chat_config(request)
-
     async def _harvested_inline() -> Response | None:
         """The harvested copy, drawn inline under the same closed media map
         the live paths use — the media type still comes from
@@ -1703,38 +1340,6 @@ async def raw_session_file(
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
         return DisconnectAwareFileResponse(path=str(upload), media_type=media, headers=_inline_headers(upload.name))
-
-    if _files_source(cfg) == "engine":
-        token = await _engine_token(user, chat_id)
-        try:
-            opened = await open_engine_download(
-                base_url=_engine_base_url(cfg),
-                chat_id=chat_id,
-                path=rel,
-                token=token,
-                max_bytes=_MAX_PROXY_DOWNLOAD_BYTES,
-                transport=_ENGINE_TRANSPORT,
-            )
-        except EngineFileTooLarge:
-            raise HTTPException(status_code=413, detail="File exceeds the download size ceiling.") from None
-        except EngineFilesUnavailable:
-            harvested = await _harvested_inline()
-            if harvested is not None:
-                return harvested
-            logger.warning("chat_session_files: engine raw unavailable for session %s", chat_id, exc_info=True)
-            raise _engine_unavailable_502() from None
-        if opened is None:
-            harvested = await _harvested_inline()
-            if harvested is not None:
-                return harvested
-            raise HTTPException(status_code=404, detail="file not found")
-        iterator, handle = opened
-        return StreamingResponse(
-            iterator,
-            media_type=media,
-            headers=_inline_headers(name),
-            background=BackgroundTask(handle.aclose),
-        )
 
     try:
         resolved = _resolve_file_or_404(user["email"], chat_id, rel)
@@ -1938,7 +1543,6 @@ async def save_session_file_as_artefact(
 
     user = _owned_session_or_404(request, chat_id, user)
     rel = _validate_rel_path(body.path)
-    cfg = _chat_config(request)
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
         name = rel.rsplit("/", 1)[-1]
@@ -1947,28 +1551,6 @@ async def save_session_file_as_artefact(
         if upload.stat().st_size > MAX_UPLOAD_BYTES:
             raise over_ceiling
         data = await asyncio.to_thread(upload.read_bytes)
-    elif _files_source(cfg) == "engine":
-        name = rel.rsplit("/", 1)[-1]
-        # Classify before spending the engine round-trip.
-        if classify(name) is None:
-            raise _unsupported_type_415(name)
-        token = await _engine_token(user, chat_id)
-        try:
-            data = await fetch_engine_file_bytes(
-                base_url=_engine_base_url(cfg),
-                chat_id=chat_id,
-                path=rel,
-                token=token,
-                max_bytes=MAX_UPLOAD_BYTES,
-                transport=_ENGINE_TRANSPORT,
-            )
-        except EngineFileTooLarge:
-            raise over_ceiling from None
-        except EngineFilesUnavailable:
-            logger.warning("chat_session_files: engine fetch unavailable for session %s", chat_id, exc_info=True)
-            raise _engine_unavailable_502() from None
-        if data is None:
-            raise HTTPException(status_code=404, detail="file not found")
     else:
         resolved = _resolve_file_or_404(user["email"], chat_id, rel)
         name = resolved.name
@@ -2047,7 +1629,6 @@ async def publish_session_file(
 
     user = _owned_session_or_404(request, chat_id, user)
     rel = _validate_rel_path(body.path)
-    cfg = _chat_config(request)
     max_bytes = artifacts_limits()["max_html_bytes"]
 
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
@@ -2065,34 +1646,6 @@ async def publish_session_file(
                 ),
             )
         data = await asyncio.to_thread(upload.read_bytes)
-    elif _files_source(cfg) == "engine":
-        name = rel.rsplit("/", 1)[-1]
-        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-        if ext not in _PUBLISHABLE_EXTS:
-            raise _unsupported_type_415(name)
-        token = await _engine_token(user, chat_id)
-        try:
-            data = await fetch_engine_file_bytes(
-                base_url=_engine_base_url(cfg),
-                chat_id=chat_id,
-                path=rel,
-                token=token,
-                max_bytes=max_bytes,
-                transport=_ENGINE_TRANSPORT,
-            )
-        except EngineFileTooLarge:
-            raise HTTPException(
-                status_code=413,
-                detail=(
-                    f"File exceeds the {max_bytes / 1048576:g} MiB artifacts limit; split the document, "
-                    "or ask an admin to raise artifacts.limits.max_html_bytes in /admin/server-config."
-                ),
-            ) from None
-        except EngineFilesUnavailable:
-            logger.warning("chat_session_files: engine fetch unavailable for session %s", chat_id, exc_info=True)
-            raise _engine_unavailable_502() from None
-        if data is None:
-            raise HTTPException(status_code=404, detail="file not found")
     else:
         resolved = _resolve_file_or_404(user["email"], chat_id, rel)
         name = resolved.name

@@ -6,16 +6,14 @@ cd "$(dirname "$0")/.."
 CORE_MODULES=(
     app/agent_templates
     app/agnes_features
+    app/auth/pat_resolver.py
     app/computer
     app/observability
     connectors/keboola/storage_api.py
-    services/kai_engine_stub
     services/scheduler
     services/session_collector
     services/teams_bot
     src/agent_chat_setup
-    src/agent_exchanges
-    src/agent_handoffs
     src/agent_tasks
     src/chief_of_staff
     src/computers
@@ -27,6 +25,7 @@ CORE_MODULES=(
     src/search
     src/session_analysis
     src/sharepoint_access
+    src/sharing_rules
 )
 
 if [ -x ".venv/bin/mypy" ]; then

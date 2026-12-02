@@ -555,7 +555,7 @@ def test_the_probe_sends_the_telemetry_token_and_stops_on_a_moved_server(monkeyp
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX helper script")
-def test_claude_reads_the_token_through_a_helper_script_not_the_cli(env):
+def test_claude_reads_the_token_through_a_helper_script_not_the_cli(env, monkeypatch):
     r = run("enable")
     assert r.exit_code == 0, r.output
     header_file = env.home / "agnes" / "telemetry-headers.json"
@@ -590,6 +590,36 @@ def test_claude_reads_the_token_through_a_helper_script_not_the_cli(env):
     rows = {row["stage"]: row for row in json.loads(run("status", "--json").stdout)["report"]}
     assert rows["claude-code"]["status"] == "no_token"
     assert "not executable" in rows["claude-code"]["detail"]
+    helper.chmod(0o700)
+
+    def helper_exit(**switch: str) -> int:
+        environment = {"PATH": os.environ["PATH"], **switch}
+        return subprocess.run([*shell, str(helper)], cwd=folder, env=environment, capture_output=True).returncode
+
+    assert helper_exit(AGNES_TELEMETRY="off") == 0
+    monkeypatch.setattr("cli.lib.server_features.cached_server_features", lambda: {"telemetry-opt-in"})
+    monkeypatch.setattr("cli.lib.server_features.refresh_server_features", lambda: {"telemetry-opt-in"})
+    monkeypatch.setattr("cli.lib.telemetry_policy.required_by_server", lambda **_: False)
+    opted = run("enable", "--mode", "opt-in", "--client", "claude-code", "--json")
+    assert opted.exit_code == 0, opted.output
+    assert {r["stage"]: r for r in json.loads(opted.stdout)["report"]}["codex"]["status"] == "removed"
+    assert (helper_exit(), helper_exit(AGNES_TELEMETRY="on"), helper_exit(AGNES_TELEMETRY=" ON ")) == (1, 0, 0)
+    monkeypatch.chdir(folder)
+    assert run("on").exit_code == 0
+    assert json.loads((folder / ".claude" / "settings.local.json").read_text())["env"]["AGNES_TELEMETRY"] == "on"
+    assert json.loads(run("status", "--json").stdout)["this_folder"]["sends"] is True
+    assert run("enable", "--mode", "always").exit_code == 0
+    assert (helper_exit(), helper_exit(AGNES_TELEMETRY="off"), helper_exit(AGNES_TELEMETRY="OFF")) == (0, 1, 1)
+    monkeypatch.setattr("cli.lib.telemetry_policy.required_by_server", lambda **_: None)
+    assert run("enable", "--mode", "opt-in").exit_code != 0
+    assert run("off").exit_code != 0
+    monkeypatch.setattr("cli.lib.telemetry_policy.required_by_server", lambda **_: True)
+    assert run("off").exit_code != 0
+    assert helper_exit(AGNES_TELEMETRY="off") == 0
+    assert run("enable", "--mode", "opt-in").exit_code != 0
+    assert run("enable").exit_code == 0
+    assert (helper_exit(), helper_exit(AGNES_TELEMETRY="off")) == (0, 0)
+    assert run("off").exit_code != 0
 
 
 def test_enable_replaces_the_cli_helper_an_earlier_version_recorded(env):

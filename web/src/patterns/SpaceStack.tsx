@@ -1,4 +1,3 @@
-import { Layers as LayersIcon } from '@keboola/design/icons'
 import { sheetLines } from './PageSheet'
 import './SpaceStack.css'
 
@@ -21,26 +20,22 @@ export function SpaceStack({ covers, ratio = '16 / 10' }: SpaceStackProps) {
       style={{ aspectRatio: ratio }}
     >
       <span className="page-sheet-ground__glow" />
-      {shown.length === 0 ? (
-        <span className="space-stack__empty">
-          <LayersIcon size={26} strokeWidth={1.5} />
-        </span>
-      ) : (
-        <span className="space-stack__fan" data-count={shown.length}>
-          {shown
-            .map((cover, index) => (
-              <span key={cover.id} className="space-stack__sheet page-sheet" data-depth={index}>
-                <span className="page-sheet__title">{cover.title || 'Untitled artifact'}</span>
-                <span className="page-sheet__lines">
-                  {sheetLines(cover.id).map((width, line) => (
-                    <span key={line} className="page-sheet__line" style={{ width: `${width}%` }} />
-                  ))}
-                </span>
+      <span className="space-folder" data-count={shown.length}>
+        <span className="space-folder__back" />
+        <span className="space-folder__papers">
+          {shown.map((cover, index) => (
+            <span key={cover.id} className="space-folder__paper page-sheet" data-slot={index}>
+              <span className="page-sheet__heading" />
+              <span className="page-sheet__lines">
+                {sheetLines(cover.id, 3).map((width, line) => (
+                  <span key={line} className="page-sheet__line" style={{ width: `${width}%` }} />
+                ))}
               </span>
-            ))
-            .reverse()}
+            </span>
+          ))}
         </span>
-      )}
+        <span className="space-folder__front" />
+      </span>
     </div>
   )
 }

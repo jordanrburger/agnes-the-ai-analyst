@@ -1,2 +1,0 @@
-### Fixed
-- **Session analysis counts "I have no tool for that" only when the assistant never looked.** The `claimed_no_tool` code now skips a claim made in a turn that searched for tools (`ToolSearch`, including Copilot's `agnes_tools_search`) or hit another error code such as an egress block. It also catches "none of my tools can…" and "I can't open that link from here". On a sample of 35 hand-checked conversations it marks 3 instead of 4, and now includes the two where a tool existed but the assistant never searched for it. It is still only counted, never filed.

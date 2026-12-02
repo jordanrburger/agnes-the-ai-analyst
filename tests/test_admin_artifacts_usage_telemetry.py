@@ -397,3 +397,15 @@ def test_test_writes_an_audit_row(seeded_app, fake_repo, monkeypatch):
     seeded_app["client"].post("/api/admin/artifacts/usage-telemetry/test", headers=_auth(seeded_app["admin_token"]))
     rows, _ = audit_repo().query(action="artifact.usage_telemetry.test", limit=20)
     assert rows
+
+
+def test_data_approvals_are_typed_501_on_duckdb_backend(seeded_app, monkeypatch):
+    monkeypatch.setattr("src.artifacts.audience.data_approvals_enabled", lambda: True)
+    admin = _auth(seeded_app["admin_token"])
+    body = {"artifact_id": "a", "user_ids": ["u"], "expected_tables": "x"}
+    for r in (
+        seeded_app["client"].get("/api/admin/artifact-data-approvals", headers=admin),
+        seeded_app["client"].post("/api/admin/artifact-data-approvals", json=body, headers=admin),
+        seeded_app["client"].post("/api/admin/artifact-data-approvals/a/revoke", json={}, headers=admin),
+    ):
+        assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"

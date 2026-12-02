@@ -7,9 +7,9 @@ import { knowledgeTabHref, knowledgeTabs, type KnowledgeTabId } from './tabs'
 const NAMES: Record<KnowledgeTabId, string> = {
   all: 'Brain',
   topics: 'Topics',
-  definitions: 'Definitions',
+  definitions: 'Semantic layer',
   decisions: 'Decisions',
-  memory: 'Learned',
+  memory: 'Company memory',
   data: 'Data',
   documents: 'Documents',
 }

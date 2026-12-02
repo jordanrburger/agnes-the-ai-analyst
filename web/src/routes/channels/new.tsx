@@ -14,9 +14,10 @@ import {
 } from '../../features/channels/api'
 import { channelErrorText } from '../../features/channels/errors'
 import { picksFrom, ScopePicker } from '../../features/channels/ScopePicker'
-import { Note, StateView } from '../../patterns'
+import { LoadFailed, Note } from '../../patterns'
 import { FormPage, type FormPageSection, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 interface NewChannelSearch {
   agent?: string
@@ -51,7 +52,7 @@ function NewChannelRoute() {
   const client = useMemo(() => channelsApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const { agent: agentRef } = Route.useSearch()
+  const { agent: agentRef } = useValidatedSearch(Route)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [created, setCreated] = useState<Channel | null>(null)
 
@@ -183,7 +184,7 @@ function NewChannelRoute() {
       )}
       sections={sections}
       loading="Loading the channel form"
-      failed={<StateView state="failed" message="Could not load the channel form." />}
+      failed={<LoadFailed what="the channel form" query={query} />}
     />
   )
 }

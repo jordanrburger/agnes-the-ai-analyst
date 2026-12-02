@@ -146,4 +146,19 @@ describe('AppRail with the Brain switch', () => {
       expect(ids.has('nav-memory')).toBe(named)
     },
   )
+
+  it('Brain opens the Brain list while brain pages are on', async () => {
+    renderRail('/library', { knowledge_enabled: true, brain_pages: true })
+    await screen.findByRole('navigation', { name: 'Primary' })
+    expect(screen.getByRole('link', { name: 'Brain' })).toHaveAttribute(
+      'href',
+      '/artifacts?origin=brain',
+    )
+  })
+
+  it('Brain is unchanged while brain pages are off', async () => {
+    renderRail('/library', { knowledge_enabled: true, brain_pages: false })
+    await screen.findByRole('navigation', { name: 'Primary' })
+    expect(screen.getByRole('link', { name: 'Brain' })).toHaveAttribute('href', '/knowledge')
+  })
 })

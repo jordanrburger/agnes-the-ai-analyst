@@ -108,6 +108,8 @@ def test_spawn_execs_runner_inside_the_computer(wired):
 
     handle, line = asyncio.run(run())
     up = next(c for c in client.calls if c[0] == "up")
+    clear = ("exec", "agnes-c-1", ["rm", "-rf", "--", "/work/s1/tmp"])
+    assert client.calls.index(clear) < client.calls.index(up)
     assert up[1:3] == ("agnes-c-1", "s1")
     assert up[3] == [
         "/bin/sh",
@@ -537,10 +539,9 @@ def test_kill_removes_the_session_directory_and_a_failure_is_not_raised(wired):
     def refuse(name, cmd, timeout=60):
         raise ComputersRunnerError(500, "boom")
 
-    client.exec = refuse
-
     async def run():
         handle = await _spawn(provider, tmp)
+        client.exec = refuse
         await handle.kill()
 
     asyncio.run(run())
@@ -591,3 +592,78 @@ def test_kill_of_a_session_the_sidecar_no_longer_knows_logs_no_warning(wired, ca
     caplog.clear()
     asyncio.run(run())
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+@pytest.mark.parametrize("home_state", ["installed", "empty", "unreadable_settings"])
+def test_clearing_plugin_installs_removes_only_agnes_installs_from_the_computer_home(
+    wired, tmp_path, monkeypatch, home_state
+):
+    import contextlib
+    import io
+    import json
+    import sys
+
+    provider, client, *_ = wired
+    home = tmp_path / "agent-home"
+    plugins = home / ".claude" / "plugins"
+    settings = home / ".claude" / "settings.json"
+    installed = plugins / "installed_plugins.json"
+    known = plugins / "known_marketplaces.json"
+    home.mkdir()
+    if home_state != "empty":
+        for marketplace, name in (("agnes", "alpha"), ("agnes", "revoked"), ("own", "mine")):
+            (plugins / "cache" / marketplace / name / "1.0.0").mkdir(parents=True)
+        installed.write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "plugins": {f"{n}": [{"scope": "user"}] for n in ("alpha@agnes", "revoked@agnes", "mine@own")},
+                }
+            )
+        )
+        known.write_text(json.dumps({"agnes": {"source": {}}, "own": {"source": {}}}))
+        settings.write_text(
+            json.dumps(
+                {
+                    "enabledPlugins": {"alpha@agnes": True, "revoked@agnes": True, "mine@own": True},
+                    "extraKnownMarketplaces": {"agnes": {}, "own": {}},
+                    "model": "kept",
+                }
+            )
+        )
+    if home_state == "unreadable_settings":
+        settings.write_text("{not json")
+    monkeypatch.setenv("HOME", str(home))
+
+    def run_in_guest(name, cmd, timeout=60):
+        client.calls.append(("exec", name, cmd[:2]))
+        monkeypatch.setattr(sys, "argv", ["-c", *cmd[3:]])
+        out = io.StringIO()
+        code = 0
+        with contextlib.redirect_stdout(out):
+            try:
+                exec(compile(cmd[2], "<plugin-reset>", "exec"), {"__name__": "__main__"})
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 1
+            except Exception:
+                code = 1
+        return code, out.getvalue().encode(), b""
+
+    client.exec = run_in_guest
+    cleared = asyncio.run(provider.clear_plugin_installs({**COMPUTER, "status": "stopped"}))
+
+    assert ("exec", "agnes-c-1", ["python3", "-c"]) in client.calls
+    if home_state == "unreadable_settings":
+        assert cleared is False
+        return
+    assert cleared is True
+    assert not (plugins / "cache" / "agnes").exists()
+    if home_state == "installed":
+        assert (plugins / "cache" / "own" / "mine").is_dir()
+        assert json.loads(installed.read_text())["plugins"] == {"mine@own": [{"scope": "user"}]}
+        assert json.loads(known.read_text()) == {"own": {"source": {}}}
+        assert json.loads(settings.read_text()) == {
+            "enabledPlugins": {"mine@own": True},
+            "extraKnownMarketplaces": {"own": {}},
+            "model": "kept",
+        }

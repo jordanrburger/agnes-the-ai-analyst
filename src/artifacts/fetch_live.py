@@ -1,18 +1,18 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
 import math
 import threading
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
 
+from src.artifacts import query_timing, row_cap
 from src.artifacts.errors import ArtifactError
 
 log = logging.getLogger(__name__)
@@ -76,7 +76,9 @@ def _tool_row(tools_repo: Any, source: dict | None, tool_name: str) -> dict | No
 
     if not isinstance(source, dict):
         return None
-    rows = [t for t in tools_repo.list_for_source(source["id"]) or [] if t.get("original_name") == tool_name]
+    from src import refresh_auth_cache
+
+    rows = refresh_auth_cache.tools_named(tools_repo, source["id"], tool_name) or []
     return next((t for t in rows if t.get("mode") == PASSTHROUGH), rows[0] if rows else None)
 
 
@@ -100,6 +102,19 @@ def credential_identity(source: dict | None, user_id: str) -> str | None:
     return _digest(material)
 
 
+def call_revision(fetch: Any, sources: Any, tools: Any, user_id: str | None) -> dict[str, Any]:
+    from src import refresh_auth_cache
+
+    source = refresh_auth_cache.mcp_source_by_name(sources, fetch.source)
+    tool = _tool_row(tools, source, fetch.tool)
+    return {
+        "name": fetch.name,
+        "source": _row_revision(source, ("id", "enabled", "scope", "auth_method", "url", "updated_at")),
+        "tool": _row_revision(tool, ("tool_id", "enabled", "mutating", "mode", "updated_at")),
+        "credential": credential_identity(source, str(user_id)) if user_id else None,
+    }
+
+
 def binding(manifest: Any, user_id: str | None) -> str:
     try:
         from src.artifacts import mcp_fetch_admission
@@ -111,16 +126,8 @@ def binding(manifest: Any, user_id: str | None) -> str:
         tools = tool_registry_repo()
         parts: list[Any] = []
         for fetch in manifest.fetches:
-            source = sources.get_by_name(fetch.source)
-            tool = _tool_row(tools, source, fetch.tool)
             parts.append(
-                {
-                    "name": fetch.name,
-                    "allowed": fetch.tool_ref in allowed,
-                    "source": _row_revision(source, ("id", "enabled", "scope", "auth_method", "url", "updated_at")),
-                    "tool": _row_revision(tool, ("tool_id", "enabled", "mutating", "mode", "updated_at")),
-                    "credential": credential_identity(source, str(user_id)) if user_id else None,
-                }
+                {**call_revision(fetch, sources, tools, user_id), "allowed": fetch.tool_ref in allowed},
             )
         return _digest({"switch": on, "user": user_id, "fetches": parts})
     except Exception:
@@ -165,6 +172,8 @@ class Failure:
     message: str
     source: str | None = None
     source_id: str | None = None
+    detail: str | None = None
+    partial: bool = False
 
     @property
     def authorization(self) -> bool:
@@ -230,25 +239,11 @@ def _without_memo(fn: Callable[[], Any]) -> Any:
         return fn()
 
 
-def _run_async(coro: Coroutine[Any, Any, Any]) -> Any:
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(coro)
-    box: dict[str, Any] = {}
+def fresh(fn: Callable[[], Any]) -> Any:
+    from src.refresh_auth_cache import without_refresh_cache
 
-    def target() -> None:
-        try:
-            box["value"] = asyncio.run(coro)
-        except BaseException as exc:
-            box["error"] = exc
-
-    thread = threading.Thread(target=target, name="artifact-fetch-run")
-    thread.start()
-    thread.join()
-    if "error" in box:
-        raise box["error"]
-    return box["value"]
+    with without_refresh_cache():
+        return _without_memo(fn)
 
 
 def _json_cell(value: Any) -> Any:
@@ -289,6 +284,7 @@ class Context:
     deadline: float = 0.0
     run_id: str = field(default_factory=lambda: uuid4().hex)
     progress: Any = None
+    watch: Any = None
 
     def meta(self) -> dict[str, Any]:
         return {
@@ -305,7 +301,7 @@ class Context:
 
         out: dict[str, dict] = {}
         for query in fetch_queries(self.manifest):
-            prior = None if failure.authorization else self.previous.get(query.name)
+            prior = None if failure.authorization or failure.partial else self.previous.get(query.name)
             if isinstance(prior, dict) and prior.get("over") != OVER_FETCHES:
                 prior = None
             entry = _viewer_carry_forward(prior, self.prior_refreshed_at, failure.message, self.attempt)
@@ -327,6 +323,8 @@ class Context:
                 entry["fetch_binding"] = kept.get("fetch_binding")
             if failure.kind == NEEDS_CONNECTION and failure.source:
                 entry["error_connection"] = failure.source
+            if failure.partial and failure.reason == row_cap.CODE:
+                entry.update(truncated=True, error_code=row_cap.CODE)
             out[query.name] = entry
         return out
 
@@ -366,7 +364,11 @@ def _sql(ctx: Context, run: Any) -> dict[str, dict]:
     return run_fetch_sql(tables, queries, deadline=ctx.deadline, limits=ctx.live.limits)
 
 
-def _entries(ctx: Context, run: Any) -> dict[str, dict]:
+def _entries(ctx: Context, run: Any, sql_ms: dict[str, int] | None = None) -> dict[str, dict]:
+    if ctx.watch is not None and not ctx.watch.proceed():
+        return ctx.failed(
+            Failure(BUSY, "refresh_stopped", "this refresh stopped before these numbers were computed"), run
+        )
     failure = _first_failure(ctx.manifest, run)
     if failure is not None:
         return ctx.failed(failure, run)
@@ -377,6 +379,17 @@ def _entries(ctx: Context, run: Any) -> dict[str, dict]:
     except Exception:
         log.warning("artifacts: the SQL step over fetches of %s failed", ctx.artifact.get("id"), exc_info=True)
         results = {}
+    if sql_ms is not None:
+        sql_ms.update(
+            {
+                name: took
+                for name, result in results.items()
+                if isinstance(result, dict)
+                and isinstance(took := result.get("duration_ms"), int)
+                and not isinstance(took, bool)
+                and took >= 0
+            }
+        )
     completeness = _completeness(run)
     out: dict[str, dict] = {}
     for query in fetch_queries(ctx.manifest):
@@ -384,9 +397,11 @@ def _entries(ctx: Context, run: Any) -> dict[str, dict]:
         if "error" in result:
             code = str(result["error"])
             kind = "deadline" if code == "sql_timeout" else ("sql" if code in SQL_TRANSIENT else "invalid")
-            failed = _single(ctx, query).failed(
-                Failure(kind, code, f"{query.name}: {result.get('message') or code}"), run
+            partial = code in (row_cap.CODE, row_cap.BYTES_CODE)
+            message = (
+                str(result.get("message") or code) if partial else f"{query.name}: {result.get('message') or code}"
             )
+            failed = _single(ctx, query).failed(Failure(kind, code, message, partial=partial), run)
             out[query.name] = failed[query.name]
             continue
         entry = {
@@ -506,28 +521,39 @@ def progress_for(live: Any, artifact: dict, manifest: Any, viewer: dict) -> dict
 
 
 def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
-    from src.artifacts.mcp_fetch import run_fetches
+    from src.artifacts.mcp_fetch import call_gate, run_fetches, while_proceeding
+    from src.run_async import run_async
 
     ctx.progress = _recorder(ctx, lease)
     recorder = ctx.progress
+    started = query_timing.start()
     run = _without_memo(
-        lambda: _run_async(
+        lambda: run_async(
             run_fetches(
                 _fetch_dicts(ctx.manifest),
                 ctx.viewer,
                 run_date=ctx.plan.run_date,
                 deadline=ctx.deadline,
                 attribution=_attribution(ctx.artifact, ctx.run_id),
-                admit=_admit_fn(ctx.manifest),
+                admit=while_proceeding(_admit_fn(ctx.manifest), call_gate(ctx.watch)),
                 limits=ctx.live.limits,
                 clock=_clock,
                 progress=recorder.update if recorder is not None else None,
+                honour_retry_after=True,
             )
         )
     )
+    fetch_ms = query_timing.elapsed_ms(started)
     if recorder is not None:
         recorder.computing()
-    return _entries(ctx, run)
+    sql_ms: dict[str, int] = {}
+    entries = _entries(ctx, run, sql_ms)
+    return {
+        name: query_timing.stamped_ms(
+            entry, fetch_ms + sql_ms[name] if name in sql_ms else query_timing.elapsed_ms(started), ctx.attempt
+        )
+        for name, entry in entries.items()
+    }
 
 
 def cache_key(artifact: dict, manifest: Any, viewer: dict, key_part: str) -> str:
@@ -613,7 +639,7 @@ class Batch:
         if ctx is None:
             return self.entries
         if _clock() >= ctx.deadline:
-            return ctx.failed(_late())
+            return self._failed(ctx, _late(), self.entries)
 
         def recheck() -> Failure | None:
             failure = gate_failure(ctx.manifest, ctx.viewer, ctx.artifact)
@@ -627,17 +653,24 @@ class Batch:
                 )
             return None
 
-        failure = _without_memo(recheck)
+        failure = fresh(recheck)
         if failure is not None:
-            return ctx.failed(failure)
+            return self._failed(ctx, failure, self.entries)
         if _clock() >= ctx.deadline:
-            return ctx.failed(_late())
+            return self._failed(ctx, _late(), self.entries)
         return self.entries
+
+    @staticmethod
+    def _failed(ctx: Context, failure: Failure, measured: dict[str, dict]) -> dict[str, dict]:
+        return {
+            name: {**entry, **query_timing.failed_attempt(measured.get(name))}
+            for name, entry in ctx.failed(failure).items()
+        }
 
     def commit(self, conn: Any, entries: dict[str, dict]) -> dict[str, dict]:
         ctx = self.ctx
         if ctx is not None and _clock() >= ctx.deadline:
-            return ctx.failed(_late())
+            return self._failed(ctx, _late(), entries)
         if ctx is None or not self.store or self.lease is None:
             return entries
         live = ctx.live
@@ -649,7 +682,7 @@ class Batch:
         if str(latest.get("refreshed_at") or "") > ctx.attempt:
             return entries
         if _clock() >= ctx.deadline:
-            return ctx.failed(_late())
+            return self._failed(ctx, _late(), entries)
         payload = {
             "refreshed_at": ctx.attempt,
             "committed_at": datetime.now(UTC).isoformat(),
@@ -682,9 +715,14 @@ def _busy(ctx: Context) -> Batch:
 
 def _wait_for(cache: Any, lease: str, owner: str, deadline: float) -> None:
     done = threading.Event()
+
+    def finished(message: str) -> None:
+        if message == owner:
+            done.set()
+
     unsubscribe = None
     try:
-        unsubscribe = cache.subscribe(_done_channel(lease), lambda _message: done.set())
+        unsubscribe = cache.subscribe(_done_channel(lease), finished)
     except Exception:
         log.warning("artifacts: no completion channel for a fetch run; re-reading the lease", exc_info=True)
     try:
@@ -710,6 +748,7 @@ def run(
     attempt: str,
     expires_at: str,
     ttl_s: int,
+    watch: Any = None,
 ) -> Batch:
     ctx = Context(
         live=live,
@@ -722,6 +761,7 @@ def run(
         attempt=attempt,
         expires_at=expires_at,
         ttl_s=ttl_s,
+        watch=watch,
     )
     if not fetch_queries(manifest):
         return Batch({})
@@ -770,15 +810,19 @@ def connect_url(source_id: str | None) -> str | None:
 
 
 def reader_fields(result: dict) -> dict[str, Any]:
-    if result.get("over") != OVER_FETCHES:
+    if "completeness" not in result and result.get("over") != OVER_FETCHES:
         return {}
     completeness = result.get("completeness") if isinstance(result.get("completeness"), dict) else None
+    attempt = result.get("attempt") if isinstance(result.get("attempt"), dict) else None
     out: dict[str, Any] = {
-        "over": OVER_FETCHES,
-        "complete": bool(completeness and completeness.get("complete")) and not result.get("error"),
+        **({"over": OVER_FETCHES} if result.get("over") == OVER_FETCHES else {}),
+        "complete": bool(completeness and completeness.get("complete"))
+        and (attempt is not None or not result.get("error")),
         "completeness": completeness,
         "stale": bool(result.get("stale")),
         "run_date": result.get("run_date"),
+        **({"as_of": result["as_of"]} if result.get("as_of") else {}),
+        **({"attempt": attempt} if attempt is not None else {}),
     }
     kind = result.get("state")
     if kind in REFUSAL_KINDS:
@@ -882,5 +926,7 @@ def manifest_fetches(manifest: Any) -> list[dict[str, Any]]:
             entry["paging"] = dict(fetch.paging)
         if fetch.missing_rows_are_empty:
             entry["missing_rows_are_empty"] = True
+        if fetch.key_column is not None:
+            entry["key_column"] = fetch.key_column
         out.append(entry)
     return out

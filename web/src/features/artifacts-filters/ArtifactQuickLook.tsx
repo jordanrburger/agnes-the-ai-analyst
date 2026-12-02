@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 import type { ApiClient } from '../../api/client'
 import { AppLink, ArtifactFrame, QuickLook } from '../../patterns'
 import { formatTimestamp } from '../../patterns/timeFormat'
-import { embedSrc } from '../artifact-viewer/embed'
+import { accessRequestHref, embedSrc } from '../artifact-viewer/embed'
 import { ownerName } from './columns'
 import type { ArtifactRowData } from './types'
 
@@ -27,7 +27,8 @@ export function ArtifactQuickLook({
 }) {
   const title = row.title || 'Untitled artifact'
   const version = row.head_version ?? null
-  const when = row.updated_at ? formatTimestamp(row.updated_at, { mode: 'relative' }) : ''
+  const edited = row.effective_updated_at ?? row.updated_at
+  const when = edited ? formatTimestamp(edited, { mode: 'relative' }) : ''
   const meta = [ownerName(row, me), when && `updated ${when}`, version && `v${version}`]
     .filter(Boolean)
     .join(' · ')
@@ -60,6 +61,7 @@ export function ArtifactQuickLook({
           title={title}
           seed={row.id}
           openHref={row.url}
+          accessHref={accessRequestHref(row.url)}
           loadKey={`${row.id}@${version}`}
           load={() => embedSrc(api, { id: row.id, url: row.url }, version)}
         />

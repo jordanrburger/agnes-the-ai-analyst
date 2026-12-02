@@ -8,6 +8,7 @@
     "title": "Workflows",
     "chrome": "app",
     "guard": "agent_workflows",
+    "redirect": "service_workflows_admin",
     "admin": false
   },
   "gate": {}

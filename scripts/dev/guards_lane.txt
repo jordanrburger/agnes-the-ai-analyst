@@ -24,14 +24,17 @@ tests/test_auth_providers.py::TestProviderEnumerationParity
 tests/test_brand_prose_sweep.py
 tests/test_changelog_integrity.py
 tests/test_chat_approval_actions.py
-tests/test_chat_citation_copresence_models.py
+tests/test_chat_citation_models.py
 tests/test_chat_citation_panel.py
 tests/test_claude_md_router.py::test_router_stays_small
 tests/test_cli_admin_sharepoint_routes.py
+tests/test_cli_finite_numbers.py
 tests/test_cli_help_panels.py
+tests/test_cli_posix_only_guard.py
 tests/test_clients_docs.py
 tests/test_clients_registry.py
 tests/test_codex_kit.py
+tests/test_colour_system.py
 tests/test_compose_overlays_parse.py
 tests/test_config_key_env_var_agreement.py
 tests/test_config_reference_coverage.py
@@ -54,6 +57,7 @@ tests/test_page_registry.py
 tests/test_pagination_bounds_guard.py
 tests/test_platform_genericity_guard.py
 tests/test_product_copy_locale.py
+tests/test_qa_owners.py
 tests/test_repository_registry.py
 tests/test_repository_registry_pg_first_ratchet.py
 tests/test_resource_type_families.py

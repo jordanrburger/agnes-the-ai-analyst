@@ -25,7 +25,14 @@ from src.initial_workspace import (
 )
 from src.memory_rules import AGENT_NOTES_FILENAME
 
+from app.chat.views_rails import sync_workspace_views_rails
+
 logger = logging.getLogger(__name__)
+
+
+class MarketplaceSnapshotStale(ValueError):
+    pass
+
 
 #: Where ``POST /api/chat/uploads`` writes, relative to the user's workspace.
 #: Named here rather than in the endpoint because this module is what makes
@@ -33,16 +40,6 @@ logger = logging.getLogger(__name__)
 #: ``app/api/chat_uploads.py`` imports the name so the writer and the linker
 #: can never drift onto two different directories.
 UPLOADS_DIRNAME = "uploads"
-
-#: Marker ``_sync_visible_uploads`` writes inside its own ``uploads/``, so a
-#: reader (``KaiEngineProvider._uploads_dir``) can tell "the server synced
-#: this directory just now" apart from "the agent's own writable session dir
-#: happens to have something called uploads/" — a plain ``.is_dir()`` alone
-#: would treat an agent's ordinary scratch directory of that name the same
-#: as a server-synced one, exactly the mixup a co-drive session's ephemeral
-#: workdir (agent-writable, no personal-workspace link at all) must never be
-#: mistaken for.
-UPLOADS_SYNC_MARKER = ".agnes-uploads-synced"
 
 UPLOADS_OBJECTS_DIRNAME = ".objects"
 UPLOAD_STORAGE_FLAT = "flat"
@@ -71,6 +68,9 @@ WORKSPACE_LINK_ENTRIES = (
 )
 
 
+_CHANNEL_WITHHELD_ENTRIES = frozenset({"snapshots", "scripts", "scaffolds", "CLAUDE.local.md"})
+
+
 #: Bundled skills that only make sense when a feature is switched on, keyed by
 #: the flag that governs them. The workspace tree ships every skill it has, and
 #: nothing consults the instance's own configuration — so on an instance with
@@ -80,15 +80,8 @@ WORKSPACE_LINK_ENTRIES = (
 #: `data_apps_disabled` — a wasted round trip, and worse, the skill had already
 #: aimed it at building a hosted dashboard for what was a one-off plot.
 # skill name -> (config section, key, env var, DEFAULT when unset).
-#
-# The default is per-entry, not a constant: `data_apps.enabled` is off until an
-# operator turns it on, but `mcp.connector_ui_enabled` is on until an operator
-# turns it OFF (app/instance_config.py). A shared `default=False` would have
-# pruned the connect skill from every instance that simply never mentioned the
-# flag — the common case — so each entry carries the default its own flag has.
 _FEATURE_GATED_SKILLS = {
     "agnes-data-apps-extras": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
-    "connect-this-tool": ("mcp", "connector_ui_enabled", "AGNES_MCP_CONNECTOR_UI_ENABLED", True),
     "artifact-collaboration": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-live-data": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-content-systems": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
@@ -285,90 +278,6 @@ def _prune_disabled_feature_skills(ws: Path) -> None:
             logger.warning("workdir: could not prune skill %s", skill_name, exc_info=True)
 
 
-#: Names a template uses to keep an empty directory in version control. A
-#: directory holding nothing else is scaffolding — a place to PUT something —
-#: so whatever a session has there came from the turn.
-_PLACEHOLDER_NAMES = frozenset({".gitkeep", ".keep"})
-
-#: Deliverables live in ``outputs/`` by convention — the workspace prompt says
-#: so and the agent-API harvest scans it — so it is never template, whatever a
-#: template puts there.
-_NEVER_TEMPLATE = frozenset({"outputs"})
-
-
-def _is_template_dir(path: Path) -> bool:
-    """Whether a workspace directory carries CONTENT the template provided.
-
-    A directory the template filled (a data reference tree, a docs tree) is
-    template: nothing in a session's copy of it came from the turn. A
-    directory the template only reserved — ``deliverables/`` holding one
-    ``.gitkeep`` — is the opposite: it exists precisely so a turn can write
-    there, and skipping it would hide the deliverable the listing is for.
-
-    Stops at the first real file rather than counting them, so an 800-file
-    reference tree costs one hit. Unreadable counts as template, which keeps
-    the previous behaviour rather than flooding the listing — and that needs
-    ``onerror``: ``os.walk`` swallows a directory it cannot list by default
-    and simply yields nothing for it, which would read here as "no content,
-    so reserved" and put the whole tree back into the drawer.
-    """
-
-    def _raise(exc: OSError) -> None:
-        raise exc
-
-    try:
-        for _root, _dirs, files in os.walk(path, onerror=_raise):
-            for name in files:
-                if name not in _PLACEHOLDER_NAMES:
-                    return True
-    except OSError:
-        return True
-    return False
-
-
-def template_workspace_entries(template_root: Path) -> frozenset[str]:
-    """Top-level names a session that holds the WHOLE template inherits
-    rather than produces.
-
-    The engine session-file listing skips these at the top level so the
-    template does not bury the deliverable the reader came for. The set used
-    to be ``WORKSPACE_LINK_ENTRIES`` alone — an inventory of the template THIS
-    repo ships — which silently assumed no operator adds to it. An
-    ``initial_workspace`` that ships its own trees (a data-package reference
-    tree, a docs tree) fell straight through and filled the drawer with files
-    no turn ever wrote.
-
-    ``template_root`` is the tree the engine actually packs into its sandbox
-    (``app.api.kai._workspace_template_root``: the admin's synced template
-    when one is registered, else the bundled default) — NOT the owner's
-    per-user workspace. The workspace is a copy that can lag the template
-    (``needs_reinit`` keys on the Agnes version, not the template SHA), and it
-    carries per-user files, so reading it would hide a ``docs/answer.md``
-    after an operator drops ``docs/`` from the template, and could mistake a
-    reserved directory for a filled one.
-
-    So the shipped inventory is the floor and the template on disk supplies
-    the rest — minus the directories it only RESERVED (see
-    :func:`_is_template_dir`), which are where a turn puts things.
-
-    Only a listing over a copy of the whole template wants this set. A host
-    session dir gets just ``WORKSPACE_LINK_ENTRIES`` linked in
-    (:meth:`WorkdirManager.prepare_session_dir`), so the host walk keeps
-    skipping exactly that — an operator's ``docs/`` never reaches a host
-    session, and a ``docs/`` that does appear there is the turn's own output.
-
-    Fails toward showing MORE: an unreadable or absent template yields just
-    the shipped set, so the worst case is the old behaviour, never a hidden
-    deliverable.
-    """
-    base = frozenset(WORKSPACE_LINK_ENTRIES)
-    try:
-        found = {p.name for p in template_root.iterdir() if not p.is_dir() or _is_template_dir(p)}
-    except (OSError, ValueError):
-        return base
-    return (base | found) - _NEVER_TEMPLATE
-
-
 def _ensure_workspace_provenance_rails(ws: Path) -> None:
     """Append the ```sources contract to an operator-supplied workspace
     ``CLAUDE.md`` that lacks it — best-effort, like every other step that
@@ -546,15 +455,6 @@ class WorkdirManager:
         # cloud chat consistent with a local install instead of diverging onto
         # the static bundled CLAUDE.md. Returns None → keep the static file.
         self._render_workspace_prompt = render_workspace_prompt
-        # Optional ``(user_email, dest) -> [plugin_name]`` hook: writes the
-        # caller's RBAC-filtered marketplace tree at ``dest`` and returns the
-        # plugin names it wrote (``[]`` when the stack is empty, or when the
-        # operator has ``chat.bootstrap_marketplace`` off). Injected rather than
-        # resolved here for the same reason as the prompt renderer — this module
-        # stays free of DB/RBAC coupling, and tests drive it with a stub.
-        # ``None`` means "no marketplace wiring on this instance": the reconcile
-        # is skipped entirely, leaving whatever is on disk alone rather than
-        # pruning it on a half-configured manager.
         self._export_marketplace = export_marketplace
         self._marketplace_fingerprint = marketplace_fingerprint
         # Optional ``(user_email, workspace) -> file count`` hook: writes the
@@ -611,7 +511,7 @@ class WorkdirManager:
         status = self._get_template_status()
         return bool(status and status.configured and status.synced and self._fetch_template_zip is not None)
 
-    def agent_workspace_prompt_override(self, session, agent_row: dict) -> str | None:
+    def agent_workspace_prompt_override(self, session, agent_row: dict | None) -> str | None:
         if self._template_override_active():
             return None
         from app.chat.agent_profile import graph_enabled_for, with_workspace_rails, workspace_prompt_override
@@ -620,7 +520,16 @@ class WorkdirManager:
 
         resolved, reader = narrowed_reader(session)
         override = None
-        if resolved:
+        if resolved and agent_row is None:
+            rendered = render_sandbox_workspace_prompt(
+                session.user_email, server_url=self._server_url, access_reader=reader
+            )
+            override = (
+                with_workspace_rails(rendered, user_email=session.user_email, session=session)
+                if rendered and rendered.strip()
+                else None
+            )
+        elif resolved:
             override = workspace_prompt_override(
                 agent_row,
                 lambda: render_sandbox_workspace_prompt(
@@ -630,9 +539,16 @@ class WorkdirManager:
                     access_reader=reader,
                 ),
                 narrowed=reader is not None,
+                user_email=session.user_email,
+                session=session,
             )
         if override is None and (not resolved or reader is not None):
-            return with_workspace_rails((self._bundled_template_dir / "CLAUDE.md").read_text(encoding="utf-8"))
+            return with_workspace_rails(
+                (self._bundled_template_dir / "CLAUDE.md").read_text(encoding="utf-8"),
+                user_email=session.user_email,
+                agent_id=(agent_row or {}).get("id"),
+                session=session,
+            )
         return override
 
     def needs_reinit(self, user_email: str) -> bool:
@@ -658,7 +574,24 @@ class WorkdirManager:
         # a malformed env var should not cost a full template copy per session.
         if read_sentinel_server_url(self.user_workspace(user_email)) != self._server_url.strip():
             return True
-        return False
+        if self._template_override_active() or self._render_workspace_prompt is None:
+            return False
+        return self._read_roster_stamp(user_email) != self._roster_fingerprint(user_email)
+
+    @staticmethod
+    def _roster_fingerprint(user_email: str) -> str:
+        from app.chat.agent_profile import agent_roster_fingerprint
+
+        return agent_roster_fingerprint(user_email)
+
+    def _roster_stamp_path(self, user_email: str) -> Path:
+        return self.user_workspace(user_email) / ".claude" / "agent-roster"
+
+    def _read_roster_stamp(self, user_email: str) -> str | None:
+        try:
+            return self._roster_stamp_path(user_email).read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
 
     def ensure_user_workdir(self, user_email: str, *, reconcile_marketplace: bool = True) -> Path:
         from app.chat import early_admission
@@ -670,6 +603,7 @@ class WorkdirManager:
             early_admission.mark_startup("workspace_init_begin")
             self.run_init(user_email, ws)
             early_admission.mark_startup("workspace_init_done")
+        sync_workspace_views_rails(ws)
         early_admission.mark_startup("feature_skills_begin")
         _reconcile_feature_gated_skills(
             ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
@@ -802,7 +736,9 @@ class WorkdirManager:
                         # template, and with it the ```sources section.
                         from app.chat.agent_profile import with_workspace_rails
 
-                        (ws / "CLAUDE.md").write_text(with_workspace_rails(rendered), encoding="utf-8")
+                        (ws / "CLAUDE.md").write_text(
+                            with_workspace_rails(rendered, user_email=user_email), encoding="utf-8"
+                        )
                         logger.info("workdir CLAUDE.md rendered from workspace-prompt: user=%s", user_email)
                 except Exception:
                     logger.exception(
@@ -810,6 +746,9 @@ class WorkdirManager:
                         user_email,
                     )
 
+        stamp = self._roster_stamp_path(user_email)
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(self._roster_fingerprint(user_email), encoding="utf-8")
         self._repo.upsert_workdir(
             user_email=user_email,
             marketplace_sha=self._current_marketplace_sha(),
@@ -833,9 +772,7 @@ class WorkdirManager:
         By default (``include_personal_override=True``) the user's personal
         ``CLAUDE.local.md`` is symlinked into the session dir alongside the
         shared workspace state, so regular per-user sessions carry the
-        analyst's personal overrides. Co-drive sessions never call this
-        method — they use :meth:`prepare_ephemeral_session_dir`, which
-        deliberately excludes ``CLAUDE.local.md`` (SR-6 protection).
+        analyst's personal overrides.
 
         When ``profile`` is set (authoring-agent sessions), the session is
         specialized: the workspace ``CLAUDE.md`` is replaced by the profile
@@ -862,9 +799,18 @@ class WorkdirManager:
         # landed in a directory this session could not see.
         (ws / UPLOADS_DIRNAME).mkdir(parents=True, exist_ok=True)
         (ws / ".claude" / "rules" / AGENT_NOTES_FILENAME).unlink(missing_ok=True)
+        from src.source_access.channel_reach import is_channel_session
+
+        channel_session = is_channel_session(session)
         entries = [e for e in WORKSPACE_LINK_ENTRIES if e != "CLAUDE.local.md"]
-        if include_personal_override:
+        if include_personal_override and not channel_session:
             entries.append("CLAUDE.local.md")
+        if channel_session:
+            entries = [e for e in entries if e not in _CHANNEL_WITHHELD_ENTRIES]
+            for withheld in _CHANNEL_WITHHELD_ENTRIES:
+                stale = sdir / withheld
+                if stale.is_symlink():
+                    stale.unlink()
         # A profile owns .claude (copied, see below) and CLAUDE.md (persona) —
         # skip symlinking those two so we don't link-through to the workspace.
         profile_owned = {".claude", "CLAUDE.md"} if profile is not None else set()
@@ -925,10 +871,18 @@ class WorkdirManager:
         from app.chat.session_identity import content_principal
         from src.repositories import users_repo
 
-        if not session.agent_id and not session.is_co_session:
+        from src.source_access.channel_reach import is_channel_session
+
+        if not session.agent_id and not is_channel_session(session):
             return session.user_email
         owner = users_repo().get_by_email(session.user_email)
         return content_principal(session, owner)
+
+    def session_marketplace_user(self, session):
+        from src.repositories import users_repo
+
+        identity = self._session_marketplace_identity(session)
+        return users_repo().get_by_email(identity) if isinstance(identity, str) else identity
 
     def refresh_session_marketplace(self, session, session_dir: Path) -> str | None:
         import tempfile
@@ -981,13 +935,58 @@ class WorkdirManager:
                 pass
             os.close(parent_fd)
 
+    def _computer_plugin_clear_marker(self, chat_id: str) -> Path:
+        validate_chat_session_id(chat_id)
+        return self._data_dir / "native_runtime" / f"{chat_id}.clear-computer-plugins"
+
+    def require_computer_plugin_clear(self, chat_id: str) -> None:
+        marker = self._computer_plugin_clear_marker(chat_id)
+        marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent_fd = os.open(marker.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.close(os.open(marker.name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd))
+        finally:
+            os.close(parent_fd)
+
+    def computer_plugin_clear_required(self, chat_id: str) -> bool:
+        marker = self._computer_plugin_clear_marker(chat_id)
+        return marker.is_file() and not marker.is_symlink()
+
+    def computer_plugin_clear_done(self, chat_id: str) -> None:
+        self._computer_plugin_clear_marker(chat_id).unlink(missing_ok=True)
+
     def require_session_marketplace_snapshot(self, session, sandbox_id: str | None) -> None:
         if self._marketplace_fingerprint is None:
             return
         validate_chat_session_id(session.id)
-        parent_fd = os.open(self._data_dir / "native_runtime", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        snapshot = self._read_session_marketplace_snapshot(session.id)
+        if snapshot is not None and snapshot.get("session_id") != session.id:
+            raise ValueError("marketplace launch identity mismatch")
+        identity = self._session_marketplace_identity(session)
+        if identity is None:
+            raise ValueError("session marketplace identity unavailable")
+        current = self._marketplace_fingerprint(identity)
+        if not isinstance(current, str):
+            raise ValueError("invalid session marketplace fingerprint")
+        if snapshot is None:
+            raise MarketplaceSnapshotStale("marketplace launch snapshot missing")
+        if not isinstance(snapshot.get("fingerprint"), str):
+            raise ValueError("invalid marketplace launch snapshot")
+        if snapshot.get("sandbox_id") != sandbox_id or not sandbox_id:
+            raise MarketplaceSnapshotStale("marketplace launch sandbox mismatch")
+        if snapshot["fingerprint"] != current:
+            raise MarketplaceSnapshotStale("session marketplace changed")
+
+    def _read_session_marketplace_snapshot(self, chat_id: str) -> dict | None:
         try:
-            fd = os.open(f"{session.id}.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+            parent_fd = os.open(self._data_dir / "native_runtime", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return None
+        try:
+            try:
+                fd = os.open(f"{chat_id}.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+            except FileNotFoundError:
+                return None
             with os.fdopen(fd, "r") as stream:
                 info = os.fstat(stream.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
@@ -995,14 +994,9 @@ class WorkdirManager:
                 snapshot = json.loads(stream.read(65537))
         finally:
             os.close(parent_fd)
-        if snapshot.get("session_id") != session.id or snapshot.get("sandbox_id") != sandbox_id or not sandbox_id:
-            raise ValueError("marketplace launch identity mismatch")
-        identity = self._session_marketplace_identity(session)
-        if identity is None:
-            raise ValueError("session marketplace identity unavailable")
-        current = self._marketplace_fingerprint(identity)
-        if not isinstance(current, str) or snapshot.get("fingerprint") != current:
-            raise ValueError("session marketplace changed")
+        if not isinstance(snapshot, dict):
+            raise ValueError("invalid marketplace launch snapshot")
+        return snapshot
 
     #: Ownership marker ``_materialize_profile`` drops into the ``.claude``
     #: copy it creates (content: the profile slug). A real ``.claude`` copy is
@@ -1130,7 +1124,7 @@ class WorkdirManager:
         uploads_dir.mkdir(parents=True, exist_ok=True)
         visible = visible_upload_paths(user_email, chat_id)
         for existing in uploads_dir.iterdir() if prune else ():
-            if existing.name == UPLOADS_SYNC_MARKER or existing.name in visible:
+            if existing.name in visible:
                 continue
             # Any type, not just a link this method itself planted: this
             # directory is inside the agent-writable session dir, and the
@@ -1152,7 +1146,6 @@ class WorkdirManager:
                 else:
                     link.unlink(missing_ok=True)
             os.link(target, link)
-        (uploads_dir / UPLOADS_SYNC_MARKER).touch(exist_ok=True)
 
     @classmethod
     def _materialize_profile(
@@ -1310,70 +1303,7 @@ class WorkdirManager:
 
         target.mkdir(parents=True, exist_ok=True)
         (target / "SKILL.md").write_text((body or "")[: self.MAX_PREVIEW_BODY_CHARS], encoding="utf-8")
-        # Which of these directories is the draft. The native providers mount
-        # this tree and do not need to know; the kai-agent provider mounts
-        # nothing and packs a tarball instead, so it reads this marker to find
-        # the one skill to carry over (app/api/kai.py::_preview_skill_dir).
-        # A file rather than a naming convention: the author's own skills live
-        # in the same directory and must not be guessable-apart by prefix.
-        (skills_root / ".preview").write_text(safe, encoding="utf-8")
         return safe
-
-    def prepare_ephemeral_session_dir(
-        self,
-        chat_id: str,
-        participant_emails: list[str],
-        intersection: dict[str, frozenset[str]],
-        *,
-        reuse: bool = False,
-    ) -> Path:
-        """Fresh co-session workspace. NO symlinks to any personal workspace,
-        NO CLAUDE.local.md in any form, fresh empty memory/, shared work/.
-        Only intersection-filtered .claude/skills entries are copied in."""
-        import shutil
-
-        _contained_session_dir(self._data_dir / "ephemeral_sessions", chat_id)
-        root = self._data_dir / "ephemeral_sessions" / chat_id
-        if reuse and root.is_dir() and not root.is_symlink():
-            from app.chat.session_context import refresh_ephemeral_session_context
-
-            refresh_ephemeral_session_context(
-                root, self._bundled_template_dir, intersection.get("marketplace_plugin", frozenset())
-            )
-            return root
-        if root.exists():
-            shutil.rmtree(root)
-        (root / ".claude" / "skills").mkdir(parents=True, exist_ok=True)
-        (root / ".claude" / "agents").mkdir(parents=True, exist_ok=True)
-        (root / "memory").mkdir(exist_ok=True)
-        (root / "work").mkdir(exist_ok=True)
-        # FIX 4 (H1): do NOT render the owner-scoped workspace prompt for the
-        # ephemeral co-drive path. The render_workspace_prompt callable is
-        # bound to a single user's identity (participant_emails[0] was the
-        # owner), so calling it would leak owner-scoped catalog metadata
-        # ({{tables}}, {{marketplaces}}) into the shared CLAUDE.md even when
-        # those resources are not in the intersection. Analysts use
-        # `agnes catalog` for discovery, which is intersection-gated. The
-        # static "# Co-drive session" header is always safe.
-        #
-        # TEAG-221: PERIOD_BOUND_RAILS carries no owner-scoped data (no
-        # template variables at all, unlike the rendered workspace prompt),
-        # so it is safe to append here — without it, a co-drive question
-        # about an open-ended period ("this year", "YTD") had no instruction
-        # telling the model to bound it to today rather than the calendar
-        # period's nominal end, the same gap the rest of this change closes
-        # for the default/persona/override paths.
-        from app.chat.agent_profile import PERIOD_BOUND_RAILS
-
-        (root / "CLAUDE.md").write_text("# Co-drive session\n" + PERIOD_BOUND_RAILS, encoding="utf-8")
-        allowed = intersection.get("marketplace_plugin", frozenset())
-        src_root = self._bundled_template_dir / ".claude" / "skills"
-        if src_root.exists():
-            for plug in allowed:
-                src = src_root / plug
-                if src.exists():
-                    shutil.copytree(src, root / ".claude" / "skills" / plug, dirs_exist_ok=True)
-        return root
 
     def existing_action_session_dir(self, chat_id: str) -> Path | None:
         _contained_session_dir(self._data_dir / "action_sessions", chat_id)

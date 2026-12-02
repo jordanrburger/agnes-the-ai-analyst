@@ -28,16 +28,6 @@ services:
     image: ${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}:${AGNES_TAG:-stable}
   dataapps-egress-proxy:
     image: ${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}:${AGNES_TAG:-stable}
-  # kai-agent-stub (compose profile `kai-stub`) is the DEVELOPMENT stub engine
-  # and has no business running on a prod VM — but it carries `build: .`, and
-  # the override is what keeps a source-less host from trying to build it if
-  # the profile were ever selected there. Pinning the image is a boot-safety
-  # measure, NOT an endorsement: the stub answers every turn with a canned
-  # script, so selecting `--profile kai-stub` in production would replace real
-  # answers with fixtures. The real engine is the `kai-agent` service a
-  # deployment brings its own overlay for.
-  kai-agent-stub:
-    image: ${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}:${AGNES_TAG:-stable}
   # extraction-worker (compose profile `extraction-worker`) is `build:`
   # like the services above and needs the same source-less-prod-VM override
   # for the same reason. It runs the SAME image as `app`/`scheduler` here BY

@@ -16,6 +16,9 @@ export const TRANSFER_KEYS = {
 export const personName = (person: OwnershipOfferPerson): string =>
   person.name?.trim() || person.email || 'Someone'
 
+export const firstName = (person: Pick<OwnershipOfferPerson, 'name' | 'email'>): string =>
+  person.name?.trim().split(/\s+/)[0] || person.email || 'Someone'
+
 export const ownershipTransferApi = (api: ApiClient) => ({
   offer: (artifactId: string, body: OwnershipOfferCreate): Promise<OwnershipOffer> =>
     unwrap(
@@ -54,6 +57,7 @@ export type OwnershipTransferApi = ReturnType<typeof ownershipTransferApi>
 
 export function invalidateTransfer(queryClient: QueryClient, artifactId: string): void {
   void queryClient.invalidateQueries({ queryKey: ['artifact-detail', artifactId] })
+  void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', artifactId] })
   void queryClient.invalidateQueries({ queryKey: ['ownership-transfer'] })
   void queryClient.invalidateQueries({ queryKey: ['notifications'] })
 }

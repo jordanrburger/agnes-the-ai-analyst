@@ -379,9 +379,12 @@ def _rails_state(path: Path, content: str) -> str:
 
 
 def _launcher() -> str:
-    from cli.commands.global_scope import _agnes_binary
+    from cli.commands.global_scope import _NO_LAUNCHER, _agnes_binary
 
-    return _agnes_binary()
+    launcher = _agnes_binary()
+    if launcher is None:
+        raise RuntimeError(_NO_LAUNCHER)
+    return launcher
 
 
 def _mcp_body(*, required: bool) -> str:
@@ -426,7 +429,9 @@ def _is_ours(entry: dict) -> bool:
     command = entry.get("command")
     if not isinstance(command, str) or entry.get("args") != ["mcp"]:
         return False
-    return Path(command).name.lower() in ("agnes", "agnes.exe", "agnes.cmd") or command == _launcher()
+    from cli.commands.global_scope import is_agnes_mcp_command
+
+    return is_agnes_mcp_command(command)
 
 
 def _mcp_state(required: bool = False) -> ArtifactState:
@@ -438,11 +443,13 @@ def _mcp_state(required: bool = False) -> ArtifactState:
         return ArtifactState("codex", "mcp", "missing", f"no [{MCP_TABLE}] in {_config_path()}")
     if not _is_ours(entry):
         return ArtifactState("codex", "mcp", "drifted", f"[{MCP_TABLE}] is not the agnes launcher")
+    from cli.commands.global_scope import _agnes_binary, stale_registration
+
     command = entry["command"]
-    if not Path(command).exists():
-        return ArtifactState("codex", "mcp", "drifted", f"registered binary missing: {command}")
+    if stale := stale_registration(command):
+        return ArtifactState("codex", "mcp", "drifted", f"{stale}: {command}")
     if (
-        entry.get("command") != _launcher()
+        entry.get("command") != _agnes_binary()
         or bool(entry.get("required", False)) != required
         or entry.get("enabled_tools") != list(LOCAL_TOOLS)
     ):
@@ -466,6 +473,10 @@ def _converge_mcp(*, required: bool, force: bool) -> ArtifactState:
     before = _mcp_state(required)
     if before.state == "ok":
         return ArtifactState("codex", "mcp", "ok", "unchanged")
+    from cli.commands.global_scope import _NO_LAUNCHER, _agnes_binary
+
+    if _agnes_binary() is None:
+        return ArtifactState("codex", "mcp", "error", f"{_NO_LAUNCHER}; [{MCP_TABLE}] left untouched")
     _write_mcp_table(required)
     return ArtifactState("codex", "mcp", "ok", "added" if entry is None else "updated")
 

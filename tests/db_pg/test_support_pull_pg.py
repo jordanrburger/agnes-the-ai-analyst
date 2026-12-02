@@ -41,7 +41,7 @@ def stub_tracker(monkeypatch, state_backend, seeded_app_both):
 def tracker(stub_tracker, seeded_app_both):
     r = seeded_app_both["client"].post(
         "/api/admin/server-config",
-        json={"sections": {"features": {"support_pull_inbound": True}, "support": {"inbound": "pull"}}},
+        json={"sections": {"support": {"inbound": "pull"}}},
         headers={"Authorization": f"Bearer {seeded_app_both['admin_token']}"},
     )
     assert r.status_code == 200, r.text

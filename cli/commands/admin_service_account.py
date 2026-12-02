@@ -24,7 +24,8 @@ import re
 
 import typer
 
-from cli.client import api_delete, api_get, api_patch, api_post
+from cli.client import api_delete, api_get, api_patch, api_post, api_put
+from urllib.parse import quote
 
 service_account_app = typer.Typer(help="Admin: service-account identities (headless, own grants, own PATs)")
 
@@ -87,7 +88,8 @@ def _parse_ttl(ttl: str) -> dict[str, int]:
 _JOB_RIGHT_HELP = (
     "What the jobs of apps bound to the account may do beyond reading data, repeatable: "
     "write:own-groups (manage its own groups), read:user-lookup (find users), "
-    "write:service-problems (report service problems to admins)"
+    "write:service-problems (report service problems to admins), "
+    "write:access-policies (write the access policy of tables an admin allowed)"
 )
 
 
@@ -278,7 +280,7 @@ def mint_token(
     scope: list[str] = typer.Option(
         [],
         "--scope",
-        help="Token scope the token is limited to, repeatable: read:data",
+        help="Token scope the token is limited to, repeatable: read:data or directory-import:<source>",
     ),
     raw: bool = typer.Option(False, "--raw", help="Print only the raw token (for CI)"),
 ):
@@ -345,3 +347,63 @@ def revoke_token(token_id: str = typer.Argument(..., help="Token id (see `agnes 
     if resp.status_code != 204:
         _fail(resp)
     typer.echo(f"Revoked token {token_id}")
+
+
+policy_tables_app = typer.Typer(help="Tables whose access policy the service account's jobs may write.")
+service_account_app.add_typer(policy_tables_app, name="policy-tables")
+
+
+@policy_tables_app.command("list")
+def list_policy_tables(
+    ref: str = typer.Argument(..., help="Service account id, slug, or email"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List tables allowed for policy writes.
+
+    Server-only: these allowances live in server app-state and are never pulled locally.
+    """
+    account_id = _resolve_service_account_id(ref)
+    resp = api_get(f"/api/admin/service-accounts/{quote(account_id, safe='')}/policy-tables")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(body, indent=2))
+        return
+    for row in body["data"]:
+        typer.echo(f"{row['table_id']}  {row['table_name']}  allowed {row['granted_at']}")
+    if not body["data"]:
+        typer.echo("No policy tables allowed. Use policy-tables add <account> <table-id>.")
+    typer.echo("source: server")
+
+
+@policy_tables_app.command("add")
+def add_policy_table(
+    ref: str = typer.Argument(..., help="Service account id, slug, or email"),
+    table_id: str = typer.Argument(..., help="Registered table id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Allow this table's policy writes from the next job run; adds no data access."""
+    account_id = _resolve_service_account_id(ref)
+    resp = api_put(f"/api/admin/service-accounts/{quote(account_id, safe='')}/policy-tables/{quote(table_id, safe='')}")
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(
+        _json.dumps(resp.json(), indent=2) if as_json else f"Allowed policy writes for {table_id} from the next run"
+    )
+
+
+@policy_tables_app.command("remove")
+def remove_policy_table(
+    ref: str = typer.Argument(..., help="Service account id, slug, or email"),
+    table_id: str = typer.Argument(..., help="Registered table id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Revoke this table's policy writes immediately."""
+    account_id = _resolve_service_account_id(ref)
+    resp = api_delete(
+        f"/api/admin/service-accounts/{quote(account_id, safe='')}/policy-tables/{quote(table_id, safe='')}"
+    )
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo(_json.dumps({"table_id": table_id}, indent=2) if as_json else f"Removed policy writes for {table_id}")

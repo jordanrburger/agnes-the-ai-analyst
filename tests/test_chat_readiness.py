@@ -23,7 +23,7 @@ TEST_ADMIN = {"id": "admin1", "email": "admin@test.com", "is_admin": True}
 
 
 def _cfg(**kw):
-    base = dict(enabled=True, provider="kai-agent", kai_agent_url="http://kai-agent:3000")
+    base = dict(enabled=True, provider="docker", docker_image="agnes-chat-sandbox:latest")
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -35,15 +35,24 @@ def _cfg(**kw):
 
 def test_secret_status_ready_when_all_present(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-xxx")
-    monkeypatch.setenv("KAI_HOST_JWT_SECRET", "kai-secret-xxx")
+    monkeypatch.setenv("APPS_RUNNER_TOKEN", "runner-secret-xxx")
     monkeypatch.setenv("JWT_SECRET_KEY", "x" * 40)
     s = readiness.secret_status(_cfg())
     assert s["ready"] is True
     assert s["missing"] == []
-    assert s["secrets"]["kai_host_jwt_secret"]["set"] is True
+    assert s["secrets"]["apps_runner_token"]["set"] is True
     # No secret value is echoed back anywhere in the payload.
     assert "sk-ant-xxx" not in str(s)
-    assert "kai-secret-xxx" not in str(s)
+    assert "runner-secret-xxx" not in str(s)
+
+
+def test_secret_status_names_a_removed_provider_as_missing(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-xxx")
+    monkeypatch.setenv("APPS_RUNNER_TOKEN", "runner-secret-xxx")
+    monkeypatch.setenv("JWT_SECRET_KEY", "x" * 40)
+    s = readiness.secret_status(_cfg(provider="kai-agent"))
+    assert s["ready"] is False
+    assert s["missing"] == ["chat_provider"]
 
 
 def test_secret_status_weak_jwt_is_not_set(monkeypatch):
@@ -137,8 +146,8 @@ def _make_app(*, chat_enabled: bool = True) -> tuple[TestClient, duckdb.DuckDBPy
     app.include_router(admin_chat_router)
     app.state.chat_config = SimpleNamespace(
         enabled=chat_enabled,
-        provider="kai-agent",
-        kai_agent_url="http://kai-agent:3000",
+        provider="docker",
+        docker_image="agnes-chat-sandbox:latest",
     )
     conn = migrated_system_db()
     app.dependency_overrides[require_admin] = lambda: TEST_ADMIN
@@ -148,21 +157,21 @@ def _make_app(*, chat_enabled: bool = True) -> tuple[TestClient, duckdb.DuckDBPy
 
 
 def test_readiness_endpoint_returns_presence(monkeypatch):
-    monkeypatch.delenv("KAI_HOST_JWT_SECRET", raising=False)
+    monkeypatch.delenv("APPS_RUNNER_TOKEN", raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk")
     monkeypatch.setenv("JWT_SECRET_KEY", "x" * 40)
     client, _ = _make_app()
     r = client.get("/admin/chat/readiness")
     assert r.status_code == 200
     body = r.json()
-    assert body["secrets"]["kai_host_jwt_secret"]["set"] is False
+    assert body["secrets"]["apps_runner_token"]["set"] is False
     assert body["secrets"]["anthropic_api_key"]["set"] is True
-    assert "kai_host_jwt_secret" in body["missing"]
+    assert "apps_runner_token" in body["missing"]
 
 
 def test_readiness_endpoint_surfaces_llm_runtime(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk")
-    monkeypatch.setenv("KAI_HOST_JWT_SECRET", "s")
+    monkeypatch.setenv("APPS_RUNNER_TOKEN", "s")
     monkeypatch.setenv("JWT_SECRET_KEY", "x" * 40)
     client, _ = _make_app()
     # Healthy → null.
@@ -231,7 +240,7 @@ def test_secrets_endpoints_require_admin(monkeypatch):
 
     app = FastAPI()
     app.include_router(admin_chat_router)
-    app.state.chat_config = SimpleNamespace(enabled=True, provider="kai-agent", kai_agent_url="http://kai-agent:3000")
+    app.state.chat_config = SimpleNamespace(enabled=True, provider="docker", docker_image="agnes-chat-sandbox:latest")
     conn = migrated_system_db()
     # get_current_user returns a non-admin; require_admin runs for real and 403s.
     app.dependency_overrides[get_current_user] = lambda: {"id": "u1", "email": "u@test.com"}
@@ -241,38 +250,3 @@ def test_secrets_endpoints_require_admin(monkeypatch):
     assert client.post("/admin/chat/secrets", json={"anthropic_api_key": "x"}).status_code == 403
     assert client.post("/admin/chat/secrets/test").status_code == 403
 
-
-# --- kai-agent: the two token-derived caps are metered here too ---
-
-
-def _kai_cfg(**over):
-    from types import SimpleNamespace
-
-    base = dict(
-        enabled=True,
-        provider="kai-agent",
-        kai_agent_url="http://kai-agent:3000",
-        docker_image=None,
-        daily_anthropic_spend_usd=20.0,
-        max_session_tokens=200_000,
-    )
-    base.update(over)
-    return SimpleNamespace(**base)
-
-
-def test_readiness_no_longer_calls_the_engine_caps_unmetered(monkeypatch):
-    """`daily_anthropic_spend_usd` and `max_session_tokens` are summed from
-    `chat_messages` tokens, which the kai-agent stream never carried — so
-    readiness used to list both as inert on that provider. Since 0.95.0 the
-    broker's turn-usage counters hydrate every engine turn at persist and the
-    caps DO trip (TCRD-291 was one tripping). Telling the operator the cap is
-    "not enforced" while it refuses their users' messages sends them to the
-    wrong component; the key stays for API compatibility and is empty.
-    """
-    from app.chat.readiness import secret_status
-
-    monkeypatch.setenv("KAI_HOST_JWT_SECRET", "s")
-    out = secret_status(_kai_cfg())
-    assert out["unmetered_caps"] == []
-    # The old "0 means already off" carve-out is moot for the same reason.
-    assert secret_status(_kai_cfg(daily_anthropic_spend_usd=0, max_session_tokens=0))["unmetered_caps"] == []

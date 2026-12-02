@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
 from src.source_access.principal import PassthroughHuman
 from src.source_access.refusals import SourceAccessRefusal
@@ -9,12 +10,10 @@ from src.source_access.session_origin import (
     AGENT_EXCHANGE_ORIGIN,
     ALLOWED_ORIGINS,
     LEGACY_SURFACE_ORIGINS,
-    REFUSED_ORIGINS,
 )
 
 logger = logging.getLogger(__name__)
 
-SHARED_ORIGIN = "shared"
 
 REPOSITORY_FULL_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule"})
 REPOSITORY_ORIGINS: frozenset[str] = REPOSITORY_FULL_ORIGINS | {"slack_dm", "teams_dm"}
@@ -229,15 +228,8 @@ def refuse_if_private(session_id: str, user_id: str | None = None) -> None:
         raise session_private_refusal(user_id, session_id)
 
 
-def mark_shared(session_id: str, user_id: str | None = None) -> None:
-    from src.repositories import chat_session_repo
-
-    if not chat_session_repo().mark_shared(session_id, SHARED_ORIGIN, keep=tuple(sorted(REFUSED_ORIGINS))):
-        raise session_private_refusal(user_id, session_id)
-
-
 def _same_person(a: str | None, b: str | None) -> bool:
-    return bool(a) and bool(b) and a.strip().lower() == b.strip().lower()
+    return bool(a and b and a.strip().lower() == b.strip().lower())
 
 
 def delegation_child_private(
@@ -269,11 +261,48 @@ def delegated_answer_may_return(parent_id: str, child_id: str) -> bool:
 
 
 def hidden_under_view_as(session: object, user: object) -> bool:
-    if session is None or getattr(session, "private_since", None) is None:
+    if session is None:
         return False
     from src.source_access.principal import is_view_as
 
-    return is_view_as(user)
+    chat_id = str(getattr(session, "id", "") or "")
+    if chat_id:
+        from src.sharepoint_access.manifest import unreadable_managed_sessions
+
+        if unreadable_managed_sessions(user, [chat_id]):
+            return True
+    if not is_view_as(user):
+        return False
+    if getattr(session, "private_since", None) is not None:
+        return True
+    if not chat_id or not isinstance(user, dict):
+        return False
+    from app.auth.session_sensitivity import sensitivity_on, visibility
+
+    return sensitivity_on() and visibility(user, "chat", chat_id, via="view_as").kind != "full"
+
+
+def hidden_ids_under_view_as(sessions: Sequence[object], user: object) -> set[str]:
+    from src.source_access.principal import is_view_as
+
+    listed = [session for session in sessions if session is not None and getattr(session, "id", None)]
+    if not listed:
+        return set()
+    from src.sharepoint_access.manifest import unreadable_managed_sessions
+
+    hidden = unreadable_managed_sessions(user, (str(getattr(session, "id")) for session in listed))
+    if not is_view_as(user):
+        return hidden
+    hidden.update(
+        str(getattr(session, "id")) for session in listed if getattr(session, "private_since", None) is not None
+    )
+    rest = [session for session in listed if str(getattr(session, "id")) not in hidden]
+    if rest and isinstance(user, dict):
+        from app.auth.session_sensitivity import chats_hidden_from, sensitivity_on
+
+        if sensitivity_on():
+            hidden |= chats_hidden_from(user, rest)
+    return hidden
 
 
 def repository_touched_ids(session_ids: list[str]) -> set[str]:
@@ -289,6 +318,29 @@ def repository_touched_ids(session_ids: list[str]) -> set[str]:
     except Exception:  # noqa: BLE001
         logger.warning("session audience: could not read which sessions read a Personal Knowledge Repository")
         return set(wanted)
+
+
+def private_ids(session_ids: list[str]) -> set[str]:
+    wanted = [sid for sid in dict.fromkeys(session_ids) if sid]
+    if not wanted:
+        return set()
+    from src.repositories import chat_session_repo, use_pg
+
+    if not use_pg():
+        return set()
+    try:
+        return set(chat_session_repo().private_ids(wanted))
+    except Exception:  # noqa: BLE001
+        logger.warning("session audience: could not read which sessions are private")
+        return set(wanted)
+
+
+def withheld_from_admins_ids(session_ids: list[str]) -> set[str]:
+    return repository_touched_ids(session_ids) | private_ids(session_ids)
+
+
+def withheld_from_admins(session_id: str | None) -> bool:
+    return repository_touched(session_id) or is_private(session_id)
 
 
 def mark_repository_touched(session_ids: list[str]) -> None:

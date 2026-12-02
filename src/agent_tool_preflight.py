@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import functools
+import hashlib
+import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -7,7 +10,7 @@ from typing import Any, Callable, Literal
 
 from pydantic import BaseModel
 
-from src.request_memo import memoized
+from src.request_memo import ensure_request_memo, memoized
 
 logger = logging.getLogger(__name__)
 
@@ -132,11 +135,15 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
     ),
     "mutating_not_allowed": (
         "This tool changes data and is not enabled for the groups this agent runs under.",
-        "Ask an admin to allow changes for those groups.",
+        "An admin can allow changes under Admin > MCP sources: open the tool's grants and allow writes, "
+        "or run `agnes admin mcp tool grant <tool_id> --group <group> --allow-mutating` "
+        "(`agnes admin mcp tool list` shows the tool's id). Anyone else asks an admin.",
     ),
     "mutating_not_allowed_for_you": (
         "This tool changes data and your groups are not allowed to make changes with it.",
-        "Ask an admin to allow changes for one of your groups.",
+        "An admin can allow changes under Admin > MCP sources: open the tool's grants and allow writes, "
+        "or run `agnes admin mcp tool grant <tool_id> --group <group> --allow-mutating` "
+        "(`agnes admin mcp tool list` shows the tool's id). Anyone else asks an admin.",
     ),
     "not_in_scope": (
         "{source} is outside this agent's connections.",
@@ -165,9 +172,21 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
         "You are not signed in to {source}.",
         "Connect {source} from your Connections page.",
     ),
+    "owner_credential_missing": (
+        "{source} signs in with the agent owner's account, which is not connected.",
+        "The agent's owner can connect it.",
+    ),
     "approval_required": (
         "This tool needs approval and will be refused on an API run unless it is approved in advance.",
         "The agent's owner can approve it for the agent.",
+    ),
+    "interactive_approval_required": (
+        "This tool needs your approval in chat each time it runs.",
+        "Use this tool in an Agnes chat.",
+    ),
+    "personal_sign_in_required": (
+        "Sending a Slack message requires a Slack connection that signs in with your own account.",
+        "Use a personal Slack connection that lets you sign in yourself.",
     ),
     "approval_ambiguous": (
         "More than one tool answers to this name, so it cannot be approved in advance.",
@@ -207,7 +226,7 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
 }
 
 
-Engine = Literal["kai", "docker", "unknown"]
+Engine = Literal["docker", "unknown"]
 Surface = Literal["interactive", "api"]
 Check = Literal["ok", "failed", "not_supported"]
 Status = Literal["available", "limited", "unavailable"]
@@ -261,11 +280,7 @@ def toolset_text(code: str, source_name: str | None = None) -> tuple[str, str]:
 
 
 def current_engine() -> str:
-    from app.chat.config import load_chat_config
-    from app.chat.kai_engine_files import is_engine_sandbox
-    from app.secrets import _state_dir
-
-    return "kai" if is_engine_sandbox(load_chat_config(_state_dir() / "instance.yaml")) else "docker"
+    return "docker"
 
 
 def _now() -> str:
@@ -303,11 +318,11 @@ def resolve_agent_toolset(
     except Exception:
         logger.warning("tool check: could not tell which engine agent %s runs on", agent.get("id"), exc_info=True)
         return _terminal("unknown", surface, "failed", "check_failed", shown_user)
-    if resolved_engine not in ("kai", "docker"):
+    if resolved_engine != "docker":
         return _terminal("unknown", surface, "not_supported", "not_supported", shown_user)
     from app.auth.run_identity import AgentRunIdentityError
 
-    engine_name: Engine = "kai" if resolved_engine == "kai" else "docker"
+    engine_name: Engine = "docker"
     try:
         out = _resolve_engine(engine_name, agent, evaluated_user_id, surface, viewer, authority)
     except AgentRunIdentityError as exc:
@@ -325,61 +340,94 @@ class _Membership:
     skipped: dict[str, str]
     asks_approval: Callable[[dict[str, Any], dict[str, Any] | None], bool]
     approval_frame: Callable[[dict[str, Any], dict[str, Any] | None], str]
-    approval_engine: bool
-
-
-def _kai_membership(agent: dict[str, Any], authority: Any) -> _Membership:
-    from app.api.mcp.tools_generator import http_members, passthrough_catalog, passthrough_mcp_tool
-
-    catalog = passthrough_catalog()
-    members = {row["tool_id"]: row for row in http_members(catalog, authority)}
-    return _Membership(
-        members=members,
-        skipped=dict(catalog.skipped),
-        asks_approval=lambda row, _source: not passthrough_mcp_tool(row).annotations.read_only_hint,
-        approval_frame=lambda row, _source: f"mcp__host__{row['exposed_name']}",
-        approval_engine=True,
-    )
 
 
 def _docker_membership(agent: dict[str, Any], authority: Any) -> _Membership:
-    from mcp.server.mcpserver import MCPServer
-
     from app.api.mcp_passthrough import docker_listing
-    from cli.mcp._dynamic_passthrough import register_passthrough_rows
 
     listing = docker_listing(authority)
+    entries = [dto.model_dump(mode="json") for dto in listing.entries]
+    registered, rejected = _probe_registration(entries)
+    members = {entry["tool_id"]: entry for entry in entries if entry["tool_id"] in registered}
+    read_only = _docker_read_only_resolver()
+    return _Membership(
+        members=members,
+        skipped={**listing.skipped, **rejected},
+        asks_approval=lambda row, source: read_only(_docker_approval_frame(row, source)) != row["tool_id"],
+        approval_frame=_docker_approval_frame,
+    )
+
+
+PROBE_CACHE_SIZE = 256
+
+
+class _Listing:
+    __slots__ = ("digest", "entries")
+
+    def __init__(self, entries: list[dict[str, Any]]) -> None:
+        self.digest = hashlib.sha256(json.dumps(entries, sort_keys=True, default=str).encode()).hexdigest()
+        self.entries: list[dict[str, Any]] = entries
+
+    def __hash__(self) -> int:
+        return hash(self.digest)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Listing) and other.digest == self.digest
+
+
+@functools.lru_cache(maxsize=PROBE_CACHE_SIZE)
+def _probe_outcome(listing: _Listing) -> tuple[frozenset[str], tuple[tuple[str, str], ...]]:
+    entries, listing.entries = listing.entries, []
+    registered, rejected = _run_probe(entries)
+    return registered, tuple(rejected.items())
+
+
+def _probe_registration(entries: list[dict[str, Any]]) -> tuple[frozenset[str], dict[str, str]]:
+    registered, rejected = _probe_outcome(_Listing(entries))
+    return registered, dict(rejected)
+
+
+def _run_probe(entries: list[dict[str, Any]]) -> tuple[frozenset[str], dict[str, str]]:
+    from mcp.server.mcpserver import MCPServer
+
+    from cli.mcp import _dynamic_passthrough as registrar
+
     server = MCPServer("agnes-toolset-probe")
     if server._tool_manager.list_tools():
         raise RuntimeError("the probe registry is not empty")
-    probe = register_passthrough_rows(server, [dto.model_dump(mode="json") for dto in listing.entries])
+    probe = registrar.register_passthrough_rows(server, entries)
     present = {tool.name for tool in server._tool_manager.list_tools()}
     if set(probe.registered) != present:
         raise RuntimeError("the probe registry disagrees with the registration result")
-    registered = set(probe.registered.values())
-    members = {dto.tool_id: dto.model_dump(mode="json") for dto in listing.entries if dto.tool_id in registered}
-    return _Membership(
-        members=members,
-        skipped={**listing.skipped, **probe.rejected},
-        asks_approval=lambda _row, _source: True,
-        approval_frame=lambda row, source: f"mcp__agnes__{(source or {}).get('name')}.{row['exposed_name']}",
-        approval_engine=False,
-    )
+    return frozenset(probe.registered.values()), dict(probe.rejected)
+
+
+def _docker_approval_frame(row: dict[str, Any], source: dict[str, Any] | None) -> str:
+    return f"mcp__agnes__{(source or {}).get('name')}.{row['exposed_name']}"
+
+
+def _docker_read_only_resolver() -> Callable[[Any], str | None]:
+    from app.chat.tool_approvals import read_only_frame_resolver
+
+    try:
+        return read_only_frame_resolver()
+    except Exception:
+        logger.warning("tool check: could not read which tools an admin marked read-only", exc_info=True)
+        return lambda _name: None
 
 
 def _resolve_engine(
     engine: Engine, agent: dict[str, Any], person_id: str, surface: Surface, viewer: str, authority: Any
 ) -> ToolsetOut:
     from app.api.mcp_policy import connection_scope_ids, passthrough_access_verdict, passthrough_forward_verdict
-    from app.auth.run_identity import DOCKER_BROKER, KAI_ENGINE, diagnostic_authority, run_shape
+    from app.auth.run_identity import DOCKER_BROKER, diagnostic_authority, run_shape
     from src.repositories import mcp_sources_repo, tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
 
     agent_id = str(agent["id"])
     if authority is None:
-        transport = KAI_ENGINE if engine == "kai" else DOCKER_BROKER
-        authority = diagnostic_authority(agent, person_id, run_shape(agent, person_id, transport))
-    membership = (_kai_membership if engine == "kai" else _docker_membership)(agent, authority)
+        authority = diagnostic_authority(agent, person_id, run_shape(agent, person_id, DOCKER_BROKER))
+    membership = _docker_membership(agent, authority)
     members = membership.members
     sources = {source["id"]: source for source in mcp_sources_repo().list_all()}
     rows = tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=False)
@@ -447,7 +495,7 @@ def _person_is_admin(person_id: str) -> bool:
     from app.auth.elevation import admin_reach
     from app.switches import switch_value
 
-    return bool(person_id) and bool(switch_value("connection_agent_tool_grants")) and admin_reach(person_id, rolling_out=True)
+    return bool(person_id) and bool(switch_value("connection_agent_tool_grants")) and admin_reach(person_id)
 
 
 def _admin_callable(rows: list[dict[str, Any]], sources: dict[str, dict[str, Any]]) -> frozenset:
@@ -482,11 +530,22 @@ def _candidates(
     repo = tool_registry_repo()
     group_ids = list(tool_grant_group_ids(authority.user_id))
     granted = {tool["tool_id"] for tool in repo.list_passthrough_for_groups(group_ids)}
+    ordered = sorted(group_ids)
+
+    loaded: list[set] = []
+
+    def granted_any() -> set:
+        if not loaded:
+            loaded.append(
+                memoized(("granted_tool_ids", tuple(ordered)), lambda: repo.granted_tool_ids_for_groups(ordered))
+            )
+        return loaded[0]
+
     out = []
     for row in rows:
         if row["tool_id"] in members or row["tool_id"] in granted or row["tool_id"] in person_callable:
             out.append(row)
-        elif not row.get("enabled", True) and repo.is_granted_to_groups(row["tool_id"], group_ids):
+        elif not row.get("enabled", True) and row["tool_id"] in granted_any():
             out.append(row)
     return out
 
@@ -506,9 +565,19 @@ def _row_status(
 ) -> tuple[Status, str | None, bool]:
     if not member:
         return "unavailable", _unavailable_code(row, source, authority, skipped, access_verdict), False
-    refusal = access_verdict(row, authority) or forward_verdict(row, source, authority, agent_id)
+    from app.chat.slack_post_approval import is_slack_post
+
+    refusal = access_verdict(row, authority)
     if refusal is not None:
         return "limited", refusal.code, False
+    slack_post = source is not None and is_slack_post(source, row)
+    if slack_post and surface == "api":
+        return "limited", "interactive_approval_required", False
+    refusal = forward_verdict(row, source, authority, agent_id)
+    if refusal is not None:
+        return "limited", refusal.code, False
+    if slack_post:
+        return "available", None, True
     if not membership.asks_approval(row, source):
         return "available", None, False
     if surface != "api":
@@ -516,10 +585,9 @@ def _row_status(
     from app.chat.tool_approvals import approved_grant_key_for_frame, tool_approval_keys_for_frame
 
     frame = membership.approval_frame(row, source)
-    engine = membership.approval_engine
-    if approved_grant_key_for_frame(frame, agent_id, engine=engine) is not None:
+    if approved_grant_key_for_frame(frame, agent_id) is not None:
         return "available", None, False
-    if not tool_approval_keys_for_frame(frame, agent_id, engine=engine):
+    if not tool_approval_keys_for_frame(frame, agent_id):
         return "limited", "approval_ambiguous", False
     return "limited", "approval_required", False
 
@@ -604,11 +672,32 @@ SNAPSHOT_KEYS = (
     "tools_unavailable",
     "tools_limited",
     "tools_hidden_unavailable",
+    "tools_scope",
+)
+
+POLICY_CODES = frozenset(
+    {
+        "mutating_not_allowed",
+        "mutating_not_allowed_for_you",
+        "approval_required",
+        "interactive_approval_required",
+        "approval_ambiguous",
+    }
 )
 
 
+def connections_scope(agent: dict[str, Any] | None) -> str | None:
+    if agent is None:
+        return None
+    if agent.get("is_default") or (agent.get("connections_mode") or "selected") == "all":
+        return "all"
+    return "selected"
+
+
 def snapshot_from_toolset(
-    toolset: ToolsetOut, fallback_unavailable: list[dict[str, Any]] | None = None
+    toolset: ToolsetOut,
+    fallback_unavailable: list[dict[str, Any]] | None = None,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     unavailable: list[dict[str, Any]] = []
     limited: list[dict[str, Any]] = []
@@ -658,11 +747,12 @@ def snapshot_from_toolset(
         "tools_unavailable": unavailable,
         "tools_limited": limited,
         "tools_hidden_unavailable": toolset.hidden_unavailable,
+        "tools_scope": scope,
     }
 
 
-def failed_snapshot(surface: Surface = "interactive") -> dict[str, Any]:
-    return snapshot_from_toolset(_terminal("unknown", surface, "failed", "check_failed", None))
+def failed_snapshot(surface: Surface = "interactive", scope: str | None = None) -> dict[str, Any]:
+    return snapshot_from_toolset(_terminal("unknown", surface, "failed", "check_failed", None), scope=scope)
 
 
 def run_start_toolset(
@@ -673,17 +763,18 @@ def run_start_toolset(
         return None
     try:
         owner_id = str(agent.get("owner_user_id") or "")
-        toolset = resolve_agent_toolset(
-            agent,
-            evaluated_user_id=person,
-            surface=surface,
-            viewer="owner" if person == owner_id else "person",
-        )
-        fallback = tools_unavailable_to_caller(agent, person) if toolset.check == "not_supported" else None
-        return snapshot_from_toolset(toolset, fallback)
+        with ensure_request_memo():
+            toolset = resolve_agent_toolset(
+                agent,
+                evaluated_user_id=person,
+                surface=surface,
+                viewer="owner" if person == owner_id else "person",
+            )
+            fallback = tools_unavailable_to_caller(agent, person) if toolset.check == "not_supported" else None
+        return snapshot_from_toolset(toolset, fallback, connections_scope(agent))
     except Exception:
         logger.warning("run-start tool snapshot failed for agent %s", agent.get("id"), exc_info=True)
-        return failed_snapshot(surface)
+        return failed_snapshot(surface, connections_scope(agent))
 
 
 def _row_line(row: dict[str, Any]) -> str:
@@ -692,7 +783,33 @@ def _row_line(row: dict[str, Any]) -> str:
     return f"{name} ({source})"
 
 
-def toolset_prompt_section(snapshot: dict[str, Any] | None) -> str:
+PROMPT_NAMES_PER_GROUP = 5
+
+
+def _limited_groups(limited: list[dict[str, Any]], chat_cards: bool) -> list[tuple[str, str, list[str], str]]:
+    groups: dict[tuple[str, str], tuple[str, list[str], str]] = {}
+    for t in limited:
+        source = t.get("source_name") or "a connection you cannot see"
+        code = t.get("code") or ""
+        quiet_remedy = chat_cards and code == "credential_missing"
+        parts = (t.get("message"),) if quiet_remedy else (t.get("message"), t.get("remedy"))
+        _, names, _ = groups.setdefault(
+            (t.get("source_id") or source, code), (source, [], " ".join(part for part in parts if part) or code)
+        )
+        names.append(f"`{t['name']}`" if t.get("name") else "a tool")
+    return [(source, code, names, reason) for (_, code), (source, names, reason) in groups.items()]
+
+
+def _group_line(source: str, names: list[str], reason: str, every_name: bool = False) -> str:
+    cap = len(names) if every_name else PROMPT_NAMES_PER_GROUP
+    shown = ", ".join(names[:cap])
+    more = len(names) - cap
+    noun = "tool" if len(names) == 1 else "tools"
+    listed = f"{shown} and {more} more" if more > 0 else shown
+    return f"- {source}, {len(names)} {noun} ({listed}): {reason}\n"
+
+
+def toolset_prompt_section(snapshot: dict[str, Any] | None, chat_cards: bool = False) -> str:
     if not snapshot:
         return ""
     head = f"\n\n## {TOOLS_LABEL}\n\n"
@@ -707,16 +824,24 @@ def toolset_prompt_section(snapshot: dict[str, Any] | None) -> str:
     hidden = int(snapshot.get("tools_hidden_unavailable") or 0)
     if not (unavailable or limited or hidden):
         return ""
+    groups = _limited_groups(limited, chat_cards)
+    sign_in = [g for g in groups if g[1] == "credential_missing"]
+    policy = [g for g in groups if g[1] in POLICY_CODES]
+    other = [g for g in groups if g[1] != "credential_missing" and g[1] not in POLICY_CODES]
     lines = [head, "This is a snapshot from when the conversation started. It covers passthrough tools only.\n"]
     if unavailable:
         lines.append("\nUnavailable to the person you are talking to (do not call them):\n")
         for t in unavailable:
             lines.append(f"- {_row_line(t)}: {t.get('detail') or t.get('reason')}\n")
-    if limited:
+    if sign_in:
+        lines.append("\nThe person has not connected their own account yet:\n")
+        lines.extend(_group_line(source, names, reason) for source, _code, names, reason in sign_in)
+    if policy:
+        lines.append("\nRefused on this run (they change data or need approval in advance):\n")
+        lines.extend(_group_line(source, names, reason, every_name=True) for source, _code, names, reason in policy)
+    if other:
         lines.append("\nLimited (listed, but a call may be refused):\n")
-        for t in limited:
-            reason = " ".join(part for part in (t.get("message"), t.get("remedy")) if part)
-            lines.append(f"- {_row_line(t)}: {reason or t.get('code')}\n")
+        lines.extend(_group_line(source, names, reason) for source, _code, names, reason in other)
     if hidden:
         verb = "is" if hidden == 1 else "are"
         noun = "tool" if hidden == 1 else "tools"
@@ -726,7 +851,26 @@ def toolset_prompt_section(snapshot: dict[str, Any] | None) -> str:
             "\nWhen a request needs an unavailable tool, say so in your first reply, naming the tool, the "
             "connection and the reason above, instead of trying it or discovering it later."
         )
-    if limited:
+    if sign_in and chat_cards:
+        lines.append(
+            "\nDo not mention a connection the request does not need. When the request needs one the person has "
+            "not connected, call the tool anyway: if it is refused because they are not connected, the chat shows "
+            "them a card to connect it. Then say in one sentence that once they have connected it, they can send "
+            "their message again and you will pick it up."
+        )
+    elif sign_in:
+        lines.append(
+            "\nDo not mention a connection the request does not need. When the request needs one the person has "
+            "not connected, say in one sentence that this step needs their own account there and that they can "
+            "connect it on their Connections page, then do what you can without it."
+        )
+    if policy:
+        lines.append(
+            "\nThe tools in that list will be refused on this run, so do not call them. When the request needs "
+            "one, say in one sentence why, using the reason above, and offer what you can do instead, such as "
+            "drafting the change for the person to make themselves."
+        )
+    if other:
         lines.append(
             "\nA limited tool may work; use it only when the request needs it, and if it is refused, give the "
             "person the reason and what they can do."

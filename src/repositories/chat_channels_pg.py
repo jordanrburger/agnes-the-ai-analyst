@@ -319,7 +319,8 @@ class ChatChannelsPgRepository:
 
     def update_channel(self, channel_id: str, *, name: str | None = None, description: str | None = None) -> dict:
         with self._engine.begin() as conn:
-            self._lock_channel(conn, channel_id)
+            if self._lock_channel(conn, channel_id)["archived_at"] is not None:
+                raise ChannelArchived(channel_id)
             conn.execute(
                 sa.text(
                     "UPDATE chat_channels SET name = COALESCE(:name, name), "

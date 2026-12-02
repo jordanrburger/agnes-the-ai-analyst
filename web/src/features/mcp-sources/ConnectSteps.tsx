@@ -2,37 +2,34 @@ import { AppLink } from '../../patterns/AppLink'
 import { hostedIn } from '../../patterns/leaveGuard'
 import {
   Alert,
-  Badge,
   Button,
-  ButtonInline,
   Checkbox,
+  FormGroup,
   Label,
   PasswordInput,
-  SearchInput,
+  Switch,
   TextInput,
 } from '@keboola/design'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { CopyValue, StateView } from '../../patterns'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  CopyValue,
+  ListSearch,
+  LoadFailed,
+  LongList,
+  Note,
+  StateView,
+  matchesAllTerms,
+  type FailedQuery,
+} from '../../patterns'
 import { McpIcon } from './McpIcon'
-import type {
-  CatalogEntry,
-  DiscoveredTool,
-  Group,
-  OAuthClientConfigRequest,
-  OAuthDiscoveryDetail,
-} from './types'
+import { endpointParams, paramErrors, resolveEndpoint } from './catalog'
+import { TUNING_HINT } from './connectCopy'
+import type { CatalogEntry, Group, OAuthClientConfigRequest, OAuthDiscoveryDetail } from './types'
 
 hostedIn('SidePanel')
 
 const STACK = 'tw:flex tw:flex-col tw:gap-3'
 const NOTE = { color: 'var(--ds-text-secondary)', fontSize: 13, margin: 0 } as const
-const TWO_LINES = {
-  display: '-webkit-box',
-  WebkitLineClamp: 2,
-  WebkitBoxOrient: 'vertical',
-  overflow: 'hidden',
-} as const
-const TOOL_FILTER_FROM = 12
 
 export const CONNECT_FORM_ID = 'connect-form'
 export const OAUTH_MANUAL_FORM_ID = 'oauth-manual-form'
@@ -99,27 +96,55 @@ export function LeavingNotice({ name }: { name: string }) {
 export interface ConnectFormProps {
   entry: CatalogEntry
   brand: string
-  onSubmit: (token: string) => void
+  onSubmit: (token: string, params: Record<string, string>) => void
 }
 
 export function ConnectForm({ entry, brand, onSubmit }: ConnectFormProps) {
   const [token, setToken] = useState('')
+  const [params, setParams] = useState<Record<string, string>>({})
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const fields = endpointParams(entry)
   return (
     <form
       id={CONNECT_FORM_ID}
       className={STACK}
       onSubmit={(event) => {
         event.preventDefault()
-        onSubmit(token)
+        const found = paramErrors(entry, params)
+        setErrors(found)
+        if (Object.keys(found).length === 0) onSubmit(token, params)
       }}
     >
       <StepHeading entry={entry} />
       <p style={NOTE}>
-        {hostOf(entry.endpoint)} ·{' '}
+        {hostOf(resolveEndpoint(entry, params))} ·{' '}
         <AppLink href={entry.docs_url} external>
           {entry.name} docs
         </AppLink>
       </p>
+      {fields.map((param, index) => (
+        <FormGroup key={param.key} state={errors[param.key] ? 'error' : 'default'}>
+          <Label htmlFor={`connect-param-${param.key}`}>{param.label}</Label>
+          <TextInput
+            id={`connect-param-${param.key}`}
+            value={params[param.key] ?? ''}
+            placeholder={param.placeholder ?? undefined}
+            autoComplete="off"
+            autoFocus={index === 0}
+            aria-invalid={errors[param.key] ? true : undefined}
+            onValueChange={(value) => {
+              setParams((current) => ({ ...current, [param.key]: value }))
+              setErrors((current) => {
+                const next = { ...current }
+                delete next[param.key]
+                return next
+              })
+            }}
+          />
+          {param.help && <p style={NOTE}>{param.help}</p>}
+          {errors[param.key] && <FormGroup.Error role="alert">{errors[param.key]}</FormGroup.Error>}
+        </FormGroup>
+      ))}
       {entry.auth_type === 'none' && (
         <p style={NOTE}>
           No credentials needed. {brand} connects directly and runs a quick connection test.
@@ -133,7 +158,7 @@ export function ConnectForm({ entry, brand, onSubmit }: ConnectFormProps) {
             value={token}
             placeholder={`Paste your ${entry.name} token`}
             autoComplete="off"
-            autoFocus
+            autoFocus={fields.length === 0}
             allowPasswordToggle
             passwordToggleLabel="API token"
             onValueChange={setToken}
@@ -155,116 +180,44 @@ export function ConnectForm({ entry, brand, onSubmit }: ConnectFormProps) {
   )
 }
 
-export interface ToolCurationProps {
-  tools: DiscoveredTool[]
-  selected: ReadonlySet<string>
-  onChange: (next: ReadonlySet<string>) => void
-}
-
-export function ToolCuration({ tools, selected, onChange }: ToolCurationProps) {
-  const [filter, setFilter] = useState('')
-  const shown = useMemo(() => {
-    const q = filter.trim().toLowerCase()
-    if (!q) return tools
-    return tools.filter(
-      (t) => t.name.toLowerCase().includes(q) || (t.description ?? '').toLowerCase().includes(q),
-    )
-  }, [tools, filter])
-  const toggle = (name: string, on: boolean) => {
-    const next = new Set(selected)
-    if (on) next.add(name)
-    else next.delete(name)
-    onChange(next)
-  }
-  return (
-    <div className={STACK}>
-      {tools.length > TOOL_FILTER_FROM && (
-        <SearchInput
-          type="text"
-          aria-label="Filter tools"
-          placeholder={`Filter ${tools.length} tools…`}
-          autoComplete="off"
-          value={filter}
-          disableDebounce
-          allowClear
-          onValueChange={setFilter}
-        />
-      )}
-      <div className="tw:flex tw:items-center tw:gap-3">
-        <ButtonInline
-          type="button"
-          onClick={() => onChange(new Set(tools.filter((t) => t.readOnly).map((t) => t.name)))}
-        >
-          Read-only tools
-        </ButtonInline>
-        <ButtonInline type="button" onClick={() => onChange(new Set())}>
-          None
-        </ButtonInline>
-        <span style={{ ...NOTE, marginLeft: 'auto' }}>
-          {selected.size} of {tools.length} on
-        </span>
-      </div>
-      <ul
-        className="tw:flex tw:flex-col tw:gap-1"
-        style={{ listStyle: 'none', margin: 0, padding: 0 }}
-      >
-        {shown.map((tool) => (
-          <li key={tool.name}>
-            <Checkbox
-              checked={selected.has(tool.name)}
-              onCheckedChange={(on) => toggle(tool.name, on)}
-              description={
-                tool.description ? (
-                  <span style={TWO_LINES} title={tool.description}>
-                    {tool.description}
-                  </span>
-                ) : undefined
-              }
-            >
-              <span className="tw:flex tw:items-center tw:gap-2" style={{ flexWrap: 'wrap' }}>
-                {tool.name}
-                {!tool.readOnly && <Badge color="amber-inverse">writes</Badge>}
-              </span>
-            </Checkbox>
-          </li>
-        ))}
-      </ul>
-      {shown.length === 0 && <p style={NOTE}>{`No tool matches "${filter}".`}</p>}
-    </div>
-  )
-}
-
-export interface GrantStepProps {
+export interface EnableStepProps {
   entry: CatalogEntry
   groups: Group[] | undefined
   isPending: boolean
-  failed: boolean
+  failed: FailedQuery | undefined
   selected: ReadonlySet<string>
   onChange: (next: ReadonlySet<string>) => void
+  allowWrites: boolean
+  onAllowWritesChange: (on: boolean) => void
 }
 
-export function GrantStep({
+const GROUPS = { one: 'group', other: 'groups' }
+
+export function EnableStep({
   entry,
   groups,
   isPending,
   failed,
   selected,
   onChange,
-}: GrantStepProps) {
+  allowWrites,
+  onAllowWritesChange,
+}: EnableStepProps) {
+  const [term, setTerm] = useState('')
   if (isPending) return <StateView state="loading" message="Loading groups…" />
   if (failed) {
     return (
-      <StateView
-        state="failed"
-        message="Couldn't load groups. You can give a group access from the source's page instead."
-      />
+      <>
+        <LoadFailed what="the groups" query={failed} />
+        <Note tone="neutral">You can also enable it from the source's page.</Note>
+      </>
     )
   }
   if (!groups || groups.length === 0) {
     return (
       <StateView
         state="empty"
-        message="No groups exist yet. Create one on the Access page, then give it access from this source's page."
+        message="No groups exist yet. Create one on the Access page, then enable this source from its page."
         action={
           <Button asChild variant="secondary" size="small">
             <AppLink href="/admin/access" external>
@@ -276,23 +229,58 @@ export function GrantStep({
     )
   }
   return (
-    <fieldset className={STACK} style={{ border: 0, margin: 0, padding: 0 }}>
-      <legend className="tw:sr-only">Groups that can use {entry.name}</legend>
-      {groups.map((group) => (
-        <Checkbox
-          key={group.id}
-          checked={selected.has(group.id)}
-          onCheckedChange={(on) => {
-            const next = new Set(selected)
-            if (on) next.add(group.id)
-            else next.delete(group.id)
-            onChange(next)
-          }}
+    <div className={STACK}>
+      <StepHeading entry={entry}>{`Who gets ${entry.name}?`}</StepHeading>
+      <ListSearch count={groups.length} noun={GROUPS} value={term} onChange={setTerm} />
+      <fieldset className={STACK} style={{ border: 0, margin: 0, padding: 0 }}>
+        <legend className="tw:sr-only">Groups that get {entry.name}</legend>
+        <LongList
+          rows={groups}
+          term={term}
+          noun={GROUPS}
+          matches={(group, t) =>
+            matchesAllTerms(`${group.display_name || group.name} ${group.name}`, t)
+          }
         >
-          {group.name}
-        </Checkbox>
-      ))}
-    </fieldset>
+          {(visible, listState) =>
+            listState === 'nothing_found' ? (
+              <StateView state="empty" message="No group matches that." />
+            ) : (
+              visible.map((group) => (
+                <Checkbox
+                  key={group.id}
+                  checked={selected.has(group.id)}
+                  onCheckedChange={(on) => {
+                    const next = new Set(selected)
+                    if (on) next.add(group.id)
+                    else next.delete(group.id)
+                    onChange(next)
+                  }}
+                >
+                  {group.display_name || group.name}
+                </Checkbox>
+              ))
+            )
+          }
+        </LongList>
+      </fieldset>
+      <div className="tw:flex tw:items-start tw:gap-3">
+        <Switch
+          id="enable-allow-writes"
+          checked={allowWrites}
+          aria-describedby="enable-allow-writes-help"
+          onCheckedChange={(on) => onAllowWritesChange(on === true)}
+        />
+        <div className="tw:flex tw:flex-col tw:gap-1">
+          <Label htmlFor="enable-allow-writes">Allow write tools</Label>
+          <p id="enable-allow-writes-help" style={NOTE}>
+            Off by default: people get the tools that only read. Turn on to include tools that
+            create, change or delete data in {entry.name}.
+          </p>
+        </div>
+      </div>
+      <p style={NOTE}>{TUNING_HINT}</p>
+    </div>
   )
 }
 
@@ -309,39 +297,10 @@ export function ResultStep({ entry, lines }: { entry: CatalogEntry; lines: strin
   )
 }
 
-export interface OAuthDoneProps {
-  entry: CatalogEntry
-  signInRedirectUri: string | null
-}
-
-export function OAuthDone({ entry, signInRedirectUri }: OAuthDoneProps) {
-  return (
-    <div className={STACK}>
-      <StepHeading entry={entry}>
-        {`${entry.name} is set up. Nobody has signed in yet, so no tools are available.`}
-      </StepHeading>
-      {signInRedirectUri && (
-        <Alert variant="warning">
-          <div className={STACK}>
-            <span>
-              {`People sign in to ${entry.name} with this instance's Google sign-in app. Before anyone connects, add this URL to that app's authorized redirect URIs in Google Cloud, and enable the ${entry.name} MCP API in the same project.`}{' '}
-              <AppLink href={entry.docs_url} external>
-                {entry.name} docs
-              </AppLink>
-            </span>
-            <CopyValue label="Redirect URL to add" value={signInRedirectUri} />
-          </div>
-        </Alert>
-      )}
-      <p style={NOTE}>
-        An OAuth token belongs to a person, and a server's tools can only be read with one. Connect
-        your own account now to pick which tools are on and who can use them right away, or leave it
-        for later: anyone can connect from{' '}
-        <AppLink href="/settings/connections">Settings › Connections</AppLink>, and you finish tool
-        selection and access from this source's page once someone has.
-      </p>
-    </div>
-  )
+function manualClientNote(entry: CatalogEntry, detail: OAuthDiscoveryDetail): string {
+  if (detail.agentClient)
+    return `${entry.name} accepts only a Google OAuth client marked "Use this client for an AI-powered agent". In Google Cloud, create a Web application client with that option on, separate from the client people sign in to this instance with, give it the redirect URL below, enable the ${entry.name} MCP API in the same project, then paste its client ID and secret here.`
+  return `${entry.name} doesn't let apps register themselves (${detail.message}). Create an app in ${entry.name} yourself, then paste its client details here.`
 }
 
 export interface OAuthManualProps {
@@ -377,7 +336,7 @@ export function OAuthManual({ entry, detail, onSave }: OAuthManualProps) {
       }}
     >
       <p style={NOTE}>
-        {`${entry.name} doesn't let apps register themselves (${detail.message}). Create an app in ${entry.name} yourself, then paste its client details here.`}{' '}
+        {manualClientNote(entry, detail)}{' '}
         <AppLink href={entry.docs_url} external>
           {entry.name} docs
         </AppLink>

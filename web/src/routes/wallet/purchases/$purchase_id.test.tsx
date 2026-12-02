@@ -140,11 +140,11 @@ describe('Wallet purchase detail', () => {
     expect(document.querySelector('b')).toBeNull()
   })
 
-  it('shows a deleted funding user with the id', async () => {
+  it('shows a deleted funding user without exposing the id as their name', async () => {
     renderDetail({ [`GET ${DETAIL_PATH}`]: detail({ funding_user: DELETED_USER }) })
     const who = await section('Who')
-    expect(who.getByText(/Deleted user/)).toBeInTheDocument()
-    expect(who.getByText(/user-gone/)).toBeInTheDocument()
+    expect(who.getByText('Deleted user')).toBeInTheDocument()
+    expect(who.queryByText(/user-gone/)).not.toBeInTheDocument()
   })
 
   it('unrecorded times say so', async () => {

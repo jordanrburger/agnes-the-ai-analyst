@@ -27,7 +27,10 @@ def env(tmp_path, monkeypatch, pg_engine):
 @pytest.fixture
 def telemetry_token(env):
     return mint_pat(
-        "analyst1", "analyst@test.com", CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None)
+        "analyst1",
+        "analyst@test.com",
+        CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None),
+        allowed_scopes={TELEMETRY_SCOPE},
     ).token
 
 
@@ -53,7 +56,6 @@ def _rows(engine):
 def test_every_answer_is_counted_and_the_report_agrees(env, telemetry_token, monkeypatch):
     from sqlalchemy.exc import OperationalError
 
-    from app import switches
     from app.api import otlp
     from cli.commands.admin_usage import _health_lines
     from src.session_telemetry.health import UNAUTHORIZED_PHRASES
@@ -101,9 +103,6 @@ def test_every_answer_is_counted_and_the_report_agrees(env, telemetry_token, mon
     }
 
     admin = {"Authorization": f"Bearer {admin_token}"}
-    assert client.get("/api/admin/telemetry/health", headers=admin).status_code == 404
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_health" or real(name))
     report = client.get("/api/admin/telemetry/health?window=1h", headers=admin).json()
     assert {o["outcome"]: o["requests"] for o in report["requests"]["by_outcome"]} == {
         "accepted": 2,

@@ -1,5 +1,5 @@
 import { AppLink } from '../../../patterns/AppLink'
-import { Button, Skeleton } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -48,8 +48,8 @@ export function SharePanel({
 
   if (artifact.isPending) {
     return (
-      <div role="status" aria-busy="true" aria-label="Loading" style={WRAP_STYLE}>
-        <Skeleton height="lg" />
+      <div style={WRAP_STYLE}>
+        <StateView state="loading" message="Loading the artifact…" />
       </div>
     )
   }
@@ -72,9 +72,7 @@ export function SharePanel({
   const title = data.title || item.title
   const ability = role ? ROLE_ABILITY[role.toLowerCase()] : undefined
   const cover =
-    data.cover_url && (data.cover_source === 'author' || data.cover_source === 'extracted')
-      ? data.cover_url
-      : null
+    data.cover_url && data.cover_source && data.cover_source !== 'generated' ? data.cover_url : null
   return (
     <OutcomeView
       markShape={cover ? 'thumb' : 'icon'}

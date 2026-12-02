@@ -18,7 +18,9 @@ set it up leaves.
 
 On [People](/admin/users), choose **+ New service account** and give it a
 name, a slug, a purpose and an owner group, or use the CLI (below). Its
-address becomes `<slug>@service.local`.
+address becomes `<slug>@service.local`. The name is plain text with at least
+one visible character and at most 120 characters. Line breaks, tabs and
+invisible formatting characters are refused.
 
 {{ brand }} also creates a group named `svc:<slug>` with the account as its
 only member (untick **Create its own group** in the dialog, or `--no-group`
@@ -71,10 +73,13 @@ then and review its groups and grants.
 ## Tokens
 
 Mint a token with **Mint token** on the account's page or its row on
-[People](/admin/users), or with `agnes admin service-account token`. A token is minted only from your
-signed-in session, never with another token. It is shown once, so copy it
+[People](/admin/users). A token is minted only from your signed-in session in
+the browser, never with another token, so `agnes admin service-account token`,
+which signs in with a token, is refused and points you to the dialog. It is shown once, so copy it
 into the automation's secret store right away. Deactivating the account
-stops every token it holds at once.
+stops every token it holds at once. A token's name is plain text of at most
+200 characters: line breaks, tabs and invisible formatting characters are
+refused.
 
 A token lasts 90 days unless you set an expiry when you mint it (at most a
 year). Change the 90 days for every new token with **Service account token
@@ -95,14 +100,23 @@ groups are granted.
 - `read:data` reads data: queries, the catalog, table schemas and samples,
   downloads, metrics and the glossary. Nothing else, not even its own
   account details.
+- `directory-import:<source>` lets a job refresh one directory source, for
+  example `directory-import:hr`, through `PUT /api/directory/sources/hr` and
+  that source's absences through `PUT /api/directory/sources/hr/absences`, and
+  nothing else (see [Admin guide: the
+  directory](/documentation/admin-directory#refresh-from-a-job)). Mint it in
+  the **Mint token** dialog with the kind **Directory import**. The import is
+  planned and applied in one step and the directory's guards apply to it.
 - `write:own-groups` lets a job create owned groups and change the ones its
   account owns: members and deletion.
 - `read:user-lookup` lets a job find the user id of a person by exact id,
   email or linked identity.
 - `write:service-problems` lets a job tell every admin about a problem it
   cannot fix itself, such as a failed run.
+- `write:access-policies` lets a job replace the access policy of the tables
+  you allowed it to write.
 
-You cannot mint the last three yourself. They are [job rights](#job-rights):
+You cannot mint the last four listed here yourself. They are [job rights](#job-rights):
 {{ brand }} puts them only on the token of one job run.
 
 In the **Mint token** dialog, **Only read data** is ticked, so a new token
@@ -110,6 +124,17 @@ gets `read:data`; untick it only when the automation needs more. A token
 without token scopes reaches everything its account may. A request
 the scopes do not cover is refused with "Token scope does not allow this
 request".
+
+With `features.sharepoint_site_registration` on, the dialog also has the kind
+**SharePoint site registration**: pick a SharePoint connection that names the
+account as a site registrar, and the token can only add, remove and list that
+connection's sites. See [SharePoint](/documentation/admin-sharepoint).
+
+The kind **Directory import** mints a token with `directory-import:<source>`
+for the source you pick: one the directory already imports, or a new name,
+which becomes a source with the job's first import. The token has a name and
+an expiry like any other; `admin` and names starting with `sync:` are kept for
+{{ brand }}.
 
 ## Running an app as a service account
 
@@ -122,6 +147,13 @@ account: the app reads with the account's grants and keeps working when its
 owner leaves. Only an admin binds an app or moves it back to its owner or to
 each viewer. `agnes admin service-account show` lists the apps that run as an
 account.
+
+Such an app is a service app. People see it in their apps only when it is
+shared with them, marked **Service app** with the account's name; admins find
+every one in Admin › Apps and under **Apps running as this account** on the
+account's page. Only an admin shares it with a group or with everyone, after
+confirming that everyone in that group will see what the account may see.
+Binding an app that is already shared asks for the same confirmation.
 
 Deactivating the account revokes the tokens of every app that runs as it, so
 those apps stop reading data. The Deactivate and Delete dialogs name those
@@ -142,7 +174,18 @@ Tick **Job rights** when you create the account or with **Edit** on its page:
   id, email or linked identity, and nothing else about them. Someone who has
   never signed in is not found until their first SSO sign-in.
 - **Report service problems** (`write:service-problems`): tell every admin
-  in their inbox about a problem the job cannot fix itself.
+  in their inbox about a problem the job cannot fix itself. New problems in
+  one report share one post to the instance alert webhook, even when earlier
+  problems remain open. Repeating or closing a problem sends no further post.
+  A post the webhook does not take is tried again for about two hours, unless
+  its problems are closed by then.
+- **Write access policies** (`write:access-policies`): replace the access
+  policy of the tables you allowed the account to write, with the same checks
+  as your own edit: the table must not be distributed, the policy needs a note,
+  and every change keeps a revision. The account then decides which rows
+  people see on those tables, including all of them, so give it only to an app
+  you trust with that. One job should write a table; two jobs writing the same
+  table overwrite each other.
 
 An integration that runs outside {{ brand }} cannot use job rights: you cannot
 mint them on a token, so it has to run as a hosted app job.
@@ -158,6 +201,29 @@ another app. It stops working as soon as the run ends.
 Job rights belong to the account, not to one app. Two apps bound to the same
 account get the same job rights, so bind an app that should not have them to
 another account.
+
+## Access policy tables
+
+On a service account's page, **Access policy tables** lists the tables whose
+rules its jobs may write. Add a remote or server-only table there, and give the
+account the **Write access policies** job right. Allowing a table does not let
+the account read its data: data-package grants remain separate.
+
+A table has one allowed writer account. Remove that account's allowance before
+assigning another. New allowances apply from the next job run, even if the
+current run has not yet received its token. Removing an allowance takes effect
+as soon as the removal finishes; a write already holding the table lock finishes
+first. Adding it back does not let an old run resume writing.
+
+Configure only one writing job per table. Two apps bound to the same allowed
+account can otherwise overwrite each other's rule. You can prepare or remove
+allowances while **Synced row rules** is off; jobs write only while it is on.
+
+```bash
+agnes admin service-account policy-tables list sync-dw
+agnes admin service-account policy-tables add sync-dw orders
+agnes admin service-account policy-tables remove sync-dw orders
+```
 
 ## Tips
 
@@ -181,14 +247,12 @@ agnes admin service-account update sync-dw --purpose "Nightly load and checks"
 agnes admin service-account update sync-dw --owner-group ""
 agnes admin service-account update sync-dw --job-right write:service-problems
 agnes admin service-account update sync-dw --no-job-rights
-agnes admin service-account token sync-dw --name github-actions \
-  --scope read:data --ttl 90d --raw
 agnes admin service-account revoke-token <token id>
 agnes admin service-account deactivate sync-dw
 ```
 
-`--scope` can be given several times; `--ttl` takes days or hours (`30d`,
-`12h`) and, when left out, the lifetime from Instance settings.
+Mint tokens with **Mint token** in the browser: the CLI signs in with a
+token, so `agnes admin service-account token` is refused there.
 `--owner-group` takes a group's name or id; an empty value gives the account
 back to Admin. `--job-right` can be given several times, on `create` and on
 `update`; on `update` it replaces the account's job rights, and

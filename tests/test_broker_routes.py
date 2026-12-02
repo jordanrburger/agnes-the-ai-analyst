@@ -14,10 +14,13 @@ pattern).
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
+from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 
 from app.auth.jwt import create_access_token
 from app.chat.types import Surface
@@ -78,6 +81,15 @@ def broker_session(e2e_env):
     session = chat_session_repo().create_session(user_email="broker@test.com", surface=Surface.WEB)
     jwt_token = create_access_token(user_id="broker_user1", email="broker@test.com")
     return {"session_id": session.id, "jwt": jwt_token}
+
+
+def _seed_chat_llm(llm: dict, ai: dict | None = None) -> None:
+    from app import instance_config
+
+    state = Path(os.environ["DATA_DIR"]) / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.dump({"chat": {"llm": llm}, **({"ai": ai} if ai else {})}))
+    instance_config._instance_config = None
 
 
 @pytest.fixture
@@ -352,7 +364,12 @@ def test_brokered_rows_are_broker_whatever_kind_the_route_claims():
     assert apply_broker_replay_attribution("cli", None) == ("cli", None)
 
 
-def test_admin_identity_replays_with_admin_closed_outside_admin_reads(broker_app, e2e_env):
+def test_admin_identity_replays_with_admin_closed_outside_admin_reads(broker_app, e2e_env, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_broker_admin_reads" else real(name))
+
     tok = _seed_admin_session("broker_admin_closed@test.com", "broker_admin_closed1")
 
     r = _replay_via_broker(broker_app, tok, "GET", "/api/me")
@@ -735,6 +752,7 @@ def test_anthropic_proxy_workload_identity_injects_bearer_not_key(broker_app, mo
     # Flip the app into workload_identity mode (ChatConfig is frozen; a duck-typed
     # stand-in with the one attribute the broker reads is enough).
     broker_app.state.chat_config = types.SimpleNamespace(llm_auth="workload_identity")
+    _seed_chat_llm({"auth": "workload_identity"})
     monkeypatch.setattr(wif, "get_federated_access_token", lambda: "sk-ant-oat01-FED")
     # A static key is present but must be ignored in this mode.
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static-SHOULD-NOT-BE-USED")
@@ -769,6 +787,7 @@ def test_anthropic_proxy_wif_failure_returns_generic_detail(broker_app, monkeypa
     from app.auth import wif
 
     broker_app.state.chat_config = types.SimpleNamespace(llm_auth="workload_identity")
+    _seed_chat_llm({"auth": "workload_identity"})
 
     def _boom():
         raise wif.WIFAuthError('token exchange failed: HTTP 400 {"error":"invalid_grant","org":"org_SECRET123"}')
@@ -1051,9 +1070,8 @@ def test_admin_route_path_smuggling_rejected(broker_app, e2e_env):
         assert body.get("status") != "triggered", f"{p} REACHED the admin handler: {r.text}"
 
 
-def test_cosession_ticket_mints_cosession_jwt(broker_app, e2e_env):
-    """A co-session's broker replay must mint a co_session JWT (live
-    grant-intersection), not resolve to the single stored owner (§11)."""
+def test_solo_ticket_mints_a_chat_scoped_session_jwt(broker_app, e2e_env):
+    """A solo session's broker replay mints a plain identity JWT bound to its chat session."""
     from app.api.broker import _mint_identity_jwt
     from app.auth.jwt import verify_token
     from src.db import get_system_db
@@ -1062,19 +1080,9 @@ def test_cosession_ticket_mints_cosession_jwt(broker_app, e2e_env):
     UserRepository(conn).create(id="co_owner1", email="co_owner@test.com", name="Co Owner")
     conn.close()
     solo = chat_session_repo().create_session(user_email="co_owner@test.com", surface=Surface.WEB)
-    co = chat_session_repo().create_session(user_email="co_owner@test.com", surface=Surface.WEB)
-    # flip the co-session flag directly (a co-session is otherwise created via fork)
-    conn = get_system_db()
-    conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [co.id])
-    conn.close()
 
     solo_payload = verify_token(_mint_identity_jwt(solo.id))
-    co_payload = verify_token(_mint_identity_jwt(co.id))
     assert solo_payload.get("typ") == "session"
-    assert co_payload.get("typ") == "co_session"
-    # the co-session JWT carries no real user identity (synthetic sub), only the session
-    assert co_payload.get("sub") == f"session:{co.id}"
-    assert co_payload.get("chat_session_id") == co.id
     # The solo mint must ALSO carry chat_session_id bound to the resolved
     # session — this is the claim `app.api.agent_memory` compares against the
     # path {session_id} (C2 binding). A refactor that drops it from the solo
@@ -1087,7 +1095,6 @@ def test_cosession_ticket_mints_cosession_jwt(broker_app, e2e_env):
     # the chat_session_id claim without that scope, silently disabling the cap
     # for brokered chat traffic (security review on #849).
     assert solo_payload.get("scope") == "chat"
-    assert co_payload.get("scope") == "chat"
 
 
 class _UrlCapturingClient(_HeaderCapturingClient):
@@ -1185,6 +1192,7 @@ def test_dispatcher_optin_takes_precedence_over_wif(broker_app, monkeypatch):
     from app.auth import wif
 
     broker_app.state.chat_config = types.SimpleNamespace(llm_auth="workload_identity")
+    _seed_chat_llm({"auth": "workload_identity"})
 
     def _must_not_be_called():
         raise AssertionError("WIF exchange must not run when dispatcher is opted in")
@@ -1340,11 +1348,10 @@ def gateway_chat_config(broker_app, e2e_env, monkeypatch):
     from app.secrets_vault import _reset_ephemeral_key_for_tests
     from src.repositories import system_secrets_repo
 
-    def seed(*, switch: bool = True) -> None:
+    def seed() -> None:
         (e2e_env["data_dir"] / "state" / "instance.yaml").write_text(
             yaml.dump(
                 {
-                    "features": {"chat_llm_gateway_enabled": switch},
                     "chat": {
                         "llm": {"provider": "gateway", "gateway": {"base_url": "http://gw.internal:4000/anthropic/"}}
                     },
@@ -1386,10 +1393,6 @@ def test_gateway_serves_every_messages_subpath_with_its_own_key(broker_app, gate
 def test_gateway_refuses_other_paths_and_never_falls_back_to_anthropic(broker_app, monkeypatch, gateway_chat_config):
     r = _post_broker_anthropic(broker_app, "/key/generate", "chat_gw_admin")
     assert (r.status_code, r.json()["detail"]["code"]) == (404, "gateway_path_not_supported")
-    gateway_chat_config(switch=False)
-    r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_gw_off")
-    assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_llm_gateway_disabled")
-    gateway_chat_config(switch=True)
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "other.internal")
     r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_gw_host")
     assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_llm_gateway_host_not_allowed")
@@ -1422,6 +1425,7 @@ def main_chat_config(broker_app, e2e_env, monkeypatch):
                 **overrides,
             }
         )
+        _seed_chat_llm({"provider": "main"}, {"provider": broker_app.state.chat_config.main_kind})
 
     configure()
     monkeypatch.delenv("LLM_DISPATCHER_URL", raising=False)
@@ -2156,6 +2160,7 @@ def vertex_chat_config(broker_app, monkeypatch):
         agent_api_utility_models=[],
         agent_api_budget_cache_ttl_s=60,
     )
+    _seed_chat_llm({"provider": "vertex", "vertex": {"project_id": "proj-1", "region": "europe-west1"}})
     monkeypatch.setattr(vertex_gcp, "get_vertex_access_token", lambda: "gcp-tok-1")
     yield broker_app.state.chat_config
     broker_app.state.chat_config = prev
@@ -2213,6 +2218,7 @@ def test_vertex_global_region_host(broker_app, monkeypatch, vertex_chat_config):
     import app.api.broker as broker_mod
 
     vertex_chat_config.vertex_region = "global"
+    _seed_chat_llm({"provider": "vertex", "vertex": {"project_id": "proj-1", "region": "global"}})
     monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _UrlCapturingClient)
 
     path = _VERTEX_NATIVE_PATH.replace("europe-west1", "global")
@@ -2347,6 +2353,23 @@ def test_vertex_messages_compat_non_streaming_rawpredict(broker_app, monkeypatch
     r = _post_vertex(broker_app, "/v1/messages", "chat_vx7", body=body)
     assert r.status_code == 200, r.text
     assert _UrlCapturingClient._captured_url.endswith("/models/claude-sonnet-4-6:rawPredict")
+
+
+def test_a_saved_change_of_chats_provider_applies_from_the_next_call(broker_app, monkeypatch, vertex_chat_config):
+    import json as _json
+
+    import app.api.broker as broker_mod
+
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _BodyCapturingClient)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-KEY")
+    body = _json.dumps({"model": "claude-sonnet-4-6"}).encode()
+    assert _post_vertex(broker_app, "/v1/messages", "chat_live_1", body=body).status_code == 200
+    assert _UrlCapturingClient._captured_url.endswith("/models/claude-sonnet-4-6:rawPredict")
+    _seed_chat_llm({"provider": "anthropic"})
+    assert _post_vertex(broker_app, "/v1/messages", "chat_live_2", body=body).status_code == 200
+    assert _UrlCapturingClient._captured_url == "https://api.anthropic.com/v1/messages"
+    r = _post_vertex(broker_app, _VERTEX_NATIVE_PATH, "chat_live_3")
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "chat_provider_changed")
 
 
 def test_vertex_strips_first_party_only_beta_headers(broker_app, monkeypatch, vertex_chat_config):
@@ -2999,3 +3022,29 @@ def test_gateway_and_native_tickets_cannot_cross_broker_paths(broker_app, broker
     assert token not in serialized
     if scope.startswith("copilot_gateway:"):
         assert scope not in serialized
+
+
+@pytest.mark.parametrize(
+    ("origin", "surface", "restricted"),
+    [
+        (None, Surface.WEB, False),
+        ("session", Surface.WEB, False),
+        ("user_pat", Surface.API, False),
+        ("shared", Surface.WEB, False),
+        ("slack_dm", Surface.SLACK_DM, False),
+        ("schedule", Surface.API, True),
+        ("webhook", Surface.API, True),
+        ("artifact_watch", Surface.WEB, True),
+        ("agent_pat", Surface.API, True),
+        ("service", Surface.API, True),
+        ("agent_exchange", Surface.API, True),
+    ],
+)
+def test_only_unattended_origins_narrow_the_default_agent(origin, surface, restricted):
+    from types import SimpleNamespace
+
+    from app.api.broker import _unattended_default
+
+    session = SimpleNamespace(origin=origin, surface=surface)
+    assert _unattended_default(session, {"is_default": True}) is restricted
+    assert _unattended_default(session, {"is_default": False}) is False

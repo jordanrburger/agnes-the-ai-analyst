@@ -31,7 +31,7 @@ def test_agent_list_states_what_works_and_what_is_refused():
 
 def test_agent_builder_propose_states_its_real_refusals():
     doc = _docstring("agent_builder_propose")
-    assert "agent-run or co-session principal" in doc
+    assert "agent-run principal" in doc
     assert "viewing as another user" in doc
 
 

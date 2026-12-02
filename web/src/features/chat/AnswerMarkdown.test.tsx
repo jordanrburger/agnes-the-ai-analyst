@@ -94,7 +94,7 @@ describe('AnswerMarkdown with block sealing switched off', () => {
 
   it('paints the whole answer at once, so a reference resolves across blocks', () => {
     mountWith(false)
-    expect(screen.getByRole('link', { name: 'the report' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /^the report\b/ })).toBeTruthy()
   })
 })
 
@@ -150,5 +150,15 @@ describe('AnswerMarkdown raw inline SVG charts', () => {
     expect(container.querySelector('svg rect[height="300"]')).not.toBeNull()
     expect(container.querySelector('script')).toBeNull()
     expect(container.querySelector('[onload]')).toBeNull()
+  })
+})
+
+describe('AnswerMarkdown inline icons', () => {
+  it('draws the icon of a token closed with bold markers instead of printing it', () => {
+    const container = mount('### `icon:list-checks** Co zbývá\n\nDvě věci.', false)
+    expect(container.textContent).not.toContain('icon:')
+    expect(container.textContent).not.toContain('**')
+    expect(container.querySelector('h3 svg')).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'Co zbývá' })).toBeTruthy()
   })
 })

@@ -7,11 +7,13 @@ import { ApiError, unwrap } from '../../../api/errors'
 import type { components } from '../../../api/schema'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
-import { TrackedConnectionCard, WriteControls, type ConnectionModule } from './shared'
+import { TrackedConnectionCard, WriteControls, valueOf, type ConnectionModule } from './shared'
 import { StateView } from '../../../patterns/StateView'
 import { copyText } from '../../../patterns/useCopy'
 import { Timestamp } from '../../../patterns'
+import { partFacts } from '../../admin-directory/syncParts'
 import { pluralWord, pluralize } from '../../../patterns/pluralize'
+import { GOOGLE_GROUP_SOURCE_QUERY_KEY } from '../api'
 
 type SsoConfig = components['schemas']['SsoConfigStatus']
 type OktaStatus = components['schemas']['OktaSourceStatus']
@@ -725,6 +727,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
     })
   else if (s.last_success_at)
     facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
+  facts.push(...partFacts(s.sync_report, 'Okta').map(({ label, value }) => ({ label, value })))
 
   return (
     <TrackedConnectionCard
@@ -869,7 +872,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
           label: 'Group name prefix',
           value: s.group_prefix,
           placeholder: 'agnes-',
-          hint: 'Optional. Only groups starting with this are copied.',
+          hint: 'Optional. Only groups starting with this are copied, and it is left off the group name people see.',
           allowEmpty: true,
           onSave: (v) => saveConfig({ group_prefix: v }),
         },
@@ -1072,6 +1075,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
     })
   else if (s.last_success_at)
     facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
+  facts.push(...partFacts(s.sync_report, 'Entra').map(({ label, value }) => ({ label, value })))
 
   return (
     <TrackedConnectionCard
@@ -1230,7 +1234,6 @@ const GOOGLE_ID = 'card-google-group-source-section'
 const GOOGLE_TITLE = 'Google group sync'
 const GOOGLE_ABOUT =
   "Read each person's Google Workspace groups in the background, so someone removed from a group loses the access it gave within 15 minutes. Works with a service account key or, on Google Cloud, without one."
-const GOOGLE_KEY = ['server-config', 'google-group-source']
 const GOOGLE_KEY_ACCEPT = { 'application/json': ['.json'] }
 
 function describeGoogleTest(t: GoogleTest): { ok: boolean; text: string } {
@@ -1256,7 +1259,7 @@ function describeGoogleTest(t: GoogleTest): { ok: boolean; text: string } {
 function GoogleConnection({ api }: { api: ApiClient }) {
   const queryClient = useQueryClient()
   const query = useQuery({
-    queryKey: GOOGLE_KEY,
+    queryKey: GOOGLE_GROUP_SOURCE_QUERY_KEY,
     queryFn: () => unwrap(api.GET('/api/admin/group-sources/google')),
     retry: false,
   })
@@ -1406,6 +1409,8 @@ function GoogleConnection({ api }: { api: ApiClient }) {
         s.last_failure_outcome
       ),
     })
+
+  facts.push(...partFacts(s.sync_report, 'Google').map(({ label, value }) => ({ label, value })))
 
   const offBody = `${pluralize(s.google_memberships, 'group membership')} that came from Google ${pluralWord(s.google_memberships, 'is', 'are')} removed. The groups and the access they grant stay. The group name prefix no longer limits who can sign in with Google.`
 
@@ -1600,6 +1605,9 @@ export const signOnModules: ConnectionModule[] = [
   {
     area: 'access',
     replaces: ['google-group-source-section'],
-    render: ({ api }) => <GoogleConnection api={api} />,
+    render: ({ data, api }) =>
+      valueOf(data, 'features.google_group_source') === true ? (
+        <GoogleConnection api={api} />
+      ) : null,
   },
 ]

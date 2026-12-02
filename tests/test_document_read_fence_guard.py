@@ -25,6 +25,14 @@ _DOCUMENT_READ = re.compile(r"collection|knowledge|graph")
 
 FENCED_TOOLS: dict[str, dict[str, Any]] = {
     "collections_search": {"query": "q"},
+    "collections_document_counts": {"collection_id": "col_1", "name": "sample"},
+    "collections_exhaustive_query": {
+        "collection_id": "col_1",
+        "operation": "list",
+        "table": "t",
+        "key": "k",
+        "field": "f",
+    },
     "collection_file_read": {"collection_id": "col_1", "file_id": "cf_1"},
     "knowledge_search": {"query": "q"},
     "knowledge_repository_search": {"query": "q"},
@@ -35,7 +43,8 @@ FENCED_TOOLS: dict[str, dict[str, Any]] = {
 
 NO_DOCUMENT_TEXT: dict[str, str] = {
     "collections_list": "collection names, descriptions and source folders, no file text",
-    "collection_get": "file names, paths and ingestion status, no file text",
+    "collection_get": "file names, paths and status plus fenced approved calculation descriptions, no file text",
+    "collections_prepare_calculation": "a private result card marker, no source access or calculation output",
     "knowledge_repository_links": "note paths and link targets, marked untrusted by its notice",
     "shared_with_me": "owner names, folder paths and counts, marked untrusted by its notice",
     "admin_knowledge_digests_list": "admin only; digest output is LLM-written and ships as a rules file by design",
@@ -60,6 +69,8 @@ FENCED_AGAINST_POSTGRES: dict[str, str] = {
 
 CLI_READS = [
     ["collections", "search", "q"],
+    ["collections", "document-counts", "col_1", "sample"],
+    ["collections", "exhaustive-query", "col_1", "list", "--table", "t", "--key", "k", "--field", "f"],
     ["collections", "cat", "col_1", "cf_1"],
     ["search", "q"],
     ["knowledge-repo", "search", "q"],
@@ -138,13 +149,36 @@ _GRAPH = {
     "unparsed": 0,
     "no_value": 0,
     "scope_note": "note",
-    "rows": [{"id": "f_1", "aliases": [PLANTED], "group": PLANTED}],
+    "rows": [{"id": "f_1", "aliases": [PLANTED], "group": PLANTED, "attributes": {PLANTED: PLANTED}}],
     "groups": [{"group": PLANTED, "value": 1, "counted": 1, "conflicted": 0, "unparsed": 0, "no_value": 0}],
 }
 
 
 def _respond(request: httpx.Request) -> httpx.Response:
     path = request.url.path
+    if path.endswith("/document-counts"):
+        return httpx.Response(
+            200,
+            json={
+                "status": "complete",
+                "matched_files": 1,
+                "inventory_files": 1,
+                "distinct_contents": 1,
+                "files": [{"file_id": "f", "filename": PLANTED, "source_url": None}],
+            },
+            request=request,
+        )
+    if path.endswith("/exhaustive-query"):
+        return httpx.Response(
+            200,
+            json={
+                "status": "complete",
+                "items": [
+                    {"values": [PLANTED], "citations": [{"file_id": "f", "line": 1, "revision": "r", "quote": PLANTED}]}
+                ],
+            },
+            request=request,
+        )
     if path.startswith("/api/graph/"):
         return httpx.Response(200, json=_GRAPH, request=request)
     body = _SEARCH if path.endswith("/search") else _LINKS if path.endswith("/links") else _READ

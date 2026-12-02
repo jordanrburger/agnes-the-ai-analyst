@@ -23,9 +23,17 @@ def misc_engine(pg_engine_at_head, monkeypatch):
 # profiles
 # ---------------------------------------------------------------------------
 
+def _register_tables(engine, *table_ids):
+    from src.repositories import table_registry_repo
+
+    for table_id in table_ids:
+        table_registry_repo().register(id=table_id, name=table_id)
+
+
 def test_profile_save_and_get(misc_engine):
     from src.repositories.profiles_pg import ProfilePgRepository
 
+    _register_tables(misc_engine, "orders")
     repo = ProfilePgRepository(misc_engine)
     repo.save("orders", {"rows": 1000, "columns": {"amount": {"type": "decimal"}}})
     profile = repo.get("orders")
@@ -36,6 +44,7 @@ def test_profile_save_and_get(misc_engine):
 def test_profile_get_all(misc_engine):
     from src.repositories.profiles_pg import ProfilePgRepository
 
+    _register_tables(misc_engine, "a", "b")
     repo = ProfilePgRepository(misc_engine)
     repo.save("a", {"r": 1})
     repo.save("b", {"r": 2})
@@ -47,6 +56,7 @@ def test_profile_get_all(misc_engine):
 def test_profile_upsert(misc_engine):
     from src.repositories.profiles_pg import ProfilePgRepository
 
+    _register_tables(misc_engine, "orders")
     repo = ProfilePgRepository(misc_engine)
     repo.save("orders", {"r": 1})
     repo.save("orders", {"r": 2})

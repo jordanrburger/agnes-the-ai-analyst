@@ -29,7 +29,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -140,9 +140,6 @@ def resolve_waiting_decisions() -> list[ResolvedSignal]:
     return out
 
 
-REVIEWED_IN_REVIEW = frozenset({"semantic_findings"})
-
-
 @dataclass(frozen=True)
 class NavSignal:
     path: str
@@ -154,15 +151,12 @@ def nav_signals(resolved: list[ResolvedSignal]) -> list[NavSignal]:
     from urllib.parse import urlsplit
 
     from app.services.admin_queue_notify import waiting_phrase
-    from app.services.improvement_waiting import one_count_on, review_waiting
+    from app.services.improvement_waiting import review_waiting
 
-    one_count = one_count_on()
-    waiting = review_waiting() if one_count else None
+    waiting = review_waiting()
     out = []
     for item in resolved:
         if item.signal is None or item.failed or item.severity != "action":
-            continue
-        if one_count and item.key in REVIEWED_IN_REVIEW:
             continue
         if waiting is not None and item.key == "memory_review":
             phrase = waiting.phrase()
@@ -172,18 +166,43 @@ def nav_signals(resolved: list[ResolvedSignal]) -> list[NavSignal]:
     return out
 
 
-def nav_waiting(resolved: list[ResolvedSignal]) -> list[dict[str, Any]]:
+def _attention(resolved: list[ResolvedSignal]) -> tuple[dict[str, int], dict[str, str]]:
     from app.web.admin_nav import attention_counts, attention_hints
 
     signals = nav_signals(resolved)
     counts = attention_counts((item.path, item.count) for item in signals)
     hints = attention_hints((item.path, item.phrase) for item in signals)
+    return counts, hints
+
+
+def nav_waiting(resolved: list[ResolvedSignal]) -> list[dict[str, Any]]:
+    counts, hints = _attention(resolved)
     prefix = "section:"
     return [
         {"section": key.removeprefix(prefix), "count": count, "label": hints.get(key, f"{count} waiting")}
         for key, count in counts.items()
         if key.startswith(prefix)
     ]
+
+
+def tab_counts(signals: Iterable[NavSignal]) -> list[dict[str, Any]]:
+    from app.web.admin_nav import resolve_section_tabs
+
+    counts: dict[str, int] = {}
+    phrases: dict[str, list[str]] = {}
+    for item in signals:
+        href = next((tab["href"] for tab in resolve_section_tabs(item.path) if tab["active"]), None)
+        if href is None:
+            continue
+        counts[href] = counts.get(href, 0) + item.count
+        phrases.setdefault(href, []).append(item.phrase)
+    return [
+        {"href": href, "count": count, "label": ", ".join(phrases[href]) + " waiting"} for href, count in counts.items()
+    ]
+
+
+def tab_waiting(resolved: list[ResolvedSignal]) -> list[dict[str, Any]]:
+    return tab_counts(nav_signals(resolved))
 
 
 # --- Zone 2 cache -----------------------------------------------------------
@@ -443,10 +462,7 @@ def _config_credential_present(config: Any) -> bool:
     never that it authenticates.
 
     WHAT IT STILL MISSES, deliberately. A connector may apply a DEFAULT env
-    name when its config omits the key — SharePoint's wizard saves no
-    `cert_private_key_env` when the admin accepts the displayed default, and
-    `resolve_sharepoint_settings` then reads `SHAREPOINT_CERT_PRIVATE_KEY`
-    anyway. Only keys physically present in `config` are seen here, so such a
+    name when its config omits the key. Only keys physically present in `config` are seen here, so such a
     connection reads as unreadable and its packages' questions are withheld
     (review on #2389).
 

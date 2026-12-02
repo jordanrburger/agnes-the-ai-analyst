@@ -70,6 +70,63 @@ tenants. That case needs an External client (theirs or the operator's) with
 every domain in `auth.allowed_domain`, and the allowlist is then the whole
 boundary. Ask which shape the customer has.
 
+## The same client for BigQuery passthrough
+
+When the instance reads BigQuery as each person
+([`source-permissions.md`](source-permissions.md)), passthrough reuses this
+client, so ask the customer's Google admin for three additions:
+
+- the redirect URI `https://<agnes-host>/api/source-credentials/callback`,
+  next to the sign-in one;
+- the scope `https://www.googleapis.com/auth/cloud-platform.read-only`. It
+  is sensitive, which an Internal consent screen accepts without Google's
+  verification;
+- the app marked **Trusted** under API controls and, where Google Cloud
+  session control requires periodic reauthentication, that policy set to
+  exempt trusted apps, otherwise the refresh tokens end at every
+  reauthentication interval.
+
+**When the customer signs in through Entra or another single sign-on**,
+they still register this client, because BigQuery checks Google
+identities: every person who queries a passthrough table needs a Google
+account with the same
+email as their Agnes account, and with the Internal audience above that is
+a Workspace or Cloud Identity user of the organization that owns the
+client's project. Then the client is for BigQuery only: its redirect URI is
+just the `/api/source-credentials/callback` one, its scopes are `openid`,
+`email` and `cloud-platform.read-only`, and `auth.allowed_domain` does not
+gate it. On the operator side, step 3 and the sign-in checks under *Verify*
+do not apply, and step 2 changes nothing for passthrough (keep an existing
+`auth.allowed_domain` where the native `microsoft` provider relies on it).
+The effective provider list must be set explicitly (unset or empty offers
+Google sign-in once the client is configured) and leave `google` out while keeping the
+instance's existing sign-in providers and adding none: on an instance that
+already offers both, `providers: [sso, password]` under
+`auth:` in `instance.yaml`, or `AGNES_AUTH_PROVIDERS=sso,password` where
+that override is set, since it wins (`microsoft` instead of `sso` in either
+form for the native Microsoft provider). Then the login page shows no Google button and `/auth/google/login`
+answers `404`. Once a BigQuery connection or table is `passthrough`, the
+check is that a person not connected yet signs in through the single
+sign-on in a fresh browser session, passes Google's consent screen and
+shows as connected on `/settings/connections`. Where `password` is offered,
+the break-glass password account must be on a domain the single sign-on does
+not force, since forced domains cannot use the password door; an SSO-only
+list keeps the password door closed while the single sign-on is configured
+and enabled. A broken client does not break
+sign-in here: once the deployed secret is disabled or deleted, **Connect** or **Reconnect** on
+`/settings/connections` shows the token-exchange error and leaves the
+previous status as it was, and existing connections still show
+**Connected** but fail at their next token renewal, until the new secret is
+stored and loaded as in step 4; with a deleted client Google shows its own
+error page on the connect step (the person is signed in to Agnes and can
+open the page they wanted directly), and only a restored client or a
+replacement client id, secret and redirect URI fixes it. A
+replacement needs the same Workspace API controls for its new client id,
+and everyone connected before reconnects on `/settings/connections`,
+because their stored grants belong to the old client.
+Details:
+[`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
+
 ## Operator side
 
 1. **Store both values, and grant the VM read access — they are two
@@ -119,8 +176,13 @@ Then walk all three refusals, because they fail in different places:
 ## Ongoing ownership
 
 - **The client is theirs.** They can rotate the secret, change the audience,
-  or delete it; the first symptom is `/login?error=oauth_failed` for every
-  user, with the real reason only in the app log. Google client secrets do not
+  or delete it. On a client that serves Google sign-in, a secret that no
+  longer works shows as `/login?error=oauth_failed` for anyone signing in
+  through Google, and the
+  app log names only the failed token exchange, so check which client and
+  secret version the deployment loaded; a deleted client or a narrowed
+  audience stops people on Google's own page before Agnes sees them. A
+  client used only for BigQuery is described above. Google client secrets do not
   expire on their own (unlike Entra's), so there is no rotation date to
   calendar — but a rotation on their side is an outage until the new value is
   stored and the app restarted. Say so in the handover, and keep the

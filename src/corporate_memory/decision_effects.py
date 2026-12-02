@@ -12,12 +12,6 @@ from src.repositories.improvement_proposals_pg import STATUS_APPLIED
 _RETARGET_NOTE = re.compile(r"retargeted to memory as (\S+)")
 
 
-def decision_effects_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("memory_decision_effects"))
-
-
 def retired_item_ids(row: Mapping[str, Any]) -> list[str]:
     payload = row.get("payload") or {}
     target = str(row.get("target_id") or "")

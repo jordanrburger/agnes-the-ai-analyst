@@ -20,7 +20,14 @@ from typing import Any
 import httpx
 
 from cli import maintenance
-from cli.config import _config_dir, get_server_url, get_token
+from cli.config import (
+    _config_dir,
+    drop_revoked_elevation,
+    get_server_url,
+    get_token,
+    is_active_elevation,
+    signed_in_token,
+)
 from cli.server_moved import is_redirect, moved_server_message
 from cli.update_check import _installed_version, _version_lt
 
@@ -161,6 +168,14 @@ class AgnesTransportError(Exception):
         self.user_message = user_message
         self.hint = hint
         self.logfile_path = logfile_path
+
+
+class AdminChangeWaiting(AgnesTransportError):
+    exit_code = 2
+
+    def __init__(self, message: str, request_id: str) -> None:
+        super().__init__(message)
+        self.request_id = request_id
 
 
 class AgnesMaintenanceError(AgnesTransportError):
@@ -486,7 +501,7 @@ def get_client(timeout: float = 30.0) -> httpx.Client:
         base_url=get_server_url(),
         headers={**headers, "User-Agent": _USER_AGENT},
         timeout=timeout,
-        event_hooks={"response": [_check_moved_server, _check_version_headers]},
+        event_hooks={"response": [_check_moved_server, _check_version_headers, forget_revoked_elevation]},
     )
 
 
@@ -545,6 +560,7 @@ def _get_shared_client() -> httpx.Client:
                 timeout=300.0,
                 http2=True,
                 limits=limits,
+                event_hooks={"response": [forget_revoked_elevation]},
             )
         except (ImportError, RuntimeError):
             # `h2` not installed → httpx raises; fall back to HTTP/1.1.
@@ -554,6 +570,7 @@ def _get_shared_client() -> httpx.Client:
                 headers=headers,
                 timeout=300.0,
                 limits=limits,
+                event_hooks={"response": [forget_revoked_elevation]},
             )
         _SHARED_CLIENT = client
         return client
@@ -574,6 +591,60 @@ def _close_shared_client() -> None:
 atexit.register(_close_shared_client)
 
 
+def _sent_bearer(resp: httpx.Response) -> str | None:
+    try:
+        header = resp.request.headers.get("Authorization")
+    except Exception:
+        return None
+    if not isinstance(header, str) or not header.startswith("Bearer "):
+        return None
+    return header.removeprefix("Bearer ").strip() or None
+
+
+def _elevation_rejected(bearer: str) -> bool:
+    try:
+        with httpx.Client(timeout=5.0) as probe_client:
+            probe = probe_client.get(
+                f"{get_server_url().rstrip('/')}/api/me",
+                headers={"Authorization": f"Bearer {bearer}", "User-Agent": _USER_AGENT},
+            )
+    except Exception:
+        return False
+    return probe.status_code == 401
+
+
+def _refresh_shared_client_auth() -> None:
+    with _SHARED_CLIENT_LOCK:
+        if _SHARED_CLIENT is None:
+            return
+        token = get_token()
+        if token:
+            _SHARED_CLIENT.headers["Authorization"] = f"Bearer {token}"
+        else:
+            _SHARED_CLIENT.headers.pop("Authorization", None)
+
+
+def forget_revoked_elevation(resp: httpx.Response) -> None:
+    if resp.status_code != 401:
+        return
+    bearer = _sent_bearer(resp)
+    if not bearer or not is_active_elevation(bearer) or not _elevation_rejected(bearer):
+        return
+    if drop_revoked_elevation(bearer):
+        _refresh_shared_client_auth()
+        print("agnes: the elevation was revoked on the server; using your sign-in.", file=sys.stderr)
+
+
+def send_dropping_revoked_elevation(send: Callable[[], httpx.Response]) -> httpx.Response:
+    sent = get_token()
+    sign_in = signed_in_token() if is_active_elevation(sent) else None
+    resp = send()
+    if resp.status_code != 401 or sign_in is None:
+        return resp
+    forget_revoked_elevation(resp)
+    return send() if get_token() == sign_in else resp
+
+
 def _request(
     method: str,
     path: str,
@@ -589,12 +660,29 @@ def _request(
             return getattr(client, method.lower())(path, **kwargs)
 
     try:
-        resp = maintenance.send_with_maintenance_wait(method, send, wait=on_client is None)
+        resp = send_dropping_revoked_elevation(
+            lambda: maintenance.send_with_maintenance_wait(method, send, wait=on_client is None)
+        )
     except httpx.HTTPError as exc:
         raise _translate_transport_error(exc, context=f"{method} {path}", timeout_s=timeout) from exc
     if maintenance.is_maintenance_response(resp):
         raise AgnesMaintenanceError(method, resp)
-    return resp
+    return _wait_for_held_change(path, resp)
+
+
+def _wait_for_held_change(path: str, resp: httpx.Response) -> httpx.Response:
+    from cli import admin_change_wait
+
+    if admin_change_wait.is_wait_path(path):
+        return resp
+    request_id = admin_change_wait.pending_request_id(resp)
+    if request_id is None:
+        return resp
+    raise AdminChangeWaiting(
+        "The change waits for the person on a card in the chat and has not run. Do not run the command again. "
+        + admin_change_wait.keep_waiting_hint(request_id),
+        request_id,
+    )
 
 
 def api_get(
@@ -641,6 +729,30 @@ def api_delete(
     return _request("DELETE", path, timeout=timeout, on_client=on_client, **kwargs)
 
 
+REVOKE_TIMEOUT = 5.0
+
+
+def revoke_token(token: str | None, *, server: str | None = None) -> bool:
+    if not token:
+        return False
+    try:
+        import jwt as pyjwt
+
+        token_id = pyjwt.decode(token, options={"verify_signature": False}).get("jti")
+    except Exception:
+        return False
+    if not token_id:
+        return False
+    path = f"/auth/tokens/{token_id}"
+    if server:
+        path = server.rstrip("/") + path
+    try:
+        resp = api_delete(path, timeout=REVOKE_TIMEOUT, headers={"Authorization": f"Bearer {token}"})
+    except Exception:
+        return False
+    return resp.status_code == 204
+
+
 def api_patch(path: str, *, timeout: float = 30.0, **kwargs) -> httpx.Response:
     return _request("PATCH", path, timeout=timeout, **kwargs)
 
@@ -656,7 +768,7 @@ _ERROR_DETAIL_TEXT_CAP = 300
 
 
 def error_detail(resp: httpx.Response) -> str:
-    """Human-readable error out of an HTTP error response. Never raises.
+    """Human-readable error out of an HTTP error response.
 
     The app returns FastAPI-style ``{"detail": ...}`` JSON, but the body
     that actually reaches the CLI can be anything — an HTML 403/404 from a
@@ -666,6 +778,10 @@ def error_detail(resp: httpx.Response) -> str:
     """
     if maintenance.is_maintenance_response(resp):
         return maintenance.friendly_message(None, resp)
+    if resp.status_code == 401:
+        from cli.auth_errors import classify_401_response
+
+        raise classify_401_response(resp)
     try:
         body = resp.json()
     except Exception:

@@ -1,10 +1,13 @@
 import { Button, Select } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { ListRow, Note, Timestamp } from '../../patterns'
+import { Note } from '../../patterns'
+import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
 import { KEYS, type AccessRequestItem, type ArtifactDetailApi } from './api'
 import { humanError } from '../../api/errorMessages'
+import { approveRefusal } from './requestOutcome'
+import { RequestRow } from './RequestRow'
 import { REQUEST_ROLES, requestRoleLabel } from './shareTargets'
 import type { SharingRole } from './sharing'
 
@@ -29,12 +32,17 @@ export function AccessRequestsSection({
     mutationFn: (change: Decision) =>
       client.decideAccessRequest(change.id, change.decision, quickShare ? change.level : undefined),
     onSuccess: (result, change) => {
-      toast.success(
-        result.status === 'resolved'
-          ? `${change.name} already had access, so nothing was changed`
-          : change.decision === 'approve'
-            ? `Shared with ${change.name} as ${requestRoleLabel(result.granted_level)}`
-            : 'Request declined',
+      if (result === null) toast.info(ACCESS_REQUEST_CLOSED)
+      else
+        toast.success(
+          result.status === 'resolved'
+            ? `${change.name} already had access, so nothing was changed`
+            : change.decision === 'approve'
+              ? `Approved. ${change.name} can open it as ${requestRoleLabel(result.granted_level)}`
+              : 'Request declined',
+        )
+      queryClient.setQueryData<AccessRequestItem[]>(KEYS.accessRequests(artifactId), (rows) =>
+        rows?.filter((row) => row.id !== change.id),
       )
       void queryClient.invalidateQueries({ queryKey: KEYS.accessRequests(artifactId) })
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
@@ -47,20 +55,11 @@ export function AccessRequestsSection({
         const name = request.requester.name || request.requester.email || 'Someone'
         const level = roles[request.id] ?? 'read'
         return (
-          <ListRow
+          <RequestRow
             key={request.id}
-            interactive={false}
-            title={name}
-            sub={
-              <>
-                {request.requester.name && request.requester.email
-                  ? `${request.requester.email} · `
-                  : ''}
-                <Timestamp value={request.created_at} />
-              </>
-            }
-            note={request.message || undefined}
-            action={
+            request={request}
+            name={name}
+            actions={
               <div className="tw:flex tw:items-center tw:gap-2">
                 {quickShare && (
                   <div className="tw:w-36">
@@ -83,13 +82,15 @@ export function AccessRequestsSection({
                   size="small"
                   disabled={decide.isPending}
                   disabledReason={
-                    decide.isPending ? 'Wait until the last answer is saved.' : undefined
+                    decide.isPending
+                      ? 'Wait until the last answer is saved.'
+                      : approveRefusal(request)
                   }
                   onClick={() =>
                     decide.mutate({ id: request.id, name, decision: 'approve', level })
                   }
                 >
-                  {quickShare ? 'Share' : 'Approve as Reader'}
+                  Approve
                 </Button>
                 <Button
                   variant="secondary"
@@ -110,7 +111,7 @@ export function AccessRequestsSection({
         )
       })}
       {decide.error && (
-        <Note tone="danger">Could not save the answer: {humanError(decide.error)} Try again.</Note>
+        <Note tone="danger">Could not save the answer: {humanError(decide.error)}</Note>
       )}
     </div>
   )

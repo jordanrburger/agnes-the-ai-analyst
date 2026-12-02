@@ -55,7 +55,7 @@ def test_connector_and_sandbox_credentials_without_a_session_never_reach_person_
 
 
 def test_connector_credential_bound_to_a_personal_chat_session_gets_that_owners_history(monkeypatch):
-    session = SimpleNamespace(user_email="owner@test.com", is_co_session=False, agent_id=None)
+    session = SimpleNamespace(user_email="owner@test.com", agent_id=None)
     monkeypatch.setattr(
         "app.api.wallet_history.chat_session_repo", lambda: SimpleNamespace(get_session=lambda _sid: session)
     )
@@ -65,7 +65,7 @@ def test_connector_credential_bound_to_a_personal_chat_session_gets_that_owners_
 
 
 def test_carried_session_claim_counts_as_a_session_binding(monkeypatch):
-    session = SimpleNamespace(user_email="other@test.com", is_co_session=False, agent_id=None)
+    session = SimpleNamespace(user_email="other@test.com", agent_id=None)
     monkeypatch.setattr(
         "app.api.wallet_history.chat_session_repo", lambda: SimpleNamespace(get_session=lambda _sid: session)
     )

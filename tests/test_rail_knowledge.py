@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests._page_refusal import closed_guard
+from tests._page_refusal import closed_guard, page_bootstrap
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -112,3 +112,10 @@ def test_semantic_model_pages_go_full_width_beside_the_knowledge_sidebar(monkeyp
 
     monkeypatch.setattr("app.web.spa.get_knowledge_enabled", lambda: knowledge)
     assert spa.full_width_under_knowledge(path) is full
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_page_load_bootstrap_carries_brain_pages_capability(seeded_app, monkeypatch, on):
+    monkeypatch.setattr("app.web.router.brain_pages_enabled", lambda: on)
+    nav = page_bootstrap(seeded_app["client"], "/library", headers=_auth(seeded_app["admin_token"]))["nav"]
+    assert nav["can"]["brain_pages"] is on

@@ -1,0 +1,225 @@
+# Set up search models on an instance
+
+An instance embeds text with one model at a time. That model serves artifact
+search and document collections. It is either the model built into the image, or a
+model server the instance calls. Notes in the knowledge repository, corporate
+memory and session analysis always use the built-in model in the process, so
+their text never leaves the instance. Nothing here needs a code change or a restart: every setting
+is read on every call. The one exception is the allowlist, an environment
+variable: a running container keeps the value it started with. On a Compose
+install, editing `.env` is not enough; recreate the containers that call the
+model (`docker compose up -d --force-recreate app`, and `extraction-worker` when
+you run it). A fleet instance gets the new value when its infrastructure is
+applied. The knobs are listed in
+[`CONFIGURATION.md`](../CONFIGURATION.md) under *Artifact search*.
+
+An agent can run these steps with the `agnes-search-setup` skill.
+
+## Pick a variant
+
+| Variant | Text leaves the instance? | Set |
+|---|---|---|
+| Built-in `bge-m3` | No | `search.embeddings.builtin_model: bge-m3`, or the rollout switch `bge_m3_default` on for every instance that sets no model. An instance that sets nothing keeps `bge-small` while the switch is off. On a CPU it embeds about 0.6 chunks per second (a 900 character chunk, measured on one machine), and each process that embeds holds about 2.3 GB of memory |
+| Built-in `bge-small` (what an instance without a setting uses while `bge_m3_default` is off) | No | Nothing, or `search.embeddings.builtin_model: bge-small` to keep it after the switch goes on. English only, 384 numbers per text, 15 times faster on a CPU. For an instance that already holds a large embedded collection and must not embed it again |
+| Keboola GPU, the preset (see [Keboola GPU](#keboola-gpu)) | Yes, to the hosts in the preset | The choice `keboola-gpu`, the key and the allowlist entry; the addresses and models come from `search.keboola_gpu` |
+| Our GPU, through the model gateway | Yes, to the gateway host | `search.embeddings.url`, `.model`, `.dimensions`, the reranker, the key and the allowlist entry |
+| The customer's own server (vLLM, text-embeddings-inference, another server with the OpenAI embeddings shape) | Only to that server | The same keys as above |
+| A vendor API | Yes, to the vendor | The same keys. Not verified yet; the vendor must answer the OpenAI embeddings shape |
+
+What a change costs, and how to leave each variant:
+
+| Variant | Cost of changing the model to or from it | How to turn it off |
+|---|---|---|
+| Built-in `bge-m3` | Artifacts are embedded again while `better_search` is on. Collection chunks are embedded again when the vector length differs from the new model (`bge-m3` has 1024 numbers, `bge-small` 384) | `search.embeddings.builtin_model: bge-small`; artifact search alone: `better_search` off |
+| Built-in `bge-small` | The same rule | `better_search` off for artifact search; there is no lighter built-in model |
+| Keboola GPU | The same rule, plus the time the service needs for the whole backlog | Choose `bge-small` or `bge-m3` as the search model (that empties the addresses the choice filled in; see [Keboola GPU](#keboola-gpu)), then `agnes admin search-key clear`, then remove the hosts from the allowlist |
+| Our GPU, through the model gateway | The same rule, plus the time the server needs for the whole backlog | Empty `search.embeddings.url` and `.model`, and `search.reranker.url` and `.model` when a re-ranker is set (it keeps receiving queries and passages otherwise), then `agnes admin search-key clear`, then remove the hosts from the allowlist |
+| The customer's own server | The same rule | The same steps |
+| A vendor API | Artifacts are embedded again with the vendor model while `better_search` is on, so their text goes to the vendor. Collection chunks go there only when their vector has another length than the model's; a vector of the same length stays | The same steps |
+
+An endpoint serves artifact search and collections at once. There is no separate
+setting for collections. The table applies to Postgres app-state instances only:
+the frozen DuckDB backend ignores the endpoint and always uses `bge-small`.
+
+## Keboola GPU
+
+**Search model** in Instance settings offers **Keboola GPU** (`keboola-gpu`) next
+to the two built-in models. It is greyed out, and saving it is refused with
+`422 search_model_unavailable`, until both are true:
+
+1. the rollout switch `features.keboola_gpu_search` is on (off by default; it is
+   not on the settings page, so whoever runs the server sets it);
+2. `search.keboola_gpu` holds the preset, with at least `embeddings_url` and
+   `embeddings_model`, and `reranker_url` and `reranker_model` together or not at
+   all.
+
+Whoever runs the server writes both, with the values the service gave them:
+
+```yaml
+features:
+  keboola_gpu_search: true
+search:
+  keboola_gpu:
+    embeddings_url: <embeddings address>
+    embeddings_model: <embedding model>
+    dimensions: <vector length>
+    reranker_url: <rerank address>
+    reranker_model: <rerank model>
+    reranker_prompt_template: <none or qwen3>
+```
+
+`dimensions`, `reranker_prompt_template` and `timeout_ms` are optional; the names
+are those of the `search_models` input of the `customer-instance` module, which
+does not write this preset. Put the hosts on the allowlist (step 1 below), apply
+the file with `agnes admin config apply`, and only then choose the model, in a
+second save: the choice is read against the preset already stored.
+
+Choosing it (`search.embeddings.builtin_model: keboola-gpu`) is never stored as a
+built-in model. The save copies the preset into `search.embeddings.url`, `.model`,
+`.dimensions` and `.timeout_ms` and into `search.reranker.url`, `.model`,
+`.prompt_template` and `.timeout_ms`. A value the preset leaves out returns to its
+default, and a preset without a re-ranker empties the re-ranker. The built-in
+model and `model_revision` stay as they were. Then store the key (step 3) and
+check (step 4).
+
+The save also records what it copied in `search.keboola_gpu_applied`; do not
+edit it. Choosing `bge-small` or `bge-m3` afterwards empties the settings that
+still hold those values; one you changed yourself stays. Turning the switch off
+only stops new choices: an instance that already chose the service keeps calling
+it until a built-in model is chosen.
+
+The settings page shows Keboola GPU as selected only while the copied values equal
+the preset. After the preset changes, the instance keeps calling what was copied
+and the page shows a built-in model as selected. Choose `keboola-gpu` again to
+copy the new values, or choose a built-in model to stop.
+
+`agnes admin config apply --dry-run` compares your file with the stored settings,
+so it does not list the values the server fills in or empties for this choice.
+
+## What an endpoint needs
+
+| Part | Where it is set | Notes |
+|---|---|---|
+| Model server host on the allowlist | `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, written by the `llm_base_url_host_allowlist` input of the `customer-instance` module | `host:port`. Whoever runs the server sets it, never an admin in the UI. Checked on save and before every call |
+| Embeddings address, model, dimensions | `search.embeddings.*` | Editable in `/admin/server-config` (Integrations → Artifact search) or with `agnes admin config apply`. Both url and model: with only one, search uses words only |
+| Optional re-ranking model | `search.reranker.*` | Without it, results are ranked by embeddings and words only. With it, artifact search re-ranks its best candidates (`top_n`), and so does Collections search once `features.collections_rerank` is on (off by default: the text of those passages goes to the re-ranker, so turn it on only after the ranking harness of ADR 0015 has run on both corpora). A failing model leaves the order as it was |
+| API key of the model server | Vault row `search/api_key` | `agnes admin search-key set --value-stdin`, never part of a config file |
+| The artifact switch | `features.better_search` | Gates artifact indexing and search only. Collections use the model as soon as it is set |
+
+## The pgvector step
+
+The `vector` extension is optional. Without it, the artifact section vectors are
+kept as arrays and each app process ranks them in memory, up to
+`search.memory_max_sections`. Collection vectors are plain arrays in every case.
+
+On a database whose section column is still an array, the index sweep converts
+it to the `vector` type once `better_search` is on and a model is set. The sweep
+creates the extension itself when the Postgres server offers it; when the server
+does not, nothing is converted or deleted: the column stays an array and the sweep
+keeps indexing stale artifacts into it. A search or an indexed artifact
+queues the sweep, so the conversion can start without anyone running a command. It deletes every row of the section index, changes the column
+type and, for a model of up to 2,000 dimensions, builds the HNSW index; a larger
+model converts without the index. The artifacts are embedded again afterwards. A
+database that created the section column as `vector` (the extension could be
+created when the table was made) skips the deletion. No code path converts the
+column back to arrays, so a rollback of the model or of `better_search` does not
+undo it. A person approves it for the named instance before `better_search` goes
+on there.
+
+`agnes admin search-models check --throughput` times the model in use and gives
+hours for the collection backlog only. For artifacts it shows
+`artifacts_to_index` (up to 1000, only with the switch on) and no hours, and that
+number counts only the artifacts that are stale now: before the conversion it can
+be zero while every artifact is about to be embedded again. Take the number of
+live artifacts on the instance as an upper bound of the rebuild: trashed
+artifacts and imports in progress are not indexed. Run the check again once the
+new model is set to get that model's chunks per second.
+
+## Steps
+
+1. Put the model server's `host:port` on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`. For a
+   fleet instance this is the `llm_base_url_host_allowlist` input in its instance
+   file; for an on-prem install it is the same variable in the instance's `.env`,
+   and the containers are recreated as described above. When you switch from one
+   server to another, keep both hosts on the list until the switch is done.
+   A new instance created from the module with the `search_models` input already
+   has the addresses and models of step 2 in its first `instance.yaml`: store the
+   key (step 3), then check (step 4). Do it before the first upload: until the key
+   is stored, new documents match by words, the embedding backfill job fails, and
+   their vectors are built afterwards.
+2. Write the models into a file and check it:
+
+   ```yaml
+   search:
+     embeddings:
+       url: https://models.example.com:10000/v1/embeddings
+       model: BAAI/bge-m3
+       dimensions: 1024
+   ```
+
+   `agnes admin config apply search.yaml --dry-run` shows the change, and the same
+   command without `--dry-run` saves it. The address must answer the OpenAI shape
+   (`POST {model, input: [str]}` answers `data[].embedding`).
+3. Store the key: `agnes admin search-key set --value-stdin < key-file`, then
+   `agnes admin search-key status`. One key serves both models, so the
+   embeddings server and the re-ranker must accept it. The key is sent to
+   whatever address is saved at that moment, so when you switch providers apply
+   the new addresses first and store the new key right after; until then the new
+   host gets the old key and refuses it, and searches match by words only.
+4. Check what the server can reach: `agnes admin search-models check`. It calls the
+   embedding model and the re-ranker once, and says `ok`, `slow`, `failed` with the
+   reason, or `off`. It exits 1 unless the models are ready. A failed part carries
+   a hint with the step that fixes the cause (allowlist, key, route, unreachable
+   server, answer shape). A model that failed several times in a row is paused for
+   searches (`search.breaker_failures`, `search.breaker_pause_seconds`): the check
+   still calls it, shows the pause and its last error, and a good answer ends it.
+5. Estimate the work before you keep the model: `agnes admin search-models check
+   --throughput` times eight full-size chunks through the model in use and prints
+   how many collection chunks still need a vector, the chunks per second and the
+   hours the rest would take.
+6. For artifact search, turn on `better_search` in `/admin/server-config`, or with
+   `features: {better_search: true}` in the same file. It is a rollout switch, off
+   by default (an instance created from the instance module starts with it on) and separate from the model settings: a model alone never makes
+   artifact search semantic. Turn it on as part of a staged rollout, not as a
+   side effect of the model setup (see
+   [`feature-flags.md`](../feature-flags.md)).
+7. Check: `agnes artifact list "a phrase from one artifact" --json --envelope` carries
+   `"search_mode": "semantic"`. `degraded` means that search fell back to words:
+   the models could not be reached, or the search deadline or the database cut it
+   short. `agnes admin search-models check` can be healthy while searches still
+   degrade, so read `search_mode` in real answers and watch
+   `agnes_artifact_searches_total{mode}` (the share of `degraded`); do not rely
+   on the check alone.
+
+With the switch on, the `index` part of the check also counts the artifacts the
+indexer still has to work on (`artifacts_to_index`, up to 1000), which follows the
+progress after an upgrade or a model change. With the switch off the field is
+absent and the indexer does not rebuild artifact vectors, after a rollback
+either. Artifacts and collection chunks are embedded in the background. A text matches by
+words only until its vector exists. `agnes artifact nearby <id>` answers `pending`
+until the artifact's sections are indexed.
+
+## Changing the model later
+
+Changing the model, its address, its revision, its dimensions or `builtin_model`
+indexes every artifact again, as long as `better_search` is on; with it off the
+indexer leaves artifact vectors alone. A collection chunk is embedded again only when its
+vector has another length than the model's: it matches by words only until the
+background job replaces it; the job stops for nothing but a missing model, and
+an endpoint that does not answer leaves the rest for the next run. A change that
+keeps the vector length (another model, address or revision with the same
+dimensions) leaves the old collection vectors in place, the backlog does not
+count them, and new queries are compared against them. Prefer a change of vector
+length, or ingest the files again (`agnes collections reingest <collection> <file>`,
+one file per call). Run `agnes admin search-models check --throughput` first. An
+instance with millions of chunks needs a model server on a GPU, or stays on the
+model it has. Run the evaluation again before keeping the new model.
+
+## Turning it off
+
+Artifact search: turn the switch off. Search goes back to matching words and the
+index stays unused. Everything else: empty `search.embeddings.url` and `.model` to
+use the built-in model again (collection chunks are embedded again when the
+vector length differs, artifacts when `better_search` is on), and empty
+`search.reranker.url` and `.model` to stop re-ranking, or set
+`builtin_model: bge-small` for the lighter model.

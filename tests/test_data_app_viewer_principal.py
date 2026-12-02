@@ -2,11 +2,8 @@
 `owner ∩ viewer` intersection, the identity assertion, and the seams that
 must admit the third principal kind.
 
-Grants are package-shaped (``grant_table_via_package``) on purpose: the
-whole reason ``compute_viewer_intersection`` is not
-``compute_grant_intersection`` is that raw per-table grants no longer
-surface a table to an analyst, so an intersection over them is empty on a
-package-shaped deployment.
+Grants are package-shaped (``grant_table_via_package``) on purpose: raw
+per-table grants no longer surface a table to an analyst.
 """
 
 from __future__ import annotations
@@ -108,16 +105,6 @@ def test_intersection_fails_closed_on_unknown_identity(conn):
     assert compute_viewer_intersection("", "owner", conn) == {}
 
 
-def test_intersection_is_package_aware_where_raw_grant_intersection_is_not(conn):
-    """The reason this function exists: the co-session helper intersects RAW
-    grants and sees no tables at all on a package-shaped deployment."""
-    from src.grant_intersection import compute_grant_intersection, compute_viewer_intersection
-
-    raw = compute_grant_intersection(["owner@example.com", "viewer@example.com"], conn)
-    assert raw.get("table", frozenset()) == frozenset()
-    assert compute_viewer_intersection("owner", "viewer", conn)["table"] == frozenset({"t_shared"})
-
-
 # ---------------------------------------------------------------------------
 # the principal through the RBAC seams
 # ---------------------------------------------------------------------------
@@ -138,7 +125,7 @@ def _principal(intersection=None):
 
 
 def test_can_access_session_admits_the_viewer_principal():
-    """The one seam that hard-coded `(SessionPrincipal, AgentPrincipal)` —
+    """The one seam that hard-coded a pair of principal types —
     without moving it onto `PRINCIPAL_TYPES` every `require_resource_access`
     route denied the new principal."""
     from app.auth.access import can_access_session
@@ -185,13 +172,21 @@ def test_viewer_principal_gets_no_internal_table_carveout(conn):
         owner_email="owner@example.com",
         intersection={},
     )
-    from connectors.internal.access import is_switch_gated
+    from connectors.internal.access import withheld_from_sessions
 
-    per_user = [t.registry_id for t in INTERNAL_TABLES if not is_switch_gated(t.registry_id)]
+    per_user = [t.registry_id for t in INTERNAL_TABLES if not withheld_from_sessions(t.registry_id)]
     aggregate = set(internal_ids) - set(per_user)
     assert can_access_table(agent, per_user[0], conn) is True
     assert set(per_user) <= set(get_accessible_tables(agent, conn))
     assert not aggregate & set(get_accessible_tables(agent, conn))
+
+
+def test_viewer_principal_never_reads_a_people_table_even_when_granted(conn):
+    from src.rbac import can_access_table, get_accessible_tables
+
+    granted = _principal({"table": frozenset({"agnes_absences"}), "data_app": frozenset({"sales"})})
+    assert can_access_table(granted, "agnes_absences", conn) is False
+    assert "agnes_absences" not in get_accessible_tables(granted, conn)
 
 
 def test_client_kind_and_identity_for_audit(conn):

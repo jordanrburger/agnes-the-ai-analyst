@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.api import semantic_models
-from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal
 from app.resource_types import ResourceType
 
 MODEL = {"id": "src/ref/orders", "slug": "orders"}
@@ -57,13 +57,3 @@ def test_agent_with_an_empty_intersection_reads_nothing(linked_to):
     linked_to(["pkg_1"])
     assert semantic_models._can_read_model(_agent({}), MODEL, None) is False
 
-
-def test_session_principal_follows_its_intersection_too(linked_to):
-    linked_to(["pkg_1"])
-    session = SessionPrincipal(
-        session_id="s1",
-        participant_user_ids=["u1"],
-        participant_emails=["u1@example.com"],
-        intersection={ResourceType.DATA_PACKAGE.value: frozenset({"pkg_1"})},
-    )
-    assert semantic_models._can_read_model(session, MODEL, None) is True

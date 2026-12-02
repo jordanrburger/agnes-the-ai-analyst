@@ -86,7 +86,15 @@ class TestBackslashProtocolRelative:
 
     @pytest.mark.parametrize(
         "value",
-        ["//evil.example.com/x", "/\\evil.example.com/x", "\\\\evil.example.com/x", "\\/evil.example.com/x"],
+        [
+            "//evil.example.com/x",
+            "/\\evil.example.com/x",
+            "\\\\evil.example.com/x",
+            "\\/evil.example.com/x",
+            "/%2F%2Fevil.example.com",
+            "/%5Cevil.example.com",
+            "/%09/%2Fevil.example.com",
+        ],
     )
     def test_same_origin_refuses_every_spelling(self, value):
         # \\evil and \/evil don't start with a literal "/", so they are
@@ -149,6 +157,9 @@ class TestSameOrigin:
         literally start with "//". The literal-only check let this through;
         judging on the browser's view (not the raw candidate) closes it."""
         assert classify(value, SAME_ORIGIN).reason is UrlReason.PROTOCOL_RELATIVE
+
+    def test_does_not_falsely_flag_an_encoded_slash_inside_a_path(self):
+        assert classify("/docs%2Fguide/x", SAME_ORIGIN).ok
 
     def test_does_not_falsely_flag_a_tab_that_leaves_a_single_slash(self):
         # A tab that does NOT create a second slash is still a same-origin

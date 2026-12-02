@@ -130,17 +130,7 @@
 }
 .state-panel--page .state-panel__extra { margin-top: 0; }
 .state-panel--page .state-panel__cta { align-self: center; margin: 8px 0 0; }
-.state-panel__cta.cc-btn--primary {
-  border-color: var(--ds-primary); background: var(--ds-primary); color: var(--ds-text-inverse);
-}
-.state-panel__cta.cc-btn--primary:hover {
-  border-color: var(--ds-primary-dark); background: var(--ds-primary-dark);
-}
 :root[data-look="next"] .state-panel--page .state-panel__title {
   font-family: var(--ln-display, inherit); letter-spacing: -0.025em;
 }
 
-.feature-off-page {
-  display: flex; align-items: center; justify-content: center;
-  min-height: min(70vh, 640px);
-}

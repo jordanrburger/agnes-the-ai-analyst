@@ -1,2 +1,0 @@
-### Added
-- **Calls through an identity-aware edge proxy record the client's IP address.** With `mcp_edge_identity` on, the `mcp.tool_call` and `login_failed` audit rows of an edge call carry `edge_client_ip`, read from the header the edge reports it in (`mcp_edge_identity.client_ip_header`, default `Cf-Connecting-Ip`; a value that is not an IP address is ignored). Behind several proxies the connection's own address is only the nearest proxy, so this is where the real client shows up. See `docs/auth-mcp-edge-identity.md`.

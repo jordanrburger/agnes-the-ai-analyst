@@ -1,11 +1,15 @@
 {% set embed = embedded_view(request) %}
 {% set standalone = not embed and request.query_params.get('standalone') == '1' and request.url.path.startswith('/artifacts/') %}
 <!DOCTYPE html>
-<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %}{% if standalone %} data-standalone{% endif %} data-look-mode="{{ look_mode() }}"{% if look_next() %} data-look="next"{% endif %}{% if agents_inbox_next_enabled() %} data-agents-inbox-next{% endif %}>
+<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %}{% if standalone %} data-standalone{% endif %} data-look-mode="{{ look_mode() }}"{% if look_next() %} data-look="next"{% endif %}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% if spa_artifacts_first_page %}{% include "_artifacts_first_page.html" %}{% endif %}
+    {% if spa_artifact_frame %}<link rel="preconnect" href="{{ spa_artifact_frame.origin }}">{% endif %}
+    {% if spa_artifact_open %}{% include "_artifact_open.html" %}{% endif %}
     {% include "_theme_resolve.html" %}
+    {% if spa_artifact_frame %}{% include "_artifact_open_frame.html" %}{% endif %}
     {% for s in custom_scripts | default([]) if s.placement == 'head_start' %}
     {{ s.html | safe }}
     {% endfor %}
@@ -26,8 +30,6 @@
     <link rel="stylesheet" href="{{ static_url('css/color-roles.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/paper-skin.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/detail-page.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/detail_menu.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/trustmark.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/tour.css') }}">
     {% include "_conversation_list_styles.html" %}
     <link rel="stylesheet" href="{{ static_url('css/view_as.css') }}">
@@ -68,6 +70,7 @@
         <main id="main-content" tabindex="-1">
             <script id="agnes-bootstrap" type="application/json">{{ spa_bootstrap_json }}</script>
             {{ spa_asset_tags }}
+            {% if spa_artifact_frame %}<div class="artifact-open"></div><script>window.__agnesArtifactFrame?.place(document.currentScript.previousElementSibling);</script>{% endif %}
             <div id="agnes-spa">{{ spa_skeleton }}</div>
             <div data-agnes-spa-portal class="tailwindcss-preflight"></div>
         </main>

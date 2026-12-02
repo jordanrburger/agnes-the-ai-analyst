@@ -104,6 +104,9 @@ class CoordinationBackend(ABC):
         (deleting the key at zero) and return ``True``, or return ``False``
         without writing anything when the key is absent, expired or empty."""
 
+    @abstractmethod
+    def bucket_take(self, key: str, *, capacity: int, refill_s: float, ttl_s: int) -> float: ...
+
     # -- Leases (leader election, singleton sweeps) --------------------------
 
     @abstractmethod

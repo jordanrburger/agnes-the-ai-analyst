@@ -10,20 +10,21 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.api.data_apps import (
+    DataAppServiceAccountRef,
     _delete_data_app_row,
     _feature_gate,
     _get_db,
     _get_row_or_404,
     _revoke_job_credentials,
-    _revoke_service_token,
     _runner,
+    _service_account_ref,
     release_op_lease,
     require_op_lease,
+    revoke_app_credentials_or_raise,
 )
 from app.auth.access import can_access, require_admin
 from app.auth.dependencies import reject_keboola_header_credential
 from app.auth.super_admin import require_super_admin_not_agent_token
-from app.instance_config import get_data_app_trash_enabled
 from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.data_apps import alerts as app_alerts
@@ -68,6 +69,10 @@ class AdminAppRow(BaseModel):
     tables: int = 0
     trashed_at: datetime | None = None
     trashed_by_email: str | None = None
+    service_account: DataAppServiceAccountRef | None = Field(
+        default=None,
+        description="The service account a service app runs as, with its name; null for every other app.",
+    )
 
 
 class AdminUsageResponse(BaseModel):
@@ -115,6 +120,7 @@ class GcCandidate(BaseModel):
 
 class GcResponse(BaseModel):
     dry_run: bool
+    trash: bool = False
     idle_days: int
     candidates: list[GcCandidate]
     deleted: list[str]
@@ -210,6 +216,7 @@ def _list_apps(*, include_trashed: bool = False, trashed_only: bool = False) -> 
 @router.get("/usage", response_model=AdminUsageResponse)
 def admin_data_apps_usage(
     days: int | None = Query(default=None, ge=1, le=MAX_DAYS),
+    service: bool = Query(default=False, description="Only service apps: hosted apps bound to a service account."),
     _admin: dict = Depends(require_admin),
 ) -> AdminUsageResponse:
     _feature_gate()
@@ -217,6 +224,8 @@ def admin_data_apps_usage(
         days = None
     since = None if days is None else datetime.now(UTC).date() - timedelta(days=days - 1)
     rows = _list_apps(include_trashed=True)
+    if service:
+        rows = [r for r in rows if service_account_of(r) is not None]
     emails = _owner_emails(rows)
     trasher_emails = users_repo().get_by_ids(list({r["trashed_by"] for r in rows if r.get("trashed_by")}))
     every_open = counts_every_open()
@@ -254,11 +263,15 @@ def admin_data_apps_usage(
                 trashed_by_email=(trasher_emails.get(r["trashed_by"]) or r["trashed_by"])
                 if r.get("trashed_by")
                 else None,
+                service_account=_service_account_ref(service_account_of(r)),
             )
         )
     apps.sort(key=lambda a: (a.idle_days is None, -(a.idle_days or 0)))
     log_safe(
-        user_id=_admin["id"], action="data_app.admin_apps_read", resource="data_app:*", params={"count": len(apps)}
+        user_id=_admin["id"],
+        action="data_app.admin_apps_read",
+        resource="data_app:*",
+        params={"count": len(apps), "service": service},
     )
     return AdminUsageResponse(apps=apps, total=len(apps), days=days)
 
@@ -296,10 +309,38 @@ def transfer_data_app_ownership(
             },
         )
     previous = users_repo().get_by_ids([row["owner_user_id"]]).get(row["owner_user_id"]) or row["owner_user_id"]
-    holder = require_op_lease(slug)
+    held: list[tuple[str, str]] = []
     try:
+        held.append((slug, require_op_lease(slug)))
+        row = data_apps_repo().get(row["id"]) or row
+        drafts = data_apps_repo().list_drafts(row["id"])
+        for draft in drafts:
+            held.append((draft["slug"], require_op_lease(draft["slug"])))
+        drafts = data_apps_repo().list_drafts(row["id"])
+        stopped_note = "Credentials revoked for an ownership transfer; redeploy to start it again."
+        targets = ([row] if service_account_of(row) is None else []) + drafts
+        for target_row in targets:
+            try:
+                revoke_app_credentials_or_raise(target_row)
+                if target_row is row:
+                    _revoke_job_credentials(row)
+            except Exception as exc:
+                logger.warning("transfer: credential revocation failed for %s", target_row["slug"], exc_info=True)
+                raise HTTPException(status_code=503, detail="credential_revocation_failed") from exc
+            data_apps_repo().update(target_row["id"], service_token_id="")
+            try:
+                _runner().stop(target_row["slug"], "recreate")
+            except (RunnerUnavailable, RunnerError):
+                logger.warning("transfer: runner stop failed for %s (continuing)", target_row["slug"])
+            data_apps_repo().set_state(target_row["id"], "stopped", stopped_note)
         moved = data_apps_repo().transfer_owner(row["id"], new_id)
         app_alerts.on_owner_changed(row["id"], by_user_id=admin["id"])
+        try:
+            from src.data_apps import notifications_service
+
+            notifications_service.close_after_transfer(row, new_id, "The app changed owner")
+        except Exception:
+            logger.warning("transfer: closing the app's notices failed for %s", slug, exc_info=True)
         try:
             collaborators = data_app_collaborators_repo()
             keep = [
@@ -310,25 +351,9 @@ def transfer_data_app_ownership(
             collaborators.replace_for_app(row["id"], keep, admin["id"])
         except RequiresPostgresBackend:
             pass
-        if service_account_of(row) is None:
-            _revoke_service_token(row)
-            data_apps_repo().update(row["id"], service_token_id="")
-            _revoke_job_credentials(row)
-            try:
-                _runner().stop(slug, "recreate")
-            except (RunnerUnavailable, RunnerError):
-                logger.warning("transfer: runner stop failed for %s (continuing)", slug)
-            data_apps_repo().set_state(row["id"], "stopped", "Ownership transferred; redeploy to start it again.")
-        for draft in data_apps_repo().list_drafts(row["id"]):
-            _revoke_service_token(draft)
-            data_apps_repo().update(draft["id"], service_token_id="")
-            try:
-                _runner().stop(draft["slug"], "recreate")
-            except (RunnerUnavailable, RunnerError):
-                logger.warning("transfer: runner stop failed for draft %s (continuing)", draft["slug"])
-            data_apps_repo().set_state(draft["id"], "stopped", "Ownership transferred; redeploy to start it again.")
     finally:
-        release_op_lease(slug, holder)
+        for held_slug, held_holder in reversed(held):
+            release_op_lease(held_slug, held_holder)
     _notify_transfer(row, row["owner_user_id"], new_id, admin)
     can_deploy = bool(can_access(new_id, "data_app_authoring", "data_app_authoring"))
     notice = f"{previous} no longer has access to this app."
@@ -371,8 +396,6 @@ async def collect_idle_data_apps(
     window_days = payload.idle_days
     stale: list[tuple[dict, int]] = []
     if payload.trash:
-        if not get_data_app_trash_enabled():
-            raise HTTPException(status_code=404, detail="data_app_trash_disabled")
         if not use_pg():
             raise HTTPException(status_code=501, detail="postgres_backend_required")
         from src.data_apps.trash import retention_days
@@ -463,6 +486,7 @@ async def collect_idle_data_apps(
     )
     return GcResponse(
         dry_run=payload.dry_run,
+        trash=payload.trash,
         idle_days=window_days,
         candidates=candidates[:MAX_GC_PER_RUN] if payload.dry_run else candidates,
         deleted=deleted,

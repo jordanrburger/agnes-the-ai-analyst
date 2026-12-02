@@ -1,19 +1,18 @@
 # Reference: Agnes design system (tokens, themes, layouts)
 
-The binding visual standard for Jinja pages and the shared CSS. The look is
-token-driven and theme-switched — you never hardcode a palette, and you
-never change the default chrome for existing instances. A React page takes
-its look from the patterns and `@keboola/design` instead: start from
-`web/src/patterns/README.md`.
+The binding visual standard for the shared static CSS under
+`app/web/static/` (the `--ds-*` tokens, the theme blocks and the rail). Every
+page is React and takes its look from the patterns and `@keboola/design`:
+start from `web/src/patterns/README.md`. The look is token-driven and
+theme-switched: you never hardcode a palette, and you never change the default
+chrome for existing instances.
 
 ## Architecture in one paragraph
 
-Every page extends `base_ds.html` (or `base_page.html` on top of it).
-The base stamps two attributes on `<html>`: `data-theme` (palette —
-`paper` default since Wave 0 (2026-08) | `blue` | `navy` | `dark` |
-`auto`) and `data-ui-layout` (always `"rail"` — a hard-wired literal;
-the topnav chrome (`_app_header.html`) was deleted in the same wave, so
-there is only one chrome left). All colors, type, radii, shadows, and
+The SPA document (`app/web/templates/spa_document.html`) stamps two
+attributes on `<html>`: `data-theme` (palette — `paper` default since Wave 0
+(2026-08) | `blue` | `navy` | `dark` | `auto`) and `data-ui-layout` (always
+`"rail"`, a hard-wired literal). All colors, type, radii, shadows, and
 motion come from `--ds-*` custom properties declared in
 `app/web/static/css/design-tokens.css`; `blue`, `dark` and `paper` are
 `:root[data-theme="…"]` override blocks there, `navy` is the bare `:root`
@@ -25,6 +24,12 @@ choice always wins, so `blue` (or any other non-`paper` value) still
 renders correctly for an instance that sets it. `instance.ui_layout` /
 `AGNES_UI_LAYOUT` are tolerated but inert (ignored with a one-time
 startup warning) — there is no second chrome left to opt into.
+
+The static sheets keep only rules something still renders:
+`scripts/css_unused.py` lists every class and `--ds-*` token they define that
+no consumer names, and `scripts/verify_syncmap.py` fails when one appears
+outside `tests/snapshots/css_unused.txt`. Deleting the last use of a class
+deletes its rules in the same change.
 
 ## The paper theme (issue #896 prototype)
 
@@ -45,10 +50,9 @@ active.
 
 ## Non-negotiable rules for agents
 
-1. **Tokens only.** No raw hex in templates (contract-tested), and in
-   CSS reach for an existing `--ds-*` token before inventing a value.
-   Legacy `var(--primary)` is banned in new code, and new code reads a
-   colour role (rule 4a), not `var(--ds-primary)`.
+1. **Tokens only.** In CSS reach for an existing `--ds-*` token before
+   inventing a value. Legacy `var(--primary)` is banned in new code, and
+   new code reads a colour role (rule 4a), not `var(--ds-primary)`.
 2. **Never break an explicitly-configured theme.** `paper` (rail
    chrome) is what every instance renders by default since Wave 0
    (2026-08); an operator who sets `instance.theme: blue` still gets a
@@ -81,15 +85,10 @@ active.
      showing you around" surfaces: the guided tour, the "Ask Agnes"
      affordances and detail-page card, assistant voice cards, and the
      "Agnes is using…" pill. Deliberately distinct from
-     `--ds-primary` and from `--ds-agnes` so the assistant voice reads as
-     its own accent. Never reused for structural UI. (This family was
+     `--ds-primary` so the assistant voice reads as its own accent. Never reused for structural UI. (This family was
      `--ds-kai-*` until the assistant name was retired; the rename
      preserved the exact colors, and `--ds-kai-*` is defined nowhere —
      writing it leaves the surface uncoloured.)
-   - `--ds-agnes` / `--ds-agnes-soft` / `--ds-agnes-line` — the green
-     platform/brand accent kept for the user's own chat surfaces (e.g.
-     the user's message bubble) and legacy assistant callouts not yet
-     migrated to `--ds-assistant`. Never reused for structural UI.
    - Status: `--ds-accent-{info,warn,success,danger}-{bg,ink,line}`.
 4a. **Colour: read a role, never a raw colour.** New UI reads the role tokens in
    `app/web/static/css/color-roles.css`, which today point at the current
@@ -120,6 +119,18 @@ active.
      warn/info/surface names get no new readers. The contrast test checks
      the role pairs at AA in the new-look paper theme; the known gaps it
      lists may only shrink.
+4b. **No fixed-value inline styles in React.** A fixed `style={{…}}` in
+   `web/src` becomes a `@keboola/design` or pattern prop, or a `tw:` class on
+   the design scale (`tw:gap-*`, `tw:p-*`, `tw:text-xs/sm/base/lg/xl`,
+   `tw:rounded-md/sm/card`). Only classes the precompiled design-system sheet
+   contains work (`web/src/tailwind-classes-exist.test.ts`); `tw:` utilities
+   are layered, so an unlayered page or pattern rule on the same element still
+   wins over them. Colours stay on their role token: the design system's colour
+   utilities (`tw:text-muted-foreground`, `tw:bg-muted`) do not follow the roles
+   in both looks. Inline stays for values computed at runtime (geometry, chart
+   colours, CSS variables set from data). `scripts/inline_style_ratchet.py` (CI `guards` job)
+   counts `style={{` per file and in total and only lets it shrink; `python
+   scripts/inline_style_ratchet.py --write` locks a gain in.
 
 5. **One button style per job (decision D23).** `primary` is the one
    main action; `secondary` (a primary-tinted fill, no border) is every
@@ -134,12 +145,7 @@ active.
    inputs it stands beside. Pill radius (`--ds-radius-pill`) is the
    BADGE language: category tags, status chips, counters, avatars, dots,
    and circular icon-only buttons. Never on a labelled button, never on
-   an input. Dense per-row actions keep tight ~8px corners. One carve-out:
-   the connect-banner CTA (`.cbn-cta`) is fully round under every theme —
-   the pill is what marks the product-model banner as marketing surface
-   rather than page chrome. Don't extend it further. (It was two CTAs until
-   the Knowledge Layer hero and its `.klb-cta` were retired; the carve-out
-   did not grow to replace it.)
+   an input. Dense per-row actions keep tight ~8px corners.
 
    **Corollary — "you can change this" is a FORM signal, not a hue.** Where a
    control and a read-out sit in the same strip, the container separates them:
@@ -154,73 +160,25 @@ active.
    and the local hover then has to out-shout the ambient one. Answer hover with a
    *background* change instead — a different channel from a card's elevation
    hover, so the two can't be confused. Worked example: `.fbar-card__access` in
-   `filter_toolbar.css` (grid card) beside `.lib-vis` in `library.html` (table
-   badge) — same anatomy and same words, tinted in the table where the chip owns
-   a column, outlined on the card where it shares a bar with the primary action.
-6. **Heroes:** content pages use the canonical `.page-header--hero` /
-   `.stack-hero` (light card under paper, dark gradient elsewhere).
-   The `--ds-hero-*` family stays DARK under paper (the one "night"
-   moment: /home install hero, terminal mockups). Don't hand-build
-   heroes; don't assume ink color — use tokens.
-6a. **A page head is `.page-title` over `.page-lede` — one size each,
-   every page.** Both are defined once in `style-custom.css`: the `<h1>`
-   at 22px, the sentence under it at 13px `--ds-text-muted` capped at
-   68ch. A plain-variant header gets both for free through
-   `page_hero_title` / `page_hero_subtitle`; a hand-built head writes
-   `<h1 class="page-title">` and `<p class="page-lede">` — that exact
-   lede class, not the bare `.lede` /home's marketing hero still uses.
-   Never set a head's `font-size`/`color` in a page's own `<style>` —
-   that is exactly how the lede split three ways before. A head's own
-   LAYOUT (flex row for a badge, `overflow-wrap` for a long name) does
-   stay page-local; only the type scale is shared.
+   `filter_toolbar.css`, outlined on the card where it shares a bar with the
+   primary action.
+6. **Heroes:** the `--ds-hero-*` family stays DARK under paper (the one
+   "night" moment: the /home install hero, terminal mockups). Don't
+   hand-build heroes; don't assume ink color — use tokens.
 
 7. **Motion:** use `--ds-motion-{fast,med,slow}` +
    `--ds-ease-{standard,enter}`; honor `prefers-reduced-motion` on
    anything that moves.
-8. **The rail is the only chrome.** `_app_header.html` (topnav) was
-   deleted in Wave 0 (2026-08); every page renders `_app_rail.html`
-   unconditionally, so grant gating (`can_chat`), the admin entry, and
-   the JS id contract (`#global-search` + `#globalSearchResults`,
-   `#userMenu`, `#themeToggle`) live in that one file — no second
-   chrome left to mirror them into
-   (`tests/test_ui_layout_theme.py::TestRailOptIn` asserts the rail
-   side directly). There are **no `data-tour` anchors** anywhere in the
-   templates: the guided tour was retired with the topnav, and
-   `js/tour.js` keeps `[data-tour=…]` only as a dead fallback in one
-   selector — do not add new ones expecting anything to read them.
-   The rail's IA is **two fixed zones with the
-   conversation list between them** — top: global search, then New chat
-   and Chats (a destination row of its own; the old `View all chats`
-   link at the foot of the list is retired, because a way OUT cannot
-   live inside the one region collapse hides), with the conversations
-   under them scrolling inside `.rail-history-body`; bottom: Library ·
-   Agents, then Admin behind the nav's only divider, then the
-   onboarding row (`Set up Agnes` → `Continue setup`, a circular
-   progress ring, gone at 5/5), then the profile. Neither zone may move
-   when the list grows. **Every row carries an icon** — the rail
-   collapses to a glyph strip, so a text-only row is one that
-   disappears.
-   Admin is ONE destination (`/admin`), not a menu: the hand-written
-   flyout was retired as a second, drifting copy of the admin
-   inventory. That inventory now lives once in `app/web/admin_nav.py`,
-   rendered by `_admin_nav.html` as the admin sidebar on every
-   `/admin/*` page, and guarded by `tests/test_web_admin_nav.py`. Add an
-   admin page there — never by growing the rail.
-   Every row shares one height (`--rail-row-h`) and the active
+8. **The rail is the only chrome.** It is React (`web/src/chrome/`,
+   `AppRail.tsx`), mounted by `_app_rail_react.html` and styled by
+   `rail.css`. Admin is ONE destination (`/admin`); its inventory lives once
+   in `app/web/admin_nav.py`. Add an admin page there — never by growing the
+   rail. Every row shares one height (`--rail-row-h`) and the active
    destination is the ONLY tinted row — never add a standing CTA tint.
-   The Studio dropdown, the Marketplace entry and the `.rail-sub-i`
-   subcategory tree under Catalog are all retired, and My Stack is
-   demoted out of the rail (#1088) — `/stack` stays live, reached from
-   the Library header, the chat hero counts and the `/catalog` lede. A
-   new content surface reaches the caller through an existing
-   destination (the Library's "+ New" menu, chat suggestions, search),
-   not by growing the rail.
-9. **Verify visually.** After any UI change, run the app with both
-   configs and screenshot: the default (nothing set — now `paper` on
-   the rail chrome) and an explicit `AGNES_INSTANCE_THEME=blue`
-   override. A page that only looks right in one mode is not done.
-   (Chrome context: routes must spread `_chrome_ctx(request, user)` or
-   the page renders bare.)
+9. **Verify visually.** After any change to a shared sheet, run the app
+   and screenshot the default (`paper`), `dark` and an explicit
+   `AGNES_INSTANCE_THEME=blue` or `navy`. A page that only looks right in one
+   mode is not done.
 
 ## Where things live
 
@@ -229,10 +187,10 @@ active.
 | Token palettes (all themes) | `app/web/static/css/design-tokens.css` |
 | Paper shape/type skin | `app/web/static/css/paper-skin.css` |
 | Rail chrome CSS | `app/web/static/css/rail.css` |
-| Rail chrome markup (the only chrome) | `app/web/templates/_app_rail.html` |
+| Rail chrome markup (the only chrome) | `web/src/chrome/AppRail.tsx` |
 | Theme/layout resolvers | `app/instance_config.py` (`get_instance_theme`, `get_ui_layout` — the latter always returns `"rail"`) |
 | Config surface | `app/api/config_surface.py`; docs `docs/CONFIGURATION.md` |
-| Guards | `tests/test_design_system_contract.py`, `tests/test_ui_layout_theme.py` |
+| Guards | `tests/test_design_system_contract.py`, `tests/test_ui_layout_theme.py`, `scripts/css_unused.py` |
 
 ## Adding a new theme
 
@@ -242,14 +200,14 @@ active.
    (`--primary`, `--background`, `--surface`, `--text-*` …) — follow
    the `paper`/`dark` blocks as the template.
 3. If the theme needs shape/type changes, add a scoped skin sheet and
-   load it from BOTH bases (`base_ds.html`, `base.html`).
+   link it from `spa_document.html`.
 4. Extend `tests/test_ui_layout_theme.py` with the new value.
 5. Document in `docs/CONFIGURATION.md` + `config/instance.yaml.example`.
 
 ## SPA pages and the compiled design-system stylesheet
 
 React pages (`web/`) import `@keboola/design/styles/compiled` once in
-`web/src/styles.css`. Two rules keep the legacy pages pixel-identical:
+`web/src/styles.css`. Two rules keep it from fighting the static sheets:
 
 - **Tokens flow one way.** The shell emits the instance brand's `--ds-*` tokens
   scoped to `#agnes-spa`, `[data-agnes-spa-portal]` and every
@@ -259,12 +217,12 @@ React pages (`web/`) import `@keboola/design/styles/compiled` once in
   without a `container` prop; `web/gates/spa-portal-tokens.spec.ts` guards it.
   React components read tokens; they
   never define colours. There is no lint rule for raw `#hex` under `web/src/`
-  yet — the Jinja-side contract test does not see TypeScript — so this one is
+  yet — the static-CSS contract test does not see TypeScript — so this one is
   on review until there is.
 - **Preflight is scoped.** `.tailwindcss-preflight` sits on the Radix portal
   container only. Do not add it to `#agnes-spa` or `<body>` — it would reset
-  the legacy chrome around the mount point.
+  the static sheets' rules around the mount point.
 
-Theme switching (`data-theme`) and the rail layout (`data-ui-layout`) are
-unchanged: the shell inherits them from `base_ds.html`, so a React page renders
-in whatever theme the surrounding chrome uses.
+Theme switching (`data-theme`) and the rail layout (`data-ui-layout`) come
+from the SPA document, so a React page renders in whatever theme the chrome
+around it uses.

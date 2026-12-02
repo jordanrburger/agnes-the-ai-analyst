@@ -89,6 +89,8 @@ def test_every_row_says_where_it_came_from_and_who_owns_it(populated):
         None,
         0,
     )
+    assert codex["identity_kind"] == "account" and codex["identity_id"]
+    assert (claude["identity_id"], claude["identity_kind"]) == (None, None)
     upload = rows["analyst1/up-1.jsonl"]
     assert (upload["source"], upload["client"], upload["identity"], upload["subagent_tokens"]) == (
         "upload",
@@ -98,6 +100,16 @@ def test_every_row_says_where_it_came_from_and_who_owns_it(populated):
     )
     chat = rows["analyst1/chat-c1.jsonl"]
     assert (chat["source"], chat["client"], chat["identity"]) == ("chat", "chat", "verified")
+
+
+def test_the_identity_filter_and_the_transcript_name_the_identity(populated):
+    codex = {r["session_file"]: r for r in _get(populated, "list", limit=200)["rows"]}[populated["codex"]]
+    listing = _get(populated, "list", identity_id=codex["identity_id"])
+    assert [r["session_file"] for r in listing["rows"]] == [populated["codex"]] and listing["total"] == 1
+    assert _get(populated, "list", identity_id="nope")["total"] == 0
+    session_dir, session_file = populated["codex"].split("/", 1)
+    detail = _get(populated, f"{session_dir}/{session_file}/transcript")
+    assert (detail["identity_id"], detail["identity_kind"]) == (codex["identity_id"], "account")
 
 
 def test_the_source_filter_and_the_overview_counts(populated):

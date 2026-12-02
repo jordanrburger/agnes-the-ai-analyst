@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { detailBackFor } from '../../../bootstrap'
-import { DetailPage } from '../../../patterns'
+import { DetailPage, LoadFailed } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { tableDetailApi } from '../../../features/catalog-table-detail/api'
 import {
@@ -14,6 +14,7 @@ import {
 import { headerActions } from '../../../features/catalog-table-detail/HeaderActions'
 import { SamplePreviewModal } from '../../../features/catalog-table-detail/SamplePreviewModal'
 import type { CatalogTableDetail } from '../../../features/catalog-table-detail/types'
+import { brandNames } from '../../../brand'
 
 export const Route = createFileRoute('/catalog/t/$table_id')({
   component: CatalogTableDetailRoute,
@@ -30,7 +31,7 @@ function CatalogTableDetailRoute() {
   const [search, setSearch] = useState({ tableId: table_id, term: '' })
   const columnSearch = search.tableId === table_id ? search.term : ''
   const setColumnSearch = (term: string) => setSearch({ tableId: table_id, term })
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
 
   const query = useQuery({
     queryKey: ['catalog-table-detail', table_id],
@@ -72,7 +73,7 @@ function CatalogTableDetailRoute() {
       sections={(t) => mainSections(t, canChat, { term: columnSearch, setTerm: setColumnSearch })}
       aside={asideSections}
       loading="Loading table…"
-      failed={<StateView state="failed" message="Failed to load this table." />}
+      failed={<LoadFailed what="this table" query={query} />}
       notFound={<StateView state="not_found" message="This table no longer exists." />}
     >
       {query.data && (

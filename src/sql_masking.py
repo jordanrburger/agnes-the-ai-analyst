@@ -15,6 +15,18 @@ because of any code-sharing constraint — this module imports nothing from
 
 from __future__ import annotations
 
+import re
+
+_SQL_WORD_RE = re.compile(r"[\w$]+")
+
+
+def find_sql_keyword(text: str, keywords: frozenset[str]) -> str | None:
+    for match in _SQL_WORD_RE.finditer(text.lower()):
+        word = match.group().lstrip("0123456789$")
+        if word in keywords:
+            return word
+    return None
+
 
 # ---------------------------------------------------------------------------
 # Engine-dialect masking (BigQuery GoogleSQL / Databricks Spark SQL)

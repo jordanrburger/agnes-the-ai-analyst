@@ -14,13 +14,13 @@ back to plain ``SELECT … FROM chat_sessions WHERE …``.
 
 from __future__ import annotations
 
-import logging
 import json
+import logging
 import secrets
 import threading
 from collections.abc import Collection, Sequence
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import duckdb
 
@@ -28,12 +28,10 @@ from app.chat.types import (
     ChatMessage,
     ChatSession,
     ConversationHead,
-    SessionParticipant,
     Surface,
     UserWorkdir,
     validate_chat_session_id,
 )
-
 
 logger = logging.getLogger(__name__)
 
@@ -43,14 +41,6 @@ def _gen_id(prefix: str) -> str:
 
 
 def _row_to_session(row: tuple) -> ChatSession:
-    # Row order matches _SESSION_SELECT below:
-    # 0  id, 1 user_email, 2 surface, 3 slack_channel_id, 4 slack_thread_ts,
-    # 5  title, 6 started_at,
-    # 7  last_message_at (derived via LEFT JOIN),
-    # 8  message_count   (derived via LEFT JOIN),
-    # 9  archived, 10 is_co_session, 11 ephemeral,
-    # 12 sandbox_id, 13 runner_pid, 14 sandbox_paused_at,
-    # 15 relay_protocol_version, 16 agent_id, 17 pinned_at
     return ChatSession(
         id=row[0],
         user_email=row[1],
@@ -62,14 +52,13 @@ def _row_to_session(row: tuple) -> ChatSession:
         last_message_at=row[7],
         message_count=int(row[8]) if row[8] is not None else 0,
         archived=bool(row[9]),
-        is_co_session=bool(row[10]),
-        ephemeral=bool(row[11]),
-        sandbox_id=row[12],
-        runner_pid=int(row[13]) if row[13] is not None else None,
-        sandbox_paused_at=row[14],
-        relay_protocol_version=int(row[15]) if row[15] is not None else None,
-        agent_id=row[16],
-        pinned_at=row[17],
+        ephemeral=bool(row[10]),
+        sandbox_id=row[11],
+        runner_pid=int(row[12]) if row[12] is not None else None,
+        sandbox_paused_at=row[13],
+        relay_protocol_version=int(row[14]) if row[14] is not None else None,
+        agent_id=row[15],
+        pinned_at=row[16],
     )
 
 
@@ -82,7 +71,7 @@ _SESSION_SELECT = (
     "s.title, s.started_at, "
     "MAX(m.created_at) AS last_message_at, "
     "COUNT(m.id) AS message_count, "
-    "s.archived, s.is_co_session, s.ephemeral, "
+    "s.archived, s.ephemeral, "
     # Sandbox pause/resume refs — NOT indexed (DuckDB 1.5.3 FK+index bug).
     "s.sandbox_id, s.runner_pid, s.sandbox_paused_at, s.relay_protocol_version, "
     # Owning agent profile — NOT indexed (same DuckDB 1.5.3 FK+index bug).
@@ -117,9 +106,14 @@ _NULL_TS_SENTINEL = datetime(1, 1, 1)  # noqa: DTZ001 — naive, matching this b
 _SESSION_LIFECYCLE_LOCK = threading.RLock()
 _STEERING_MUTATION_LOCK = threading.RLock()
 
+_AGENT_USED_SQL = (
+    "SELECT 1 FROM chat_sessions s WHERE s.agent_id = ? "
+    "AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user') LIMIT 1"
+)
+
 _SESSION_GROUP = (
     " GROUP BY s.id, s.user_email, s.surface, s.slack_channel_id, s.slack_thread_ts, "
-    "s.title, s.started_at, s.archived, s.is_co_session, s.ephemeral, "
+    "s.title, s.started_at, s.archived, s.ephemeral, "
     "s.sandbox_id, s.runner_pid, s.sandbox_paused_at, s.relay_protocol_version, "
     "s.agent_id, s.pinned_at"
 )
@@ -145,7 +139,6 @@ class ChatRepository:
         self._sessions_pg = None
         self._messages_pg = None
         self._workdirs_pg = None
-        self._participants_pg = None
         try:
             from src.repositories import use_pg
 
@@ -154,22 +147,17 @@ class ChatRepository:
                 from src.repositories.chat_messages_pg import ChatMessagePgRepository
                 from src.repositories.chat_sessions_pg import ChatSessionPgRepository
                 from src.repositories.user_workdirs_pg import UserWorkdirPgRepository
-                from src.repositories.chat_session_participants_pg import (
-                    ChatSessionParticipantPgRepository,
-                )
 
                 engine = get_engine()
                 self._sessions_pg = ChatSessionPgRepository(engine)
                 self._messages_pg = ChatMessagePgRepository(engine)
                 self._workdirs_pg = UserWorkdirPgRepository(engine)
-                self._participants_pg = ChatSessionParticipantPgRepository(engine)
         except Exception:
             # If backend detection or engine construction fails, fall back to
             # the DuckDB path bound to the passed connection.
             self._sessions_pg = None
             self._messages_pg = None
             self._workdirs_pg = None
-            self._participants_pg = None
 
     @property
     def _conn(self) -> Any:
@@ -193,26 +181,22 @@ class ChatRepository:
         *,
         user_email: str,
         surface: Surface,
-        slack_channel_id: Optional[str] = None,
-        slack_thread_ts: Optional[str] = None,
-        title: Optional[str] = None,
-        agent_id: Optional[str] = None,
-        session_id: Optional[str] = None,
-        profile: Optional[str] = None,
-        profile_subject_id: Optional[str] = None,
+        slack_channel_id: str | None = None,
+        slack_thread_ts: str | None = None,
+        title: str | None = None,
+        agent_id: str | None = None,
+        session_id: str | None = None,
+        profile: str | None = None,
+        profile_subject_id: str | None = None,
         delegation_depth: int = 0,
-        profile_context: Optional[dict] = None,
-        origin: Optional[str] = None,
+        profile_context: dict | None = None,
+        origin: str | None = None,
         memory_off: bool = False,
         delegated_from: str | None = None,
         private: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
-        generated ``chat_<hex>`` one. Needed when an external turn engine
-        shares the row's key and constrains its shape: the embedded
-        ``kai-agent`` engine stores the chat id in a Postgres ``uuid`` column,
-        so ``chat_<hex>`` is rejected outright and the two sides could not key
-        off one value (``app/api/kai.py``). Omitted ⇒ generated, as before.
+        generated ``chat_<hex>`` one. Omitted ⇒ generated.
 
         ``profile_context`` (0171) is the companion binding; see the Postgres
         repository. On the frozen DuckDB backend it is REFUSED, not dropped.
@@ -261,7 +245,7 @@ class ChatRepository:
         # finding its conversation again — then reads as "not a builder
         # session", which is this backend's behaviour before 0145.
         chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self._conn.execute(
             "INSERT INTO chat_sessions "
             "(id, user_email, surface, slack_channel_id, slack_thread_ts, title, "
@@ -283,7 +267,7 @@ class ChatRepository:
         typed 501 rather than a misleading "not a companion"."""
         return self._sessions_pg is not None
 
-    def get_session(self, chat_id: str) -> Optional[ChatSession]:
+    def get_session(self, chat_id: str) -> ChatSession | None:
         if self._sessions_pg is not None:
             return self._sessions_pg.get_session(chat_id)
         row = self._conn.execute(
@@ -308,6 +292,7 @@ class ChatRepository:
         limit: int | None = None,
         include_profiled: bool = False,
         hide_agent_threads: tuple[str, ...] = (),
+        keep_main_of: str | None = None,
     ) -> list[ChatSession]:
         """The caller's conversations, pinned first then by last message.
 
@@ -340,6 +325,7 @@ class ChatRepository:
                 user_email,
                 include_profiled=include_profiled,
                 hide_agent_threads=hide_agent_threads,
+                keep_main_of=keep_main_of,
                 include_archived=include_archived,
                 archived_only=archived_only,
                 after=after,
@@ -373,7 +359,7 @@ class ChatRepository:
         rows = self._conn.execute(q, params).fetchall()
         return [_row_to_session(r) for r in rows]
 
-    def get_slack_dm_session(self, slack_channel_id: str) -> Optional[ChatSession]:
+    def get_slack_dm_session(self, slack_channel_id: str) -> ChatSession | None:
         if self._sessions_pg is not None:
             return self._sessions_pg.get_slack_dm_session(slack_channel_id)
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
@@ -385,7 +371,7 @@ class ChatRepository:
         ).fetchone()
         return _row_to_session(row) if row else None
 
-    def get_teams_dm_session(self, user_email: str) -> Optional[ChatSession]:
+    def get_teams_dm_session(self, user_email: str) -> ChatSession | None:
         if self._sessions_pg is not None:
             return self._sessions_pg.get_teams_dm_session(user_email)
         row = self._conn.execute(
@@ -401,8 +387,8 @@ class ChatRepository:
         self,
         slack_channel_id: str,
         slack_thread_ts: str,
-        user_email: Optional[str] = None,
-    ) -> Optional[ChatSession]:
+        user_email: str | None = None,
+    ) -> ChatSession | None:
         if self._sessions_pg is not None:
             return self._sessions_pg.get_slack_thread_session(slack_channel_id, slack_thread_ts, user_email)
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
@@ -607,6 +593,11 @@ class ChatRepository:
             return set()
         return self._sessions_pg.repository_touched_ids(chat_ids)
 
+    def private_ids(self, chat_ids: list[str]) -> set[str]:
+        if self._sessions_pg is None:
+            return set()
+        return self._sessions_pg.private_ids(chat_ids)
+
     def may_claim_private(
         self,
         chat_id: str,
@@ -627,11 +618,6 @@ class ChatRepository:
             legacy_slack=legacy_slack,
             refused_origins=refused_origins,
         )
-
-    def mark_shared(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
-        if self._sessions_pg is not None:
-            return self._sessions_pg.mark_shared(chat_id, origin, keep=keep)
-        return True
 
     def set_title(self, chat_id: str, title: str) -> None:
         """Persist a new title for a session. Safe to call after
@@ -697,7 +683,7 @@ class ChatRepository:
             return
         self._conn.execute(
             "UPDATE chat_sessions SET pinned_at = ? WHERE id = ?",
-            [datetime.now(timezone.utc) if pinned else None, chat_id],
+            [datetime.now(UTC) if pinned else None, chat_id],
         )
 
     # --- sandbox pause/resume refs -----------------------------------------
@@ -833,7 +819,6 @@ class ChatRepository:
         owner_gateway: str | None = None,
         owner_generation: int | None = None,
         expected_protocol_version: int | None = None,
-        new_protocol_version: int | None = None,
     ) -> bool:
         if self._sessions_pg is not None:
             return self._sessions_pg.compare_and_set_runner_ref(
@@ -845,12 +830,7 @@ class ChatRepository:
                 owner_gateway=owner_gateway,
                 owner_generation=owner_generation,
                 expected_protocol_version=expected_protocol_version,
-                new_protocol_version=new_protocol_version,
             )
-        if new_protocol_version is not None:
-            if type(new_protocol_version) is not int or new_protocol_version != 0:
-                raise ValueError("Only a pending fast contract may be published with new runner references")
-            return False
         if owner_gateway is not None or owner_generation is not None:
             return False
         return (
@@ -882,7 +862,7 @@ class ChatRepository:
             [session_id],
         )
 
-    def set_sandbox_paused_at(self, session_id: str, paused_at: Optional[datetime]) -> None:
+    def set_sandbox_paused_at(self, session_id: str, paused_at: datetime | None) -> None:
         """Set or clear the paused timestamp. Pass None to clear (resume path)."""
         if self._sessions_pg is not None:
             self._sessions_pg.set_sandbox_paused_at(session_id, paused_at)
@@ -899,6 +879,15 @@ class ChatRepository:
         rows = self._conn.execute(
             _SESSION_SELECT + " WHERE s.sandbox_paused_at IS NOT NULL AND s.sandbox_paused_at < ?" + _SESSION_GROUP,
             [paused_before],
+        ).fetchall()
+        return [_row_to_session(r) for r in rows]
+
+    def list_agent_computer_sessions(self, agent_id: str) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_agent_computer_sessions(agent_id)
+        rows = self._conn.execute(
+            _SESSION_SELECT + " WHERE s.agent_id = ? AND s.sandbox_id LIKE 'computer:%'" + _SESSION_GROUP,
+            [agent_id],
         ).fetchall()
         return [_row_to_session(r) for r in rows]
 
@@ -937,10 +926,10 @@ class ChatRepository:
         since: datetime,
         until: datetime,
         *,
-        surfaces: Optional[tuple[str, ...]] = None,
-        agent_id: Optional[str] = None,
+        surfaces: tuple[str, ...] | None = None,
+        agent_id: str | None = None,
         limit: int = 50,
-        after: Optional[tuple[datetime, str]] = None,
+        after: tuple[datetime, str] | None = None,
     ) -> list[dict]:
         """See ``ChatSessionPgRepository.list_completed_between``'s
         docstring -- same page shape (lean id/surface/agent_id/user_email/
@@ -999,7 +988,7 @@ class ChatRepository:
             {"id": r[0], "surface": r[1], "agent_id": r[2], "user_email": r[3], "last_message_at": r[4]} for r in rows
         ]
 
-    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> Optional[ChatMessage]:
+    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> ChatMessage | None:
         """The user row a web submit landed as, or ``None`` (migration 0133,
         Postgres-only). The frozen DuckDB backend has no column to look up:
         ``None`` there means "not known", which the manager reads as "not
@@ -1008,7 +997,7 @@ class ChatRepository:
             return self._messages_pg.get_message_by_client_msg_id(session_id, client_msg_id)
         return None
 
-    def get_first_user_message(self, chat_id: str) -> Optional[str]:
+    def get_first_user_message(self, chat_id: str) -> str | None:
         """First user-role message content in a session (oldest by
         ``created_at``), or ``None`` if the session has no user turns yet.
 
@@ -1027,8 +1016,8 @@ class ChatRepository:
         self,
         user_email: str,
         *,
-        surface: Optional[Surface] = None,
-        exclude_ids: Optional[Collection[str]] = None,
+        surface: Surface | None = None,
+        exclude_ids: Collection[str] | None = None,
     ) -> int:
         """Soft-archive every empty (zero-message) session owned by
         ``user_email``, except ``exclude_ids``. Returns the number archived.
@@ -1115,6 +1104,20 @@ class ChatRepository:
         self._conn.execute("DELETE FROM chat_sessions WHERE user_email = ?", [user_email])
         return n
 
+    def find_agent_message_session(self, parent_id: str, agent_id: str, user_email: str) -> ChatSession | None:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.find_agent_message_session(parent_id, agent_id, user_email)
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("agent messages (chat_sessions.delegated_from)")
+
+    def count_agent_messages_since(self, session_id: str, since: datetime) -> int:
+        if self._messages_pg is not None:
+            return self._messages_pg.count_agent_messages_since(session_id, since)
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("agent messages (chat_messages.sender_agent_id)")
+
     # --- messages ----------------------------------------------------------
 
     def append_message(
@@ -1123,19 +1126,22 @@ class ChatRepository:
         session_id: str,
         role: str,
         content: str,
-        tool_calls: Optional[list[dict]] = None,
-        parts: Optional[list[dict]] = None,
-        tokens_in: Optional[int] = None,
-        tokens_out: Optional[int] = None,
-        cache_read_tokens: Optional[int] = None,
-        cache_creation_tokens: Optional[int] = None,
-        llm_calls: Optional[int] = None,
-        llm_duration_ms: Optional[int] = None,
-        llm_ttfb_ms: Optional[int] = None,
-        model: Optional[str] = None,
-        sender_email: Optional[str] = None,
-        turn_id: Optional[str] = None,
-        client_msg_id: Optional[str] = None,
+        tool_calls: list[dict] | None = None,
+        parts: list[dict] | None = None,
+        tokens_in: int | None = None,
+        tokens_out: int | None = None,
+        cache_read_tokens: int | None = None,
+        cache_creation_tokens: int | None = None,
+        llm_calls: int | None = None,
+        llm_duration_ms: int | None = None,
+        llm_ttfb_ms: int | None = None,
+        model: str | None = None,
+        sender_email: str | None = None,
+        turn_id: str | None = None,
+        client_msg_id: str | None = None,
+        spend_usd: float | None = None,
+        sender_agent_id: str | None = None,
+        sender_session_id: str | None = None,
     ) -> ChatMessage:
         if self._messages_pg is not None:
             return self._messages_pg.append_message(
@@ -1155,7 +1161,14 @@ class ChatRepository:
                 sender_email=sender_email,
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
+                spend_usd=spend_usd,
+                sender_agent_id=sender_agent_id,
+                sender_session_id=sender_session_id,
             )
+        if sender_agent_id or sender_session_id:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("agent messages (chat_messages.sender_agent_id)")
         # DuckDB app-state path: the two prompt-cache columns (migration
         # 0092), the three completion-timing columns (migration 0117),
         # `turn_id` (migration 0117) and `client_msg_id` (migration 0133)
@@ -1167,7 +1180,7 @@ class ChatRepository:
         # `cost_breakdown` below reports the gap explicitly instead of
         # serving zeros as if they were measured.
         msg_id = _gen_id("msg")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         # DuckDB 1.5.3 bug: updating a column that is part of a secondary
         # index on the parent table triggers a false FK constraint violation
         # if any child rows exist. last_message_at is part of
@@ -1245,7 +1258,7 @@ class ChatRepository:
         self,
         session_id: str,
         *,
-        after_id: Optional[str] = None,
+        after_id: str | None = None,
         limit: int = 500,
     ) -> list[ChatMessage]:
         if self._messages_pg is not None:
@@ -1323,10 +1336,8 @@ class ChatRepository:
         if not session_ids:
             return set()
         rows = self._conn.execute(
-            "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(?) AND (s.user_email = ?"
-            " OR EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = s.id"
-            " AND p.user_email = ? AND p.left_at IS NULL))",
-            [list(session_ids), user_email, user_email],
+            "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(?) AND s.user_email = ?",
+            [list(session_ids), user_email],
         ).fetchall()
         return {r[0] for r in rows}
 
@@ -1525,86 +1536,6 @@ class ChatRepository:
             for r in rows
         ]
 
-    # --- participants ------------------------------------------------------
-
-    def add_session_participant(
-        self,
-        *,
-        session_id: str,
-        user_email: str,
-        user_id: str,
-        role: str,
-    ) -> SessionParticipant:
-        if self._participants_pg is not None:
-            return self._participants_pg.add_session_participant(
-                session_id=session_id,
-                user_email=user_email,
-                user_id=user_id,
-                role=role,
-            )
-        pid = _gen_id("part")
-        now = datetime.now(timezone.utc)
-        self._conn.execute(
-            "INSERT INTO chat_session_participants "
-            "(id, session_id, user_email, user_id, role, joined_at, left_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, NULL)",
-            [pid, session_id, user_email, user_id, role, now],
-        )
-        return SessionParticipant(
-            id=pid,
-            session_id=session_id,
-            user_email=user_email,
-            user_id=user_id,
-            role=role,
-            joined_at=now,
-            left_at=None,
-        )
-
-    def get_session_participants(self, session_id: str) -> list[SessionParticipant]:
-        """Active participants (left_at IS NULL) for a session — the live
-        membership set co-drive authorization reads as its source of truth."""
-        if self._participants_pg is not None:
-            return self._participants_pg.get_session_participants(session_id)
-        rows = self._conn.execute(
-            "SELECT id, session_id, user_email, user_id, role, joined_at, left_at "
-            "FROM chat_session_participants "
-            "WHERE session_id = ? AND left_at IS NULL "
-            "ORDER BY joined_at ASC",
-            [session_id],
-        ).fetchall()
-        return [
-            SessionParticipant(
-                id=r[0],
-                session_id=r[1],
-                user_email=r[2],
-                user_id=r[3],
-                role=r[4],
-                joined_at=r[5],
-                left_at=r[6],
-            )
-            for r in rows
-        ]
-
-    def remove_participant(self, session_id: str, user_email: str) -> None:
-        """Stamp left_at so the participant is no longer active. Idempotent."""
-        if self._participants_pg is not None:
-            self._participants_pg.remove_participant(session_id, user_email)
-            return
-        self._conn.execute(
-            "UPDATE chat_session_participants SET left_at = ? "
-            "WHERE session_id = ? AND user_email = ? AND left_at IS NULL",
-            [datetime.now(timezone.utc), session_id, user_email],
-        )
-
-    def update_participant_role(self, session_id: str, user_email: str, role: str) -> None:
-        if self._participants_pg is not None:
-            self._participants_pg.update_participant_role(session_id, user_email, role)
-            return
-        self._conn.execute(
-            "UPDATE chat_session_participants SET role = ? WHERE session_id = ? AND user_email = ? AND left_at IS NULL",
-            [role, session_id, user_email],
-        )
-
     def release_profile_subject(self, profile_subject_id: str) -> int:
         """Let go of the sessions that were building this subject — see the
         Postgres sibling. Always 0 on the frozen DuckDB app-state backend,
@@ -1620,10 +1551,10 @@ class ChatRepository:
         profile: str,
         profile_subject_id: str,
         *,
-        version: Optional[int] = None,
+        version: int | None = None,
         subject_aliases: Sequence[str] = (),
         artifact_bound: bool = False,
-    ) -> Optional[ChatSession]:
+    ) -> ChatSession | None:
         """The caller's live builder conversation for this subject, or None.
         ``version`` narrows an ``artifact-companion`` lookup to the row bound
         to that artifact version (``profile_context.version``);
@@ -1646,16 +1577,33 @@ class ChatRepository:
             )
         return None
 
-    def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None, bool]]:
+    def find_profile_sessions(self, user_email: str, profile: str, profile_subject_id: str) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.find_profile_sessions(user_email, profile, profile_subject_id)
+        return []
+
+    def list_profile_conversations(
+        self, user_email: str, profile: str, profile_subject_id: str, limit: int = 20
+    ) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_profile_conversations(user_email, profile, profile_subject_id, limit)
+        return []
+
+    def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None]]:
         if self._sessions_pg is not None:
             return self._sessions_pg.recently_active_session_ids(user_email, since)
         rows = self._conn.execute(
-            "SELECT s.id, s.agent_id, s.is_co_session FROM chat_sessions s WHERE s.user_email = ? "
+            "SELECT s.id, s.agent_id FROM chat_sessions s WHERE s.user_email = ? "
             "AND (s.started_at >= ? OR EXISTS (SELECT 1 FROM chat_messages m "
             "WHERE m.session_id = s.id AND m.created_at >= ?))",
             [user_email, since.replace(tzinfo=None), since.replace(tzinfo=None)],
         ).fetchall()
-        return [(r[0], r[1], bool(r[2])) for r in rows]
+        return [(r[0], r[1]) for r in rows]
+
+    def agent_was_used(self, agent_id: str) -> bool:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.agent_was_used(agent_id)
+        return self._conn.execute(_AGENT_USED_SQL, [agent_id]).fetchone() is not None
 
     def list_agent_sessions(self, user_email: str, agent_id: str) -> list[ChatSession]:
         """Every conversation (archived or not) the user has had with ``agent_id``, newest first."""
@@ -1675,136 +1623,9 @@ class ChatRepository:
             return self._sessions_pg.list_delegated_children(parent_id, user_email, limit=limit)
         return []
 
-    def list_sessions_for_participant(self, user_email: str) -> list[ChatSession]:
-        """Co-sessions where this email is an active participant."""
-        if self._participants_pg is not None:
-            return self._participants_pg.list_sessions_for_participant(user_email)
-        ids = [
-            r[0]
-            for r in self._conn.execute(
-                "SELECT DISTINCT session_id FROM chat_session_participants WHERE user_email = ? AND left_at IS NULL",
-                [user_email],
-            ).fetchall()
-        ]
-        out: list[ChatSession] = []
-        for sid in ids:
-            s = self.get_session(sid)
-            if s is not None:
-                out.append(s)
-        return out
-
-    def fork_session_as_co_session(
-        self,
-        source_id: str,
-        *,
-        owner_email: str,
-        owner_user_id: str,
-        invitee_email: str,
-        invitee_user_id: str,
-        seed_summary: Optional[str] = None,
-        session_id: Optional[str] = None,
-        origin: str | None = None,
-    ) -> ChatSession:
-        """Create a fresh co-session (is_co_session=TRUE, ephemeral=TRUE) with
-        the owner + invitee as participants. Never blind-clones the source
-        transcript (SR-8): seeds only an optional intersection-produced
-        ``seed_summary`` as a system message. The source session is untouched.
-
-        DuckDB has no multi-statement transaction guard here; steps are ordered
-        so a partial failure leaves at most a harmless empty ephemeral session
-        that the GC sweep (5b) reclaims.
-        """
-        if self._participants_pg is not None:
-            return self._participants_pg.fork_session_as_co_session(
-                source_id,
-                owner_email=owner_email,
-                owner_user_id=owner_user_id,
-                invitee_email=invitee_email,
-                invitee_user_id=invitee_user_id,
-                seed_summary=seed_summary,
-                session_id=session_id,
-                origin=origin,
-            )
-        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
-        now = datetime.now(timezone.utc)
-        self._conn.execute(
-            "INSERT INTO chat_sessions "
-            "(id, user_email, surface, slack_channel_id, slack_thread_ts, title, "
-            "started_at, last_message_at, message_count, archived, is_co_session, ephemeral) "
-            "VALUES (?, ?, 'web', NULL, NULL, NULL, ?, NULL, 0, FALSE, TRUE, TRUE)",
-            [chat_id, owner_email, now],
-        )
-        self.add_session_participant(
-            session_id=chat_id,
-            user_email=owner_email,
-            user_id=owner_user_id,
-            role="owner",
-        )
-        self.add_session_participant(
-            session_id=chat_id,
-            user_email=invitee_email,
-            user_id=invitee_user_id,
-            role="collaborator",
-        )
-        if seed_summary:
-            self.append_message(
-                session_id=chat_id,
-                role="system",
-                content=seed_summary,
-            )
-        fetched = self.get_session(chat_id)
-        assert fetched is not None
-        return fetched
-
-    def fork_co_session_to_private(
-        self,
-        *,
-        source_session_id: str,
-        owner_email: str,
-        session_id: Optional[str] = None,
-        origin: str | None = None,
-    ) -> str:
-        """Fork a co-session into a private non-ephemeral session for ``owner_email``.
-
-        Copies every message from the co-session (governed by the caller's own
-        grants). The new session is a normal web session (is_co_session=FALSE,
-        ephemeral=FALSE). Returns the new session id.
-
-        DuckDB ordering: create session first, then copy messages, so a partial
-        failure leaves at most a GC-able empty session.
-        """
-        if self._participants_pg is not None:
-            return self._participants_pg.fork_co_session_to_private(
-                source_session_id=source_session_id,
-                owner_email=owner_email,
-                session_id=session_id,
-                origin=origin,
-            )
-        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
-        now = datetime.now(timezone.utc)
-        self._conn.execute(
-            "INSERT INTO chat_sessions "
-            "(id, user_email, surface, slack_channel_id, slack_thread_ts, title, "
-            "started_at, last_message_at, message_count, archived, is_co_session, ephemeral) "
-            "VALUES (?, ?, 'web', NULL, NULL, NULL, ?, NULL, 0, FALSE, FALSE, FALSE)",
-            [chat_id, owner_email, now],
-        )
-        for msg in self.list_messages(source_session_id):
-            self.append_message(
-                session_id=chat_id,
-                role=msg.role,
-                content=msg.content,
-                tool_calls=msg.tool_calls,
-                tokens_in=msg.tokens_in,
-                tokens_out=msg.tokens_out,
-                model=msg.model,
-                sender_email=msg.sender_email,
-            )
-        return chat_id
-
     # --- workdirs ----------------------------------------------------------
 
-    def get_workdir(self, user_email: str) -> Optional[UserWorkdir]:
+    def get_workdir(self, user_email: str) -> UserWorkdir | None:
         if self._workdirs_pg is not None:
             return self._workdirs_pg.get_workdir(user_email)
         row = self._conn.execute(
@@ -1826,8 +1647,8 @@ class ChatRepository:
         self,
         *,
         user_email: str,
-        marketplace_sha: Optional[str],
-        initial_workspace_sha: Optional[str],
+        marketplace_sha: str | None,
+        initial_workspace_sha: str | None,
         agnes_version: str,
     ) -> None:
         if self._workdirs_pg is not None:
@@ -1842,7 +1663,7 @@ class ChatRepository:
         # conflicting row internally on DuckDB, hitting the same PRIMARY KEY
         # index assertion (see UsageRepository.upsert_summary). ON CONFLICT
         # DO UPDATE updates in place instead.
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self._conn.execute(
             "INSERT INTO user_workdirs "
             "(user_email, last_init_at, marketplace_sha, initial_workspace_sha, agnes_version_at_init) "
@@ -1884,31 +1705,35 @@ class ChatRepository:
         ).fetchone()
         return int(row[0] or 0)
 
-    def daily_anthropic_tokens(self, user_email: str) -> tuple[int, int]:
-        """Sum of tokens_in / tokens_out for this user's messages since UTC midnight.
-
-        On Postgres ``tokens_in`` folds in ``cache_creation_tokens`` so this
-        durable aggregate matches what the live daily counter is incremented
-        by (see ``ChatManager._record_daily_tokens``); the frozen DuckDB
-        backend has no such column and returns the raw pair.
-        """
+    def daily_usage_by_model(self, user_email: str) -> list[dict]:
         if self._messages_pg is not None:
-            return self._messages_pg.daily_anthropic_tokens(user_email)
-        row = self._conn.execute(
-            "SELECT COALESCE(SUM(m.tokens_in), 0), COALESCE(SUM(m.tokens_out), 0) "
+            return self._messages_pg.daily_usage_by_model(user_email)
+        rows = self._conn.execute(
+            "SELECT m.model, COALESCE(SUM(m.tokens_in), 0), COALESCE(SUM(m.tokens_out), 0) "
             "FROM chat_messages m JOIN chat_sessions s ON m.session_id = s.id "
-            "WHERE s.user_email = ? AND DATE_TRUNC('day', m.created_at) = DATE_TRUNC('day', CURRENT_TIMESTAMP)",
+            "WHERE s.user_email = ? AND DATE_TRUNC('day', m.created_at) = DATE_TRUNC('day', CURRENT_TIMESTAMP) "
+            "GROUP BY m.model",
             [user_email],
-        ).fetchone()
-        return int(row[0] or 0), int(row[1] or 0)
+        ).fetchall()
+        return [
+            {
+                "model": row[0],
+                "tokens_in": int(row[1] or 0),
+                "tokens_out": int(row[2] or 0),
+                "cache_read_tokens": 0,
+                "cache_creation_tokens": 0,
+                "spend_usd": 0.0,
+            }
+            for row in rows
+        ]
 
     def cost_breakdown(
         self,
         *,
-        since: Optional[datetime] = None,
-        user_email: Optional[str] = None,
-        session_id: Optional[str] = None,
-        limit: Optional[int] = 50,
+        since: datetime | None = None,
+        user_email: str | None = None,
+        session_id: str | None = None,
+        limit: int | None = 50,
     ) -> list[dict]:
         """Per-(session, model) token and completion-timing sums for the
         cost readout.

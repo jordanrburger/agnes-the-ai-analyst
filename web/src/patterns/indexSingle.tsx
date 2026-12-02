@@ -28,7 +28,13 @@ import {
 } from './indexDisplay'
 import { IndexBody, IndexResults, type Column, type IndexGroup, type IndexView } from './IndexBody'
 import { matchesAllTerms } from './quickFilter'
-import type { IndexPageSingle, IndexSearch, IndexServerSearch, QueryLike } from './IndexPage'
+import type {
+  IndexPageSingle,
+  IndexSearch,
+  IndexSearchDrawn,
+  IndexServerSearch,
+  QueryLike,
+} from './IndexPage'
 import { IndexLayoutContext } from './indexLayout'
 import type { IndexViewsModel, SetViewEditor, ViewEditor } from './indexViews'
 import { focusActiveTab } from './indexViews'
@@ -54,6 +60,13 @@ export const isServerSearch = <T,>(
   search: IndexSearch<T> | IndexServerSearch | undefined,
 ): search is IndexServerSearch => search !== undefined && search.server === true
 
+export const drawnSearch = <T,>(
+  search: IndexSearch<T> | IndexServerSearch | undefined,
+): IndexSearchDrawn | undefined => (isServerSearch(search) ? search.drawn : undefined)
+
+const drawnFiltered = <T,>(search: IndexSearch<T> | IndexServerSearch | undefined): boolean =>
+  drawnSearch(search)?.filtered === true
+
 function structuredOf<T>(display: IndexPageSingle<T>['display']): IndexDisplay<T> | undefined {
   return isStructuredDisplay<T>(display) ? display : undefined
 }
@@ -62,12 +75,12 @@ function deriveState<T>(
   query: QueryLike<T[]>,
   rows: T[],
   narrowed: boolean,
-  serverTerm: boolean,
+  serverNarrowed: boolean,
 ): ViewState | 'ready' {
   if (query.isPending) return 'loading'
   if (query.isError) return 'failed'
   if ((query.data ?? []).length === 0)
-    return serverTerm || query.narrowed === true ? 'nothing_found' : 'empty'
+    return serverNarrowed || query.narrowed === true ? 'nothing_found' : 'empty'
   if (narrowed && rows.length === 0) return 'nothing_found'
   return 'ready'
 }
@@ -86,8 +99,8 @@ export function computeSingle<T>(single: IndexPageSingle<T>): SingleModel<T> {
   const faceted = facets ? applyFacets(searched, facets.list, facets.selection) : searched
   const rows = display ? sortRows(faceted, display) : faceted
   const facetsApplied = facets ? appliedCount(facets.selection) > 0 : false
-  const narrowed = termed || facetsApplied
-  const state = deriveState(query, rows, narrowed, server && termed)
+  const narrowed = termed || facetsApplied || drawnFiltered(search)
+  const state = deriveState(query, rows, narrowed, (server && termed) || drawnFiltered(search))
   const clientNarrowed = facetsApplied || (!server && termed)
   const truncated = query.truncated === true
   const base = query.total ?? (truncated ? undefined : all.length)
@@ -171,6 +184,7 @@ function NothingFoundState<T>({
   const { nothingFound: custom, nothingFoundExtra: extra } = single.body.messages
   const termed = model.term.trim() !== ''
   const applied = facets ? appliedCount(facets.selection) : 0
+  const filtered = applied > 0 || drawnFiltered(search)
   if (custom !== undefined) {
     const base = asState(custom)
     const action =
@@ -183,7 +197,7 @@ function NothingFoundState<T>({
         (base.action ??
         (model.narrowed ? (
           <Button type="button" variant="secondary" size="small" onClick={onClear}>
-            {clearLabel(termed, applied > 0)}
+            {clearLabel(termed, filtered)}
           </Button>
         ) : undefined))
       )
@@ -210,7 +224,7 @@ function NothingFoundState<T>({
   return (
     <NothingFound
       term={model.term}
-      filtered={applied > 0}
+      filtered={filtered}
       where={where}
       filtersLead={facets?.filtersLead}
       tail={tail}
@@ -275,7 +289,7 @@ export function SingleList<T>({
   const lookNext = useLookNext()
   const { all, state, term, display } = model
   const clearAll = () => {
-    if (search && term !== '') {
+    if (search && (term !== '' || drawnFiltered(search))) {
       if (search.onClear) search.onClear()
       else search.onChange('')
     }
@@ -357,12 +371,13 @@ export function SingleList<T>({
   })
   const placeholder =
     lookNext && search?.placeholder && layout.narrow ? 'Search' : search?.placeholder
-  const rawSearchNode = search ? (
+  const boxed = drawnSearch(search) ? undefined : search
+  const rawSearchNode = boxed ? (
     server ? (
       <div className="fbar__search" role="search">
         <DebouncedSearchInput
           q={shownSearch}
-          label={search.label}
+          label={boxed.label}
           placeholder={placeholder ?? ''}
           inputRef={searchRef}
           onCommit={commitSearch}
@@ -374,7 +389,7 @@ export function SingleList<T>({
         type="search"
         className="index-toolbar__search"
         placeholder={placeholder}
-        aria-label={search.label}
+        aria-label={boxed.label}
         autoComplete="off"
         value={shownSearch}
         disableDebounce
@@ -538,10 +553,11 @@ export function SingleList<T>({
         : body.columns
   return (
     <>
-      {!hideToolbar && (slices || search || filter || facets || single.display || showCards) && (
+      {!hideToolbar && (slices || boxed || filter || facets || single.display || showCards) && (
         <div className="index-toolbar" data-slices={slices ? '' : undefined}>
           {slices}
           {searchNode}
+          {slices && !searchNode && <span className="fbar__grow" aria-hidden />}
           {facets && (
             <FacetMenuControl facets={facets} rows={all} menu={menu} trigger={triggerKind} />
           )}

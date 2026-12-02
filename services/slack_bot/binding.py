@@ -13,9 +13,6 @@ SR-12 hardening:
   per-code counter would cause (a wrong guess matches no code row, so a
   per-code counter is dead code — see the redeem-log pattern below).
 - Every successful bind is audited (best-effort).
-- Co-drive note: re-binding updates users.slack_user_id but NEVER rewrites
-  chat_session_participants.user_id — a participant's identity is pinned at
-  JOIN time by the invite endpoint (Task 14), making it immutable mid-session.
 """
 
 from __future__ import annotations

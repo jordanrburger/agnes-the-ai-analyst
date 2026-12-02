@@ -1,6 +1,6 @@
 """Restricted principals on the artifacts + design-systems APIs (review #4).
 
-An ``AgentPrincipal`` / co-session ``SessionPrincipal`` / data-app
+An ``AgentPrincipal`` / data-app
 ``DataAppViewerPrincipal`` is a RESTRICTION of a person, never that person:
 its authority is its live ``intersection`` (``app.auth.access.
 can_access_session``), exactly what ``require_resource_access`` enforces for
@@ -28,7 +28,7 @@ from fastapi.testclient import TestClient
 
 from app.artifacts import access
 from app.auth.dependencies import get_current_user
-from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 
 OWNER = "u-alice"
 
@@ -63,15 +63,6 @@ def _agent(intersection: dict | None = None, *, agent_id: str = "agent-1") -> Ag
     )
 
 
-def _co_session(intersection: dict | None = None) -> SessionPrincipal:
-    return SessionPrincipal(
-        session_id="sess-2",
-        participant_user_ids=[OWNER, "u-bob"],
-        participant_emails=["alice@example.com", "bob@example.com"],
-        intersection=intersection or {},
-    )
-
-
 def _viewer(intersection: dict | None = None) -> DataAppViewerPrincipal:
     return DataAppViewerPrincipal(
         slug="app",
@@ -98,13 +89,13 @@ def no_human_grants(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("make", [_agent, _co_session, _viewer], ids=["agent", "co-session", "viewer"])
+@pytest.mark.parametrize("make", [_agent, _viewer], ids=["agent", "viewer"])
 def test_empty_intersection_reaches_nothing_even_on_the_humans_own_artifact(make, no_human_grants):
     assert access.effective_level(make(), _pub()) is None
     assert access.effective_level(make(), _pub(instance_audience="everyone")) is None
 
 
-@pytest.mark.parametrize("make", [_agent, _co_session, _viewer], ids=["agent", "co-session", "viewer"])
+@pytest.mark.parametrize("make", [_agent, _viewer], ids=["agent", "viewer"])
 def test_intersection_member_is_read_only(make, no_human_grants):
     assert access.effective_level(make({"artifact": frozenset({"art-private"})}), _pub()) == "read"
 
@@ -120,11 +111,7 @@ def test_agent_does_not_own_another_agents_or_another_humans_artifact(no_human_g
     assert access.effective_level(_agent(), _pub(created_by_agent_id="agent-1", owner_user_id="u-bob")) is None
 
 
-def test_a_co_session_never_owns_by_creation(no_human_grants):
-    assert access.effective_level(_co_session(), _pub(created_by_agent_id="agent-1")) is None
-
-
-@pytest.mark.parametrize("make", [_agent, _co_session, _viewer], ids=["agent", "co-session", "viewer"])
+@pytest.mark.parametrize("make", [_agent, _viewer], ids=["agent", "viewer"])
 def test_restricted_principal_ignores_direct_grant(make, no_human_grants, monkeypatch):
     """The owner behind the principal has a direct ``manage`` grant on the
     artifact — the principal must get only what ``_principal_level`` gives
@@ -182,7 +169,7 @@ class _FakeService:
     def reader_urls(self, row):
         return {}
 
-    def cover_view(self, row):
+    def cover_view(self, row, *, audience=None):
         return {}
 
     def trash(self, **kw):
@@ -229,7 +216,7 @@ def api(monkeypatch, no_human_grants):
     return SimpleNamespace(as_=as_, svc=svc, repo=repo)
 
 
-@pytest.mark.parametrize("make", [_agent, _co_session], ids=["agent", "co-session"])
+@pytest.mark.parametrize("make", [_agent], ids=["agent"])
 def test_empty_intersection_cannot_read_or_trash_the_owners_private_artifact(api, make):
     client = api.as_(make())
     assert client.get("/api/artifacts/art-private").status_code == 404
@@ -259,7 +246,7 @@ def test_agent_may_still_publish(api):
     assert api.svc.calls[0][1]["actor"]["agent_id"] == "agent-1"
 
 
-@pytest.mark.parametrize("make", [_co_session, _viewer], ids=["co-session", "viewer"])
+@pytest.mark.parametrize("make", [_viewer], ids=["viewer"])
 def test_principals_without_an_agent_identity_cannot_publish(api, make):
     r = api.as_(make()).post("/api/artifacts", json={"markdown": "# hi", "title": "t"})
     assert r.status_code == 403
@@ -271,13 +258,9 @@ def test_list_is_narrowed_to_the_principal(api):
     api.as_(_agent({"artifact": frozenset({"art-x"})})).get("/api/artifacts")
     (call,) = api.repo.list_calls
     assert call["principal_ids"] == ["art-x"] and call["principal_agent_id"] == "agent-1"
-    api.repo.list_calls.clear()
-    api.as_(_co_session()).get("/api/artifacts")
-    (call,) = api.repo.list_calls
-    assert call["principal_ids"] == [] and call["principal_agent_id"] is None
 
 
-@pytest.mark.parametrize("make", [_agent, _co_session, _viewer], ids=["agent", "co-session", "viewer"])
+@pytest.mark.parametrize("make", [_agent, _viewer], ids=["agent", "viewer"])
 def test_a_principal_cannot_filter_by_the_humans_private_tags(api, make):
     # Round-3 review #1: a personal tag is the human's private state; a
     # restricted principal cannot use it as a filter (count/probe oracle).
@@ -303,11 +286,10 @@ _MANAGER_ONLY = ("expiry_reminder_agent_id", "expiry_remind_editors", "chat_agen
     ("make", "artifact_id", "sees"),
     [
         (lambda: _agent({"artifact": frozenset({"art-private"})}), "art-private", False),
-        (lambda: _co_session({"artifact": frozenset({"art-private"})}), "art-private", False),
         (lambda: _viewer({"artifact": frozenset({"art-private"})}), "art-private", False),
         (_agent, "art-by-agent", True),
     ],
-    ids=["agent-read", "co-session-read", "viewer-read", "agent-owner"],
+    ids=["agent-read", "viewer-read", "agent-owner"],
 )
 def test_reminder_fields_follow_the_principals_own_level_on_list_and_detail(api, monkeypatch, make, artifact_id, sees):
     """Devin 4113353046: the person behind every principal is the owner
@@ -377,7 +359,7 @@ def test_the_humans_private_lists_are_person_only(api, method, path):
         ("delete", "/api/design-systems/alice-ds/versions/1", None),
     ],
 )
-@pytest.mark.parametrize("make", [_agent, _co_session], ids=["agent", "co-session"])
+@pytest.mark.parametrize("make", [_agent], ids=["agent"])
 def test_design_system_writes_need_a_person(api, make, method, path, body):
     client = api.as_(make())
     kwargs = {"json": body} if body is not None else {}
@@ -392,7 +374,7 @@ def test_design_system_catalogue_stays_readable(api):
     assert client.get("/api/design-systems/alice-ds").status_code == 200
 
 
-@pytest.mark.parametrize("make", [_agent, _co_session, _viewer], ids=["agent", "co-session", "viewer"])
+@pytest.mark.parametrize("make", [_agent, _viewer], ids=["agent", "viewer"])
 @pytest.mark.parametrize("path", ["/api/artifacts", "/api/artifacts/facets"])
 @pytest.mark.parametrize("params", [{"tag": "x"}, {"watching": "true"}, {"made_by_agents": "true"}])
 def test_a_principal_cannot_use_person_only_filters(api, make, path, params):
@@ -401,7 +383,7 @@ def test_a_principal_cannot_use_person_only_filters(api, make, path, params):
     assert api.repo.list_calls == [] and api.repo.facet_calls == []
 
 
-@pytest.mark.parametrize("make", [_agent, _co_session], ids=["agent", "co-session"])
+@pytest.mark.parametrize("make", [_agent], ids=["agent"])
 def test_facets_for_a_principal_are_narrowed_and_carry_no_labels(api, make):
     r = api.as_(make({"artifact": frozenset({"art-x"})})).get("/api/artifacts/facets")
     assert r.status_code == 200, r.text

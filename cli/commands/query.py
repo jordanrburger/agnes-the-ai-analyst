@@ -21,7 +21,8 @@ from cli.lib.query_scope import (
 )
 from cli.lib.terminal_text import terminal_plain
 from cli.profile import WorkspaceProfileMismatch
-from cli.query_hints import refuse_profile_mismatch, remote_table_hint, row_scope_note
+from cli.query_hints import refuse_profile_mismatch, remote_table_hint, restricted_line, row_scope_note
+from src.query_error_hints import query_truncation_hint
 
 # Default TTL for auto-snapshots created by the --auto-snapshot fallback
 # (#616). Reused if still fresh, rebuilt once elapsed.
@@ -149,7 +150,7 @@ def query_command(
             resolved_sql = payload["sql"]
         except (json.JSONDecodeError, KeyError) as exc:
             typer.echo(f"Error: failed to parse stdin JSON: {exc}", err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from exc
     elif sql_opt is not None:
         resolved_sql = sql_opt
     else:
@@ -255,7 +256,7 @@ def _query_local(sql: str, fmt: str, limit: int):
         _run_local(sql, fmt, limit)
     except WorkspaceProfileMismatch as exc:
         refuse_profile_mismatch(exc, 'query --remote "<SQL>"')
-    except _LocalDbMissing:
+    except _LocalDbMissing as err:
         # No local data yet. Lead with `--remote` (runs server-side, no
         # download) — the right path in a constrained sandbox where a full
         # `agnes pull` would drag down every granted table. `agnes pull`
@@ -267,15 +268,15 @@ def _query_local(sql: str, fmt: str, limit: int):
             "(downloads every table you can access — may be large)",
             err=True,
         )
-        raise typer.Exit(1)
+        raise typer.Exit(1) from err
     except _LocalTableMiss as miss:
         typer.echo(f"Query error: {terminal_plain(miss.original)}", err=True)
         typer.echo("", err=True)
         typer.echo(remote_table_hint(terminal_plain(miss.table), surface="cli"), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from miss
     except Exception as e:
         typer.echo(f"Query error: {terminal_plain(e)}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
 
 def _query_auto(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False):
@@ -295,7 +296,7 @@ def _query_auto(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False):
         _query_remote(sql, fmt, limit, auto_snapshot=auto_snapshot)
     except Exception as e:
         typer.echo(f"Query error: {terminal_plain(e)}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
 
 _ENGINE_LABELS = {"duckdb": "DuckDB", "bigquery": "BigQuery", "databricks": "Databricks"}
@@ -320,10 +321,10 @@ def _dry_run(sql: str, fmt: str, scope: str):
         _require_local_db(sql)
     except WorkspaceProfileMismatch as exc:
         refuse_profile_mismatch(exc, 'query --remote --dry-run "<SQL>"')
-    except _LocalDbMissing:
+    except _LocalDbMissing as err:
         if scope == "local":
             typer.echo("No local DuckDB yet (nothing pulled), so there is nothing to check locally.", err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from err
         typer.echo(no_local_data_note(), err=True)
         _dry_run_remote(sql, fmt)
     else:
@@ -361,6 +362,9 @@ def _dry_run_remote(sql: str, fmt: str):
     scope_note = row_scope_note(data.get("row_scope"))
     if scope_note:
         typer.echo(scope_note, err=True)
+    restricted = restricted_line(data.get("row_scope"))
+    if restricted:
+        typer.echo(restricted, err=True)
 
 
 def _print_dry_run(report: dict, fmt: str):
@@ -587,6 +591,9 @@ def _query_remote(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False
     scope_note = row_scope_note(data.get("row_scope"))
     if scope_note:
         typer.echo(scope_note, err=True)
+    restricted = restricted_line(data.get("row_scope"))
+    if restricted:
+        typer.echo(restricted, err=True)
     # Soft-enforce semantic advisory: present only when the server's semantic
     # layer had something to say about this statement (an error-severity
     # constraint violation, or a used metric with no expression for the engine
@@ -597,7 +604,11 @@ def _query_remote(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False
         typer.echo(f"[semantic] {warning}", err=True)
     if data.get("truncated"):
         shown = len(data["rows"])
-        if shown < limit:
+        hint = query_truncation_hint(data, limit_option="--limit")
+        if hint:
+            unit = "row" if shown == 1 else "rows"
+            typer.echo(f"(truncated after {shown:,} {unit}. {hint})", err=True)
+        elif shown < limit:
             typer.echo(
                 f"(truncated at {shown} rows: the result reached a server limit, the answer size "
                 "(query.max_result_bytes) or the row ceiling; select fewer columns or filter the rows)",

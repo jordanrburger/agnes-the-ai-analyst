@@ -1,7 +1,7 @@
-import { Button } from '@keboola/design'
+import { Button, SearchInput } from '@keboola/design'
 import { Eye, Share2, Star } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { expect, userEvent, within } from 'storybook/test'
 import { IndexPage, type IndexAside, type IndexViewsModel } from '.'
 import type { DisplayLayout } from './DisplayMenu'
@@ -372,5 +372,79 @@ export const ServerSearchAndLoadMore: StoryObj<typeof ServerSearchHost> = {
     await expect(canvas.getByText(/Loaded 20 of 60/)).toBeVisible()
     await userEvent.click(canvas.getByRole('button', { name: 'Load more' }))
     await expect(await canvas.findByText(/Loaded 40 of 60/)).toBeVisible()
+  },
+}
+
+function DrawnSearchHost() {
+  const [q, setQ] = useState('')
+  const [salesOnly, setSalesOnly] = useState(true)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const rows = DATASETS.filter(
+    (d) => (!salesOnly || d.domain === 'Sales') && matchesAllTerms(searchText(d), q),
+  )
+  return (
+    <IndexPage<Dataset>
+      header={{ title: 'Datasets', count: 'auto' }}
+      tabs={
+        <div className="index-toolbar">
+          <SearchInput
+            ref={inputRef}
+            type="search"
+            className="index-toolbar__search"
+            aria-label="Search datasets"
+            aria-keyshortcuts="/"
+            autoComplete="off"
+            value={q}
+            disableDebounce
+            allowClear
+            onValueChange={setQ}
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            aria-pressed={salesOnly}
+            onClick={() => setSalesOnly(!salesOnly)}
+          >
+            Sales only
+          </Button>
+        </div>
+      }
+      chrome="none"
+      query={{ data: rows, isPending: false, isError: false, narrowed: Boolean(q) || salesOnly }}
+      search={{
+        label: 'Search datasets',
+        value: q,
+        onChange: setQ,
+        onClear: () => {
+          setQ('')
+          setSalesOnly(false)
+        },
+        server: true,
+        drawn: { inputRef, filtered: salesOnly },
+      }}
+      body={{
+        columns: COLUMNS,
+        rowKey: (d) => d.id,
+        messages: { ...MESSAGES, nothingFound: 'No dataset matches.' },
+      }}
+    />
+  )
+}
+
+export const SearchDrawnByThePage: StoryObj<typeof DrawnSearchHost> = {
+  render: () => <DrawnSearchHost />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const box = canvas.getByRole('searchbox', { name: 'Search datasets' })
+    await userEvent.keyboard('/')
+    await expect(box).toHaveFocus()
+    await userEvent.type(box, 'zzz')
+    await expect(canvas.getByText('No dataset matches.')).toBeVisible()
+    await userEvent.click(canvas.getByRole('button', { name: 'Clear search and filters' }))
+    await expect(box).toHaveValue('')
+    await expect(canvas.getByRole('button', { name: 'Sales only' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
   },
 }

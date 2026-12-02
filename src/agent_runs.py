@@ -9,7 +9,7 @@ people actually use, and it left no row at all while ``GET
 /api/v1/agents/{slug}/usage`` happily counted its tokens, so the two
 metering surfaces disagreed and an agent used daily read as an agent that
 had never run. A ``delegation`` still gets NO row and is not claimed to:
-``ChatManager.handle_delegation`` spawns its child session directly rather
+a child session in another agent's conversation is created directly rather
 than through that queue, so it has neither a dispatch nor a close seam to
 hook. The trigger kind is reserved below and every read surface already
 accepts it, so wiring it later adds rows without changing any contract. Wave
@@ -182,9 +182,6 @@ def asks_owner(row: Mapping[str, Any]) -> bool:
 FIX_ACTIONS: dict[str, tuple[str, str, str | None]] = {
     "run_budget_exhausted": ("section", "Raise the run budget", "execution"),
     "budget_exhausted": ("section", "See its monthly token cap", "boundaries"),
-    # The approval DECISION could not be delivered to the engine (a transport
-    # failure, `kai_engine_provider`), not a tool that lacked approval: the
-    # approvals list would not change anything, a second run usually works.
     "engine_approval_failed": ("retry", "Try again — the approval didn't reach the agent", None),
     "daily_budget": ("admin", "Ask an admin: the instance's daily AI budget is used up", None),
     "max_session_tokens": ("retry", "Try again — the conversation hit its length limit", None),
@@ -514,6 +511,10 @@ WAIT_YIELD = "wait"
 
 TASK_STILL_WAITING = "task_still_waiting"
 
+TASK_YIELD = "task_yield"
+
+_TASK_YIELD_END_REASONS = {"deliver": "completed", "ask": "waiting_for_input"}
+
 
 def yielded_to_wait(row: Mapping[str, Any]) -> bool:
     outcome = row.get("outcome_json")
@@ -573,6 +574,8 @@ def coerce_copilot_diagnostics(raw: Any) -> dict[str, int | float] | None:
         "maintenance_cancellations": 100_000,
         "maintenance_uncertainties": 100_000,
         "executor_retired": 1,
+        "unpaired_tool_calls": 100_000,
+        "tool_denials": 100_000,
     }
     durations = (
         "wheel_wait_ms",
@@ -720,6 +723,8 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
         return None
     if status == "succeeded" and yielded_to_wait(row):
         return "task_waited" if row.get(TASK_STILL_WAITING) is False else "task_waiting"
+    if status == "succeeded" and row.get(TASK_YIELD) in _TASK_YIELD_END_REASONS:
+        return _TASK_YIELD_END_REASONS[row[TASK_YIELD]]
     error_code = row.get("error_code")
     detail = coerce_end_detail(row.get("end_detail")) or {}
     cause = detail.get("local_cause")
@@ -731,10 +736,12 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
         return "cancelled"
     if error_code == "wait_exhausted" or cause == "idle_timeout":
         return "timed_out"
+    outcome = row.get("outcome_json")
     if (
         error_code in ("budget_exhausted", "run_budget_exhausted")
         or cause in ("budget_exhausted", "run_budget_exhausted", "turn_spend_fuse", "tool_call_budget")
         or detail.get("result_subtype") == "error_max_budget_usd"
+        or (isinstance(outcome, dict) and "_agnes_budget_stop" in outcome)
     ):
         return "budget_exhausted"
     if (

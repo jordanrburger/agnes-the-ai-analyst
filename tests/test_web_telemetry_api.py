@@ -179,15 +179,10 @@ def test_rejects_a_restricted_principal(client: TestClient, fake_repo: _Recordin
     journey timing under — 403, matching the sibling chat routes' guard,
     before the handler ever touches the repo."""
     from app.api.chat import require_chat_access
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
     async def _restricted(_user: dict = Depends(get_current_user)):
-        return SessionPrincipal(
-            session_id="co_1",
-            participant_user_ids=[TEST_USER["id"]],
-            participant_emails=[TEST_USER["email"]],
-            intersection={},
-        )
+        return AgentPrincipal(session_id="co_1", agent_id="agent-restricted", owner_user_id=str(TEST_USER["id"]), owner_email=str(TEST_USER["email"]), intersection={})
 
     client.app.dependency_overrides[require_chat_access] = _restricted
     r = client.post(ENDPOINT, json={"samples": [_sample()]})

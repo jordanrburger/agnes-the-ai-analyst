@@ -4,6 +4,7 @@ import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { SideNavPage } from './SideNavPage'
 import { StateView } from './StateView'
+import { StatusMark } from './StatusMark'
 import { SectionCard } from './SectionCard'
 import {
   AppLink,
@@ -204,22 +205,27 @@ function OverviewBody<T>({
                   .join(' · ') || undefined
           }
         >
-          {loadState.checks === 'loading' ? (
-            <p className="settings__hint">Checking the server…</p>
-          ) : loadState.checks === 'failed' ? (
+          {loadState.checks === 'loading' && <p className="settings__hint">Checking the server…</p>}
+          {loadState.checks === 'failed' && (
             <p className="settings__error" role="alert">
               Couldn't run the server checks, so problems may be missing here and the area statuses
               may be out of date.
             </p>
-          ) : todo.length ? (
+          )}
+          {todo.length > 0 && (
             <ul className="settings__attention">
               {todo.map((a) => (
                 <li key={a.id} data-tone={a.tone} data-setup={a.setup ? '' : undefined}>
                   <span>
-                    {a.setup && (
+                    {a.setup ? (
                       <Badge variant="pill" color="blue-inverse">
                         Setup
                       </Badge>
+                    ) : (
+                      <StatusMark
+                        tone={a.tone === 'bad' ? 'failed' : 'needs-you'}
+                        label={a.tone === 'bad' ? 'Problem' : undefined}
+                      />
                     )}{' '}
                     {a.text}
                   </span>
@@ -229,7 +235,8 @@ function OverviewBody<T>({
                 </li>
               ))}
             </ul>
-          ) : (
+          )}
+          {loadState.checks === 'ready' && todo.length === 0 && (
             <p className="settings__all-good">
               <span aria-hidden="true">✓</span> Nothing needs your attention.
             </p>

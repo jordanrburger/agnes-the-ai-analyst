@@ -3,7 +3,6 @@ title: Chatting with {{ brand }} in Microsoft Teams
 summary: Find the {{ brand }} bot in Teams, link your Teams account once, then ask questions in a 1:1 chat or by mentioning it in a channel. Send new to start over and stop to stop an answer.
 section: Using Agnes in your tools
 order: 22
-requires: teams_bot
 ---
 
 When your organization has set up the Teams bot, you can chat with
@@ -94,8 +93,10 @@ a place is not enabled, the bot tells you so in your 1:1 chat with it.
 - **In a group chat**, each person has their own conversation with the bot.
   Mention it and write `new` to start yours over.
 - Everyone in the channel or chat reads the answers, so the bot does not use
-  sign-ins that act as you personally there. Ask those questions in your 1:1
-  chat.
+  sign-ins that act as you personally there, and it uses only data that you
+  can read and that everyone on your instance can read. Data limited to
+  certain people is not used; the bot offers to answer in your 1:1 chat
+  instead.
 - Notices meant only for you (a link to connect your account, that you have
   no access, that you sent too many messages) arrive in your 1:1 chat. If the
   bot cannot reach your 1:1 chat, it posts a short generic note in the
@@ -120,8 +121,12 @@ bot with `continue`).
 
 Your 1:1 chat with the bot is your own conversation, like a chat you start on
 the web. A conversation in a channel or a group chat is read by everyone
-there. {{ brand }} answers with your access: it sees only the data you can
-see, and other people in Teams do not see your chat. For what {{ brand }}
+there. {{ brand }} answers with the part of your access that everyone on the
+instance shares: it uses only data you can read and everyone on the instance
+can read. Data limited to certain people, such as a table with a row policy, a
+SharePoint collection read by document permission, or a connection that signs
+in with a person's own account, is not used there; ask in a 1:1 chat instead.
+Files you saved in your own chats are not available in a channel either. Other people in Teams do not see your 1:1 chat. For what {{ brand }}
 keeps about your conversations, see
 [Privacy and your data](/documentation/privacy-and-your-data).
 

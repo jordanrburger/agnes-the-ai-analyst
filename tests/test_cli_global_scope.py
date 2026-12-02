@@ -315,6 +315,76 @@ def test_convergence_repairs_dead_binary_path(env):
     assert adds and adds[0][-2] == str(env["agnes_bin"])
 
 
+def _module_run_without_agnes_on_path(monkeypatch, tmp_path, *, shim: bool):
+    venv = tmp_path / "tool-venv"
+    venv_bin = venv / "bin"
+    venv_bin.mkdir(parents=True)
+    script = tmp_path / "tool-venv" / "lib" / "site-packages" / "cli" / "main.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("", encoding="utf-8")
+    shim_dir = tmp_path / "uv-bin"
+    shim_dir.mkdir()
+    launcher = shim_dir / "agnes"
+    if shim:
+        launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(gs_module.sys, "argv", [str(script), "update", "--quiet"])
+    monkeypatch.setattr(gs_module.sys, "executable", str(venv_bin / "python"))
+    monkeypatch.setattr(gs_module.sys, "platform", "linux")
+    monkeypatch.setattr(gs_module.shutil, "which", lambda n: "claude" if n == "claude" else None)
+    (venv / "uv-receipt.toml").write_text(
+        f'[tool]\nentrypoints = [{{ name = "agnes", install-path = {json.dumps(str(launcher))} }}]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(gs_module.sys, "prefix", str(venv))
+    return script, launcher
+
+
+def test_module_run_without_agnes_on_path_registers_the_install_launcher(monkeypatch, env, tmp_path):
+    script, launcher = _module_run_without_agnes_on_path(monkeypatch, tmp_path, shim=True)
+    report: list[dict] = []
+    gs_module.run_convergence(want_hook=False, force=False, report=report)
+    adds = [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add"]]
+    assert adds and adds[0][-2] == str(launcher)
+    assert not any(str(script) in part for call in env["rec"].calls for part in call)
+
+
+def test_module_run_with_no_launcher_registers_nothing(monkeypatch, env, tmp_path):
+    _module_run_without_agnes_on_path(monkeypatch, tmp_path, shim=False)
+    report: list[dict] = []
+    gs_module.run_convergence(want_hook=False, force=False, report=report)
+    row = next(r for r in report if r["stage"] == "mcp")
+    assert row["status"] == "error" and "launcher" in row["detail"]
+    assert not any(c[:3] == ["claude", "mcp", "add"] for c in env["rec"].calls)
+
+
+@pytest.mark.parametrize(
+    ("profile", "args"),
+    [("default", "mcp"), ("work", "--profile work mcp")],
+)
+def test_convergence_repairs_an_entry_registered_as_the_cli_module_script(monkeypatch, env, profile, args):
+    command = r"C:\Users\u\AppData\Roaming\uv\tools\agnes-the-ai-analyst\Lib\site-packages\cli\main.py"
+    monkeypatch.setattr(gs_module, "_profile", lambda: profile)
+    _script_mcp_get(env, _mcp_get_stdout("User config (available in all your projects)", command=command, args=args))
+    report: list[dict] = []
+    gs_module.run_convergence(want_hook=False, force=False, report=report)
+    row = next(r for r in report if r["stage"] == "mcp")
+    assert row["status"] == "repaired", row
+    removes = [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "remove"]]
+    adds = [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add"]]
+    assert removes and adds and adds[0][adds[0].index("--") + 1] == str(env["agnes_bin"])
+
+
+def test_a_users_own_cli_main_entry_is_left_alone_without_force(env):
+    _script_mcp_get(
+        env, _mcp_get_stdout("User config (available in all your projects)", command="/home/u/myproj/cli/main.py")
+    )
+    report: list[dict] = []
+    gs_module.run_convergence(want_hook=False, force=False, report=report)
+    row = next(r for r in report if r["stage"] == "mcp")
+    assert row["status"] == "skipped"
+    assert not any(c[:3] in (["claude", "mcp", "remove"], ["claude", "mcp", "add"]) for c in env["rec"].calls)
+
+
 def test_enable_json_stays_pure_on_bootstrap_path(env, tmp_path):
     """Review finding: the first-ever enable (no clone) must not leak the
     bootstrap's progress echoes into the --json stdout contract."""
@@ -330,6 +400,12 @@ def test_enable_json_stays_pure_on_bootstrap_path(env, tmp_path):
 # ---------------------------------------------------------------------------
 # `mcp get` resolves across scopes — only a USER-scope hit is ours
 # ---------------------------------------------------------------------------
+
+
+def _script_mcp_get(env, stdout: str) -> None:
+    env["rec"].scripts.insert(
+        0, (("claude", "mcp", "get"), subprocess.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr=""))
+    )
 
 
 def _mcp_get_stdout(scope: str, command: str = "/usr/local/bin/agnes", args: str = "mcp") -> str:
@@ -931,16 +1007,11 @@ def _script_http_get(env, stdout: str, returncode: int = 0) -> None:
     )
 
 
-def _record_our_http_entry(tmp_path, env, url: str) -> None:
+def _record_our_http_entry(tmp_path, env, url: str, launcher: str | None = None) -> None:
     (tmp_path / "home").mkdir(exist_ok=True)
+    helper = f"{launcher or env['agnes_bin']} mcp headers"
     (tmp_path / "home" / ".claude.json").write_text(
-        json.dumps(
-            {
-                "mcpServers": {
-                    "agnes_server": {"type": "http", "url": url, "headersHelper": f"{env['agnes_bin']} mcp headers"}
-                }
-            }
-        ),
+        json.dumps({"mcpServers": {"agnes_server": {"type": "http", "url": url, "headersHelper": helper}}}),
         encoding="utf-8",
     )
 
@@ -972,11 +1043,17 @@ def test_enable_leaves_a_current_http_entry_alone(env):
     assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "remove"] and "agnes_server" in c]
 
 
-def test_enable_replaces_our_http_entry_pointing_at_another_server(env, tmp_path):
-    _record_our_http_entry(tmp_path, env, "https://old.example/api/mcp/http")
-    _script_http_get(
-        env, _http_get_stdout("User config (available in all your projects)", "https://old.example/api/mcp/http")
-    )
+@pytest.mark.parametrize(
+    ("url", "launcher"),
+    [
+        ("https://old.example/api/mcp/http", None),
+        ("http://localhost:9/api/mcp/http", r'"C:\Users\my user\uv\tools\agnes\Lib\site-packages\cli\main.py"'),
+    ],
+    ids=["other-server", "cli-script-helper"],
+)
+def test_enable_replaces_a_stale_http_entry_of_ours(env, tmp_path, url, launcher):
+    _record_our_http_entry(tmp_path, env, url, launcher)
+    _script_http_get(env, _http_get_stdout("User config (available in all your projects)", url))
     CliRunner().invoke(gs_module.global_app, ["enable"])
     calls = env["rec"].calls
     assert ["claude", "mcp", "remove", "agnes_server", "-s", "user"] in calls
@@ -1525,9 +1602,8 @@ def test_teag_472_update_global_step_keeps_the_failure_detail(monkeypatch, env):
 
 def _payload_helper(monkeypatch, platform, binary, profile="default"):
     monkeypatch.setattr(gs_module.sys, "platform", platform)
-    monkeypatch.setattr(gs_module, "_agnes_binary", lambda: binary)
     monkeypatch.setattr(gs_module, "_profile", lambda: profile)
-    return json.loads(gs_module._http_mcp_payload("https://x.example/api/mcp/http"))["headersHelper"]
+    return json.loads(gs_module._http_mcp_payload("https://x.example/api/mcp/http", binary))["headersHelper"]
 
 
 @pytest.mark.parametrize(
@@ -1540,6 +1616,22 @@ def _payload_helper(monkeypatch, platform, binary, profile="default"):
 )
 def test_http_helper_quotes_the_launcher_per_platform(monkeypatch, env, platform, binary, expected):
     assert _payload_helper(monkeypatch, platform, binary) == expected
+
+
+@pytest.mark.parametrize(
+    ("platform", "binary"),
+    [
+        ("win32", r"C:\Users\my user\bin\agnes.EXE"),
+        ("linux", "/opt/O'Brien/bin/agnes"),
+    ],
+)
+def test_the_recorded_http_launcher_round_trips_its_quoting(monkeypatch, env, tmp_path, platform, binary):
+    helper = _payload_helper(monkeypatch, platform, binary)
+    claude_json = tmp_path / "claude.json"
+    claude_json.write_text(json.dumps({"mcpServers": {"agnes_server": {"headersHelper": helper}}}))
+    monkeypatch.setattr("cli.lib.session_paths.claude_json_path", lambda: claude_json)
+    monkeypatch.setattr("cli.lib.launcher_quote.sys.platform", platform)
+    assert gs_module._recorded_http_launcher() == binary
 
 
 def test_windows_quoted_http_helper_is_still_recognised_as_ours(monkeypatch, env, tmp_path):

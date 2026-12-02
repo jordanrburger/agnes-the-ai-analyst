@@ -57,6 +57,9 @@ export function readableError(error: unknown): string {
   if (error instanceof ApiError && error.detail === 'already_owner') {
     return 'That person already owns this app.'
   }
+  if (error instanceof ApiError && error.detail === 'credential_revocation_failed') {
+    return 'The transfer did not finish: an app credential could not be revoked. The app may be stopped. Try the transfer again.'
+  }
   if (error instanceof ApiError && error.detail === 'linked_app_has_no_owner_to_transfer') {
     return 'A linked app has no owner to transfer.'
   }

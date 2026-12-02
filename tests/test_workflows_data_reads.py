@@ -11,7 +11,7 @@ import pytest
 from src.workflows import contracts, data_sources
 from src.workflows.validator import validate_definition
 
-ON = {"agent_workflows", "workflow_data_reads"}
+ON = {"agent_workflows"}
 
 
 @pytest.fixture
@@ -56,16 +56,9 @@ def _codes(raw: dict) -> list[str]:
     return [i.code for i in validate_definition(raw).errors]
 
 
-def test_the_data_contracts_exist_only_while_the_switch_is_on(switches_on):
+def test_the_data_contracts_are_listed_wherever_workflows_are_on(switches_on):
     assert {"agnes.query", "agnes.search_collection"} <= {c.name for c in contracts.list_contracts()}
     assert validate_definition(_base()).valid
-
-    switches_on["on"].discard("workflow_data_reads")
-    assert contracts.get_contract("agnes.query") is None
-    assert contracts.get_contract("agnes.search_collection") is None
-    assert not {"agnes.query", "agnes.search_collection"} & {c.name for c in contracts.list_contracts()}
-    assert "unknown_action" in _codes(_base())
-    assert [d.code for d in contracts.detect_drift({"agnes.query": "sha256:x"})] == ["removed"]
 
 
 @pytest.mark.parametrize(
@@ -124,14 +117,6 @@ def test_a_collection_is_a_binding_and_never_a_literal_or_another_kind(switches_
     assert validate_definition(fine).valid
 
 
-def test_a_collection_binding_is_refused_while_the_switch_is_off(switches_on):
-    switches_on["on"].discard("workflow_data_reads")
-    raw = _base()
-    raw["do"] = [{"wait": {"human": "$bindings.boss", "task": "look", "output_schema": {"ok": "bool"}}}]
-    raw["bindings"]["boss"] = {"person": "boss@example.com"}
-    assert "invalid_binding" in _codes(raw)
-
-
 def _with_write(raw: dict) -> dict:
     raw = copy.deepcopy(raw)
     raw["do"].append(
@@ -168,12 +153,10 @@ def test_a_table_lookup_that_fails_blocks_the_pair_instead_of_dropping_the_sourc
     assert not [p for p in result.disclosure["acknowledgements_required"] if p["source"]["kind"] == "agnes_table"]
 
 
-def test_the_data_pairs_are_supported_only_while_the_switch_is_on(switches_on):
+def test_the_data_pairs_are_supported(switches_on):
     assert ("agnes_table", "slack_channel") in data_sources.supported_disclosure_pairs()
     assert ("collection", "artifact") in data_sources.supported_disclosure_pairs()
-    switches_on["on"].discard("workflow_data_reads")
-    assert ("agnes_table", "slack_channel") not in data_sources.supported_disclosure_pairs()
-    assert ("linear_project", "slack_channel") in data_sources.supported_disclosure_pairs()
+    assert ("agnes_table", "email") in data_sources.supported_disclosure_pairs()
 
 
 @pytest.mark.parametrize(

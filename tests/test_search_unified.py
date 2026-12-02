@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
 from tests.helpers.read_scope import collection_scope
 
 TABLES = [
@@ -407,6 +409,30 @@ def test_an_installed_plugin_is_findable_by_name():
     assert plugins[0]["id"] == "acme/sales_proposal"
 
 
+@pytest.mark.parametrize(
+    ("description", "query"),
+    [
+        ("Где продают лучший квас", "квас"),
+        ("Monthly churn¹ based on cancellations", "churn"),
+        ("Phase Ⅲ trial results", "Ⅲ"),
+    ],
+)
+def test_a_table_is_findable_by_a_word_in_any_script_next_to_a_marker(description, query):
+    from src.search.unified import unified_search
+
+    tables = [
+        {"id": "t_kvas", "name": "kvas", "description": description, "columns_json": None},
+        *TABLES,
+    ]
+    with (
+        patch("src.search.unified._chunk_search", lambda *a, **k: []),
+        patch("src.search.unified._glossary_search", lambda q, limit=10: []),
+    ):
+        hits = unified_search(query, scope=collection_scope([]), tables=tables, k=8)
+
+    assert [h["table_id"] for h in hits if h["type"] == "table"] == ["t_kvas"]
+
+
 def test_the_named_plugin_outranks_a_metric_that_merely_mentions_it():
     """The reported symptom was a metric winning over the plugin itself."""
     from src.search.unified import unified_search
@@ -513,10 +539,8 @@ def test_chunk_hits_empty_list_means_no_chunk_results_not_default_fetch():
 
 
 def test_relevance_floor_keeps_each_hits_own_score_and_ignores_question_words(monkeypatch):
-    from src.ingest import retrieval
     from src.search import unified
 
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
     assert unified._table_scores("what is the capital", TABLES) == []
     scored = unified._table_scores("orders revenue", TABLES)
     assert [h["score"] for h in scored] == [1.0]
@@ -535,10 +559,8 @@ def test_relevance_floor_keeps_each_hits_own_score_and_ignores_question_words(mo
 
 
 def test_relevance_floor_scores_a_glossary_hit_by_term_overlap(monkeypatch):
-    from src.ingest import retrieval
     from src.search import unified
 
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
     monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
     monkeypatch.setattr(unified, "_glossary_search", _fake_glossary)
     partial = unified.unified_search("recurring churn", scope=collection_scope([]), tables=[])
@@ -548,7 +570,6 @@ def test_relevance_floor_scores_a_glossary_hit_by_term_overlap(monkeypatch):
 
 
 def test_relevance_floor_looks_past_glossary_rows_that_only_stem_match(monkeypatch):
-    from src.ingest import retrieval
     from src.search import unified
 
     rows = [
@@ -556,7 +577,6 @@ def test_relevance_floor_looks_past_glossary_rows_that_only_stem_match(monkeypat
         {"id": "g2", "term": "Runtime", "definition": "Time a job takes."},
         {"id": "g3", "term": "Run", "definition": "One execution."},
     ]
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
     monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
     monkeypatch.setattr(unified, "_glossary_search", lambda query, limit=10: rows)
     hits = unified.unified_search("run", scope=collection_scope([]), tables=[])
@@ -564,7 +584,6 @@ def test_relevance_floor_looks_past_glossary_rows_that_only_stem_match(monkeypat
 
 
 def test_relevance_floor_glossary_cap_keeps_the_best_overlap_not_the_first_rows(monkeypatch):
-    from src.ingest import retrieval
     from src.search import unified
 
     rows = [
@@ -572,7 +591,6 @@ def test_relevance_floor_glossary_cap_keeps_the_best_overlap_not_the_first_rows(
         {"id": "g2", "term": "Churn", "definition": "Customers lost."},
         {"id": "g3", "term": "Recurring revenue churn", "definition": "Lost recurring revenue."},
     ]
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
     monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
     monkeypatch.setattr(unified, "_glossary_search", lambda query, limit=10: rows)
     hits = unified.unified_search("recurring revenue churn", scope=collection_scope([]), tables=[])

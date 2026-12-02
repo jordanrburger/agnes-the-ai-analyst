@@ -4,6 +4,8 @@ import type { components } from '../../api/schema'
 
 export type ConnectionCard = components['schemas']['ConnectionCard']
 
+export type ConnectionOffer = components['schemas']['ConnectionOffer']
+
 export const connectionCardKey = (sessionId: string, target: string) =>
   ['chat-connection-card', sessionId, target] as const
 
@@ -12,6 +14,10 @@ export function chatConnectionsApi(api: ApiClient) {
     params: { path: { source_id: sourceId }, query: { session: sessionId } },
   })
   return {
+    list: (sessionId: string): Promise<ConnectionOffer[]> =>
+      unwrap(
+        api.GET('/api/v1/chat-connections', { params: { query: { session: sessionId } } }),
+      ).then((page) => page.connections),
     card: (
       target: { sourceId: string } | { service: string },
       sessionId: string,
@@ -38,6 +44,13 @@ export function chatConnectionsApi(api: ApiClient) {
       unwrap(
         api.POST('/api/v1/connection-access-requests', {
           body: { source_id: sourceId, session_id: sessionId },
+        }),
+      ),
+    approveAccess: (requestId: string) =>
+      unwrap(
+        api.PATCH('/api/admin/connection-access-requests/{request_id}', {
+          params: { path: { request_id: requestId } },
+          body: { decision: 'approve' },
         }),
       ),
   }

@@ -144,6 +144,20 @@ def _pg_repo() -> Any:
     return sharepoint_state_repo()
 
 
+def _facts_docs_repo() -> Any:
+    from src.repositories import sharepoint_facts_docs_repo
+
+    return sharepoint_facts_docs_repo()
+
+
+class _LedgerPayload(dict):
+    digests: Dict[str, int]
+
+
+def _entry_digest(entry: Any) -> int:
+    return hash(json.dumps(entry))
+
+
 def get(kind: str, connection_id: str) -> Optional[Dict[str, Any]]:
     """This connection's raw stored payload for ``kind`` (``"crawl"`` /
     ``"facts"`` / ``"crawl:<state_key>"`` — a per-delta-unit shard row,
@@ -157,6 +171,14 @@ def get(kind: str, connection_id: str) -> Optional[Dict[str, Any]]:
         return _read_file(kind, connection_id)
 
     repo = _pg_repo()
+    if kind == "facts" and _facts_docs_repo().ensure_row_mode(connection_id, convert=True):
+        docs = _facts_docs_repo().get_all(connection_id)
+        blob = repo.get(connection_id, kind) or {}
+        blob.pop("docs_in_rows", None)
+        blob["docs"] = docs
+        loaded = _LedgerPayload(blob)
+        loaded.digests = {key: _entry_digest(entry) for key, entry in docs.items()}
+        return loaded
     existing = repo.get(connection_id, kind)
     if existing is not None:
         return existing
@@ -209,6 +231,10 @@ def get_doc_entry(kind: str, connection_id: str, doc_key: str) -> Optional[Dict[
 
     if not use_pg():
         return _from_file()
+    if kind == "facts":
+        row_entry = _facts_docs_repo().get_one(connection_id, doc_key)
+        if row_entry is not None:
+            return row_entry
     repo = _pg_repo()
     entry = repo.doc_entry(connection_id, kind, doc_key)
     if entry is None and kind in _SUBDIR_BY_KIND and not repo.has_row(connection_id, kind):
@@ -234,7 +260,30 @@ def put(kind: str, connection_id: str, payload: Dict[str, Any]) -> None:
     if not use_pg():
         _write_file(kind, connection_id, payload)
         return
+    if kind == "facts":
+        _put_facts_rows(connection_id, payload)
+        return
     _pg_repo().put(connection_id, kind, payload)
+
+
+def _put_facts_rows(connection_id: str, payload: Dict[str, Any]) -> None:
+    blob = {key: value for key, value in payload.items() if key != "docs"}
+    blob.setdefault("version", 1)
+    docs = payload.get("docs") or {}
+    digests = {key: _entry_digest(entry) for key, entry in docs.items()}
+    known = getattr(payload, "digests", None)
+    if known is None:
+        _facts_docs_repo().put_split(connection_id, blob, set_entries=docs, removed=(), replace_all=True)
+    else:
+        _facts_docs_repo().put_split(
+            connection_id,
+            blob,
+            set_entries={key: docs[key] for key, digest in digests.items() if known.get(key) != digest},
+            removed=[key for key in known if key not in docs],
+            replace_all=False,
+        )
+    if isinstance(payload, _LedgerPayload):
+        payload.digests = digests
 
 
 def _crawl_items_repo() -> Any:
@@ -508,4 +557,12 @@ def merge_docs(kind: str, connection_id: str, *, set_entries: Dict[str, Any], re
         current.setdefault("version", 1)
         _write_file(kind, connection_id, current)
         return
-    _pg_repo().merge_docs(connection_id, kind, set_entries=set_entries, removed=removed_list)
+    if kind == "facts" and _facts_docs_repo().merge(
+        connection_id, set_entries=set_entries, removed=removed_list, convert=True
+    ):
+        return
+    if (
+        not _pg_repo().merge_docs(connection_id, kind, set_entries=set_entries, removed=removed_list)
+        and kind == "facts"
+    ):
+        _facts_docs_repo().merge(connection_id, set_entries=set_entries, removed=removed_list, convert=False)

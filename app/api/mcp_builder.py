@@ -60,6 +60,12 @@ from app.api.builder_core import (
     turn_response,
 )
 from app.auth.access import require_admin
+from src.mcp_catalog import (
+    endpoint_matches,
+    fill_endpoint,
+    find_catalog_entry_by_text,
+    match_catalog_entry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -171,8 +177,14 @@ Rules:
   give you the variable name.
 - You cannot see the server's tools until it has been introspected, and you
   cannot introspect it yourself. When that is the open slot, say what pressing
-  Check connection will do. An OAuth server cannot be checked before it is
-  registered: its tools are listed on the source page once someone signs in.
+  Check connection will do. An OAuth server needs no check: it is complete as
+  it stands, and the last step is Register and sign in, with the groups chosen
+  under Access (everyone when none) so people can connect. Never ask the admin
+  to sign in or pick tools first.
+- When the prompt says a catalog entry matched, transport, url, auth method,
+  name and scope were filled from it: do not ask for them again, and say they
+  came from the catalog. If it lists endpoint values still needed, ask only for
+  those, and once given put the finished address in `url`.
 - One question per turn, about the open slot you were given. Fill what you can
   infer — a name from the host, the transport from the URL's shape — and say
   what you assumed.
@@ -246,6 +258,17 @@ def _schema() -> Dict[str, Any]:
                 },
                 "additionalProperties": False,
             },
+            "endpoint_values": {
+                "type": "array",
+                "description": "Only for a catalog address with parts to fill: each part's key with the "
+                "value exactly as the admin typed it. The server builds the url from them.",
+                "items": {
+                    "type": "object",
+                    "properties": {"key": {"type": "string"}, "value": {"type": "string"}},
+                    "required": ["key", "value"],
+                    "additionalProperties": False,
+                },
+            },
             # No `suggestions`. Every builder page stopped rendering the model's
             # follow-up chips — a chip is a command whose effect cannot be known
             # before the click — so asking for them spent tokens on three sentences
@@ -257,7 +280,96 @@ def _schema() -> Dict[str, Any]:
     }
 
 
-def _prompt(*, message: str, history: List[BuilderMessage], draft: Dict[str, Any]) -> str:
+_URL_RE = re.compile(r"https?://[^\s<>\"']+")
+
+
+def _urls_in(text: str) -> List[str]:
+    return [found.rstrip(".,;)") for found in _URL_RE.findall(text or "")]
+
+
+def _catalog_entry(message: str, history: List[BuilderMessage], draft: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    url = (draft.get("url") or "").strip()
+    if url:
+        return match_catalog_entry(url)
+    for text in [message] + [m.text for m in reversed(history) if m.role == "user"]:
+        urls = _urls_in(text)
+        for found in urls:
+            entry = match_catalog_entry(found)
+            if entry:
+                return entry
+        if urls:
+            return None
+        entry = find_catalog_entry_by_text(text)
+        if entry:
+            return entry
+    return None
+
+
+def _catalog_patch(entry: Dict[str, Any], draft: Dict[str, Any], message: str) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    if not (draft.get("url") or "").strip():
+        out["transport"] = entry["transport"]
+        if not entry.get("endpoint_params"):
+            out["url"] = entry["endpoint"]
+        else:
+            for found in _urls_in(message):
+                if endpoint_matches(entry, found):
+                    out["url"] = found
+    if not draft.get("auth_decided"):
+        auth_type = entry["auth_type"]
+        out["auth_method"] = "" if auth_type == "none" else auth_type
+        if auth_type == "oauth":
+            out["scope"] = "per_user"
+    if not (draft.get("name") or "").strip():
+        from app.switches import switch_value
+
+        out["name"] = entry["name"] if switch_value("mcp_display_names") else str(entry["slug"]).replace("-", "_")
+    return out
+
+
+def _endpoint_from_values(
+    entry: Dict[str, Any], raw: Any, message: str, history: List[BuilderMessage]
+) -> Optional[str]:
+    params = entry.get("endpoint_params") or []
+    if not params or not isinstance(raw, list):
+        return None
+    given = {str(item.get("key")): item.get("value") for item in raw if isinstance(item, dict) and item.get("key")}
+    said = " ".join([message] + [m.text for m in history if m.role == "user"])
+    values: Dict[str, str] = {}
+    for param in params:
+        value = given.get(param["key"])
+        if not isinstance(value, str) or not value.strip() or value.strip() not in said:
+            return None
+        values[param["key"]] = value.strip()
+    try:
+        return fill_endpoint(entry, values)
+    except ValueError:
+        return None
+
+
+def _catalog_prompt_section(entry: Dict[str, Any], draft: Dict[str, Any]) -> List[str]:
+    lines = [
+        "",
+        f"Catalog match: {entry['name']} ({entry['slug']}), {entry['auth_type']} sign-in, "
+        f"{entry['transport']} at {entry['endpoint']}. The panel's transport, url, auth method, name "
+        "and scope were filled from the catalog; do not ask for them, and tell the admin they came from it.",
+    ]
+    keys = [param["key"] for param in entry.get("endpoint_params") or []]
+    if keys and not (draft.get("url") or "").strip():
+        lines.append(
+            "Ask only for the values of: " + ", ".join(keys) + ". Once the admin has given them, return them in "
+            "endpoint_values exactly as typed; never put a url in the patch for this entry."
+        )
+    return lines
+
+
+def _prompt(
+    *,
+    message: str,
+    history: List[BuilderMessage],
+    draft: Dict[str, Any],
+    entry: Optional[Dict[str, Any]] = None,
+) -> str:
     lines = [
         "An MCP source is a tool server this instance connects to. Its tools "
         "become callable by agents that are granted them, so registering one "
@@ -267,6 +379,8 @@ def _prompt(*, message: str, history: List[BuilderMessage], draft: Dict[str, Any
     lines += panel_prompt_section(
         ("name", "transport", "url", "command", "auth_method", "auth_secret_env", "scope"), draft
     )
+    if entry:
+        lines += _catalog_prompt_section(entry, draft)
     if draft.get("introspected"):
         names = draft.get("tool_names") or []
         lines.append("")
@@ -408,10 +522,15 @@ async def mcp_builder_turn(payload: McpTurnRequest, user: dict = Depends(require
         raise HTTPException(status_code=400, detail={"kind": "empty_message"})
 
     draft = (payload.draft or McpDraft()).model_dump()
+    entry = _catalog_entry(message, payload.history, draft)
+    catalog_patch = _catalog_patch(entry, draft, message) if entry else {}
+    seen = merged_draft(draft, catalog_patch)
+    if "auth_method" in catalog_patch:
+        seen["auth_decided"] = True
 
     engine = ENGINE_STUB if stub_enabled() else ENGINE_MODEL
     if engine == ENGINE_STUB:
-        result: Dict[str, Any] = _stub_turn(message, draft)
+        result: Dict[str, Any] = _stub_turn(message, seen)
     else:
         try:
             # No subject_id: an MCP source draft has no row until the admin
@@ -419,7 +538,7 @@ async def mcp_builder_turn(payload: McpTurnRequest, user: dict = Depends(require
             # calls to.
             result = await asyncio.to_thread(
                 _llm_turn,
-                _prompt(message=message, history=payload.history, draft=draft),
+                _prompt(message=message, history=payload.history, draft=seen, entry=entry),
                 _schema(),
                 user_id=user["id"],
             )
@@ -438,12 +557,19 @@ async def mcp_builder_turn(payload: McpTurnRequest, user: dict = Depends(require
             # "try again" — see builder_core.turn_failure.
             raise turn_failure(e, label="mcp builder") from e
 
-    patch = _sanitize_patch(result.get("patch"), draft=draft)
+    patch = {**catalog_patch, **_sanitize_patch(result.get("patch"), draft=seen)}
+    if entry and not (seen.get("url") or "").strip() and "url" not in patch:
+        filled = _endpoint_from_values(entry, result.get("endpoint_values"), message, payload.history)
+        if filled:
+            patch["url"] = filled
+    final = merged_draft(draft, patch)
+    if "auth_method" in patch:
+        final["auth_decided"] = True
     return turn_response(
         result,
         patch=patch,
         engine=engine,
         slots=_SLOTS,
-        draft=merged_draft(draft, patch),
+        draft=final,
         fallback_reply="Updated the connection.",
     )

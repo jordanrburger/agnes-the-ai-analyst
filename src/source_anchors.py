@@ -26,6 +26,21 @@ ORGANISATION_ANCHOR_COLLECTION = f"{ANCHOR_COLLECTION_PREFIX}organisation"
 PLUGIN_SKILL_PREFIX = "curated/"
 STORE_SKILL_PREFIX = "flea/"
 MEMORY_NAME_LENGTH = 80
+UNTRACKED_DEPENDENTS: tuple[tuple[str, str, str], ...] = (
+    (
+        "data_app",
+        "Data apps",
+        "Data apps don't declare which tables or metrics they read, so the graph can't show whether one depends on "
+        "this. Report it as unknown, not as none.",
+    ),
+    (
+        "pipeline",
+        "Pipelines",
+        "Pipelines that run outside Agnes, such as the warehouse's own jobs, aren't visible to Agnes, so the graph "
+        "can't show whether one depends on this. Report it as unknown, not as none.",
+    ),
+)
+DEPENDED_ON_TYPES = frozenset({"table", "metric"})
 CORE_EDGE_TYPES: frozenset[tuple[str, str, str]] = frozenset(
     {
         ("artifact", "uses", "table"),
@@ -120,6 +135,23 @@ def anchors_enabled() -> bool:
     if not switch_value("graph_source_anchors"):
         return False
     return read_model.current() != "document" or bool(switch_value("graph_source_anchors_document_mode"))
+
+
+def with_untracked_dependents(result: dict[str, Any]) -> dict[str, Any]:
+    from app.switches import switch_value
+
+    if not switch_value("graph_record_unknown_sources"):
+        return result
+    nodes = result.get("nodes") or []
+    if not any(isinstance(node, dict) and node.get("type") in DEPENDED_ON_TYPES for node in nodes):
+        return result
+    return {
+        **result,
+        "not_tracked": [
+            {"kind": kind, "label": label, "dependents": "unknown", "reason": reason}
+            for kind, label, reason in UNTRACKED_DEPENDENTS
+        ],
+    }
 
 
 def skills_and_memory_enabled() -> bool:

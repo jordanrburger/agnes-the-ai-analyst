@@ -226,12 +226,10 @@ def check_email_delivery(email_to: str | None = None) -> dict:
     # Same sender the login flows use — a bool, exceptions already logged.
     from app.auth.providers import password as password_provider
 
-    accepted = password_provider._send_mail(
-        email_to,
-        "Deployment doctor test email",
-        "This is a test message sent by the new-instance deployment doctor.\n"
-        "If you are reading it, outbound email works on this instance.",
-    )
+    from app.auth.email_templates import doctor_test_email
+
+    subject, body_text, body_html = doctor_test_email()
+    accepted = password_provider._send_mail(email_to, subject, body_text, body_html)
     if not accepted:
         return _row(
             "email-delivery",
@@ -254,10 +252,13 @@ def check_chat_grant(app) -> dict:
     if chat_config is None or not getattr(chat_config, "enabled", False):
         return _row("chat-grant", "info", "chat is disabled (chat.enabled) — nothing to verify")
 
+    from app.auth.group_sources import group_labels
     from src.repositories import resource_grants_repo
 
     grants = resource_grants_repo().list_all(resource_type="chat")
-    holders = sorted({g["group_name"] for g in grants if g.get("resource_id") == "chat"})
+    holders = sorted(
+        set(group_labels.labels_for(g["group_name"] for g in grants if g.get("resource_id") == "chat").values())
+    )
     if holders:
         return _row("chat-grant", "ok", "chat is granted to group(s): " + ", ".join(holders))
     return _row(
@@ -343,7 +344,9 @@ async def check_branding(app) -> dict:
     # filler-word check runs. Plain \w+ would fix that but also treats a
     # run of underscores as an identifying "word", passing a name that is
     # really just punctuation.
-    remainder = [w for w in re.findall(r"[^\W_]+", title) if w.lower() not in _BRANDING_FILLER_WORDS]
+    _, separator, operator_part = title.partition(" — ")
+    identity = operator_part if separator else title
+    remainder = [w for w in re.findall(r"[^\W_]+", identity) if w.lower() not in _BRANDING_FILLER_WORDS]
     if not remainder:
         leaked.append("Agnes")
     if leaked or not title:

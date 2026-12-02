@@ -8,14 +8,41 @@ whose keys meet become one cluster. A cluster whose names were kept apart by an 
 separation is left out. The output has the same shape as `scripts/facts_merge_plan.py`, so
 a person reviews it and applies it with `agnes admin graph merge --plan <file> --dry-run`.
 
-It also lists attributes that look like identifiers (present on many Nodes of a type, and
-almost never repeated) as suggestions to mark with `identity: true`. They are not used.
+It also suggests Identifying Attributes to mark, each with its role and how many Nodes it
+would join on this graph beyond the rules already on. An identifier or alias is an attribute
+on many Nodes of a type whose values are almost never repeated across name clusters: a Node
+named by the value, or by a name ending in it ("Range Refresh P-0391" beside "Range
+Refresh"), is not a repeat. It is proposed as an alias when its values join more Nodes
+through their names than as exact values. A type's `name` is proposed as a person name when
+nine in ten of its names are two to four words of letters and the person rules join more
+Nodes than the names alone. A type's suggestions are listed in the order they build on each
+other, each counted on top of the ones before it, so an attribute that joins nothing new is
+left out; every attribute is tried again after each one is taken. Each lists a few pairs it would join and how
+many of its joins put together Nodes holding different values of another identifier, the
+sign of a wrong one; a person name also says how many of its joins would not happen without
+initials, which no identifier can check. They are not used: try one with `--identity`, then mark it in the
+ontology.
 
 `--write-keys` stores every name's keys, with the documents that name each one, so turning
 `graph_write_time_resolution` on later finds existing names. It also records every Node that
 already holds several names as one group, so names merged before the upgrade stay together
 when their documents are extracted again. A key lasts only while one of those documents does.
 It merges nothing.
+
+`--rebuild-keys` stores the same keys after dropping each name's stored automatic keys, in one transaction
+per name, and drops those of names no longer in the graph; a document that is extracted again writes
+its names' keys then. It builds a name's keys from the claims of the documents that name it and does
+not group Nodes that were only joined by a rule. Use it after a change to how keys are built (names with
+accents or in other scripts were stored as fragments before): `--write-keys` only adds, so the stale keys
+would keep matching. Pass `--word-order` where `graph_word_order_key` is on: without it the word-order keys are dropped, as
+the resolver does not use them, and the run says how many.
+Reviewed merges and their collection scopes are kept. It is needed only where keys were stored,
+that is where a resolution switch was on or `--write-keys` ran: check with
+`SELECT count(*) FROM node_match_keys WHERE key_kind <> 'merge'`.
+
+`--word-order` adds the word-order key, which joins names of three or more words that differ only in
+which word they start from. Pass it only where `graph_word_order_key` is on, so the plan and the
+stored keys match what the resolver does.
 
 Usage::
 
@@ -43,8 +70,10 @@ from src.facts.match_keys import (
     ALIAS,
     IDENTIFIER,
     PERSON_NAME,
+    WORDS,
     TypeIdentity,
     identity_from_models,
+    match_keys,
     identity_role,
 )
 from src.facts.merge_plan import build_resolution_plan, plan_to_csv, redact_plan
@@ -119,6 +148,40 @@ def _write_keys(dsn: str, keys: dict) -> tuple[int, int]:
     return written, groups
 
 
+def _claim_keys(conn, type_: str, natural_key: str, identity: dict[str, TypeIdentity], word_order: bool) -> list:
+    from src.repositories.graph_resolution_pg import source_claim_attrs
+
+    return [
+        key
+        for attrs in source_claim_attrs(conn, type_, natural_key)
+        for key in match_keys(natural_key, type_, attrs, identity.get(type_), word_order=word_order)
+    ]
+
+
+def _rebuild_keys(dsn: str, keys: dict, identity: dict[str, TypeIdentity], word_order: bool) -> tuple[int, int]:
+    from src.repositories.graph_resolution_pg import (
+        copy_alias_sources,
+        count_keys,
+        rebuild_keys,
+        stored_key_names,
+    )
+
+    engine = sa.create_engine(dsn)
+    with engine.connect() as conn:
+        dropped_word_order = 0 if word_order else count_keys(conn, WORDS)
+        stored = stored_key_names(conn)
+    for type_, natural_key in sorted(stored - keys.keys()):
+        with engine.begin() as conn:
+            rebuild_keys(conn, type_, natural_key, [])
+    written = 0
+    for (type_, natural_key), plan_keys in keys.items():
+        with engine.begin() as conn:
+            copy_alias_sources(conn, type_, [natural_key])
+            found = _claim_keys(conn, type_, natural_key, identity, word_order)
+            written += len(rebuild_keys(conn, type_, natural_key, list(dict.fromkeys([*plan_keys, *found]))))
+    return written, dropped_word_order
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dsn", default=os.environ.get("DATABASE_URL"), help="Postgres DSN (default: $DATABASE_URL)")
@@ -127,6 +190,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--csv", dest="csv_out", help="also write a CSV for review to this path")
     ap.add_argument("--redact", action="store_true", help="hash entity names in the output")
     ap.add_argument("--write-keys", action="store_true", help="store every name's keys; merges nothing")
+    ap.add_argument(
+        "--rebuild-keys",
+        action="store_true",
+        help="like --write-keys, but first drops each name's stored automatic keys; reviewed merges stay",
+    )
+    ap.add_argument(
+        "--word-order",
+        action="store_true",
+        help="include the word-order key; pass it only where features.graph_word_order_key is on",
+    )
     args = ap.parse_args(argv)
 
     if not args.dsn:
@@ -136,14 +209,18 @@ def main(argv: list[str] | None = None) -> int:
         engine = read_only_engine(args.dsn)
         identity, ontology_read = _identity(engine, args.identity)
         with engine.connect() as conn:
-            plan = build_resolution_plan(conn, identity=identity)
+            plan = build_resolution_plan(conn, identity=identity, word_order=args.word_order)
     except Exception as exc:  # noqa: BLE001
         print(f"error: could not build the plan: {exc}", file=sys.stderr)
         return 2
 
     keys = plan.pop("keys")
-    if args.write_keys and not ontology_read:
-        print("error: --write-keys needs the ontology's identity flags; no plan or key was written", file=sys.stderr)
+    store_keys = args.write_keys or args.rebuild_keys
+    if store_keys and not ontology_read:
+        print(
+            "error: --write-keys and --rebuild-keys need the ontology's identity flags; no plan or key was written",
+            file=sys.stderr,
+        )
         return 2
     if args.redact:
         plan = redact_plan(plan, _redactor(True, secrets.token_bytes(16)))
@@ -161,12 +238,29 @@ def main(argv: list[str] | None = None) -> int:
         f"{plan['excluded']['different_collections']} across collections (review only), "
         f"{plan['excluded']['kept_apart']} kept apart, {plan['ambiguous_initials']} ambiguous initial(s)"
     )
-    for suggestion in plan["identifier_suggestions"]:
-        print(f"suggest identity: {suggestion['type']}.{suggestion['attr']} on {suggestion['nodes']} node(s)")
-    if args.write_keys:
+    for suggestion in plan["identity_suggestions"]:
+        target = f"{suggestion['type']}.{suggestion['attr']}"
+        flag = "true" if suggestion["role"] == IDENTIFIER else suggestion["role"]
+        print(
+            f"suggest identity: {target} as {suggestion['role']}, joins {suggestion['joins']} node(s), "
+            f"{suggestion['conflicts']} with a conflicting identifier (--identity {target}={flag})"
+        )
+        if "initial_only_joins" in suggestion:
+            print(f"  {suggestion['initial_only_joins']} of its joins rest on an initial alone")
+        for left, right in suggestion["examples"]:
+            print(f"  e.g. {left} + {right}")
+    if store_keys:
         try:
-            written, groups = _write_keys(args.dsn, keys)
-            print(f"{written} key(s) written, {groups} existing merged Node(s) kept together")
+            if args.rebuild_keys:
+                written, dropped = _rebuild_keys(args.dsn, keys, identity, args.word_order)
+                print(f"{written} key(s) rebuilt")
+                if dropped:
+                    print(
+                        f"{dropped} word-order key(s) dropped; rerun with --word-order before turning graph_word_order_key on"
+                    )
+            else:
+                written, groups = _write_keys(args.dsn, keys)
+                print(f"{written} key(s) written, {groups} existing merged Node(s) kept together")
         except Exception as exc:  # noqa: BLE001
             print(f"error: could not write keys: {exc}", file=sys.stderr)
             return 2

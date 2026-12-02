@@ -8,6 +8,7 @@ import { noticeColumns } from './columns'
 import { NOTICE_KINDS } from './kinds'
 import { NOTICE_STATUSES, type NoticeSearch, type NoticeStatus } from './search'
 import { pluralWord } from '../../../patterns/pluralize'
+import { useUrlSearchTerm } from '../../../patterns/listState'
 
 const ANY_KIND = 'any'
 const ANY_STATUS = 'all'
@@ -69,7 +70,8 @@ export function NoticesPanel({
 }: NoticesPanelProps) {
   const kind = search.kind ?? ''
   const status = search.status
-  const filtered = Boolean(kind || status)
+  const filtered = Boolean(kind || status || search.q)
+  const { term, setTerm } = useUrlSearchTerm('q', { search })
   const columns = useMemo(
     () => noticeColumns(network, canChat, canManage),
     [network, canChat, canManage],
@@ -91,6 +93,13 @@ export function NoticesPanel({
       <LiveNote liveCount={liveCount} />
       <IndexSection
         title="Notice log"
+        search={{
+          label: 'Search notices',
+          placeholder: 'Title or message…',
+          value: term,
+          onChange: setTerm,
+          server: true,
+        }}
         actions={
           <div className="tw:flex tw:items-center tw:gap-2">
             <Select

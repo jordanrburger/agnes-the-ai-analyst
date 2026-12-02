@@ -13,8 +13,8 @@ from app.artifacts.reader_auth import ReaderContext, resolve_space_context, reso
 from src.artifacts.space_map import MapAccess
 from src.artifacts.errors import InvalidContent
 
-ENTRY = "src/islands/space-map/main.tsx"
-PAGE_MAP_ENTRY = "src/islands/page-map/main.tsx"
+ENTRY = "src/reader/space-map/main.tsx"
+PAGE_MAP_ENTRY = "src/reader/page-map/main.tsx"
 STATIC = Path(__file__).resolve().parents[1] / "web" / "static"
 SAFE_ASSET = re.compile(r"assets/[A-Za-z0-9_.-]+\.(?:js|css|woff2|woff|ttf|svg|png)$")
 

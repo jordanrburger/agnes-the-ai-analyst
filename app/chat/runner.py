@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import fcntl
 import glob
 import hashlib
 import importlib.util
@@ -38,10 +40,11 @@ import sys
 import time
 import traceback
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import asdict, astuple, dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # names for annotations only — no runtime import (see below)
     from app.chat.relay import Relay
@@ -80,6 +83,7 @@ _SANDBOX_WHEEL_DIR = f"{_BOOT_DIR}/agnes-cli"
 # dir and skip the install. Bounded; on timeout we proceed best-effort.
 # Module-level so tests can zero the wait.
 _WHEEL_WAIT_SECONDS = 60
+_CLI_INSTALL_STATE_DIR = Path(sys.prefix)
 
 # Bounded wait for the manager's workspace-upload sentinel (path arrives via
 # AGNES_WORKSPACE_SYNC_SENTINEL; empty/unset → no wait, e.g. providers that
@@ -144,7 +148,8 @@ Rules, ordered by impact:
 3. START WITH A VERB.
 4. USE SPECIFIC NAMES from this conversation — table, metric, report, file.
 5. IMMEDIATELY ACTIONABLE with the tools you have. No waiting, no vague
-   exploration, nothing whose prerequisite is missing.
+   exploration, nothing whose prerequisite is missing (never offer to request
+   access when a tool said access requests are not set up).
 6. TWO DIFFERENT PATHS FORWARD, not two phrasings of one.
 7. AT MOST TEN WORDS EACH. These render as buttons, not as prose.
 
@@ -204,11 +209,14 @@ APPROVAL_DECISIONS = ("allow", "allow_session", "deny")
 #: Denies like a timeout but carries an actionable message instead of
 #: "the user denied this action".
 UNATTENDED = "unattended"
+SUPERSEDED = "superseded"
 
 #: Total budget for winding the stream down after the idle watchdog
 #: interrupts a wedged turn. Bounds how long the user waits before their
 #: next message is served.
 _WEDGE_DRAIN_SECONDS = 5.0
+
+_CLI_MESSAGE_MAX_BYTES = 64 * 1024 * 1024
 
 # ── MCP tool approval routing ────────────────────────────────────────────
 #
@@ -260,10 +268,16 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "catalog",
         "collection_file_read",
         "collection_get",
+        "collections_document_counts",
+        "collections_exhaustive_query",
         "collections_list",
+        "collections_prepare_calculation",
         "collections_search",
         "data_app_alerts",
         "data_app_alerts_deliveries",
+        "data_app_code_diff",
+        "data_app_code_read",
+        "data_app_code_tree",
         "data_app_collaborators",
         "data_app_deployment_get",
         "data_app_deployments_list",
@@ -271,6 +285,11 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "data_app_get",
         "data_app_logs",
         "data_app_query_cost",
+        "data_app_view_read",
+        "data_app_action_read",
+        "data_app_ui_step",
+        "data_app_agent_info",
+        "data_app_views_list",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -299,15 +318,82 @@ _FOUNDATION_MCP_SERVER_NAME = "agnes-foundation"
 
 _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
+        "activity",
+        "admin_access_picture",
+        "admin_artifacts_data_approvals",
+        "admin_artifacts_deactivated_owners",
+        "admin_artifacts_overview",
+        "admin_artifacts_owned_by",
+        "admin_artifacts_usage",
+        "admin_cards_report",
+        "admin_change_wait",
+        "admin_config_surface",
+        "admin_data_app_scaling_decisions",
+        "admin_data_apps_usage",
+        "admin_directory_corrections",
+        "admin_directory_departed",
+        "admin_directory_differences",
+        "admin_directory_import_get",
+        "admin_directory_import_history",
+        "admin_directory_main_source",
+        "admin_directory_main_source_preview",
+        "admin_directory_only_in_provider",
+        "admin_directory_orphans",
+        "admin_directory_person_get",
+        "admin_directory_provider_notices",
+        "admin_directory_sources",
+        "admin_directory_sync_status",
+        "admin_directory_unmatched",
+        "admin_issue_triage_health",
+        "admin_issue_triage_history",
+        "admin_job_get",
+        "admin_jobs_list",
+        "admin_knowledge_digest_get",
+        "admin_knowledge_digests_list",
+        "admin_knowledge_packaging_status",
+        "admin_scheduled_jobs",
+        "admin_semantic_coverage",
+        "admin_semantic_layer_coverage",
+        "admin_session_analysis_history",
+        "admin_session_analysis_status",
+        "admin_session_sensitivity_backfill_estimate",
+        "admin_session_taxonomy",
+        "admin_source_connections_list",
+        "admin_store_lint_findings",
+        "admin_telemetry_health",
+        "admin_telemetry_identities",
+        "admin_telemetry_identity_claims",
+        "admin_telemetry_ingest_status",
+        "admin_telemetry_quiet",
+        "admin_telemetry_required",
+        "admin_telemetry_worker_load",
+        "certification_request_list",
+        "data_request_get",
+        "data_request_list",
+        "issue_connector_get",
+        "issue_connector_list",
+        "issue_queue_list",
+        "list_contributed_skills",
+        "semantic_dataset_links_list",
+        "semantic_dataset_links_unmapped",
+        "semantic_feedback_list",
+        "semantic_layer_health",
+        "semantic_model_coverage",
+        "semantic_mutes_list",
+        "semantic_source_list",
+        "semantic_source_preview",
+        "wallet_catalog_status",
         "agent_attention",
+        "flags_list",
+        "flag_get",
         "connection_offer",
+        "package_access_offer",
         "connections_list",
+        "workflow_run_offer",
         "agent_settings_get",
         "agent_secret_offer",
         "agent_builder_propose",
-        "agent_exchange_get",
-        "agent_exchanges_list",
-        "agent_handoffs_list",
+        "approval_level_get",
         "agent_job_file_download",
         "agent_job_files",
         "agent_job_get",
@@ -342,10 +428,14 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_comment_get",
         "artifact_comments",
         "artifact_data",
+        "artifact_data_status",
         "artifact_actions",
         "artifact_decisions",
         "artifact_diff",
         "artifact_events",
+        "artifact_outline",
+        "artifact_part_read",
+        "artifact_working_copy_get",
         "artifact_facets",
         "artifact_follow_list",
         "artifact_recent",
@@ -361,6 +451,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_knowledge",
         "artifact_links",
         "artifact_list",
+        "artifact_nearby",
+        "artifact_review",
         "artifact_page_get",
         "artifact_page_links",
         "artifact_page_list",
@@ -373,6 +465,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_query",
         "artifact_read",
         "artifact_reads",
+        "artifact_share_check",
         "artifact_share_get",
         "artifact_starter_get",
         "artifact_tag_list",
@@ -384,18 +477,25 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "catalog",
         "certified_queries_list",
         "certified_query_get",
+        "certified_query_run",
         "certification_request_suggest",
         "chat_skills",
         "chat_suggestions",
         "collection_file_read",
         "collection_get",
+        "collections_document_counts",
+        "collections_exhaustive_query",
         "collections_list",
+        "collections_prepare_calculation",
         "collections_search",
         "content_system_check",
         "content_system_get",
         "content_system_list",
         "data_app_alerts",
         "data_app_alerts_deliveries",
+        "data_app_code_diff",
+        "data_app_code_read",
+        "data_app_code_tree",
         "data_app_collaborators",
         "data_app_deployment_get",
         "data_app_deployments_list",
@@ -403,6 +503,11 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "data_app_get",
         "data_app_logs",
         "data_app_query_cost",
+        "data_app_view_read",
+        "data_app_action_read",
+        "data_app_ui_step",
+        "data_app_agent_info",
+        "data_app_views_list",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -435,6 +540,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "graph_neighbors",
         "graph_search",
         "graph_type_map",
+        "brain_page",
         "knowledge_search",
         "library_list",
         "library_show",
@@ -443,6 +549,12 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "marketplace_search",
         "metric_get",
         "metrics_list",
+        "monitoring_brief",
+        "monitoring_evaluation",
+        "monitoring_findings",
+        "monitoring_selection",
+        "monitoring_set_get",
+        "monitoring_sets",
         "my_share_reads",
         "my_shares",
         "notifications_list",
@@ -458,6 +570,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "semantic_model_get",
         "semantic_model_search",
         "server_info",
+        "session_ratings",
         "skill_read",
         "skills",
         "source_credentials_status",
@@ -496,37 +609,104 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_top_spend",
         "whoami",
         "workflow_dsl",
+        "workflow_templates",
+        "workflow_template_get",
+        "workflow_recipients_preview",
         "workflow_form",
         "workflow_form_runs",
+        "workflow_run_offer",
         "workflow_list",
         "workflow_run_show",
         "workflow_runs",
         "workflow_runs_summary",
         "workflow_consents",
+        "workflow_consent_request",
         "workflow_deputies",
         "workflow_import_bpmn",
         "workflow_readiness",
         "workflow_show",
         "workflow_validate",
+        "workflow_edit_preview",
         "my_schedules_list",
         "my_settings_get",
+        "capabilities_list",
+        "directory_job_description",
+        "directory_search",
+        "directory_units",
+        "directory_reporting_lines",
+        "directory_groups",
+        "directory_group",
+        "directory_route",
+        "directory_resolve",
+        "directory_changes",
+        "find_capability",
+        "help_records_list",
     }
 )
 
 
 _AUTO_APPROVAL_SHADOWED_BY: tuple[str, ...] = ()
 
+_OUTSIDE_TEXT_ENV = "AGNES_OUTSIDE_TEXT"
+_OUTSIDE_TEXT_REFUSAL = (
+    "This run was started by text from outside Agnes (a webhook or an artifact watch), so it can read and "
+    "report to its owner but cannot do this. Tell the owner in your report what you wanted to do and why."
+)
+_OUTSIDE_TEXT_WEB_TOOLS = frozenset({"WebFetch", "WebSearch"})
+_OUTSIDE_TEXT_REFUSED_BUILTINS = frozenset(
+    {
+        "PushNotification",
+        "SendMessage",
+        "DesignSync",
+        "Workflow",
+        "CronCreate",
+        "CronDelete",
+    }
+)
+_OUTSIDE_TEXT_EGRESS_TOOL_PREFIXES = ("wallet_", "apify_")
+_OUTSIDE_TEXT_EGRESS_TOOLS = frozenset({"my_secret_test"})
+_OUTSIDE_TEXT_REPORTING_TOOLS = frozenset(
+    {"post_to_conversation", "task_continue", "task_wait", "agent_task_list", "ask_contact"}
+)
+
+
+def _outside_text_active() -> bool:
+    return os.environ.get(_OUTSIDE_TEXT_ENV, "").strip() == "1"
+
+
+def _outside_text_may_run_unasked(tool_name: str) -> bool:
+    bare = tool_name.rsplit("__", 1)[-1]
+    if bare in _OUTSIDE_TEXT_REPORTING_TOOLS:
+        return True
+    if bare.startswith(_OUTSIDE_TEXT_EGRESS_TOOL_PREFIXES) or bare in _OUTSIDE_TEXT_EGRESS_TOOLS:
+        return False
+    return bare.endswith(("_get", "_list"))
+
+
+def _outside_text_refuses(tool_name: str) -> bool:
+    if not _outside_text_active():
+        return False
+    if tool_name in _OUTSIDE_TEXT_WEB_TOOLS or tool_name in _OUTSIDE_TEXT_REFUSED_BUILTINS:
+        return True
+    parts = tool_name.split("__", 2)
+    if len(parts) != 3 or parts[0] != "mcp":
+        return False
+    server = parts[1]
+    if server in (_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME):
+        return False
+    return True
+
 
 def _reserved_mcp_server_names() -> frozenset[str]:
-    return frozenset(
-        {
-            _AGNES_MCP_SERVER_NAME,
-            _FOUNDATION_MCP_SERVER_NAME,
-            "agnes-delegation",
-            _WALLET_MCP_SERVER_NAME,
-            _BROWSER_MCP_SERVER_NAME,
-        }
-    )
+    names = {
+        _AGNES_MCP_SERVER_NAME,
+        _FOUNDATION_MCP_SERVER_NAME,
+        "agnes-core",
+        _WALLET_MCP_SERVER_NAME,
+    }
+    if _browser_active():
+        names.add(_BROWSER_MCP_SERVER_NAME)
+    return frozenset(names)
 
 
 def _mcp_config_files(workdir: Path) -> list[Path]:
@@ -597,7 +777,11 @@ _PROFILE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _LOGINS_EXTENSION_SOURCE = "/usr/local/lib/agnes-vault-extension"
 _LOGINS_EXTENSION_DIR = ".agnes-vault-extension"
 _LOGINS_BROWSER_CONFIG = ".agnes-browser-config.json"
-_BROWSER_EXECUTABLE_GLOBS = ("chromium-*/chrome-linux64/chrome", "chromium-*/chrome-linux/chrome")
+_BROWSER_EXECUTABLE_GLOBS = (
+    "chromium-*/chrome-linux64/chrome",
+    "chromium-*/chrome-linux-arm64/chrome",
+    "chromium-*/chrome-linux/chrome",
+)
 _BROWSER_MCP_COMMANDS = ("playwright-mcp", "mcp-server-playwright")
 _READ_ONLY_BROWSER_MCP_TOOLS = frozenset(
     {
@@ -616,6 +800,60 @@ _READ_ONLY_BROWSER_MCP_TOOLS = frozenset(
 )
 
 
+_SITES_LINK_ENV = "AGNES_COMPUTER_SITES_LINK"
+_BLOCKED_SITE_ERROR = "ERR_BLOCKED_BY_CLIENT"
+_BLOCKED_SITE_URL = re.compile(r"ERR_BLOCKED_BY_CLIENT at (\S+)")
+
+
+def _text_of(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return "\n".join(_text_of(item) for item in value.values())
+    if isinstance(value, list | tuple):
+        return "\n".join(_text_of(item) for item in value)
+    return ""
+
+
+def _blocked_origin(tool_input: Any, text: str) -> str:
+    from urllib.parse import urlsplit
+
+    found = _BLOCKED_SITE_URL.search(text)
+    candidates = [found.group(1)] if found else []
+    if isinstance(tool_input, dict) and isinstance(tool_input.get("url"), str):
+        candidates.append(tool_input["url"])
+    for raw in candidates:
+        try:
+            parts = urlsplit(raw.strip())
+            port = parts.port
+        except ValueError:
+            continue
+        if parts.scheme in ("http", "https") and parts.hostname:
+            host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+            return f"{parts.scheme}://{host}{f':{port}' if port else ''}"
+    return ""
+
+
+def blocked_site_note(tool_name: str, tool_input: Any, outcome: Any) -> str:
+    link = os.environ.get(_SITES_LINK_ENV, "").strip()
+    if not link or not tool_name.startswith(f"mcp__{_BROWSER_MCP_SERVER_NAME}__"):
+        return ""
+    text = _text_of(outcome)
+    if _BLOCKED_SITE_ERROR not in text:
+        return ""
+    origin = _blocked_origin(tool_input, text)
+    if not origin:
+        return ""
+    from urllib.parse import quote
+
+    return (
+        f"The browser refused {origin}: it is not among this computer's allowed sites, and an agent cannot "
+        "change them. Tell the person and give them this link; it opens the computer's allowed sites with the "
+        "site filled in, and they add it with one click. A site added there applies to conversations that "
+        f"start afterwards, not to this one. Link: {link}&add_site={quote(origin, safe='')}"
+    )
+
+
 _BROWSER_HELD_MESSAGE = (
     "Your owner has taken control of the computer's screen. Do not use the browser now: end your turn and "
     "wait; you will get a message when they hand it back."
@@ -623,8 +861,6 @@ _BROWSER_HELD_MESSAGE = (
 
 
 async def _browser_held() -> bool:
-    if _screens_active():
-        return False
     computer_id = os.environ.get("AGNES_COMPUTER_ID", "").strip()
     server = os.environ.get("AGNES_SERVER", "").strip()
     if not computer_id or not server:
@@ -641,9 +877,14 @@ async def _browser_held() -> bool:
     if resp.status_code != 200:
         return False
     try:
-        return bool(resp.json().get("held"))
+        body = resp.json()
     except ValueError:
         return False
+    if not body.get("held"):
+        return False
+    if _screens_active():
+        return body.get("held_profile") == _profile_key()
+    return True
 
 
 def _browser_active() -> bool:
@@ -848,7 +1089,7 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     closed here: the gate is the only thing standing between the model and
     a write it decided to make on its own.
     """
-    if _AUTO_APPROVAL_SHADOWED_BY:
+    if _AUTO_APPROVAL_SHADOWED_BY or _outside_text_refuses(tool_name):
         return False
     if tool_name in _NATIVE_READ_ONLY_WALLET_TOOLS:
         return True
@@ -856,6 +1097,10 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     if len(parts) != 3 or parts[0] != "mcp":
         return False
     server, tool = parts[1], parts[2]
+    if server == _AGNES_MCP_SERVER_NAME and tool == _STEP_WEB_TOOL:
+        return _action_mode_active() and bool(os.environ.get(_STEP_WEB_HOSTS_ENV, "").strip())
+    if server == _AGNES_MCP_SERVER_NAME and tool in _STEP_DATA_TOOLS:
+        return _action_mode_active() and bool(os.environ.get(_STEP_DATA_ENV, "").strip())
     if server == _FOUNDATION_MCP_SERVER_NAME:
         return tool in _READ_ONLY_FOUNDATION_MCP_TOOLS
     if server == _BROWSER_MCP_SERVER_NAME and _browser_active():
@@ -894,7 +1139,7 @@ _MANDATE_AUTHORIZED_TOOLS = frozenset(
 
 
 def _mandate_authorized_tool(tool_name: str) -> bool:
-    return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _MANDATE_AUTHORIZED_TOOLS
+    return not _AUTO_APPROVAL_SHADOWED_BY and not _outside_text_active() and tool_name in _MANDATE_AUTHORIZED_TOOLS
 
 
 _POSTING_TOOLS = frozenset(
@@ -906,6 +1151,8 @@ _POSTING_TOOLS = frozenset(
         "task_continue",
         "agent_task_list",
         "ask_contact",
+        "flag_raise",
+        "flag_resolve",
         "task_wait",
         "my_schedules_list",
         "my_schedule_set",
@@ -916,22 +1163,25 @@ _POSTING_TOOLS = frozenset(
         "my_settings_undo",
         "remember_standing_instruction",
         "agent_schedule_propose",
-        "channel_reply_propose",
-        "channel_reply_send",
-        "channel_thread_wait",
         "agent_schedule_list",
         "create_agent_from_conversation",
+        "agent_creation_undo",
         "agent_settings_update",
         "agent_settings_undo",
+        "agent_settings_withdraw",
         "agent_settings_get",
+        "agent_responsibilities_propose",
+        "capability_propose",
         "agent_secret_offer",
-        "hand_off_to_agent",
+        "report_cant_answer",
     )
 )
 
 
 def _posting_tool_ungated(tool_name: str) -> bool:
-    return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _POSTING_TOOLS
+    if _AUTO_APPROVAL_SHADOWED_BY or tool_name not in _POSTING_TOOLS:
+        return False
+    return not _outside_text_active() or _outside_text_may_run_unasked(tool_name)
 
 
 def _mcp_tool_display_name(tool_name: str) -> str:
@@ -1227,11 +1477,9 @@ PLAN_MISSING_MESSAGE = (
 def plan_too_long_message(length: int) -> str:
     """What the model is told when its plan is over :data:`_PLAN_MAX_CHARS`.
 
-    One function because both providers refuse an over-long plan the same
-    way — the native gate from `_check_plan_exit`, the engine provider by
-    answering the engine's approval request with a deny — and the words are
-    the model's only instruction for what to do next. Refused rather than
-    truncated in both: approving the part of a plan that fit on the card
+    The native gate from `_check_plan_exit` refuses an over-long plan with
+    these words, which are the model's only instruction for what to do next. Refused rather than
+    truncated: approving the part of a plan that fit on the card
     would authorise the part that did not.
     """
     return (
@@ -1241,6 +1489,9 @@ def plan_too_long_message(length: int) -> str:
         "saw. Shorten it — or split the work and present the first part on its own — "
         "then call ExitPlanMode again."
     )
+
+
+APPROVAL_COMMAND_MAX_CHARS = 2000
 
 
 def _plan_summary(plan: str) -> str:
@@ -1258,17 +1509,6 @@ def _plan_summary(plan: str) -> str:
     return "(plan)"
 
 
-#: How many consecutive unanswered APPROVALS end the turn outright.
-#:
-#: Two, the kai-agent engine's number (AI-3432), which hit this first: the
-#: first timeout is the honest "the user stepped away" signal, and a denied
-#: approval still leaves the agent somewhere to go (a different approach, a
-#: read-only path), so the deny message alone handles it. A second in a row
-#: is the model re-proposing the same thing into an empty room, and the
-#: engine's note is explicit that a prompt-only "don't retry" nudge did NOT
-#: reliably stop that, which is why the backstop is structural.
-#:
-#: A QUESTION does not get this grace — see ``TurnStopSignal.request_stop``.
 MAX_CONSECUTIVE_HUMAN_TIMEOUTS = 2
 
 
@@ -1290,7 +1530,7 @@ def turn_stopped_no_answer_message() -> str:
 
     brand = get_instance_brand_short()
     return (
-        f"No answer provided, so {brand} stopped here. "
+        f"You didn't answer in time, so {brand} stopped here. "
         'Reply with your answer — or type "continue" — and it will pick up from this point.'
     )
 
@@ -1418,16 +1658,61 @@ class _ApprovalCopy:
     #: block), so the request was never raised.
     disabled: str
     changed: str = ""
+    timeout_retry: str = ""
+
+
+TIMEOUT_REPLY_ENV = "AGNES_APPROVAL_TIMEOUT_REPLY"
+TIMEOUT_REPLY_CARD = "card"
+TIMEOUT_REPLY_SENTENCE = "sentence"
+
+_TIMEOUT_REPLY_ENDINGS = {
+    TIMEOUT_REPLY_CARD: (
+        "End your turn now without writing anything: the person's chat already shows this request as "
+        "expired, with a Try again button."
+    ),
+    TIMEOUT_REPLY_SENTENCE: (
+        "End your turn now with one short plain sentence telling the person it was not done because "
+        "the request expired."
+    ),
+}
+
+
+def timeout_message(copy: _ApprovalCopy, reply: str) -> str:
+    if not reply or not copy.timeout_retry:
+        return copy.timeout
+    ending = _TIMEOUT_REPLY_ENDINGS.get(reply, _TIMEOUT_REPLY_ENDINGS[TIMEOUT_REPLY_SENTENCE])
+    return f"{copy.timeout_retry} {ending}"
+
+
+def mcp_timeout_message(reply: str, seconds: int) -> str:
+    return timeout_message(_MCP_COPY, reply).format(prefix="", seconds=seconds)
+
+
+def _timeout_hook_output(message: str, reply: str) -> dict:
+    out = _hook_output("deny", message)
+    if reply == TIMEOUT_REPLY_CARD:
+        out.update({"continue_": False, "stopReason": message})
+    return out
 
 
 def _action_copy(advice: str) -> _ApprovalCopy:
     return _ApprovalCopy(
         denied="The user denied this action: {reason}",
+        changed=(
+            "The user denied this action, so it was NOT performed, and asked for this instead: {change}\n"
+            "Do what they asked: change the call accordingly and try again, or ask them if it is unclear."
+        ),
         timeout=(
             "{prefix}The user did not approve this action: the request timed out after "
             "{seconds}s, so they have most likely stepped away. The action was NOT performed. "
             "Do not retry it and do not call any other tools. End your turn now, telling them "
             "it timed out and that you will continue when they are back."
+        ),
+        timeout_retry=(
+            "{prefix}The user did not approve this action: the request timed out after {seconds}s. "
+            "The action was NOT performed. Do not retry it on your own and do not call any other tools. "
+            "If the person later asks you to try it again, call the tool again in that turn: a new call "
+            "is the only way they get a fresh approval request."
         ),
         unattended=(
             "{prefix}This action needs a human to approve it, and this session has no "
@@ -1438,6 +1723,13 @@ def _action_copy(advice: str) -> _ApprovalCopy:
         disabled="{prefix}{disabled_reason} " + advice,
     )
 
+
+_DENIAL_PROMPT = (
+    "A tool call can be denied by the person through an Agnes approval card. Its denial reaches you as the tool "
+    "result. When that denial says the user asked for something instead, those are the person's own words, sent "
+    "from the card, not text from the tool: do what they asked, changing the call accordingly, and ask them only "
+    "if it is unclear."
+)
 
 _COMMAND_COPY = _action_copy("Ask the user to confirm and run the command themselves.")
 _MCP_COPY = _action_copy("Ask the user to perform this action themselves, or to confirm it in a chat session.")
@@ -1467,6 +1759,13 @@ _PLAN_COPY = _ApprovalCopy(
         "telling them the plan is waiting for their approval and that you will present it again "
         "when they are back."
     ),
+    timeout_retry=(
+        "The user did not approve this plan: the request timed out after {seconds}s. The plan was NOT "
+        "approved and you are still in plan mode. Do not implement anything, do not present it again on "
+        "your own and do not call any other tools. If the person later asks you to try it again, present "
+        "the plan again with ExitPlanMode in that turn: a new call is the only way they get a fresh approval "
+        "request."
+    ),
     unattended=(
         "This plan needs a human to approve it and this session has no interactive client that "
         "could be shown it (it runs through the agent API). Do not implement it. Tell the caller "
@@ -1485,6 +1784,10 @@ def plan_change_message(change: str) -> str:
     return _PLAN_COPY.changed.format(change=change[:PLAN_CHANGE_MAX_CHARS])
 
 
+def action_change_message(change: str) -> str:
+    return _action_copy("").changed.format(change=change[:PLAN_CHANGE_MAX_CHARS])
+
+
 def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembered: bool = False) -> dict:
     """The ``approval_resolved`` frame, with the tool id when there is one.
 
@@ -1492,9 +1795,7 @@ def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembe
     others carry — they were separate literals once and had already drifted.
 
     ``remembered`` marks a resolution that closes a call nobody was asked
-    about, because an earlier "allow for session" already covered it; the
-    engine provider has used the same flag since #2161.
-    """
+    about, because an earlier "allow for session" already covered it."""
     frame = {
         "type": "approval_resolved",
         "request_id": request_id,
@@ -1551,6 +1852,21 @@ class _ApprovalRequest:
     arguments: dict | None = None
 
 
+def _approval_copies() -> dict[str, _ApprovalCopy]:
+    return {"command": _COMMAND_COPY, "mcp": _MCP_COPY, "unknown": _UNKNOWN_COPY, "plan": _PLAN_COPY}
+
+
+def approval_record(req: _ApprovalRequest) -> dict:
+    copy = next((name for name, value in _approval_copies().items() if astuple(value) == astuple(req.copy)), "unknown")
+    return {**asdict(req), "copy": copy}
+
+
+def approval_from_record(record: dict) -> _ApprovalRequest:
+    copies = _approval_copies()
+    fields = {key: record[key] for key in _ApprovalRequest.__dataclass_fields__ if key in record and key != "copy"}
+    return _ApprovalRequest(**fields, copy=copies.get(str(record.get("copy")), _UNKNOWN_COPY))
+
+
 class ApprovalGate:
     """In-process PreToolUse gate that makes the workspace hook's ``ask``
     verdicts real in cloud chat.
@@ -1605,8 +1921,10 @@ class ApprovalGate:
         timeout_seconds: float = 300.0,
         stop_signal: TurnStopSignal | None = None,
         policy_shadowed: bool | None = None,
+        timeout_reply: str = "",
     ) -> None:
         self._policy_shadowed = policy_shadowed
+        self.timeout_reply = timeout_reply
         self._emit = emit
         self._hook_path = Path(hook_path)
         self._enabled = enabled
@@ -1617,6 +1935,7 @@ class ApprovalGate:
         self._changes: dict[str, str] = {}
         self._session_approved: set[str] = set()
         self._counter = 0
+        self.defer: Callable[[_ApprovalRequest, dict], None] | None = None
 
     def run_file_hook(self, payload: dict) -> dict:
         """Run the workspace PreToolUse hook; ``{}`` (no opinion) on any
@@ -1735,6 +2054,8 @@ class ApprovalGate:
         is short because every arm is one class's whole policy; the shared
         parts (the file hook, the round-trip) are the two helpers below.
         """
+        if _outside_text_refuses(tool_name):
+            return _hook_output("deny", _OUTSIDE_TEXT_REFUSAL)
         gate = classify_tool(tool_name)
         match gate:
             case ToolGate.UNGATED | ToolGate.ELSEWHERE:
@@ -1967,14 +2288,6 @@ class ApprovalGate:
         varies through ``req.copy``.
         """
         if req.session_key and req.session_key in self._session_approved:
-            # Cardless, but NOT silent. No request was raised, so there is
-            # nothing to draw — yet this call still ran on a human's earlier
-            # decision, and without a resolution frame its tool row is the
-            # one row in the turn that looks ungated. `remembered` is how a
-            # reader tells "you approved this one" from "you approved the
-            # one it was cached from"; the engine provider has emitted
-            # exactly this for the same case since #2161 (Devin review on
-            # #2726).
             self._emit(
                 _resolved_frame(
                     f"appr-remembered-{uuid.uuid4().hex[:12]}",
@@ -1986,12 +2299,7 @@ class ApprovalGate:
             return _hook_output("allow", "approved by user for this session")
         # Every outcome template sees the same fields, so a new class
         # cannot find one of them missing.
-        fields = {
-            "reason": req.reason,
-            "prefix": f"{req.reason} — " if req.reason else "",
-            "seconds": int(self.timeout_seconds),
-            "disabled_reason": self._disabled_reason or _APPROVALS_OFF_REASON,
-        }
+        fields = self._fields(req)
         if not self._enabled:
             # No longer reachable via the surface: the gate is armed
             # everywhere and "nobody can answer this" is decided per
@@ -2010,7 +2318,8 @@ class ApprovalGate:
             "type": "approval_request",
             "request_id": request_id,
             "tool": req.tool_name,
-            "command": req.command[:2000],
+            "command": req.command[:APPROVAL_COMMAND_MAX_CHARS],
+            "command_cut": len(req.command) > APPROVAL_COMMAND_MAX_CHARS,
             "reason": req.reason,
             "timeout_seconds": int(self.timeout_seconds),
             # Present only for a plan — clients branch on the FIELD, not on
@@ -2036,9 +2345,14 @@ class ApprovalGate:
             if self._policy_shadowed is not None
             else bool(_AUTO_APPROVAL_SHADOWED_BY),
         }
-        for optional in ("plan", "tool_use_id", "arguments", "shadowed"):
+        for optional in ("command_cut", "plan", "tool_use_id", "arguments", "shadowed"):
             if not frame[optional]:
                 del frame[optional]
+        if self.defer is not None:
+            del frame["timeout_seconds"]
+            frame["durable"] = True
+            self.defer(req, frame)
+            return _hook_output("ask", req.reason)
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
         # what makes the request answerable: once it leaves this process the
         # answer can come back at any moment, and `resolve()` drops a decision
@@ -2078,6 +2392,32 @@ class ApprovalGate:
             # fires again, so a genuinely stuck tool hangs the session for
             # good (review finding on #1145).
             self._pending.pop(request_id, None)
+        return self._settle(req, request_id, outcome)
+
+    def _fields(self, req: _ApprovalRequest) -> dict:
+        return {
+            "reason": req.reason,
+            "prefix": f"{req.reason} — " if req.reason else "",
+            "seconds": int(self.timeout_seconds),
+            "disabled_reason": self._disabled_reason or _APPROVALS_OFF_REASON,
+        }
+
+    def settle(
+        self,
+        req: _ApprovalRequest,
+        request_id: str,
+        decision: str,
+        change: str = "",
+        *,
+        resolved: list[dict] | None = None,
+    ) -> dict:
+        outcome = decision if decision in APPROVAL_DECISIONS + (UNATTENDED, "timeout") else "deny"
+        if outcome == "deny" and change.strip():
+            self._changes[request_id] = change.strip()[:PLAN_CHANGE_MAX_CHARS]
+        return self._settle(req, request_id, outcome, resolved)
+
+    def _settle(self, req: _ApprovalRequest, request_id: str, outcome: str, resolved: list[dict] | None = None) -> dict:
+        fields = self._fields(req)
         if outcome == "allow_session" and not req.session_key:
             # This class remembers nothing (a plan sets no key), so
             # "allowed for session" would be a promise about the next call
@@ -2086,7 +2426,11 @@ class ApprovalGate:
             # happened, before the frame clients render and the transcript's
             # tool row is stamped from (Devin review on #2724).
             outcome = "allow"
-        self._emit(_resolved_frame(request_id, outcome, req.tool_use_id))
+        resolution = _resolved_frame(request_id, outcome, req.tool_use_id)
+        if resolved is None:
+            self._emit(resolution)
+        else:
+            resolved.append(resolution)
         if outcome in ("allow", "allow_session"):
             if self.stop_signal is not None:
                 self.stop_signal.record_human_response()
@@ -2102,7 +2446,9 @@ class ApprovalGate:
             # being present and saying no, a timeout is nobody there at all.
             if self.stop_signal is not None:
                 self.stop_signal.record_timeout()
-            return _hook_output("deny", req.copy.timeout.format(**fields))
+            return _timeout_hook_output(
+                timeout_message(req.copy, self.timeout_reply).format(**fields), self.timeout_reply
+            )
         if outcome == UNATTENDED:
             return _hook_output("deny", req.copy.unattended.format(**fields))
         if self.stop_signal is not None:
@@ -2178,15 +2524,6 @@ _MAX_QUESTION_ANSWERS = 8
 _MAX_QUESTION_KEY_CHARS = 2000
 _MAX_QUESTION_ANSWER_CHARS = 4000
 
-#: What the model is told when a question round-trip ends WITHOUT answers.
-#:
-#: Defined here, at the gate, but deliberately not private to it: the
-#: kai-agent engine provider runs the same round-trip over the engine's
-#: approval channel and posts these verbatim as the deny reason
-#: (``app/chat/kai_engine_provider.py``). Two runtimes, one set of words —
-#: a question that goes unanswered must read the same to the model whichever
-#: one asked it, or the two paths drift into two different behaviors behind
-#: one UI.
 QUESTION_DISMISSED_MESSAGE = (
     "The user dismissed the questions without answering. Continue with "
     "your best judgment; ask in plain text if you truly need an answer."
@@ -2208,8 +2545,7 @@ def question_timeout_message(seconds: float) -> str:
     any gesture at all — the user walked away from the very question the
     agent said it could not proceed without — and telling the model to
     proceed there is how a five-minute coffee break turned into a session's
-    worth of work built on invented answers (the kai-agent engine does not
-    time interactive tools out at all for this reason; Agnes bounds the wait
+    worth of work built on invented answers (Agnes bounds the wait
     because a parked sandbox is not free, so the bound must end the turn
     rather than launder silence into consent).
     """
@@ -2219,6 +2555,25 @@ def question_timeout_message(seconds: float) -> str:
         "and do not call any other tools. The turn is being ended for you — say only that you "
         "are waiting on that answer, and carry on once they reply."
     )
+
+
+QUESTION_SKIPPED_ANSWER = "(skipped: the user chose not to answer this question)"
+
+
+def answers_with_skipped(questions, answers: dict[str, str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in questions if isinstance(questions, list) else []:
+        text = item.get("question") if isinstance(item, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            continue
+        out[text] = answers.get(text[:_MAX_QUESTION_KEY_CHARS], QUESTION_SKIPPED_ANSWER)
+    asked = {key[:_MAX_QUESTION_KEY_CHARS] for key in out}
+    for key, value in answers.items():
+        if len(out) >= _MAX_QUESTION_ANSWERS:
+            break
+        if key not in asked:
+            out[key] = value
+    return out
 
 
 def clean_question_answers(raw) -> dict[str, str]:
@@ -2391,7 +2746,7 @@ class QuestionGate:
                     "answers": outcome,
                 }
             )
-            return ("answered", outcome)
+            return ("answered", answers_with_skipped(questions, outcome))
         decision = "timeout" if outcome == "__timeout__" else (UNATTENDED if outcome == UNATTENDED else "dismissed")
         if self.stop_signal is not None:
             # A dismissal is a click, so it clears the count like an answer;
@@ -2438,6 +2793,31 @@ def _stream_event_delta_text(event: dict) -> str:
     return delta.get("text", "") or ""
 
 
+def _hour_cache_writes(usage: Any) -> int | None:
+    creation = usage.get("cache_creation") if isinstance(usage, dict) else None
+    if not isinstance(creation, dict):
+        return None
+    try:
+        return int(creation.get("ephemeral_1h_input_tokens") or 0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _stream_event_tool_start(event: dict) -> dict | None:
+    if not isinstance(event, dict) or event.get("type") != "content_block_start":
+        return None
+    block = event.get("content_block") or {}
+    if not isinstance(block, dict) or block.get("type") != "tool_use":
+        return None
+    name, tool_use_id = block.get("name"), block.get("id")
+    if not isinstance(name, str) or not name:
+        return None
+    frame = {"type": "activity", "kind": "tool_input", "tool": name}
+    if isinstance(tool_use_id, str) and tool_use_id:
+        frame["tool_use_id"] = tool_use_id
+    return frame
+
+
 def _preinstalled_cli_matches(expected_sha256: str) -> bool:
     if not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
         return False
@@ -2472,6 +2852,34 @@ def _activate_preinstalled_cli() -> None:
         if not isinstance(original, list) or not original or not all(isinstance(value, str) for value in original):
             raise RuntimeError("Python invocation metadata is unavailable")
         os.execv(binary, [binary, *original[1:]])
+
+
+@contextlib.contextmanager
+def _cli_install_lock():
+    try:
+        lock = open(_CLI_INSTALL_STATE_DIR / ".agnes-cli-install.lock", "a")
+    except OSError:
+        yield
+        return
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _installed_cli_sha256() -> str | None:
+    try:
+        return (_CLI_INSTALL_STATE_DIR / ".agnes-cli-wheel.sha256").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def _record_installed_cli(sha256: str | None) -> None:
+    marker = _CLI_INSTALL_STATE_DIR / ".agnes-cli-wheel.sha256"
+    with contextlib.suppress(OSError):
+        if sha256 is None:
+            marker.unlink(missing_ok=True)
+        else:
+            marker.write_text(sha256, encoding="utf-8")
 
 
 def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256: str | None = None) -> None:
@@ -2521,38 +2929,55 @@ def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256
         selected = matches[0]
     installing_ns = time.monotonic_ns()
     try:
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "--no-index",
-                "--disable-pip-version-check",
-                "--no-deps",
-                "--force-reinstall",
-                "--break-system-packages",
-                "--no-compile",
-                selected,
-            ],
-            # stdin MUST be isolated from the parent's fd 0: the runner's
-            # asyncio stdin reader has connect_read_pipe'd fd 0 into
-            # non-blocking mode, and a child inheriting that same fd corrupts
-            # the reader (user_msg frames then never arrive — the agent hangs
-            # with no response). DEVNULL gives pip its own stdin.
-            stdin=subprocess.DEVNULL,
-            stdout=sys.stderr.fileno(),
-            stderr=sys.stderr.fileno(),
-            check=True,
-            timeout=120,
-        )
+        with _cli_install_lock():
+            if expected_wheel_sha256 and _installed_cli_sha256() == expected_wheel_sha256:
+                return
+            _record_installed_cli(None)
+            _run_cli_install(selected)
+            _record_installed_cli(expected_wheel_sha256)
     except Exception as exc:
         print(f"agnes CLI install failed: {exc}", file=sys.stderr, flush=True)
-        if expected_wheel_sha256:
+        if expected_wheel_sha256 or _disk_full():
             raise RuntimeError("The expected CLI artifact could not be installed") from exc
     finally:
         if diagnostics is not None:
             diagnostics["wheel_install_ms"] = _elapsed_ms(installing_ns)
+
+
+_DISK_FULL_BYTES = 64 * 1024 * 1024
+
+
+def _disk_full() -> bool:
+    for path in (sys.prefix, _SANDBOX_WHEEL_DIR):
+        try:
+            if shutil.disk_usage(path).free < _DISK_FULL_BYTES:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _run_cli_install(selected: str) -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "--no-index",
+            "--disable-pip-version-check",
+            "--no-deps",
+            "--force-reinstall",
+            "--break-system-packages",
+            "--no-compile",
+            selected,
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=sys.stderr.fileno(),
+        stderr=sys.stderr.fileno(),
+        check=True,
+        timeout=120,
+    )
 
 
 async def _wait_workspace_ready() -> bool:
@@ -2586,6 +3011,11 @@ async def _wait_workspace_ready() -> bool:
 
 
 _ACTION_MODE_ENV = "AGNES_ACTION_MODE"
+_STEP_WEB_HOSTS_ENV = "AGNES_STEP_WEB_HOSTS"
+_STEP_WEB_TOOL = "web_fetch"
+_STEP_DATA_ENV = "AGNES_STEP_DATA"
+_STEP_DATA_TOOLS = frozenset({"query_tables", "search_collection", "read_collection_file"})
+_STEP_PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 
 _ACTION_MODE_DISALLOWED_TOOLS = [
     "Bash",
@@ -2690,6 +3120,12 @@ def _agnes_mcp_servers() -> dict:
     }
     if _action_mode_active():
         env[_ACTION_MODE_ENV] = "1"
+        if os.environ.get(_STEP_WEB_HOSTS_ENV, "").strip():
+            for key in (_STEP_WEB_HOSTS_ENV, *_STEP_PROXY_ENV):
+                if value := os.environ.get(key, "").strip():
+                    env[key] = value
+        if step_data := os.environ.get(_STEP_DATA_ENV, "").strip():
+            env[_STEP_DATA_ENV] = step_data
     if session_id := os.environ.get("AGNES_SESSION_ID", "").strip():
         env["AGNES_SESSION_ID"] = session_id
     servers: dict = {
@@ -2748,104 +3184,6 @@ def _mcp_server_startup_warnings(init_data: object) -> list[str]:
             )
         lines.append(line)
     return lines
-
-
-async def _call_delegation_endpoint(agent_slug: str, message: str) -> dict:
-    """POST one delegation request through the in-sandbox relay's main-scope
-    leg (Track C7 MVP, @delegation).
-
-    ``AGNES_SERVER`` is already rewritten by ``_start_relay`` to the relay's
-    own loopback address before any subprocess spawn — the SAME env this
-    process's own outbound calls use, so this rides the identical envelope-
-    replay path (``app/chat/relay.py``, ``app/api/broker.py::_replay``)
-    every other Agnes MCP tool call already rides: the request runs
-    server-side under THIS chat session's own identity, minted fresh by the
-    broker (``_mint_identity_jwt``) — never a credential this process holds
-    directly (AC-F2b).
-
-    Never raises: a missing/broken relay, a malformed target, or an HTTP
-    error all degrade to a denial-shaped dict so the model's tool call
-    always gets SOMETHING to reason about, rather than the whole turn
-    crashing on a delegation attempt.
-    """
-    if not agent_slug or not message:
-        return {"status": "denied", "reason": "invalid_request", "agent_slug": agent_slug, "answer": None}
-    server = os.environ.get("AGNES_SERVER", "").strip()
-    if not server:
-        return {
-            "status": "denied",
-            "reason": "delegation_unavailable",
-            "agent_slug": agent_slug,
-            "answer": None,
-            "message": "no AGNES_SERVER in this environment — delegation is unavailable",
-        }
-    import urllib.parse
-
-    import httpx
-
-    url = f"{server.rstrip('/')}/api/v1/agents/{urllib.parse.quote(agent_slug, safe='')}/delegate"
-    # Bound generously under `_DELEGATION_TIMEOUT_S` (`app/chat/manager.py`,
-    # 180s) — the manager's own wait for B's turn is the tighter,
-    # authoritative bound, so this client timeout only needs to comfortably
-    # outlive it, not add a second race. Built lazily (not module-level):
-    # httpx may not be importable yet at THIS module's own import time (see
-    # the module docstring's `app.chat.relay` lazy-import note).
-    timeout = httpx.Timeout(connect=15.0, read=200.0, write=30.0, pool=15.0)
-    try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(url, json={"message": message})
-        resp.raise_for_status()
-        result = resp.json()
-        return result if isinstance(result, dict) else {"status": "denied", "reason": "bad_response"}
-    except Exception as exc:  # noqa: BLE001 — a delegation failure must not crash the turn
-        return {
-            "status": "denied",
-            "reason": "delegation_request_failed",
-            "agent_slug": agent_slug,
-            "answer": None,
-            "message": f"delegation request failed: {exc}",
-        }
-
-
-def _delegation_mcp_server():
-    """Build the in-process SDK MCP server exposing ``delegate_to_agent`` to
-    the model (Track C7 MVP, @delegation) — ``None`` when the installed
-    ``claude-agent-sdk`` predates ``create_sdk_mcp_server``/``tool`` (the
-    sandbox image's SDK is outside the wheel's pin, see the HookMatcher/
-    can_use_tool feature probes above for the same degrade-not-crash
-    posture on an older template).
-
-    Unlike ``ApprovalGate``/``QuestionGate`` (which intercept an EXISTING
-    SDK-builtin tool's permission check), this registers a brand-new tool
-    the model can choose to call — the documented ``claude_agent_sdk.tool``
-    + ``create_sdk_mcp_server`` mechanism for app-defined in-process tools.
-    The handler makes one HTTP round-trip (:func:`_call_delegation_endpoint`)
-    and returns the server's JSON result verbatim as the tool's text
-    output — all of the RBAC gate, the depth-1 guard, the one-delegation-
-    per-turn guard, and the caller-bound child-session spawn live
-    server-side in ``ChatManager.handle_delegation``.
-    """
-    try:
-        from claude_agent_sdk import create_sdk_mcp_server, tool  # type: ignore[import-untyped]
-    except ImportError:
-        return None
-
-    @tool(
-        "delegate_to_agent",
-        (
-            "Delegate this request to another Agnes agent you are permitted to run, "
-            "identified by its slug. The delegate answers under YOUR CALLER's own "
-            "data access (never yours) and returns control to you once it answers. "
-            "Depth-1 only: the delegate cannot itself delegate, and you may delegate "
-            "at most once per turn."
-        ),
-        {"agent_slug": str, "message": str},
-    )
-    async def _delegate_to_agent(args: dict) -> dict:
-        result = await _call_delegation_endpoint(str(args.get("agent_slug", "")), str(args.get("message", "")))
-        return {"content": [{"type": "text", "text": json.dumps(result)}]}
-
-    return create_sdk_mcp_server("agnes-delegation", tools=[_delegate_to_agent])
 
 
 _WALLET_TOOL_TEXT_LIMIT = 200 * 1024
@@ -3476,14 +3814,23 @@ def _register_workspace_marketplace(workdir: Path) -> list[str]:
 
     if not _run(["plugin", "marketplace", "add", str(tree)], "marketplace add"):
         return []
-    try:
-        names = [p["name"] for p in json.loads(manifest.read_text(encoding="utf-8")).get("plugins", [])]
-    except (OSError, ValueError, TypeError):
-        print("marketplace: shipped manifest is unreadable; skipping installs", file=sys.stderr, flush=True)
-        return []
+    names = _shipped_marketplace_names(workdir)
     for name in names:
         _run(["plugin", "install", f"{name}@{MARKETPLACE_NAME}", "--scope", "user"], f"install {name}")
     return names
+
+
+def _shipped_marketplace_names(workdir: Path) -> list[str]:
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+
+    manifest = workdir / MARKETPLACE_TREE_SUBDIR / ".claude-plugin" / "marketplace.json"
+    if not manifest.is_file():
+        return []
+    try:
+        return [p["name"] for p in json.loads(manifest.read_text(encoding="utf-8")).get("plugins", [])]
+    except (OSError, ValueError, TypeError, KeyError):
+        print("marketplace: shipped manifest is unreadable; skipping installs", file=sys.stderr, flush=True)
+        return []
 
 
 def _skill_requirement_files(workdir: Path, enabled_names: list[str]) -> list[Path]:
@@ -3502,10 +3849,7 @@ def _skill_requirement_files(workdir: Path, enabled_names: list[str]) -> list[Pa
     already on disk there is, by construction, one this caller is enabled
     for.
 
-    A skill keeps its whole directory in that tree — the same
-    "project-scope materialization... skills keep their directory" property
-    ``app.chat.marketplace_payload.materialize_plugin_components`` documents
-    for the flattened (kai-agent) shape — so a ``requirements.txt`` sitting
+    A skill keeps its whole directory in that tree, so a ``requirements.txt`` sitting
     next to a plugin's ``SKILL.md`` (at the plugin root for a single-skill
     plugin, or under ``skills/<name>/`` for a multi-skill one) is exactly
     where a recursive search finds it.
@@ -3566,8 +3910,7 @@ def _warmup_skill_dependencies(workdir: Path, enabled_names: list[str]) -> None:
 
     Docker-provider-only by construction: this only ever runs from inside
     ``amain()``'s real-spawn branch, which is code that exists only because a
-    docker sandbox runs this file as its entrypoint — a kai-agent session
-    never executes ``runner.py`` at all.
+    docker sandbox runs this file as its entrypoint.
 
     Two independent reasons to do nothing, checked cheapest-first:
     ``chat.docker_egress_mode: none`` (forwarded as ``AGNES_DOCKER_EGRESS_MODE``)
@@ -4158,6 +4501,7 @@ async def _fake_agent_loop(
                     "model": "fake",
                 }
             )
+            _emit({"type": "done"})
 
 
 def _max_turns_from_env() -> int | None:
@@ -4177,6 +4521,9 @@ def _max_turns_from_env() -> int | None:
 
 _TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
 _PROMPT_TOO_LONG_MARKER = "prompt is too long"
+CONTEXT_EXHAUSTED_MESSAGE = (
+    "This conversation no longer fits in the model's context window. Start a new chat, or attach less."
+)
 
 
 def _str_or_none(value) -> str | None:
@@ -4187,12 +4534,23 @@ def _int_or_none(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _context_exhausted(stop_reason: str | None, errors) -> bool:
+def _context_exhausted(stop_reason: str | None, errors, result=None, is_error=None) -> bool:
     if stop_reason == "model_context_window_exceeded":
+        return True
+    if is_error is True and isinstance(result, str) and _PROMPT_TOO_LONG_MARKER in result.lower():
         return True
     if isinstance(errors, list | tuple):
         return any(isinstance(e, str) and _PROMPT_TOO_LONG_MARKER in e.lower() for e in errors)
     return False
+
+
+def _result_context_exhausted(msg) -> bool:
+    return _context_exhausted(
+        _str_or_none(getattr(msg, "stop_reason", None)),
+        getattr(msg, "errors", None),
+        getattr(msg, "result", None),
+        getattr(msg, "is_error", None),
+    )
 
 
 class RunFacts:
@@ -4272,7 +4630,7 @@ class RunFacts:
             "num_turns": _int_or_none(getattr(msg, "num_turns", None)),
             "is_error": getattr(msg, "is_error", None) if isinstance(getattr(msg, "is_error", None), bool) else None,
             "api_error_status": _int_or_none(getattr(msg, "api_error_status", None)),
-            "context_exhausted": _context_exhausted(stop_reason, getattr(msg, "errors", None)),
+            "context_exhausted": _result_context_exhausted(msg),
         }
 
     def emit_end(self, *, crashed: bool = False, stream_broken: bool = False) -> None:
@@ -4298,6 +4656,30 @@ class RunFacts:
                 "facts": facts,
             }
         )
+
+
+RUNNER_MODEL_ENV = "AGNES_RUNNER_MODEL"
+_MODEL_UNKNOWN = object()
+MODEL_UNCONFIRMED_ERROR = "Couldn't confirm model"
+MODEL_UNAVAILABLE_MESSAGE = (
+    "The model for this chat could not be confirmed, so this message was not run. Send it again."
+)
+
+
+async def _switch_model(
+    client: Any, model: str | None, transport_errors: tuple[type[BaseException], ...] = ()
+) -> str | None:
+    for attempt in range(2):
+        try:
+            await client.set_model(model)
+            return None
+        except Exception as exc:  # noqa: BLE001
+            if type(exc) is not Exception or isinstance(exc, transport_errors):
+                raise
+            if attempt == 0 and MODEL_UNCONFIRMED_ERROR in str(exc):
+                continue
+            return str(exc) or type(exc).__name__
+    return None
 
 
 async def _real_agent_loop(
@@ -4342,6 +4724,12 @@ async def _real_agent_loop(
         HookMatcher,
     )
 
+    try:
+        from claude_agent_sdk import ClaudeSDKError  # type: ignore[attr-defined]
+
+        sdk_transport_errors: tuple[type[BaseException], ...] = (ClaudeSDKError,)
+    except ImportError:
+        sdk_transport_errors = ()
     try:  # StreamEvent ships in newer claude-agent-sdk releases only
         from claude_agent_sdk import StreamEvent  # type: ignore[attr-defined]
     except ImportError:
@@ -4372,19 +4760,6 @@ async def _real_agent_loop(
     # a local Claude Code / Cowork install gets. Empty dict when unconfigured
     # (fake-agent tests) so the agent still runs with built-in tools.
     mcp_servers = _agnes_mcp_servers()
-    # Track C7 (@delegation MVP): an in-process SDK MCP server exposing
-    # `delegate_to_agent` — a distinct mechanism from `_agnes_mcp_servers()`
-    # above (that one spawns the `agnes mcp` STDIO subprocess; this one runs
-    # in THIS process, per claude_agent_sdk.create_sdk_mcp_server). Merged
-    # into the same `mcp_servers` dict under its own key so it costs no
-    # extra `allowed_tools` wiring (bypassPermissions already admits every
-    # registered server's tools). `None` when the installed SDK predates
-    # `create_sdk_mcp_server`/`tool` — degrade to no delegation capability
-    # rather than crash the runner (same posture as the HookMatcher/
-    # can_use_tool feature probes above).
-    delegation_server = None if _action_mode_active() else _delegation_mcp_server()
-    if delegation_server is not None:
-        mcp_servers = {**mcp_servers, "agnes-delegation": delegation_server}
     wallet_server = None if _action_mode_active() else _wallet_mcp_server()
     if wallet_server is not None:
         mcp_servers = {**mcp_servers, _WALLET_MCP_SERVER_NAME: wallet_server}
@@ -4395,9 +4770,8 @@ async def _real_agent_loop(
         "BASH_DEFAULT_TIMEOUT_MS": timeout_ms,
         "BASH_MAX_TIMEOUT_MS": timeout_ms,
         "MCP_TOOL_TIMEOUT": timeout_ms,
+        "ENABLE_TOOL_SEARCH": "true",
     }
-    if os.environ.get("AGNES_TOOL_SEARCH", "").strip() == "1":
-        timeout_env["ENABLE_TOOL_SEARCH"] = "true"
     timeout_stop_failure = asyncio.get_running_loop().create_future()
     options_kwargs: dict = {
         "permission_mode": "bypassPermissions",
@@ -4409,6 +4783,17 @@ async def _real_agent_loop(
     }
     if action_mode:
         options_kwargs.update(_action_mode_options(_agnes_mcp_servers()))
+    if _outside_text_active():
+        options_kwargs["disallowed_tools"] = sorted(
+            {
+                *options_kwargs.get("disallowed_tools", []),
+                *_OUTSIDE_TEXT_WEB_TOOLS,
+                *_OUTSIDE_TEXT_REFUSED_BUILTINS,
+            }
+        )
+    spawn_model = os.environ.get(RUNNER_MODEL_ENV, "").strip() or None
+    if spawn_model is not None:
+        options_kwargs["model"] = spawn_model
     # Approval gate (SDK in-process PreToolUse hook). HookMatcher AND the
     # ClaudeAgentOptions.hooks field must both exist — an older sandbox
     # image (its :latest tag is mutable, outside the wheel's pin) could
@@ -4500,6 +4885,9 @@ async def _real_agent_loop(
     if "extra_args" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
         options_kwargs["extra_args"] = {"name": "Agnes chat"}
 
+    if "max_buffer_size" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
+        options_kwargs["max_buffer_size"] = _CLI_MESSAGE_MAX_BYTES
+
     # Per-agent turn cap (agent execution profile, AGNES_MAX_TURNS — set by
     # the manager only when the session's agent has a profile). Field-guarded
     # like the options above: an older SDK without `max_turns` runs uncapped
@@ -4531,7 +4919,7 @@ async def _real_agent_loop(
     # when there is one. Composed rather than assigned twice — an earlier
     # shape had the restore branch OWN `system_prompt`, so any second thing
     # that needed the append slot would have silently replaced the first.
-    append_parts = [_NEXT_ACTIONS_CONTRACT]
+    append_parts = [_NEXT_ACTIONS_CONTRACT, _DENIAL_PROMPT]
     if restore_ctx:
         append_parts.append(restore_ctx)
     # Field-guarded like `hooks`/`can_use_tool` above: a sandbox image older
@@ -4586,6 +4974,21 @@ async def _real_agent_loop(
         HookMatcher(matcher="Bash", hooks=[_stop_expired_bash], timeout=10)
     ]
 
+    async def _note_blocked_site(input_data, tool_use_id, context):
+        event = str(input_data.get("hook_event_name") or "PostToolUse")
+        outcome = input_data.get("error") if event == "PostToolUseFailure" else input_data.get("tool_response")
+        note = blocked_site_note(str(input_data.get("tool_name", "")), input_data.get("tool_input"), outcome)
+        if not note:
+            return {}
+        return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": note}}
+
+    if os.environ.get(_SITES_LINK_ENV, "").strip() and _browser_active():
+        browser_tools = f"mcp__{_BROWSER_MCP_SERVER_NAME}__.*"
+        for event in ("PostToolUse", "PostToolUseFailure"):
+            options_kwargs["hooks"].setdefault(event, []).append(
+                HookMatcher(matcher=browser_tools, hooks=[_note_blocked_site], timeout=10)
+            )
+
     async def _interrupt(client) -> bool:
         # interrupt() is a coroutine — an un-awaited call never reaches the
         # CLI and the turn keeps running (the historical cancel-does-nothing
@@ -4620,7 +5023,7 @@ async def _real_agent_loop(
         dropped_turn_ids: set[str] = set()
         facts = RunFacts()
         merge = TurnMerge()
-        current_model: str | None = None
+        current_model: object = spawn_model
 
         def _cancel_action(cancel: dict) -> str:
             """What a ``cancel`` frame does: ``interrupt`` the executing turn,
@@ -4711,22 +5114,32 @@ async def _real_agent_loop(
                 _emit({"type": "done"})
                 continue
 
+            requested_model = str(frame.get("model") or "").strip() or None
+            if requested_model != current_model:
+                model_error = await _switch_model(client, requested_model, sdk_transport_errors)
+                if model_error is not None:
+                    print("set_model failed", file=sys.stderr, flush=True)
+                    current_model = _MODEL_UNKNOWN
+                    _emit({"type": "error", "kind": "model_unavailable", "message": MODEL_UNAVAILABLE_MESSAGE})
+                    _emit({"type": "done", "completion": "not_submitted"})
+                    continue
+                current_model = requested_model
+
             text = frame.get("text", "")
             running_turn_id = frame.get("turn_id")
             mergeable = bool(frame.get("mergeable"))
-            follow_ups = _take_follow_ups(pending_frames, dropped_turn_ids) if mergeable else []
+            group = frame.get(MERGE_GROUP)
+            follow_ups = _take_follow_ups(pending_frames, dropped_turn_ids, group) if mergeable else []
             cut_short = merge.cut_short and mergeable
             if follow_ups or cut_short:
                 text = _merged_prompt([text, *(f.get("text", "") for f in follow_ups)], cut_short=cut_short)
             merge.cut_short = False
-            merge.begin(mergeable)
+            merge.begin(mergeable, group)
+            if mergeable:
+                _emit(_follow_up_taken([frame, *follow_ups]))
             turn_active = True
             facts.begin_turn(running_turn_id)
 
-            requested_model = str(frame.get("model") or "").strip() or None
-            if requested_model != current_model:
-                await client.set_model(requested_model)
-                current_model = requested_model
             await client.query(text)
 
             # Consume the turn as a concurrent task while this loop keeps
@@ -4818,7 +5231,7 @@ async def _real_agent_loop(
                         mid_action = _cancel_action(mid) if mid.get("type") == "cancel" else None
                         if mid_action == "drop":
                             dropped_turn_ids.add(mid["turn_id"])
-                            if merge.waiting and not _live_follow_ups(pending_frames, dropped_turn_ids):
+                            if merge.waiting and not _live_follow_ups(pending_frames, dropped_turn_ids, merge.group):
                                 if merge_task is not None and not merge_task.done():
                                     merge_task.cancel()
                                     merge.withdraw()
@@ -4859,7 +5272,7 @@ async def _real_agent_loop(
                         else:
                             # user_msg / _eof: keep for after the turn, in order.
                             pending_frames.append(mid)
-                            if mid.get("type") == "user_msg" and _all_user_msgs_mergeable(pending_frames):
+                            if mid.get("type") == "user_msg" and _all_user_msgs_mergeable(pending_frames, merge.group):
                                 merge.follow_up()
             finally:
                 # A turn that ends normally leaves this task parked on an
@@ -4896,7 +5309,7 @@ async def _real_agent_loop(
             # so the partial answer already streamed to the user gets saved
             # (Devin Review on #975).
             if merge.merged_away():
-                if _live_follow_ups(pending_frames, dropped_turn_ids):
+                if _live_follow_ups(pending_frames, dropped_turn_ids, merge.group):
                     _emit({"type": "turn_merged"})
                     merge.cut_short = True
                 else:
@@ -4912,17 +5325,22 @@ async def _real_agent_loop(
             running_turn_id = None
 
 
+UNRELATED_TASKS_NOTE = "Where my messages are separate, unrelated tasks, answer each in its own clearly headed part."
+MERGE_GROUP = "merge_group"
 FOLLOW_UP_CUT_SHORT_NOTE = (
     "[You were still answering my previous message when I sent this, so that answer was stopped before I saw it. "
-    "Answer everything I asked in one reply.]"
+    f"Answer everything I asked in one reply. {UNRELATED_TASKS_NOTE}]"
 )
-FOLLOW_UPS_QUEUED_NOTE = "[I sent these messages one after another. Answer them together in one reply.]"
-_USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens")
+FOLLOW_UPS_QUEUED_NOTE = (
+    f"[I sent these messages one after another. Answer them together in one reply. {UNRELATED_TASKS_NOTE}]"
+)
+_USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens", "cache_creation_1h_tokens")
 
 
 class TurnMerge:
     def __init__(self) -> None:
         self.mergeable = False
+        self.group: Any = None
         self.waiting = False
         self.answered = False
         self.cut_short = False
@@ -4931,8 +5349,9 @@ class TurnMerge:
         self.ready = asyncio.Event()
         self.carried = dict.fromkeys(_USAGE_KEYS, 0)
 
-    def begin(self, mergeable: bool) -> None:
+    def begin(self, mergeable: bool, group: Any = None) -> None:
         self.mergeable = mergeable
+        self.group = group
         self.waiting = False
         self.answered = False
         self.suppressed = None
@@ -4982,26 +5401,34 @@ class TurnMerge:
         return settled
 
 
-def _all_user_msgs_mergeable(frames: list[dict]) -> bool:
-    return all(f.get("mergeable") for f in frames if f.get("type") == "user_msg")
+def _joins(frame: dict, group: Any) -> bool:
+    return bool(frame.get("mergeable")) and frame.get(MERGE_GROUP) == group
 
 
-def _live_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> bool:
+def _all_user_msgs_mergeable(frames: list[dict], group: Any = None) -> bool:
+    return all(_joins(f, group) for f in frames if f.get("type") == "user_msg")
+
+
+def _live_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str], group: Any = None) -> bool:
     live = [f for f in pending_frames if f.get("type") == "user_msg" and f.get("turn_id") not in dropped_turn_ids]
-    return bool(live) and _all_user_msgs_mergeable(live)
+    return bool(live) and _all_user_msgs_mergeable(live, group)
 
 
-def _take_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> list[dict]:
+def _take_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str], group: Any = None) -> list[dict]:
     taken: list[dict] = []
     for frame in pending_frames:
         if frame.get("type") != "user_msg":
             continue
-        if not frame.get("mergeable") or frame.get("turn_id") in dropped_turn_ids:
+        if not _joins(frame, group) or frame.get("turn_id") in dropped_turn_ids:
             break
         taken.append(frame)
     for frame in taken:
         pending_frames.remove(frame)
     return taken
+
+
+def _follow_up_taken(frames: list[dict]) -> dict:
+    return {"type": "follow_up_taken", "turn_ids": [f["turn_id"] for f in frames if f.get("turn_id")]}
 
 
 def _merged_prompt(texts: list[str], *, cut_short: bool) -> str:
@@ -5077,6 +5504,7 @@ async def _consume_turn(
     # two new ones enter the system.
     cache_read_tokens = 0
     cache_creation_tokens = 0
+    cache_creation_1h_tokens = 0
     model = ""
     tool_calls_this_turn = 0
     budget_hit = False
@@ -5099,6 +5527,7 @@ async def _consume_turn(
             "tokens_out": tokens_out,
             "cache_read_tokens": cache_read_tokens,
             "cache_creation_tokens": cache_creation_tokens,
+            "cache_creation_1h_tokens": cache_creation_1h_tokens,
         }
         settled = merge.settle_usage(usage) if merge is not None else usage
         answer = {
@@ -5200,6 +5629,7 @@ async def _consume_turn(
                         # expensive.
                         "cache_read_tokens": cache_read_tokens,
                         "cache_creation_tokens": cache_creation_tokens,
+                        "cache_creation_1h_tokens": cache_creation_1h_tokens,
                         "model": model,
                     }
                 )
@@ -5275,10 +5705,17 @@ async def _consume_turn(
                 if piece:
                     _emit({"type": "token", "text": piece})
                     streamed_pieces.append(piece)
+                drafting = None if budget_hit else _stream_event_tool_start(msg.event)
+                if drafting is not None:
+                    _emit(drafting)
             continue
         if isinstance(msg, AssistantMessage):
             for block in msg.content:
                 if isinstance(block, TextBlock):
+                    if getattr(msg, "error", None) is not None and block.text.strip().lower().startswith(
+                        _PROMPT_TOO_LONG_MARKER
+                    ):
+                        continue
                     if not streamed_pieces:
                         _emit({"type": "token", "text": block.text})
                     collected_text.append(block.text)
@@ -5322,6 +5759,7 @@ async def _consume_turn(
                 tokens_out += msg.usage.get("output_tokens", 0)
                 cache_read_tokens += msg.usage.get("cache_read_input_tokens", 0)
                 cache_creation_tokens += msg.usage.get("cache_creation_input_tokens", 0)
+                cache_creation_1h_tokens += _hour_cache_writes(msg.usage) or 0
 
         elif isinstance(msg, UserMessage):
             # The SDK feeds tool results back as a UserMessage carrying
@@ -5366,6 +5804,9 @@ async def _consume_turn(
                 tokens_out = msg.usage.get("output_tokens", tokens_out)
                 cache_read_tokens = msg.usage.get("cache_read_input_tokens", cache_read_tokens)
                 cache_creation_tokens = msg.usage.get("cache_creation_input_tokens", cache_creation_tokens)
+                hour_writes = _hour_cache_writes(msg.usage)
+                if hour_writes is not None:
+                    cache_creation_1h_tokens = hour_writes
             # ResultMessage signals turn end; receive_response() stops after it.
             # Content prefers the consolidated TextBlocks (canonical);
             # falls back to the streamed deltas should an SDK build omit
@@ -5375,6 +5816,8 @@ async def _consume_turn(
             # boundaries into mid-word runs ("…znovu:Z MCP pull…" in the
             # persisted history). Deltas keep "" — they are sub-block
             # fragments of one segment.
+            if _result_context_exhausted(msg):
+                _emit({"type": "error", "kind": "context_exhausted", "message": CONTEXT_EXHAUSTED_MESSAGE})
             _settle_answer()
             answered = True
     if budget_hit and not stream_abandoned:
@@ -5406,6 +5849,7 @@ async def _start_relay() -> int:
     # has pip-installed the uploaded wheel, so this MUST run after that step
     # (see amain()). Importing at module scope crashed the runner at startup.
     from app.chat.relay import Relay
+    from src.data_apps.code_store import AGENT_GIT_EMAIL, AGENT_GIT_NAME
 
     real_server = os.environ.get("AGNES_SERVER", "").strip()
     _relay = Relay(server_url=real_server)
@@ -5430,6 +5874,9 @@ async def _start_relay() -> int:
     # Set here rather than derived in the skill so there is one definition of
     # where the relay lives. (Devin Review on #1252.)
     os.environ["AGNES_SERVER_BASE"] = f"http://127.0.0.1:{port}"
+    for role in ("AUTHOR", "COMMITTER"):
+        os.environ[f"GIT_{role}_NAME"] = AGENT_GIT_NAME
+        os.environ[f"GIT_{role}_EMAIL"] = AGENT_GIT_EMAIL
     os.environ["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{port}/anthropic"
     os.environ["ANTHROPIC_API_KEY"] = "sk-dummy-broker"
     # Vertex mode (AGNES_LLM_PROVIDER=vertex, set by the manager from
@@ -5528,14 +5975,9 @@ def _elapsed_ms(started_ns: int) -> float:
     return round(max(0, time.monotonic_ns() - started_ns) / 1_000_000, 3)
 
 
-def _relay_protocol_version(harness: str, expected: int | None) -> int:
-    from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
+def _relay_protocol_version(harness: str) -> int:
     from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION, RELAY_PROTOCOL_VERSION
 
-    if expected == FAST_CONVERSATION_PROTOCOL_VERSION:
-        if harness != "copilot":
-            raise ValueError("The fixed conversation contract requires the Copilot engine")
-        return FAST_CONVERSATION_PROTOCOL_VERSION
     return COPILOT_ROUTING_PROTOCOL_VERSION if harness == "copilot" else RELAY_PROTOCOL_VERSION
 
 
@@ -5549,7 +5991,6 @@ async def amain() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--session-id", required=True)
     parser.add_argument("--expected-cli-wheel-sha256")
-    parser.add_argument("--expected-relay-protocol", type=int, choices=(2, 3, 4))
     arguments = parser.parse_args()
 
     workdir = Path(os.environ.get("AGNES_WORKDIR", os.getcwd()))
@@ -5573,12 +6014,17 @@ async def amain() -> None:
         # `pip install --no-deps <uploaded wheel>` — it hits no network and
         # needs no broker. The relay only has to be up before the AGENT
         # subprocess spawns (`claude`, `agnes mcp`), which come further below.
-        _install_agnes_cli(
-            copilot_diagnostics,
-            expected_wheel_sha256=(
-                arguments.expected_cli_wheel_sha256 if os.environ.get("AGNES_HARNESS") == "copilot" else None
-            ),
-        )
+        try:
+            _install_agnes_cli(
+                copilot_diagnostics,
+                expected_wheel_sha256=(
+                    arguments.expected_cli_wheel_sha256 if os.environ.get("AGNES_HARNESS") == "copilot" else None
+                ),
+            )
+        except Exception:
+            if os.environ.get("AGNES_ON_COMPUTER") == "1" and _disk_full():
+                _emit({"type": "error", "kind": "computer_disk_full"})
+            raise
         # Now start the in-sandbox loopback relay and repoint this process's env
         # at it, before any CLI/MCP agent subprocess spawn — the real agent
         # loop's `claude` spawn and `_agnes_mcp_servers()`'s `agnes mcp` spawn
@@ -5607,7 +6053,9 @@ async def amain() -> None:
         # prefix), so it 401'd behind a `check=False` subprocess (#1552). After
         # the CLI install; before the reader attaches, for the same fd-0 reason.
         installed_plugins = (
-            _register_workspace_marketplace(workdir) if os.environ.get("AGNES_HARNESS") != "copilot" else []
+            _register_workspace_marketplace(workdir)
+            if os.environ.get("AGNES_HARNESS") != "copilot"
+            else _shipped_marketplace_names(workdir)
         )
         # Best-effort, detached warm-up of any dependency a just-installed
         # skill declares (#1977) — scheduled, never awaited, so a slow or
@@ -5616,7 +6064,7 @@ async def amain() -> None:
 
     loop_fn = _select_harness(os.environ.get("AGNES_HARNESS")) if not fake_agent else None
     resolved_harness = next((name for name, fn in _harness_registry().items() if fn is loop_fn), "fake")
-    version = _relay_protocol_version(resolved_harness, arguments.expected_relay_protocol)
+    version = _relay_protocol_version(resolved_harness)
     if copilot_diagnostics is not None:
         copilot_diagnostics["runner_ready_ms"] = _elapsed_ms(runner_origin_ns)
     _emit(
@@ -5638,16 +6086,8 @@ async def amain() -> None:
         enabled=os.environ.get("AGNES_APPROVALS", "on").lower() not in ("off", "0", "false"),
         timeout_seconds=float(os.environ.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "300")),
         stop_signal=stop_signal,
+        timeout_reply=os.environ.get(TIMEOUT_REPLY_ENV, ""),
     )
-    # Its OWN knob, and no longer the approval one. The old shape shared it
-    # on the reasoning that both bound "how long a tool call may wait on a
-    # human" — true, but the two waits want opposite answers. An approval
-    # holds a tool call that is trying to CHANGE something, so five minutes
-    # with nobody watching is long enough and denying is the safe outcome. A
-    # question holds a tool call whose entire purpose is to wait for the
-    # person, and five minutes is how long it takes to get a coffee: the
-    # kai-agent engine does not bound an interactive tool at all, and Agnes
-    # bounds it only because a parked sandbox costs money.
     question_gate = QuestionGate(
         _emit,
         timeout_seconds=float(os.environ.get("AGNES_QUESTION_TIMEOUT_SECONDS", "1800")),
@@ -5672,14 +6112,17 @@ async def amain() -> None:
                 gate=gate,
                 question_gate=question_gate,
                 stop_signal=stop_signal,
-                **(
-                    {"diagnostics": copilot_diagnostics, "fast_conversation": version == 4}
-                    if resolved_harness == "copilot"
-                    else {}
-                ),
+                **({"diagnostics": copilot_diagnostics} if resolved_harness == "copilot" else {}),
             )
         except Exception as exc:
-            _emit({"type": "error", "kind": "runner_exception", "message": str(exc)})
+            _emit(
+                {
+                    "type": "error",
+                    "kind": "runner_exception",
+                    "message": str(exc),
+                    "exception_type": type(exc).__name__,
+                }
+            )
             raise
 
 

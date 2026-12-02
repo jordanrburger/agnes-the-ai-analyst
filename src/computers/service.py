@@ -14,12 +14,13 @@ from urllib.parse import quote
 from urllib.request import getproxies
 
 import httpx
+from sqlalchemy.exc import IntegrityError
 
 from app.chat.audit import write_audit
 from app.chat.workdir import user_root_dir
-from app.instance_config import get_instance_id
+from app.instance_config import get_instance_brand, get_instance_id
 from app.version import APP_VERSION
-from src.computers.config import enabled, settings
+from src.computers.config import browser_enabled, enabled, settings
 from src.computers.errors import ComputerError
 from src.computers.runner_client import (
     ComputersRunnerClient,
@@ -123,6 +124,19 @@ def _image(client: ComputersRunnerClient | None, kind: str) -> str:
         return wanted
     with _runner_errors():
         published = [str(alias) for alias in client.probe().get("images") or []]
+    return _published_image(published, wanted, kind)
+
+
+def image_published(probe: dict) -> bool:
+    s = settings()
+    if s.image_pinned:
+        return True
+    kind = s.kind if s.kind in ("vm", "container") else ("vm" if probe.get("kvm") else "container")
+    published = [str(alias) for alias in probe.get("images") or []]
+    return _published_image(published, _flavour(s.image, kind), kind) in published
+
+
+def _published_image(published: list[str], wanted: str, kind: str) -> str:
     if wanted in published:
         return wanted
     release = _release(APP_VERSION)
@@ -148,22 +162,20 @@ def ensure_default(owner_user_id: str) -> dict:
     existing = computers_repo().get_default(owner_user_id)
     if existing is not None:
         return existing
-    row = _new_row(owner_user_id, DEFAULT_NAME, settings().kind, True)
+    try:
+        row = _new_row(owner_user_id, DEFAULT_NAME, settings().kind, True)
+    except IntegrityError:
+        raced = computers_repo().get_default(owner_user_id)
+        if raced is None:
+            raise
+        return raced
     _audit("computer.create", row, default=True)
     return row
 
 
 def create(owner_user_id: str, name: str, kind: str | None = None) -> dict:
     _require_enabled()
-    taken = len(computers_repo().list_for_owner(owner_user_id))
-    if computers_repo().get_default(owner_user_id) is None:
-        taken += 1
-    if taken >= settings().max_per_owner:
-        raise ComputerError(
-            409,
-            "computer_limit_per_owner",
-            f"You can have at most {settings().max_per_owner} computers.",
-        )
+    _check_limit(owner_user_id)
     wanted = kind or settings().kind
     if wanted not in ("auto", "vm", "container"):
         raise ComputerError(409, "computer_kind_unavailable", f"Unknown computer kind {wanted}.")
@@ -201,35 +213,89 @@ def _spec(computer: dict, image: str) -> dict:
         "env": env,
         "shares": [{"source": str(root), "path": str(root), "readonly": False}],
         "labels": {"computer": computer["id"], "owner": computer["owner_user_id"], "instance": get_instance_id()},
+        "brand": get_instance_brand(),
+        "launcher": browser_enabled(),
     }
+
+
+def _capacity_error() -> ComputerError:
+    s = settings()
+    return ComputerError(
+        409,
+        "computer_capacity",
+        f"The host that runs computers is already running {s.max_running} of them, as many as it allows. One "
+        f"starts again when another has been idle for {s.idle_stop_minutes} minutes, or an admin can raise the limit.",
+    )
 
 
 def _check_capacity() -> None:
     s = settings()
+    if s.max_running <= 0:
+        return
     active = [c for c in computers_repo().list_all() if c["status"] in ("starting", "running")]
     if len(active) >= s.max_running:
-        raise ComputerError(
-            409,
-            "computer_capacity",
-            f"All {s.max_running} computers are running; one starts again when another has been idle "
-            f"for {s.idle_stop_minutes} minutes.",
-        )
+        raise _capacity_error()
 
 
 def _admit(computer_id: str) -> dict:
     s = settings()
+    if s.max_running <= 0:
+        return _update(computer_id, status="starting")
     try:
         row = computers_repo().admit_start(computer_id, s.max_running)
     except KeyError:
         raise ComputerError(404, "computer_not_found", "That computer no longer exists.") from None
     if row is None:
-        raise ComputerError(
-            409,
-            "computer_capacity",
-            f"All {s.max_running} computers are running; one starts again when another has been idle "
-            f"for {s.idle_stop_minutes} minutes.",
-        )
+        raise _capacity_error()
     return row
+
+
+def _limit_error() -> ComputerError:
+    limit = settings().max_per_owner
+    return ComputerError(
+        409,
+        "computer_limit_per_owner",
+        f"You have reached your limit of {limit} {'computer' if limit == 1 else 'computers'}. An admin can raise it.",
+    )
+
+
+def _check_limit(owner_user_id: str) -> None:
+    taken = len(computers_repo().list_for_owner(owner_user_id))
+    if computers_repo().get_default(owner_user_id) is None:
+        taken += 1
+    if taken >= settings().max_per_owner:
+        raise _limit_error()
+
+
+def start_failure_message(code: str) -> str:
+    if code == "computer_capacity":
+        return (
+            "Your computer could not start: the host that runs computers is already running as many as it allows. "
+            "Try again once one of them has gone to sleep, or ask an admin to raise the limit."
+        )
+    if code == "computers_runner_unavailable":
+        return (
+            "Your computer could not start: the host that runs computers is not reachable right now. "
+            "Try again in a few minutes, and tell an admin if it keeps happening."
+        )
+    if code == "computer_not_ready":
+        return "Your computer did not get ready in time. Try again in a minute."
+    if code == "computer_plugins_not_cleared":
+        return (
+            "Your computer could not be prepared with your current plugins. Try again in a minute, "
+            "and tell an admin if it keeps happening."
+        )
+    if code == "computer_limit_per_owner":
+        return f"Your computer could not start: {_limit_error().message}"
+    if code == "computer_disk_full":
+        return (
+            "Your computer could not start: its disk is full. Delete files you no longer need on it, or tell an admin "
+            "so they can make room on the host; your messages and its home folder are kept."
+        )
+    return (
+        "Your computer could not start. Open it on the Computers page to check it, then try again; "
+        "tell an admin if it keeps failing."
+    )
 
 
 def start(computer: dict) -> dict:
@@ -247,13 +313,16 @@ def start(computer: dict) -> dict:
         with _runner_errors():
             result = client.up(row["incus_name"], spec)
     except ComputerError as exc:
-        if exc.code == "computers_runner_error":
+        if exc.code != "computers_runner_error":
+            _update(row["id"], status=previous)
+            raise
+        if not _runs_anyway(client, row["incus_name"]):
             current = computers_repo().get(row["id"])
             if current is None or current["status"] != "running":
                 _update(row["id"], status="error")
-        else:
-            _update(row["id"], status=previous)
-        raise
+            raise
+        logger.warning("computer %s: start reported %s but the machine runs", row["id"], exc.message)
+        result = {}
     _forget_browser_check(row["id"])
     fields: dict[str, Any] = {"status": "running"}
     if result.get("launched"):
@@ -262,6 +331,13 @@ def start(computer: dict) -> dict:
     computers_repo().touch(row["id"])
     _audit("computer.start", row)
     return row
+
+
+def _runs_anyway(client: ComputersRunnerClient, name: str) -> bool:
+    try:
+        return client.status(name).get("state") == "running"
+    except (ComputersRunnerError, ComputersRunnerUnavailable):
+        return False
 
 
 def _forget_browser_check(computer_id: str) -> None:
@@ -510,26 +586,20 @@ def _pool_free_gb() -> float | None:
     return float(free) if isinstance(free, int | float) and not isinstance(free, bool) else None
 
 
-def _no_room(owner_user_id: str) -> str | None:
-    s = settings()
-    taken = len(computers_repo().list_for_owner(owner_user_id))
-    if computers_repo().get_default(owner_user_id) is None:
-        taken += 1
-    if taken >= s.max_per_owner:
-        return f"the owner has {s.max_per_owner} computers, the limit, counting My computer"
+POOL_FULL_GB = 2.0
+
+
+def pool_out_of_room() -> bool:
     free = _pool_free_gb()
-    if free is not None and free < s.pool_min_free_gb:
-        return f"the storage pool has {free} GiB free, below {s.pool_min_free_gb} GiB"
-    return None
+    return free is not None and free < POOL_FULL_GB
 
 
-def _make_own(agent: dict, owner_user_id: str) -> dict | None:
-    name = agent.get("name") or AGENT_NAME
-    reason = _no_room(owner_user_id)
-    if reason is not None:
-        logger.debug("agent %s gets no computer of its own: %s", agent["id"], reason)
-        return None
-    row = _new_row(owner_user_id, name, settings().kind, False)
+def _make_own(agent: dict, owner_user_id: str) -> dict:
+    _check_limit(owner_user_id)
+    free = _pool_free_gb()
+    if free is not None and free < settings().pool_min_free_gb:
+        raise ComputerError(409, "computer_no_room", "There is no room on this server for another computer.")
+    row = _new_row(owner_user_id, agent.get("name") or AGENT_NAME, settings().kind, False)
     _audit("computer.create", row, agent_id=agent["id"], for_agent=True)
     return row
 
@@ -545,13 +615,7 @@ def ensure_agent_computer(agent: dict, owner_user_id: str) -> dict:
     existing = _assigned(agent["id"], owner_user_id)
     if existing is not None:
         return existing
-    if agent.get("is_default"):
-        return ensure_default(owner_user_id)
-    row = _make_own(agent, owner_user_id)
-    if row is None:
-        return ensure_default(owner_user_id)
-    assign(agent["id"], row["id"], owner_user_id)
-    return row
+    return ensure_default(owner_user_id)
 
 
 def own_computer(agent: dict, owner_user_id: str) -> dict:
@@ -562,8 +626,6 @@ def own_computer(agent: dict, owner_user_id: str) -> dict:
     if current is not None and source == "own" and not current["is_default"]:
         return current
     row = _make_own(agent, owner_user_id)
-    if row is None:
-        raise ComputerError(409, "computer_no_room", "There is no room on this server for another computer.")
     assign(agent["id"], row["id"], owner_user_id)
     return row
 
@@ -572,14 +634,7 @@ def computer_for_run(agent: dict | None, person_user_id: str) -> dict | None:
     if not enabled():
         return None
     if agent is not None and agent.get("owner_user_id") == person_user_id:
-        computer = _assigned(agent["id"], person_user_id)
-        if computer is not None:
-            return computer
-        if computers_repo().assignment(agent["id"]) is None and not agent.get("is_default"):
-            try:
-                return ensure_agent_computer(agent, person_user_id)
-            except ComputerError as exc:
-                logger.debug("agent %s gets no computer of its own: %s", agent["id"], exc.code)
+        return ensure_agent_computer(agent, person_user_id)
     return computers_repo().get_default(person_user_id)
 
 
@@ -614,9 +669,9 @@ def view_url(computer: dict, path: str = "") -> str:
     if any(ch in path for ch in ("\\", "?", "#", "\x00", "%")) or any(segment in (".", "..") for segment in segments):
         raise ComputerError(400, "bad_view_path", "That is not a valid screen path.")
     port = VIEW_PORT
-    from src.computers.config import screens_enabled
+    from src.computers.config import browser_enabled
 
-    if screens_enabled():
+    if browser_enabled():
         from src.computers.screens import view_port_index
 
         index, rest = view_port_index(path)

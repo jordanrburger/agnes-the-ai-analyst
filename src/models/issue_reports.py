@@ -130,6 +130,8 @@ TRACKER_ATTACHMENT_ID_RE = re.compile(r"\A[0-9]{1,128}\Z")
 
 WIRE_UPLOAD_MAX_BYTES = 3_500_000
 
+MAX_UPLOADS_PER_COMMENT = 5
+
 ISSUE_NUMBER_SEQ = Sequence("issue_reports_number_seq")
 
 
@@ -335,6 +337,7 @@ class IssueComment(Base):
     #: of this comment is running and every other defers. A lease, so a
     #: delivery that dies without releasing it stops blocking once it lapses.
     delivery_claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    automated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
     __table_args__ = (
         Index("idx_issue_comments_issue_created", "issue_id", "created_at"),

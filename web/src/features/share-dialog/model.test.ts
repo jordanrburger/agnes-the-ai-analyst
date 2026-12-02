@@ -15,11 +15,13 @@ import {
   newModel,
   peopleBody,
   removePerson,
+  savedAudience,
   savedToast,
   setGroupEnds,
   setPersonEnds,
   setPersonLevel,
   sharingSaveError,
+  withArrivals,
 } from './model'
 
 const GROUPS = [
@@ -218,6 +220,80 @@ describe('access end dates in the artifact dialog', () => {
     expect(needsSharingSave(m)).toBe(false)
   })
 
+  it('takes in people granted while the dialog is open without marking a change', () => {
+    const later = {
+      ...STATE,
+      users: [
+        ...STATE.users,
+        { user_id: 'u3', email: 'olga@x.io', name: 'Olga', level: 'contribute', ends_at: null },
+      ],
+    }
+    const m = withArrivals(open(), later)
+    expect(m.people.map((p) => p.name)).toEqual(['Ana', 'Olga'])
+    expect(needsSharingSave(m)).toBe(false)
+    const removed = removePerson(open(), 'u1')
+    expect(withArrivals(removed, STATE)).toEqual(removed)
+  })
+
+  it('refreshes the role and end of a person nobody touched here', () => {
+    const later = {
+      ...STATE,
+      users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'manage', ends_at: null }],
+    }
+    const m = withArrivals(open(), later)
+    expect(m.people[0]).toMatchObject({ level: 'manage', endsAt: null })
+    expect(m.peopleAtOpen[0]).toMatchObject({ level: 'manage', endsAt: null })
+    expect(needsSharingSave(m)).toBe(false)
+    expect(peopleBody(setPersonLevel(m, 'u1', 'read'))).toEqual([
+      { email: 'ana@x.io', level: 'read' },
+    ])
+  })
+
+  it("keeps the person's local edits when the stored access changes", () => {
+    const later = {
+      ...STATE,
+      users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'manage', ends_at: null }],
+    }
+    const edited = setPersonLevel(open(), 'u1', 'contribute')
+    const m = withArrivals(edited, later)
+    expect(m.people[0]?.level).toBe('contribute')
+    expect(m.peopleAtOpen[0]?.level).toBe('manage')
+    const ended = setPersonEnds(open(), 'u1', null)
+    expect(withArrivals(ended, STATE)).toEqual(ended)
+  })
+
+  it('keeps what this dialog still wants when someone else changed the sharing', () => {
+    const mine = addPerson(
+      addPerson(addGroup(removePerson(open(), 'u1'), 'g_ops'), {
+        id: 'u2',
+        email: 'bo@example.test',
+        name: 'Bo',
+        level: 'manage',
+      }),
+      { id: 'u4', email: 'ed@example.test', name: 'Ed', level: 'read' },
+    )
+    const m = withArrivals(mine, {
+      group_ids: ['everyone'],
+      users: [
+        ...STATE.users,
+        { user_id: 'u2', email: 'bo@example.test', name: 'Bo', level: 'read', ends_at: null },
+        { user_id: 'u3', email: 'cy@example.test', name: 'Cy', level: 'contribute', ends_at: null },
+      ],
+      group_ends: {},
+      share_generation: 7,
+    })
+    expect(m.people.map((p) => [p.name, p.level])).toEqual([
+      ['Bo', 'manage'],
+      ['Ed', 'read'],
+      ['Cy', 'contribute'],
+    ])
+    expect(m.granted).toEqual(['everyone'])
+    expect(desiredGroupIds(m)).toEqual(['everyone', 'g_ops'])
+    expect(m.generation).toBe(7)
+    const stale = withArrivals(m, { ...STATE, share_generation: 6 })
+    expect(stale).toBe(m)
+  })
+
   it('sends only the group ends that changed, Everyone under its literal key', () => {
     const m = setGroupEnds(setGroupEnds(open(), 'g_fin', null), 'everyone', END)
     expect(groupEndsBody(m)).toEqual({ g_fin: null, everyone: END })
@@ -257,6 +333,75 @@ describe('access end dates in the artifact dialog', () => {
     )
     expect(sharingSaveError(403, { error: 'group_not_shareable' }, false)).toContain(
       'groups you are in',
+    )
+  })
+})
+
+describe('saved audience for Copy link', () => {
+  const open = (resourceType: string, state: Parameters<typeof newModel>[2]) =>
+    newModel({ resourceType, resourceId: 'r1' }, GROUPS, state)
+  const reach = { instanceName: 'Agnes', publicLinks: true, password: false }
+  const PAST = '2026-01-01T00:00:00Z'
+
+  it('describes the saved audience, never the draft', () => {
+    const m = open('artifact', { group_ids: ['g_fin'], users: [{ user_id: 'u1', name: 'Ann' }] })
+    const draft = applyAct(addGroup(m, 'g_legal'), 'remove', 'g_fin')
+    expect(savedAudience(draft, reach)).toBe(savedAudience(m, reach))
+  })
+
+  it('leaves out grants whose access has ended', () => {
+    const only = open('artifact', { group_ids: ['g_fin'] })
+    const ended = open('artifact', {
+      group_ids: ['g_fin', 'g_legal', 'everyone'],
+      users: [{ user_id: 'u1', name: 'Ann', ends_at: PAST }],
+      group_ends: { g_legal: { ends_at: PAST }, everyone: { ends_at: PAST } },
+    })
+    expect(savedAudience(ended, reach)).toBe(savedAudience(only, reach))
+  })
+
+  it('counts a data app collaborator as someone who can open the link', () => {
+    const app = open('data_app', {})
+    const withEditors = savedAudience(app, {
+      ...reach,
+      collaborators: { people: 0, groups: [{ id: 'g_ops', name: 'Ops' }] },
+    })
+    expect(withEditors).toContain('Ops')
+    expect(savedAudience(app, { ...reach, collaborators: null })).not.toBe(
+      savedAudience(app, { ...reach, collaborators: { people: 0, groups: [] } }),
+    )
+  })
+
+  it('counts groups by id, so a namesake counts and a group with two levels does not', () => {
+    const app = open('data_app', { group_ids: ['g_fin', 'g_legal'] })
+    const namesakes = (groups: { id: string; name: string }[]) =>
+      savedAudience(app, { ...reach, collaborators: { people: 0, groups } })
+    const sales = { id: 'g_sales', name: 'Sales' }
+    expect(namesakes([sales, { id: 'g_fin', name: 'Finance' }])).toBe(namesakes([sales]))
+    expect(namesakes([sales, { id: 'g_fin_synced', name: 'Finance' }])).not.toBe(namesakes([sales]))
+  })
+
+  it('names the owner unless the viewer is the owner', () => {
+    const m = open('artifact', { group_ids: ['g_fin'] })
+    const asOwner = savedAudience(m, { ...reach, owner: { name: 'Alice', you: true } })
+    const asEditor = savedAudience(m, { ...reach, owner: { name: 'Alice', you: false } })
+    expect(asOwner).not.toContain('Alice')
+    expect(asEditor).toContain('Alice')
+    expect(asEditor).not.toContain('You')
+    const solo = open('artifact', {})
+    expect(savedAudience(solo, { ...reach, owner: { name: 'Alice', you: false } })).toContain(
+      'Alice',
+    )
+    expect(savedAudience(solo, { ...reach, owner: { name: 'Alice', you: true } })).not.toContain(
+      'Alice',
+    )
+  })
+
+  it('names what a public link really needs on this instance', () => {
+    const link = open('artifact', { audience: 'public_link', group_ids: ['g_fin'] })
+    const grantsOnly = open('artifact', { group_ids: ['g_fin'] })
+    expect(savedAudience(link, { ...reach, password: true })).not.toBe(savedAudience(link, reach))
+    expect(savedAudience(link, { ...reach, publicLinks: false })).toBe(
+      savedAudience(grantsOnly, reach),
     )
   })
 })

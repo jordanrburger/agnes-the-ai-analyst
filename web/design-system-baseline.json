@@ -10,14 +10,8 @@
     "src/features/admin-server-config/connections/operations.tsx": {
       "label": 1
     },
-    "src/features/artifacts-filters/columns.tsx": {
-      "a": 1
-    },
     "src/features/certified-queries/CertifyForm.tsx": {
       "label": 1
-    },
-    "src/features/issues/attachmentPlaceholders.tsx": {
-      "a": 1
     },
     "src/features/knowledge-digests/columns.tsx": {
       "button": 2
@@ -79,7 +73,7 @@
   },
   "stylesheets": {
     "/admin/knowledge-digests": ["css/icon_btn.css", "css/knowledge_digests.css"],
-    "/admin/data-packages/{package_id}": ["css/section_card.css", "css/admin_package_detail.css"],
+    "/admin/data-packages/{package_id}": ["css/admin_package_detail.css"],
     "/admin/data-packages": [
       "css/filter_toolbar.css",
       "css/catalog_card.css",

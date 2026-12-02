@@ -33,7 +33,7 @@ const lintSchema = z.looseObject({
       z.looseObject({
         severity: z.string().nullish(),
         message: z.string().nullish(),
-        doc: z.string().nullish(),
+        doc_url: z.string().nullish(),
       }),
     )
     .nullish(),

@@ -11,6 +11,19 @@ COALESCED = "coalesced"
 UNAVAILABLE = "unavailable"
 SUPPRESSED_PRESENT = "suppressed_present"
 SUPPRESSED_RESOLVED = "suppressed_resolved"
+SUPPRESSED_PREFERENCE = "suppressed_preference"
+SUPPRESSED_BURST = "suppressed_burst"
+
+INBOX_PUSH_PENDING = "pending"
+INBOX_PUSH_DONE = "done"
+INBOX_EXCLUDED_KINDS = frozenset(
+    {"chat_approval", "chat_question", "computer_hand_request", "agent_schedule_attention"}
+)
+INBOX_QUIET_HOURS = 24
+CAPABILITY_STRUCTURED = "structured_v1"
+KNOWN_CAPABILITIES = frozenset({CAPABILITY_STRUCTURED})
+ALERT_EVERYTHING = "everything"
+ALERT_NEEDS_YOU = "needs_you"
 
 CLAIMED = "claimed"
 MISSING = "missing"
@@ -18,6 +31,7 @@ NOT_CLAIMABLE = "not_claimable"
 SUPERSEDED = "superseded"
 
 CLAIM_STALE_S = 300
+BURST_WINDOW_S = 60
 LEDGER_RETENTION = timedelta(days=30)
 PRUNE_BATCH = 500
 RECONCILE_AFTER_S = 60

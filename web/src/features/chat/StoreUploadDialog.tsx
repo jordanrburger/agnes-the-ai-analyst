@@ -1,4 +1,4 @@
-import { Button, Checkbox, FormGroup, Label, Link, RadioGroup } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, RadioGroup } from '@keboola/design'
 import { useState } from 'react'
 import { DialogShell } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -7,6 +7,8 @@ import type { ApiClient } from '../../api/client'
 import { STORE_ACCEPT, STORE_MAX_BYTES, storeError, storeHome, storeSavedCopy } from './uploadCopy'
 import { useStoreHomeLabel } from './useStoreHome'
 import { UploadDropZone } from './UploadDropZone'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const KINDS: readonly { kind: StoreKind; label: string; hint: string }[] = [
   { kind: 'skill', label: 'Skill', hint: 'Folder with SKILL.md' },
@@ -18,10 +20,12 @@ export const StoreUploadDialog = ({
   api,
   brand,
   onClose,
+  onSaved,
 }: {
   api: ApiClient
   brand: string
   onClose: () => void
+  onSaved?: (kind: StoreKind) => void
 }) => {
   const homeLabel = useStoreHomeLabel()
   const home = storeHome(homeLabel)
@@ -40,10 +44,12 @@ export const StoreUploadDialog = ({
       const saved = await uploadsApi(api).saveToStore({ file, kind, share }, stack)
       toast.success(storeSavedCopy(saved, homeLabel), { timeout: 6000 })
       onClose()
-      setTimeout(
-        () => window.open(`/library?new=${encodeURIComponent(saved.id)}`, '_blank', 'noopener'),
-        600,
-      )
+      if (onSaved) onSaved(kind)
+      else
+        setTimeout(
+          () => window.open(`/library?new=${encodeURIComponent(saved.id)}`, '_blank', 'noopener'),
+          600,
+        )
     } catch (failure: unknown) {
       setError(storeError(brand, failure, share))
     } finally {
@@ -61,7 +67,10 @@ export const StoreUploadDialog = ({
         <p>
           Drop a ZIP (or .skill file) and it lands in your {home.name}, private to you. It goes
           through the same automated validation as{' '}
-          <Link href="/store/new">the full upload page</Link>.
+          <AppLink href="/store/new" className={TEXT_LINK}>
+            the full upload page
+          </AppLink>
+          .
         </p>
       }
       actions={
@@ -81,7 +90,7 @@ export const StoreUploadDialog = ({
                 : 'Saving…'
               : share
                 ? 'Submit to Store'
-                : 'Save to Library'}
+                : `Save to ${home.name}`}
           </Button>
         </>
       }
@@ -116,7 +125,7 @@ export const StoreUploadDialog = ({
         onRejected={setError}
       />
       <Checkbox checked disabled description="Always. Private to you until you share it below.">
-        Save to my Library
+        Save to {home.yours}
       </Checkbox>
       <Checkbox
         checked={stack}

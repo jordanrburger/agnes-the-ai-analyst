@@ -261,6 +261,12 @@ def reference_refusal(
             ),
         }
     if qualified and is_admin:
+        if policied_by_target and target_key is not None:
+            from src.audit_context import note_admin_bypass
+
+            policied = policied_by_target.get(target_key)
+            if policied is not None and policied.get("id"):
+                note_admin_bypass(tables=[str(policied["id"])])
         return None
     if accessible is not None and row.get("id") not in accessible:
         return _databricks_access_denied(display)
@@ -397,8 +403,8 @@ def guardrail_inputs(
     display names (they diverge whenever ``id != name``), so the grant check
     keys on ``row["id"]`` while the SQL match keys on ``row["name"]``.
 
-    ``is_admin`` must already account for restricted principals: an agent or
-    co-session principal is never admin even when its owner is. The caller
+    ``is_admin`` must already account for restricted principals: an agent
+    principal is never admin even when its owner is. The caller
     resolves that; this function only consumes the answer.
     """
     from src.repositories import table_registry_repo

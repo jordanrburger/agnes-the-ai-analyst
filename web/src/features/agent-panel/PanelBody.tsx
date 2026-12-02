@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { builderRetired } from '../agents-list/model'
 import { Button } from '@keboola/design'
 import { AppLink, SidePanel, StateView } from '../../patterns'
 import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
@@ -7,8 +8,6 @@ import { useAgentPanelData, type AgentPanel, type AgentPanelApi, type PanelTab }
 import { InstructionsTab } from './InstructionsTab'
 import { SchedulesTab } from './SchedulesTab'
 import { TAB_LABEL, relationLine } from './model'
-import type { HandoffsApi } from '../agent-handoffs/api'
-import { HandoffsTab } from '../agent-handoffs/HandoffsTab'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { StandingApi } from '../personal-agent/standing'
 import { AboutTab } from './AboutTab'
@@ -19,7 +18,6 @@ export interface PanelApis {
   panel: AgentPanelApi
   schedules: AgentSchedulesApi
   standing: StandingApi
-  handoffs: HandoffsApi
 }
 
 export function PanelBody({
@@ -40,9 +38,12 @@ export function PanelBody({
   const [editing, setEditing] = useState(false)
   const loaded = query.data
   const settings = loaded?.personal_settings_path
-    ? { href: loaded.personal_settings_path, label: 'Agent settings' }
+    ? {
+        href: `${loaded.personal_settings_path}?${new URLSearchParams({ from: loaded.agent_id }).toString()}`,
+        label: 'Artifact watching',
+      }
     : loaded?.builder_path
-      ? { href: loaded.builder_path, label: 'Settings' }
+      ? { href: loaded.builder_path, label: builderRetired() ? 'Advanced settings' : 'Settings' }
       : null
   const builder = loaded?.personal_settings_path && loaded.builder_path ? loaded.builder_path : null
   const panel = (
@@ -66,7 +67,9 @@ export function PanelBody({
             </Button>
             {builder ? (
               <Button asChild variant="invisible" size="small">
-                <AppLink href={builder}>Open in the agent builder</AppLink>
+                <AppLink href={builder}>
+                  {builderRetired() ? 'Advanced settings' : 'Open in the agent builder'}
+                </AppLink>
               </Button>
             ) : null}
           </span>
@@ -86,7 +89,6 @@ export function PanelBody({
         panelApi={api.panel}
         schedules={api.schedules}
         standing={api.standing}
-        handoffs={api.handoffs}
         onEditing={setEditing}
       />
     </SidePanel>
@@ -100,7 +102,6 @@ function Body({
   panelApi,
   schedules,
   standing,
-  handoffs,
   onEditing,
 }: {
   query: { data?: AgentPanel; isPending: boolean; error: Error | null }
@@ -108,7 +109,6 @@ function Body({
   panelApi: AgentPanelApi
   schedules: AgentSchedulesApi
   standing: StandingApi
-  handoffs: HandoffsApi
   onEditing: (editing: boolean) => void
 }) {
   const [visited, setVisited] = useState<readonly PanelTab[]>([tab])
@@ -135,8 +135,6 @@ function Body({
         <div key={t} hidden={t !== tab}>
           {t === 'schedules' ? (
             <SchedulesTab api={schedules} agentId={panel.agent_id} active={t === tab} />
-          ) : t === 'handoffs' ? (
-            <HandoffsTab api={handoffs} agentId={panel.agent_id} active={t === tab} />
           ) : t === 'instructions' ? (
             <InstructionsTab
               api={standing}

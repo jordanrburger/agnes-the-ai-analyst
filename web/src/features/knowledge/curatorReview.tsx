@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
+import { autopilotOn, HELD_FOR_PEOPLE } from '../improvement/autopilot'
 import { CheckMark } from '../improvement/CheckMark'
 import { proposalPath } from '../improvement/paths'
 import { improvementApi } from '../improvement/api'
@@ -183,6 +184,8 @@ export const freshProposals = (
       !(p.conflict_item_ids ?? []).some((id) => itemIds.has(id)),
   )
 
+const HELD_LEAD =
+  'Agnes decides new knowledge on its own. These wait for a person: they name an agreed metric or term, or widen an item that is already in use.'
 const LEAD = 'Agnes learned these from conversations. Nothing changes until you approve.'
 const CHECKED_LEAD =
   'Agnes learned these from conversations and checks each one. Approve the verified ones here. Open the others in Review to edit and re-check them, or reject them.'
@@ -229,14 +232,21 @@ export function NewToReview({
   itemIds: ReadonlySet<string>
 }) {
   const fresh = freshProposals(review.pending, itemIds)
+  const held = autopilotOn()
   if (fresh.length === 0) return null
   return (
     <section className="knowledge-review" aria-labelledby="knowledge-review-title">
       <h2 id="knowledge-review-title">
-        {`${pluralize(fresh.length, 'proposal')} waiting for you`}
+        {held ? HELD_FOR_PEOPLE : `${pluralize(fresh.length, 'proposal')} waiting for you`}
       </h2>
       <p className="knowledge-review__lead">
-        {!review.checks ? LEAD : review.canOpenReview ? CHECKED_LEAD : CHECKED_LEAD_NO_REVIEW}
+        {held
+          ? HELD_LEAD
+          : !review.checks
+            ? LEAD
+            : review.canOpenReview
+              ? CHECKED_LEAD
+              : CHECKED_LEAD_NO_REVIEW}
       </p>
       <ul className="topic-rows">
         {fresh.map((p) => (

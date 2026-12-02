@@ -8,7 +8,7 @@ React head covers it; a deliberate difference says "(decided: …)".
 ## Route and access
 
 - [x] Missing collection and one the caller cannot open both answer 404 `collection_not_found` — `readable_collection_by_slug`, entity `collection_by_slug`
-- [x] A restricted principal (agent or co-session token) gets the same 404 — `_refuse_restricted_principal`
+- [x] A restricted principal (agent token) gets the same 404 — `_refuse_restricted_principal`
 - [x] Browser title "{name} — Library — {instance}" — `block title`
 - [x] Back link from the server (`detail_back: collection` → Library), never hardcoded in the page — `_back`
 

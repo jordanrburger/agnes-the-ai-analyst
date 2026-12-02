@@ -10,6 +10,7 @@ from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYS
 TRANSCRIPT_RIGHT = "transcript_access"
 RESTRICTED_REPORT_LINE = "Restricted report: it was filed from a page that needs a right. Open it in Agnes."
 AUDIT_RIGHT = "audit_log_access"
+SIGNALS_TRACKER_SWITCH = "support_session_analysis_reports"
 
 RESTRICTED_PAGES: tuple[tuple[str, str], ...] = (
     ("/admin/sessions", TRANSCRIPT_RIGHT),
@@ -47,3 +48,13 @@ def withheld_from_sinks(row: Mapping[str, Any]) -> bool:
     from app.auth.super_admin import super_admin_mode
 
     return super_admin_mode()
+
+
+def withheld_from_tracker(row: Mapping[str, Any]) -> bool:
+    if row.get("source_surface") == SESSION_ANALYSIS_SIGNALS_SURFACE:
+        from app.switches import switch_value
+
+        policy = switch_value(SIGNALS_TRACKER_SWITCH)
+        if policy != "auto":
+            return policy == "withhold"
+    return withheld_from_sinks(row)

@@ -13,7 +13,7 @@ any signed-in user (spec §12: "catalogue readable by every signed-in user"),
 so 404 is reserved for a row that genuinely does not exist, and a
 non-owner's mutation attempt answers 403 (existence is not a secret here,
 unlike an artifact). Every mutation needs a PERSON: a restricted principal
-(agent, co-session or data-app viewer credential) answers ``403
+(agent or data-app viewer credential) answers ``403
 principal_not_supported`` — a design system has no grant a principal's
 intersection could carry, so acting as its person would be that person's
 full authority (review #4). Handlers are plain ``def`` so the database and

@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Literal
 from pydantic import BaseModel, Field, model_serializer
 
 from app.agent_looks import AgentAvatarLook, avatars_enabled, looks_for_agents
+from src.person_labels import DELETED_USER
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,7 @@ class AdminAgentPendingShare(BaseModel):
     group: str
     requested_by_email: str | None = None
     requested_by_owner: bool = False
+    requested_by_deleted: bool | None = None
     is_everyone: bool = False
     #: People the approval would reach: the group's members, or every person
     #: on the instance for Everyone. ``None`` when it could not be counted.
@@ -467,6 +469,7 @@ def build_inventory() -> Dict[str, Any]:
     taking the page down — the list of agents is the fact the admin came for.
     """
     from app.api.agents_builder_shared import _connection_ids, _decode, _hydrate_builder_axes
+    from app.auth.group_sources import group_labels
     from src.repositories import agents_repo, resource_grants_repo, user_groups_repo, users_repo
     from src.service_accounts import is_system_identity
 
@@ -488,7 +491,10 @@ def build_inventory() -> Dict[str, Any]:
     grants_by_agent: Dict[str, List[Dict[str, Any]]] = {}
     grants_known = True
     try:
-        groups = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all() or []}
+        groups = {
+            g["id"]: group_labels.display_name(g) or g.get("name") or g["id"]
+            for g in user_groups_repo().list_all() or []
+        }
         from src.grant_scopes import carrier_group_id
 
         everyone_carrier = carrier_group_id()
@@ -544,13 +550,15 @@ def build_inventory() -> Dict[str, Any]:
                 if req.get("resource_type") != "agent":
                     continue
                 gid = req.get("requested_group_id")
-                requester = users_by_id.get(str(req.get("requested_by") or "")) or {}
+                requester_id = req.get("requested_by")
+                requester = users_by_id.get(str(requester_id or ""))
                 pending_by_agent.setdefault(str(req.get("resource_id")), []).append(
                     {
                         "request_id": req["id"],
                         "group_id": gid,
-                        "group": EVERYONE_TARGET_LABEL if gid == carrier else groups.get(gid) or gid or "",
-                        "requested_by_email": requester.get("email") or req.get("requested_by"),
+                        "group": EVERYONE_TARGET_LABEL if gid == carrier else groups.get(str(gid)) or gid or "",
+                        "requested_by_email": requester.get("email") if requester is not None else None,
+                        "requested_by_deleted": requester is None if users_known and requester_id else None,
                         "requested_by_owner": req.get("requested_by")
                         == owner_by_agent.get(str(req.get("resource_id"))),
                         "is_everyone": gid == carrier,
@@ -657,7 +665,7 @@ def build_inventory() -> Dict[str, Any]:
                 "is_default": bool(raw.get("is_default")),
                 "owner_id": raw.get("owner_user_id"),
                 "owner_email": (owner or {}).get("email"),
-                "owner_name": (owner or {}).get("name") or (owner or {}).get("email") or raw.get("owner_user_id"),
+                "owner_name": (owner or {}).get("name") or (owner or {}).get("email"),
                 # `missing` — a SUCCESSFUL, exhaustive users read that lacks this
                 # owner id (a hard-deleted account); shown apart from
                 # `deactivated` because the two need different next steps.
@@ -737,12 +745,15 @@ def _iso(value: Any) -> str | None:
 
 
 def build_share_history(agent_id: str) -> Dict[str, Any]:
+    from app.auth.group_sources import group_labels
     from app.services.library_sharing import COVERED_BY_EVERYONE, closed_as_covered
     from src.grant_scopes import EVERYONE_TARGET_LABEL, carrier_group_id
     from src.repositories import audit_repo, share_requests_repo, use_pg, user_groups_repo, users_repo
 
     carrier = carrier_group_id()
-    groups = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all() or []}
+    groups = {
+        g["id"]: group_labels.display_name(g) or g.get("name") or g["id"] for g in user_groups_repo().list_all() or []
+    }
 
     def group_name(gid: str | None) -> str:
         if gid is None:
@@ -823,7 +834,7 @@ def build_share_history(agent_id: str) -> Dict[str, Any]:
     infos = users_repo().get_info_by_ids(actor_ids) if actor_ids else {}
     for uid in actor_ids:
         info = infos.get(uid) or {}
-        people[uid] = info.get("name") or info.get("email") or "a former user"
+        people[uid] = info.get("name") or info.get("email") or DELETED_USER
     for e in events:
         e["actor"] = person(e.pop("_actor_id", None))
     events.sort(key=lambda e: e.get("at") or "", reverse=True)

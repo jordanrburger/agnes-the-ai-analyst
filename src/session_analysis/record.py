@@ -147,6 +147,7 @@ class Message:
     role: str
     content: str
     by_other_person: bool = False
+    by_agent: bool = False
     author_user_id: str | None = None
     turn_id: str = ""
 
@@ -157,6 +158,7 @@ class ToolResult:
     output: str
     input: str = ""
     turn_id: str = ""
+    is_error: bool = False
 
 
 def tool_text(value: Any) -> str:
@@ -212,8 +214,11 @@ class ConversationRecord:
     unattended: bool = False
     last_turn_tool_names: tuple[str, ...] = ()
     run_end_reason: str | None = None
+    delivered_result: str | None = None
+    delivery_readiness: str | None = None
     tool_results: tuple[ToolResult, ...] = ()
     public_host: str | None = None
+    reattributed_prompts: int = 0
 
     @property
     def has_error(self) -> bool:

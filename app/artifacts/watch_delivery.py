@@ -9,9 +9,7 @@ Two job kinds (registered in ``app/worker/kinds.py``):
   in ONE go: a signed ``artifacts.changed`` POST for a URL channel, or ONE
   run of the user's agent for an agent channel.
 - ``artifact-watch-relay`` — when that agent run finishes, hands its answer
-  to where the channel says: an in-app notification (the answer itself is in
-  the user's session history either way), or the user's linked Telegram or
-  Slack, through the senders those bots already use.
+  to where the channel says.
 
 An agent run is dispatched exactly like a scheduled one
 (``app/api/agent_schedules.py``): an ``agent_response`` job whose
@@ -31,7 +29,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
@@ -46,6 +44,7 @@ TRIGGER = "artifact_watch"
 #: What one relayed message may carry. Telegram's hard limit is 4096; Slack
 #: renders far more but a digest answer longer than this belongs in the app.
 MAX_RELAY_CHARS = 3500
+GOOGLE_CHAT_RELAY_RETRIES = 3
 RELAY_DELIVERED = "delivered"
 RELAY_RETRY = "retry"
 RELAY_PERMANENT = "permanent"
@@ -236,7 +235,7 @@ def collect(changes: list[dict], user: dict) -> list[dict]:
                 "watch_id": change.get("watch_id"),
                 "artifact_id": pid,
                 "title": pub.get("title"),
-                "url": (svc.reader_urls(pub).get("url") if svc is not None else None),
+                "url": _preferred_url(svc, pub),
                 "kinds": change["kinds"],
                 "head_version": head,
                 "previous_version": previous,
@@ -357,7 +356,7 @@ def _post_digest(channel: dict, entries: list[dict], event_id: str) -> None:
 
 
 def _post(channel: dict, body: dict) -> None:
-    from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve
+    from app.chat.webhook_delivery import _post_status_to_pinned_ip, validate_and_resolve
 
     try:
         headers = auth_header.headers_for_send(auth_header.PURPOSE_CHANNEL, channel)
@@ -368,11 +367,11 @@ def _post(channel: dict, body: dict) -> None:
     except ValueError as exc:
         raise w.WatchDeliveryError(f"url refused at send time: {exc}") from None
     try:
-        ok = _post_to_pinned_ip(channel["url"], channel["signing_key"], pinned_ip, body, headers)
+        status = _post_status_to_pinned_ip(channel["url"], channel["signing_key"], pinned_ip, body, headers)
     except Exception as exc:  # noqa: BLE001 — a transport error is a failed delivery
         raise w.WatchDeliveryError(f"delivery failed: {type(exc).__name__}", retry=True) from None
-    if not ok:
-        raise w.WatchDeliveryError("the receiver did not answer 2xx", retry=True)
+    if not 200 <= status < 300:
+        raise w.WatchDeliveryError(w.receiver_status_error(status), retry=True)
 
 
 def deliver_expiry(payload: dict) -> None:
@@ -468,6 +467,26 @@ def send_slack(user_id: str, text: str, *, unfurl: bool = True) -> bool:
     return True
 
 
+_GOOGLE_CHAT_GONE = frozenset({"opted_out", "inactive", "not_in_directory", "inactive_in_workspace"})
+_GOOGLE_CHAT_WHY = {
+    "opted_out": "Google Chat messages are turned off in your notification settings",
+    "disabled": "Google Chat is turned off on this instance",
+    "not_configured": "Google Chat is not set up on this instance",
+    "key_invalid": "Google Chat is not set up on this instance",
+}
+
+
+def send_google_chat(user_id: str, text: str, request_id: str) -> tuple[str, str]:
+    from src.google_chat.sender import SENT, send_dm
+
+    result = send_dm(user_id, text, request_id=request_id)
+    if result.status == SENT:
+        return RELAY_DELIVERED, ""
+    logger.warning("artifact-watch: google_chat send to %s not delivered (%s)", user_id, result.reason)
+    why = _GOOGLE_CHAT_WHY.get(result.reason, "Agnes cannot reach you there")
+    return (RELAY_PERMANENT if result.reason in _GOOGLE_CHAT_GONE else RELAY_RETRY), why
+
+
 def notify_in_app(user_id: str, payload: dict) -> bool:
     from app.notifications import inbox_envelope, publish_notification
     from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
@@ -488,7 +507,32 @@ def notify_in_app(user_id: str, payload: dict) -> bool:
 
 def relay_agent_result(payload: dict) -> None:
     """``artifact-watch-relay`` — see the module docstring."""
-    relay_agent_result_outcome(payload)
+    if payload.get("attempt") and not _active(payload):
+        return
+    if relay_agent_result_outcome(payload) != RELAY_RETRY:
+        return
+    channel = _repo().get_channel(payload.get("channel_id") or "")
+    attempt = int(payload.get("attempt") or 0) + 1
+    if (
+        channel is None
+        or not channel.get("active")
+        or channel.get("deliver_to") != "google_chat"
+        or attempt > GOOGLE_CHAT_RELAY_RETRIES
+    ):
+        return
+    from src.repositories import jobs_repo
+
+    jobs_repo().enqueue(
+        w.RELAY_JOB_KIND,
+        {**payload, "attempt": attempt},
+        run_after=datetime.now(UTC) + timedelta(seconds=60 * 2**attempt),
+        idempotency_key=f"{w.RELAY_JOB_KIND}:{payload.get('job_id')}:{attempt}",
+    )
+
+
+def _active(payload: dict) -> bool:
+    channel = _repo().get_channel(payload.get("channel_id") or "")
+    return bool(channel and channel.get("active"))
 
 
 RELAY_SOURCES_READABLE = "readable"
@@ -561,12 +605,30 @@ def relay_agent_result_outcome(payload: dict) -> str:
             },
         )
         return RELAY_DELIVERED if stored else RELAY_RETRY
+    why = ""
     try:
-        sent = send_telegram(user_id, text) if deliver_to == "telegram" else send_slack(user_id, text)
+        if deliver_to == "google_chat":
+            outcome, why = send_google_chat(user_id, text, f"agnes-watch-{payload.get('job_id') or channel['id']}")
+        else:
+            sent = send_telegram(user_id, text) if deliver_to == "telegram" else send_slack(user_id, text)
+            outcome = RELAY_DELIVERED if sent else RELAY_RETRY
     except Exception:
         logger.warning("artifact-watch: relay to %s failed for channel %s", deliver_to, channel["id"], exc_info=True)
-        sent = False
-    if not sent:
-        _fail(channel["id"], f"could not deliver your agent's answer to {deliver_to.capitalize()}")
-        return RELAY_RETRY
-    return RELAY_DELIVERED
+        outcome = RELAY_RETRY
+    if ((job.get("payload_json") or {}).get("metadata") or {}).get("test"):
+        return outcome
+    if outcome != RELAY_DELIVERED:
+        name = w.SURFACE_NAMES.get(deliver_to, deliver_to)
+        _fail(channel["id"], f"could not deliver your agent's answer to {name}" + (f": {why}" if why else ""))
+        if outcome == RELAY_PERMANENT:
+            _repo().disable_channel(channel["id"])
+    elif deliver_to == "google_chat" and channel.get("failure_count"):
+        _repo().record_success(channel["id"], "delivered")
+    return outcome
+
+
+def _preferred_url(svc: Any, pub: dict) -> str | None:
+    if svc is None:
+        return None
+    urls = svc.reader_urls(pub)
+    return urls.get("share_url") or urls.get("url")

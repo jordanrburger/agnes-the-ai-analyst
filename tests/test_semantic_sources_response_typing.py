@@ -21,7 +21,7 @@ def _old_untyped(value: object) -> object:
 
 class TestSemanticSourceSummaryTyping:
     def test_a_fully_populated_row_round_trips_unchanged(self):
-        now = datetime(2026, 1, 1, 12, 30, 0)
+        now = datetime(2026, 1, 1, 12, 30, 0)  # noqa: DTZ001
         row = {
             "id": "ss_abc123456789",
             "kind": "connection",
@@ -54,8 +54,8 @@ class TestSemanticSourceSummaryTyping:
             "last_sync_at": None,
             "last_sync_status": None,
             "last_sync_error": None,
-            "created_at": datetime(2026, 1, 1),
-            "updated_at": datetime(2026, 1, 1),
+            "created_at": datetime(2026, 1, 1),  # noqa: DTZ001
+            "updated_at": datetime(2026, 1, 1),  # noqa: DTZ001
             "owned_model_count": None,
             "owned_model_source_ref": None,
             "scan_scope": None,

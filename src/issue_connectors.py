@@ -6,8 +6,8 @@ import re
 import secrets
 from collections.abc import Iterable, Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
-SWITCH = "issue_connectors"
 ID_PREFIX = "icn_"
 NAME_MAX_LENGTH = 80
 MAX_DOMAINS = 50
@@ -23,16 +23,12 @@ POSTER_NAME_MAX_LENGTH = 200
 REPORT_TITLE_MAX_LENGTH = 200
 DEFAULT_TITLE_MAX_LENGTH = 120
 BODY_MAX_LENGTH = 8000
+THREAD_URL_MAX_LENGTH = 2048
 CAP_WINDOW_SECONDS = 60
 BREAKER_WINDOW_SECONDS = 600
+SCREENSHOT_WAIT_SECONDS = 20.0
 
 _DOMAIN = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$")
-
-
-def connectors_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
 
 
 def new_connector_id() -> str:
@@ -70,13 +66,14 @@ def match_poster(connector: Mapping[str, Any], email: str | None) -> dict[str, A
     local, at, domain = address.rpartition("@")
     if not at or not local or domain not in (connector.get("match_email_domains") or ()):
         return None
-    from app.auth.access import is_user_admin
+    from app.auth.admin_gate import cap_subject
     from src.repositories import users_repo
     from src.service_accounts import is_person
 
     user = users_repo().get_by_email_ci(address)
-    if user is None or user.get("active") is False or not is_person(user) or is_user_admin(user["id"]):
+    if user is None or user.get("active") is False or not is_person(user):
         return None
+    cap_subject(user["id"])
     return user
 
 
@@ -134,8 +131,21 @@ def withheld_from_connectors(row: Mapping[str, Any]) -> bool:
 
 
 def requests_threads(*, source_surface: str, page_url: str | None) -> bool:
-    if source_surface == SOURCE_SURFACE:
-        return False
-    if withheld_from_connectors({"source_surface": source_surface, "page_url": page_url}):
-        return False
-    return connectors_on()
+    return source_surface != SOURCE_SURFACE and not withheld_from_connectors(
+        {"source_surface": source_surface, "page_url": page_url}
+    )
+
+
+def thread_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    parts = urlsplit(value)
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or any(ch.isspace() or not ch.isprintable() for ch in value)
+    ):
+        raise ValueError("thread_url must be an absolute https URL.")
+    return value

@@ -74,6 +74,7 @@ SCOPE_WITHHELD_TYPES: frozenset[str] = frozenset(
         "memory_item",
         "memory_domain_curation",
         "decision_domain",
+        "data_package_access_decision",
     }
 )
 
@@ -149,13 +150,14 @@ def carrier_group_id() -> str | None:
     ``None`` when the group is missing, which a caller must treat as "cannot
     write an everyone-grant" rather than substituting a group of its own.
     """
+    from src import refresh_auth_cache
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import user_groups_repo
     from src.request_memo import memoized
 
     def _lookup() -> str | None:
         try:
-            row = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+            row = refresh_auth_cache.group_by_name(user_groups_repo(), SYSTEM_EVERYONE_GROUP)
         except Exception:  # noqa: BLE001 - a missing carrier is not a crash
             return None
         return row["id"] if row else None
@@ -237,14 +239,16 @@ def grants_reaching_user(user_id: str) -> list:
     Reached through the repository factory, so neither half has to know which
     backend it is on.
     """
+    from app.auth.access import _reaches_everyone_scope
+    from app.auth.group_sources import group_labels
     from src.repositories import resource_grants_repo, user_group_members_repo
 
     memberships = user_group_members_repo().list_groups_with_meta_for_user(user_id) or []
-    by_gid = {m["group_id"]: m.get("name") or m["group_id"] for m in memberships}
+    by_gid = {m["group_id"]: group_labels.display_name(m) or m.get("name") or m["group_id"] for m in memberships}
     carrier = carrier_group_id()
 
     out: list = []
-    for row in resource_grants_repo().list_for_groups(list(by_gid)):
+    for row in resource_grants_repo().list_for_groups(list(by_gid), include_everyone=_reaches_everyone_scope(user_id)):
         if audience_id(row, carrier) == EVERYONE_TARGET_ID:
             out.append(
                 dict(

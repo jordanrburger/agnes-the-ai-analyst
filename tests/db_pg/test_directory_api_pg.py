@@ -24,12 +24,23 @@ def _client(tmp_path, monkeypatch, pg_engine):
     return client, admin_token
 
 
-def _import(client, token, rows, source="hr"):
+def _import(client, token, rows, source="hr", **extra):
     return client.put(
         f"/api/admin/directory/sources/{source}",
-        json={"generated_at": "2026-10-18T08:00:00Z", "rows": rows},
+        json={"generated_at": "2026-10-18T08:00:00Z", "rows": rows, **extra},
         headers=_auth(token),
     )
+
+
+def _departed():
+    from src.repositories import directory_repo
+
+    return [d["email"] for d in directory_repo().departed(50)[0]]
+
+
+def _people(client, token, source):
+    sources = client.get("/api/admin/directory/sources", headers=_auth(token)).json()["sources"]
+    return next((s["row_count"] for s in sources if s["source"] == source), None)
 
 
 class TestDirectoryImport:
@@ -75,13 +86,39 @@ class TestDirectoryImport:
         assert unit["sub_units"] == ["Data Platform"]
         assert unit["member_count"] == 2
         assert [m["email"] for m in unit["members"]] == ["admin@test.com"]
+        assert not {"direct_member_count", "direct_members", "status"} & {*unit, *unit["members"][0]}
 
         r = _import(client, admin_token, [{"email": "admin@test.com", "unit": "Leadership"}])
         assert r.status_code == 200, r.text
-        assert client.get("/api/directory/person", headers=_auth(analyst_token)).json()["in_directory"] is False
+        assert client.get("/api/directory/person", headers=_auth(analyst_token)).json()["in_directory"] is True
+        from src.repositories import directory_repo
+
+        departed, _ = directory_repo().departed(10)
+        assert sorted(d["email"] for d in departed) == ["analyst@test.com", "nobody@test.com"]
 
         sources = client.get("/api/admin/directory/sources", headers=_auth(admin_token)).json()["sources"]
         assert [(s["source"], s["row_count"], s["unmatched_count"]) for s in sources] == [("hr", 1, 0)]
+
+    def test_a_directory_name_names_people_without_one_and_an_account_name_wins(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        rows = [
+            {"email": "analyst@test.com", "name": "Anna Lytik", "unit": "Data", "manager_email": "nobody@test.com"},
+            {"email": "nobody@test.com", "name": "  Zoë Nováková ", "unit": "Data"},
+            {"email": "blank@test.com", "name": "   ", "unit": "Data"},
+        ]
+        assert _import(client, admin_token, rows).status_code == 200
+        analyst_token = create_access_token("analyst1", "analyst@test.com")
+
+        me = client.get("/api/directory/person", headers=_auth(analyst_token)).json()
+        assert (me["name"], me["manager"]["name"]) == ("Analyst", "Zoë Nováková")
+        blank = client.get("/api/directory/person", params={"email": "blank@test.com"}, headers=_auth(analyst_token))
+        assert blank.json()["name"] is None
+        unit = client.get("/api/directory/unit", params={"name": "Data"}, headers=_auth(analyst_token)).json()
+        assert [(m["email"], m["name"]) for m in unit["members"]] == [
+            ("analyst@test.com", "Analyst"),
+            ("blank@test.com", None),
+            ("nobody@test.com", "Zoë Nováková"),
+        ]
 
     def test_a_non_admin_cannot_import_and_an_unknown_person_is_404(self, tmp_path, monkeypatch, pg_engine):
         client, _ = _client(tmp_path, monkeypatch, pg_engine)
@@ -101,7 +138,12 @@ class TestDirectoryImport:
 
         r = _import(client, admin_token, [{"email": "analyst@test.com", "unit": "Sales", "unit_path": ["Engineering"]}])
         assert r.status_code == 422
-        assert r.json()["detail"] == {"error": "directory_rows_inconsistent", "emails": ["analyst@test.com"]}
+        detail = r.json()["detail"]
+        assert (detail["error"], detail["emails"], bool(detail["message"])) == (
+            "directory_rows_inconsistent",
+            ["analyst@test.com"],
+            True,
+        )
 
         r = _import(
             client,
@@ -131,6 +173,96 @@ class TestDirectoryImport:
         r = client.get("/api/directory/unit", params={"name": "Research / Development"}, headers=_auth(analyst_token))
         assert r.status_code == 200
         assert r.json()["unit_path"] == ["Research / Development"]
+
+
+class TestImportSafety:
+    def test_an_import_with_no_rows_is_refused_and_removes_nobody(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        assert _import(client, admin_token, [{"email": "analyst@test.com", "unit": "Data"}]).status_code == 200
+
+        for rows in ([], [{"email": "  "}]):
+            r = _import(client, admin_token, rows)
+            assert r.status_code == 409, r.text
+            detail = r.json()["detail"]
+            assert detail["error"] == "import_guard_not_accepted"
+            assert [g["code"] for g in detail["guards"]] == ["empty"]
+            dry = _import(client, admin_token, rows, dry_run=True)
+            assert dry.status_code == 200
+            assert [g["code"] for g in dry.json()["guards"]] == ["empty"]
+        assert _people(client, admin_token, "hr") == 1
+
+    def test_the_real_answer_names_who_left_and_the_dry_run_writes_nothing(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        first = [{"email": "analyst@test.com", "unit": "Data"}, {"email": "leaver@test.com", "unit": "Data"}]
+        body = _import(client, admin_token, first).json()
+        assert (body["added_count"], body["removed_count"], body["kept_count"], body["dry_run"]) == (2, 0, 0, False)
+
+        incoming = [{"email": "analyst@test.com", "unit": "Data"}, {"email": "newbie@test.com", "unit": "Data"}]
+        dry = _import(client, admin_token, incoming, dry_run=True)
+        assert dry.status_code == 200, dry.text
+        preview = dry.json()
+        assert preview["dry_run"] is True
+        assert (preview["would_add"], preview["would_remove"], preview["would_keep"]) == (1, 1, 1)
+        assert preview["would_remove_emails"] == ["leaver@test.com"]
+        assert preview["would_add_emails"] == ["newbie@test.com"]
+        assert preview["unmatched_count"] == 1
+        assert (preview["would_add_truncated"], preview["would_remove_truncated"]) == (False, False)
+        assert _people(client, admin_token, "hr") == 2
+        person = client.get("/api/directory/person", params={"email": "leaver@test.com"}, headers=_auth(admin_token))
+        assert person.json()["in_directory"] is True
+
+        real = _import(client, admin_token, incoming).json()
+        assert real["removed_count"] == 1
+        assert real["removed_emails"] == ["leaver@test.com"]
+        assert (real["added_count"], real["kept_count"]) == (1, 1)
+
+    def test_a_dry_run_validates_like_an_import(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        bad = [{"email": "analyst@test.com", "unit": "Sales", "unit_path": ["Engineering"]}]
+        assert _import(client, admin_token, bad, dry_run=True).status_code == 422
+        ok = [{"email": "analyst@test.com", "unit": "Data"}]
+        assert _import(client, admin_token, ok, source="admin", dry_run=True).status_code == 422
+        assert _import(client, admin_token, ok, source="sync:okta", dry_run=True).status_code == 422
+
+    def test_remove_source_hides_the_source_and_departs_its_people_with_the_grace_period(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        _import(client, admin_token, [{"email": "analyst@test.com", "unit": "Data"}], source="lms")
+        url = "/api/admin/directory/sources/lms"
+
+        assert client.delete(url, headers=_auth(analyst)).status_code == 403
+        r = client.delete(url, headers=_auth(admin_token))
+        assert r.status_code == 200, r.text
+        removal = r.json()
+        assert removal.pop("plan_id")
+        assert removal == {
+            "source": "lms",
+            "removed_count": 1,
+            "removed_emails": ["analyst@test.com"],
+            "removed_truncated": False,
+        }
+        assert _people(client, admin_token, "lms") is None
+        departed = _departed()
+        assert departed == ["analyst@test.com"]
+        _import(client, admin_token, [{"email": "analyst@test.com", "unit": "Data"}], source="lms")
+        assert _people(client, admin_token, "lms") == 1
+        assert _departed() == []
+        for reserved in ("admin", "sync:okta"):
+            r = client.delete(f"/api/admin/directory/sources/{reserved}", headers=_auth(admin_token))
+            assert r.status_code == 422
+            assert r.json()["detail"]["error"] == "directory_source_reserved"
+
+    def test_removing_a_source_keeps_a_person_another_source_holds_active(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        row = [{"email": "analyst@test.com", "unit": "Data"}]
+        _import(client, admin_token, row, source="lms")
+        _import(client, admin_token, row, source="hr")
+        assert client.delete("/api/admin/directory/sources/lms", headers=_auth(admin_token)).status_code == 200
+        assert client.delete("/api/admin/directory/sources/lms", headers=_auth(admin_token)).status_code == 404
+        assert _departed() == []
+        assert (_people(client, admin_token, "lms"), _people(client, admin_token, "hr")) == (None, 1)
 
 
 class TestDirectorySwitch:

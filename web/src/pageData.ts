@@ -1,4 +1,6 @@
 import type { ApiClient } from './api/client'
+import { currentIdentity, responseMatchesIdentity } from './api/identityChange'
+import { sessionFetch } from './api/sessionExpiry'
 import { type Bootstrap, BootstrapSchema, routeEntryFor } from './bootstrap'
 
 type PageFields = Partial<Bootstrap>
@@ -18,10 +20,91 @@ async function data<T>(answer: Promise<{ data?: T; response: Response }>): Promi
   return response.ok ? body : undefined
 }
 
+const ARTIFACT_SETTINGS_AGE_MS = 30_000
+const preparedArtifactSettings = new WeakMap<
+  ApiClient,
+  {
+    identity: string
+    startedAt: number
+    result: Promise<PageFields>
+  }
+>()
+
+declare global {
+  interface Window {
+    __agnesArtifactSettings?: {
+      identity: string
+      url: string
+      at: number
+      response: Promise<Response | null>
+    }
+  }
+}
+
+async function artifactsSettings(
+  api: ApiClient,
+  identity?: string,
+  early?: (request: Request) => Promise<Response>,
+): Promise<PageFields> {
+  const result = await api.GET('/api/page-data/artifacts', {
+    cache: identity ? 'no-store' : undefined,
+    fetch: early,
+  })
+  if (!result.response.ok || (identity && !responseMatchesIdentity(result.response, identity)))
+    return {}
+  return valid({ artifacts: result.data })
+}
+
+function freshArtifactSettings(api: ApiClient, identity: string) {
+  const prepared = preparedArtifactSettings.get(api)
+  if (
+    identity &&
+    prepared?.identity === identity &&
+    Date.now() - prepared.startedAt < ARTIFACT_SETTINGS_AGE_MS
+  )
+    return prepared
+}
+
+export function prepareArtifactSettings(api: ApiClient, identity: string): Promise<PageFields> {
+  const cached = freshArtifactSettings(api, identity)
+  if (cached) return cached.result
+  const result = artifactsSettings(api, identity).catch(() => ({}))
+  preparedArtifactSettings.set(api, { identity, startedAt: Date.now(), result })
+  return result
+}
+
+function adoptEarlyArtifactSettings(api: ApiClient): void {
+  const early = typeof window !== 'undefined' ? window.__agnesArtifactSettings : undefined
+  if (!early) return
+  delete window.__agnesArtifactSettings
+  if (!early.identity || currentIdentity() !== early.identity) return
+  const result = artifactsSettings(api, early.identity, async (request) => {
+    if (request.url === early.url && !request.headers.has('Authorization')) {
+      const response = await early.response
+      if (response) return response
+    }
+    return sessionFetch(request)
+  }).catch(() => ({}))
+  preparedArtifactSettings.set(api, { identity: early.identity, startedAt: early.at, result })
+}
+
+async function loadArtifactSettings(api: ApiClient): Promise<PageFields> {
+  adoptEarlyArtifactSettings(api)
+  const identity = currentIdentity()
+  const prepared = freshArtifactSettings(api, identity)
+  preparedArtifactSettings.delete(api)
+  if (prepared) {
+    const result = await prepared.result
+    if (result.artifacts && currentIdentity() === identity) return result
+  }
+  return artifactsSettings(api)
+}
+
 export const PAGE_LOADERS: Record<string, PageLoader> = {
   settings: {
     fields: ['settings'],
-    applies: (b, pathname) => b.user.id !== null && pathname.startsWith('/settings/'),
+    applies: (b, pathname) =>
+      b.user.id !== null && (pathname.startsWith('/settings/') || pathname === '/computers'),
     load: async (api) => ({ settings: await data(api.GET('/api/page-data/settings')) }),
   },
   memory_review: {
@@ -34,7 +117,7 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
   artifacts: {
     fields: ['artifacts'],
     applies: (_b, _pathname, entry) => ARTIFACT_GUARDS.has(entry?.guard ?? ''),
-    load: async (api) => ({ artifacts: await data(api.GET('/api/page-data/artifacts')) }),
+    load: loadArtifactSettings,
   },
   chat: {
     fields: [
@@ -48,8 +131,12 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'chat_stream_block_sealing',
       'chat_merge_follow_ups',
       'chat_quick_choices',
+      'chat_question_offers',
+      'chat_decision_offers',
+      'chat_message_max_chars',
     ],
-    applies: (_b, _pathname, entry) => entry?.guard === 'chat',
+    applies: (_b, pathname, entry) =>
+      entry?.guard === 'chat' || pathname.replace(/\/$/, '') === '/agents',
     load: async (api) => {
       const chat = await data(api.GET('/api/page-data/chat'))
       if (!chat) return {}
@@ -64,6 +151,9 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
         chat_stream_block_sealing: chat.stream_block_sealing,
         chat_merge_follow_ups: chat.merge_follow_ups,
         chat_quick_choices: chat.quick_choices,
+        chat_question_offers: chat.question_offers,
+        chat_decision_offers: 'decision_offers' in chat && chat.decision_offers === true,
+        chat_message_max_chars: chat.message_max_chars,
       }
     },
   },

@@ -292,6 +292,14 @@ def test_admin_verification_requests_queue_lists_requested_entities(fresh_db, mo
     assert [i["id"] for i in body["items"]] == ["e-req"]
     assert body["total"] == 1
 
+    def searched(q: str) -> list[str]:
+        r = client.get("/api/admin/store/verification-requests", params={"q": q}, cookies={"access_token": admin_sess})
+        assert r.status_code == 200, r.text
+        return [i["id"] for i in r.json()["items"]]
+
+    assert searched("ÁNNA ask") == ["e-req"]
+    assert searched("leave") == []
+
 
 def test_admin_verification_requests_queue_empty_when_disabled(fresh_db, monkeypatch):
     """`store.verification_enabled` off is a data-shape switch, not a backend

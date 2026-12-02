@@ -1,4 +1,5 @@
 import { FormGroup, Label, Textarea } from '@keboola/design'
+import { Check } from '@keboola/design/icons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -6,7 +7,7 @@ import { ConfirmAction } from '../../patterns'
 import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
 import { toast } from '../../patterns/toast'
 import { artifactDetailApi } from '../artifact-detail/api'
-import { invalidateTransfer, ownershipTransferApi, personName } from './api'
+import { firstName, invalidateTransfer, ownershipTransferApi, personName } from './api'
 import { transferError } from './errors'
 
 export const MESSAGE_MAX = 1000
@@ -17,15 +18,39 @@ export interface TransferDialogProps {
   ownerId: string | null | undefined
   open: boolean
   onClose: () => void
+  facts?: { brand: string }
+  initialPerson?: PersonOption | null
 }
 
-export function TransferDialog({ api, artifactId, ownerId, open, onClose }: TransferDialogProps) {
+const BODY =
+  'Nothing changes until the person you pick accepts. You stay on as an Editor. They take the artifact as it is when they accept. The artifact’s title and your message are sent to them by email and chat.'
+
+export function offerFacts(person: PersonOption | null, brand: string): string[] {
+  const who = person ? firstName(person) : 'the new owner'
+  const Who = person ? who : 'The new owner'
+  return [
+    `Nothing changes until ${who} accepts.`,
+    'You stay as an Editor.',
+    `${Who} takes it as it is when they accept, with its sharing and live data.`,
+    `${Who} gets the title and your message by email and in ${brand}.`,
+  ]
+}
+
+export function TransferDialog({
+  api,
+  artifactId,
+  ownerId,
+  open,
+  onClose,
+  facts,
+  initialPerson = null,
+}: TransferDialogProps) {
   const personId = useId()
   const messageId = useId()
   const queryClient = useQueryClient()
   const client = useMemo(() => ownershipTransferApi(api), [api])
   const people = useMemo(() => artifactDetailApi(api), [api])
-  const [person, setPerson] = useState<PersonOption | null>(null)
+  const [person, setPerson] = useState<PersonOption | null>(initialPerson)
   const [message, setMessage] = useState('')
   const search = useCallback(
     async (term: string): Promise<PersonOption[]> =>
@@ -55,7 +80,7 @@ export function TransferDialog({ api, artifactId, ownerId, open, onClose }: Tran
     <ConfirmAction
       open={open}
       title="Offer ownership"
-      body="Nothing changes until the person you pick accepts. You stay on as an Editor. They take the artifact as it is when they accept. The artifact’s title and your message are sent to them by email and chat."
+      body={facts ? undefined : BODY}
       confirmLabel="Send offer"
       busyLabel="Sending…"
       tone="primary"
@@ -92,6 +117,20 @@ export function TransferDialog({ api, artifactId, ownerId, open, onClose }: Tran
           onValueChange={setMessage}
         />
       </FormGroup>
+      {facts && (
+        <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1.5 tw:p-0">
+          {offerFacts(person, facts.brand).map((fact) => (
+            <li key={fact} className="tw:flex tw:items-start tw:gap-2 tw:text-sm">
+              <Check
+                aria-hidden
+                size={14}
+                className="tw:mt-0.5 tw:shrink-0 tw:text-muted-foreground"
+              />
+              {fact}
+            </li>
+          ))}
+        </ul>
+      )}
     </ConfirmAction>
   )
 }

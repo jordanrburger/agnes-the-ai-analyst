@@ -114,7 +114,7 @@ Slack secrets vault, there is no environment-variable path):
 - [ ] `/agnes` slash command responds within Slack's 3 s ACK window.
 - [ ] Buttons/interactivity dispatch (signature verification passes — wrong
       `SLACK_SIGNING_SECRET` fails closed with 401, not 500).
-- [ ] Same session reachable from web `/chat` (multi-sink co-presence).
+- [ ] Same session reachable from web `/chat` (multi-sink).
 
 ### MCP (incl. CRM passthrough)
 
@@ -183,7 +183,7 @@ Live instance, manual:
   at unit level (`tests/test_chat_docker_provider.py`) and against a live
   daemon only by the opt-in `tests/test_chat_docker_provider_daemon.py`
   (`-m docker`).
-- No Playwright coverage for co-presence, Slack deep-links, MCP-tool-in-chat,
+- No Playwright coverage for Slack deep-links, MCP-tool-in-chat,
   or the onboarding tour rendering.
 
 When asked to "verify X works", state which layer your evidence comes from

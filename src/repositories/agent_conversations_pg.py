@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -10,7 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from app.chat.types import ChatMessage, ChatSession, Surface
-from src.repositories.chat_messages_pg import _decode_json_column, insert_message_on
+from src.repositories.chat_messages_pg import _decode_json_column, _gen_id, insert_message_on
 from src.repositories.chat_sessions_pg import _row_to_session
 
 MAIN_THREAD = "main"
@@ -18,13 +19,21 @@ TOPIC_THREAD = "topic"
 POST_KEY_PREFIX = "personal_agent"
 AGENT_POST_KEY_PREFIX = "agent_post:"
 POST_KEY_PREFIXES = (POST_KEY_PREFIX, AGENT_POST_KEY_PREFIX)
+OPENING_KEY_PREFIXES = ("agent-greeting-", "agent-setup-")
 UNSEEN_POSTS_LIMIT = 10
 TITLE_MAX_CHARS = 120
 
 _MESSAGE_COLUMNS = (
     "id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
     "cache_read_tokens, cache_creation_tokens, llm_calls, llm_duration_ms, llm_ttfb_ms, "
-    "model, sender_email, turn_id, client_msg_id, created_at"
+    "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at"
+)
+
+
+_HOME_PIN = (
+    "(SELECT CAST(:now AS TIMESTAMPTZ) WHERE EXISTS (SELECT 1 FROM personal_agents p "
+    "JOIN agents a ON a.id = p.agent_id WHERE p.agent_id = CAST(:agent_id AS VARCHAR) "
+    "AND a.is_default AND a.deleted_at IS NULL))"
 )
 
 
@@ -71,6 +80,10 @@ class ScheduledResultPaused(Exception):
     pass
 
 
+class TopicHasTask(Exception):
+    pass
+
+
 class TopicNotFound(LookupError):
     pass
 
@@ -112,6 +125,8 @@ def _to_message(r) -> ChatMessage:
         sender_email=r["sender_email"],
         turn_id=r["turn_id"],
         client_msg_id=r["client_msg_id"],
+        sender_agent_id=r["sender_agent_id"],
+        sender_session_id=r["sender_session_id"],
         created_at=r["created_at"],
     )
 
@@ -170,8 +185,8 @@ class AgentConversationPgRepository:
                 sa.text(
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, started_at, message_count, archived, agent_id, "
-                    "delegation_depth, agent_thread, thread_segment_started_at) "
-                    "VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now) "
+                    "delegation_depth, agent_thread, thread_segment_started_at, pinned_at) "
+                    f"VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now, {_HOME_PIN}) "
                     "ON CONFLICT (user_email, agent_id) WHERE agent_thread = 'main' DO NOTHING "
                     "RETURNING id"
                 ),
@@ -196,6 +211,16 @@ class AgentConversationPgRepository:
                     "WHERE id = :id AND agent_thread IS NOT NULL"
                 ),
                 {"now": datetime.now(UTC), "base": int(token_base), "id": session_id},
+            )
+
+    def start_profile_segment(self, session_id: str, profile: str, token_base: int) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET thread_segment_token_base = :base "
+                    "WHERE id = :id AND profile = :profile AND agent_thread IS NULL"
+                ),
+                {"base": int(token_base), "id": session_id, "profile": profile},
             )
 
     def mark_segment_due(self, session_id: str) -> None:
@@ -245,7 +270,9 @@ class AgentConversationPgRepository:
                         "LEFT JOIN LATERAL (SELECT m.created_at FROM chat_messages m "
                         "WHERE m.session_id = s.id AND (m.role = 'user' "
                         "OR starts_with(m.client_msg_id, :prefix_main) "
-                        "OR starts_with(m.client_msg_id, :prefix_topic)) "
+                        "OR starts_with(m.client_msg_id, :prefix_topic) "
+                        "OR starts_with(m.client_msg_id, :prefix_greeting) "
+                        "OR starts_with(m.client_msg_id, :prefix_setup)) "
                         "ORDER BY m.created_at DESC, m.id DESC LIMIT 1) inbound ON true "
                         "WHERE s.user_email = :user_email AND s.agent_thread = 'main'"
                     ),
@@ -253,6 +280,8 @@ class AgentConversationPgRepository:
                         "user_email": user_email,
                         "prefix_main": POST_KEY_PREFIXES[0],
                         "prefix_topic": POST_KEY_PREFIXES[1],
+                        "prefix_greeting": OPENING_KEY_PREFIXES[0],
+                        "prefix_setup": OPENING_KEY_PREFIXES[1],
                     },
                 )
                 .mappings()
@@ -278,6 +307,35 @@ class AgentConversationPgRepository:
         if row is None:
             raise LookupError(f"not an agent thread: {session_id}")
         return int(row[0])
+
+    def append_opening(self, *, session_id: str, content: str, client_msg_id: str) -> None:
+        try:
+            with self._engine.begin() as conn:
+                insert_message_on(
+                    conn,
+                    msg_id=f"msg_{secrets.token_hex(6)}",
+                    now=datetime.now(UTC),
+                    session_id=session_id,
+                    role="assistant",
+                    content=content,
+                    tool_calls=None,
+                    parts=None,
+                    tokens_in=None,
+                    tokens_out=None,
+                    cache_read_tokens=None,
+                    cache_creation_tokens=None,
+                    llm_calls=None,
+                    llm_duration_ms=None,
+                    llm_ttfb_ms=None,
+                    model=None,
+                    sender_email=None,
+                    turn_id=None,
+                    client_msg_id=client_msg_id,
+                )
+                self.advance_agent_post_seq(conn, session_id)
+        except sa.exc.IntegrityError as exc:
+            if "uq_chat_messages_session_client_msg_id" not in str(exc.orig):
+                raise
 
     def ensure_main_on(self, conn: Connection, *, session_id: str, user_email: str, agent_id: str) -> ChatSession:
         return self._ensure_main_on(conn, session_id, user_email, agent_id)
@@ -500,8 +558,8 @@ class AgentConversationPgRepository:
             sa.text(
                 "INSERT INTO chat_sessions "
                 "(id, user_email, surface, started_at, message_count, archived, agent_id, "
-                "delegation_depth, agent_thread, thread_segment_started_at) "
-                "VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now) "
+                "delegation_depth, agent_thread, thread_segment_started_at, pinned_at) "
+                f"VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now, {_HOME_PIN}) "
                 "ON CONFLICT (user_email, agent_id) WHERE agent_thread = 'main' DO NOTHING"
             ),
             {
@@ -533,7 +591,7 @@ class AgentConversationPgRepository:
         main_session_id: str,
         user_email: str,
         agent_id: str,
-        title: str,
+        title: str | None,
         created_by: str,
         limit: int,
     ) -> ChatSession:
@@ -554,7 +612,7 @@ class AgentConversationPgRepository:
                 "surface": Surface.WEB.value,
                 "now": now,
                 "agent_id": agent_id,
-                "title": title[:TITLE_MAX_CHARS],
+                "title": title[:TITLE_MAX_CHARS] if title else None,
                 "created_by": created_by,
             },
         )
@@ -569,7 +627,7 @@ class AgentConversationPgRepository:
         main_session_id: str,
         user_email: str,
         agent_id: str,
-        title: str,
+        title: str | None,
         created_by: str,
         limit: int,
     ) -> ChatSession:
@@ -585,6 +643,125 @@ class AgentConversationPgRepository:
                 created_by=created_by,
                 limit=limit,
             )
+
+    def continue_topic(
+        self,
+        *,
+        session_id: str,
+        main_session_id: str,
+        user_email: str,
+        agent_id: str,
+        title: str | None,
+        limit: int,
+        messages: list[ChatMessage],
+        marker_parts: list[dict],
+        source_session_id: str,
+    ) -> tuple[ChatSession, int]:
+        turns: dict[str, str] = {}
+        with self._engine.begin() as conn:
+            self._lock_pair(conn, user_email, agent_id)
+            self._create_topic_on(
+                conn,
+                session_id=session_id,
+                main_session_id=main_session_id,
+                user_email=user_email,
+                agent_id=agent_id,
+                title=title,
+                created_by="person",
+                limit=limit,
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions t SET private_since = s.private_since, "
+                    "knowledge_repository_touched_at = s.knowledge_repository_touched_at "
+                    "FROM chat_sessions s WHERE t.id = :id AND s.id = :source"
+                ),
+                {"id": session_id, "source": source_session_id},
+            )
+            for message in messages:
+                turn_id = None
+                if message.turn_id:
+                    turn_id = turns.setdefault(message.turn_id, str(uuid.uuid4()))
+                insert_message_on(
+                    conn,
+                    msg_id=_gen_id("msg"),
+                    now=message.created_at,
+                    session_id=session_id,
+                    role=message.role,
+                    content=message.content,
+                    tool_calls=message.tool_calls,
+                    parts=message.parts,
+                    tokens_in=None,
+                    tokens_out=None,
+                    cache_read_tokens=None,
+                    cache_creation_tokens=None,
+                    llm_calls=None,
+                    llm_duration_ms=None,
+                    llm_ttfb_ms=None,
+                    model=message.model,
+                    sender_email=message.sender_email,
+                    turn_id=turn_id,
+                    client_msg_id=None,
+                    sender_agent_id=message.sender_agent_id,
+                    sender_session_id=message.sender_session_id,
+                    copied_from_message_id=message.id,
+                )
+            now = datetime.now(UTC)
+            insert_message_on(
+                conn,
+                msg_id=_gen_id("msg"),
+                now=now,
+                session_id=session_id,
+                role="system",
+                content="",
+                tool_calls=None,
+                parts=marker_parts,
+                tokens_in=None,
+                tokens_out=None,
+                cache_read_tokens=None,
+                cache_creation_tokens=None,
+                llm_calls=None,
+                llm_duration_ms=None,
+                llm_ttfb_ms=None,
+                model=None,
+                sender_email=user_email,
+                turn_id=None,
+                client_msg_id=None,
+            )
+            topic = self._fetch_session(conn, session_id)
+        assert topic is not None
+        return topic, len(messages)
+
+    def topic_has_task(self, session_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text("SELECT 1 FROM agent_tasks WHERE topic_session_id = :id LIMIT 1"), {"id": session_id}
+                ).first()
+            )
+
+    def delete_topic(self, session_id: str) -> bool:
+        from src.repositories.chat_sessions_pg import scrub_deleted_session_on
+        from src.repositories.copilot_background_runs_pg import lock_privacy_on
+
+        with self._engine.begin() as conn:
+            topic = self._fetch_session(conn, session_id)
+            if topic is None or topic.agent_thread != TOPIC_THREAD or not topic.agent_id:
+                return False
+            self._lock_pair(conn, topic.user_email, topic.agent_id)
+            lock_privacy_on(conn, exclusive=True)
+            if conn.execute(
+                sa.text("SELECT 1 FROM agent_tasks WHERE topic_session_id = :id LIMIT 1"), {"id": session_id}
+            ).first():
+                raise TopicHasTask()
+            deleted = conn.execute(
+                sa.text("DELETE FROM chat_sessions WHERE id = :id AND agent_thread = 'topic'"), {"id": session_id}
+            ).rowcount
+            if not deleted:
+                return False
+            scrub_deleted_session_on(conn, session_id)
+            conn.execute(sa.text("DELETE FROM agent_thread_post_receipts WHERE session_id = :id"), {"id": session_id})
+        return True
 
     def acquire_topic_on(
         self,
@@ -801,7 +978,6 @@ class AgentConversationPgRepository:
             or source is None
             or source.agent_id != agent_id
             or source.user_email.lower() != run["owner_email"].lower()
-            or source.is_co_session
             or source.channel_thread_id is not None
         ):
             raise ScheduledResultNotEligible("scheduled_result_source_not_eligible")

@@ -11,7 +11,7 @@ real analyst session following the CLAUDE.md "agent rails" workflow.
 
 import json as json_lib
 import typer
-from cli.query_hints import row_scope_note
+from cli.query_hints import restricted_line, row_scope_note
 from cli.api_paths import encode_segment
 from cli.v2_client import api_get_json, V2ClientError
 
@@ -35,7 +35,7 @@ def describe(
             )
         else:
             typer.echo(f"Error: describe failed: {e}", err=True)
-        raise typer.Exit(5 if e.status_code >= 500 else 8 if e.status_code == 403 else 2)
+        raise typer.Exit(5 if e.status_code >= 500 else 8 if e.status_code == 403 else 2) from e
 
     # Table access policies (§10): `sample.row_scope` is present when this
     # table's rows are filtered by an access policy -- disclose it the same
@@ -44,6 +44,9 @@ def describe(
     scope_note = row_scope_note(sam.get("row_scope"))
     if scope_note:
         typer.echo(scope_note, err=True)
+    restricted = restricted_line(sam.get("row_scope"))
+    if restricted:
+        typer.echo(restricted, err=True)
 
     if json:
         typer.echo(json_lib.dumps({"schema": sch, "sample": sam}, indent=2, default=str))
@@ -55,6 +58,13 @@ def describe(
     for c in sch.get("columns", []):
         typer.echo(f"  {c['name']:30s} {c['type']}")
     typer.echo("")
+    blocked = any(
+        isinstance(r, dict) and r.get("state") == "no_access"
+        for r in (sam.get("row_scope") or {}).get("restricted_tables") or []
+    )
+    if blocked:
+        typer.echo("Sample: restricted for you, no rows are shown.")
+        return
     typer.echo(f"Sample ({len(sam.get('rows', []))} rows):")
     for row in sam.get("rows", []):
         typer.echo(f"  {row}")

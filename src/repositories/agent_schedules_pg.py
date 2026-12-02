@@ -124,6 +124,7 @@ def insert_within_cap_on(
     enabled: bool = True,
     response_format: Optional[Dict[str, Any]] = None,
     timezone: Optional[str] = None,
+    home_session_id: Optional[str] = None,
 ) -> str:
     conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": schedules_lock_key(agent_id)})
     count = conn.execute(
@@ -142,11 +143,11 @@ def insert_within_cap_on(
         sa.text(
             """
             INSERT INTO agent_schedules
-              (id, agent_id, name, schedule, prompt, enabled, response_format, timezone,
+              (id, agent_id, name, schedule, prompt, enabled, response_format, timezone, home_session_id,
                last_run_at, created_at, updated_at)
             VALUES
               (:id, :agent_id, :name, :schedule, :prompt, :enabled,
-               CAST(:response_format AS JSON), :timezone, :now, :now, :now)
+               CAST(:response_format AS JSON), :timezone, :home_session_id, :now, :now, :now)
             """
         ),
         {
@@ -158,6 +159,7 @@ def insert_within_cap_on(
             "enabled": enabled,
             "response_format": json.dumps(response_format) if response_format is not None else None,
             "timezone": timezone,
+            "home_session_id": home_session_id,
             "now": now,
         },
     )
@@ -335,6 +337,24 @@ class AgentSchedulesPgRepository:
         """See ``AgentSchedulesRepository.delete_for_agent``'s docstring."""
         with self._engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM agent_schedules WHERE agent_id = :agent_id"), {"agent_id": agent_id})
+
+    def set_home_session(self, id: str, session_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agent_schedules SET home_session_id = :session_id WHERE id = :id"),
+                {"session_id": session_id, "id": id},
+            )
+
+    def clear_home_sessions(self, session_ids: List[str]) -> int:
+        wanted = [s for s in dict.fromkeys(session_ids) if s]
+        if not wanted:
+            return 0
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text("UPDATE agent_schedules SET home_session_id = NULL WHERE home_session_id = ANY(:ids)"),
+                {"ids": wanted},
+            )
+        return int(res.rowcount or 0)
 
     def reanchor(self, id: str, now: datetime) -> None:
         """See ``AgentSchedulesRepository.reanchor``'s docstring."""

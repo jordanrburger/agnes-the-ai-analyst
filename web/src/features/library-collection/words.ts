@@ -28,10 +28,11 @@ export const statusWord = (status: string): string => {
 
 export const isFileStatus = (value: string): value is FileStatus => value in STATUS_LABEL
 
-export const isSingle = (page: CollectionPage): boolean => page.files_total_all === 1
+export const isSingle = (page: CollectionPage): boolean =>
+  !page.is_folder && page.files_total_all === 1
 
-export const noun = (page: CollectionPage): 'file' | 'collection' =>
-  isSingle(page) ? 'file' : 'collection'
+export const noun = (page: CollectionPage): 'file' | 'folder' | 'collection' =>
+  page.is_folder ? 'folder' : isSingle(page) ? 'file' : 'collection'
 
 export const pageTitle = (page: CollectionPage): string =>
   page.name || page.single_file?.filename || ''
@@ -64,7 +65,7 @@ export const folderLabel = (file: CollectionFile): string => (file.path_segments
 export const fileNote = (file: CollectionFile): string => {
   const status = file.processing_status
   if (status === 'pending' || status === 'processing') return ''
-  if (status === 'indexed' && fileKind(file.file_type) === 'table') return ''
+  if (status === 'indexed' && fileKind(file.file_type) === 'table') return file.typing_note ?? ''
   return file.reason ?? ''
 }
 
@@ -94,7 +95,7 @@ export const shareNote = (page: CollectionPage): string =>
 export const deleteFileMessage = 'It stops being searchable immediately, and this cannot be undone.'
 
 export const deleteCollectionMessage = (page: CollectionPage): string =>
-  `It holds ${pluralize(page.files_total_all, 'file')}. They stop being searchable by your agents immediately, and this cannot be undone.`
+  `It holds ${pluralize(page.files_total_all, 'file')}. They stop being searchable by your agents immediately, and their text, stored copies and the graph claims taken from them are deleted in the background. This cannot be undone.`
 
 export const REINDEX_FAILED = 'the reindex did not finish, try again or tell an admin'
 
@@ -163,14 +164,12 @@ export const sameNameTwice = (files: readonly File[]): string | undefined => {
 export const uploadPath = (folder: string, name: string): string =>
   folder ? `${folder}/${name}` : name
 
-const storedPath = (file: CollectionFile): string => (file.path ?? '').replace(/^\/+/, '')
-
 export const clashes = (
   files: readonly File[],
   folder: string,
   here: readonly CollectionFile[],
 ): { replaced: string[]; copies: string[] } => {
-  const paths = new Set(here.map(storedPath))
+  const paths = new Set(here.map((file) => file.path))
   const names = new Set(here.map((file) => file.filename))
   const replaced = files.filter((f) => paths.has(uploadPath(folder, f.name))).map((f) => f.name)
   const copies = files

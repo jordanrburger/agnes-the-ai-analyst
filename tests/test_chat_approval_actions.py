@@ -575,6 +575,7 @@ def test_every_argument_visibly_changes_the_card(tool, readable):
         ("artifact_webhook_remove", "webhook_id"),
         ("artifact_webhook_test", "webhook_id"),
         ("artifact_watch_remove", "watch_id"),
+        ("artifact_watch_update", "watch_id"),
         ("artifact_decision_update", "decision_id"),
         ("artifact_decision_delete", "decision_id"),
         ("artifact_comment_delete", "thread_id"),
@@ -1015,3 +1016,29 @@ def test_an_added_step_shows_its_output_schema_and_nested_workflow_digest(workfl
     p = _update(_wf_definition(do=[*old["do"], nested, typed]))
     settings = " | ".join(f["value"] for f in p["facts"] if f["label"] == "Step added setting")
     assert "sha256:" + "ab" * 32 in settings and "problem" in settings
+
+
+def test_an_artifact_edit_card_shows_the_proposed_title_summary_and_keywords(readable):
+    args = {
+        "artifact_id": "x",
+        "base_version": 4,
+        "idempotency_key": "k",
+        "ops": [{"op": "set_meta", "title": "Q4 revenue review", "summary": "", "keywords": []}],
+    }
+    long_summary = {**args, "ops": [{"op": "set_meta", "summary": "s" * 2000, "keywords": []}]}
+    literal = {**args, "ops": [{"op": "set_meta", "summary": "cleared", "keywords": ["cleared"]}]}
+
+    card = _preview("artifact_edit", args)
+    copy = _preview("artifact_edit", {**args, "to": "working_copy"})
+    long = _facts(_preview("artifact_edit", long_summary))
+    words = _facts(_preview("artifact_edit", literal))
+
+    facts = _facts(card)
+    assert facts["New title"] == "Q4 revenue review"
+    assert {"Remove summary", "Remove keywords"} <= facts.keys()
+    assert not {"New summary", "New keywords"} & facts.keys()
+    assert "unsupported" not in facts["Change 1"] and card["refusals"] == []
+    assert "Remove keywords" in long and long["New summary"].startswith("sss")
+    assert (words["New summary"], words["New keywords"]) == ("cleared", "cleared")
+    assert not {"Remove summary", "Remove keywords"} & words.keys()
+    assert copy["refusals"] == ["title, summary and keywords change a published version, not a working copy"]

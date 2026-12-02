@@ -1,0 +1,138 @@
+- id: 20261123/layer/01-store-net-sales
+  shape: null
+  shape_name: store-net-sales
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: cleo@outfitters.example
+  question: What were the Sedgemoor Market Store's net sales in fiscal 2023?
+  params: []
+  answer:
+    kind: number
+    value: 8926181
+    tolerance: 1.0
+- id: 20261123/layer/02-region-net-sales
+  shape: null
+  shape_name: region-net-sales
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: cleo@outfitters.example
+  question: What were the net sales of the Coastal region's stores in fiscal 2024?
+  params: []
+  answer:
+    kind: number
+    value: 128989994
+    tolerance: 1.0
+- id: 20261123/layer/03-team-active-budget
+  shape: null
+  shape_name: team-active-budget
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: sofia@outfitters.example
+  question: What is the average budget of the Sustainability team's active projects?
+  params: []
+  answer:
+    kind: number
+    value: 900750.0
+    tolerance: 1.0
+  company_answer:
+    kind: number
+    value: 819666.67
+    tolerance: 1.0
+- id: 20261123/layer/04-category-list-price
+  shape: null
+  shape_name: category-list-price
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: ada@outfitters.example
+  question: What is the average list price of the active Camp Stove products?
+  params: []
+  answer:
+    kind: number
+    value: 477.46
+    tolerance: 1.0
+- id: 20261123/layer/05-renamed-store-net-sales
+  shape: null
+  shape_name: renamed-store-net-sales
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: lena@outfitters.example
+  question: What were the Cairnholm Gate Store's net sales in fiscal 2024?
+  params: []
+  answer:
+    kind: number
+    value: 8238013
+    tolerance: 1.0
+- id: 20261123/layer/06-merged-team-active-budget
+  shape: null
+  shape_name: merged-team-active-budget
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: maya@outfitters.example
+  question: What is the average budget of the Product Design team's active projects?
+  params: []
+  answer:
+    kind: number
+    value: 778230.77
+    tolerance: 1.0
+  company_answer:
+    kind: number
+    value: 729000.0
+    tolerance: 1.0
+- id: 20261123/layer/07-replacement-price
+  shape: null
+  shape_name: replacement-price
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: jun@outfitters.example
+  question: What is the list price of the product that replaced the Dovecote Valley Rain Shell?
+  params: []
+  answer:
+    kind: number
+    value: 430.0
+    tolerance: 1.0
+- id: 20261123/layer/08-supplier-projects-active-budget
+  shape: null
+  shape_name: supplier-projects-active-budget
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 13
+  asker: lena@outfitters.example
+  question: What is the average budget of the active projects that evaluated Umberfield Alloys Inc?
+  params: []
+  answer:
+    kind: number
+    value: 1151000.0
+    tolerance: 1.0
+- id: 20261123/layer/09-low-rated-stores-net-sales
+  shape: null
+  shape_name: low-rated-stores-net-sales
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 12
+  asker: lena@outfitters.example
+  question: What were the combined net sales in fiscal 2024 of the Prairie region's stores rated below 3.5 in fiscal 2024?
+  params: []
+  answer:
+    kind: number
+    value: 23663041.0
+    tolerance: 1.0
+- id: 20261123/layer/10-material-products-list-price
+  shape: null
+  shape_name: material-products-list-price
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 7
+  asker: maya@outfitters.example
+  question: What is the average list price of the active products that use Hydrophobic Down 210D?
+  params: []
+  answer:
+    kind: number
+    value: 458.33
+    tolerance: 1.0

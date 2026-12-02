@@ -8,24 +8,43 @@ indexed | needs_review | rejected. Idempotent: re-ingesting a document replaces 
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections.abc import Sequence
 
-from src.ingest.chunking import chunk_text
+from src.corpus_allowlist import classify
+from src.ingest.chunking import chunk_text, chunks_as_stored
 from src.ingest.collection_lock import (
     CollectionIngestBusy,
     CollectionLockLost,
     collection_ingest_lock,
     ensure_master_views,
 )
-from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
-from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
-from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, ScannedPdf, UnsupportedDocument, extract_text
+from src.ingest.collection_rebuild import AWAITING_REBUILD, is_awaiting_rebuild
+from src.ingest.document import SourceDocument, embed_chunks, extract_document
+from src.ingest.embeddings import embedding_dimension, embedding_reuse_identity
+from src.ingest.formats import TABULAR_EXTS
+from src.ingest.markdown_sections import SECTION_VERSION
+from src.ingest.pages import pdf_page_starts, stored_source_name
+from src.ingest.spreadsheet import (
+    TEXT_COLUMNS_NOTE,
+    XLSX_EXTENSIONS,
+    XLSX_SCHEMAS_KEY,
+    XLSX_TYPING_NOTE_KEY,
+)
+from src.ingest.tabular import (
+    EmptyExtraction,
+    SheetTypeMismatch,
+    TabularIngest,
+    UnsupportedTabular,
+    _invalidate_catalog,
+    ingest_tabular_detailed,
+)
+from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, ScannedPdf, UnsupportedDocument
 from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
 logger = logging.getLogger(__name__)
 
-TABULAR_EXTS = {"csv", "tsv", "parquet", "json", "jsonl", "xlsx", "xlsm", "xls"}
 # Only formats the vision API (src/ingest/vision._EXT_MEDIA) can actually read.
 # tif/tiff/bmp would route to vision but always return None → stuck 'pending'
 # with a misleading reason, so they fall through to the text path and get an
@@ -60,7 +79,7 @@ def _image_pending_detail(result) -> dict:
 _VIEW_UNAVAILABLE = "table_view_unavailable"
 _REINGEST_REQUESTED = "reingest requested"
 _PASSING_VIEW_ERRORS = frozenset({"analytics_db_unavailable", "rebuild_failed"})
-EMBED_SLICE_SIZE = 32
+_CARRIED_ACROSS_REBUILD = ("previous_reason", "previous_view_errors")
 _STOPPED_DETAIL = {"tier": 1, "reason": "ingest stopped because the collection was deleted; reingest the file"}
 
 
@@ -88,24 +107,12 @@ def _live_corpus_id(file_id: str) -> str:
         previous = corpus_id
 
 
-def _embed_while_live(file_id: str, texts: list[str]) -> list | None:
-    from src.ingest.embeddings import embed_texts
-
-    vectors: list = []
-    for start in range(0, len(texts), EMBED_SLICE_SIZE):
-        _live_corpus_id(file_id)
-        part = embed_texts(texts[start : start + EMBED_SLICE_SIZE])
-        if part is None:
-            return None
-        vectors.extend(part)
-    return vectors
-
-
 def mark_reingest_requested(file_id: str, previous_detail: dict | None) -> dict:
     previous = previous_detail or {}
+    schemas = xlsx_schema_detail(previous)
     if previous.get("reason") == _REINGEST_REQUESTED:
         previous = {"reason": previous.get("previous_reason"), "view_errors": previous.get("previous_view_errors")}
-    detail: dict = {"reason": _REINGEST_REQUESTED}
+    detail: dict = {"reason": _REINGEST_REQUESTED, **schemas}
     if previous.get("reason"):
         detail["previous_reason"] = str(previous["reason"])
     if previous.get("view_errors"):
@@ -166,6 +173,29 @@ def _text_columns_note(loaded: TabularIngest) -> str:
     )
 
 
+def _ingest_error_detail(exc: Exception) -> dict[str, object]:
+    from src.db_pg import exceeded_statement_bound
+
+    detail: dict[str, object] = {"reason": f"ingest_error: {exc}"}
+    if exceeded_statement_bound(exc):
+        detail["database_bound"] = True
+    return detail
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _vectors_reusing(chunks, known: dict[str, list[float]], before_slice) -> list[list[float]] | None:
+    fresh = {_digest(c.text): c for c in chunks if _digest(c.text) not in known}
+    if fresh:
+        made = embed_chunks(list(fresh.values()), before_slice)
+        if made is None:
+            return None
+        known = {**known, **dict(zip(fresh, made))}
+    return [known[_digest(c.text)] for c in chunks] if chunks else None
+
+
 def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]:
     """Chunk ``source`` (ExtractResult or str), embed best-effort, store.
 
@@ -177,6 +207,19 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     chunks_repo = corpus_chunks_repo()
     current = corpus_files_repo().get(file_id) or {}
     corpus_id = current.get("corpus_id") or corpus_id
+    pages = [c.page for c in chunks]
+    if not any(page is not None for page in pages):
+        previous = chunks_repo.list_chunk_pages(file_id)
+        if any(p["page"] is not None for p in previous):
+            kept = chunks_as_stored(source, [(p["ordinal"], p["text"]) for p in previous])
+            if kept is not None:
+                chunks, pages = kept, [p["page"] for p in previous]
+    model = embedding_reuse_identity()
+    try:
+        known = chunks_repo.reusable_vectors(file_id, model)
+    except Exception:
+        logger.warning("could not read the kept vectors of file_id=%s — embedding every chunk", file_id, exc_info=True)
+        known = {}
     chunks_repo.delete_for_file(file_id)
     rows = [
         {
@@ -185,24 +228,36 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
             "ordinal": c.ordinal,
             "text": c.text,
             "section_path": c.section_path,
+            "page": page,
         }
-        for c in chunks
+        for c, page in zip(chunks, pages)
     ]
     embedded = False
     try:
-        vectors = _embed_while_live(file_id, [str(r["text"]) for r in rows]) if rows else None
-        if vectors is not None and len(vectors) == len(rows):
+        vectors = _vectors_reusing(chunks, known, lambda: _live_corpus_id(file_id))
+        if vectors is not None:
             for r, v in zip(rows, vectors):
                 r["embedding"] = v
+                r["embedding_model"] = model
             embedded = True
     except IngestTargetGone:
         raise
     except Exception:  # pragma: no cover - model runtime issues
         logger.warning("embedding failed for file_id=%s — storing without vectors", file_id)
     corpus_id = _live_corpus_id(file_id)
+    dim = embedding_dimension()
     for r in rows:
         r["corpus_id"] = corpus_id
+        if len(r.get("embedding") or ()) not in (0, dim):
+            del r["embedding"]
     n = chunks_repo.add_many(rows)
+    if embedded and embedding_reuse_identity() != model:
+        chunks_repo.clear_stale_vectors(file_id, model)
+        embedded = False
+    try:
+        chunks_repo.clear_parked_vectors(file_id)
+    except Exception:
+        logger.warning("could not clear the kept vectors of file_id=%s", file_id, exc_info=True)
     return n, embedded
 
 
@@ -228,6 +283,7 @@ def _set_unsearchable_status(cf_repo, started_row: dict, *, status: str, detail:
     superseded = _superseded_status(cf_repo, started_row)
     if superseded is not None:
         return superseded
+    schemas = xlsx_schema_detail(started_row.get("processing_detail"))
     if not _clear_chunks_with_retry(file_id):
         cf_repo.set_status(
             file_id,
@@ -235,10 +291,11 @@ def _set_unsearchable_status(cf_repo, started_row: dict, *, status: str, detail:
             detail={
                 "tier": 1,
                 "reason": "chunk_cleanup_failed: earlier text may still be searchable; reingest the file",
+                **schemas,
             },
         )
         return "rejected"
-    cf_repo.set_status(file_id, status=status, detail=detail)
+    cf_repo.set_status(file_id, status=status, detail={**schemas, **detail})
     return status
 
 
@@ -246,11 +303,23 @@ class ScanOcrFailed(Exception):
     pass
 
 
-def _upload_scan_ocr_enabled() -> bool:
-    from app.switches import switch_value
-    from src.ingest import scan_ocr
+class ScanOcrPaused(ScanOcrFailed):
+    pass
 
-    return bool(switch_value("library_upload_scan_ocr")) and scan_ocr.scan_ocr_enabled()
+
+def _keep_indexed_text(cf_repo, started_row: dict, reason: str) -> str | None:
+    file_id = started_row["id"]
+    kept = len(corpus_chunks_repo().list_for_file(file_id))
+    if not kept:
+        return None
+    superseded = _superseded_status(cf_repo, started_row)
+    if superseded is not None:
+        return superseded
+    note = f"{reason}; the text indexed before is kept, reingest the file to read it again"
+    cf_repo.set_status(
+        file_id, status="indexed", detail={"tier": 1, "kind": "document", "chunk_count": kept, "note": note}
+    )
+    return "indexed"
 
 
 def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
@@ -258,14 +327,72 @@ def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
 
     try:
         text = scan_ocr.transcribe_upload_scan(storage_path, source_path=filename)
+    except scan_ocr.ScanOcrCapped as exc:
+        raise ScanOcrPaused(f"scan OCR failed: {exc}") from exc
     except scan_ocr.ScanOcrUnavailable as exc:
         raise ScanOcrFailed(f"scan OCR failed: {exc}") from exc
     if not text.strip():
         raise ScanOcrFailed("scan OCR read no text on the pages")
-    return ExtractResult(full_text=text)
+    return ExtractResult(full_text=text, page_starts=pdf_page_starts(text))
 
 
-def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count: int = 0) -> str:
+def _awaiting_detail(detail: dict, started_row: dict) -> dict:
+    started = started_row.get("processing_detail") or {}
+    carried = {key: started[key] for key in _CARRIED_ACROSS_REBUILD if started.get(key)}
+    return {**detail, AWAITING_REBUILD: True, **carried}
+
+
+def keeps_text_vectors(filename: str) -> bool:
+    return classify(filename) in ("tier1", "tier2") and _ext_of(filename, None) not in TABULAR_EXTS
+
+
+def xlsx_schema_detail(detail: dict | None) -> dict:
+    if not detail or not detail.get(XLSX_SCHEMAS_KEY):
+        return {}
+    return {key: detail[key] for key in (XLSX_SCHEMAS_KEY, "derived_table_id", "derived_table_ids") if key in detail}
+
+
+def is_xlsx_file(row: dict) -> bool:
+    return _ext_of(row.get("filename") or "", row.get("file_type")) in XLSX_EXTENSIONS
+
+
+def is_tabular_file(row: dict) -> bool:
+    return _ext_of(row.get("filename") or "", row.get("file_type")) in TABULAR_EXTS
+
+
+def finish_awaiting_rows(corpus_id: str, rows: Sequence[dict]) -> None:
+    cf_repo = corpus_files_repo()
+    unchanged = []
+    for row in rows:
+        current = cf_repo.get(row["id"]) or {}
+        if is_awaiting_rebuild(current) and current.get("sha256") == row.get("sha256"):
+            if current.get("processing_detail") == row.get("processing_detail"):
+                unchanged.append(row)
+    ids_by_row = {
+        row["id"]: [str(t) for t in row["processing_detail"].get("derived_table_ids") or []] for row in unchanged
+    }
+    table_ids = [t for ids in ids_by_row.values() for t in ids]
+    missing = ensure_master_views(corpus_id, table_ids)
+    for row in unchanged:
+        ids = ids_by_row[row["id"]]
+        view_errors = {t: missing[t] for t in ids if t in missing}
+        if view_errors:
+            _set_unsearchable_status(
+                cf_repo, row, status="needs_review", detail=_view_unavailable_detail(ids, view_errors, row)
+            )
+            continue
+        detail = {
+            key: value
+            for key, value in row["processing_detail"].items()
+            if key not in (AWAITING_REBUILD, *_CARRIED_ACROSS_REBUILD)
+        }
+        cf_repo.set_status(row["id"], status="indexed", detail=detail)
+    _invalidate_catalog(table_ids)
+
+
+def ingest_file(
+    file_id: str, *, preloaded_text: str | None = None, image_count: int = 0, defer_rebuild: bool = False
+) -> str:
     """Ingest one uploaded file. Returns the final ``processing_status``.
 
     ``preloaded_text`` lets a caller that already holds the document's TEXT
@@ -317,7 +444,8 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
     storage_path = row.get("storage_path")
     file_type = row.get("file_type")
 
-    cf_repo.set_status(file_id, status="processing")
+    schemas = xlsx_schema_detail(row.get("processing_detail"))
+    cf_repo.set_status(file_id, status="processing", detail=schemas or None)
     if not storage_path:
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": "no_storage_path"})
 
@@ -343,29 +471,55 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                 _owner = "ingest"
             with collection_ingest_lock(corpus_id) as lock:
                 loaded = ingest_tabular_detailed(
-                    corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=_owner
+                    corpus_id,
+                    file_id,
+                    storage_path,
+                    file_type,
+                    filename=filename,
+                    registered_by=_owner,
+                    rebuild=not defer_rebuild,
+                    xlsx_schemas=schemas.get(XLSX_SCHEMAS_KEY),
                 )
                 lock.ensure_held()
                 table_ids = [str(t) for t in loaded.table_ids]
-                missing_views = ensure_master_views(corpus_id, table_ids)
+                missing_views = {} if defer_rebuild else ensure_master_views(corpus_id, table_ids)
                 lock.ensure_held()
+            for table in loaded.table_ids:
+                schema = getattr(table, "xlsx_schema", None)
+                if schema is not None:
+                    schemas.setdefault(XLSX_SCHEMAS_KEY, {})[str(table)] = schema
+            published_ids = table_ids + loaded.retained_tables
+            if XLSX_SCHEMAS_KEY in schemas:
+                schemas[XLSX_SCHEMAS_KEY] = {
+                    key: value for key, value in schemas[XLSX_SCHEMAS_KEY].items() if key in published_ids
+                }
             if missing_views:
                 return _set_unsearchable_status(
                     cf_repo,
                     row,
                     status="needs_review",
-                    detail=_view_unavailable_detail(table_ids, missing_views, row),
+                    detail={**schemas, **_view_unavailable_detail(published_ids, missing_views, row)},
                 )
             detail = {
+                **schemas,
                 "tier": 1,
                 "kind": "tabular",
                 "derived_table_id": table_ids[0],
-                "derived_table_ids": table_ids,
+                "derived_table_ids": published_ids,
                 "note": _tabular_note(loaded.table_ids, loaded.skipped),
             }
+            notes = list(loaded.typing_notes)
             if loaded.columns_read_as_text:
                 detail["columns_read_as_text"] = True
-                detail["note"] = f"{detail['note']} {_text_columns_note(loaded)}"
+                if loaded.text_sheets or not notes:
+                    notes.append(_text_columns_note(loaded))
+            if notes:
+                typing_note = " ".join(notes)
+                detail[XLSX_TYPING_NOTE_KEY] = typing_note
+                detail["note"] = f"{detail['note']} {typing_note}"
+            if defer_rebuild:
+                cf_repo.set_status(file_id, status="processing", detail=_awaiting_detail(detail, row))
+                return "processing"
             cf_repo.set_status(file_id, status="indexed", detail=detail)
             return "indexed"
 
@@ -400,16 +554,22 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         # `_strip_html`), so a mismatched `preloaded_text` there is ignored
         # rather than risking un-transformed content reaching storage.
         scan_ocr_used = False
-        if preloaded_text is not None and (ext in _PLAIN_EXTS or ext == ""):
-            result: ExtractResult | str = ExtractResult(full_text=preloaded_text, image_count=image_count)
-        else:
-            try:
-                result = extract_text(storage_path, file_type)
-            except ScannedPdf:
-                if not _upload_scan_ocr_enabled():
-                    raise
-                result = _transcribe_scanned_pdf(storage_path, filename)
-                scan_ocr_used = True
+        source_document = SourceDocument(
+            name=stored_source_name(filename, row.get("path")),
+            file_type=file_type,
+            path=storage_path,
+            text=preloaded_text if ext in _PLAIN_EXTS or ext == "" else None,
+            image_count=image_count,
+        )
+        try:
+            result: ExtractResult | str = extract_document(source_document)
+        except ScannedPdf:
+            from src.ingest import scan_ocr
+
+            if not scan_ocr.scan_ocr_enabled():
+                raise
+            result = _transcribe_scanned_pdf(storage_path, filename)
+            scan_ocr_used = True
         # 0 for every non-office reader (plain text, HTML, .eml, .epub, PDF)
         # — none of them can ever embed a picture markitdown drops; see
         # `ExtractResult.image_count`'s docstring for why this is the one
@@ -425,7 +585,14 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                 status="needs_review",
                 detail={"tier": 1, "kind": "document", "reason": "extraction produced no text chunks"},
             )
-        detail = {"tier": 1, "kind": "document", "chunk_count": n, "embedded": embedded, "image_count": image_count}
+        detail = {
+            "tier": 1,
+            "kind": "document",
+            "chunk_count": n,
+            "embedded": embedded,
+            "image_count": image_count,
+            "sections": SECTION_VERSION,
+        }
         if scan_ocr_used:
             detail["scan_ocr"] = True
         if notes:
@@ -440,9 +607,18 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             return superseded
         cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
         return "needs_review"
+    except SheetTypeMismatch as exc:
+        note = str(exc)
+        return _set_unsearchable_status(
+            cf_repo, row, status="needs_review", detail={"reason": note, XLSX_TYPING_NOTE_KEY: note}
+        )
     except (UnsupportedTabular, UnsupportedDocument) as exc:
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": str(exc)})
     except ScanOcrFailed as exc:
+        if isinstance(exc, ScanOcrPaused):
+            kept = _keep_indexed_text(cf_repo, row, str(exc))
+            if kept is not None:
+                return kept
         return _set_unsearchable_status(
             cf_repo,
             row,
@@ -460,17 +636,27 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         cf_repo.set_status(
             file_id,
             status="needs_review",
-            detail={"tier": 1, "kind": "tabular", "reason": f"collection_ingest_busy: {exc}; reingest the file"},
+            detail={
+                "tier": 1,
+                "kind": "tabular",
+                "reason": f"collection_ingest_busy: {exc}; reingest the file",
+                **schemas,
+            },
         )
         return "needs_review"
     except CollectionLockLost as exc:
         cf_repo.set_status(
             file_id,
             status="needs_review",
-            detail={"tier": 1, "kind": "tabular", "reason": f"collection_lock_lost: {exc}; reingest the file"},
+            detail={
+                "tier": 1,
+                "kind": "tabular",
+                "reason": f"collection_lock_lost: {exc}; reingest the file",
+                **schemas,
+            },
         )
         return "needs_review"
     except Exception as exc:  # pragma: no cover - defensive
         logger.exception("ingest_file failed file_id=%s", file_id)
-        cf_repo.set_status(file_id, status="rejected", detail={"reason": f"ingest_error: {exc}"})
+        cf_repo.set_status(file_id, status="rejected", detail={**schemas, **_ingest_error_detail(exc)})
         return "rejected"

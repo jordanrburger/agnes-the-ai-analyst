@@ -58,10 +58,10 @@ _ENTITY_FACET_LABELS = {
 
 
 def _entity_facet_spec() -> list[tuple[str, str, str]]:
-    from app.api.graph import DEFAULT_FACET_TYPES
+    from app.api.graph import configured_facet_types, ontology_facet_types
 
     out: list[tuple[str, str, str]] = []
-    for fact_type in DEFAULT_FACET_TYPES:
+    for fact_type in configured_facet_types() or ontology_facet_types():
         mapped = _ENTITY_FACET_LABELS.get(fact_type)
         if mapped:
             out.append((fact_type, mapped[0], mapped[1]))
@@ -274,6 +274,8 @@ def agents_using(uid: str, *, enabled: bool) -> Callable[[dict], list[dict] | No
     refs = [(a, {"id": str(a["id"]), "name": str(a.get("name") or "")}) for a in agents]
 
     def used_by(row: dict) -> list[dict] | None:
+        if row.get("standalone_collection_id"):
+            return None
         spec = _AGENT_SCOPE_FOR_SECTION.get(row.get("type_key") or "")
         if spec is None:
             return None

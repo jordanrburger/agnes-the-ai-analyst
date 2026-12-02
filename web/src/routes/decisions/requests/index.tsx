@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { IndexPage, ViewTabs } from '../../../patterns'
 import { LoadMore } from '../../../features/certified-queries/LoadMore'
 import { decisionsApi } from '../../../features/decisions/api'
@@ -17,6 +17,8 @@ import {
 } from '../../../features/decisions/requests'
 import { DECISIONS_PATH } from '../../../features/decisions/types'
 import { useKnowledgeBack } from '../../../features/knowledge/tabs'
+import { useUrlSearchTerm } from '../../../patterns/listState'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 type RequestView = 'routed' | 'mine' | 'drafts' | 'all'
 
@@ -59,9 +61,9 @@ function DecisionRequestsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => decisionRequestsApi(api), [api])
   const decisions = useMemo(() => decisionsApi(api), [api])
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
-  const [term, setTerm] = useState(search.q ?? '')
+  const { term, setTerm } = useUrlSearchTerm()
 
   const rights = useQuery({
     queryKey: ['decisions', 'domains'],
@@ -75,22 +77,6 @@ function DecisionRequestsRoute() {
   const fallback: RequestView = decides ? 'routed' : 'mine'
   const view: RequestView = search.view && available.includes(search.view) ? search.view : fallback
   const { scope, status } = VIEWS[view]
-
-  useEffect(() => {
-    setTerm(search.q ?? '')
-  }, [search.q])
-
-  useEffect(() => {
-    if (term === (search.q ?? '')) return
-    const timer = window.setTimeout(() => {
-      void navigate({
-        resetScroll: false,
-        search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
-        replace: true,
-      })
-    }, 250)
-    return () => window.clearTimeout(timer)
-  }, [term, search.q, navigate])
 
   const list = useInfiniteQuery({
     queryKey: ['decision-requests', 'list', scope, status, search.q ?? ''],
@@ -117,7 +103,7 @@ function DecisionRequestsRoute() {
         eyebrow: 'Decisions',
         title: 'Decision requests',
         subtitle:
-          'Questions the organization has not decided yet. Each one goes to the people who decide for its area.',
+          'Questions the organization has not decided yet. Each one goes to the people who decide for its domain.',
         back: decisionsBack,
       }}
       primaryAction={{ label: 'Ask for a decision', href: newRequestPath() }}

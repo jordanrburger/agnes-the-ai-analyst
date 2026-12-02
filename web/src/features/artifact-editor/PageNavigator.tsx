@@ -110,7 +110,7 @@ export function PageNavigator({
       : null
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div className="tw:flex tw:flex-col tw:gap-2">
       {!listless && (
         <>
           <GroupHeading label="Pages" count={subpages.length + 1} />

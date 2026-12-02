@@ -159,11 +159,11 @@ describe('Report or ask', () => {
     await screen.findByText(/Goes to Olga Petrova/)
     expect(screen.queryByText('Subject')).toBeNull()
     await userEvent.click(screen.getByRole('radio', { name: /Nobody has decided this/ }))
-    expect(await screen.findByText('Choose a subject to see who it goes to.')).toBeInTheDocument()
+    expect(await screen.findByText('Choose a domain to see who it goes to.')).toBeInTheDocument()
     expect(screen.getByLabelText(/What should be decided\?/)).toBeInTheDocument()
     await userEvent.type(screen.getByLabelText(/What should be decided\?/), 'Is ARR gross or net?')
     expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('aria-disabled', 'true')
-    await userEvent.click(screen.getByRole('combobox', { name: 'Subject' }))
+    await userEvent.click(screen.getByRole('combobox', { name: 'Domain' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
     expect(await screen.findByText('Goes to Head of Finance, Finance deciders')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Send to Head of Finance' }))
@@ -251,7 +251,7 @@ describe('report helpers', () => {
 
   it('turns a refusal code into a sentence', () => {
     expect(reportErrorText({ detail: { error: 'report_limit' } })).toMatch(/today/)
-    expect(reportErrorText({ detail: { code: 'needs_area' } })).toMatch(/subject/)
+    expect(reportErrorText({ detail: { code: 'needs_area' } })).toMatch(/domain/)
     expect(reportErrorText(new Error('x'))).toMatch(/could not be sent/)
   })
 })

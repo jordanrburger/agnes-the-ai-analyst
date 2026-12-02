@@ -1395,3 +1395,16 @@ def test_attachment_only_title_stays_linear_on_repeated_incomplete_prefixes():
 
     assert result is None
     assert elapsed < 2.0
+
+
+def test_fallback_title_skips_the_page_context_line():
+    message = "About the app “CFO Daily OS — Financials” (data_app id: cfo-daily-os)\n\nWhat was EBITDA in October?"
+    assert auto_title.fallback_title(message) == "What was EBITDA in October"
+    assert "data_app id" not in auto_title._title_request(message)
+    assert auto_title.fallback_title("About the weather today") == "About the weather today"
+
+
+def test_fallback_title_skips_the_page_context_line_when_the_name_has_quotes():
+    message = "About the app “Cashflow “Actuals”” (data_app id: cashflow)\n\nWhy did cash drop?"
+    assert auto_title.fallback_title(message) == "Why did cash drop"
+    assert auto_title.without_ask_context("About the app “A “B” C” (data_app id: a)\n\nHi") == "Hi"

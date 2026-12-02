@@ -52,7 +52,7 @@ def merges(pg_env):
 def _switches(*on: str):
     from app.switches import switch_value
 
-    managed = {"graph_write_time_resolution", "graph_auto_reconcile", "graph_merge_tools"}
+    managed = {"graph_write_time_resolution", "graph_auto_reconcile", "graph_merge_tools", "graph_word_order_key"}
     return patch(
         "app.switches.switch_value",
         side_effect=lambda name: name in on if name in managed else switch_value(name),
@@ -705,6 +705,63 @@ def test_the_plan_lists_rule_matches_and_write_keys_records_them(pg_env, graph, 
     assert keys == 3
 
 
+def test_reconcile_joins_a_name_whose_words_turn_around_unless_identifiers_differ(pg_env, graph):
+    doc = _doc(
+        "d1",
+        "Grade-B Ripstop Polyester is used. Ripstop Polyester Grade-B costs more. "
+        "Halden Rain Shell has SKU HRS-1. Rain Shell Halden has SKU RSH-2.",
+    )
+    with (
+        _switches("graph_auto_reconcile", "graph_word_order_key"),
+        patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
+    ):
+        graph.ingest_batch(
+            nodes=[
+                _node("material:grade-b-ripstop-polyester", doc, "Grade-B Ripstop Polyester is used."),
+                _node("product:halden-rain-shell", doc, "Halden Rain Shell has SKU HRS-1.", sku="HRS-1"),
+            ]
+        )
+        report = graph.ingest_batch(
+            nodes=[
+                _node("material:ripstop-polyester-grade-b", doc, "Ripstop Polyester Grade-B costs more."),
+                _node("product:rain-shell-halden", doc, "Rain Shell Halden has SKU RSH-2.", sku="RSH-2"),
+            ]
+        )
+    owners = _owners(pg_env)
+    assert owners["material:grade-b-ripstop-polyester"] == owners["material:ripstop-polyester-grade-b"]
+    assert owners["product:halden-rain-shell"] != owners["product:rain-shell-halden"]
+    assert report["resolution"]["merged"] == {"word_order": 1}
+    assert report["resolution"]["proposed"] == 1
+
+
+def test_reconcile_keeps_related_rotations_apart_and_joins_a_code_to_its_own_product(pg_env, graph):
+    text = "Alpine Lake Tent replaces Lake Tent Alpine. Lake Tent Alpine has SKU LTA-100. LTA-100 ships."
+    doc = _doc("d1", text)
+    with (
+        _switches("graph_auto_reconcile", "graph_word_order_key"),
+        patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
+    ):
+        report = graph.ingest_batch(
+            nodes=[
+                _node("product:alpine-lake-tent", doc, "Alpine Lake Tent replaces Lake Tent Alpine."),
+                _node("product:lake-tent-alpine", doc, "Lake Tent Alpine has SKU LTA-100.", sku="LTA-100"),
+                _node("product:lta-100", doc, "LTA-100 ships."),
+            ],
+            edges=[
+                {
+                    "src": "product:alpine-lake-tent",
+                    "dst": "product:lake-tent-alpine",
+                    "type": "replaces",
+                    "evidence": [{"doc_id": doc, "quote": "Alpine Lake Tent replaces Lake Tent Alpine."}],
+                }
+            ],
+        )
+    owners = _owners(pg_env)
+    assert owners["product:lta-100"] == owners["product:lake-tent-alpine"]
+    assert owners["product:alpine-lake-tent"] != owners["product:lake-tent-alpine"]
+    assert report["resolution"]["proposed"] == 1
+
+
 def test_values_of_two_different_identifiers_never_join(pg_env, graph):
     identity = identity_from_mapping({"product": {"sku": True, "serial_number": True}})
     one = _doc("d1", "The Orchard Pack has SKU 42.")
@@ -857,3 +914,60 @@ def test_deleting_a_document_then_sweeping_forgets_its_keep_apart(pg_env, graph,
             sa.text("SELECT (SELECT COUNT(*) FROM node_aliases) + (SELECT COUNT(*) FROM graph_keep_apart)")
         ).scalar()
     assert left == 0
+
+
+def test_rebuild_keys_replaces_stale_fragment_keys_and_keeps_a_reviewed_merge_key(pg_env, graph, tmp_path):
+    from scripts.facts_resolution_plan import main as plan_main
+
+    doc = _doc("d1", "Zürich GmbH ships.")
+    graph.ingest_batch(nodes=[_node("supplier:zürich-gmbh", doc, "Zürich GmbH ships.")])
+    natural_key = "supplier:zürich-gmbh"
+    with pg_env.begin() as conn:
+        for kind, value, rule, collections in [
+            ("name", "z-rich", "strict_name", None),
+            ("words", "gmbh-z-rich", "word_order", None),
+            ("merge", "m1", "reviewed_merge", [CORPUS_A]),
+        ]:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO node_match_keys (type, key_kind, key_value, natural_key, rule, automatic, collections) "
+                    "VALUES ('supplier', :kind, :value, :nk, :rule, true, :collections)"
+                ),
+                {"kind": kind, "value": value, "nk": natural_key, "rule": rule, "collections": collections},
+            )
+        conn.execute(
+            sa.text(
+                "INSERT INTO node_match_keys (type, key_kind, key_value, natural_key, rule, automatic) "
+                "VALUES ('supplier', 'name', 'g-st', 'supplier:gäst-ltd', 'strict_name', true)"
+            )
+        )
+    dsn = str(pg_env.url.render_as_string(hide_password=False))
+    out = str(tmp_path / "plan.json")
+
+    def stored() -> set[tuple[str, str]]:
+        with pg_env.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT key_kind, key_value FROM node_match_keys WHERE natural_key = :nk"), {"nk": natural_key}
+            )
+            return set(rows.all())
+
+    assert plan_main(["--dsn", dsn, "--out", out, "--write-keys"]) == 0
+    assert ("name", "z-rich") in stored()
+    assert plan_main(["--dsn", dsn, "--out", out, "--rebuild-keys"]) == 0
+    assert stored() == {("name", "zurich"), ("merge", "m1")}
+    with pg_env.connect() as conn:
+        assert not conn.execute(
+            sa.text("SELECT 1 FROM node_match_keys WHERE natural_key = 'supplier:gäst-ltd'")
+        ).first()
+
+
+def test_names_that_differ_only_in_accents_join_on_a_resolving_ingest(pg_env, graph, resolving):
+    one = _doc("d1", "Dvořák Alloys Ltd ships aluminium.")
+    two = _doc("d2", "Dvorak Alloys Limited raised prices.")
+    graph.ingest_batch(nodes=[_node("supplier:dvořák-alloys-ltd", one, "Dvořák Alloys Ltd ships aluminium.")])
+    report = graph.ingest_batch(
+        nodes=[_node("supplier:dvorak-alloys-limited", two, "Dvorak Alloys Limited raised prices.")]
+    )
+    owners = _owners(pg_env)
+    assert owners["supplier:dvořák-alloys-ltd"] == owners["supplier:dvorak-alloys-limited"]
+    assert report["resolution"]["attached"] == {"strict_name": 1}

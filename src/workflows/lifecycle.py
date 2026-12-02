@@ -22,8 +22,8 @@ def refuse_delete_of_pinned_version(artifact_id: str, number: int) -> None:
     repo = _repo()
     if repo is not None and repo.version_pinned(artifact_id, number):
         raise InvalidState(
-            f"v{number} is pinned by a workflow activation",
-            hint="activate another version first; a version that was ever activated is kept as evidence",
+            f"v{number} is pinned by a workflow activation or a test run",
+            hint="a version that was ever activated or test-run is kept as evidence of what ran",
         )
 
 
@@ -31,7 +31,7 @@ def refuse_purge_of_activated_workflow(artifact_id: str) -> None:
     repo = _repo()
     if repo is not None and repo.has_activations(artifact_id):
         raise InvalidState(
-            "this workflow was activated; its definition is kept as evidence of what ran",
+            "this workflow was activated or test-run; its definition is kept as evidence of what ran",
             hint="leave it in the bin",
         )
 
@@ -77,13 +77,18 @@ def handover_in(
     from src.repositories.workflow_triggers_pg import drop_for_handover_in as drop_trigger_in
 
     drop_trigger_in(conn, artifact_id)
-    return {
+    result = {
         "authority_epoch": epoch,
         "approvals_voided": authority.void_open_approvals_in(conn, artifact_id, roots),
         "tasks_voided": authority.void_open_tasks_in(conn, artifact_id, roots),
         "consents_lapsed": authority.lapse_consents_in(conn, artifact_id),
         "deputies_removed": authority.clear_deputies_in(conn, artifact_id),
     }
+    from src.workflows.engine.jobs import kick_run
+
+    for root in roots:
+        kick_run(root)
+    return result
 
 
 def _refuse_instance_owner_change(conn: Connection, artifact_id: str, new_owner_user_id: str) -> None:
@@ -101,7 +106,7 @@ def _refuse_instance_owner_change(conn: Connection, artifact_id: str, new_owner_
             status_code=409,
             detail={
                 "error": "instance_workflow_owner_fixed",
-                "message": "an instance workflow stays owned by Agnes; create a new workflow instead",
+                "message": "a service workflow stays owned by Agnes; create a new workflow instead",
             },
         )
     new_owner = (

@@ -7,8 +7,7 @@ choke points:
 - ``app.chat.manager.ChatManager._broadcast`` — the single seam ALL runner
   frames (token/tool_call/tool_result/assistant_message/done/...) and every
   manager-originated broadcast (ready/error/cancelled/session_renamed) pass
-  through, fanning out to every sink (web WS, ``SlackSinkBridge``, co-drive
-  joiners) alike.
+  through, fanning out to every sink (web WS, ``SlackSinkBridge``) alike.
 - ``ChatManager._seat_sink`` / ``ChatManager.add_sink`` — the per-connection
   ``{"type": "ready"}`` frame sent to exactly the newly-seated sink (not
   broadcast, so it falls outside ``_broadcast``).

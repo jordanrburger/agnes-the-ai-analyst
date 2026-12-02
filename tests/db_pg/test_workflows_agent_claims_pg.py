@@ -309,7 +309,7 @@ def test_the_sweep_settles_an_unknown_agent_cost_after_the_cancelled_run_is_fini
     monkeypatch.setattr(
         "src.repositories.llm_calls_repo", lambda: types.SimpleNamespace(session_cost_usd=lambda sid: 1.0)
     )
-    monkeypatch.setattr("app.api.broker_agent_policy.shared_session_spend_usd", lambda sid: None)
+    monkeypatch.setattr("app.api.broker_agent_policy.shared_session_spend_usd", lambda sid: 0.0)
     jobs.run_sweep_job({})
     assert workflow_engine_repo().reservation_state(reservation) == "unknown"
     assert _tick_cancel(root) == "cancelled"
@@ -357,11 +357,14 @@ def test_unfinished_agents_cannot_starve_a_finished_one_in_the_sweep(svc, pg_eng
     reservations = {m: _unknown_reservation(root, m) for m in ("m1", "m2", "m3")}
     _end_root(pg_engine, root)
     finished = agent_steps.agent_run_id_for(agent_steps.marker_key(root, "m3"))
+    bases = {agent_steps.agent_run_id_for(agent_steps.marker_key(root, m)) for m in ("m1", "m2", "m3")}
     monkeypatch.setattr(
         "src.repositories.agent_runs_repo",
         lambda: types.SimpleNamespace(
             get=lambda rid: (
-                {"status": "cancelled", "session_id": None}
+                None
+                if rid not in bases
+                else {"status": "cancelled", "session_id": None}
                 if rid == finished
                 else {"status": "running", "session_id": None}
             )
@@ -375,9 +378,7 @@ def test_unfinished_agents_cannot_starve_a_finished_one_in_the_sweep(svc, pg_eng
     assert workflow_engine_repo().reservation_state(reservations["m1"]) == "unknown"
 
 
-def test_a_reservation_whose_agent_run_never_existed_is_settled_at_its_bound_after_the_grace(
-    svc, pg_engine, monkeypatch
-):
+def test_a_reservation_whose_agent_run_never_existed_is_settled_at_zero_after_the_grace(svc, pg_engine, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
     from src.repositories import workflow_budget_repo, workflow_engine_repo
@@ -394,4 +395,4 @@ def test_a_reservation_whose_agent_run_never_existed_is_settled_at_its_bound_aft
     later = datetime.now(UTC) + agent_steps.MISSING_RUN_GRACE + timedelta(minutes=1)
     assert agent_steps.reconcile_due_reservations(budgets.settle, now=later) == 1
     assert workflow_engine_repo().reservation_state(reservation) == "settled"
-    assert budgets.committed(root) == Decimal("0.5")
+    assert budgets.committed(root) == Decimal(0)

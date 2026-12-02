@@ -103,6 +103,38 @@ class ChatMessageFeedbackPgRepository:
         assert row is not None  # just inserted-or-updated in the same engine
         return row
 
+    def set_verdict(self, *, session_id: str, turn_id: str, user_id: str, verdict: str) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO chat_message_feedback
+                      (id, session_id, turn_id, user_id, verdict, source, created_at, updated_at)
+                    VALUES
+                      (:id, :session_id, :turn_id, :user_id, :verdict, 'user', current_timestamp, current_timestamp)
+                    ON CONFLICT (turn_id, user_id) DO UPDATE
+                      SET comment = CASE WHEN chat_message_feedback.verdict = EXCLUDED.verdict
+                                         THEN chat_message_feedback.comment END,
+                          reasons = CASE WHEN chat_message_feedback.verdict = EXCLUDED.verdict
+                                         THEN chat_message_feedback.reasons END,
+                          verdict = EXCLUDED.verdict,
+                          source = 'user',
+                          external_ref = NULL,
+                          updated_at = current_timestamp
+                    """
+                ),
+                {
+                    "id": str(uuid4()),
+                    "session_id": session_id,
+                    "turn_id": turn_id,
+                    "user_id": user_id,
+                    "verdict": verdict,
+                },
+            )
+        row = self.get(turn_id, user_id)
+        assert row is not None
+        return row
+
     def get(self, turn_id: str, user_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
@@ -287,3 +319,41 @@ class ChatMessageFeedbackPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(query), params).mappings().all()
         return [(r["session_id"], r["latest"]) for r in rows]
+
+    def capability_evidence(
+        self, *, since: datetime, limit: int, agent_id: str | None = None, receiver_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        from src.repositories.capability_evidence_pg import live_person_sql
+
+        clauses = [
+            "f.verdict = 'up'",
+            "f.source = 'user'",
+            "f.created_at >= :since",
+            "ag.deleted_at IS NULL",
+            "f.user_id <> ag.owner_user_id",
+            live_person_sql("f.user_id"),
+        ]
+        params: dict[str, Any] = {"since": since, "limit": max(1, int(limit))}
+        if agent_id is not None:
+            clauses.append("cs.agent_id = :agent")
+            params["agent"] = agent_id
+        if receiver_id is not None:
+            clauses.append("f.user_id = :receiver")
+            params["receiver"] = receiver_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT f.session_id AS ref, cs.agent_id AS holder_id, f.user_id AS receiver_user_id, "
+                        "min(f.created_at) AS occurred_at, f.session_id AS thread_id "
+                        "FROM chat_message_feedback f JOIN chat_sessions cs ON cs.id = f.session_id "
+                        "JOIN agents ag ON ag.id = cs.agent_id "
+                        f"WHERE {' AND '.join(clauses)} GROUP BY f.session_id, cs.agent_id, f.user_id "
+                        "ORDER BY occurred_at DESC, f.session_id LIMIT :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]

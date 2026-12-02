@@ -1,15 +1,13 @@
 ---
 title: Connecting your AI tools
-summary: Use {{ brand }} from Claude Desktop, Claude.ai, Claude Code, Cursor, VS Code, ChatGPT and other MCP clients with one connector URL.
+summary: Use {{ brand }} from Claude Code, Cursor, VS Code and other MCP clients with one connector URL.
 section: Using Agnes in your tools
 order: 10
-requires: mcp_connector_ui
 ---
 
 You don't have to come to the {{ brand }} web app to use it. If you already work
-in an AI assistant such as Claude Desktop, Claude.ai, Claude Code, Cursor,
-VS Code (Copilot) or ChatGPT, you can connect that assistant to {{ brand }}. It
-then gets the same data, definitions and skills you have here, with the same
+in an AI assistant such as Claude Code, Cursor or VS Code (Copilot), you
+can connect that assistant to {{ brand }}. It then gets the same data, definitions and skills you have here, with the same
 permissions.
 
 The connection uses MCP (Model Context Protocol), the standard way AI tools
@@ -18,48 +16,34 @@ once in your browser, and you're done.
 
 ## Where the setup guides live
 
-Open [Home](/home#connect) and go to **Set up your tools**.
-The **Connect your AI tool** tab has everything you need:
-
-1. **Copy your connector URL.** It looks like
-   `{{ server_url }}/api/mcp/http`.
-2. **Configure your AI tool.** Pick your tool's tab for step-by-step
-   instructions. Guides are available for Claude Code, Cursor,
-   VS Code (Copilot), Claude Desktop, Claude.ai and ChatGPT.
+Open [Use {{ brand }} in your AI tool](/connect).
+Pick your tool at the top and follow its three steps. The connector URL is
+`{{ server_url }}/api/mcp/http`, and every guide shows it ready to copy.
 
 Every guide ends the same way. Ask your assistant:
 
-> What tables are available in {{ brand }}?
+> Using {{ brand }}, what can you see for me?
 
-If you get a list back, the connection works.
+If {{ brand }} answers with the data and documents you can reach, the
+connection works.
 
 ### What the setup looks like, per tool
 
 | Tool | How you add {{ brand }} | How you sign in |
 |---|---|---|
-| Claude Desktop | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | A browser window opens; sign in and click **Allow** |
-| Claude.ai | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | Browser sign-in, then turn the connector on in a chat |
-| Claude Code | Run one `claude mcp add` command (copy it from the guide) | Restart Claude Code, run `/mcp`, choose **agnes** → **Authenticate** |
+| Claude Code | Run one `claude mcp add` command (copy it from the guide) | Start a new Claude Code session, run `/mcp`, choose your workspace's short name → **Authenticate** |
 | Cursor | Add the URL to `.cursor/mcp.json` or `~/.cursor/mcp.json` | Settings → MCP, then the sign-in action next to the server |
 | VS Code (Copilot) | **MCP: Add Server** from the Command Palette, or `.vscode/mcp.json` | Browser sign-in; then enable the tools in Copilot Agent mode |
-| ChatGPT | Add a remote MCP server in the connector settings | Browser sign-in and consent |
 
 These steps happen inside the other tool, so its menus may move between
-versions. The guide on [Home](/home#connect) always has the
+versions. The guide on [Use {{ brand }} in your AI tool](/connect) always has the
 current wording.
-
-**Claude.ai and Claude Desktop on Team or Enterprise plans:** only a workspace
-admin can add a custom connector, so the button is greyed out for everyone
-else. That is expected. Check your Connectors list first, because an admin may
-already have added {{ brand }} for the whole workspace. If it isn't there, the
-Claude.ai and Claude Desktop guides have a **Copy request for your admin**
-button with a ready-made message you can send.
 
 ## Tools that can't do the browser sign-in
 
 Some clients or locked-down setups can't finish a browser sign-in. For those,
-open [Connect your editor](/mcp-connect). It gives you a personal token and
-ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
+open [Connect your editor](/mcp-connect). It gives you a personal access token
+and ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
 
 - Until you generate a token, the snippets show `<your-token>` where it goes.
 - After you generate one, it is masked in the snippet. The eye button shows it;
@@ -71,7 +55,11 @@ ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
   the old one stops working until you paste the new config.
 
 You can also reach this page from the **Client can't complete the browser
-sign-in?** link under the tool guides on [Home](/home#connect).
+sign-in?** link under the tool guides on [Use {{ brand }} in your AI tool](/connect).
+
+If a client reports `401 invalid_token` from the connector URL, sign in
+through the client's OAuth flow or configure it with a personal access token.
+The browser session used to sign in is separate from the connector credential.
 
 ## What your assistant can do once connected
 
@@ -81,15 +69,15 @@ turned on. The main groups:
 
 - **Data:** list the tables you can access, see their columns and sample
   rows, and run SQL queries.
-- **Definitions:** look up your organization's metrics and glossary terms, so
+- **Semantic layer:** look up your organization's metrics and glossary terms, so
   answers use the official definition rather than a guess (see
   [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)).
-- **Knowledge:** search corporate memory and the files in your Library.
-- **Skills:** the skills and plugins available to you, including the full
-  instructions for each one. When skill reading is turned on, your assistant
-  can read one skill's full instructions, in parts, and is told to load the
-  matching skill before it starts a task. Only a skill's instructions come
-  through, not its other files.
+- **Knowledge:** search company memory and the files in your Library.
+- **Skills:** find the skills available to you by name or keyword. When skill
+  reading is turned on, your assistant reads one skill's full instructions, in
+  parts, and is told to load the matching skill before it starts a task;
+  otherwise the instructions come with the list. Only a skill's instructions
+  come through, not its other files.
 - **Your stack:** browse and add items to your stack, the same as in the
   [Library](/library) and [Plugins](/plugins).
 - **Help:** search and read this documentation, so you can ask your assistant
@@ -113,8 +101,7 @@ To see exactly what your account can reach, ask your assistant to list its
 
 **Claude Desktop Cowork users:** each plugin's page has **Download for Cowork**.
 It gives you a zip file of that plugin, which you can upload as a personal
-plugin in Cowork. For live
-data, use the connector.
+plugin in Cowork.
 
 ## Reading BigQuery with your own Google account
 
@@ -132,25 +119,29 @@ Google account, connect yours once. See
 - **Manage your tokens in your settings.** Open [API & CLI](/settings/api)
   (it's also in the account menu) and look under **Personal access
   tokens**. You can see every token you've created, when each was last used
-  and when it expires. You can also revoke any token you no longer need.
+  and when it expires. The last-used time can lag when several
+  requests use the same token at once. You can revoke any token you no longer
+  need.
+  A token's name is plain text of at most 200 characters: line breaks, tabs
+  and invisible formatting characters are refused.
 - **Revoke right away if a token might have leaked.** Then generate a new
   one and update your tools.
 - **A Cowork setup bundle** is exchanged for a token named
   "Agnes Cowork (bundle a1b2c3d4)" when Cowork setup reaches {{ brand }},
   where `a1b2c3d4` is the prefix of the bundle's "Agnes Cowork Setup
-  (auto-generated)" token. When setup cannot reach {{ brand }}, it uses the
-  "Agnes Cowork Setup (auto-generated)" token instead, and the bundle can
-  still be exchanged by anyone who holds it until it expires, 24 hours after
-  it was generated. Revoking the "Agnes Cowork Setup (auto-generated)" token
+  (auto-generated)" token. New bundles show this prefix in `README.txt`.
+  When setup cannot reach {{ brand }}, it uses the "Agnes Cowork Setup
+  (auto-generated)" token instead, and anyone who holds the bundle can
+  still exchange it until it expires, 24 hours after it was generated. Revoking the "Agnes Cowork Setup (auto-generated)" token
   under **Personal access tokens** stops neither the exchange nor the
   "Agnes Cowork (bundle a1b2c3d4)" token. If a bundle leaked:
-  1. Stop the bundle: with one of your tokens, call
-     `GET /api/user/setup-tokens`, take the `id` that starts with `a1b2c3d4`
-     once its dashes are removed, and call
-     `DELETE /api/user/setup-tokens/<id>`. This also revokes the "Agnes
-     Cowork Setup (auto-generated)" token. If the bundle is not in the list,
-     it was already exchanged or has expired, which does not mean its tokens
-     are revoked.
+  1. In [API & CLI](/settings/api), under **Cowork setup bundles**, find the
+     bundle by its prefix and choose **Revoke** from its actions menu. In the CLI, run
+     `agnes auth token setup-bundle list`, then
+     `agnes auth token setup-bundle revoke <id>` with the full ID. Revoking
+     the bundle also revokes its "Agnes Cowork Setup (auto-generated)" token.
+     If the bundle is missing from the list, check **Personal access tokens**
+     for any tokens that still work.
   2. Under **Personal access tokens**, revoke the "Agnes Cowork Setup
      (auto-generated)" token and the "Agnes Cowork (bundle a1b2c3d4)"
      token, if there is one.
@@ -166,6 +157,12 @@ Google account, connect yours once. See
   tool signed in through Agnes and revokes its sign-in as it disconnects,
   every credential Agnes gave that tool for your account stops working at
   once. To stop a token-based connection completely, also revoke its token.
+- **Signing out signs out your connectors.** When you sign out of {{ brand }},
+  change or reset your password, or an admin ends your sessions, every tool
+  that signed in through {{ brand }} stops working and asks you to sign in
+  again; a personal access token keeps working until you revoke it. Ending
+  sessions works only on an instance that keeps its application state in
+  Postgres.
 
 ## Troubleshooting
 
@@ -173,14 +170,18 @@ Google account, connect yours once. See
   callback to `mcp.oauth_redirect_uri_allowlist` in
   [Instance settings](/admin/server-config). This setting replaces the built-in
   list, so the admin should keep every callback the instance still needs.
-  Loopback callbacks are always allowed.
+  Loopback callbacks are always allowed. A Microsoft 365 Copilot connector
+  signs in through `https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect`.
+  The server log names the refused callback in a `MCP OAuth /register refused`
+  line.
 - **The first question fails right after you sign in.** Wait a few seconds
   and ask again. The connection sometimes needs a moment to settle.
 - **Claude Code doesn't show the server.** Fully quit and restart Claude
   Code. Servers you add only appear in new sessions.
 - **"MCP endpoint not found."** Your instance may be running an older release.
   Remove the connector and add it again using the SSE address:
-  `claude mcp add --transport sse agnes {{ server_url }}/api/mcp/sse`.
+  `claude mcp add --transport sse <short-name> {{ server_url }}/api/mcp/sse`,
+  where `<short-name>` is your workspace's short name.
 - **VS Code sign-in gets stuck.** Run **MCP: Clear Saved Authorizations**
   from the Command Palette, remove the server, add it again and restart
   VS Code.

@@ -492,7 +492,8 @@ describe('MyIssuesPage follow-up ticket', () => {
     expect(await within(panel).findByLabelText('Add a comment')).toBeInTheDocument()
     expect(within(panel).queryByText('Replies closed')).toBeNull()
     expect(within(panel).queryByText(/This report is closed/)).toBeNull()
-    expect(screen.getByText(/#42 · follows EXT-9 · Reported/)).toBeInTheDocument()
+    expect(screen.getByText('#42 · EXT-42 Export button does nothing')).toBeInTheDocument()
+    expect(screen.getByText(/^follows EXT-9 · Reported/)).toBeInTheDocument()
   })
 })
 
@@ -1193,7 +1194,12 @@ describe('Assigned to my teams', () => {
   }
   const queue = (responderQueue: boolean): Record<string, Handler> => ({
     'GET /api/issues/mine': () => json({ data: [], count: 0, responder_queue: responderQueue }),
-    'GET /api/issues/assigned': () => json({ data: [OPEN_ONE], count: 1, responder_queue: true }),
+    'GET /api/issues/assigned': () =>
+      json({
+        data: [{ ...OPEN_ONE, responder: TRIAGE.responder }],
+        count: 1,
+        responder_queue: true,
+      }),
   })
 
   it('offers the scope only to a member of a responder group', async () => {
@@ -1207,6 +1213,8 @@ describe('Assigned to my teams', () => {
     await userEvent.click(await screen.findByRole('link', { name: 'Assigned to my teams' }))
     await screen.findByText('Export button does nothing')
     expect(screen.getByRole('columnheader', { name: 'Reporter' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Team' })).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: 'Data team' })).toBeInTheDocument()
     expect(calls.some((c) => c.path === '/api/issues/assigned')).toBe(true)
   })
 
@@ -1224,7 +1232,7 @@ describe('Assigned to my teams', () => {
       PILOT + '?scope=assigned&report=i1',
     )
     const panel = await screen.findByRole('dialog')
-    await within(panel).findByText('With Data team')
+    await within(panel).findByText('Team: Data team')
     expect(within(panel).getByText('about numbers')).toBeInTheDocument()
     const button = within(panel).getByRole('button', { name: 'Reassign' })
     expect(button).toHaveAttribute('aria-disabled', 'true')
@@ -1317,6 +1325,14 @@ describe('Assigned to my teams', () => {
       {
         ...queue(true),
         'GET /api/issues/i1': () => json(detail),
+        'GET /api/issues/4': () => json({ detail: { error: 'issue_not_found' } }, 404),
+        'GET /api/issues/7': () =>
+          json({
+            ...DETAIL,
+            id: 'i7',
+            number: 7,
+            title: 'Table renders raw',
+          }),
         'POST /api/issues/i1/duplicate': async (req) => {
           posted = await req.json()
           detail = {
@@ -1342,10 +1358,15 @@ describe('Assigned to my teams', () => {
     await userEvent.click(await within(panel).findByRole('button', { name: 'Mark as duplicate…' }))
     const button = within(panel).getByRole('button', { name: 'Mark as duplicate' })
     expect(button).toHaveAttribute('aria-disabled', 'true')
-    await userEvent.type(within(panel).getByLabelText('Duplicate of report'), '#7')
+    const field = within(panel).getByLabelText('Duplicate of report')
+    await userEvent.type(field, '#4')
+    await within(panel).findByText('No report #4 you can see.')
+    await userEvent.clear(field)
+    await userEvent.type(field, '#7')
+    await within(panel).findByText('#7 · Table renders raw')
     await userEvent.type(within(panel).getAllByLabelText('Reason').at(-1)!, 'same table')
-    await userEvent.click(within(panel).getByRole('button', { name: 'Mark as duplicate' }))
-    await waitFor(() => expect(posted).toEqual({ of: '7', reason: 'same table', version: 3 }))
+    await userEvent.click(within(panel).getByRole('button', { name: 'Mark as duplicate of #7' }))
+    await waitFor(() => expect(posted).toEqual({ of: 'i7', reason: 'same table', version: 3 }))
     await toastShown('Marked #42 a duplicate of #7. 1 person could not join #7.')
     await within(panel).findByText(/duplicate of #7, where it is tracked/)
     expect(within(panel).getByRole('button', { name: 'Open #7' })).toBeInTheDocument()
@@ -1434,8 +1455,8 @@ describe('Shared with me', () => {
   it('lists the reports someone added you to under their own tab', async () => {
     mount(
       {
-        'GET /api/issues/mine': () => json({ data: [], count: 0, shared_with_me: true }),
-        'GET /api/issues/shared': () => json({ data: [OPEN_ONE], count: 1, shared_with_me: true }),
+        'GET /api/issues/mine': () => json({ data: [], count: 0 }),
+        'GET /api/issues/shared': () => json({ data: [OPEN_ONE], count: 1 }),
       },
       PILOT + '?scope=shared',
     )

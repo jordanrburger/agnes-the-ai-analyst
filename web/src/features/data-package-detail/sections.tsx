@@ -1,16 +1,20 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Button } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import {
   FactList,
   IndexBody,
+  InfoTip,
   KindGlyph,
   StatusMark,
+  TIER_LABEL,
   type Column,
   type DetailSection,
   type Fact,
   useNarrow,
 } from '../../patterns'
+import type { ApiClient } from '../../api/client'
 import { deliveryLines } from './delivery'
+import { GroupVisibility } from './GroupVisibility'
 import { ageAgo, editHref } from './format'
 import type { OverviewShare, OverviewTable, PackageOverview } from './types'
 import { StateView } from '../../patterns/StateView'
@@ -20,7 +24,7 @@ function ShareRow({ share, isFrom }: { share: OverviewShare; isFrom: boolean }) 
   const who = share.is_everyone
     ? 'the whole company — every account'
     : pluralize(share.member_count, 'member', 'members')
-  const tier = share.requirement === 'required' ? 'gets it automatically' : 'can add it themselves'
+  const tier = TIER_LABEL[share.requirement === 'required' ? 'required' : 'available']
   return (
     <div className={'apd-share-row' + (isFrom ? ' is-from' : '')} data-share-group={share.group_id}>
       <div
@@ -68,6 +72,31 @@ function modeCell(t: OverviewTable) {
   )
 }
 
+const PASSTHROUGH_HELP =
+  'Reads run as each person, with their own permissions in the source. The source decides what they see; access policies can only narrow it.'
+
+function accessCell(t: OverviewTable) {
+  if (!t.has_access_policy && t.enforcement !== 'passthrough') return null
+  return (
+    <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1">
+      {t.has_access_policy && (
+        <>
+          <AppLink href={`/admin/tables?policy=${encodeURIComponent(t.id)}`}>Access policy</AppLink>
+          <InfoTip label="What the access policy does">
+            {t.access_policy_note || 'Filters rows or hides columns per reader.'}
+          </InfoTip>
+        </>
+      )}
+      {t.enforcement === 'passthrough' && (
+        <>
+          <Badge color="gray-inverse">Passthrough</Badge>
+          <InfoTip label="What Passthrough means">{PASSTHROUGH_HELP}</InfoTip>
+        </>
+      )}
+    </span>
+  )
+}
+
 function syncedCell(t: OverviewTable) {
   return t.age_minutes != null ? ageAgo(t.age_minutes) : <span className="apd-nil">never</span>
 }
@@ -75,6 +104,7 @@ function syncedCell(t: OverviewTable) {
 const tableColumns: Column<OverviewTable>[] = [
   { id: 'table', header: 'Table', cell: tableCell },
   { id: 'mode', header: 'Mode', className: 'apd-mode', cell: modeCell },
+  { id: 'access', header: 'Access', cell: accessCell },
   { id: 'synced', header: 'Synced', className: 'apd-synced', cell: syncedCell },
 ]
 
@@ -82,6 +112,7 @@ function TableCard({ table }: { table: OverviewTable }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <div className="tw:min-w-0 tw:break-words">{tableCell(table)}</div>
+      {accessCell(table)}
       <div className="tw:text-sm">
         <span className="apd-mode">{modeCell(table)}</span>
         {' · '}
@@ -121,7 +152,7 @@ function detailFacts(overview: PackageOverview): Fact[] {
 
 /** Tables + Sharing (with the delivery read-out inside it) — the left,
     "things you act on" column of the page's `.apd-cols`. */
-export function mainSections(overview: PackageOverview): DetailSection[] {
+export function mainSections(overview: PackageOverview, api: ApiClient): DetailSection[] {
   const { package: pkg, tables, sharing, group } = overview
   const fromGroup = group?.group_id ?? null
   const ordered = fromGroup
@@ -182,6 +213,7 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
               ))}
             </div>
           )}
+          <GroupVisibility api={api} tables={tables} sharing={ordered} />
         </>
       ),
       footer: (

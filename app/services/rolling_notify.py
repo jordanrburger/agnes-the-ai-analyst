@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 
@@ -37,7 +37,9 @@ def announce_count(
     return announced
 
 
-def announce_to_admins(payload: Mapping[str, Any], admin_ids: list[str]) -> list[str]:
+def announce_to_admins(
+    payload: Mapping[str, Any], admin_ids: list[str], *, only: Collection[str] | None = None
+) -> list[str]:
     from app.notifications import inbox_envelope, publish_notification
     from src.repositories import notifications_inbox_repo
 
@@ -46,7 +48,7 @@ def announce_to_admins(payload: Mapping[str, Any], admin_ids: list[str]) -> list
         return []
     inbox = notifications_inbox_repo()
     announced = []
-    for user_id in admin_ids:
+    for user_id in admin_ids if only is None else [a for a in admin_ids if a in only]:
         if inbox.upsert_rolling(user_id=user_id, rearm=False, **envelope):
             publish_notification(user_id, {**payload, **envelope}, inbox=False)
             announced.append(user_id)

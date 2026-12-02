@@ -200,3 +200,58 @@ def test_the_persisted_parts_are_json_serialisable(native):
     session, _ws = asyncio.run(_drive(mgr, repo, _NATIVE_TURN))
     parts = [m for m in repo.list_messages(session.id) if m.role == "assistant"][-1].parts
     assert json.loads(json.dumps(parts)) == parts
+
+
+def test_a_follow_up_sent_mid_answer_keeps_the_running_answers_parts(native):
+    mgr, repo = native
+
+    async def drive():
+        handle = FakeHandle()
+        mgr._provider.spawn = AsyncMock(return_value=handle)
+        session = await mgr.create_session(user_email="u@x.com", surface=Surface.WEB)
+        attach = asyncio.create_task(mgr.attach(session.id, FakeWS()))
+        assert await _wait_until(lambda: session.id in mgr._live)
+        await mgr.send_user_message(session.id, "Check the catalog", sender_email="u@x.com")
+        for frame in _NATIVE_TURN[:3]:
+            handle.emit(frame)
+        assert await _wait_until(lambda: len(mgr._live[session.id].turn_buffer) == 3)
+        await mgr.send_user_message(session.id, "Also the failing table", sender_email="u@x.com")
+        for frame in _NATIVE_TURN[3:]:
+            handle.emit(frame)
+        assert await _wait_until(lambda: any(m.role == "assistant" for m in repo.list_messages(session.id)))
+        handle.emit_eof()
+        attach.cancel()
+        return session
+
+    session = asyncio.run(drive())
+    parts = [m for m in repo.list_messages(session.id) if m.role == "assistant"][-1].parts
+    assert [p["type"] for p in parts] == ["text", "tool", "text", "tool", "text"]
+
+
+def test_a_crash_with_a_follow_up_queued_saves_the_answer_under_its_own_message(native):
+    mgr, _ = native
+
+    async def drive():
+        handle = FakeHandle()
+        mgr._provider.spawn = AsyncMock(return_value=handle)
+        session = await mgr.create_session(user_email="u@x.com", surface=Surface.WEB)
+        attach = asyncio.create_task(mgr.attach(session.id, FakeWS()))
+        assert await _wait_until(lambda: session.id in mgr._live)
+        await mgr.send_user_message(session.id, "Check the catalog", sender_email="u@x.com", turn_id="turn-first")
+        for frame in _NATIVE_TURN[:3]:
+            handle.emit(frame)
+        assert await _wait_until(lambda: len(mgr._live[session.id].turn_buffer) == 3)
+        await mgr.send_user_message(session.id, "Also the failing table", sender_email="u@x.com", turn_id="turn-second")
+        saved: list[str | None] = []
+        real_append = mgr._append_assistant
+
+        async def capture(live, **kwargs):
+            saved.append(kwargs.get("turn_id"))
+            return await real_append(live, **kwargs)
+
+        mgr._append_assistant = capture
+        await mgr._save_crashed_lifetime(mgr._live[session.id])
+        attach.cancel()
+        return saved
+
+    assert asyncio.run(drive()) == ["turn-first"]

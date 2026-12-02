@@ -6,6 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { artifactsFiltersApi } from '../../features/artifacts-filters/api'
+import {
+  prepareArtifactsFirstPage,
+  takePreparedArtifactsFirstPage,
+} from '../../features/artifacts-filters/firstPage'
+import { pagedListQuery } from '../../features/artifacts-filters/state'
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
@@ -130,6 +136,7 @@ function mount(
   webEditor = false,
   viewer = false,
   sheets = false,
+  settings: Record<string, unknown> = {},
 ) {
   handlers.set('GET /api/artifacts', listHandler())
   handlers.set('GET /api/artifacts/facets', () => json(FACETS))
@@ -158,6 +165,7 @@ function mount(
       viewer,
       web_editor: webEditor,
       sheets,
+      ...settings,
     },
   }
   const history = createMemoryHistory({ initialEntries: [url] })
@@ -167,7 +175,7 @@ function mount(
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return { history }
+  return { history, router, queryClient, api }
 }
 
 function listRequests() {
@@ -182,6 +190,109 @@ function rowOf(title: string) {
 }
 
 describe('ArtifactsFiltersPage', () => {
+  it.each(['same identity', 'changed identity', 'changed grouping'])(
+    'uses the pending Home list download under %s',
+    async (scenario) => {
+      document.cookie = 'agnes_ident=original; path=/'
+      const client = new QueryClient()
+      const api = createApiClient('csrf-test', 'http://localhost')
+      let deliver = () => {}
+      handlers.set(
+        'GET /api/artifacts',
+        (request) =>
+          new Promise((resolve) => {
+            deliver = () => {
+              const response = listHandler()(request) as Response
+              response.headers.set('X-Agnes-Ident', 'original')
+              resolve(response)
+            }
+          }),
+      )
+      try {
+        const prepared = prepareArtifactsFirstPage(client, api, 'original', false)
+        await waitFor(() => expect(listRequests()).toHaveLength(1))
+        if (scenario === 'changed grouping')
+          localStorage.setItem('agnes.artifacts-filters.display', JSON.stringify({ group: 'kind' }))
+        const adopted = takePreparedArtifactsFirstPage(
+          client,
+          artifactsFiltersApi(api),
+          pagedListQuery({}, false),
+        )
+        if (scenario === 'changed identity') document.cookie = 'agnes_ident=changed; path=/'
+        deliver()
+        const page = await adopted
+        await prepared
+        expect(listRequests()).toHaveLength(1)
+        if (scenario === 'same identity')
+          expect(page?.data.map((row) => row.id)).toEqual(['d1', 'd2', 'f1'])
+        else expect(page).toBeUndefined()
+      } finally {
+        client.clear()
+        document.cookie = 'agnes_ident=; Max-Age=0; path=/'
+      }
+    },
+  )
+
+  it.each(['ready', 'pending', 'changed identity', 'failed'])(
+    'handles a %s first page started by the document',
+    async (state) => {
+      const originalUrl = window.location.href
+      window.history.replaceState(null, '', '/artifacts')
+      document.cookie = 'agnes_ident=original; path=/'
+      let finish = (_response: Response) => {}
+      const response = new Promise<Response>((resolve) => {
+        finish = resolve
+      })
+      const early = json({ data: [artifact('early', 'Early artifact', 'final')], total: 1 })
+      early.headers.set('X-Agnes-Ident', 'original')
+      window.__agnesArtifactsFirstPage = {
+        url: 'http://localhost/api/artifacts?view=all&include_trashed=false&limit=50&offset=0&sort=updated',
+        identity: 'original',
+        response,
+      }
+      try {
+        if (state === 'ready') finish(early)
+        mount()
+        if (state !== 'ready') {
+          await waitFor(() => expect(window.__agnesArtifactsFirstPage).toBeUndefined())
+          if (state === 'changed identity') document.cookie = 'agnes_ident=changed; path=/'
+          finish(state === 'failed' ? json({ detail: 'unavailable' }, 503) : early)
+        }
+        if (state === 'ready' || state === 'pending') {
+          expect(await screen.findByText('Early artifact')).toBeInTheDocument()
+          expect(listRequests()).toHaveLength(0)
+        } else {
+          expect(await screen.findByText('Rough notes')).toBeInTheDocument()
+          expect(listRequests()).toHaveLength(1)
+        }
+      } finally {
+        delete window.__agnesArtifactsFirstPage
+        document.cookie = 'agnes_ident=; Max-Age=0; path=/'
+        window.history.replaceState(null, '', originalUrl)
+      }
+    },
+  )
+
+  it('the All link from Home uses the first page Home prepared', async () => {
+    document.cookie = 'agnes_ident=original; path=/'
+    try {
+      const { router, queryClient, api } = mount({}, '/artifacts?watching=true')
+      await waitFor(() => expect(activeView()).toHaveTextContent('Watching'))
+      handlers.set('GET /api/artifacts', (request) => {
+        const response = json({ data: [artifact('early', 'Early artifact', 'final')], total: 1 })
+        response.headers.set('X-Agnes-Ident', 'original')
+        return new URL(request.url).searchParams.get('watching') ? listHandler()(request) : response
+      })
+      await prepareArtifactsFirstPage(queryClient, api, 'original', false)
+      const before = listRequests().length
+      await router.navigate({ to: '/artifacts', search: { view: 'all' } as never })
+      expect(await screen.findByText('Early artifact')).toBeInTheDocument()
+      expect(listRequests()).toHaveLength(before)
+    } finally {
+      document.cookie = 'agnes_ident=; Max-Age=0; path=/'
+    }
+  })
+
   it('draws a long list in batches and the rest on Load more', async () => {
     const many = Array.from({ length: 60 }, (_, i) =>
       artifact(`m${i}`, `Note ${String(i).padStart(2, '0')}`, 'draft'),
@@ -194,11 +305,11 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
   }, 20_000)
 
-  it('opens on All I can see as one list, sorted by last edited, with a status only where it says something', async () => {
+  it('opens on All as one list, sorted by last edited, with a status only where it says something', async () => {
     mount()
     await screen.findByText('Rough notes')
-    expect(activeView()).toHaveTextContent('All I can see')
-    const query = listRequests().find((p) => p.get('view') === 'all' && p.get('limit') === '200')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    const query = listRequests().find((p) => p.get('view') === 'all' && p.get('limit') === '50')
     expect(query?.get('sort')).toBe('updated')
     expect(query?.get('status')).toBeNull()
     expect(within(rowOf('Quarterly review')).getByText('Final')).toBeInTheDocument()
@@ -278,8 +389,8 @@ describe('ArtifactsFiltersPage', () => {
   it('restores the view and filters from the URL, including old live=1 and status links', async () => {
     const { history } = mount({}, '/artifacts?view=mine&agent=Research%20agent&live=1')
     await screen.findByText('Pricing sketch')
-    expect(activeView()).toHaveTextContent('My work')
-    expect(screen.getByRole('link', { name: /^My work/ })).toHaveAttribute('aria-current', 'page')
+    expect(activeView()).toHaveTextContent('Mine')
+    expect(screen.getByRole('link', { name: /^Mine/ })).toHaveAttribute('aria-current', 'page')
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
     expect(
       screen.getByRole('button', {
@@ -390,7 +501,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(await screen.findByText('Budget')).toBeInTheDocument()
   }, 20_000)
 
-  it('Sent to me keeps what was sent to you or your groups', async () => {
+  it('Shared with me keeps what was sent to you or your groups', async () => {
     const shared = [
       artifact('s1', 'Team plan', 'draft', {
         access_label: 'selected',
@@ -414,8 +525,8 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.getByText('Pricing for you')).toBeInTheDocument()
     expect(screen.queryByText('Company handbook')).not.toBeInTheDocument()
     expect(screen.queryByText('Finance only')).not.toBeInTheDocument()
-    expect(activeView()).toHaveTextContent('Sent to me')
-    expect(listRequests().some((p) => p.get('view') === 'shared' && p.get('limit') === '200')).toBe(
+    expect(activeView()).toHaveTextContent('Shared with me')
+    expect(listRequests().some((p) => p.get('view') === 'shared' && p.get('limit') === '50')).toBe(
       true,
     )
   })
@@ -431,6 +542,65 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(title)
   })
 
+  it('opens on the place you used last, and All stays All once you pick it', async () => {
+    const user = userEvent.setup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const { history } = mount()
+    await waitFor(() => expect(history.location.search).toContain('view=mine'))
+    expect(activeView()).toHaveTextContent('Mine')
+    expect(listRequests().some((p) => p.get('view') === 'all')).toBe(false)
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    await user.click(within(views).getByRole('link', { name: /^All(?! on)/ }))
+    await waitFor(() => expect(history.location.search).toBe(''))
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('all')
+  })
+
+  it('keeps a link that already says what to show, and never restores a place you cannot open', async () => {
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const linked = mount({}, '/artifacts?view=shared')
+    await waitFor(() => expect(activeView()).toHaveTextContent('Shared with me'))
+    expect(linked.history.location.search).toBe('?view=shared')
+    cleanup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'instance')
+    const { history } = mount()
+    await screen.findByText('Rough notes')
+    expect(history.location.search).toBe('')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+  })
+
+  it('a plain Artifacts link from another view still opens the place you used last', async () => {
+    const user = userEvent.setup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const { history, router } = mount({}, '/artifacts?watching=true')
+    await waitFor(() => expect(activeView()).toHaveTextContent('Watching'))
+    await router.navigate({ to: '/artifacts' })
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('mine')
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    const all = within(views).getByRole('link', { name: /^All(?! on)/ })
+    expect(all.getAttribute('href')).toBe('/artifacts?view=all')
+    await user.click(all)
+    await waitFor(() => expect(activeView()).toHaveTextContent(/^All(?! on)/))
+    await router.navigate({ to: '/artifacts', search: { watching: true } })
+    await router.navigate({ to: '/artifacts' })
+    await waitFor(() => expect(activeView()).toHaveTextContent(/^All(?! on)/))
+    expect(history.location.search).toBe('')
+  })
+
+  it('an All link opens All, and a create-only visit leaves your place alone', async () => {
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const linked = mount({}, '/artifacts?view=all')
+    await screen.findByText('Rough notes')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    expect(linked.history.location.search).toBe('?view=all')
+    cleanup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const { history } = mount({}, '/artifacts?new=1')
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('mine')
+  })
+
   it('Back returns to the previous place', async () => {
     const user = userEvent.setup()
     const { history } = mount()
@@ -439,7 +609,14 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(history.location.search).toContain('watching=true'))
     history.back()
     await waitFor(() => expect(history.location.search).toBe(''))
-    expect(activeView()).toHaveTextContent('All I can see')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    await user.click(within(views).getByRole('link', { name: /^Mine/ }))
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('mine')
+    history.back()
+    await waitFor(() => expect(history.location.search).toBe(''))
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
   })
 
   it('Design systems open inside the page, and a new one is created from a side panel', async () => {
@@ -661,7 +838,7 @@ describe('ArtifactsFiltersPage', () => {
     )
   })
 
-  it('lists only pages, with no Kind or Hosting filter, while apps are not merged into Artifacts', async () => {
+  it('lists only pages, with no Kind or Where it runs filter, while apps are not merged into Artifacts', async () => {
     const user = userEvent.setup()
     mount(
       {
@@ -678,7 +855,7 @@ describe('ArtifactsFiltersPage', () => {
     await user.keyboard('f')
     const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
     expect(within(menu).queryByRole('button', { name: /^Kind/ })).not.toBeInTheDocument()
-    expect(within(menu).queryByRole('button', { name: /^Hosting/ })).not.toBeInTheDocument()
+    expect(within(menu).queryByRole('button', { name: /^Where it runs/ })).not.toBeInTheDocument()
   })
 
   it('says the list could not be loaded when the apps behind it fail, and retries them', async () => {
@@ -736,14 +913,14 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Shift planner')
     await user.keyboard('f')
     const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
-    await user.click(within(menu).getByRole('button', { name: /^Hosting/ }))
-    await user.click(within(menu).getByRole('checkbox', { name: /^Linked/ }))
+    await user.click(within(menu).getByRole('button', { name: /^Where it runs/ }))
+    await user.click(within(menu).getByRole('checkbox', { name: /^External/ }))
     await user.click(within(menu).getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(history.location.search).toContain('hosting=Linked'))
     expect(screen.getByText('CRM board')).toBeInTheDocument()
     expect(screen.queryByText('Shift planner')).not.toBeInTheDocument()
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Clear Hosting filter' }))
+    await user.click(screen.getByRole('button', { name: 'Clear Where it runs filter' }))
     await user.keyboard('f')
     const again = await screen.findByRole('menu', { name: 'Filter artifacts' })
     await user.click(within(again).getByRole('button', { name: /^Status/ }))
@@ -797,7 +974,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(window.localStorage.getItem('agnes.artifacts-filters.layout')).toBe('list')
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('link', { name: /^My work/ }))
+    await user.click(screen.getByRole('link', { name: /^Mine/ }))
     await waitFor(() => expect(history.location.search).toContain('view=mine'))
     expect(document.querySelectorAll('.index-card')).toHaveLength(0)
   })
@@ -916,6 +1093,88 @@ describe('ArtifactsFiltersPage', () => {
     expect(document.querySelectorAll('[data-preview="unavailable"]')).toHaveLength(1)
   })
 
+  it('shows created, opens and access as icon and value on every grid card once turned on in Display', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    window.localStorage.setItem(
+      'agnes.artifacts-filters.display',
+      JSON.stringify({
+        group: 'none',
+        hidden: [],
+        cardShown: ['access'],
+        shown: ['created', 'opens'],
+      }),
+    )
+    const rows = [
+      artifact('d1', 'Rough notes', 'draft', {
+        created_at: '2026-10-01T10:00:00Z',
+        opens_total: 12,
+        opens_unique: 4,
+      }),
+      artifact('f1', 'Quarterly review', 'final', {
+        created_at: '2026-10-02T10:00:00Z',
+        access_label: 'only_owner',
+      }),
+    ]
+    mount({ 'GET /api/artifacts': listHandler(rows) })
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    const card = (title: string) =>
+      screen
+        .getByRole('link', { name: new RegExp(`^${title}`) })
+        .closest('.artifact-card') as HTMLElement
+    expect(within(card('Rough notes')).getByTitle(/^Created /)).toHaveTextContent(
+      /Created Oct 1, 2026/,
+    )
+    expect(within(card('Rough notes')).getByTitle(/12 opens in total/)).toHaveTextContent(
+      '12 opens',
+    )
+    expect(within(card('Rough notes')).getByText('Everyone')).toBeInTheDocument()
+    expect(within(card('Rough notes')).queryByText('Draft')).toBeNull()
+    expect(within(card('Quarterly review')).getByText('Final')).toBeInTheDocument()
+    expect(within(card('Quarterly review')).queryByTitle(/opens in total/)).toBeNull()
+    expect(within(card('Quarterly review')).getByText('Private')).toBeInTheDocument()
+  })
+
+  it('lists spaces first as folders that open in the viewer, with Quick look only on artifacts', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const rows = [
+      artifact('d1', 'Rough notes', 'final', {
+        head_version: 1,
+        spaces: [{ id: 's1', title: 'Board packs' }],
+      }),
+      artifact('s1', 'Board packs', 'final', {
+        is_space: true,
+        head_version: 1,
+        space_member_count: 2,
+        space_preview: ['Rough notes', 'Pricing sketch'],
+      }),
+    ]
+    mount(
+      { 'GET /api/artifacts': listHandler(rows) },
+      '/artifacts',
+      false,
+      true,
+      false,
+      true,
+      false,
+      { space_reader_enabled: true, static_previews: true },
+    )
+    const links = await screen.findAllByRole('link', { name: /^Board packs$/ })
+    expect(links.some((link) => link.closest('[data-card-title]'))).toBe(true)
+    expect(links.some((link) => !link.closest('[data-card-title]'))).toBe(true)
+    const titles = Array.from(document.querySelectorAll('[data-card-title]')).map(
+      (el) => el.textContent,
+    )
+    expect(titles[0]).toContain('Board packs')
+    expect(screen.getByText('2 artifacts')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Quick look.*Board packs/ }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Quick look.*Rough notes/ })).toBeInTheDocument()
+    expect(links.every((link) => link.getAttribute('href')?.startsWith('/artifacts/s1'))).toBe(true)
+  })
+
   it('shows public tags on grid cards by default with the web editor on, and remembers hiding them', async () => {
     lookNext()
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
@@ -923,11 +1182,15 @@ describe('ArtifactsFiltersPage', () => {
     mount({}, '/artifacts', false, true, true)
     await screen.findByRole('link', { name: /^Rough notes/ })
     const tagButtons = () => screen.queryAllByRole('button', { name: 'Filter by tag pricing' })
-    expect(tagButtons().length).toBeGreaterThan(0)
+    expect(
+      (await screen.findAllByRole('button', { name: 'Filter by tag pricing' })).length,
+    ).toBeGreaterThan(0)
+    await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: /^Display/ }))
     const box = await screen.findByRole('checkbox', { name: 'Tags' })
     expect(box).toBeChecked()
     await user.click(box)
+    await user.keyboard('{Escape}')
     await waitFor(() => expect(tagButtons()).toHaveLength(0))
     cleanup()
     mount({}, '/artifacts', false, true, true)
@@ -962,11 +1225,22 @@ describe('ArtifactsFiltersPage', () => {
     mount({}, '/artifacts', false, true, true)
     await screen.findByRole('link', { name: /^Rough notes/ })
     await user.click(screen.getByRole('button', { name: /^Display/ }))
-    await user.click(await screen.findByRole('checkbox', { name: 'Summary' }))
+    await user.click(await screen.findByRole('checkbox', { name: 'Marks' }))
     cleanup()
     mount()
     await screen.findByRole('link', { name: /^Rough notes/ })
-    expect(screen.queryAllByText('pricing').length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('pricing')).length).toBeGreaterThan(0)
+  })
+
+  it('leaves Summary out of the grid Display options because the card sheet shows it', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const user = userEvent.setup()
+    mount()
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    await screen.findByRole('checkbox', { name: 'Marks' })
+    expect(screen.queryByRole('checkbox', { name: 'Summary' })).toBeNull()
   })
 
   describe('editing from the overview', () => {
@@ -1130,7 +1404,8 @@ describe('ArtifactsFiltersPage', () => {
         }),
     })
     await screen.findByText('Rough notes')
-    await user.click(screen.getByRole('link', { name: /^Systems/ }))
+    await user.click(screen.getByRole('button', { name: 'More artifact places' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Systems' }))
     await waitFor(() => expect(history.location.search).toContain('view=systems'))
     const report = await screen.findByRole('link', { name: 'Data report' })
     expect(
@@ -1316,7 +1591,7 @@ describe('ArtifactsFiltersPage', () => {
   it('offers All on instance only to admins, and falls back for everyone else', async () => {
     mount({}, '/artifacts?view=instance')
     await screen.findByText('Rough notes')
-    expect(activeView()).toHaveTextContent('All I can see')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
     expect(screen.queryByRole('link', { name: /All on instance/ })).not.toBeInTheDocument()
     cleanup()
     mount({}, '/artifacts', true)
@@ -1414,7 +1689,7 @@ describe('ArtifactsFiltersPage', () => {
     const { history } = mount({}, '/artifacts?topic=pricing')
     await screen.findByText('Rough notes')
     const tabs = screen.getByRole('navigation', { name: 'Views' })
-    expect(within(tabs).getByRole('link', { name: /^All I can see/ })).toHaveAttribute(
+    expect(within(tabs).getByRole('link', { name: /^All(?! on)/ })).toHaveAttribute(
       'aria-current',
       'page',
     )
@@ -1475,7 +1750,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(
       within(tabs).getByRole('img', { name: 'Pricing has unsaved changes' }),
     ).toBeInTheDocument()
-    await user.click(within(tabs).getByRole('link', { name: /^My work/ }))
+    await user.click(within(tabs).getByRole('link', { name: /^Mine/ }))
     await waitFor(() => expect(history.location.search).toBe('?view=mine'))
     expect(
       within(tabs).getByRole('img', { name: 'Pricing has unsaved changes' }),
@@ -1569,7 +1844,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(await screen.findByRole('button', { name: 'Save view' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => expect(history.location.search).toContain('topic=pricing'))
-    await user.click(within(tabs).getByRole('link', { name: /^All I can see/ }))
+    await user.click(within(tabs).getByRole('link', { name: /^All(?! on)/ }))
     await waitFor(() => expect(history.location.search).toBe(''))
     await user.click(within(tabs).getByRole('link', { name: 'Pricing work' }))
     await waitFor(() => expect(history.location.search).toContain('topic=pricing'))

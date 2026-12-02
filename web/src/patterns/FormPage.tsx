@@ -5,10 +5,12 @@ import {
   FileUpload,
   FormGroup,
   Label,
+  RadioGroup,
   setServerFieldErrors,
   setSubmitError,
   TextInput,
   useAppForm,
+  useFieldContext,
   type FileUploadRejection,
   type FileUploadRejectionCode,
 } from '@keboola/design'
@@ -32,8 +34,9 @@ import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
-import { LeaveGuard } from './leaveGuard'
+import { LeaveGuard, onlyParamsChanged } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
+import { pageLoadFailed } from './LoadFailed'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PersonPicker, type PersonOption } from './PersonPicker'
 import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
@@ -52,6 +55,7 @@ interface FieldBase {
   help?: ComputedNode
   tooltip?: ReactNode
   visibleWhen?: (values: FormValues) => boolean
+  problems?: readonly string[]
 }
 
 export interface FieldPattern {
@@ -85,7 +89,12 @@ export type FormField =
         action?: FieldAction
       })
   | (FieldBase & { kind: 'toggle' })
-  | (FieldBase & { kind: 'select'; required?: boolean; options: SelectOption[] })
+  | (FieldBase & {
+      kind: 'select'
+      required?: boolean
+      options: SelectOption[]
+      loading?: boolean
+    })
   | (FieldBase & {
       kind: 'secret'
       state: SecretState
@@ -118,13 +127,29 @@ export type FormField =
       initial?: PersonOption | null
       placeholder?: string
     })
+  | (FieldBase & {
+      kind: 'choice'
+      required?: boolean
+      requiredMessage?: string
+      options: ChoiceOption[]
+      layout?: 'stack' | 'columns'
+      disabled?: boolean
+    })
   | (FieldBase & { kind: 'custom'; render: (field: CustomFieldProps) => ReactNode })
+
+export interface ChoiceOption {
+  value: string
+  label: string
+  body?: ReactNode
+  meta?: ReactNode
+}
 
 export interface CustomFieldProps {
   label: string
   help?: ReactNode
   value: string
   onChange: (value: string) => void
+  errors: string[]
 }
 
 export interface FieldAction {
@@ -151,6 +176,25 @@ export interface SelectOption {
   value: string
   label: string
   hint?: ReactNode
+  unavailable?: string | null
+  group?: string | null
+}
+
+interface SelectGroup {
+  label: string
+  items: SelectOption[]
+}
+
+function grouped(options: readonly SelectOption[]): (SelectOption | SelectGroup)[] {
+  if (!options.some((option) => option.group)) return [...options]
+  const groups: SelectGroup[] = []
+  for (const option of options) {
+    const label = option.group ?? ''
+    const group = groups.find((entry) => entry.label === label)
+    if (group) group.items.push(option)
+    else groups.push({ label, items: [option] })
+  }
+  return groups
 }
 
 export type SecretState = 'set' | 'unset' | 'pinned'
@@ -173,6 +217,7 @@ export interface FormSection {
   title: string
   description?: ReactNode
   badges?: ReactNode
+  collapsible?: 'open' | 'closed'
   intro?: ReactNode
   fields: FormField[]
   values: FormValues
@@ -180,6 +225,7 @@ export interface FormSection {
   submitLabel?: string
   submitDisabled?: boolean
   hideSubmit?: boolean
+  inlineSubmit?: boolean
   onValuesChange?: (values: FormValues) => void
   disableSubmitUntilDirty?: boolean
   submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm | null)
@@ -192,6 +238,7 @@ export interface FormBodySection {
   title: string
   description?: ReactNode
   badges?: ReactNode
+  collapsible?: 'open' | 'closed'
   intro?: ReactNode
   body: (onDirtyChange: (dirty: boolean) => void) => ReactNode
 }
@@ -202,6 +249,7 @@ export interface SubmitConfirm {
   title: string
   body?: ReactNode
   label: string
+  tone?: 'primary' | 'danger'
 }
 
 export interface DangerAction {
@@ -233,6 +281,7 @@ export interface FormPageProps<T> {
   loading: ReactNode
   failed?: ReactNode
   width?: 'narrow'
+  viewParams?: readonly string[]
   children?: ReactNode
 }
 
@@ -507,24 +556,87 @@ function SearchableSelect({
 }) {
   const inputId = useId()
   const messages = errors.map(errorText).filter((e): e is string => e !== undefined)
+  const items = useMemo(() => grouped(spec.options), [spec.options])
   return (
     <FormGroup state={messages.length > 0 ? 'error' : 'default'}>
       <Label htmlFor={inputId}>
         {spec.label}
         {spec.required && <Label.Required />}
       </Label>
-      <Combobox<SelectOption>
+      <Combobox<SelectOption, SelectGroup>
         id={inputId}
-        items={spec.options}
+        items={items}
         value={spec.options.find((option) => option.value === value) ?? null}
         allowClear={false}
         filter={(option, query) => matchesAllTerms(option.label, query)}
         itemToStringLabel={(option) => option.label}
+        itemToDisabled={(option) => !!option.unavailable}
+        isLoading={spec.loading}
+        itemToLabel={(option) =>
+          option.hint ? (
+            <span className="tw:flex tw:flex-col">
+              <span>
+                {option.unavailable ? `${option.label} · ${option.unavailable}` : option.label}
+              </span>
+              <span className="tw:text-xs tw:text-muted-foreground">{option.hint}</span>
+            </span>
+          ) : option.unavailable ? (
+            `${option.label} · ${option.unavailable}`
+          ) : (
+            option.label
+          )
+        }
         isItemEqualToValue={(a, b) => a.value === b.value}
         onValueChange={(next) => {
           if (next) onChange(next.value)
         }}
       />
+      {help && <FormGroup.Help>{help}</FormGroup.Help>}
+      <FormGroup.Error errors={messages} />
+    </FormGroup>
+  )
+}
+
+function ChoiceField({
+  spec,
+  help,
+  value,
+  errors,
+  onChange,
+}: {
+  spec: Extract<FormField, { kind: 'choice' }>
+  help: ReactNode
+  value: FormValue
+  errors: readonly unknown[]
+  onChange: (value: string) => void
+}) {
+  const labelId = useId()
+  const messages = errors.map(errorText).filter((e): e is string => e !== undefined)
+  const chosen = spec.options.some((option) => option.value === value) ? String(value) : null
+  return (
+    <FormGroup state={messages.length > 0 ? 'error' : 'default'}>
+      <Label id={labelId}>
+        {spec.label}
+        {spec.required && <Label.Required />}
+      </Label>
+      <RadioGroup
+        aria-labelledby={labelId}
+        variant="radio-block"
+        orientation="vertical"
+        className={`form-page__choices form-page__choices--${spec.layout ?? 'stack'}`}
+        value={chosen}
+        disabled={spec.disabled}
+        onValueChange={(next: string) => onChange(next)}
+      >
+        {spec.options.map((option) => (
+          <RadioGroup.Item key={option.value} value={option.value} description={option.meta}>
+            <span className="form-page__choice">
+              <span>{option.label}</span>
+              {option.body && <span className="form-page__choice-body">{option.body}</span>}
+            </span>
+          </RadioGroup.Item>
+        ))}
+      </RadioGroup>
       {help && <FormGroup.Help>{help}</FormGroup.Help>}
       <FormGroup.Error errors={messages} />
     </FormGroup>
@@ -662,6 +774,49 @@ function SuggestingText({
   )
 }
 
+function ShownProblems({ problems }: { problems: readonly string[] }) {
+  const field = useFieldContext<string>()
+  const target = useRef(field)
+  target.current = field
+  useEffect(() => {
+    const shown = problems.length > 0 ? [...problems] : undefined
+    target.current.setMeta((meta) =>
+      meta.errorMap.onServer === undefined && shown === undefined
+        ? meta
+        : {
+            ...meta,
+            isBlurred: shown !== undefined || meta.isBlurred,
+            errorMap: { ...meta.errorMap, onServer: shown },
+          },
+    )
+  }, [problems])
+  return null
+}
+
+function FieldProblems({
+  form,
+  name,
+  problems,
+}: {
+  form: SectionForm
+  name: string
+  problems: readonly string[]
+}) {
+  useEffect(() => {
+    const shown = problems.length > 0 ? [...problems] : undefined
+    form.setFieldMeta(name, (meta) =>
+      meta === undefined || (meta.errorMap.onServer === undefined && shown === undefined)
+        ? meta
+        : {
+            ...meta,
+            isBlurred: shown !== undefined || meta.isBlurred,
+            errorMap: { ...meta.errorMap, onServer: shown },
+          },
+    )
+  }, [form, name, problems])
+  return null
+}
+
 function FieldControl({
   spec,
   form,
@@ -688,7 +843,7 @@ function FieldControl({
   if (spec.kind === 'secret' && spec.state === 'pinned') {
     return <ReadonlyRow label={spec.label} value={spec.pinned ?? 'Set on the server'} help={help} />
   }
-  return (
+  const control = (
     <form.AppField
       name={scope.field(spec.name)}
       validators={
@@ -699,7 +854,15 @@ function FieldControl({
                   ? textError(spec, value)
                   : undefined,
             }
-          : undefined
+          : spec.kind === 'choice' && spec.required
+            ? {
+                onSubmit: ({ value, fieldApi }) =>
+                  isVisible(spec, scope.plain(fieldApi.form.state.values)) &&
+                  !spec.options.some((option) => option.value === value)
+                    ? (spec.requiredMessage ?? 'Choose one.')
+                    : undefined,
+              }
+            : undefined
       }
     >
       {(field) => {
@@ -772,6 +935,7 @@ function FieldControl({
           case 'code':
             return (
               <Suspense fallback={<SkeletonBlock label={`Loading ${spec.label}`} lines={6} />}>
+                {spec.problems && <ShownProblems problems={spec.problems} />}
                 <CodeField
                   label={spec.label}
                   value={String(field.state.value ?? '')}
@@ -783,6 +947,7 @@ function FieldControl({
                   compareTo={spec.compareTo}
                   compareLabel={spec.compareLabel}
                   tools={spec.tools}
+                  onValue={(value) => field.handleChange(value)}
                 />
               </Suspense>
             )
@@ -792,6 +957,7 @@ function FieldControl({
               help,
               value: String(field.state.value ?? ''),
               onChange: (value) => field.handleChange(value),
+              errors: field.state.meta.errors.filter(Boolean).map(String),
             })
           case 'toggle':
             return <field.SwitchField description={help}>{spec.label}</field.SwitchField>
@@ -806,7 +972,7 @@ function FieldControl({
               />
             )
           case 'select':
-            if (spec.options.length > QUICK_FILTER_THRESHOLD)
+            if (spec.loading || spec.options.length > QUICK_FILTER_THRESHOLD)
               return (
                 <SearchableSelect
                   spec={spec}
@@ -822,7 +988,22 @@ function FieldControl({
                 tooltip={spec.tooltip}
                 help={help}
                 required={spec.required}
-                items={spec.options}
+                items={spec.options.map((option) => ({
+                  value: option.value,
+                  label: option.label,
+                  hint: option.unavailable ?? option.hint,
+                  disabled: !!option.unavailable,
+                }))}
+              />
+            )
+          case 'choice':
+            return (
+              <ChoiceField
+                spec={spec}
+                help={help}
+                value={field.state.value}
+                errors={field.state.meta.errors}
+                onChange={(next) => field.handleChange(next)}
               />
             )
           case 'person':
@@ -870,6 +1051,13 @@ function FieldControl({
         }
       }}
     </form.AppField>
+  )
+  if (!spec.problems || spec.kind === 'code') return control
+  return (
+    <>
+      {control}
+      <FieldProblems form={form} name={scope.field(spec.name)} problems={spec.problems} />
+    </>
   )
 }
 
@@ -1068,7 +1256,7 @@ function ConfirmedSubmit({
         body={confirm.body}
         confirmLabel={confirm.label}
         busy={busy}
-        tone="primary"
+        tone={confirm.tone ?? 'primary'}
         onCancel={() => setOpen(false)}
         onConfirm={() => void run()}
       />
@@ -1117,7 +1305,12 @@ function SectionForm({
         )}
       </form.Subscribe>
       <form.AppForm>
-        <form.FormBody id={formId} aria-label={section.title} onSubmitCapture={askFirst}>
+        <form.FormBody
+          id={formId}
+          aria-label={section.title}
+          className={section.inlineSubmit ? 'form-page__body--inline-submit' : undefined}
+          onSubmitCapture={askFirst}
+        >
           {section.fields.map((spec) =>
             isComputed(spec) ? (
               <form.Subscribe key={spec.name} selector={(state) => scope.plain(state.values)}>
@@ -1158,9 +1351,19 @@ function SectionForm({
                         submit={() => form.handleSubmit()}
                       />
                     ) : (
-                      <form.Subscribe selector={(state) => state.isSubmitting}>
-                        {(submitting) => (
-                          <Button type="submit" form={formId} disabled={submitting}>
+                      <form.Subscribe
+                        selector={(state) => ({
+                          pristine: state.isDefaultValue,
+                          submitting: state.isSubmitting,
+                        })}
+                      >
+                        {({ pristine, submitting }) => (
+                          <Button
+                            type="submit"
+                            form={formId}
+                            variant={greyUntilDirty && pristine ? 'secondary' : 'primary'}
+                            disabled={(greyUntilDirty && pristine) || submitting}
+                          >
                             {section.submitLabel ?? 'Save'}
                           </Button>
                         )}
@@ -1240,6 +1443,7 @@ function Section({
       title={section.title}
       badges={section.badges}
       meta={section.description}
+      collapsible={section.collapsible}
     >
       <SectionContent section={section} onDirtyChange={onDirtyChange} />
     </SectionCard>
@@ -1351,6 +1555,7 @@ export function FormPage<T>({
   loading,
   failed,
   width,
+  viewParams,
   children,
 }: FormPageProps<T>) {
   const { dirty, onDirtyChange } = useDirtySections()
@@ -1365,7 +1570,7 @@ export function FormPage<T>({
     })
   }, [])
   if (query.isPending) return <PageSkeleton kind="form" label={loading} />
-  if (query.isError) return failed !== undefined ? <>{failed}</> : null
+  if (query.isError) return failed !== undefined ? <>{failed}</> : pageLoadFailed(query)
   const data = query.data as T
   const dangerActions = danger?.(data) ?? []
   const form = (
@@ -1396,7 +1601,13 @@ export function FormPage<T>({
           form
         )}
       </div>
-      <LeaveGuard dirty={dirty} tabParam={tabs ? 'tab' : undefined} />
+      <LeaveGuard
+        dirty={dirty}
+        tabParam={tabs ? 'tab' : undefined}
+        allows={
+          viewParams ? (current, next) => onlyParamsChanged(current, next, viewParams) : undefined
+        }
+      />
       {children}
     </>
   )

@@ -5,7 +5,7 @@ C2.2's D-C2 resolution — ``docs/superpowers/plans/
 Mirrors ``src/grant_intersection.py``'s shape (fail-closed, builds on
 ``_allowed_ids_for_user``, routed through the repo factory — never raw SQL
 on ``conn``) but for a *single* agent's ``agent_scope`` rows plus its four
-``*_mode`` columns instead of N co-session participants.
+``*_mode`` columns instead of N users.
 
 ``tables_mode`` governs the whole DATA axis — ``TABLE`` plus
 ``DATA_PACKAGE`` and ``COLLECTION`` (``TABLES_MODE_EXTRA_TYPES``). That is
@@ -371,8 +371,8 @@ def _owner_ids_for_type(
         return _owner_package_ids(owner_user_id, conn) if owner_pkgs is None else owner_pkgs
     if rt_value == ResourceType.COLLECTION.value:
         return base | _owned_collection_ids(owner_user_id)
-    if rt_value == ResourceType.ARTIFACT.value and _artifact_reach_enabled():
-        return base | _person_artifact_ids(owner_user_id)
+    if rt_value == ResourceType.ARTIFACT.value:
+        return base | _person_artifact_ids(owner_user_id) if _artifact_reach_enabled() else base
     return base
 
 

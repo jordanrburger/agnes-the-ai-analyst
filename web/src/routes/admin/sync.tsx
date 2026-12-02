@@ -30,7 +30,6 @@ function AdminSyncRoute() {
     triggering,
     downloadingIds,
     trigger,
-    cancelEnabled,
     liveJob,
     cancelling,
     cancel,
@@ -46,10 +45,9 @@ function AdminSyncRoute() {
             Registration lives at <AppLink href="/admin/tables">Tables</AppLink>.
           </>
         ),
-        secondaryAction:
-          cancelEnabled && liveJob ? (
-            <CancelSyncAction job={liveJob} cancelling={cancelling} onCancel={cancel} />
-          ) : undefined,
+        secondaryAction: liveJob ? (
+          <CancelSyncAction job={liveJob} cancelling={cancelling} onCancel={cancel} />
+        ) : undefined,
         primaryAction: (
           <TriggerSyncButton
             triggering={triggering}

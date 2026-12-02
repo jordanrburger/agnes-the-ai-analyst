@@ -99,7 +99,7 @@ def _installed_version() -> str:
     from importlib.metadata import PackageNotFoundError
     from importlib.metadata import version as _pkg_version
     try:
-        return _pkg_version("agnes-the-ai-analyst")
+        return _pkg_version("agnes-the-ai-analyst") or "unknown"
     except PackageNotFoundError:
         return "unknown"
 

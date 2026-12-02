@@ -41,6 +41,7 @@ class Computer(Base):
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     held_by_user_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    held_profile: Mapped[str | None] = mapped_column(Text, nullable=True)
     hand_request_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     hand_request_session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     hand_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

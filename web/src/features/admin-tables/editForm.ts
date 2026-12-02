@@ -69,7 +69,7 @@ export const KB_MODES = [
     value: 'direct',
     label: 'Direct extract (extension)',
     queryMode: 'local',
-    hint: 'Supports incremental, partitioned, where_filters. A plain full refresh reads through the DuckDB Keboola extension unless the Storage API export setting is on.',
+    hint: 'Supports incremental, partitioned, where_filters. A plain full refresh reads through the DuckDB Keboola extension.',
   },
   {
     value: 'custom',

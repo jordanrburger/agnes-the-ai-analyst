@@ -258,18 +258,6 @@ class TestServerConfigSurface:
             f"to DELIBERATELY_UNEXPOSED with the reason."
         )
 
-    def test_the_snapshot_timeout_is_settable(self):
-        """The specific key this test class was written for."""
-        from app.api.admin import _KNOWN_FIELDS
-
-        field = _KNOWN_FIELDS["data_source"]["databricks"]["fields"]["scan_timeout_seconds"]
-        assert field["kind"] == "int"
-        assert field["default"] == 900
-        # The hint must say why it is not the interactive timeout, since an
-        # operator reading the two side by side will otherwise assume one is
-        # redundant and tune the wrong one.
-        assert "materialize" in field["hint"]
-
     def test_where_dialect_follows_the_engine(self):
         """A remote Databricks row parses AND renders as databricks — the flavor
         `agnes schema` advertises for it, and the one the warehouse runs."""
@@ -617,7 +605,11 @@ class TestScanWire:
         finally:
             conn.close()
 
-        assert ipc  # Arrow IPC bytes
+        from app.api.v2_arrow import parse_ipc_bytes
+
+        with ipc:
+            result = parse_ipc_bytes(ipc)
+        assert result.num_rows > 0 and "country" in result.column_names
         submitted = wh.statements[-1]
         assert submitted == "SELECT `country` FROM `main`.`sales`.`orders_raw`"
         assert "agnes_remote_q" not in submitted

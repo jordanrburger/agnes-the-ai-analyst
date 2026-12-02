@@ -204,6 +204,47 @@ def test_a_transient_failure_writes_no_marker_and_backs_off(state_backend, seede
     assert row["id"] in [r["id"] for r in _repo().list_pending_reports(cutover_at=since, limit=50)]
 
 
+def test_a_transient_failure_schedules_one_early_retry(state_backend, seeded_app_both, configured, monkeypatch):
+    _pg_only(state_backend)
+    import sqlalchemy as sa
+
+    import app.services.support_sender as sender
+    from src.db_pg import get_engine
+    from src.repositories import jobs_repo
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM jobs WHERE idempotency_key = :k"), {"k": sender.RETRY_SOON_KEY})
+
+    def _soon():
+        return jobs_repo().list_by_idempotency_prefix(sender.RETRY_SOON_KEY, statuses=["queued"])
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    refused = _file(c, token)
+    _stub(monkeypatch, file_result=sender.SendResult(permanent_error="400 invalid_payload from support intake"))
+    sender.deliver_report(refused["id"])
+    unsent = _file(c, token)
+    _stub(monkeypatch, file_result=sender.SendResult(attempted=False))
+    sender.deliver_report(unsent["id"])
+    assert _soon() == [], "only a send that reached the tracker and failed transiently schedules a retry"
+
+    row = _file(c, token)
+    _stub(monkeypatch, file_result=sender.SendResult())
+    sender.deliver_report(row["id"])
+    created = _repo().get(row["id"])["created_at"]
+    [job] = _soon()
+    grace_end = created + timedelta(seconds=sender._IMMEDIATE_SEND_GRACE_SECONDS)
+    assert grace_end <= job["run_after"] < grace_end + timedelta(seconds=5), (
+        "the tick skips a report younger than the grace"
+    )
+
+    other = _file(c, token)
+    _repo().mark_external_filed(other["id"], external_key="SUP-8")
+    cm = _comment(c, other["id"], token)
+    _stub(monkeypatch, comment_result=sender.SendResult())
+    sender.deliver_comment(cm)
+    assert [j["id"] for j in _soon()] == [job["id"]], "a burst of failures queues one retry"
+
+
 def test_a_report_with_a_recorded_error_is_not_retried(state_backend, seeded_app_both, configured, monkeypatch):
     _pg_only(state_backend)
     import app.services.support_sender as sender

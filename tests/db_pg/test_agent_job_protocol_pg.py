@@ -213,7 +213,12 @@ def test_background_admission_receipt_survives_terminal_job_and_refuses_changed_
     with env.engine.begin() as conn:
         conn.execute(
             sa.text("UPDATE jobs SET status='done',payload_json=:p WHERE id=:j"),
-            {"j": first["id"], "p": json.dumps({"result": {"answer": "US completed sales: 200 USD; CZ excluded."}})},
+            {
+                "j": first["id"],
+                "p": json.dumps(
+                    {"result": {"answer": "US completed sales: 200 USD; CZ excluded. Owner: ops@sales.example."}}
+                ),
+            },
         )
         conn.execute(sa.text("UPDATE agent_runs SET status='succeeded' WHERE id='run_background'"))
         conn.execute(
@@ -232,9 +237,21 @@ def test_background_admission_receipt_survives_terminal_job_and_refuses_changed_
             "run_background",
             0.17,
         )
+    from src.repositories.chat_outside_content_pg import ChatOutsideContentPgRepository
+
+    outside = ChatOutsideContentPgRepository(env.engine)
+    monkeypatch.setattr("src.repositories.chat_outside_content_repo", lambda: outside)
     posted = repo.append_bound_result(first["id"])
     replay = repo.append_bound_result(first["id"])
     assert (posted["created"], replay["created"], posted["message_id"] == replay["message_id"]) == (True, False, True)
+    assert [(m["source_kind"], m["source_label"]) for m in outside.uncleared(root)] == [
+        ("background_run", "run_background")
+    ]
+    from app.chat.outside_values import Value, value_hash
+
+    email = value_hash(Value("email", "ops@sales.example"))
+    hit = outside.value_hits(root, [email])[email]
+    assert (hit["source_kind"], hit["source_label"]) == ("background_run", "run_background")
     with env.engine.connect() as conn:
         row = (
             conn.execute(
@@ -244,7 +261,7 @@ def test_background_admission_receipt_survives_terminal_job_and_refuses_changed_
             .mappings()
             .one()
         )
-    assert row["content"] == "US completed sales: 200 USD; CZ excluded."
+    assert row["content"] == "US completed sales: 200 USD; CZ excluded. Owner: ops@sales.example."
     assert row["parts"][0]["background_run_result"] == {"v": 1, "run_id": "run_background"}
     assert (row["tokens_in"], row["tokens_out"]) == (None, None)
 

@@ -676,7 +676,7 @@ def test_decline_reason_reaches_the_owner_once_and_clears_when_seen(tmp_path, mo
     assert declined.json()["note"] == "Finance data stays with finance"
     assert [channel for channel, _ in sent] == ["email", "chat"]
     assert "declined sharing “Reasoned Agent” with c6-group" in sent[0][1]
-    assert "Reason: Finance data stays with finance" in sent[0][1]
+    assert "Admin:\nFinance data stays with finance" in sent[0][1]
 
     state = client.get(f"/api/sharing/agent/{agent_id}", headers=_auth(env["owner_token"])).json()
     assert [(d["group_id"], d["note"]) for d in state["declined"]] == [
@@ -1566,3 +1566,25 @@ def test_approving_everyone_for_an_agent_closes_its_group_requests(tmp_path, mon
     state = admin_queue_items_repo().states("agent_share_requests", [group_request["id"]])[group_request["id"]]
     assert state["state"] == "covered"
     assert outcome_text("agent_share_requests", state) == _OUTCOMES["agent_share_requests"]["covered"](None)
+
+
+def test_search_narrows_the_queue_without_reaching_decided_requests(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    weather = _create_agent(client, env["owner_token"], name="Počasí Praha")
+    client.put(f"/api/sharing/agent/{weather}", json={"group_ids": [env["group_id"]]}, headers=_auth(env["owner_token"]))
+    decided = _queue_request(client, env, env["group_id"])
+    rows = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"]
+    decided_id = next(r["id"] for r in rows if r["resource_id"] == decided)
+    client.patch(f"/api/admin/share-requests/{decided_id}", json={"decision": "reject"}, headers=_auth(admin_token))
+
+    def searched(q: str) -> list[str]:
+        r = client.get("/api/admin/share-requests", params={"status": "pending", "q": q}, headers=_auth(admin_token))
+        assert r.status_code == 200, r.text
+        return [row["resource_id"] for row in r.json()["data"]]
+
+    assert searched("praha POCASI") == [weather]
+    assert searched("owner@test.com") == [weather]
+    assert searched("my agent") == []
+    outsider = _make_outsider()
+    assert client.get("/api/admin/share-requests", params={"q": "praha"}, headers=_auth(outsider)).status_code == 403

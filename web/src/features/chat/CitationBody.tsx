@@ -1,4 +1,4 @@
-import { Badge, Button, ChatNotice, Link } from '@keboola/design'
+import { Badge, Button, ChatNotice } from '@keboola/design'
 import { Layers } from '@keboola/design/icons'
 import { Fragment } from 'react'
 import { CodeBlock } from '../../patterns'
@@ -6,6 +6,7 @@ import { SidePanelSection } from '../../patterns/SidePanel'
 import {
   ambiguousTitle,
   missingTitle,
+  USED_BUT_UNLISTED,
   refsLabel,
   termClaim,
   verdictCopy,
@@ -16,6 +17,8 @@ import {
 import { safeHref } from './sources'
 import { CitationPreview } from './CitationPreview'
 import type { PreviewTarget } from './sessionFiles'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const MUTED = 'tw:m-0 tw:text-sm tw:text-muted-foreground'
 
@@ -32,7 +35,8 @@ export const CitationBody = ({
   onFollow: (next: ClaimRef) => void
   onOpenPreview: (target: PreviewTarget) => void
 }) => {
-  const verdict = verdictCopy(claim.verified)
+  const usedButUnlisted = citation.status === 'missing' && claim.verified === true
+  const verdict = usedButUnlisted ? null : verdictCopy(claim.verified)
   const settled = citation.status === 'ok'
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
@@ -52,9 +56,9 @@ export const CitationBody = ({
             <Fragment key={model.slug}>
               {index > 0 && ' · '}
               {withReturn(model.href, chatId) ? (
-                <Link href={withReturn(model.href, chatId)} target="_blank" rel="noopener">
+                <AppLink href={withReturn(model.href, chatId)} external className={TEXT_LINK}>
                   {model.title}
-                </Link>
+                </AppLink>
               ) : (
                 <span>{model.title}</span>
               )}
@@ -62,7 +66,8 @@ export const CitationBody = ({
           ))}
         </p>
       )}
-      {citation.status === 'missing' && (
+      {usedButUnlisted && <ChatNotice tone="info">{USED_BUT_UNLISTED}</ChatNotice>}
+      {citation.status === 'missing' && !usedButUnlisted && (
         <ChatNotice tone="info">
           <strong>{missingTitle(citation.kind)}</strong> {citation.detail ?? ''}
         </ChatNotice>
@@ -82,9 +87,13 @@ export const CitationBody = ({
                     className="tw:flex tw:flex-col"
                   >
                     {withReturn(candidate.url, chatId) ? (
-                      <Link href={withReturn(candidate.url, chatId)} target="_blank" rel="noopener">
+                      <AppLink
+                        href={withReturn(candidate.url, chatId)}
+                        external
+                        className={TEXT_LINK}
+                      >
                         {candidate.title}
-                      </Link>
+                      </AppLink>
                     ) : (
                       <span>{candidate.title}</span>
                     )}

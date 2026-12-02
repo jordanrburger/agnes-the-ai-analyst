@@ -20,18 +20,11 @@ from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.db_transient import is_transient_db_error
+from src.ingest.embeddings import builtin_dimension
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionTopic, SessionTopicAssignment, SessionTopicRun
 from src.repositories.session_taxonomy_pg import apply_fit_match, not_private_sql
 from src.session_analysis.taxonomy import ClusterLink, MatchPolicy
-
-# Same 384-dim bge-small space as SessionFacetEmbedding.embedding (see
-# session_facet_embeddings_pg.py's own ``_EMBED_DIM``, itself mirroring
-# corpus_chunks_pg.py) — duplicated per-module rather than cross-imported, by
-# the same convention. ``SessionTopic.centroid``'s docstring claims it is
-# "length-validated on the same rule" as the embedding column; this constant
-# and the check in ``complete_run`` are what make that claim true.
-_EMBED_DIM = 384
 
 # Bounded retry for the SERIALIZABLE conflict ``complete_run`` deliberately
 # invites (see its docstring). Short and local like the equivalent retry in
@@ -150,10 +143,11 @@ class SessionTopicsPgRepository:
         stale fit's, so the stale fit is recorded as superseded instead of
         activated.
         """
+        dim = builtin_dimension()
         for t in topics:
             centroid = t.get("centroid")
-            if centroid is not None and len(centroid) != _EMBED_DIM:
-                raise ValueError(f"centroid must be {_EMBED_DIM}-dim, got {len(centroid)}")
+            if centroid is not None and len(centroid) != dim:
+                raise ValueError(f"centroid must be {dim}-dim, got {len(centroid)}")
         attempt = 0
         while True:
             attempt += 1
@@ -278,7 +272,9 @@ class SessionTopicsPgRepository:
                 .values(status="failed", error=error[:2000], completed_at=completed_at)
             )
 
-    def rows_needing_assignment(self, run_id: str, embedding_version: int) -> list[dict[str, Any]]:
+    def rows_needing_assignment(
+        self, run_id: str, embedding_version: int, embedding_model: str
+    ) -> list[dict[str, Any]]:
         """Embeddings with no assignment for this run, or one older than them.
 
         ``assigned_at < embedded_at`` is the whole point: a re-extracted
@@ -299,6 +295,7 @@ class SessionTopicsPgRepository:
                 )
             )
             .where(e.embedding_version == embedding_version)
+            .where(e.embedding_model == embedding_model)
             .where(a.run_id.is_(None) | (a.assigned_at < e.embedded_at))
             .order_by(e.source, e.thread_id)
         )
@@ -510,3 +507,20 @@ class SessionTopicsPgRepository:
             for row in conn.execute(stmt):
                 texts.setdefault(row.topic_id, []).append(f"{row.task_label or ''} {row.task_summary or ''}")
         return texts
+
+    def nodes_for_threads(self, thread_ids: list[str], source: str = "chat") -> dict[str, str]:
+        ids = sorted({t for t in thread_ids if t})
+        if not ids:
+            return {}
+        run = self.active_run()
+        if run is None:
+            return {}
+        stmt = sa.text(
+            "SELECT a.thread_id, t.node_id FROM session_topic_assignments a "
+            "JOIN session_topics t ON t.run_id = a.run_id AND t.topic_id = a.topic_id "
+            "WHERE a.run_id = :run AND a.source = :source AND a.thread_id = ANY(:ids) "
+            f"AND t.node_id IS NOT NULL AND NOT t.is_misc AND {not_private_sql('a')}"
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(stmt, {"run": run["id"], "source": source, "ids": ids}).all()
+        return {r[0]: r[1] for r in rows}

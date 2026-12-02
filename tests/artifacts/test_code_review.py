@@ -583,6 +583,67 @@ def test_an_admin_revoke_tells_the_owner_and_closes_the_older_hold(env, monkeypa
     assert all(not key.endswith(":needs_admin") for key, _ in resolved)
 
 
+@pytest.fixture
+def inbox(monkeypatch, pg_engine, env):
+    from app.notifications import record_in_inbox
+    from src.repositories.notifications_inbox_pg import NotificationsInboxPgRepository
+
+    repo = NotificationsInboxPgRepository(pg_engine)
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: repo)
+    monkeypatch.setattr(
+        "app.notifications.publish_notification",
+        lambda user, payload, *, inbox=True, reopen=False: record_in_inbox(user, payload, reopen=reopen),
+    )
+    return repo
+
+
+def _flagged_versions(svc, monkeypatch, count: int) -> dict:
+    _model(monkeypatch, _FakeModel({"verdict": "reject", "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    cr.run_code_review_job(_pending_run(svc, pub))
+    for number in range(2, count + 1):
+        svc.submit_version(
+            actor=U1,
+            artifact_id=pub["id"],
+            content={"html": SAFE},
+            note=None,
+            base_version=number - 1,
+            title=None,
+            design_system_ref=None,
+        )
+        cr.run_code_review_job(_pending_run(svc, pub, number))
+    return pub
+
+
+def _open_holds(inbox, pub) -> list[str]:
+    prefix = f"code_review:{pub['id']}:"
+    return sorted(row["event_key"][len(prefix) :] for row in inbox.open_by_event_prefix("artifact_code_review", prefix))
+
+
+def test_deleting_a_held_version_clears_its_inbox_item(env, inbox, monkeypatch):
+    svc, _jobs, _notes = env
+    pub = _flagged_versions(svc, monkeypatch, 2)
+    assert _open_holds(inbox, pub) == ["1:flagged", "2:flagged"]
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)
+    assert _open_holds(inbox, pub) == ["2:flagged"]
+
+
+def test_an_admin_approval_clears_the_holds_of_older_versions_only(env, inbox, monkeypatch):
+    svc, _jobs, _notes = env
+    pub = _flagged_versions(svc, monkeypatch, 3)
+    assert _open_holds(inbox, pub) == ["1:flagged", "2:flagged", "3:flagged"]
+    cr.admin_decide(pub, number=2, decision="approve", reason="false positive", admin_id="u2", repo=svc.repo)
+    assert _open_holds(inbox, pub) == ["3:flagged"]
+
+
+def test_a_passing_review_clears_the_holds_of_older_versions(env, inbox, monkeypatch):
+    svc, _jobs, _notes = env
+    pub = _flagged_versions(svc, monkeypatch, 2)
+    _model(monkeypatch, _FakeModel({"verdict": "approve", "findings": []}))
+    assert cr.run_code_review_job(_pending_run(svc, pub, 2))["state"] == "approved"
+    assert _open_holds(inbox, pub) == []
+
+
 # -- approved live-data authors -----------------------------------------------------
 
 U2 = {"id": "u2", "level": "manage"}

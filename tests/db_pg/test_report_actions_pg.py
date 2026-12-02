@@ -311,9 +311,9 @@ def test_a_shared_filtered_result_of_another_principal_is_refused(actions_env, m
         runs.cache.kv_set(fr._entry_key("rk-1"), json.dumps(entry), ttl_s=600)
 
     seed("shared:someone-else")
-    assert runs.action_result(artifact, "res-1", _reader()) is None
+    assert runs.action_result(artifact, "res-1", _reader(), disclosed_to=_reader()) is None
     seed(f"shared:{SERVICE}")
-    assert runs.action_result(artifact, "res-1", _reader()) is not None
+    assert runs.action_result(artifact, "res-1", _reader(), disclosed_to=_reader()) is not None
 
 
 def test_a_preview_is_refused_once_viewer_data_authorization_is_gone(actions_env, monkeypatch):
@@ -523,10 +523,14 @@ def test_the_generic_session_routes_cannot_answer_an_action_approval():
 
     from app.chat.manager import ChatManager
 
+    from app.chat.card_answers import CardAnswers
+
     stub = SimpleNamespace(
         _live={},
         _repo=SimpleNamespace(get_session=lambda chat_id: SimpleNamespace(profile="agent-action")),
+        _card_answers=CardAnswers(),
     )
-    stub._is_action_chat = MethodType(ChatManager._is_action_chat, stub)
+    for name in ("_is_action_chat", "_runs_here", "_route_approval_decision", "_answered_delivery"):
+        setattr(stub, name, MethodType(getattr(ChatManager, name), stub))
     delivery = asyncio.run(ChatManager.deliver_approval_decision(stub, "chat-1", "appr-1", "allow"))
     assert delivery.outcome.value == "failed" and delivery.reason == "action_mode_approval_via_run"

@@ -19,12 +19,13 @@ from __future__ import annotations
 def _make_repo(pg_engine, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg
-    from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
+    from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem, SharepointFactsDoc
 
     db_pg.dispose()
     engine = db_pg.get_engine()
     SharepointConnectionState.__table__.create(engine, checkfirst=True)
     SharepointCrawlItem.__table__.create(engine, checkfirst=True)
+    SharepointFactsDoc.__table__.create(engine, checkfirst=True)
 
     from src.repositories.sharepoint_connection_merge_pg import SharePointConnectionMergePgRepository
     from src.repositories.sharepoint_state_pg import SharepointStatePgRepository
@@ -177,6 +178,20 @@ def test_facts_docs_collision_prefers_status_done_over_not_done(pg_engine, monke
     diag = merge_repo.apply(target_id="target", sibling_ids=["sib-1"])
     assert diag["sib-1"]["facts"]["conflicts"] == [{"kind": "docs", "key": "file-1", "resolution": "kept_sibling_done"}]
     assert state_repo.get("target", "facts")["docs"]["file-1"]["status"] == "done"
+
+
+def test_facts_docs_merge_carries_a_row_mode_sibling_onto_a_row_mode_target(pg_engine, monkeypatch):
+    merge_repo, state_repo = _make_repo(pg_engine, monkeypatch)
+    from src.repositories.sharepoint_facts_docs_pg import SharepointFactsDocsPgRepository
+
+    docs_repo = SharepointFactsDocsPgRepository(pg_engine)
+    docs_repo.put_split("target", {"version": 1}, set_entries={"a": {"status": "done"}}, removed=(), replace_all=True)
+    docs_repo.put_split("sib-1", {"version": 1}, set_entries={"b": {"status": "done"}}, removed=(), replace_all=True)
+
+    diag = merge_repo.apply(target_id="target", sibling_ids=["sib-1"])
+    assert diag["sib-1"]["facts"]["docs_carried"] == 1
+    assert docs_repo.get_all("target") == {"a": {"status": "done"}, "b": {"status": "done"}}
+    assert "docs" not in state_repo.get("target", "facts")
 
 
 def test_facts_docs_collision_falls_back_to_newer_at_when_both_done(pg_engine, monkeypatch):

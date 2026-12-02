@@ -10,8 +10,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from connectors.sharepoint import facts_coverage as coverage
+from connectors.sharepoint import facts_locale as locale
 from connectors.sharepoint.facts_quotes import fact_identity
 from connectors.sharepoint.facts_quotes import node_key as _node_key
+from src.facts.ontology_attrs import agnes_extension, field_type_label
 
 if TYPE_CHECKING:
     from connectors.sharepoint.facts_extraction import _DocResult, _Report, _Work
@@ -32,12 +34,15 @@ MAX_CALLS = 10
 OUTPUT_BUDGET_SHARE = 0.75
 CHARS_PER_TOKEN = 4
 
-_CURRENCY = re.compile(r"usd|eur|gbp|chf|price|cost|budget|amount|revenue|sales|spend|fee|value|salary|pay", re.I)
-_PERCENT = re.compile(r"percent|share|rate|ratio|margin|%", re.I)
+_CURRENCY = re.compile(
+    rf"\b(?:{'|'.join(code.lower() for code in locale.CURRENCY_CODES)})\b|price|cost|budget|amount|revenue|sales|spend|fee"
+    r"|value|salary|pay|currency|money|monetary",
+    re.I,
+)
+_PERCENT = re.compile(r"percent|percentage|share|rate|ratio|margin|%", re.I)
 _RATIO = re.compile(r"rating|score|out of|grade|rank", re.I)
 _COUNT = re.compile(r"number of|count|headcount|quantity|size|weight|length|duration|hours|days|age", re.I)
 _EDGE_ATTRIBUTES = re.compile(r"\battributes?\b", re.I)
-_CURRENCY_TOKEN = re.compile(r"usd|eur|gbp|chf|[$€£]", re.I)
 
 NOTE = (
     "\n\nThis is a second look at a document whose facts were already extracted. The text above shows the "
@@ -96,6 +101,10 @@ class SpendCap:
             self.spent_usd += actual
 
 
+def _spaced(text: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", text).replace("_", " ")
+
+
 def attribute_holders(models: Sequence[Mapping[str, Any]]) -> dict[str, tuple[str, ...]]:
     holders: dict[str, list[str]] = {}
     for entry in models:
@@ -104,14 +113,21 @@ def attribute_holders(models: Sequence[Mapping[str, Any]]) -> dict[str, tuple[st
                 continue
             fields = [f for f in dataset.get("fields") or [] if isinstance(f, dict) and f.get("name")]
             holders.setdefault(str(dataset.get("name")), []).extend(
-                f"{f['name']} {f.get('description') or ''}".replace("_", " ") for f in fields
+                _spaced(f"{f['name']} {f.get('description') or ''} {field_type_label(f, agnes_extension(f)) or ''}")
+                for f in fields
             )
         for relationship in (entry.get("model") or {}).get("relationships") or []:
-            if not isinstance(relationship, dict) or not _EDGE_ATTRIBUTES.search(
-                str(relationship.get("ai_context") or "")
-            ):
+            if not isinstance(relationship, dict):
                 continue
-            text = f"{relationship.get('name') or ''} {relationship.get('ai_context') or ''}".replace("_", " ")
+            edge_attrs = agnes_extension(relationship).get("edge_attrs")
+            edge_attrs = edge_attrs if isinstance(edge_attrs, dict) else {}
+            if not edge_attrs and not _EDGE_ATTRIBUTES.search(str(relationship.get("ai_context") or "")):
+                continue
+            typed = " ".join(
+                f"{name} {spec.get('description') or ''} {spec.get('type') or ''}"
+                for name, spec in ((n, s if isinstance(s, dict) else {}) for n, s in edge_attrs.items())
+            )
+            text = _spaced(f"{relationship.get('name') or ''} {relationship.get('ai_context') or ''} {typed}")
             for end in {str(relationship.get("from") or ""), str(relationship.get("to") or "")} - {""}:
                 holders.setdefault(end, []).append(text)
     return {name: tuple(texts) for name, texts in holders.items()}
@@ -122,7 +138,7 @@ def _amount_pattern(token: str) -> re.Pattern[str]:
         return _PERCENT
     if "out of" in token.lower():
         return _RATIO
-    if _CURRENCY_TOKEN.search(token):
+    if locale.CURRENCY_TOKEN.search(token):
         return _CURRENCY
     return _COUNT
 

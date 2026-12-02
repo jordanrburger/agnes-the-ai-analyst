@@ -110,12 +110,6 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link > .agent-mark--n
     display: none;
 }
 
-/* Collapsed sidebar (chat.js `applySidebarCollapse`) hides row text; the mark
-   would be a second glyph competing with the row itself, so it goes too. */
-.cloud-chat-sidebar.is-collapsed .agent-mark {
-    display: none;
-}
-
 /* ── Origin pill — "you did not start this" ──────────────────────────
    A scheduled run and an agent-to-agent delegation both create a real
    conversation owned by the caller. Same slot and weight as the existing

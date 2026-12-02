@@ -1,5 +1,0 @@
-### Added
-- **Share an artifact the way you share a document, and answer access requests from the email** (rollout switch `artifact_quick_share`, off by default). The owner's **Share** opens one dialog with the people who ask for access, a picker for people and groups, everyone with access and their role, who can open the link and **Copy link**. An access request is answered with a role (Reader, Commenter or Editor) in the dialog, on the artifact page, with `agnes artifact access-requests approve --role` or the MCP tool's `role`, and the request email has **Share as Reader / Commenter / Editor** and **Decline** buttons that open the request in Agnes with that choice made; one click there shares or declines, so opening a link alone changes nothing.
-
-### Fixed
-- **Links in an artifact access-request email point at your instance on a self-hosted setup that has no `SERVER_URL`.** They used the configured public URL only when `SERVER_URL` was set and otherwise fell back to `http://localhost:8000`; they now use `server.public_url` from the instance configuration before that fallback.

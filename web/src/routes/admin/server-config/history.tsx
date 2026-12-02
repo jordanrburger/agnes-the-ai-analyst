@@ -3,9 +3,10 @@ import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { HISTORY_QUERY_KEY } from '../../../features/admin-server-config/api'
 import { HISTORY_HREF, historyEntries, navFor } from '../../../features/admin-server-config/model'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
-import { StateView } from '../../../patterns'
+import { LoadFailed } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
 import { ServerConfigPending } from '../../../features/admin-server-config/ServerConfigPending'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/admin/server-config/history')({
   pendingComponent: ServerConfigPending,
@@ -16,7 +17,7 @@ export const Route = createFileRoute('/admin/server-config/history')({
 
 function ServerConfigHistoryRoute() {
   const { api } = Route.useRouteContext()
-  const { area } = Route.useSearch()
+  const { area } = useValidatedSearch(Route)
   const router = useRouter()
   const { client, settings, overview, restart } = useServerConfig(api)
   const history = useQuery({
@@ -51,7 +52,7 @@ function ServerConfigHistoryRoute() {
         history: history.isPending ? 'loading' : history.isError ? 'failed' : 'ready',
       }}
       loading="Loading history…"
-      failed={<StateView state="failed" message="Failed to load settings" />}
+      failed={<LoadFailed what="the settings" query={settings} />}
     />
   )
 }

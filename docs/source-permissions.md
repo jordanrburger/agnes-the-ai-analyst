@@ -143,23 +143,57 @@ Prerequisites:
 1. **Postgres app-state.** Personal source credentials and the chat-session
    origin live in Postgres only. On the DuckDB app-state backend the
    `/api/source-credentials` routes answer the typed `501
-   requires_postgres_backend`.
-2. **Google sign-in is configured** (`GOOGLE_CLIENT_ID` /
-   `GOOGLE_CLIENT_SECRET`). Passthrough reuses that OAuth client; there is no
-   second client and no new secret. On the client, add the redirect URI
+   requires_postgres_backend`. The stored Google grants are encrypted with
+   `AGNES_VAULT_KEY`; without it (outside local development mode, where an
+   ephemeral key loses the grants at restart) the connect step stops before Google's
+   consent with `vault_key_not_configured`, which `/settings/connections`
+   shows for a connect started by hand; the offer right after sign-in silently
+   returns the person to their page. The Terraform
+   module sets the key; a self-provisioned host sets it as in
+   [`DEPLOYMENT.md`](DEPLOYMENT.md).
+2. **A Google OAuth client is configured** (`GOOGLE_CLIENT_ID` /
+   `GOOGLE_CLIENT_SECRET`), even when nobody signs in to Agnes with Google.
+   Passthrough reuses that client for the connect step; there is no second
+   client and no new secret. On the client, add the redirect URI
    `https://<your-host>/api/source-credentials/callback` (built from the
    instance's public URL, which must be set) and, on a Google
-   Workspace domain, mark the app **Trusted** so session control does not
-   revoke the refresh tokens. Details:
+   Workspace domain, mark the app **Trusted** and, where Google Cloud
+   session control requires reauthentication, exempt trusted apps from it,
+   so reauthentication does not end the refresh tokens. An instance whose people sign in through Entra or another single
+   sign-on can keep Google off the login page with an explicit provider
+   list that leaves `google` out (`auth.providers`, or
+   `AGNES_AUTH_PROVIDERS`, which wins when set); an unset or empty list
+   offers Google sign-in as soon as the client is configured. The connect step does
+   not depend on the list. Details:
    [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
-3. **Every person who will query has, in Google Cloud:** `roles/bigquery.jobUser`
-   on the billing project Agnes uses (`data_source.bigquery.billing_project`,
-   or `project` when unset) and read access to the data itself. Without the
-   job role, every query is refused `protected_in_source` naming the billing
-   project and the role. Results download through the BigQuery REST API,
+3. **Every person who will query a passthrough table has a Google identity
+   with the same email address as their Agnes account.** The connect step accepts only a Google
+   account whose verified email matches the Agnes account's email (an ASCII
+   part before the `@` is compared without case, any other exactly), and
+   refuses any other with `identity_mismatch`. **Connect** on the
+   instance's `/settings/connections` shows that refusal; the connect
+   offered right after sign-in records it in the audit log and continues to
+   the page the person was going to, still unconnected (within the ten
+   minutes the connect request stays valid). This holds however
+   the person signs in to Agnes: signing in through Entra or Microsoft 365
+   does not replace the Google identity, because BigQuery checks permissions
+   against Google identities. With an **Internal** consent screen the
+   identity must be a Google Workspace or Cloud Identity user in the
+   organization that owns the OAuth client's Cloud project; an **External**
+   client also accepts other Google accounts, such as one created for the
+   work address. A company on Microsoft 365 usually uses Cloud Identity
+   federated with Entra, so its people pass Google's sign-in through
+   Microsoft, usually reusing their Microsoft session. BigQuery access itself is the IAM in
+   the next item, granted wherever the data and billing projects are.
+4. **Every person who will query has, in Google Cloud:** `roles/bigquery.jobUser`
+   and `roles/serviceusage.serviceUsageConsumer` on the billing project Agnes
+   uses (`data_source.bigquery.billing_project`, or `project` when unset), which
+   is also their quota project, and read access to the data itself. If either
+   role is missing, every query is refused `protected_in_source` naming the
+   billing project and the missing role. Results download through the BigQuery REST API,
    never the Storage Read API, which refuses a `cloud-platform.read-only`
    token; `roles/bigquery.readSessionUser` is therefore not needed.
-4. **No `materialized` table would become passthrough.** A materialized table
+5. **No `materialized` table would become passthrough.** A materialized table
    is a server-side copy, which passthrough forbids. A change that would make
    one passthrough (a connection's mode, a table's override, a table moved to
    another connection) is refused with `409 passthrough_blocked_by_materialized`
@@ -171,7 +205,7 @@ Prerequisites:
    every read of it (`/api/query`, scan, estimate, sample, download, the
    per-table MCP lookup) is refused `passthrough_path_unsupported`, and the
    manifest withholds its parquet.
-5. **The analytics backend is not DuckLake with a DuckDB-file catalog.** That
+6. **The analytics backend is not DuckLake with a DuckDB-file catalog.** That
    topology shares one DuckDB connection between the reader and the writer,
    and the writer holds the service identity. Making a connection or a table
    passthrough is refused with `409 passthrough_blocked_by_ducklake_file_catalog`;
@@ -372,7 +406,7 @@ table (`FROM t, t.items`) is refused; write it `UNNEST(t.items)`. This covers
 the `/api/query` push-down and its policied form, `agnes snapshot create
 --from-query` and the scan's `from_query`, and the `where` of a scan or
 estimate. Admins (an admin session whose credential reads all tables, never an
-agent or co-session principal) keep physical paths; for them, hybrid
+agent principal) keep physical paths; for them, hybrid
 `register_bq` and materialized SQL, the two checks below decide.
 
 1. **What the statement names.** Agnes parses the exact text it is about to
@@ -412,7 +446,15 @@ agent or co-session principal) keep physical paths; for them, hybrid
    one of them is the physical location of a passthrough row that is a
    BigQuery table (or whose object type Agnes cannot determine), the
    statement stops. Tables nobody registered are allowed, as they are with no
-   passthrough table at all.
+   passthrough table at all. Each object the statement names that the list
+   does not hold by name is dry-run on its own and its tables are checked the
+   same way. A view over a table that requires a partition filter is checked
+   with that column filtered to not null; a name BigQuery cannot read as a
+   table on its own (a field of a table alias, a `MODEL` argument) is
+   skipped. The statement stops when its own dry run or one of those reports
+   no tables, which happens for a view over a view in a linked dataset until
+   the view reads its source tables directly or the share exposes the table
+   rather than a view.
 
 | Finding | Answer |
 |---|---|
@@ -421,7 +463,8 @@ agent or co-session principal) keep physical paths; for them, hybrid
 | passthrough and service objects | `400 mixed_enforcement_unsupported` |
 | text Agnes cannot parse | `403 passthrough_path_unsupported`; nothing is sent to BigQuery |
 | a statement larger than 256 KiB | `403 passthrough_path_unsupported` ("too large to verify"); nothing is sent to BigQuery |
-| no table list from the dry run (a script, 50 or more tables where BigQuery's list is incomplete, or no statement type) | `403 passthrough_path_unsupported` |
+| no table list from the dry run of the statement or of a view it names (for example a view over a view in a linked dataset) | `403 passthrough_path_unsupported`; when a view's own dry run gave it, `tables` names the view if it is registered and the caller can see it |
+| an incomplete table list from the dry run of the statement or of a view it names (50 or more tables, or an entry Agnes cannot read), or a statement type other than `SELECT` | `403 passthrough_path_unsupported`, `tables` as above |
 | the dry run fails | `passthrough_path_unsupported`, never a server error: `400` with `bigquery_error` holding BigQuery's message when BigQuery rejected the statement itself, `403` otherwise; nothing runs |
 
 Matching a passthrough row ignores letter case, so a differently cased name
@@ -805,7 +848,6 @@ A passthrough read needs exactly one person. These are refused
   identity, the reader host's data token) to the check, cached viewer rows of
   a passthrough artifact are not served under view-as, and no data-app
   viewer token is minted while any BigQuery table reads as passthrough;
-- a co-session (shared) credential.
 
 A plain user PAT and a browser session are the person. An agent run by
 someone other than its owner reads with the **running** person's credential;
@@ -832,7 +874,7 @@ session whose origin is refused answer `principal_unresolvable` with a
 
 The origin only moves toward refused: an agent PAT that posts a turn,
 approval or answer into a person's session marks it `agent_pat`, and it stays
-so. A delegated child session inherits its parent's origin, and so do a co-session forked from a conversation and a private copy forked from a co-session.
+so. A delegated child session inherits its parent's origin.
 The allowed origins are a fixed list; anything not on it is refused, so a
 new surface or a new way of starting a session reads nothing as a person
 until it is added.
@@ -867,16 +909,15 @@ only when, in that same statement:
 
 1. the person reading is the session's starter;
 2. the session's origin reads as a person (the allowed list above);
-3. it is not a co-session and nobody but the starter is a live participant;
-4. it has no agent, or the agent's owner is the starter (a grantee's session
+3. it has no agent, or the agent's owner is the starter (a grantee's session
    on someone else's agent is readable by that owner and its agent PAT, so it
    is never private);
-5. it is not a Slack channel thread;
-6. it is not a delegated child (`@delegate`), or the session it was delegated
+4. it is not a Slack channel thread;
+5. it is not a delegated child (`@delegate`), or the session it was delegated
    from is itself private to the same starter. A child's read claims an
    eligible parent in the same transaction, so the answer it hands back lands
    in a session only the starter can read; a child under a parent that can
-   never be private (someone else's shared agent, a shared or co-driven
+   never be private (someone else's shared agent, a shared
    conversation) cannot read as the person at all. A child whose parent is
    not recorded (created before this rule) is refused.
 
@@ -885,37 +926,29 @@ again when BigQuery returns, before the rows are released. When two first
 reads race, exactly one marks the session and writes the
 `source_access.session_private` audit row.
 
-Delegation (`POST /api/v1/agents/{slug}/delegate`, the in-session
-`@delegate` tool) follows the same rule in both directions:
+A conversation one agent opens in another agent (a child session, recorded
+in `delegated_from`) follows the same rule in both directions:
 
-- A private session may delegate only to the starter's own agent. Delegating
-  to someone else's agent is refused before the child is created, with
-  `status: "denied"` and `reason: "session_private"` in the result body, so
-  no message written from the private transcript reaches a session that
-  agent's owner or its PAT can read.
+- A private session may open a child only in the starter's own agent. Opening
+  one in someone else's agent is refused before the child is created, so no
+  message written from the private transcript reaches a session that agent's
+  owner or its PAT can read.
 - The child of a private session is created private, in the same insert,
   before any message is written to it.
-- The delegated answer is handed back only while the relation still holds:
-  a child that is private returns its answer only to a parent private to the
-  same starter; otherwise the result is `denied` with
-  `reason: "session_not_private"` and no answer.
+- A child's answer is handed back only while the relation still holds: a
+  child that is private returns its answer only to a parent private to the
+  same starter.
 
 | Entry point | Private session | Answer |
 |---|---|---|
 | `GET /api/v1/sessions/{id}`, `/artifacts`, `/artifacts/{aid}`, and every drive route (`/messages`, approvals, questions, cancel, delete) | caller is not the starter (an agent PAT counts as its agent's owner), or an admin viewing as the starter | `404 session_not_found`, as for any session the caller cannot see |
 | `GET /api/chat/sessions/{id}/messages` and every session file route under `/api/chat/sessions/{id}/files` | an admin viewing as the starter | `404` |
-| `POST /api/chat/{id}/invite` | the conversation to share | `403 session_private`; sharing a conversation that is not private first marks it `shared`, so a later delegated read in it is refused. Inviting yourself answers `422 invitee_is_you` before anything is marked |
-| `POST /api/chat/{id}/join-ticket`, WebSocket `/api/chat/sessions/{id}/join`, `POST /api/chat/{id}/fork` by anyone but the starter | | `403 session_private` (the WebSocket closes `4403 session_private`). These routes act on a co-session, which can never be private, so they are a second line behind the claim |
-| `POST /api/v1/agents/{slug}/delegate` | the target agent is not the starter's own | `200` with `status: "denied"`, `reason: "session_private"`; no child session is created |
 | Agent run close (web chat, `/responses`, background jobs) | | the run's `summary` and its `outcome` (the validated `response_format` answer) are not stored; status, tokens and cost are |
 | Conversation corpus (`GET /api/admin/conversations/corpus`, the push sink, session facets) | | the session is left out |
 | Admin session viewer (`GET /api/admin/sessions/{user}/{file}/transcript`, `/download`, `/api/admin/sessions/search`, `/api/admin/users/{id}/sessions/…`) | an admin | readable, as any other chat transcript; each read is audited (`session.transcript_view`, `session_download`, `admin.sessions_search`, `session_bulk_download`) |
 
-A web co-drive participant's turn marks the session `foreign_driver`, as the
-API drive path does, so a delegated read in it is refused from then on; the
-participant's existence already keeps the session from becoming private.
 The mark is one conditional update that leaves a private session alone: a
-drive that races the first delegated read either marks the session first (and
+drive that races the first read either marks the session first (and
 the read is refused `session_not_private`) or finds it private and is refused
 `403 session_private` (the WebSocket closes `4403 session_private`) before its
 turn is delivered.
@@ -944,14 +977,10 @@ repository's boundary from moving when the passthrough rules move:
   `cos_thread`, `cos_helper` and `agent_exchange`, and any later origin whose
   output another person reads) never reads the repository, and neither does a
   session delegated from one, even when it has one starter and no other
-  participant. `agent_exchange` is the origin of a run that prepares an answer
-  for another person's agent (an agent task whose subject is an Agent Channel
-  thread); a session it consults inherits it. It reads passthrough sources like
-  `schedule`, and such a read makes the session private: `channel_reply_send`
-  then answers `409 approval_required`, so the answer reaches the other person
-  only after the owner approves it. A conversation that already read the
-  repository cannot ask another person's agent
-  (`409 exchange_from_repository_session`).
+  participant. `agent_exchange` is the origin of a run that answers another
+  person's agent; a session it consults inherits it. It reads passthrough
+  sources like `schedule`, and such a read makes the session private, so its
+  answer reaches the other person only after the owner approves it.
 
 A read of notes another person shares with the reader
 (`shared_with_me`, `shared_knowledge_search`, `shared_knowledge_read`, and
@@ -1006,7 +1035,7 @@ query.
 | `credential_missing` | the person never connected | connect (`connect_url` in the body), then retry |
 | `credential_expired` | Google refused to refresh the grant (revoked, or killed by session control) | reconnect (`connect_url`), then retry |
 | `principal_unresolvable` | no single person behind the request (service credential, agent PAT, refused chat session, view-as) | make the request as a signed-in person, or start a new conversation of your own |
-| `session_not_private` | a delegated read inside a chat session that cannot be private to the reader: shared, co-driven, joined, someone else's agent, a Slack channel thread, a delegated child whose parent cannot be private to the same person, or a reader who is not the starter (see [Private sessions](#private-sessions)) | start your own conversation and ask there |
+| `session_not_private` | a delegated read inside a chat session that cannot be private to the reader: shared, someone else's agent, a Slack channel thread, a delegated child whose parent cannot be private to the same person, or a reader who is not the starter (see [Private sessions](#private-sessions)) | start your own conversation and ask there |
 | `session_private` | sharing, joining or forking a conversation that already read data as its starter, or delegating from it to someone else's agent (a `denied` delegation result, not an HTTP error) | only the starter can use it; start a new conversation to share or to ask that agent |
 | `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/settings/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
 | `cross_source_passthrough_unsupported` (400) | a passthrough table mixed with another source in one statement | query the BigQuery tables on their own |

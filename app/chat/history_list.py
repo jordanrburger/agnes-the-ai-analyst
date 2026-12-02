@@ -59,7 +59,7 @@ def _recency(s: Any) -> datetime:
 def _mergeable(s: Any, head: ConversationHead | None, plain_agents: Collection[str]) -> bool:
     if head is None or head.questions != 1 or s.pinned_at is not None:
         return False
-    if s.surface != Surface.WEB or s.is_co_session:
+    if s.surface != Surface.WEB:
         return False
     if s.agent_id is not None and s.agent_id not in plain_agents:
         return False

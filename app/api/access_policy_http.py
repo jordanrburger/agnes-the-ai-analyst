@@ -94,10 +94,4 @@ def assert_no_empty_policy_mapping(*, table_id: str, row: dict | None) -> None:
                 "note": str(exc),
                 "last_sync": jsonable_last_sync(exc.last_sync),
             },
-        )
-
-
-def policied_remote_surfaces_enabled() -> bool:
-    from app import switches
-
-    return bool(switches.switch_value("access_policy_remote_surfaces"))
+        ) from exc

@@ -310,17 +310,10 @@ def _answer_ended(turn_id):
     return [r for r in rows if r["event"] == "chat.answer_ended" and r["attrs"].get("turn_id") == turn_id]
 
 
-def test_unfinished_turns_are_recorded_once_and_a_late_answer_replaces_them(seeded, monkeypatch):
-    from app import switches
+def test_unfinished_turns_are_recorded_once_and_a_late_answer_replaces_them(seeded):
     from app.chat.manager import ChatManager
     from src.product_events.emit import record
 
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches,
-        "switch_value",
-        lambda name, *a, **k: True if name == "product_events_unfinished_turns" else real(name, *a, **k),
-    )
     minutes = lambda n: NOW - timedelta(minutes=n)
     _ask(seeded, "s3", "t3", minutes(40))
     _ask(seeded, "s4", "t4", minutes(10))
@@ -355,7 +348,6 @@ def test_unfinished_turns_are_recorded_once_and_a_late_answer_replaces_them(seed
         SimpleNamespace(
             chat_id="s3",
             user_email=HUMAN,
-            participant_emails=[],
             surface="web",
             turn_outcome="completed",
             turn_last_assistant=None,

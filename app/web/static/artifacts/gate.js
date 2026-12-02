@@ -17,5 +17,19 @@
       (el.getAttribute("data-share") || "") + ":" + anchor +
       "; path=/; max-age=300; samesite=lax" + (https ? "; secure" : "");
   }
+  var share = el.getAttribute("data-share") || "";
+  var passageCookie = el.getAttribute("data-passage-cookie") || "";
+  var fragment = String(window.location.hash || "").replace(/^#/, "");
+  var marker = fragment.lastIndexOf("agnes-passage=");
+  if (share && /^(?:__Host-)?pub_hs_passage$/.test(passageCookie) &&
+      marker >= 0 && (marker === 0 || fragment.charAt(marker - 1) === "&")) {
+    var value = encodeURIComponent(share + "|" + fragment);
+    if (value.length <= 3900) {
+      try {
+        document.cookie = passageCookie + "=" + value + "; Path=/; Max-Age=300; SameSite=Lax" +
+          (window.location.protocol === "https:" ? "; Secure" : "");
+      } catch (_) {}
+    }
+  }
   if (signIn) { window.location.replace(signIn); }
 })();

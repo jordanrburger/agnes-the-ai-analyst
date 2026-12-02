@@ -884,3 +884,69 @@ def test_a_turn_someone_else_wrote_is_flagged_without_its_email():
     )
     assert [m["by_other_person"] for m in record["messages_json"]] == [True, False, False]
     assert "guest@example.com" not in str(record) and "alice@example.com" not in str(record)
+
+
+def _chat_rows(n):
+    return [
+        {
+            "id": f"chat_{i}",
+            "surface": "web",
+            "agent_id": None,
+            "user_email": "a@x.com",
+            "last_message_at": _dt(f"2026-01-0{i}T10:00:00"),
+        }
+        for i in range(1, n + 1)
+    ]
+
+
+def test_a_chat_not_shown_in_full_loses_its_feedback_comments():
+    rows = _chat_rows(2)
+    bundle = _fake_bundle(rows, messages_by_session={r["id"]: [_msg(content="quoted secret")] for r in rows})
+    bundle.feedback = _FakeBulkRepo(
+        {r["id"]: [{"turn_id": "turn_1", "verdict": "down", "comment": "it said quoted secret"}] for r in rows}
+    )
+    bundle.message_view = lambda sid, messages: (messages, {}) if sid == "chat_1" else ([], {"content_hidden": True})
+    records, _, _ = iter_conversations(bundle, since=_dt("2026-01-01T00:00:00"), until=_dt("2026-02-01T00:00:00"))
+    shown, hidden = records
+    assert shown["feedback_json"][0]["comment"] == "it said quoted secret"
+    assert hidden["content_hidden"] is True
+    assert hidden["feedback_json"][0]["comment"] is None
+    assert "quoted secret" not in json.dumps(hidden)
+
+
+def test_the_push_sink_sends_only_rated_chats_and_stops_at_an_unrated_one(monkeypatch):
+    from app import instance_config
+    from app.auth import session_sensitivity as gate
+    from app.worker import kinds_conversation_export as sink
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    import src.conversation_export as export_module
+
+    monkeypatch.setattr(sink, "iter_conversations", export_module.iter_conversations)
+    states = {"chat_1": "ready", "chat_2": "never", "chat_3": "ready", "chat_4": "wait", "chat_5": "ready"}
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    monkeypatch.setattr(gate, "analysis_readiness", lambda chat_id, owner, source: states[chat_id])
+    monkeypatch.setattr(
+        gate, "session_classification_repo", lambda: type("Repo", (), {"unratable_chats": lambda self, ids: set()})()
+    )
+    rows = _chat_rows(5)
+    bundle = _fake_bundle(rows, messages_by_session={r["id"]: [_msg()] for r in rows})
+    sent = sink._records(
+        bundle, since=_dt("2026-01-01T00:00:00"), until=_dt("2026-02-01T00:00:00"), surfaces=(), start_cursor=None
+    )
+    assert [record["thread_id"] for record, _key in sent] == ["chat_1", "chat_3"]
+
+
+def test_a_continued_topic_marker_has_its_source_title_pseudonymized():
+    from app.chat.context_clear import continued_marker_parts
+
+    parts = continued_marker_parts(
+        source_session_id="chat_src", source_message_id="msg_src", source_title="Alice's salary", at="2026-01-01"
+    )
+    messages = [_msg(role="system", content="", parts=parts)]
+    record = build_conversation_record(
+        _session(), messages, None, [], [], content_mode="pseudonymized", anonymizer=lambda text: f"X({text})"
+    )
+    marker = record["messages_json"][0]["parts"][0]
+    assert marker["source_title"] == "X(Alice's salary)"
+    assert marker["source_session_id"] == "chat_src" and marker["source_message_id"] == "msg_src"

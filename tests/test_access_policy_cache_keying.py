@@ -141,13 +141,13 @@ class TestSampleCacheIsIdentityKeyed:
         from app.api import v2_sample
 
         calls = {"n": 0}
-        real_open = v2_sample._open_duckdb
+        real_open = v2_sample.get_analytics_db_readonly
 
         def counting_open(*a, **kw):
             calls["n"] += 1
             return real_open(*a, **kw)
 
-        monkeypatch.setattr(v2_sample, "_open_duckdb", counting_open)
+        monkeypatch.setattr(v2_sample, "get_analytics_db_readonly", counting_open)
 
         c = policied_orders["client"]
         r1 = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
@@ -170,13 +170,13 @@ class TestSampleCacheIsIdentityKeyed:
         finally:
             conn.close()
         calls = {"n": 0}
-        real_open = v2_sample._open_duckdb
+        real_open = v2_sample.get_analytics_db_readonly
 
         def counting_open(*a, **kw):
             calls["n"] += 1
             return real_open(*a, **kw)
 
-        monkeypatch.setattr(v2_sample, "_open_duckdb", counting_open)
+        monkeypatch.setattr(v2_sample, "get_analytics_db_readonly", counting_open)
         c = policied_orders["client"]
         for _ in range(2):
             r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
@@ -234,16 +234,11 @@ class TestCacheKeyCarriesCallerIdentity:
         assert identity == ("u_team_a", "team-a@example.com", ("TeamA",), False)
 
     def test_identity_differs_when_only_the_admin_bypass_differs(self, policied_orders, monkeypatch):
-        from app import switches
         from app.auth import elevation
         from src.access_policy import policy_cache_identity
 
         admin = {"id": "admin1", "email": "admin@test.com"}
         elevated = policy_cache_identity(admin, table_id="orders")
-        real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
-        )
         token = elevation.set_paused_for_request(True)
         try:
             paused = policy_cache_identity(admin, table_id="orders")

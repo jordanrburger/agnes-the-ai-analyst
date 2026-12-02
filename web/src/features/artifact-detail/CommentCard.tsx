@@ -1,4 +1,4 @@
-import { Badge, Button, Link, Select } from '@keboola/design'
+import { Badge, Button, Select } from '@keboola/design'
 import { useState } from 'react'
 import { AppLink, Timestamp } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
@@ -12,6 +12,7 @@ import {
   commentStatusText,
   isDocument,
 } from './comments'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 export interface CommentCardProps {
   row: CommentThread
@@ -80,9 +81,13 @@ export function CommentCard({
           </Button>
         )}
         {!isDocument(row) && reviewUrl && (
-          <Link href={`${reviewUrl}${row.version_number ? `?v=${row.version_number}` : ''}`}>
+          <AppLink
+            href={`${reviewUrl}${row.version_number ? `?v=${row.version_number}` : ''}`}
+            external
+            className={TEXT_LINK}
+          >
             Open on the page
-          </Link>
+          </AppLink>
         )}
         {canModerate && isOpen && foldUrl && (
           <AppLink href={`${foldUrl}&comment=${encodeURIComponent(row.id)}`}>

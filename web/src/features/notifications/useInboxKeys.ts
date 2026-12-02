@@ -11,13 +11,13 @@ const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"]'
 export interface InboxLeadRow {
   id: string
   href: string
+  open?: (replace?: boolean) => void
 }
 
 export interface InboxKeys {
   order: NotificationItem[]
   lead?: InboxLeadRow[]
   follow?: (href: string) => void
-  next?: boolean
   openId: string | undefined
   rows: Map<string, HTMLElement>
   open: (item: NotificationItem, replace?: boolean) => void
@@ -31,7 +31,6 @@ export function useInboxKeys({
   order,
   lead = [],
   follow,
-  next = false,
   openId,
   rows,
   open,
@@ -111,7 +110,7 @@ export function useInboxKeys({
         return
       }
       const ids = [...lead.map((entry) => entry.id), ...order.map((item) => item.id)]
-      const move = moveFor(event, next)
+      const move = moveFor(event)
       if (move) {
         if (ids.length === 0) return
         event.preventDefault()
@@ -125,46 +124,35 @@ export function useInboxKeys({
         rows.get(nextId)?.scrollIntoView?.({ block: 'nearest' })
         const next = order.find((item) => item.id === nextId)
         if (openId && next) open(next, true)
+        const nextLead = lead.find((entry) => entry.id === nextId)
+        if (openId && nextLead?.open) nextLead.open(true)
         return
       }
       const onLead = row !== null && row === target && row.dataset.inboxLead !== undefined
-      if (next) {
-        if (event.key === 'Enter' && onLead) {
-          const entry = lead.find((candidate) => candidate.id === row.dataset.inboxRow)
-          if (!entry || !follow) return
+      if (event.key === 'Enter' && onLead) {
+        const entry = lead.find((candidate) => candidate.id === row.dataset.inboxRow)
+        if (!entry) return
+        if (entry.open) {
           event.preventDefault()
           cursor.current = entry.id
-          follow(entry.href)
-        }
-        return
-      }
-      if (event.key === 'Enter' && (idle || onLead)) {
-        const id = onLead ? row.dataset.inboxRow : (cursor.current ?? ids[0])
-        const entry = lead.find((candidate) => candidate.id === id)
-        if (entry) {
-          if (!follow) return
-          event.preventDefault()
-          cursor.current = entry.id
-          follow(entry.href)
+          entry.open()
           return
         }
-        if (!idle) return
-        const item = order.find((candidate) => candidate.id === id) ?? order[0]
-        if (!item) return
+        if (!follow) return
         event.preventDefault()
-        cursor.current = item.id
-        open(item)
+        cursor.current = entry.id
+        follow(entry.href)
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [order, lead, follow, next, openId, rows, open, close, paused, actions, decide])
+  }, [order, lead, follow, openId, rows, open, close, paused, actions, decide])
 }
 
-function moveFor(event: KeyboardEvent, next: boolean): 1 | -1 | null {
+function moveFor(event: KeyboardEvent): 1 | -1 | null {
   if (event.key === 'ArrowDown') return 1
   if (event.key === 'ArrowUp') return -1
-  if (!next || event.metaKey || event.ctrlKey || event.shiftKey) return null
+  if (event.metaKey || event.ctrlKey || event.shiftKey) return null
   if (event.key === 'j') return 1
   if (event.key === 'k') return -1
   return null

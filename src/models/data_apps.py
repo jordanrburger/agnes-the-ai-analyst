@@ -91,6 +91,8 @@ class DataApp(Base):
     usage_tracking: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     files_cache_ttl_s: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     criticality: Mapped[int] = mapped_column(Integer, server_default=text("3"), nullable=False)
+    stop_paused_after_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    asleep_since: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Neither the DuckDB DDL nor the alembic migration marks these NOT NULL
     # (both rely on the default) — mirror that exactly so autogenerate
     # doesn't see a constraint the applied migration never creates.
@@ -100,6 +102,9 @@ class DataApp(Base):
     __table_args__ = (
         CheckConstraint("size IS NULL OR size IN ('xsmall', 'small', 'medium', 'large')", name="ck_data_apps_size"),
         CheckConstraint("criticality IN (1, 2, 3)", name="ck_data_apps_criticality"),
+        CheckConstraint(
+            "stop_paused_after_s IS NULL OR stop_paused_after_s >= 0", name="ck_data_apps_stop_paused_after_s"
+        ),
     )
 
 
@@ -114,6 +119,22 @@ class DataAppUserTag(Base):
     )
 
     __table_args__ = (Index("ix_data_app_user_tags_user_tag", "user_id", "tag"),)
+
+
+class DataAppAgentAccess(Base):
+    __tablename__ = "data_app_agent_access"
+
+    app_id: Mapped[str] = mapped_column(String, ForeignKey("data_apps.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    synced_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    manifest_sha: Mapped[str | None] = mapped_column(String, nullable=True)
+    allowed_agent_ids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    append_agent_ids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
 
 
 _ALERT_EVENTS_DEFAULT = text("""'["deploy_succeeded","deploy_failed","app_error"]'::jsonb""")

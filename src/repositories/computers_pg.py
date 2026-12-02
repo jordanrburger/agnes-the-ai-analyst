@@ -12,7 +12,7 @@ from sqlalchemy.engine import Engine
 _COLUMNS = (
     "id, owner_user_id, name, kind, status, incus_name, image, cpus, memory_mb, disk_gb, is_default, "
     "access_token_ref, allowed_origins, last_used_at, created_at, updated_at, held_by_user_id, held_at, "
-    "hand_request_reason, hand_request_session_id, hand_requested_at"
+    "hand_request_reason, hand_request_session_id, hand_requested_at, held_profile"
 )
 _UPDATABLE = frozenset(
     {
@@ -29,6 +29,7 @@ _UPDATABLE = frozenset(
         "last_used_at",
         "held_by_user_id",
         "held_at",
+        "held_profile",
         "hand_request_reason",
         "hand_request_session_id",
         "hand_requested_at",

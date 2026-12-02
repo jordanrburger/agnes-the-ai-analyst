@@ -19,6 +19,7 @@ from app.auth.dependencies import get_current_user
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
+from app.switches import switch_value
 from tests._system_db import migrated_system_db
 from tests._wait import wait_until
 
@@ -655,6 +656,24 @@ def test_ws_disconnect_detaches_but_does_not_kill(fake_provider_client: TestClie
         loop.close()
 
 
+def test_ws_stream_tells_a_computer_start_while_the_socket_is_open(fake_provider_client: TestClient, monkeypatch):
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers" or switch_value(name))
+    mgr = fake_provider_client.app.state.chat_manager
+    chat_id = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        seen = [ws.receive_json()]
+        while seen[-1].get("steering_supported") is None:
+            seen.append(ws.receive_json())
+        assert not any(f.get("computer_starting") for f in seen)
+        mgr.__dict__.setdefault("_computer_spawns", set()).add(chat_id)
+        try:
+            frame = ws.receive_json()
+        finally:
+            mgr.__dict__["_computer_spawns"].discard(chat_id)
+    assert (frame["type"], frame.get("heartbeat"), frame.get("computer_starting")) == ("ready", True, True)
+
+
 def test_ws_stream_closes_4503_on_coordination_unavailable(fake_provider_client: TestClient, monkeypatch):
     """A coordination backend blip (e.g. Redis unreachable) during ticket
     consume must close the WS with 4503, not propagate an uncaught
@@ -729,7 +748,6 @@ def test_ws_stream_answers_delivery_failed_on_an_unexpected_send_error(fake_prov
     assert calls["n"] == 2
 
 
-@pytest.mark.parametrize("joiner", [False, True], ids=["owner", "co-driver"])
 @pytest.mark.parametrize(
     ("client_msg_id", "expected_id"),
     [
@@ -738,30 +756,20 @@ def test_ws_stream_answers_delivery_failed_on_an_unexpected_send_error(fake_prov
     ],
 )
 def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(
-    fake_provider_client: TestClient, monkeypatch, joiner, client_msg_id, expected_id
+    fake_provider_client: TestClient, monkeypatch, client_msg_id, expected_id
 ):
     from contextlib import ExitStack
-
-    from app.api.chat import _issue_ticket
 
     app = fake_provider_client.app
     repo = app.state.chat_repo
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     chat_id = created["id"]
-    sender = "driver@example.com" if joiner else TEST_USER["email"]
+    sender = TEST_USER["email"]
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
 
     with ExitStack() as sockets:
         ws = sockets.enter_context(fake_provider_client.websocket_connect(ws_url))
         assert ws.receive_json()["type"] == "ready"
-        if joiner:
-            monkeypatch.setattr("app.api.chat.mark_driven_by_foreign_principal", lambda _chat_id: None)
-            repo.add_session_participant(session_id=chat_id, user_email=sender, user_id="driver", role="participant")
-            ticket = _issue_ticket(chat_id, sender)
-            ws = sockets.enter_context(
-                fake_provider_client.websocket_connect(f"/api/chat/sessions/{chat_id}/join?ticket={ticket}")
-            )
-            assert ws.receive_json()["type"] == "ready"
         ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": client_msg_id})
         frame = _receive_delivery_frame(ws)
         rows = repo.list_messages(chat_id)
@@ -783,13 +791,19 @@ def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(
         assert [row.id for row in repo.list_messages(chat_id)] == [rows[0].id]
 
 
+@pytest.mark.parametrize(("cause", "kind"), [(None, "delivery_failed"), ("cap", "concurrency_cap")])
 def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a_retry(
-    fake_provider_client: TestClient, monkeypatch
+    fake_provider_client: TestClient, monkeypatch, cause, kind
 ):
     """Devin Review on #2701: the row exists, only the runner hand-off failed.
     Answering plain `delivery_failed` made the client refill the composer and
     the retry landed a second row. `persisted: true` names the row instead."""
-    from app.chat.manager import UserMessagePersistedButUndelivered
+    from app.api.chat import _CONVERSATION_LIMIT_UNDELIVERED_MESSAGE
+    from app.chat.manager import (
+        DELIVERY_FAILED_AFTER_PERSIST_MESSAGE,
+        ConcurrencyCapHit,
+        UserMessagePersistedButUndelivered,
+    )
 
     app = fake_provider_client.app
     mgr = app.state.chat_manager
@@ -798,7 +812,10 @@ def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
 
     async def _after_persist(*args, **kwargs):
-        raise UserMessagePersistedButUndelivered("msg-row-1", kwargs.get("client_msg_id"))
+        refused = UserMessagePersistedButUndelivered("msg-row-1", kwargs.get("client_msg_id"))
+        if cause == "cap":
+            raise refused from ConcurrencyCapHit("The active conversation limit was reached")
+        raise refused
 
     monkeypatch.setattr(mgr, "send_user_message", _after_persist)
 
@@ -808,11 +825,13 @@ def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a
         frame = ws.receive_json()
         while frame["type"] != "error":
             frame = ws.receive_json()
-        assert frame["kind"] == "delivery_failed"
+        assert frame["kind"] == kind
         assert frame["persisted"] is True
         assert frame["client_msg_id"] == "submit-abc"
         assert frame["message_id"] == "msg-row-1"
-        assert "saved" in frame["message"].lower()
+        assert frame["message"] == (
+            _CONVERSATION_LIMIT_UNDELIVERED_MESSAGE if cause else DELIVERY_FAILED_AFTER_PERSIST_MESSAGE
+        )
         # The socket is still the reader's: a second submit is answered too.
         ws.send_json({"type": "user_msg", "text": "again", "client_msg_id": "submit-def"})
         frame = ws.receive_json()
@@ -1435,7 +1454,7 @@ def test_a_busy_claim_is_waited_out_and_never_acknowledged_as_a_duplicate(monkey
 
 
 def test_ws_stream_tells_a_persisted_duplicate_from_a_claim_still_in_flight(
-    fake_provider_client: TestClient, monkeypatch
+    fake_provider_client: TestClient, monkeypatch, caplog
 ):
     """Through the real manager: with the claim refused, a row found by
     `client_msg_id` is a duplicate (`duplicate: true`), no row is a producer
@@ -1480,6 +1499,8 @@ def test_ws_stream_tells_a_persisted_duplicate_from_a_claim_still_in_flight(
             assert frame["type"] != "user_message_ack", "a busy claim must never be acknowledged"
             frame = ws.receive_json()
         assert (frame["kind"], frame["persisted"], frame["client_msg_id"]) == ("delivery_failed", False, "in-flight")
+        [undelivered] = [r for r in caplog.records if r.name == chat_mod.logger.name and r.levelname == "ERROR"]
+        assert not undelivered.exc_info
         # Round 11: the wait ran no further sends — the sender's quota was
         # charged for one submit, not for every tick of the wait.
         assert limit_checks["n"] == 1
@@ -1529,6 +1550,30 @@ def test_ws_stream_closes_4512_on_chat_shutting_down(fake_provider_client: TestC
         ws.send_json({"type": "user_msg", "text": "hello"})
         _receive_delivery_frame(ws)
     assert excinfo.value.code == 4512
+
+
+def test_ws_stream_closes_4513_when_the_sandbox_cannot_start(fake_provider_client: TestClient, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.chat.sandbox_runner_client import SandboxRunnerError
+
+    provider = fake_provider_client.app.state._fake_provider
+
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    ticket_resp = fake_provider_client.post(f"/api/chat/sessions/{created['id']}/ticket").json()
+
+    async def _spawn_fails(*args, **kwargs):
+        raise SandboxRunnerError(503, "host_memory_capacity_exceeded")
+
+    monkeypatch.setattr(provider, "spawn", _spawn_fails)
+
+    with (
+        pytest.raises(WebSocketDisconnect) as excinfo,
+        fake_provider_client.websocket_connect(ticket_resp["ws_url"]) as ws,
+    ):
+        ws.receive_json()
+    assert excinfo.value.code == 4513
+    assert excinfo.value.reason == "sandbox_start_failed"
 
 
 def test_sessions_list_exposes_paused(fake_provider_client: TestClient):
@@ -2859,8 +2904,64 @@ def test_create_session_refuses_two_uploads_with_the_same_name(api_client, carri
     assert _session_count(api_client) == before
 
 
-@pytest.mark.parametrize("joiner", [False, True], ids=["owner", "co-driver"])
-def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(api_client, monkeypatch, joiner):
+def test_a_cancel_that_lands_while_the_socket_stops_attaching_stays_the_callers_own():
+    import asyncio
+
+    import anyio
+
+    from app.api.chat import _read_during_attach
+
+    async def run():
+        events: list[str] = []
+        with anyio.CancelScope() as scope:
+
+            async def reader():
+                return None
+
+            async def attach():
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    scope.cancel()
+                    await asyncio.sleep(0)
+                    events.append("attach stopped")
+                    raise
+
+            await _read_during_attach(attach, reader)
+            events.append("returned")
+            await asyncio.sleep(0)
+        return scope.cancelled_caught, events
+
+    async def run_with_a_task_cancel():
+        events: list[str] = []
+
+        async def reader():
+            return None
+
+        async def attach():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                caller.cancel()
+                await asyncio.sleep(0)
+                events.append("attach stopped")
+                raise
+
+        async def call():
+            try:
+                await _read_during_attach(attach, reader)
+            finally:
+                events.append("returned")
+
+        caller = asyncio.create_task(call())
+        await asyncio.wait({caller})
+        return caller.cancelled(), events
+
+    assert asyncio.run(run()) == (True, ["attach stopped", "returned"])
+    assert asyncio.run(run_with_a_task_cancel()) == (True, ["attach stopped", "returned"])
+
+
+def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(api_client, monkeypatch):
     import asyncio
     from threading import Event
 
@@ -2871,11 +2972,9 @@ def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(a
     repo = api_client.app.state.chat_repo
     mgr = api_client.app.state.chat_manager
     chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
-    sender = "driver@example.com" if joiner else TEST_USER["email"]
-    if joiner:
-        repo.add_session_participant(session_id=chat_id, user_email=sender, user_id="driver", role="participant")
+    sender = TEST_USER["email"]
     ticket = _issue_ticket(chat_id, sender)
-    route = "join" if joiner else "stream"
+    route = "stream"
     entered = Event()
     release = Event()
     calls = []

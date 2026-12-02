@@ -1,3 +1,4 @@
+215f0f108ef78adeb54a95fb886df4afe7dbf4c42cebbe67d98900875f3cf79a  .agents/skills/agents-ui/SKILL.md
 6e29bc08def0d9dd8f6cc14d89358101153aa7b5c886b5da5cf64ce2bfada4a5  .agents/skills/agnes-build/SKILL.md
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .agents/skills/agnes-build/agents/openai.yaml
 f02f958b91f8d8bb87208a7aa02e00cc03ce587899c1a9a56a8bccd2d1e42d51  .agents/skills/agnes-review/SKILL.md
@@ -5,6 +6,7 @@ a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .agents/skills
 65bd9e0ae7735bf6e47be220cdfb01e4d16a0841f7eec1929e14fbb341a28912  .agents/skills/api-auth-audit/SKILL.md
 151e45ab0f711db00c7ebcb6ebc24aed762d95e106fbf9b4ab10df277eb9614a  .agents/skills/app-state/SKILL.md
 d0076da566e32b423dbc59c0fe20de372ee75f6090313e80c6a809326f136425  .agents/skills/artifacts/SKILL.md
+1d11db75c7caa6359b041312e64d83e833a16a19c23a6a9124ec741c57721c52  .agents/skills/brain/SKILL.md
 807062684284691318e90c826b900ae09412d329c13ac329879d13450897dc8c  .agents/skills/c4-model/SKILL.md
 07b97d77849f3339d6a93b182742f5937c0c6daf646121403c097f4b26ae4705  .agents/skills/configuration/SKILL.md
 eaf99db27a7e6799b239bcf034fba71bfc54396b706f723746c9b6c18194249f  .agents/skills/connectors/SKILL.md
@@ -16,7 +18,7 @@ b522c468c8376b7e865adb2b18142504e73a9df5efe0194074d07cb1e6819d68  .agents/skills
 8861c0a845553650f0eba54f92aeceb05c71ac7253996de774ac10495da6817d  .agents/skills/remote-table-support/SKILL.md
 d97ba0c13345567098a0058bb8db7dc3fc116c201bca798caa0c76c8b5c3a8e9  .agents/skills/semantic-layer/SKILL.md
 2c6342a36822352676a2c21f01a643c43ebfe85b1e69efff396c227668efa652  .agents/skills/session-facet-analysis/SKILL.md
-d564cdb376721b1de33f5cbfb66363851dc9a5a03cfa932ad4e07f58433de44a  .agents/skills/telemetry-export/SKILL.md
+bab095b2efa71c06713ce75c56f0097d3f790367822db76935ff4e3c6508ab98  .agents/skills/telemetry-export/SKILL.md
 9190a52bd588ded00637d9790410c78beedbfe57ae878265e91597656cc3c921  .agents/skills/ux-principles/SKILL.md
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/agnes-product-news/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/agnes-rc-regression/agents/openai.yaml
@@ -26,15 +28,16 @@ a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/maintain-verify-agnes-app/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/powerbi-test-tenant/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/sharepoint-test-tenant/agents/openai.yaml
-4452c7c87a7caa4831469b5235a07bd3175bb9dae4c41c49a6f208dc828b5a5a  .codex/agents/agnes-builder.toml
+05a0e7409ab5653234efc9dc700ded80dd330206e36bbf0fff8a64c368656f00  .codex/agents/agnes-builder.toml
 1430f86609c61b408402ad5def5f72c19e9fb40857ded87248337c302921dfed  .codex/agents/agnes-decomposer.toml
 3eef7e386bf58a4bde97718d40a71b90d2c679c89d0d78368cd7edcc5fd33b3d  .codex/agents/agnes-e2e-tester.toml
 fa13dd59717b6754b31f59d750f257232e47c085516ea61bba39cc6982ff3743  .codex/agents/agnes-integrator.toml
 1cd9050af3a795269936b6a0e4f7a5244e249558b9ae9060f100b659590666c8  .codex/agents/agnes-releaser.toml
 e6ecefef1406a1dc9802d1932f0af63cb99dbc926f8adade6bf2784b03e6a6ba  .codex/agents/agnes-review-consolidator.toml
 a8452a68961abe6a96588df148e383e31ba23b58ba202c12a74dded2c8269995  .codex/agents/agnes-reviewer-adversarial.toml
-4ee2f550e0498e22a2db7a27db461a11bc86ba2bff6560490f8202ecb072688f  .codex/agents/agnes-reviewer-architecture.toml
+ebae4c8b0bbed3f12f02a69e61cf271f699976c009c55fa7224fc30cbea41168  .codex/agents/agnes-reviewer-architecture.toml
 25ba2da023d769354af2636f360808cfa101d5c0f15921c93c01aa72c80f0eeb  .codex/agents/agnes-reviewer-parity.toml
 0888cedb9efec76096487d48f26e21f37c3003d37279de8ddf5c607d865a462a  .codex/agents/agnes-reviewer-rbac.toml
-5a0334b9026fc920e11ddee18f47e80d2ac23a674542b5c6283b882abec5fabf  .codex/agents/agnes-reviewer-rules.toml
+cf82f904dde51a6849107db1c73192822a307958bb3f50944ff98866c6caf477  .codex/agents/agnes-reviewer-rules.toml
+546362130fd36c0853c1e2aab7defd855d798c48a4acf13522b5f63abd5fb2c0  .codex/agents/agnes-reviewer-security.toml
 bdf078d7ba2f6363ca078ca0d57e0ea8b472b11207660175db1c795828c315e7  .codex/agents/agnes-reviewer-ui.toml

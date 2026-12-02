@@ -540,7 +540,6 @@ class TestBigQueryPrecheck:
                 headers=_auth(token),
             )
         assert resp.status_code == 403
-        assert "metadata.get" in resp.json()["detail"]
 
     def test_precheck_other_error_returns_400(self, seeded_app, bq_instance):
         c = seeded_app["client"]

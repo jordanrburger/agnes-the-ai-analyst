@@ -41,11 +41,11 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-function mount(search: string) {
+function mount(search: string, isAdmin = false) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
-    user: { id: '1', email: 'ada@example.com', name: 'Ada', is_admin: false },
+    user: { id: '1', email: 'ada@example.com', name: 'Ada', is_admin: isAdmin },
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Acme Data Analyst', brand_short: 'Acme' },
     route: '/cli/auth/start',
@@ -64,6 +64,26 @@ function mount(search: string) {
 }
 
 describe('/cli/auth/start', () => {
+  it('asks an admin to approve a time-limited elevation and sends its minutes', async () => {
+    mount(`?port=54321&state=${STATE}&${PKCE}&elevate=60`, true)
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Allow full admin access for the Acme Data Analyst CLI',
+      }),
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow for 60 minutes' }))
+    await waitFor(() => expect(assign).toHaveBeenCalled())
+    expect(sentBody.elevate_minutes).toBe(60)
+    expect(sentBody.port).toBe(54321)
+  })
+
+  it('tells someone who is not an admin that only an admin can allow it', async () => {
+    mount(`?port=54321&state=${STATE}&${PKCE}&elevate=60`)
+    expect(await screen.findByText(/Only an admin can allow full admin access/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Allow for/ })).toBeNull()
+  })
+
   it('names the instance and the account the CLI will act as', async () => {
     mount(`?port=54321&state=${STATE}&${PKCE}`)
     expect(
@@ -84,6 +104,7 @@ describe('/cli/auth/start', () => {
   })
 
   it.each([
+    ['an array-valued port', `?port=%5B54321%5D&state=${STATE}&${PKCE}`],
     ['a privileged port', `?port=80&state=${STATE}&${PKCE}`],
     ['a short state', `?port=54321&state=short&${PKCE}`],
     [

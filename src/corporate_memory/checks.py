@@ -8,12 +8,13 @@ from datetime import datetime
 from typing import Any
 
 from app.instance_config import get_memory_config
+from src.corporate_memory.autopilot import autopilot_on
 from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
 
 BUDGET_REASON = "budget_exhausted"
-AUDIENCE_REASON = "audience_not_checkable"
+AUDIENCE_REASONS = ("audience_not_checkable", "audience_group_unavailable")
 RETRY_REASONS = frozenset({"error", "stale", "no_checks"})
 MAX_EVALUATIONS_WAITING_ON_BUDGET = 3
 
@@ -65,7 +66,6 @@ def _eligible(proposal_ids: Sequence[str], config: Mapping) -> tuple[list[dict],
 
 
 def check_queue() -> list[dict]:
-    from src.corporate_memory.check_recovery import recovery_on
     from src.repositories import improvement_proposals_repo
     from src.session_analysis.skill_checks import checked_target_kinds
 
@@ -74,23 +74,7 @@ def check_queue() -> list[dict]:
         max_evaluations=MAX_EVALUATIONS_WAITING_ON_BUDGET,
         reader=MemoryReader.organisation(),
         target_kinds=checked_target_kinds(),
-        recovering=recovery_on(),
     )
-
-
-def requeue_budget_waiting(limit: int) -> list[str]:
-    from src.repositories import improvement_proposals_repo
-    from src.session_analysis.skill_checks import checked_target_kinds
-    from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED
-
-    proposals = improvement_proposals_repo()
-    head = [row["id"] for row in check_queue() if row["status"] == STATUS_UNVERIFIED][:limit]
-    kinds = checked_target_kinds()
-    return [
-        pid
-        for pid in head
-        if proposals.requeue_for_evaluation(pid, statuses=(STATUS_UNVERIFIED,), target_kinds=kinds)
-    ]
 
 
 def requeue_now_checkable(limit: int, *, max_evaluations: int) -> list[str]:
@@ -103,11 +87,13 @@ def requeue_now_checkable(limit: int, *, max_evaluations: int) -> list[str]:
     kinds = checked_target_kinds()
     waiting = [
         row["id"]
+        for reason in AUDIENCE_REASONS
         for row in proposals.check_queue(
-            waiting_reason=AUDIENCE_REASON,
+            waiting_reason=reason,
             max_evaluations=max_evaluations,
             reader=MemoryReader.organisation(),
             target_kinds=kinds,
+            uncounted_reasons=AUDIENCE_REASONS,
         )
         if row["status"] == STATUS_UNVERIFIED
     ]
@@ -222,6 +208,8 @@ def _request_rechecks(ids: list[str]) -> dict:
 
     if get_memory_config() is None:
         return {"status": "skipped", "reason": "corporate_memory_v2 disabled", "item_ids": ids}
+    if autopilot_on():
+        return {"status": "skipped", "reason": "brain_autopilot on", "item_ids": ids}
     try:
         items = memory_items_repo()
     except RequiresPostgresBackend:

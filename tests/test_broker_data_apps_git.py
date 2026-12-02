@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import types
 import uuid
 from pathlib import Path
@@ -181,24 +182,12 @@ def test_a_rejected_slug_is_audited(shared_app, upstream):
     assert any("audited-app" in str(row.get("params")) for row in rows), rows
 
 
-def test_co_sessions_and_scoped_agents_are_refused(shared_app, upstream):
-    """A co-session has no single owner to attribute a commit to, and an agent
-    session's authority is owner-grants ∩ agent-scope, which says nothing about
-    repository access. Both fail closed rather than falling through to the
-    owner — the exact mistake `_mint_identity_jwt` documents for its own
-    co-session branch."""
-    from src.db import get_system_db
-
+def test_scoped_agents_are_refused(shared_app, upstream):
+    """An agent session's authority is owner-grants ∩ agent-scope, which says
+    nothing about repository access. It fails closed rather than falling
+    through to the owner."""
     owner = _owner("co")
     data_apps_repo().create(slug="co-app", name="Co", owner_user_id=owner["id"])
-
-    co = chat_session_repo().create_session(user_email=owner["email"], surface=Surface.WEB)
-    conn = get_system_db()
-    conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [co.id])
-    conn.close()
-    r = _git(shared_app, ticket_repo().mint(co.id, "data_apps"), "co-app/info/refs")
-    assert r.status_code == 403, r.text
-    assert r.json()["detail"] == "git_not_available_to_co_session"
 
     scoped_id = str(uuid.uuid4())
     agents_repo().create(
@@ -349,13 +338,15 @@ def test_the_proxy_still_forwards_no_other_client_headers(shared_app, upstream):
             "Git-Protocol": "version=2",
             "Cookie": "session=leak",
             "X-Forwarded-For": "10.0.0.1",
+            "X-Request-ID": "git-check!",
         },
         content=b"0000",
     )
 
     assert r.status_code == 200, r.text
     call = upstream.calls[0]
-    assert set(call["headers"]) == {"Authorization", "Content-Type", "Git-Protocol"}
+    assert set(call["headers"]) == {"Authorization", "Content-Type", "Git-Protocol", "x-request-id"}
+    assert call["headers"]["x-request-id"] == r.headers["x-request-id"] == "git-check"
     assert call["headers"]["Content-Type"] == "application/x-git-upload-pack-request"
     assert call["method"] == "POST"
     assert call["content"] == b"0000"
@@ -384,3 +375,34 @@ def test_the_per_request_token_is_deleted_not_just_revoked(shared_app, upstream)
         token_id = verify_token(_basic_token(call["headers"]))["jti"]
         assert access_token_repo().get_by_id(token_id) is None
     assert access_token_repo().list_for_user(owner["id"], include_revoked=True) == []
+
+
+def _pkt(line: bytes) -> bytes:
+    return f"{len(line) + 4:04x}".encode() + line
+
+
+def test_a_push_that_landed_records_the_agents_head_for_the_chat(shared_app, upstream):
+    from app.chat.data_app_edit_notes import heads_key
+    from app.coordination.factory import coordination
+    from src.data_apps.git_repos import ensure_branch, init_app_repo, resolve_ref
+    from tests.test_data_app_code_store import _commit
+
+    owner = _owner("push")
+    parent_id = data_apps_repo().create(slug="push-app", name="Push", owner_user_id=owner["id"])
+    data_apps_repo().create_draft(parent_app_id=parent_id, slug="push-app--x", branch="x", owner_user_id=owner["id"])
+    init_app_repo("push-app")
+    _commit("push-app", {"a.js": b"1\n"}, None, "s@x")
+    ensure_branch("push-app", "x")
+    head = resolve_ref("push-app", "refs/heads/x")
+    session = chat_session_repo().create_session(user_email=owner["email"], surface=Surface.WEB)
+    tok = ticket_repo().mint(session.id, "data_apps")
+
+    def push(new: str) -> httpx.Response:
+        body = _pkt(f"{'0' * 40} {new} refs/heads/x\x00report-status\n".encode()) + b"0000"
+        return _git(shared_app, tok, "push-app--x/git-receive-pack", method="POST", content=body)
+
+    assert push("1" * 40).status_code == 200
+    assert coordination().kv_get(heads_key(session.id)) is None
+
+    assert push(head).status_code == 200
+    assert json.loads(coordination().kv_get(heads_key(session.id))) == {"push-app:x": head}

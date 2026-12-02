@@ -41,6 +41,8 @@
        so a default-styled field with no explicit background doesn't stay
        white on a dark surface. */
     color-scheme: light;
+    --record-bar-height: 48px;
+    --rail-bar-rest-height: 89px;
 
     /* Brand surface — green/navy palette. Opted into via the
        `.home-mock` / `.advanced-mock` scopes. */
@@ -54,40 +56,15 @@
        its one prominent CTA is unreadable. Themes that do not redeclare it
        inherit this value, so the token is an identity for all of them. */
     --ds-primary-ink: #ffffff;
-    --ds-brand-accent: #54d3a0;     /* brand (lighter) */
 
     /* Hero surface — deep navy used by setup hero + first-session
        terminal-frame backgrounds. Reads as the visual ground for any
        "this is what your terminal will look like" mock-up. */
     --ds-hero-bg: #0f1b3a;
-    --ds-hero-bg-deep: #0a1430;
-    --ds-hero-ink: #f3f6ff;
 
     /* Code-panel surface — near-black bg with cool-blue ink + warm
        yellow command accent. Used by `.code-block` (copyable install
        command), `.terminal-body`, expected-output blocks. */
-    --ds-code-bg: #0c1224;
-    --ds-code-ink: #d7e4ff;
-    --ds-code-yellow: #ffd866;
-
-    /* Syntax-token palette for highlighted code painted on
-       --ds-code-bg. The vendored highlight.js sheet ships GitHub's
-       LIGHT theme (near-black / navy / dark-blue tokens meant for a
-       white page), which is unreadable on our dark code surface —
-       chat.css remaps every hljs token family onto these instead.
-       Every value clears 5.5:1 against --ds-code-bg in BOTH themes
-       (blue #0c1224 and paper #1c1b1a), so the set is declared once
-       here and inherited by the paper override below. */
-    --ds-code-keyword: #ff7b72;   /* keyword, type, doctag */
-    --ds-code-title: #d2a8ff;     /* function / class names */
-    --ds-code-literal: #79c0ff;   /* number, literal, attr, operator */
-    --ds-code-string: #a5d6ff;    /* string, regexp */
-    --ds-code-builtin: #ffa657;   /* built_in, symbol */
-    --ds-code-comment: #8b949e;   /* comment, formula */
-    --ds-code-tag: #7ee787;       /* tag/selector name, quote */
-    --ds-code-bullet: #f2cc60;    /* list bullets in md blocks */
-    --ds-code-addition-ink: #7ee787;
-    --ds-code-deletion-ink: #ffa198;
 
     /* Light surface — page background, card surface, dim variant
        for inset panels. */
@@ -110,11 +87,6 @@
     --ds-text-secondary: #4a5168;
     --ds-text-muted: #646a7e;
 
-    /* Accent — orange used for terminal `[3]`-style prompts and the
-       Cowork surface card warning chip. */
-    --ds-orange: #C2410C;
-    --ds-orange-light: #FED7AA;
-
     /* Callout vocabularies — `.callout-hint` (blue info) and
        `.callout-rec` (amber recommendation). Background +
        left-border + ink so the box reads at a glance. */
@@ -131,25 +103,6 @@
     --ds-shadow-sm: 0 1px 2px rgba(15, 27, 58, .05), 0 1px 3px rgba(15, 27, 58, .06);
     --ds-shadow-md: 0 4px 16px rgba(15, 27, 58, .08);
     --ds-shadow-lg: 0 8px 24px rgba(15, 27, 58, .14);
-
-    /* Hero box-shadow tint — used by `.page-header--hero`,
-       `.stack-hero`, `.env-setup-cta`. Flipped per theme so the
-       drop-shadow colour follows the gradient. */
-    --ds-hero-shadow: rgba(15, 27, 58, 0.22);
-
-    /* Hero eyebrow colour — green accent on top of the navy
-       gradient by default. The "blue" theme aliases this to a
-       translucent white because mint-green on blue reads poorly. */
-    --ds-hero-eyebrow: var(--ds-brand-accent);
-
-    /* Hero CTA pill — `<a class="btn-intro-primary">` on /home's
-       intro hero. Mint-green-on-navy by default; the "blue" theme
-       flips it to white-on-blue because mint-on-blue has poor
-       contrast. */
-    --ds-hero-cta-bg: var(--ds-brand-accent);
-    --ds-hero-cta-fg: var(--ds-hero-bg);
-    --ds-hero-cta-bg-hover: var(--ds-primary);
-    --ds-hero-cta-fg-hover: #ffffff;
 
     /* Typography — system stack so weight + letterforms render
        identically on macOS (San Francisco) and Windows (Segoe UI).
@@ -173,22 +126,8 @@
     --ds-primary: var(--primary);
     --ds-primary-dark: var(--primary-dark);
     --ds-primary-light: var(--primary-light);
-    --ds-brand-accent: var(--brand-accent);
 
     --ds-hero-bg: var(--primary);
-    --ds-hero-bg-deep: var(--primary-dark);
-
-    --ds-hero-shadow: rgba(0, 115, 209, 0.20);
-    --ds-hero-eyebrow: rgba(255, 255, 255, 0.92);
-
-    /* Blue theme — hero CTA pill flips to white-on-blue. Mint-green
-       on blue reads badly; white on the brand-blue gradient has
-       full contrast. Hover state darkens to a translucent white. */
-    --ds-hero-cta-bg: #ffffff;
-    --ds-hero-cta-fg: var(--primary-dark);
-    --ds-hero-cta-bg-hover: rgba(255, 255, 255, 0.88);
-    /* Blue theme: bg on hover stays near-white, keep dark text for contrast. */
-    --ds-hero-cta-fg-hover: var(--primary-dark);
 
     /* `.callout-hint` info-bg vocabulary — default is a cool-blue
        indigo (#eef3ff / #4f7cf2 / #1c3994) that reads as a
@@ -236,18 +175,6 @@
     --ds-map-deferred:    #ea580c;
     --ds-map-superseded:  #6b7280;
 
-    /* Read-only sharing state — "Shared with you", where the caller can
-       SEE who has access but cannot change it (they can't re-share
-       something that isn't theirs). Deliberately its own hue rather than
-       a tint of --ds-primary: primary marks the sharing badges that ARE
-       controls, and a badge wearing the action colour while doing
-       nothing on click is the worse failure. Violet is unrelated to
-       every primary the themes ship (green by default, sky blue under
-       blue/paper) and stays clear of the neutral "Private" chip. */
-    --ds-readonly-bg:   #f4eefe;
-    --ds-readonly-ink:  #6b21a8;
-    --ds-readonly-line: #a855f7;
-
     /* Canonical focus-ring — one outline + offset reused on every
        interactive element (button, link, tab, table row, input). Per
        system.md: "Focus ring is non-negotiable. No outline: none
@@ -272,7 +199,6 @@
     --ds-surface-raised: var(--ds-surface);
     --ds-surface-float: var(--ds-surface);
     --ds-border-float: var(--ds-border);
-    --ds-divider: var(--ds-border-light);
     --ds-border-strong: color-mix(in srgb, var(--ds-text-muted) 28%, var(--ds-border));
     --ds-scrim: rgba(15, 23, 42, 0.55);
     --ds-shadow-color: var(--ds-text-primary);
@@ -285,6 +211,7 @@
     --ds-state-selected-line: var(--ds-primary);
     --ds-focus-halo: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 25%, transparent);
     --ds-disabled-opacity: 0.5;
+    --ds-message-user: #eef0ff;
 
     --hover: var(--ds-state-hover);
     --hover-foreground: currentColor;
@@ -300,6 +227,7 @@
     --ds-state-pressed: color-mix(in srgb, var(--ds-text-primary) 11%, transparent);
     --ds-state-hover-solid: color-mix(in srgb, var(--ds-text-primary) 7%, var(--ds-surface));
     --ds-surface-raised: color-mix(in srgb, var(--ds-text-primary) 10%, var(--ds-surface));
+    --ds-message-user: #2b2e57;
 }
 
 /* ─── Categorical "kind" vocabulary + assistant accent ─────────────
@@ -380,10 +308,6 @@
     --ds-kind-page: var(--ds-kind-recipe);
     --ds-kind-page-soft: var(--ds-kind-recipe-soft);
     --ds-kind-page-mark: var(--ds-kind-recipe-mark, var(--ds-kind-recipe));
-
-    --ds-agnes: #047857;
-    --ds-agnes-soft: #ecfdf5;
-    --ds-agnes-line: #a7f3d0;
 
     /* Assistant identity — sky blue. Solid value (sky-600) doubles as button
        background (white text, AA) and emphasis text on the -soft tint,
@@ -594,7 +518,6 @@
     --ds-primary-light: #eff3ff;
     --ds-primary-tint: var(--ds-primary-light);
     --ds-primary-ink: #ffffff;
-    --ds-brand-accent: #60a5fa;
     --ds-assistant: #2b4292;
     --ds-assistant-dark: #1c2f79;
     --ds-assistant-soft: #eff3ff;
@@ -669,20 +592,9 @@
        .stack-hero) get their LIGHT paper-card treatment explicitly in
        paper-skin.css instead of through these tokens. */
     --ds-hero-bg: #1f1e1c;
-    --ds-hero-bg-deep: #141312;
-    --ds-hero-ink: #f4f3f1;
-    --ds-hero-shadow: rgba(0, 0, 0, 0.18);
-    --ds-hero-eyebrow: #7dd3fc;
-    --ds-hero-cta-bg: #0ea5e9;
-    --ds-hero-cta-fg: #ffffff;
-    --ds-hero-cta-bg-hover: #0284c7;
-    --ds-hero-cta-fg-hover: #ffffff;
 
     /* Code/terminal chrome — warm near-black, deliberately NOT a
        brand color, so instructional code blocks stay quiet. */
-    --ds-code-bg: #1c1b1a;
-    --ds-code-ink: #e8e6e3;
-    --ds-code-yellow: #ffd866;
 
     /* Status vocabularies — teal-leaning success, amber warn,
        red danger; info keeps the cool indigo family. */
@@ -761,20 +673,9 @@
     --ds-primary:       #4f9deb;
     --ds-primary-dark:  #3a87d4;
     --ds-primary-light: rgba(79, 157, 235, 0.18);
-    --ds-brand-accent:  #7ab8f2;
 
     /* Hero surface — stays blue even in dark mode. */
     --ds-hero-bg:      #0a2a5e;
-    --ds-hero-bg-deep: #061a45;
-
-    /* Hero eyebrow + CTA: translucent-white convention from the blue
-       light theme — mint-on-blue has poor contrast. */
-    --ds-hero-shadow:     rgba(0, 80, 180, 0.35);
-    --ds-hero-eyebrow:    rgba(255, 255, 255, 0.92);
-    --ds-hero-cta-bg:     #ffffff;
-    --ds-hero-cta-fg:     #0a2a5e;
-    --ds-hero-cta-bg-hover: rgba(255, 255, 255, 0.88);
-    --ds-hero-cta-fg-hover: #0a2a5e;
 
     /* Info callout vocabulary re-tinted to brand-blue family (same
        reasoning as the light blue theme). */
@@ -861,15 +762,11 @@
     --ds-primary: #4ec096;
     --ds-primary-dark: #38af80;
     --ds-primary-light: rgba(78, 192, 150, 0.16);
-    --ds-brand-accent: #76d6ad;
     /* Label on a --ds-primary fill: white is ~2:1 on the lightened green
        (and on the dark-blue variant's #4f9deb), so the label flips to the
        dark canvas colour. The blue and paper dark variants inherit it. */
     --ds-primary-ink: #0c1224;
 
-    --ds-agnes: #34d399;
-    --ds-agnes-soft: color-mix(in srgb, var(--ds-agnes) 16%, var(--ds-surface));
-    --ds-agnes-line: color-mix(in srgb, var(--ds-agnes) 38%, var(--ds-surface));
     --ds-assistant-soft: color-mix(in srgb, #38bdf8 16%, var(--ds-surface));
     --ds-assistant-line: color-mix(in srgb, #38bdf8 38%, var(--ds-surface));
     --ds-assistant-ink: #7dd3fc;
@@ -914,12 +811,6 @@
     --ds-accent-danger-bg:  rgba(220, 38, 38, 0.22);
     --ds-accent-danger-ink: #ff9b9b;
     --ds-accent-danger-line: #dc2626;
-
-    /* Read-only sharing — same translucent-tint treatment as the status
-       accents above; the light violet pastel would wash out on dark. */
-    --ds-readonly-bg:   rgba(168, 85, 247, 0.20);
-    --ds-readonly-ink:  #d8b4fe;
-    --ds-readonly-line: #a855f7;
 
     /* Legacy compat shims — these live in style-custom.css and are
        referenced by the app header, footer, and pages that haven't
@@ -1080,4 +971,16 @@
     --ds-ai-violet: #a07bff;
     --ds-ai-gradient: linear-gradient(95deg, #6f9bff 0%, #8a7bff 55%, #b98aff 100%);
     --ds-glow: 0 18px 56px -12px rgba(91, 140, 255, 0.45);
+}
+
+@media (max-width: 767px) {
+    :root {
+        --record-bar-height: 49px;
+    }
+}
+
+@media (max-width: 600px) {
+    :root {
+        --rail-bar-rest-height: 75px;
+    }
 }

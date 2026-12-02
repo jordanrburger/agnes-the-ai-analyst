@@ -28,6 +28,7 @@ export interface SpStatus {
   facts_older_version_documents: number | null
   facts_stop: { reason?: string; limit?: number | null; documents_left?: number } | null
   facts_pass_skipped: { by?: string } | null
+  facts_waiting_for_ontology: boolean
   facts_spend_cap: { status?: string; message?: string } | null
   facts_pass_running: boolean
   facts_passes_running: number | null
@@ -69,6 +70,7 @@ export function spStatusFrom(raw: unknown): SpStatus {
     facts_older_version_documents: num(r.facts_older_version_documents),
     facts_stop: obj(r.facts_stop),
     facts_pass_skipped: obj(r.facts_pass_skipped),
+    facts_waiting_for_ontology: r.facts_waiting_for_ontology === true,
     facts_spend_cap: obj(r.facts_spend_cap),
     facts_pass_running: r.facts_pass_running === true,
     facts_passes_running: num(r.facts_passes_running),
@@ -441,6 +443,13 @@ export function factsLines(
   if (limit) {
     lines.push({
       text: `Paused: provider limit (${limit.provider || 'provider'} — ${limit.reason || ''})`,
+      warn: true,
+    })
+    return lines
+  }
+  if (status.facts_waiting_for_ontology) {
+    lines.push({
+      text: 'Claim extraction is waiting for an ontology. Build one on the Ontology page; the next pass then reads the documents.',
       warn: true,
     })
     return lines

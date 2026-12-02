@@ -7,26 +7,26 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.computers import _caller, owned_computer, require_computer_browser_enabled, require_computers_enabled
+from app.api.computers import (
+    _caller,
+    _reader,
+    owned_computer,
+    require_computer_browser_enabled,
+    require_computer_browser_on,
+    require_computers_enabled,
+)
 from app.auth.human_witnessed import deny_non_human
 from src.computers import login_store
-from src.computers.config import screens_enabled
 from src.computers.errors import ComputerError
 
 router = APIRouter(tags=["computers"])
 
 
-def require_computer_screens_enabled() -> None:
-    if not screens_enabled():
-        raise HTTPException(status_code=404, detail="computer_screens_disabled")
-
-
 _OWNER_GATES = [
     Depends(require_computers_enabled),
     Depends(require_computer_browser_enabled),
-    Depends(require_computer_screens_enabled),
 ]
-_EXTENSION_GATES = [Depends(require_computer_screens_enabled)]
+_EXTENSION_GATES = [Depends(require_computer_browser_on)]
 
 
 @contextmanager
@@ -97,7 +97,7 @@ class ExtensionValuesOut(BaseModel):
     response_model=LoginStoreOut,
     dependencies=_OWNER_GATES,
 )
-def get_login_store(computer_id: str, user: dict = Depends(_caller)) -> dict:
+def get_login_store(computer_id: str, user: dict = Depends(_reader)) -> dict:
     """List the sites in a computer's login store, with how many cookies and local storage items each holds and when it was captured, never a value. The store holds the cookies and local storage of the sites the owner signed in to on the computer's own screen, captured when the owner hands the computer back; each agent's browser starts with them. Only the computer's owner."""
     with _mapped():
         return login_store.list_sites(owned_computer(computer_id, user)["id"])

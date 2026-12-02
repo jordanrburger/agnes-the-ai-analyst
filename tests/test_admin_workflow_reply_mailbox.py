@@ -14,7 +14,7 @@ BODY = {"host": "imap.agnes.invalid", "port": 993, "username": "bot", "password"
 def _vault_and_switches(monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     _reset_ephemeral_key_for_tests()
-    monkeypatch.setattr("app.switches.switch_value", lambda name: name in {"agent_workflows", "workflow_email_send"})
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "agent_workflows")
     yield
     _reset_ephemeral_key_for_tests()
 
@@ -59,7 +59,7 @@ def test_an_incomplete_mailbox_is_refused_without_echoing_the_password(seeded_ap
     assert "s3cret-pw" not in r.text
 
 
-def test_the_reply_mailbox_routes_answer_404_while_the_switch_is_off(seeded_app, monkeypatch):
-    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "agent_workflows")
+def test_the_reply_mailbox_routes_answer_404_while_workflows_are_off(seeded_app, monkeypatch):
+    monkeypatch.setattr("app.switches.switch_value", lambda name: False)
     r = seeded_app["client"].get(URL, headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 404

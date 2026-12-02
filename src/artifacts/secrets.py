@@ -108,6 +108,10 @@ PRESENCE_TICKET_TYPE = "artpresticket"
 PRESENCE_TICKET_TTL_SECONDS = 30
 FRAME_TICKET_TYPE = "artframe"
 FRAME_TICKET_TTL_SECONDS = 12 * 60 * 60
+WATCH_TOKEN_TYPE = "artwatch"
+WATCH_TOKEN_TTL_SECONDS = 24 * 60 * 60
+SIMILAR_TOKEN_TYPE = "artsimilar"
+SIMILAR_TOKEN_TTL_SECONDS = 60 * 60
 
 #: The host-binding claim. NOT the reserved ``aud``, deliberately: PyJWT
 #: validates ``aud`` automatically and the shared ``verify_token`` decodes
@@ -318,6 +322,16 @@ def mint_unlock_cookie(share_id: str, epoch: int, ttl_s: int = DEFAULT_COOKIE_TT
     )
 
 
+def unlock_cookie_expires(value: str, share_id: str, epoch: int) -> int | None:
+    if not read_unlock_cookie(value, share_id, epoch):
+        return None
+    exp = (_payload(value, UNLOCK_TOKEN_TYPE) or {}).get("exp")
+    try:
+        return int(exp) if exp else None
+    except (TypeError, ValueError):
+        return None
+
+
 def read_unlock_cookie(value: str, share_id: str, epoch: int) -> bool:
     """Whether this cookie unlocks ``share_id`` at its CURRENT ``epoch``.
 
@@ -444,6 +458,22 @@ def read_presence_token(value: str) -> dict[str, Any] | None:
     return _payload(value, PRESENCE_TOKEN_TYPE)
 
 
+def mint_similar_token(artifact: dict, *, user_id: str, binding: dict[str, Any], ttl_s: int) -> str:
+    claims: dict[str, Any] = {
+        "art": str(artifact["id"]),
+        "shr": str(artifact["share_id"]),
+        "gen": int(artifact.get("share_generation") or 0),
+        "pep": int(artifact.get("password_epoch") or 0),
+        "usr": str(user_id),
+        "bnd": dict(binding),
+    }
+    return create_access_token("", "", timedelta(seconds=ttl_s), typ=SIMILAR_TOKEN_TYPE, extra_claims=claims)
+
+
+def read_similar_token(value: str) -> dict[str, Any] | None:
+    return _payload(value, SIMILAR_TOKEN_TYPE)
+
+
 def mint_presence_ticket(claims: dict[str, Any]) -> str:
     return create_access_token(
         "",
@@ -457,6 +487,43 @@ def mint_presence_ticket(claims: dict[str, Any]) -> str:
 
 def read_presence_ticket(value: str) -> dict[str, Any] | None:
     return _payload(value, PRESENCE_TICKET_TYPE)
+
+
+def mint_watch_token(
+    artifact: dict, *, user_id: str | None, binding: dict[str, Any] | None, ttl_s: int = WATCH_TOKEN_TTL_SECONDS
+) -> str:
+    claims: dict[str, Any] = {
+        "art": str(artifact["id"]),
+        "shr": str(artifact["share_id"]),
+        "gen": int(artifact.get("share_generation") or 0),
+        "pep": int(artifact.get("password_epoch") or 0),
+    }
+    if binding:
+        claims["bnd"] = dict(binding)
+    return create_access_token(
+        str(user_id or ""), "", timedelta(seconds=ttl_s), typ=WATCH_TOKEN_TYPE, extra_claims=claims
+    )
+
+
+GUEST_WATCH_KIND = "g"
+
+
+def mint_guest_watch_token(artifact: dict, *, guest: dict[str, Any], ttl_s: int) -> str:
+    claims: dict[str, Any] = {
+        "art": str(artifact["id"]),
+        "shr": str(artifact["share_id"]),
+        "gen": int(artifact.get("share_generation") or 0),
+        "pep": int(artifact.get("password_epoch") or 0),
+        "knd": GUEST_WATCH_KIND,
+        "gst": dict(guest),
+    }
+    return create_access_token("", "", timedelta(seconds=ttl_s), typ=WATCH_TOKEN_TYPE, extra_claims=claims)
+
+
+def read_watch_token(value: str) -> dict[str, Any] | None:
+    if not isinstance(value, str) or len(value) > 8192:
+        return None
+    return _payload(value, WATCH_TOKEN_TYPE)
 
 
 def mint_frame_ticket(claims: dict[str, Any]) -> str:

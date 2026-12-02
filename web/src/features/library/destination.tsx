@@ -9,7 +9,7 @@ export function destinationSubtitle(data: LibraryPage | undefined): ReactNode {
   if (received === null || received === undefined) return data.lede
   return (
     <>
-      {data.lede} <AppLink href="/memory/items">Items you receive ({received})</AppLink>
+      {data.lede} <AppLink href="/memory/items">Company memory I get ({received})</AppLink>
     </>
   )
 }

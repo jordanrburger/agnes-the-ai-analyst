@@ -152,7 +152,7 @@ ORGANIZATION_SCOPE = "organization"
 QUEUED_FOR_REVIEW = "queued_for_review"
 ORGANIZATION_CORRECTION_HINT = (
     "A fact for everyone never replaces a note. To correct an organization Memory Item, suggest the corrected "
-    "fact for everyone again without replaces, in the user's own words; reviewers weigh it against the item."
+    "fact for everyone again without replaces, in the user's own words; it is weighed against the item."
 )
 
 
@@ -311,6 +311,15 @@ def write_memory(
 
     if agent is None:
         raise refuse(409, "no_agent", hint="this conversation runs without an agent profile; memories need one")
+    from src.source_access.outside_text import (
+        REFUSAL_CODE,
+        REFUSAL_MESSAGE,
+        session_id_is_outside_text,
+        session_is_outside_text,
+    )
+
+    if session_is_outside_text(session) or (session is None and session_id_is_outside_text(session_id)):
+        raise refuse(403, REFUSAL_CODE, hint=REFUSAL_MESSAGE)
     if is_artifact_bound(session):
         _audit(
             action="agent.memory.write",
@@ -459,8 +468,9 @@ async def remember(
 
     Returns `{"id", "status"}`. With the default personal scope `status` is
     `pending` or `active`, following the notebook's write mode. With
-    `scope: organization` the fact is recorded as an unconfirmed signal for a
-    reviewer and `status` is `queued_for_review`; it answers `501
+    `scope: organization` the fact is recorded as an unconfirmed signal for
+    review (automatically within minutes under Brain autopilot, otherwise by
+    a reviewer) and `status` is `queued_for_review`; it answers `501
     organization_scope_unavailable` while corporate memory or session analysis
     is off, or the instance runs on the DuckDB backend.
     """

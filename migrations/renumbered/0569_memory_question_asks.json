@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0569_render_jobs",
+    "0570_artifact_composed_parts"
+  ],
+  "stamp": "0571_memory_question_asks"
+}

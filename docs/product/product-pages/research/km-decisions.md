@@ -107,7 +107,7 @@ Key decisions:
 - Global (user-scope) distribution: `agnes global enable` makes skills/data available in every repo, not just analyst workspace. DOCS global-distribution.md; SPEC 2026-07-30-global-user-scope-distribution-design.md.
 - Built-in plugins: operator skill (SPEC 2026-06-15-agnes-builtin-marketplace-operator-skill-design.md), `data-app-builder`, `agent-wallet` (shown only when wallet on), `artifact-publisher`.
 - Contribute-skill / Store moderation behind switches.
-Status: SHIPPED. `guardrails` default ON (grandfathered), `studio` OFF (retired), `contribute_skill` OFF, `store_moderation` OFF, `library_auto_share_admin_uploads` OFF, `rail_library_bands` OFF. Marketplace since 0.12.0 (2026-04-28); Curated Marketplace 0.38.0 (2026-05-06). Skill-sharing phases 1-2 = proposed.
+Status: SHIPPED. `guardrails` default ON (grandfathered), `studio` OFF (retired), `contribute_skill` OFF, `store_moderation` OFF, `rail_library_bands` OFF. Marketplace since 0.12.0 (2026-04-28); Curated Marketplace 0.38.0 (2026-05-06). Skill-sharing phases 1-2 = proposed.
 Deep dive: DOCS marketplace.md, curated-marketplace-format.md, skill-guidelines.md, STORE_GUARDRAILS (referenced), global-distribution.md.
 
 ## 8. Data apps

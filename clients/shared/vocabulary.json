@@ -4076,6 +4076,456 @@
       "text": "Waiting for you to finish signing in in your browser.",
       "vars": [],
       "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_add_title": {
+      "text": "Add {instance}?",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_add_body": {
+      "text": "The app will open your browser so you can sign in to {instance}. The servers you already use stay signed in, and you can switch between them from the server menu at the top of the sidebar.",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_add_button": {
+      "text": "Add {instance}",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_profile_body": {
+      "text": "You are already signed in to {instance}. The app switches to it, and the servers you already use stay signed in.",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_profile_button": {
+      "text": "Switch to {instance}",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.servers_menu": {
+      "text": "Servers",
+      "vars": [],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_add": {
+      "text": "Add server\u2026",
+      "vars": [],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_sign_out": {
+      "text": "Sign out of {host}",
+      "vars": ["host"],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_sign_in_again": {
+      "text": "Sign in again to {host}",
+      "vars": ["host"],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_needs_you": {
+      "text": "{host}, {count} need you",
+      "vars": ["host", "count"],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_entry": {
+      "text": "{host} ({email})",
+      "vars": ["host", "email"],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_entry_profile": {
+      "text": "{host} ({email}) – {profile}",
+      "vars": ["host", "email", "profile"],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_add_title": {
+      "text": "Add a server",
+      "vars": [],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_add_lede": {
+      "text": "Enter the address of another Agnes server. Signing in opens your browser there, and the servers you already use stay signed in.",
+      "vars": [],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "artifacts.continue_reading": {
+      "text": "Continue reading",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.spaces": {
+      "text": "Spaces",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.all_spaces": {
+      "text": "All Spaces",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.search_spaces": {
+      "text": "Search Spaces by name",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.no_space_matches": {
+      "text": "No Spaces match that name.",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.spaces_empty": {
+      "text": "No Spaces you can open yet.",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.updated_since_opened": {
+      "text": "Updated since you opened",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.filters": {
+      "text": "Filters",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.filter_space": {
+      "text": "Space",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.filter_owner": {
+      "text": "Owner",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.filter_label": {
+      "text": "My label",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.filter_tag": {
+      "text": "Tag",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.filter_data": {
+      "text": "Data",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.filter_any": {
+      "text": "Any",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.data_live": {
+      "text": "Live data",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.data_static": {
+      "text": "Static",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.remove_filter": {
+      "text": "Remove filter {kind}: {value}",
+      "vars": ["kind", "value"],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.layout_label": {
+      "text": "Layout",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.layout_grid": {
+      "text": "Grid",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.layout_list": {
+      "text": "List",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.sort_relevance": {
+      "text": "Relevance",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.untitled": {
+      "text": "Untitled",
+      "vars": [],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "artifacts.space_count": {
+      "text": "{count} artifacts",
+      "vars": ["count"],
+      "rationale": "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."
+    },
+    "reader.back": {
+      "text": "Back",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.forward": {
+      "text": "Forward",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.pages": {
+      "text": "Pages",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.home_page": {
+      "text": "Home Page",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.version": {
+      "text": "Version {number}",
+      "vars": ["number"],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.newer_version": {
+      "text": "A newer version exists.",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.share": {
+      "text": "Share",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.copy_link": {
+      "text": "Copy link",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.open_in_browser": {
+      "text": "Open in browser",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.details": {
+      "text": "Details",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.opening": {
+      "text": "Opening the artifact\u2026",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.failed": {
+      "text": "Could not open this artifact.",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.no_access": {
+      "text": "You do not have access to this artifact, or it no longer exists.",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.updating": {
+      "text": "Agnes is updating. This usually takes about a minute.",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.restarting": {
+      "text": "Agnes may be restarting. This usually takes about a minute.",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.offline": {
+      "text": "Agnes cannot be reached right now. Check your connection and try again.",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.page_missing": {
+      "text": "This Page of the artifact could not be found.",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.no_version": {
+      "text": "This artifact has no published version yet.",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.no_reader": {
+      "text": "This server does not show artifacts outside the web yet.",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.sign_in": {
+      "text": "Your sign-in to {host} is no longer valid. Sign in again, or open the artifact in your browser.",
+      "vars": ["host"],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "reader.sign_in_again": {
+      "text": "Sign in again",
+      "vars": [],
+      "rationale": "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "space.index_empty": {
+      "text": "This Space has no artifacts you can open yet.",
+      "vars": [],
+      "rationale": "A Space's native index in the reader, mirroring the iPhone app's Space index; the web's Space index lives on the reader host, which has no catalogued string."
+    },
+    "space.locked": {
+      "text": "You do not have access",
+      "vars": [],
+      "rationale": "A Space's native index in the reader, mirroring the iPhone app's Space index; the web's Space index lives on the reader host, which has no catalogued string."
+    },
+    "space.request_access": {
+      "text": "Request access in your browser",
+      "vars": [],
+      "rationale": "A Space's native index in the reader, mirroring the iPhone app's Space index; the web's Space index lives on the reader host, which has no catalogued string."
+    },
+    "comments.status_open": {
+      "text": "Open",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.on_passages": {
+      "text": "On passages",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.on_document": {
+      "text": "On the whole document",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.own_only": {
+      "text": "You see only your comments.",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.none_with_status": {
+      "text": "No comments with this status.",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.load_failed": {
+      "text": "Could not load the comments.",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.post_failed": {
+      "text": "Your comment could not be posted. Your text is kept.",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.status_failed": {
+      "text": "The status could not be changed.",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.reply_placeholder": {
+      "text": "Reply\u2026",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.mark_addressed": {
+      "text": "Mark addressed",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.dismiss": {
+      "text": "Dismiss",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.reopen": {
+      "text": "Reopen",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.withdraw": {
+      "text": "Withdraw",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.stale": {
+      "text": "This passage has changed",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.close": {
+      "text": "Hide comments",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.link_unresolved": {
+      "text": "The linked comment could not be found here. These are the comments of this Page.",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.on_selection": {
+      "text": "Comment on selection",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.selected_passage": {
+      "text": "Comment on the selected passage",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.passage_placeholder": {
+      "text": "Comment on this passage\u2026",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.whole_document_instead": {
+      "text": "Comment on the whole document instead",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.from_version": {
+      "text": "From version {version}",
+      "vars": ["version"],
+      "rationale": "A passage comment drafted before a newer version opened is posted to the version the passage was selected in; the line under the quoted passage says which."
+    },
+    "comments.show_in_text": {
+      "text": "Show in text",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.not_in_text": {
+      "text": "This passage is not in the text on screen.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.several_in_text": {
+      "text": "This passage appears more than once in the text on screen, so it is not marked there.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.not_visible": {
+      "text": "This passage is not visible on screen now. It may be in another language or in a closed section.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.stale_not_in_text": {
+      "text": "This passage has changed since the comment was written, so it is not in the text on screen.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.passage_refused": {
+      "text": "The quoted passage is not in this version's text. Your text is kept.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.text_unreadable": {
+      "text": "The text on screen could not be read. Comment on the whole document instead.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.too_long": {
+      "text": "This comment is too long.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
     }
   }
 }

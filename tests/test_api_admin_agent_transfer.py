@@ -67,6 +67,8 @@ def test_an_admin_moves_a_leavers_agent_to_a_colleague(world, monkeypatch):
         "previous_owner_id": "bo",
         "revoked_tokens": 1,
         "shared_groups": 1,
+        "detached_agents": [],
+        "detached_from": None,
     }
     row = agents_repo().get_by_id("bo-reviewer")
     assert (row["owner_user_id"], row["slug"]) == ("cy", "ticket-reviewer")

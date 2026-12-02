@@ -235,7 +235,10 @@ class FakeArtifactsRepo:
 
     def rotate_share_id(self, artifact_id: str) -> str:
         new_id = self._new_id("shr_")
-        self._pubs[artifact_id]["share_id"] = new_id
+        row = self._pubs[artifact_id]
+        row["share_id"] = new_id
+        row["share_generation"] = int(row.get("share_generation") or 0) + 1
+        row["password_epoch"] = int(row.get("password_epoch") or 0) + 1
         return new_id
 
     def delete_in(self, conn, artifact_id: str) -> list[str]:
@@ -289,7 +292,10 @@ class FakeArtifactsRepo:
         inherit_keywords=False,
         properties=None,
         workbook_key=None,
+        summary_source=None,
     ) -> None:
+        from src.repositories.artifacts_pg import _summary_source
+
         if inherit_keywords and keywords is None:
             head = self._versions.get((artifact_id, self._pubs[artifact_id].get("head_version")))
             keywords = list(head.get("keywords") or []) if head else None
@@ -297,7 +303,7 @@ class FakeArtifactsRepo:
             "summary": summary,
             "keywords": keywords,
             "properties": properties or {},
-            "summary_source": "author" if summary else None,
+            "summary_source": _summary_source(summary, summary_source),
             "artifact_id": artifact_id,
             "number": number,
             "state": "reserved",
@@ -383,7 +389,10 @@ class FakeArtifactsRepo:
     def lock_design_system_version(self, conn, design_system_id: str, number: int) -> bool:
         return True
 
-    def recompute_head(self, conn, artifact_id: str) -> int | None:
+    def has_data_approvals(self, artifact_id: str) -> bool:
+        return False
+
+    def recompute_head(self, conn, artifact_id: str, **_heads) -> int | None:
         pub = self._pubs[artifact_id]
         live = [v["number"] for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] == "live"]
         if pub["head_mode"] == "pinned" and pub["head_version"] in live:
@@ -461,6 +470,7 @@ class FakeCommentsRepo:
         page_id=None,
         before_insert=None,
         link_assets=None,
+        with_thread=None,
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
@@ -819,6 +829,18 @@ def test_detail_carries_the_viewer_context_only_when_asked(client: TestClient, a
     assert r.status_code == 200, r.text
     viewer = r.json()["viewer"]
     assert viewer["level"] in {"owner", "admin"} and viewer["last_read"] is None
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_detail_says_whether_the_iphone_app_may_save_copies(
+    client: TestClient, auth_headers, created_pub, monkeypatch, on
+):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "artifact_offline_copies" else real(name))
+    body = client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json()
+    assert body["offline_copies"] is on
 
 
 def test_viewer_context_says_how_the_caller_edits_it(client: TestClient, auth_headers, created_pub, monkeypatch):
@@ -1700,6 +1722,8 @@ def test_space_preview_names_only_members_the_caller_can_open_in_space_order(mon
     api._add_space_fields(object(), rows, svc)
     assert (rows[0]["space_member_count"], rows[0]["space_locked_count"]) == (5, 1)
     assert rows[0]["space_preview"] == ["Budget", "Travel", "Expenses"]
+    assert [item["id"] for item in rows[0]["space_preview_items"]] == ["b", "a", "e"]
+    assert all(item["thumb"] is None for item in rows[0]["space_preview_items"])
 
 
 def test_space_member_count_includes_locked_members_and_says_how_many(monkeypatch):

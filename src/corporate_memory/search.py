@@ -22,6 +22,7 @@ def _hit(item: Mapping, score: float) -> dict:
         "origin": "organisation",
         "origin_label": "organisation",
         **({"disputed": True} if item.get("disputed") else {}),
+        **({"disputed_notes": list(item["disputed_notes"])} if item.get("disputed_notes") else {}),
     }
 
 

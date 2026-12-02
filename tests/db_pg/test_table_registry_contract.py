@@ -229,6 +229,22 @@ def _seed_dependants(repos: dict, table_id: str) -> None:
         )
 
 
+def _seed_profile(repos: dict, table_id: str) -> None:
+    if repos["backend"] == "duckdb":
+        repos["conn"].execute(
+            "INSERT INTO table_profiles (table_id, profile, profiled_at) VALUES (?, '{}', current_timestamp)",
+            [table_id],
+        )
+        return
+
+    import sqlalchemy as sa
+
+    with repos["engine"].begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO table_profiles (table_id, profile) VALUES (:t, CAST('{}' AS JSONB))"), {"t": table_id}
+        )
+
+
 def _count(repos: dict, sql: str, table_id: str) -> int:
     if repos["backend"] == "duckdb":
         return int(repos["conn"].execute(sql.replace(":t", "?"), [table_id]).fetchone()[0])
@@ -299,6 +315,17 @@ class TestUnregisterCascade:
             )
             == 1
         )
+
+    def test_removes_the_profile_of_the_deleted_table_only(self, repos):
+        _seed(repos, "in.crm.orders", "orders", source_type="keboola")
+        _seed(repos, "orders", "orders_archive", source_type="keboola")
+        _seed_profile(repos, "in.crm.orders")
+        _seed_profile(repos, "orders")
+
+        repos["registry"].unregister("in.crm.orders")
+
+        assert _count(repos, "SELECT COUNT(*) FROM table_profiles WHERE table_id = :t", "in.crm.orders") == 0
+        assert _count(repos, "SELECT COUNT(*) FROM table_profiles WHERE table_id = :t", "orders") == 1
 
     def test_unregistering_an_unknown_id_is_a_no_op(self, repos):
         _seed(repos, "orders", "Orders", source_type="keboola")

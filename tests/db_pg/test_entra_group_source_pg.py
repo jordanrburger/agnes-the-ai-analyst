@@ -105,6 +105,17 @@ def test_first_refresh_binds_by_address_and_mirrors_groups(tenant, alice):
     assert "GET graph.microsoft.com/v1.0/users" not in tenant.calls
 
 
+def test_synced_entra_group_is_shown_by_its_directory_name(tenant, alice, settings):
+    from app.api.access import _display_name
+    from src.repositories import user_group_members_repo
+
+    settings["group_prefix"] = "agnes-"
+    tenant.set_groups("oid-alice", [("g-fin", "agnes-finance@example.com", "Finance"), ("g-ops", "", "Agnes-Ops team")])
+    _refresh(alice)
+    rows = [r for r in user_group_members_repo().list_groups_with_meta_for_user(alice["id"]) if r["source"] == SOURCE]
+    assert sorted(_display_name(r) for r in rows) == ["Finance", "Ops team"]
+
+
 def test_refresh_replaces_rows_a_microsoft_sign_in_wrote(tenant, alice):
     from app.auth.microsoft_group_sync import MICROSOFT_SYNC_SENTINEL
     from src.repositories import user_group_members_repo, user_groups_repo

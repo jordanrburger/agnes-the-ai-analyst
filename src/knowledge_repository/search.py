@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -9,6 +8,7 @@ from src.knowledge_repository import paths as kr_paths
 from src.knowledge_repository import privacy, storage
 from src.knowledge_repository.indexer import link_key
 from src.knowledge_repository.reader import RepositoryReader
+from src.search.words import words
 
 ORIGIN = "knowledge_repository"
 ORIGIN_LABEL = "your repository"
@@ -35,7 +35,7 @@ def _index() -> Any:
 
 def _snippet(text: str, query: str) -> str:
     flat = " ".join(text.split())
-    terms = [t for t in re.findall(r"[a-z0-9]+", query.lower()) if len(t) > 1]
+    terms = [t for t in words(query) if len(t) > 1]
     lowered = flat.lower()
     hits = [lowered.find(t) for t in terms if lowered.find(t) >= 0]
     start = max(0, min(hits) - _SNIPPET_CHARS // 3) if hits else 0
@@ -114,6 +114,7 @@ def search(
     note_type: str | None = None,
     k: int = 10,
 ) -> dict[str, Any]:
+    from src.ingest.embeddings import embed_builtin_query
     from src.ingest.retrieval import rank_chunks, retrieval_mode
 
     k = max(1, min(int(k), MAX_K))
@@ -126,7 +127,11 @@ def search(
         live = _LiveLabels(reader.require_content())
         live.prime([chunk["path"] for chunk in candidates])
         candidates = [chunk for chunk in candidates if live.normal(chunk["path"])]
-    ranked, confidence = rank_chunks(candidates, query, k=k) if candidates else ([], "low")
+    ranked, confidence = (
+        rank_chunks(candidates, query, k=k, q_vec=embed_builtin_query(query), builtin_vectors=True)
+        if candidates
+        else ([], "low")
+    )
     results = [
         {
             "path": chunk["path"],
@@ -147,7 +152,7 @@ def search(
         "source": "server",
         "scope": ORIGIN,
         "query": query,
-        "retrieval_mode": retrieval_mode(),
+        "retrieval_mode": retrieval_mode(builtin=True),
         "confidence": confidence,
         "private_notes_excluded": reader.normal_notes_only,
         "index_pending": pending,

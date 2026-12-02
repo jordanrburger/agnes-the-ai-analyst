@@ -63,6 +63,9 @@ class ToolTurn:
     run_id: str | None = None
     job_id: str | None = None
     background: bool = False
+    monitoring_evaluation_id: str | None = None
+    monitoring_attempt_token: str | None = None
+    monitoring_input: dict[str, Any] | None = None
 
 
 @dataclass
@@ -73,6 +76,7 @@ class TurnOutcome:
     tokens: dict[str, int]
     llm_calls: int
     llm_duration_ms: int
+    spend_usd: float | None = None
     error_kind: str | None = None
     error_message: str | None = None
     unattended_denials: int = 0
@@ -342,6 +346,7 @@ class TurnState:
     tool_calls: int = 0
     llm_calls: int = 0
     llm_duration_ms: int = 0
+    spend_usd: float = 0.0
     tokens: dict[str, int] = field(
         default_factory=lambda: {
             "input_tokens": 0,
@@ -358,6 +363,14 @@ class TurnState:
     instructions: str = ""
     started: float = field(default_factory=time.monotonic)
     review: TurnReview | None = None
+    outside_text: bool | None = None
+
+    def is_outside_text(self) -> bool:
+        if self.outside_text is None:
+            from src.source_access.outside_text import session_id_is_outside_text
+
+            self.outside_text = session_id_is_outside_text(self.turn.session_id)
+        return self.outside_text
 
     @property
     def agent_id(self) -> str:
@@ -367,9 +380,18 @@ class TurnState:
         from app.chat.agent_run_cancel import cancel_requested
         from app.chat.tool_runtime import tools_runtime_available
 
+        if self.turn.monitoring_evaluation_id:
+            from src.monitoring.runtime import assert_evaluation_current
+            from src.monitoring.schemas import MonitoringRefused
+
+            try:
+                assert_evaluation_current(self.turn.monitoring_evaluation_id, self.turn.monitoring_attempt_token or "")
+            except MonitoringRefused as exc:
+                return TurnStopped(exc.code, exc.message)
+
         if self.turn.run_id and cancel_requested(self.turn.run_id):
             return TurnStopped("cancelled", "The run was cancelled.", local_cause="cancel_requested")
-        if not tools_runtime_available():
+        if not self.turn.monitoring_evaluation_id and not tools_runtime_available():
             return TurnStopped("tools_runtime_off", "The tools runtime was turned off while the run was going.")
         return None
 
@@ -378,7 +400,9 @@ class TurnState:
         from app.chat.tool_approvals import approved_grant_key_for_frame
 
         request_id = uuid.uuid4().hex
-        grant_key = approved_grant_key_for_frame(tool_label(name), self.agent_id, engine=True)
+        grant_key = None
+        if not self.is_outside_text():
+            grant_key = approved_grant_key_for_frame(tool_label(name), self.agent_id, engine=True)
         if grant_key:
             write_audit(
                 user_email=self.turn.caller_email,
@@ -437,7 +461,21 @@ class UnattendedGate(WrapperToolset[None]):
             state.transcript.result(call_id, message, True)
             raise ToolFailed(message)
         state.tool_calls += 1
-        if not read_only:
+        needs_card = not read_only
+        if await asyncio.to_thread(state.is_outside_text):
+            from src.source_access.outside_text import REFUSAL_MESSAGE, may_run_unasked, read_only_tool_allowed
+
+            if not read_only_tool_allowed(name, read_only):
+                message = f"{name} was refused: {REFUSAL_MESSAGE}"
+                state.transcript.result(call_id, message, True)
+                await asyncio.to_thread(state.audit_call, name, tool_args, started, False)
+                raise ToolFailed(message)
+            needs_card = needs_card and not may_run_unasked(name)
+        if needs_card and name.rsplit("__", 1)[-1] == "message_agent":
+            from app.chat.approval_policy import agent_message_needs_ok
+
+            needs_card = await asyncio.to_thread(agent_message_needs_ok, state.turn.session_id, tool_args)
+        if needs_card:
             decision = await asyncio.to_thread(state.approval, name)
             state.transcript.approval(call_id, decision)
             if decision == "unattended":
@@ -511,12 +549,12 @@ class RunGuard(AbstractCapability[None]):
 
     def _record_usage(self, model: str, usage: dict[str, int]) -> None:
         from app.api.broker_agent_policy import usage_accumulator
-        from app.chat.manager import record_daily_tokens
+        from app.chat.manager import call_spend_usd, record_daily_spend
 
         turn = self.state.turn
-        record_daily_tokens(
-            turn.caller_email, usage["input_tokens"], usage["output_tokens"], usage["cache_creation_tokens"]
-        )
+        spend = call_spend_usd(model, usage)
+        self.state.spend_usd += spend
+        record_daily_spend(turn.caller_email, spend)
         usage_accumulator.add(
             {
                 **usage,
@@ -718,6 +756,7 @@ def _outcome(state: TurnState, model: str, **extra: Any) -> TurnOutcome:
         tokens=dict(state.tokens),
         llm_calls=state.llm_calls,
         llm_duration_ms=state.llm_duration_ms,
+        spend_usd=state.spend_usd,
         unattended_denials=denials,
         unattended_denied_tool=denied_tool,
         final_text=state.final_text,
@@ -736,10 +775,16 @@ _STOP_REASONS = {"stop": "end_turn", "length": "max_tokens", "content_filter": "
 
 
 async def _run(turn: ToolTurn, state: TurnState, spec: ModelSpec, model: str, instructions: str) -> None:
-    from app.api.sandbox_foundation import _mcp_internal_base
-
     remaining = max(1.0, state.deadline - time.monotonic())
-    toolset = UnattendedGate(AgnesToolset(_mcp_internal_base() + MCP_PATH, turn.session_id), state=state)
+    if turn.monitoring_evaluation_id:
+        from src.monitoring.toolset import MonitoringToolset
+
+        base_toolset = MonitoringToolset(turn)
+    else:
+        from app.api.sandbox_foundation import _mcp_internal_base
+
+        base_toolset = AgnesToolset(_mcp_internal_base() + MCP_PATH, turn.session_id)
+    toolset = UnattendedGate(base_toolset, state=state)
     from app.chat.run_review import MAX_REVIEWS
 
     guard = RunGuard(state, spec=spec, model=model)

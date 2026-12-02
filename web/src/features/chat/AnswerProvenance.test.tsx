@@ -55,13 +55,48 @@ describe('AnswerProvenance in the new look', () => {
       within(groups.getByRole('region', { name: 'Used to answer' })).getAllByRole('link'),
     ).toHaveLength(1)
     expect(groups.getByRole('region', { name: 'Named in the answer' })).toHaveTextContent(
-      'legacy_orders',
+      'Legacy orders',
     )
     expect(
       groups.getByRole('region', { name: 'Named in the answer, not checked' }),
-    ).toHaveTextContent('fx_rates_daily')
+    ).toHaveTextContent('FX rates daily')
     expect(groups.getByRole('region', { name: 'Assumptions' })).toHaveTextContent(
       'EUR at the order date',
+    )
+  })
+
+  it('folds the answer card basis into the one line and its list', async () => {
+    const user = userEvent.setup()
+    render(
+      <TooltipProvider>
+        <AnswerProvenance
+          message={{
+            ...messageWith([{ kind: 'table', ref: 'orders', verified: true }]),
+            sources: {
+              declared: true,
+              claims: [{ kind: 'table', ref: 'orders', verified: true }],
+              card: {
+                label: 'Revenue',
+                value: '1.42M EUR',
+                change: null,
+                period: 'October 2026',
+                compare: 'September 2026',
+                filters: [{ text: 'paid orders only', origin: 'judgment' }],
+                headline: null,
+                data_as_of: null,
+              },
+            },
+          }}
+          citations={{ onOpen: vi.fn() }}
+        />
+      </TooltipProvider>,
+    )
+    expect(line()).not.toHaveTextContent(/judgment/)
+    await user.click(line())
+    const groups = within(await screen.findByRole('dialog', { name: 'Sources' }))
+    expect(groups.getByRole('region', { name: 'Based on' })).toHaveTextContent('September 2026')
+    expect(groups.getByRole('region', { name: 'Assumptions' })).toHaveTextContent(
+      'paid orders only',
     )
   })
 
@@ -70,7 +105,7 @@ describe('AnswerProvenance in the new look', () => {
     const onOpen = renderProvenance()
     await user.click(line())
     const used = within(await screen.findByRole('dialog', { name: 'Sources' }))
-    await user.click(used.getByRole('link', { name: /^orders/ }))
+    await user.click(used.getByRole('link', { name: /^Orders/ }))
     expect(onOpen).toHaveBeenCalledWith({ kind: 'table', ref: 'orders', verified: true }, 'm1:0')
     await waitFor(() => expect(list()).not.toBeInTheDocument())
   })
@@ -106,6 +141,6 @@ describe('AnswerProvenance in the classic look', () => {
   it('keeps the source chips', () => {
     renderProvenance()
     expect(screen.queryByRole('dialog', { name: 'Sources' })).not.toBeInTheDocument()
-    expect(screen.getByText('orders')).toBeInTheDocument()
+    expect(screen.getByText('Orders')).toBeInTheDocument()
   })
 })

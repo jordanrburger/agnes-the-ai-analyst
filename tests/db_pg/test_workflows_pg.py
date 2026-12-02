@@ -483,11 +483,8 @@ def test_nested_runs_are_deduplicated_per_parent_invocation_and_stop_at_depth_th
         runs.create_child_run(parent_run_id=current["id"], parent_invocation_key="k4", activation_id=activation["id"])
 
 
-def test_a_step_retries_as_attempts_a_deputy_event_notifies_the_owner_and_a_run_can_be_seeded(svc):
-    from unittest.mock import patch
-
-    from src.repositories import workflow_authority_repo, workflow_runs_repo
-    from src.workflows.deputy import record_deputy_operation
+def test_a_step_retries_as_attempts_and_a_run_can_be_seeded(svc):
+    from src.repositories import workflow_runs_repo
 
     runs = workflow_runs_repo()
     saved = _save(svc)
@@ -507,11 +504,6 @@ def test_a_step_retries_as_attempts_a_deputy_event_notifies_the_owner_and_a_run_
     with pytest.raises(E.SeedNotAllowed):
         workflows.read_seed_outputs(user={"id": THIRD}, run_id=seeded["id"])
     assert workflows.read_seed_outputs(user={"id": OWNER}, run_id=source["id"]) == {}
-
-    with patch("src.workflows.notify.deliver", return_value=True) as publish:
-        event = record_deputy_operation(artifact_id=saved["artifact_id"], deputy_user_id=OTHER, action="pause")
-    assert publish.call_args.args[0] == OWNER
-    assert workflow_authority_repo().deputy_events(saved["artifact_id"])[0]["id"] == event
 
 
 def test_a_seeded_run_is_a_test_run_of_the_same_workflow_started_through_a_service_checked_grant(svc):
@@ -632,7 +624,7 @@ def test_a_replay_copies_the_input_and_event_context_and_only_the_owner_of_this_
         ({"replay_run_id": "wfr_missing"}, "run_not_found", 404),
         ({"replay_run_id": source["id"], "from_step": "a", "seed_run_id": source["id"]}, "invalid_request", 422),
         ({"replay_run_id": child["id"]}, "replay_not_allowed", 403),
-        ({"expected_activation_id": activation["id"]}, "invalid_request", 422),
+        ({"expected_activation_id": "stale"}, "version_changed", 409),
         ({"replay_run_id": source["id"], "caller": OTHER}, "not_owner", 403),
     ]
     for kwargs, code, status in refusals:
@@ -1453,9 +1445,9 @@ def test_the_runs_summary_counts_executed_steps_and_cost_once_per_root(svc, pg_e
     )
     assert summary["runs"] == 3
     assert summary["steps_executed"] == 4
-    assert summary["total_usd"] == "1.875"
-    assert summary["average_usd"] == "0.625"
-    assert summary["includes_reserved"] is True and summary["has_runs"] is True
+    assert summary["total_usd"] == "0.5"
+    assert summary["average_usd"] == "0.166667"
+    assert summary["cost_final"] is False and summary["has_runs"] is True
     assert idle["id"]
 
     only_idle = console.runs_summary(

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import html
 import logging
 import math
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
@@ -163,14 +164,23 @@ def _send_code(to_email: str, title: str, code: str, link: str, challenge_id: st
     if not guests.challenge_still_live(challenge_id):
         return
 
-    subject_title = " ".join(str(title or "").split())[:120] or "an artifact"
-    body = (
-        f"Your sign-in code for {subject_title} is {code}\n\n"
-        f"Or open this link to sign in:\n{link}\n\n"
-        "The code and the link work once and for 15 minutes. If you did not ask to sign in, ignore this email.\n"
+    from app.auth.email_templates import Code, Text, compose_email, human_ttl
+
+    document = " ".join(str(title or "").split())[:120]
+    quoted = f"“{document}”" if document else "the shared page"
+    ttl = human_ttl(timedelta(seconds=guests.CHALLENGE_TTL_SECONDS))
+    hint = f"Enter it on the page you have open to read {quoted}."
+    text, html_body = compose_email(
+        kind="Sign-in code",
+        preheader=f"Enter it on the page you have open. It expires in {ttl}.",
+        heading="Your sign-in code",
+        blocks=[Code(code), Text(hint, html.escape(hint))],
+        cta=("Sign in with a link instead", link),
+        expiry_note=f"The code and the link work once and expire in {ttl}.",
+        why="Someone asked to sign in with this address. If it wasn't you, ignore this email.",
     )
     try:
-        send_smtp_email(to_email, f"Your sign-in code for {subject_title}", body)
+        send_smtp_email(to_email, f"{code} is your code for {quoted}", text, html_body)
     except Exception as exc:
         logger.warning("artifact guest sign-in email not sent: %s", type(exc).__name__)
 

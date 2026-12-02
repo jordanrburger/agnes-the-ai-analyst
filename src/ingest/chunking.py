@@ -18,9 +18,12 @@ it.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import List, Optional
 
+from src.ingest.markdown_sections import LINE_BREAK
+from src.ingest.pages import PageStarts, page_at
 from src.ingest.text_extract import ExtractResult
 
 # ~800 tokens * ~4 chars/token; overlap ~100 tokens.
@@ -58,21 +61,48 @@ class Chunk:
     ordinal: int
     text: str
     section_path: Optional[str] = None
+    page: Optional[int] = None
+
+
+def _window_spans(text: str, target: int, overlap: int) -> List[tuple[int, str]]:
+    """``(offset in text, piece)`` for each window; the pieces are :func:`_window`'s."""
+    stripped = text.strip()
+    if not stripped:
+        return []
+    lead = len(text) - len(text.lstrip())
+    if len(stripped) <= target:
+        return [(lead, stripped)]
+    out: List[tuple[int, str]] = []
+    step = max(1, target - overlap)
+    start = 0
+    while start < len(stripped):
+        out.append((lead + start, stripped[start : start + target]))
+        start += step
+    return out
 
 
 def _window(text: str, target: int, overlap: int) -> List[str]:
-    text = text.strip()
-    if not text:
-        return []
-    if len(text) <= target:
-        return [text]
-    out: List[str] = []
-    step = max(1, target - overlap)
-    start = 0
-    while start < len(text):
-        out.append(text[start : start + target])
-        start += step
+    return [piece for _, piece in _window_spans(text, target, overlap)]
+
+
+def _flat_text(text: str) -> str:
+    return _sanitize_control_chars(LINE_BREAK.sub("\n", text))
+
+
+def _moved_page_starts(raw: str, starts: PageStarts, clean: Callable[[str], str]) -> PageStarts:
+    out: PageStarts = []
+    previous = 0
+    shifted = 0
+    for offset, page in starts:
+        offset = min(max(offset, previous), len(raw))
+        shifted += len(clean(raw[previous:offset]))
+        out.append((shifted, page))
+        previous = offset
     return out
+
+
+def _chunk_page(starts: PageStarts, offset: int, piece: str) -> Optional[int]:
+    return page_at(starts, offset + len(piece) - len(piece.lstrip()))
 
 
 def chunk_text(
@@ -87,6 +117,7 @@ def chunk_text(
     windowing — see :func:`_sanitize_control_chars` and this module's own
     docstring for why this is the right (and only needed) place to do it.
     """
+    page_starts: PageStarts = []
     if isinstance(source, str):
         elements: List[tuple[Optional[str], str]] = []
         full = _sanitize_control_chars(source)
@@ -95,19 +126,39 @@ def chunk_text(
             (_sanitize_control_chars(section_path) if section_path else section_path, _sanitize_control_chars(text))
             for section_path, text in source.elements
         ]
-        full = _sanitize_control_chars(source.full_text)
+        clean = _flat_text if elements else _sanitize_control_chars
+        page_starts = source.page_starts
+        full = clean(source.full_text) if page_starts or not elements else ""
+        if page_starts and full != source.full_text:
+            page_starts = _moved_page_starts(source.full_text, page_starts, clean)
 
     chunks: List[Chunk] = []
     ordinal = 0
 
     if elements:
+        cursor = 0
         for section_path, text in elements:
-            for piece in _window(text, target_chars, overlap_chars):
-                chunks.append(Chunk(ordinal=ordinal, text=piece, section_path=section_path))
+            at = full.find(text, cursor) if page_starts else -1
+            if at >= 0:
+                cursor = at + len(text)
+            for start, piece in _window_spans(text, target_chars, overlap_chars):
+                page = _chunk_page(page_starts, at + start, piece) if at >= 0 else None
+                chunks.append(Chunk(ordinal=ordinal, text=piece, section_path=section_path, page=page))
                 ordinal += 1
     else:
-        for piece in _window(full, target_chars, overlap_chars):
-            chunks.append(Chunk(ordinal=ordinal, text=piece))
+        for offset, piece in _window_spans(full, target_chars, overlap_chars):
+            page = _chunk_page(page_starts, offset, piece) if page_starts else None
+            chunks.append(Chunk(ordinal=ordinal, text=piece, page=page))
             ordinal += 1
 
     return chunks
+
+
+def chunks_as_stored(source: "ExtractResult | str", stored: list[tuple[int, str]]) -> Optional[List[Chunk]]:
+    """``source`` chunked by headings or by windows, whichever gives ``stored``; ``None`` when neither does."""
+    shapes = [source] if isinstance(source, str) else [source, replace(source, elements=[])]
+    for candidate in shapes:
+        chunks = chunk_text(candidate)
+        if [(c.ordinal, c.text) for c in chunks] == stored:
+            return chunks
+    return None

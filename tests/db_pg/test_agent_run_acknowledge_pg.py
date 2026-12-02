@@ -91,6 +91,29 @@ def test_the_owner_dismisses_their_own_run(pg_env):
     assert _owner_badge(env) == 0
 
 
+def test_the_owner_takes_back_a_dismiss(pg_env):
+    env = pg_env
+    seeded = _seed()
+    headers = _auth(env["analyst_token"])
+    env["client"].post(_ack_url(seeded["run_id"]), headers=headers)
+    assert _owner_badge(env) == 0
+    r = env["client"].delete(_ack_url(seeded["run_id"]), headers=headers)
+    assert r.status_code == 204, r.text
+    assert _owner_badge(env) == 1
+    assert env["client"].delete(_ack_url(seeded["run_id"]), headers=headers).status_code == 204
+
+
+def test_a_grantee_cannot_reopen_the_owners_dismiss(pg_env):
+    env = pg_env
+    seeded = _seed()
+    env["client"].post(_ack_url(seeded["run_id"]), headers=_auth(env["analyst_token"]))
+    token = _grantee_token()
+    _share_with("grantee1", seeded)
+    r = env["client"].delete(_ack_url(seeded["run_id"], slug=seeded["agent_id"]), headers=_auth(token))
+    assert r.status_code == 404, r.text
+    assert _owner_badge(env) == 0
+
+
 def test_the_agents_own_pat_may_dismiss(pg_env):
     from tests.db_pg.test_agent_run_outcome_pg import _mint_agent_pat
 

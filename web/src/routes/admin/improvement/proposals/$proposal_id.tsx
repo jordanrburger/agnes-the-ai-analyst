@@ -1,8 +1,9 @@
+import { autopilotOn } from '../../../../features/improvement/autopilot'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { toast } from '../../../../patterns/toast'
-import { DetailPage, StateView } from '../../../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { ApproveProposalDialog } from '../../../../features/improvement/ApproveProposalDialog'
 import { approvedText } from '../../../../features/improvement/effects'
@@ -22,18 +23,17 @@ import {
   TARGET_NOT_ACTIVE,
 } from '../../../../features/improvement/decide'
 import { RejectDialog } from '../../../../features/improvement/RejectDialog'
+import { PassToOwnersDialog } from '../../../../features/improvement/PassToOwnersDialog'
 import { SkillPublishDialog } from '../../../../features/improvement/SkillPublishDialog'
 import {
+  businessOwnerRoutingOn,
   itemPath,
   proposalPath,
-  reviewCountsOn,
   reviewRoles,
-  reviewStatusOn,
   teamHintOn,
 } from '../../../../features/improvement/paths'
 import { reviewKinds } from '../../../../features/improvement/proposalList'
 import { reviewFacets } from '../../../../features/improvement/review-facets'
-import { proposalFacets } from '../../../../features/improvement/proposal-columns'
 import {
   type ProposalHandlers,
   proposalAside,
@@ -58,6 +58,16 @@ import {
   viewSearch,
 } from '../../../../features/improvement/reviewQueue'
 import { listSearch } from '../../../../patterns/listState'
+import { useFormSections } from '../../../../patterns/FormPage'
+import { decisionRequestsApi, requestErrorText } from '../../../../features/decisions/requests'
+import {
+  type ConflictChoiceValue,
+  ConflictNotes,
+  conflictState,
+  isSettledConflict,
+  openConflictRequestId,
+  settleSection,
+} from '../../../../features/improvement/conflict-sections'
 import type {
   Decision,
   DecisionBody,
@@ -67,6 +77,7 @@ import type {
   RetargetBody,
   StatementEditBody,
 } from '../../../../features/improvement/types'
+import { useValidatedSearch } from '../../../../useValidatedSearch'
 
 export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id')({
   validateSearch: (raw: Record<string, unknown>): ReviewSearch => ({
@@ -76,7 +87,15 @@ export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id'
   component: ProposalRoute,
 })
 
-type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | 'merge' | null
+type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | 'merge' | 'pass' | null
+
+const settleErrorText = (error: unknown): string => {
+  const code = errorCode(error as Error)
+  if (code === STATEMENT_CHANGED)
+    return 'Someone changed the new statement meanwhile. Read it again before you pick.'
+  if (code === PROPOSAL_NOT_OPEN) return 'Someone settled this already. Showing its current state.'
+  return requestErrorText(error)
+}
 
 const decisionMessage = (
   decision: Decision,
@@ -94,22 +113,52 @@ const decisionMessage = (
 
 function ProposalRoute() {
   const { proposal_id } = Route.useParams()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
+  const requests = useMemo(() => decisionRequestsApi(api), [api])
+  const forms = useFormSections()
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const [dialog, setDialog] = useState<Dialog>(null)
 
   const queryKey = ['improvement', 'proposal', proposal_id]
   const proposal = useQuery({ queryKey, queryFn: () => client.proposal(proposal_id) })
-  const targetId = proposal.data?.target_id ?? null
+  const targetId =
+    (proposal.data && isSettledConflict(proposal.data)
+      ? proposal.data.effects?.result?.item_id
+      : null) ??
+    proposal.data?.target_id ??
+    null
   const gap = proposal.data?.target_kind === 'source_gap'
   const current = useQuery({
     queryKey: ['improvement', 'item', targetId],
     queryFn: () => client.item(targetId ?? ''),
     enabled: targetId !== null && proposal.data?.target_kind === 'memory',
   })
+  const requestId = proposal.data ? openConflictRequestId(proposal.data) : null
+  const conflictRequest = useQuery({
+    queryKey: ['decision-requests', 'detail', requestId],
+    queryFn: () => requests.detail(requestId ?? ''),
+    enabled: requestId !== null,
+    retry: false,
+  })
+  const conflict = proposal.data
+    ? conflictState(
+        proposal.data,
+        current.data ?? null,
+        conflictRequest.data ?? null,
+        conflictRequest.isError,
+      )
+    : null
+  const requestPending = requestId !== null && conflictRequest.isPending
+  const page = {
+    data: requestPending ? undefined : proposal.data,
+    isPending: proposal.isPending || requestPending,
+    isError: proposal.isError,
+    error: proposal.error,
+    refetch: proposal.refetch,
+  }
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
   const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
   const waiting = useQuery({
@@ -118,8 +167,7 @@ function ProposalRoute() {
     enabled: dialog === 'merge',
   })
   const isAdmin = bootstrap.user.is_admin
-  const statusOn = reviewStatusOn(bootstrap)
-  const checksLead = bootstrap.switches?.learned_check_results === true
+  const checksLead = !autopilotOn(bootstrap) && bootstrap.switches?.learned_check_results === true
   const reviewHref = reviewListHref(search)
 
   const nextInFilter = async (current: Proposal) => {
@@ -129,10 +177,7 @@ function ProposalRoute() {
       queryFn: client.domains,
     })
     const roles = reviewRoles(bootstrap)
-    const stateFacet = statusOn ? 'status' : 'check'
-    const facets = reviewCountsOn(bootstrap)
-      ? reviewFacets(known, reviewKinds(roles), 'open', undefined, stateFacet)
-      : proposalFacets(known, isAdmin, stateFacet)
+    const facets = reviewFacets(known, reviewKinds(roles), 'open', undefined, 'status')
     return nextWaitingProposal(client, roles, { search, facets }, current)
   }
 
@@ -217,6 +262,36 @@ function ProposalRoute() {
       failed('Could not save the decision')(error)
     },
   })
+  const settle = async (choice: ConflictChoiceValue, why: string | null) => {
+    try {
+      if (requestId && conflict?.viaRequest)
+        await requests.decide(requestId, { memory_conflict_choice: choice, rationale: why })
+      else if (choice === 'new')
+        await client.decide(proposal_id, {
+          decision: 'approve',
+          note: why,
+          expected_statement: proposal.data?.statement,
+          expected_title: proposal.data?.title,
+        })
+      else await client.decide(proposal_id, { decision: 'reject', note: why })
+    } catch (error) {
+      void refresh()
+      throw new Error(settleErrorText(error), { cause: error })
+    }
+    toast(
+      choice === 'new'
+        ? 'Settled. The Brain now says the new statement.'
+        : 'Settled. The Brain keeps what it said.',
+      'success',
+    )
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['improvement'] }),
+      queryClient.invalidateQueries({ queryKey: ['decision-requests'] }),
+      queryClient.invalidateQueries({ queryKey: ['decisions'] }),
+    ])
+    void client.refreshRail()
+  }
+
   const requeue = useMutation({
     mutationFn: () => client.requeueChecks(proposal_id),
     onSuccess: () => {
@@ -276,6 +351,16 @@ function ProposalRoute() {
     onError: failed('Could not co-sign it'),
   })
 
+  const passToOwners = useMutation({
+    mutationFn: (reason: string) => client.passToOwners(proposal_id, reason),
+    onSuccess: () => {
+      setDialog(null)
+      toast('Sent to the Decision Owners. They see it first.', 'success')
+      return refresh()
+    },
+    onError: failed('Could not send it to the Decision Owners'),
+  })
+
   const handlers: ProposalHandlers = {
     isAdmin,
     skillApply: reviewRoles(bootstrap).skillApply,
@@ -283,7 +368,8 @@ function ProposalRoute() {
     cosign: (domainId) => {
       if (!cosign.isPending) cosign.mutate(domainId)
     },
-    readable: statusOn,
+    passToOwners:
+      businessOwnerRoutingOn(bootstrap) && !isAdmin ? () => setDialog('pass') : undefined,
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
       : undefined,
@@ -301,13 +387,19 @@ function ProposalRoute() {
 
   return (
     <DetailPage
-      query={proposal}
-      header={(p) => proposalHeader(p, handlers, domains.data ?? [], reviewHref)}
+      query={page}
+      header={(p) => proposalHeader(p, handlers, domains.data ?? [], reviewHref, conflict)}
       notes={(p) => (
         <>
           <RetiredTargetNote proposal={p} current={current.data ?? null} />
           <SameItemNote proposal={p} current={current.data ?? null} />
-          {proposalNotes(p, domains.data ?? [], handlers)}
+          {conflict && (
+            <ConflictNotes
+              state={conflict}
+              failed={conflictRequest.isError ? conflictRequest : null}
+            />
+          )}
+          {proposalNotes(p, domains.data ?? [], handlers, conflict)}
         </>
       )}
       sections={(p) =>
@@ -316,12 +408,17 @@ function ProposalRoute() {
           current: current.data ?? null,
           isAdmin,
           skillApply: handlers.skillApply,
-          readable: statusOn,
+          settle: conflict ? settleSection(p, conflict, forms, settle) : null,
         })
       }
-      aside={(p) => proposalAside(p, domains.data ?? [], teamHintOn(bootstrap))}
+      aside={(p) =>
+        proposalAside(p, domains.data ?? [], {
+          skillApply: handlers.skillApply,
+          showHint: teamHintOn(bootstrap),
+        })
+      }
       loading="Loading proposal"
-      failed={<StateView state="failed" message="Failed to load this proposal." />}
+      failed={<LoadFailed what="this proposal" query={proposal} />}
       notFound={<StateView state="not_found" message="This proposal no longer exists." />}
     >
       {proposal.data && (
@@ -391,6 +488,13 @@ function ProposalRoute() {
           )}
         </>
       )}
+      {forms.guard}
+      <PassToOwnersDialog
+        open={dialog === 'pass'}
+        busy={passToOwners.isPending}
+        onCancel={() => setDialog(null)}
+        onConfirm={(reason) => passToOwners.mutate(reason)}
+      />
       <RejectDialog
         open={dialog === 'reject'}
         gap={gap}

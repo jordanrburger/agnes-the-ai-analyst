@@ -31,11 +31,9 @@ import json
 import re
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
 
 from src.artifacts.tokens import (
     EMITTED_TYPES,
-    TokenError,
     TokenLimits,
     TokenSet,
     TokenValidationError,
@@ -170,8 +168,6 @@ class DesignLimits:
     max_guidance_bytes: int
     max_palette: int
     max_description_chars: int
-    max_font_links: int
-    font_hosts: tuple[str, ...]
 
     @classmethod
     def from_config(cls, cfg: dict) -> DesignLimits:
@@ -189,8 +185,6 @@ class DesignLimits:
             max_guidance_bytes=int(cfg["max_guidance_bytes"]),
             max_palette=int(cfg["max_palette"]),
             max_description_chars=int(cfg["max_description_chars"]),
-            max_font_links=int(cfg["max_font_links"]),
-            font_hosts=tuple(cfg["font_hosts"]),
         )
 
     def token_limits(self) -> TokenLimits:
@@ -201,13 +195,12 @@ class DesignLimits:
         )
 
 
-#: The bundled, self-hosted design-system font stylesheet (see
-#: ``app/web/static/artifacts/fonts/fonts.css``), always accepted as a
-#: ``fonts[].href`` regardless of ``font_hosts`` -- it is Agnes's own byte on
-#: the reader host, not an external font provider, so the host allowlist
-#: (which exists to bound what a THIRD PARTY may see on every request) does
-#: not apply to it.
 BUNDLED_FONTS_HREF = "/_static/fonts/fonts.css"
+EXTERNAL_FONT_MESSAGE = (
+    "external font stylesheets are blocked by the artifact reader to keep readers' IP addresses away from "
+    f"third parties; use {BUNDLED_FONTS_HREF} for the bundled fonts, or embed your own font as a data: URI "
+    "in an @font-face rule"
+)
 
 
 def _f(path: str, message: str) -> dict[str, str]:
@@ -269,45 +262,6 @@ def _check_role(
         if tok.type != want:
             findings.append(_f(path, f"role requires a {want} token, {'.'.join(tok.path)} is {tok.type}"))
             return
-
-
-def _declared_font_families(roles: dict, base: TokenSet | None) -> list[tuple[str, str]]:
-    found: list[tuple[str, str]] = []
-    if base is None:
-        return found
-    for label, role in (("heading", "font_heading"), ("body", "font_body")):
-        ref = roles.get(role)
-        if not isinstance(ref, str) or not is_alias(ref):
-            continue
-        try:
-            value = base.resolved(alias_target(ref)).value
-        except (TokenError, KeyError, ValueError, RecursionError):
-            continue
-        first = value[0] if isinstance(value, list) and value else value
-        if isinstance(first, str):
-            name = first.split(",")[0].strip().strip("'\"")
-            if name:
-                found.append((label, name))
-    return found
-
-
-def _external_font_message(href: str, declared: list[tuple[str, str]]) -> str:
-    from src.artifacts.page_settings import bundled_family_names
-
-    host = urlsplit(href).hostname
-    bundled = {name.casefold() for name in bundled_family_names()}
-    prefix = f"{host} is never loaded on a published page or in the preview"
-    advice = (
-        f"use {BUNDLED_FONTS_HREF} for bundled fonts; Markdown pages fall back to Inter, "
-        "HTML artifacts to the next family in the font stack"
-    )
-    if not declared:
-        return f"{prefix}; {advice}"
-    notes = ", ".join(
-        f"the {label} font {name} is {'bundled' if name.casefold() in bundled else 'not bundled'}"
-        for label, name in declared
-    )
-    return f"{prefix}; {notes}; {advice}"
 
 
 def validate_bundle(raw: Any, *, limits: DesignLimits) -> tuple[dict, list[dict[str, str]]]:
@@ -459,26 +413,11 @@ def validate_bundle(raw: Any, *, limits: DesignLimits) -> tuple[dict, list[dict[
     if not isinstance(fonts, list):
         findings.append(_f("/bundle/fonts", "must be a list"))
         fonts = []
-    if len(fonts) > limits.max_font_links:
-        findings.append(_f("/bundle/fonts", f"more than {limits.max_font_links} font links"))
-    norm_fonts: list[dict[str, str]] = []
     for i, item in enumerate(fonts):
-        p = f"/bundle/fonts/{i}/href"
         href = item.get("href") if isinstance(item, dict) else None
-        if href == BUNDLED_FONTS_HREF:
-            norm_fonts.append({"href": href})
-            continue
-        parts = urlsplit(href) if isinstance(href, str) else None
-        if parts is None or parts.scheme != "https":
-            findings.append(_f(p, "must be an https URL"))
-        elif parts.hostname not in limits.font_hosts:
-            findings.append(_f(p, "host must be one of " + ", ".join(limits.font_hosts)))
-        else:
-            norm_fonts.append({"href": str(href)})
-            warnings.append(
-                {"path": p, "message": _external_font_message(str(href), _declared_font_families(roles, base))}
-            )
-    out["fonts"] = norm_fonts
+        if href != BUNDLED_FONTS_HREF:
+            findings.append(_f(f"/bundle/fonts/{i}/href", EXTERNAL_FONT_MESSAGE))
+    out["fonts"] = [{"href": BUNDLED_FONTS_HREF} for _ in fonts]
 
     if findings:
         raise BundleError(findings)

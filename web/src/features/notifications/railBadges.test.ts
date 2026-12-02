@@ -18,7 +18,6 @@ const badge = (id: string) => document.querySelector(`#${id} .rail-i-attn`)
 
 afterEach(() => {
   document.body.innerHTML = ''
-  document.documentElement.removeAttribute('data-agents-inbox-next')
 })
 
 describe('rail badges', () => {
@@ -37,18 +36,17 @@ describe('rail badges', () => {
     const { result } = renderHook(() => useRailBell(first))
     act(() => syncRailBadge({ ...counts(3, 0, 1), agents_need_you: 2 }))
     expect(result.current).toEqual({
-      needs_you: 3,
+      needs_you: 5,
       needs_you_new: false,
       updates_unread: true,
-      label: 'Inbox — 3 need you, 1 unread update',
+      label: 'Inbox — 5 need you, 1 unread update',
     })
-    document.documentElement.setAttribute('data-agents-inbox-next', '')
-    act(() => syncRailBadge({ ...counts(3, 1, 0), agents_need_you: 2, admin_signals: 1 }))
-    expect(result.current).toEqual({
-      needs_you: 6,
+    act(() => syncRailBadge({ ...counts(3, 1, 0), agents_need_you: 2, admin_signals: 7 }))
+    expect(result.current, 'admin checks never reach the badge').toEqual({
+      needs_you: 5,
       needs_you_new: true,
       updates_unread: false,
-      label: 'Inbox — 6 need you, 1 new',
+      label: 'Inbox — 5 need you, 1 new',
     })
   })
 })

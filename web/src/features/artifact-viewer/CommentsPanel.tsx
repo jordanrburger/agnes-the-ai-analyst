@@ -1,16 +1,17 @@
-import {
-  Button,
-  DropdownMenu,
-  FormGroup,
-  Label,
-  Select,
-  TextInput,
-  Textarea,
-} from '@keboola/design'
-import { ChevronDown } from '@keboola/design/icons'
+import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
-import { useId, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import {
@@ -18,15 +19,20 @@ import {
   ConfirmAction,
   copyText,
   DialogShell,
+  type Facet,
+  type FacetSelection,
   Note,
   type OverflowMenuItem,
+  PanelFilter,
   StateView,
   relativeAgo,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { VIEWER_KEYS } from './api'
-import { reviewHref, stayOnReader } from './arrival'
+import { reviewHref } from './arrival'
+import { languageName } from './bridge'
 import { humanError, placeErrors } from '../../api/errorMessages'
+import { unwrap } from '../../api/errors'
 import { guestDiscussionNote, originallyLabel } from '../artifact-detail/comments'
 import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImageDrop'
 import { CommentText } from '../artifact-detail/CommentText'
@@ -34,6 +40,12 @@ import { CommentText } from '../artifact-detail/CommentText'
 type Thread = components['schemas']['ArtifactCommentThread']
 type Comments = components['schemas']['ArtifactCommentsResponse']
 type Filter = 'open' | 'addressed' | 'dismissed' | 'all'
+type Status = Exclude<Filter, 'all'>
+type Order = 'document' | 'newest' | 'oldest'
+
+function translatedLabel(lang: string | null): string | null {
+  return lang ? `on the ${languageName(lang)} version` : null
+}
 
 export interface Passage {
   exact: string
@@ -41,29 +53,89 @@ export interface Passage {
   suffix: string
 }
 
-const FILTERS: Filter[] = ['open', 'addressed', 'dismissed', 'all']
-const FILTER_WORDS: Record<Filter, string> = {
+const STATUSES: Status[] = ['open', 'addressed', 'dismissed']
+const STATUS_WORDS: Record<Status, string> = {
   open: 'Open',
   addressed: 'Resolved',
   dismissed: 'Dismissed',
-  all: 'All comments',
+}
+const TIME_ORDERS = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+]
+const ALL_ORDERS = [{ value: 'document', label: 'In document order' }, ...TIME_ORDERS]
+const OPEN_ONLY: FacetSelection = { status: ['open'] }
+
+function threadStatus(t: Thread): Status {
+  return t.status === 'addressed' || t.status === 'dismissed' ? t.status : 'open'
+}
+
+const STATUS_FACETS: Facet<Thread>[] = [
+  {
+    key: 'status',
+    label: 'Status',
+    single: true,
+    options: STATUSES,
+    order: STATUSES,
+    values: (t) => [threadStatus(t)],
+    display: (v) => STATUS_WORDS[v as Status] ?? v,
+  },
+]
+
+type Person = { author_name?: string | null; author_user_id?: string | null }
+
+function personName(p: Person): string {
+  return (p.author_name ?? '').trim() || 'A reader'
+}
+
+function personKey(p: Person): string {
+  return p.author_user_id ? `u:${p.author_user_id}` : `n:${personName(p)}`
+}
+
+function participants(t: Thread): string[] {
+  return [...new Set([t, ...(t.replies ?? [])].map(personKey))]
+}
+
+function peopleNames(threads: Thread[]): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const t of threads)
+    for (const p of [t, ...(t.replies ?? [])]) names.set(personKey(p), personName(p))
+  return names
+}
+
+function facetsFor(threads: Thread[]): Facet<Thread>[] {
+  const names = peopleNames(threads)
+  return [
+    ...STATUS_FACETS,
+    {
+      key: 'people',
+      label: 'People',
+      multi: true,
+      values: participants,
+      display: (v) => names.get(v) ?? v,
+    },
+  ]
+}
+
+function samePassage(a: Passage | null, b: Passage | null): boolean {
+  return !!a && !!b && a.exact === b.exact && a.prefix === b.prefix && a.suffix === b.suffix
 }
 
 export function commentsApi(api: ApiClient, id: string) {
   const path = { artifact_id: id }
   return {
     list: async (status: Filter, allPages = false) => {
-      const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/comments', {
-        params: {
-          path,
-          query: {
-            ...(status === 'all' ? {} : { status }),
-            ...(allPages ? { all_pages: true } : {}),
+      return unwrap<Comments>(
+        api.GET('/api/artifacts/{artifact_id}/comments', {
+          params: {
+            path,
+            query: {
+              ...(status === 'all' ? {} : { status }),
+              ...(allPages ? { all_pages: true } : {}),
+            },
           },
-        },
-      } as never)
-      if (error || !response.ok) throw new Error('Comments couldn’t be loaded.')
-      return data as unknown as Comments
+        } as never),
+      )
     },
     setStatus: async (threadId: string, body: Record<string, unknown>) => {
       const { error, response } = await api.PATCH(
@@ -106,12 +178,25 @@ export function commentsApi(api: ApiClient, id: string) {
   }
 }
 
+export function commentsQuery(api: ApiClient, id: string, allPages: boolean) {
+  return {
+    queryKey: [...VIEWER_KEYS.threads(id), 'panel', 'all', allPages] as const,
+    queryFn: () => commentsApi(api, id).list('all', allPages),
+  }
+}
+
+const UNPUBLISHED_QUOTE =
+  'This exact text isn’t in the published version, so a comment can’t point at it. Select a shorter passage or comment on the whole page. If you just edited it, publish first.'
+
 function detailText(error: unknown): string | null {
   const detail = (error as { detail?: unknown } | undefined)?.detail
-  if (typeof detail === 'string') return detail
-  if (detail && typeof detail === 'object' && 'message' in detail)
-    return String((detail as { message: unknown }).message)
-  return null
+  const text =
+    typeof detail === 'string'
+      ? detail
+      : detail && typeof detail === 'object' && 'message' in detail
+        ? String((detail as { message: unknown }).message)
+        : null
+  return text && /quote does not occur/.test(text) ? UNPUBLISHED_QUOTE : text
 }
 
 export interface CommentsContext {
@@ -124,11 +209,14 @@ export interface CommentsContext {
   foldUrl: string | null
   onShowVersion?: (n: number) => void
   onShowPassage?: (t: Thread) => void
+  translatedFrom?: (t: Thread) => string | null
   onOpenPage?: (pageId: string) => void
   onDeleted?: (t: Thread) => void
   extraActions?: (t: Thread) => ReactNode
   emptyHint?: string
   pages?: Readonly<Record<string, string>>
+  allPages?: boolean
+  pagesPending?: boolean
   imagesEnabled?: boolean
 }
 
@@ -147,16 +235,48 @@ function useComposerImages(
 type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' | 'address' | 'delete' } | null
 
 export function useComments(ctx: CommentsContext) {
-  const [filter, setFilter] = useState<Filter>('open')
+  const [selection, setSelection] = useState<FacetSelection>(OPEN_ONLY)
+  const [places, setPlaces] = useState<string[] | null>(null)
+  const [chosenOrder, setOrder] = useState<Order>('document')
+  const defaultOrder: Order = places ? 'document' : 'newest'
+  const order: Order = chosenOrder === 'document' && !places ? 'newest' : chosenOrder
+  const [draft, setDraft] = useState('')
+  const [title, setTitle] = useState('')
+  const [offer, setOffer] = useState<Passage | null>(null)
   const client = commentsApi(ctx.api, ctx.id)
   const queryClient = useQueryClient()
-  const allPages = Object.keys(ctx.pages ?? {}).length > 0
+  const allPages = ctx.allPages ?? Object.keys(ctx.pages ?? {}).length > 0
   const query = useQuery({
-    queryKey: [...VIEWER_KEYS.threads(ctx.id), 'panel', filter, allPages],
-    queryFn: () => client.list(filter, allPages),
-    enabled: !!ctx.id,
+    ...commentsQuery(ctx.api, ctx.id, allPages),
+    enabled: !!ctx.id && (ctx.allPages !== undefined || !ctx.pagesPending),
   })
   const counts = query.data?.counts
+  const threads = useMemo(() => query.data?.data ?? [], [query.data])
+  const visible = useMemo(() => {
+    const statuses = selection.status ?? []
+    const people = selection.people ?? []
+    const rows = threads.filter(
+      (t) =>
+        (statuses.length === 0 || statuses.includes(threadStatus(t))) &&
+        (people.length === 0 || participants(t).some((n) => people.includes(n))),
+    )
+    const at = (t: Thread) => (t.created_at ? Date.parse(String(t.created_at)) || 0 : 0)
+    if (order !== 'document' || !places)
+      return [...rows].sort((a, b) => (order === 'newest' ? at(b) - at(a) : at(a) - at(b)))
+    const spot = new Map(places.map((id, i) => [id, i]))
+    const group = (t: Thread) => (t.kind === 'document' ? 0 : spot.has(t.id) ? 1 : 2)
+    return [...rows].sort(
+      (a, b) =>
+        group(a) - group(b) || (spot.get(a.id) ?? 0) - (spot.get(b.id) ?? 0) || at(b) - at(a),
+    )
+  }, [threads, selection, order, places])
+  const statusPick = selection.status?.length === 1 ? (selection.status[0] as Status) : null
+  const filter: Filter = statusPick ?? 'all'
+  const showOpen = () =>
+    setSelection((now) =>
+      now.status?.length && !now.status.includes('open') ? { ...now, status: ['open'] } : now,
+    )
+  const showAll = useCallback(() => setSelection({}), [])
   const refresh = () => queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.threads(ctx.id) })
   const status = useMutation({
     mutationFn: (v: { thread: Thread; body: Record<string, unknown>; done: string }) =>
@@ -184,12 +304,46 @@ export function useComments(ctx: CommentsContext) {
   })
   const [pending, setPending] = useState<Pending>(null)
   const [active, setActive] = useState<string | null>(null)
-  const [passage, setPassage] = useState<Passage | null>(null)
+  const [reveal, setReveal] = useState<string | null>(null)
+  const focus = useCallback((id: string) => {
+    setActive(id)
+    setReveal(id)
+  }, [])
+  const [passage, setPassageNow] = useState<Passage | null>(null)
+  const [focusTick, setFocusTick] = useState(0)
+  const setPassage = useCallback((next: Passage | null) => {
+    setFocusTick((n) => n + 1)
+    setPassageNow(next)
+  }, [])
+  const select = (next: Passage) => {
+    if (!draft.trim() && !title.trim()) {
+      setPassage(next)
+      setOffer(null)
+    } else setOffer(samePassage(next, passage) ? null : next)
+  }
   return {
     passage,
+    focusTick,
     setPassage,
+    select,
+    offer,
+    setOffer,
+    draft,
+    setDraft,
+    title,
+    setTitle,
     filter,
-    setFilter,
+    selection,
+    setSelection,
+    order,
+    setOrder,
+    places,
+    setPlaces,
+    defaultOrder,
+    showOpen,
+    showAll,
+    threads,
+    visible,
     query,
     counts,
     status,
@@ -200,45 +354,90 @@ export function useComments(ctx: CommentsContext) {
     client,
     active,
     setActive,
+    focus,
+    reveal,
+    setReveal,
   }
+}
+
+export const threadDomId = (id: string) => `comment-thread-${id}`
+
+function bringIntoView(node: HTMLElement) {
+  let box: HTMLElement | null = node.parentElement
+  while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+  const edges = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }
+  const card = node.getBoundingClientRect()
+  if (card.top >= edges.top && card.bottom <= edges.bottom) return
+  const tall = card.height > edges.bottom - edges.top
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  node.scrollIntoView({ block: tall ? 'start' : 'center', behavior: calm ? 'auto' : 'smooth' })
 }
 
 export type CommentsState = ReturnType<typeof useComments>
 
-export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: CommentsState }) {
-  const { query, counts, filter, setFilter, remove } = state
+export function CommentsBody({
+  ctx,
+  state,
+  composer,
+}: {
+  ctx: CommentsContext
+  state: CommentsState
+  composer?: ReactNode
+}) {
+  const { query, filter, remove, threads, visible, selection, reveal, setReveal, showAll, places } =
+    state
+  const unsorted = useRef<string | null>(null)
+  const loading = query.isPending || !!ctx.pagesPending
+  useEffect(() => {
+    if (!reveal || loading) return
+    if (!visible.some((t) => t.id === reveal)) {
+      if (threads.some((t) => t.id === reveal)) showAll()
+      return
+    }
+    const node = document.getElementById(threadDomId(reveal))
+    if (!node) return
+    setReveal(null)
+    unsorted.current = places ? null : reveal
+    bringIntoView(node)
+  }, [reveal, loading, visible, threads, showAll, setReveal, places])
+  useEffect(() => {
+    const id = unsorted.current
+    if (!places || !id) return
+    unsorted.current = null
+    const node = document.getElementById(threadDomId(id))
+    if (node) bringIntoView(node)
+  }, [places])
   const data = query.data
   const scopeOwn = data?.scope === 'own'
+  const facets = useMemo(() => facetsFor(threads), [threads])
+  const ownNote = scopeOwn ? ' You see only your own comments; editors see all of them.' : ''
+  const openOnly =
+    filter === 'open' && !(selection.people ?? []).length && (selection.status ?? []).length === 1
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      {(filter !== 'open' || (counts?.addressed ?? 0) + (counts?.dismissed ?? 0) > 0) && (
-        <div className="tw:flex tw:justify-end">
-          <DropdownMenu>
-            <DropdownMenu.Trigger asChild>
-              <Button
-                type="button"
-                variant="invisible"
-                size="small"
-                aria-label={filter === 'all' ? 'All comments' : `${FILTER_WORDS[filter]} comments`}
-              >
-                {FILTER_WORDS[filter]}
-                <ChevronDown aria-hidden size={14} />
-              </Button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
-              <DropdownMenu.RadioGroup value={filter} onValueChange={(v) => setFilter(v as Filter)}>
-                {FILTERS.map((f) => (
-                  <DropdownMenu.RadioItem key={f} value={f}>
-                    {FILTER_WORDS[f]}
-                    {f !== 'all' && counts ? ` · ${counts[f] ?? 0}` : ''}
-                  </DropdownMenu.RadioItem>
-                ))}
-              </DropdownMenu.RadioGroup>
-            </DropdownMenu.Content>
-          </DropdownMenu>
-        </div>
+      {composer}
+      {threads.length > 0 && (
+        <PanelFilter
+          filter={{
+            label: 'Filter comments',
+            facets,
+            rows: threads,
+            selection,
+            onChange: state.setSelection,
+          }}
+          display={{
+            ordering: {
+              items: state.defaultOrder === 'document' ? ALL_ORDERS : TIME_ORDERS,
+              value: state.order,
+              onChange: (next) =>
+                state.setOrder(next === 'oldest' || next === 'newest' ? next : 'document'),
+            },
+            changed: state.order !== state.defaultOrder,
+            onReset: () => state.setOrder(state.defaultOrder),
+          }}
+        />
       )}
-      {query.isPending ? (
+      {loading ? (
         <StateView state="loading" message="Loading comments…" />
       ) : query.isError ? (
         <StateView
@@ -250,15 +449,26 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
             </Button>
           }
         />
-      ) : data && data.data.length === 0 ? (
+      ) : threads.length === 0 ? (
         <StateView
           state="empty"
-          title={filter === 'open' ? 'No open comments' : 'No comments here'}
-          message={`${filter === 'open' && data.may_comment ? (ctx.emptyHint ?? 'Select text in the page to comment on it, or write a comment below.') : ''}${scopeOwn ? ' You see only your own comments; editors see all of them.' : ''}`}
+          title="No comments yet"
+          message={`${data?.may_comment ? (ctx.emptyHint ?? commentHint()) : ''}${ownNote}`}
+        />
+      ) : visible.length === 0 ? (
+        <StateView
+          state="empty"
+          title={openOnly ? 'No open comments' : 'No comments match these filters'}
+          message={ownNote.trim() || undefined}
+          action={
+            <Button variant="secondary" size="small" onClick={state.showAll}>
+              {openOnly ? 'Show all comments' : 'Clear filters'}
+            </Button>
+          }
         />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-2">
-          {data?.data.map((t) => (
+          {visible.map((t) => (
             <CommentRow key={t.id} t={t} ctx={ctx} state={state} />
           ))}
         </div>
@@ -286,7 +496,7 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
           body={
             state.pending.kind === 'dismiss'
               ? 'It stays in the list as dismissed; its author can see that.'
-              : 'It stays in the list as withdrawn.'
+              : 'Editors stop treating it as open. It stays in the list as withdrawn, so the discussion keeps its history. Delete removes it for good.'
           }
           confirmLabel={state.pending.kind === 'dismiss' ? 'Dismiss' : 'Withdraw'}
           busy={state.status.isPending}
@@ -308,8 +518,22 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
 
 function statusText(t: Thread): string | null {
   if (t.status === 'addressed') return `Resolved in v${t.addressed_in_version ?? '?'}`
-  if (t.status === 'dismissed') return 'Dismissed'
+  if (t.status === 'dismissed')
+    return t.status_by && t.status_by === t.author_user_id ? 'Withdrawn' : 'Dismissed'
   return null
+}
+
+export function commentHint(touch = isTouchScreen()): string {
+  return touch
+    ? 'Long-press text in the page to comment on it, or write a comment above.'
+    : 'Select text in the page to comment on it, or write a comment above.'
+}
+
+function isTouchScreen(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(hover: none) and (pointer: coarse)').matches === true
+  )
 }
 
 function quoteOf(t: Thread): string | undefined {
@@ -339,10 +563,9 @@ function ReplyBox({
   const withImages = ctx.imagesEnabled === true
   const send = useMutation({
     mutationFn: () => state.client.reply(t.id, text.trim()),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: () => {
       setText('')
-      toast.success('Reply posted')
       onDone()
       void state.refresh()
     },
@@ -430,7 +653,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
       label: 'Open on the page',
       href:
         t.url && (pageThread || !ctx.reviewUrl)
-          ? stayOnReader(t.url)
+          ? t.url
           : reviewHref(ctx.reviewUrl!, t.version_number),
       external: true,
     })
@@ -465,7 +688,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
     })
   if (!ctx.manage && t.mine && open)
     items.push({
-      label: 'Withdraw',
+      label: 'Withdraw…',
       separator: items.length > 0,
       onSelect: () => state.setPending({ thread: t, kind: 'withdraw' }),
     })
@@ -478,9 +701,10 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
     })
   const isActive = state.active === t.id
   const subPage = t.page_id ? (ctx.pages?.[t.page_id] ?? null) : null
-  const mayReply = open && state.query.data?.may_comment !== false
+  const mayReply = state.query.data?.may_comment !== false
   return (
     <CommentThread
+      id={threadDomId(t.id)}
       author={{ name: t.author_name || 'A reader' }}
       when={t.created_at ? relativeAgo(String(t.created_at)) : undefined}
       meta={[
@@ -488,6 +712,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
         t.version_number ? `v${t.version_number}` : null,
         passage ? null : 'whole page',
         originallyLabel(t),
+        translatedLabel(ctx.translatedFrom?.(t) ?? null),
       ]
         .filter(Boolean)
         .join(' · ')}
@@ -507,7 +732,12 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
         body: <CommentText source={(r.body ?? '').trim()} artifactId={ctx.id} threadId={t.id} />,
       }))}
       status={
-        [statusText(t), t.status_note?.trim() || null].filter(Boolean).join(': ') || undefined
+        [
+          [statusText(t), t.status_note?.trim() || null].filter(Boolean).join(': ') || null,
+          t.anchor_stale ? 'The text changed since this comment.' : null,
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined
       }
       muted={!open}
       active={isActive}
@@ -614,6 +844,7 @@ export function CommentComposer({
   page,
   artifactId,
   imagesEnabled = false,
+  owner = null,
 }: {
   state: CommentsState
   head: number | null
@@ -622,11 +853,14 @@ export function CommentComposer({
   page?: { id: string; title: string; version?: number | null } | null
   artifactId?: string
   imagesEnabled?: boolean
+  owner?: string | null
 }) {
   const titleId = useId()
   const bodyId = useId()
-  const [title, setTitle] = useState('')
-  const [body, setBody] = useState('')
+  const title = state.title
+  const setTitle = state.setTitle
+  const body = state.draft
+  const setBody = state.setDraft
   const withImages = imagesEnabled && !!artifactId
   const [open, setOpen] = useState(false)
   const passage = state.passage
@@ -648,14 +882,14 @@ export function CommentComposer({
               ...(page ? { page_id: page.id } : {}),
             },
       ),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: () => {
       setTitle('')
       setBody('')
       setOpen(false)
       state.setPassage(null)
-      toast.success('Comment posted')
-      state.setFilter('open')
+      state.setOffer(null)
+      state.showOpen()
       void state.refresh()
     },
   })
@@ -666,6 +900,10 @@ export function CommentComposer({
     post.isPending ? 'Wait until the comment is posted, then add the image.' : null,
   )
   const server = placeErrors(post.error, { title: [], body: [] })
+  const root = useToastClearance()
+  const submit = () => {
+    if (body.trim() && !images.uploading && !post.isPending) post.mutate()
+  }
   if (trashed)
     return <StateView state="empty" message="It’s in the trash and takes no new comments." />
   if (state.query.data && !state.query.data.may_comment)
@@ -674,7 +912,7 @@ export function CommentComposer({
   const whole = page ? `Comment on ${page.title || 'this page'}` : 'Comment on the whole page'
   const label = passage ? 'Comment on the selected passage' : whole
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2" {...(withImages ? images.form : {})}>
+    <div ref={root} className="tw:flex tw:flex-col tw:gap-2" {...(withImages ? images.form : {})}>
       {passage && (
         <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
@@ -684,6 +922,25 @@ export function CommentComposer({
             Comment on the whole page instead
           </Button>
         </div>
+      )}
+      {state.offer && (
+        <Note
+          tone="neutral"
+          actions={[
+            {
+              label: 'Move it there',
+              onClick: () => {
+                state.setPassage(state.offer)
+                state.setOffer(null)
+              },
+            },
+          ]}
+          onDismiss={() => state.setOffer(null)}
+        >
+          {passage
+            ? 'You selected other text. Your comment stays on the passage above.'
+            : 'You selected text. Your comment stays on the whole page.'}
+        </Note>
       )}
       {expanded && !passage && (
         <FormGroup state={server.at('title') ? 'error' : 'default'}>
@@ -700,13 +957,18 @@ export function CommentComposer({
         </Label>
         <Textarea
           id={bodyId}
-          key={passage ? passage.exact : 'page'}
+          key={`${passage ? passage.exact : 'page'}:${state.focusTick}`}
           autoFocus={passage !== null}
-          minRows={expanded ? 3 : 1}
+          minRows={expanded ? 3 : 2}
           value={body}
           placeholder={passage ? 'Comment on this passage…' : `${whole}…`}
           onFocus={() => setOpen(true)}
           onValueChange={setBody}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
+            event.preventDefault()
+            submit()
+          }}
           maxLength={204800}
         />
         {expanded && (
@@ -715,6 +977,13 @@ export function CommentComposer({
               ? `About v${showing}, an older version.`
               : `About v${head ?? '—'}, the current version.`}{' '}
             Markdown works.
+          </FormGroup.Help>
+        )}
+        {expanded && owner !== null && (
+          <FormGroup.Help>
+            {owner.trim()
+              ? `${owner.trim()} can see this comment.`
+              : 'The owner can see this comment.'}
           </FormGroup.Help>
         )}
         {expanded && guestDiscussionNote(state.query.data?.guest_visibility) && (
@@ -726,15 +995,15 @@ export function CommentComposer({
         )}
       </FormGroup>
       {server.rest && <Note tone="danger">{server.rest}</Note>}
-      {expanded && (
-        <div className="tw:flex tw:justify-end tw:gap-2">
-          {withImages && (
-            <AddImageButton
-              size="small"
-              disabledReason={post.isPending ? 'Posting the comment.' : undefined}
-              onFiles={images.add}
-            />
-          )}
+      <div className="tw:flex tw:justify-end tw:gap-2">
+        {withImages && (
+          <AddImageButton
+            size="small"
+            disabledReason={post.isPending ? 'Posting the comment.' : undefined}
+            onFiles={images.add}
+          />
+        )}
+        {expanded && (
           <Button
             variant="invisible"
             size="small"
@@ -744,23 +1013,52 @@ export function CommentComposer({
               setTitle('')
               setBody('')
               state.setPassage(null)
+              state.setOffer(null)
               post.reset()
             }}
           >
             Cancel
           </Button>
-          <Button
-            size="small"
-            disabled={post.isPending}
-            disabledReason={
-              images.uploading ? UPLOAD_WAIT : body.trim() ? undefined : 'Write a comment first.'
-            }
-            onClick={() => post.mutate()}
-          >
-            {post.isPending ? 'Posting…' : 'Post'}
-          </Button>
-        </div>
-      )}
+        )}
+        <Button
+          size="small"
+          disabled={post.isPending}
+          disabledReason={
+            images.uploading ? UPLOAD_WAIT : body.trim() ? undefined : 'Write a comment first.'
+          }
+          onClick={submit}
+        >
+          {post.isPending ? 'Posting…' : 'Post'}
+        </Button>
+      </div>
     </div>
   )
+}
+
+function useToastClearance() {
+  const [el, setEl] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const html = document.documentElement
+    const place = () => {
+      const top = el.getBoundingClientRect().top
+      if (top <= 0) return
+      html.style.setProperty(
+        '--comment-composer-clearance',
+        `${Math.round(window.innerHeight - top)}px`,
+      )
+      html.dataset.commentComposer = ''
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(el)
+    window.addEventListener('resize', place)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', place)
+      delete html.dataset.commentComposer
+      html.style.removeProperty('--comment-composer-clearance')
+    }
+  }, [el])
+  return setEl
 }

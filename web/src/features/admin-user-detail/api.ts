@@ -1,7 +1,9 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { AdminUser } from '../admin-users/types'
+import { listAllAdminTokens } from '../tokens/api'
 import type {
+  DailyBudget,
   EffectiveAccess,
   LibraryPreview,
   Membership,
@@ -59,8 +61,8 @@ export function adminUserDetailApi(api: ApiClient) {
     shares: (user_id: string): Promise<UserShares> =>
       unwrap(api.GET('/api/admin/users/{user_id}/shares', path(user_id))),
     tokens: async (user_id: string): Promise<UserToken[]> => {
-      const all = await unwrap(api.GET('/auth/admin/tokens'))
-      return all.filter((token) => token.user_id === user_id)
+      const owned = await listAllAdminTokens(api, user_id)
+      return owned.filter((token) => token.user_id === user_id)
     },
     revokeToken: (token_id: string): Promise<unknown> =>
       unwrap(api.DELETE('/auth/admin/tokens/{token_id}', { params: { path: { token_id } } })),
@@ -68,6 +70,26 @@ export function adminUserDetailApi(api: ApiClient) {
       unwrap(
         api.GET('/api/admin/users/{user_id}/sessions', {
           params: { path: { user_id }, query: { limit: LOG_PAGE_SIZE, offset } },
+        }),
+      ),
+    dailyBudget: (user_id: string): Promise<DailyBudget> =>
+      unwrap(api.GET('/api/admin/users/{user_id}/daily-budget', path(user_id))),
+    setTopup: (
+      user_id: string,
+      day: string | undefined,
+      amount_usd: number,
+      reason: string | null,
+    ): Promise<DailyBudget> =>
+      unwrap(
+        api.PUT('/api/admin/users/{user_id}/daily-budget', {
+          ...path(user_id),
+          body: { amount_usd, reason, day },
+        }),
+      ),
+    clearTopup: (user_id: string, day: string | undefined): Promise<unknown> =>
+      unwrap(
+        api.DELETE('/api/admin/users/{user_id}/daily-budget', {
+          params: { path: { user_id }, query: { day } },
         }),
       ),
     activity: (user_id: string, offset: number): Promise<UserActivity> =>

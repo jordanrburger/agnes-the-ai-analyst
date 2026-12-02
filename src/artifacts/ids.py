@@ -20,14 +20,14 @@ _TOKEN_BYTES = 18
 def new_id() -> str:
     """A fresh, unguessable id for an artifact or its ``share_id``."""
     token = secrets.token_urlsafe(_TOKEN_BYTES)
-    while token.startswith("-"):
+    while token.startswith("-") or token.endswith(("_", "-")):
         token = secrets.token_urlsafe(_TOKEN_BYTES)
     return token
 
 
 def new_design_system_id() -> str:
     """A fresh design-system id: ``ds_`` + the same url-safe token shape."""
-    return "ds_" + secrets.token_urlsafe(_TOKEN_BYTES)
+    return "ds_" + new_id()
 
 
 def prefixed(prefix: str) -> str:

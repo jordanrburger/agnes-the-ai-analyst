@@ -45,11 +45,56 @@ describe('reloadRail', () => {
             name: 'Invoice reviewer',
             conversationId: 'new-conversation',
             href: '/chat?session=new-conversation',
+            undoAvailable: false,
           }}
         />
       </QueryClientProvider>,
     )
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
     fireEvent.click(screen.getByRole('link', { name: /Invoice reviewer/ }))
     expect(parent.location.assign).toHaveBeenCalledWith('/chat?session=new-conversation')
+  })
+
+  it.each([
+    [false, 0],
+    [true, 1],
+  ])('refreshes the rail for a created agent only when it arrived live (%s)', (live, n) => {
+    const { history } = framedIn(window.location.origin)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CreatedAgentLink
+          live={live}
+          agent={{
+            agentId: 'new-agent',
+            name: 'Invoice reviewer',
+            conversationId: 'new-conversation',
+            href: '/chat?session=new-conversation',
+            undoAvailable: false,
+          }}
+        />
+      </QueryClientProvider>,
+    )
+    expect(history.reload).toHaveBeenCalledTimes(n)
+  })
+
+  it('refreshes the rail once for a live created agent, also when its card mounts again', () => {
+    const { history } = framedIn(window.location.origin)
+    const card = () => (
+      <QueryClientProvider client={new QueryClient()}>
+        <CreatedAgentLink
+          live
+          agent={{
+            agentId: 'remounted-agent',
+            name: 'Remounted reviewer',
+            conversationId: 'remounted-conversation',
+            href: '/chat?session=remounted-conversation',
+            undoAvailable: false,
+          }}
+        />
+      </QueryClientProvider>
+    )
+    render(card()).unmount()
+    render(card())
+    expect(history.reload).toHaveBeenCalledTimes(1)
   })
 })

@@ -45,9 +45,9 @@ Most knobs resolve in this order — **first non-empty wins**:
 > The UI warns you only for the fields listed under
 > [Locked fields](#locked-fields). For every other env-pinned knob — the
 > feature switches included — the save succeeds and changes nothing; the
-> *Feature flags* table then shows the switch's source as `env`. The one
-> exception is `data_source.type`, where the saved value outranks `DATA_SOURCE`
-> (see the ownership map below), so the save does take effect.
+> *Feature flags* table then shows the switch's source as `env`. Saving
+> `data_source.type` or `query.max_rows` takes effect even when the legacy
+> environment variable is still set (see the ownership map below).
 
 ### Locked fields
 
@@ -132,7 +132,8 @@ A separate, THIRD path exists for knobs that are UI-owned but still need a
 day-1 value from Terraform: the **first-boot instance.yaml seed** (see
 [Config ownership map](#config-ownership-map) below). `home_route`, `theme`,
 `studio_enabled` and (D1 residual, 2026-08) `data_source.type`
-are the canonical examples — the module writes them into
+are the canonical examples, and `instance_slug` and `llm_vertex` (the
+instance's slug and where its LLM calls go) follow them — the module writes them into
 `/data/state/instance.yaml` the very first time a VM boots and never again,
 so `/admin/server-config` is the sole owner from day 2 onward. This is
 deliberately NOT the env-var tier: it never touches `.env` and a later
@@ -170,10 +171,11 @@ migrated twice.
 **The rule: an admin can change a new value on a running instance, and the
 change takes effect without restarting the container, pod or VM.**
 
-`POST /api/admin/server-config` refuses a key that is not declared in the
-`features`, `mcp`, `voice`, `access_policies`, `memory` and `acl_sync` sections
-(`_CLOSED_SCHEMA_SECTIONS`), so a new key there
-needs its `_KNOWN_FIELDS` entry or `Switch` first.
+`POST /api/admin/server-config` refuses undeclared keys in editable sections
+and declared objects. Declare a new setting in `_KNOWN_FIELDS` or as a
+`Switch` before adding its writer. Dynamic maps such as connector parameters
+keep their existing keys, and settings with a dedicated edit policy still
+follow that policy.
 
 | What you are adding | Where it lives | How code reads it | How it is set |
 |---|---|---|---|
@@ -279,12 +281,18 @@ change stick" has one place to check. Four owner shapes:
 | `instance.{brand,brand_short,subtitle,copyright,logo_svg,favicon,custom_scripts}` | first-boot-seed (unchanged — the pattern D1 extends) | `/admin/server-config` (after day 1); the matching `prod_instance`/`dev_instances[]` fields (day-1 seed only) | env (per-field, if hand-set) > `instance.yaml` > default |
 | `theme:` colour overrides (`theme.primary`, etc. — distinct from `instance.theme` above) | first-boot-seed (unchanged) | `/admin/server-config` (after day 1); `prod_instance.theme_colors` / `dev_instances[].theme_colors` (day-1 seed only) | `instance.yaml` > default (YAML-only, no env override) |
 | `database.backend` | first-boot-seed (unchanged — the A1 pattern D1 follows) | the DB backend state machine / migration UI (after day 1); seeded `side_car` on a fresh VM | state-machine-managed; not a plain env/YAML precedence |
-| `data_source.type` (the connector: `keboola`/`bigquery`/`local`) | first-boot-seed (was bootstrap-env before D1 residual) | `/admin/server-config` (after day 1); `var.data_source` (day-1 seed only, module-wide) | **`instance.yaml` > `DATA_SOURCE` env > default** — the one knob in this doc where the overlay outranks env, not the other way around (see `get_data_source_type()`); protects against a stale `.env`/already-running-container env from before this change |
+| `data_source.type` (the connector: `keboola`/`bigquery`/`local`) | first-boot-seed (was bootstrap-env before D1 residual) | `/admin/server-config` (after day 1); `var.data_source` (day-1 seed only, module-wide) | **`instance.yaml` > `DATA_SOURCE` env > default** — protects against stale environment values from before the migration (see `get_data_source_type()`) |
+| `query.max_rows` (server query row ceiling) | UI | `/admin/server-config` or `instance.yaml` | `instance.yaml` > legacy `AGNES_MAX_QUERY_ROWS` > default |
+| `instance.slug` | first-boot-seed (when the module is given `instance_slug`) | `/admin/server-config` (after day 1); `POST /auth/llm/provision` also sets it when sent; `prod_instance.instance_slug` or `dev_instances[].instance_slug` (day-1 seed only) | `instance.yaml` > default (unset) |
+| `ai.provider`, `ai.vertex.project_id`, `ai.vertex.region`, `ai.model`; `chat.llm.provider`, `chat.llm.vertex.project_id`, `chat.llm.vertex.region`, `chat.llm.model`; `chat.vertex_background_model` | first-boot-seed (when the module is given `llm_vertex`) | `/admin/server-config` (after day 1), the only way to replace a model or leave Vertex; `POST /auth/llm/provision` re-points the Vertex project and region and fills a model only while it is unset; `prod_instance.llm_vertex` or `dev_instances[].llm_vertex` (day-1 seed only) | unchanged: the overlay over the static `instance.yaml`; the routing keys apply live |
+| `features.{better_search,search_index_mirror,library_knowledge_map,graph_merge_tools,graph_write_time_resolution,graph_auto_reconcile,graph_word_order_key}`, `graph.{source_anchors,record_route,record_organisations,record_unknown_sources,typed_values,exact_answers,document_status}`, `extraction.facts.coverage_manifest_enabled` (the Terraform seed writes `true`; a Compose install never runs it and keeps the application defaults; `features.bge_m3_default` is not seeded, because bge-m3 needs about 2.3 GB in the API process and the module's default VM has 2 GiB) | first-boot-seed | `/admin/server-config` (after day 1); module-wide, no variable (day-1 seed only, so an instance whose `instance.yaml` exists keeps its own values) | `instance.yaml` > application default |
+| `search.embeddings.{url,model,dimensions,timeout_ms}`, `search.reranker.{url,model,prompt_template,timeout_ms}` (the API key is not seeded: it is the vault row `search/api_key`) | first-boot-seed (when the module is given `search_models`) | `/admin/server-config` or `agnes admin config apply` (after day 1); `prod_instance.search_models` or `dev_instances[].search_models` (day-1 seed only) | `instance.yaml` > default (the built-in model, no re-ranker) |
+| `chat.enabled` (the seed writes only `true`, for `llm_vertex.chat_enabled = true`) | first-boot-seed | `/admin/server-config` (after day 1; a change needs a restart); `POST /auth/llm/provision` turns it on but never overrides an explicit `false` | `AGNES_CHAT_ENABLED` env > the writable overlay > `false` (the static `instance.yaml` is not read for it) |
 | Per-connection `data_source.{keboola,bigquery,snowflake,databricks}.*` settings (credentials, stack URL, etc.) | bootstrap-env / `instance.yaml` (mixed) | `.env` (self-contained infra) or the relevant Terraform variable + re-apply; `/admin/server-config` also writes `instance.yaml` | env > `instance.yaml` > default — **unchanged, see D2** (a connection model for derived sources) |
 | `SERVER_URL` / `AGNES_BASE_URL` / `DOMAIN` | bootstrap-env | `.env` (self-contained infra) or the module's `domain`/TLS variables + re-apply | env only (no `instance.yaml` path) — **unchanged, out of scope for D1** |
 | `tls_mode` / Caddy TLS | bootstrap-env | the module's `tls_mode` variable + re-apply | Terraform-driven compose overlay selection — **unchanged, out of scope for D1** |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, `KEBOOLA_STORAGE_TOKEN`, `JWT_SECRET_KEY`, `SESSION_SECRET`, `POSTGRES_PASSWORD` | secret-manager | Secret Manager version + re-apply (or hand-edit `.env` for self-contained infra) | env only — **unchanged, out of scope for D1** |
-| `chat.provider` (`AGNES_CHAT_PROVIDER`) | bootstrap-env | `.env` or the module's per-VM `chat_provider` field + re-apply; `/admin/server-config` also writes `instance.yaml`, but env still wins | env > `instance.yaml` > default — **deliberately excluded from D1**: it pins deployment-provisioned backing (the kai-agent sidecar / apps-runner), not a pure presentation choice |
+| `chat.provider` (`AGNES_CHAT_PROVIDER`) | bootstrap-env | `.env` or the module's per-VM `chat_provider` field + re-apply; `/admin/server-config` also writes `instance.yaml`, but env still wins | env > `instance.yaml` > default — **deliberately excluded from D1**: it pins deployment-provisioned backing (the apps-runner sidecar), not a pure presentation choice |
 | Per-connection settings for derived sources (Snowflake / BigQuery / Databricks rows) | bootstrap-env / `instance.yaml` (mixed, no single connection model yet) | `/admin/server-config` writes `instance.yaml`; some credentials are env-only | see `docs/DATA_SOURCES.md` — **unchanged, see D2** |
 | `access.super_admins`, `access.super_admin_enabled` | nobody but the operator: no environment variable and no API writes them, by design | edit `instance.yaml` on disk (`/data/state/instance.yaml` on a fleet VM); read on every call, so no restart. See [Super admin mode](#super-admin-mode-accesssuper_admins-and-accesssuper_admin_enabled) | `instance.yaml` only; the mode applies only with the switch on, at least one email listed and the Postgres backend |
 
@@ -300,6 +308,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Knob | Env override | `instance.yaml` path | Default | Resolver |
 |------|--------------|----------------------|---------|----------|
 | Stable per-instance identifier (`generated_for.instance_id` in `GET /api/library`) — an explicit value wins when set; otherwise a persisted id under `${STATE_DIR}/.instance_id`, generated once and reused forever | `AGNES_INSTANCE_ID` | `instance.id` | persisted, auto-generated | `get_instance_id()` |
+| Instance slug: the short machine name of the instance (lower-case letters, digits and hyphens, starting with a letter, at most 63 characters). Vertex AI calls carry it as the `agnes_instance` label; it depends on neither product events nor the ops export. `POST /auth/llm/provision` sets it from `instance_slug`. An invalid value is refused on save and ignored when read | — | `instance.slug` | `""` (unset: `product_events.instance_slug`, else the public host) | `get_instance_slug()`, every call |
 | Deployment display name (page titles, email subjects) | — | `instance.name` | `AI Harness`, or the instance brand if `instance.brand` is customized (#2596) | `get_instance_name()` |
 | Header subtitle | — | `instance.subtitle` | `""` | `get_instance_subtitle()` |
 | Operator credit in the page footer, rendered as "Deployed by {value}". Unset = the footer omits the line entirely (the product name + build on the left always render) | `AGNES_INSTANCE_COPYRIGHT` | `instance.copyright` | `""` (no attribution) | `get_instance_copyright()` |
@@ -317,31 +326,29 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Draw the Marketplace, Data Packages and Memory rows as their own rail entries beside Library. `false` (default): the three sections stay reachable at `/library?scope=available`, `?section=data_package` and `?section=memory_domain`, and the Library row highlights for all three instead of lighting nothing | `AGNES_RAIL_LIBRARY_BANDS` | `library.rail_bands` | `false` | `get_rail_library_bands_enabled()` |
 | Named browse destinations instead of a single Library: the rail draws Marketplace, Data Packages, Memory and Activity center as their own pages instead of Library bands / a hidden profile-menu page. `false` (default): the rail and `/library` render exactly as they do today. Wins over `rail_library_bands` when both are on | `AGNES_NAMED_BROWSE_DESTINATIONS` | `instance.named_browse_destinations` | `false` | `get_named_browse_destinations_enabled()` |
 | Opt-in leaderboard on the Activity center (`/me/activity`): ranks people by tokens used over the chosen period (then prompts, then active days) with per-team tokens and participation (teams from groups, or from the imported directory when `instance.activity_leaderboard_teams` is `directory` and the `directory` switch is on), plus, while the rollout switch `features.activity_skills` is on too, a Skills section: the top skills by invocations among those at least 3 people used, with their author, and new and updated skills per week with the top contributors. Names colleagues, so `false` (default) renders no such section at all; the personal activity strip is unaffected. Never shows anyone's prompt text | `AGNES_ACTIVITY_LEADERBOARD` | `instance.activity_leaderboard` | `false` | `switch_value("activity_leaderboard")` |
+| Show helped counts on person cards while the rollout switch `features.people` is on: how many people confirmed someone's help in the last 90 days. `false` hides every helped count on the instance (`helped_count` is `null` on `GET /api/directory/person`); the Help Records themselves stay. Editable in Instance settings, read on every call | — | `capabilities.help_counts` | `true` | `get_value("capabilities", "help_counts")` in `src/people/switch.py::help_counts_shown` |
+| IdP directory sync: people are read from the identity provider whose Group Source the instance already uses, in two ways. Each group refresh also writes that person's profile (Okta from what it already reads, Entra from the same call, Google with one `users.get`), and a scheduled company-wide pass lists everyone, adds people who never signed in, follows renames and departures, pairs people by the provider's id, then email, then alias, and fills what an import or admin edit leaves empty, into the sources `sync:entra`, `sync:okta` and `sync:google`. Needs `User.Read.All` (Entra), `okta.users.read` (Okta) or `admin.directory.user.readonly` (Google), and keyless Google also needs Service Account Token Creator on the service account itself. A missing permission is reported per provider and part (`groups`, `people`) in plain words: what still works, the permission, where to grant it, what stops without it. Takes effect only while the rollout switch `features.people` is on. While it is off, nothing extra is read, `GET /api/admin/directory/sync` and `POST /api/admin/directory/sync/run` answer `409 directory_sync_off`, and the MCP tools answer the same; with `people` off they answer `409 people_disabled`. Read on every call | — | `directory.sync.enabled` | `false` | `get_value("directory", "sync", "enabled")` in `src/directory/sync.py::directory_sync_enabled` |
+| Days a person the provider reports as having left stays in the chart, counts and search before they drop out of them (their records are kept). `0` drops them on the next sweep. Read on every call | — | `directory.sync.departure_grace_days` | `30` | `get_value("directory", "sync", "departure_grace_days")` in `src/directory/sync.py::departure_grace_days` |
+| Per identity provider (`entra`, `okta`, `google`) of the directory sweep: `kind` (`idp:entra`, `idp:okta` or `idp:google`), an optional `base_url` (https only, an optional path prefix, checked at save time and again by the outbound SSRF guard, which is unchanged) for a sovereign cloud, a custom domain or a test double, `login_url` (Entra, when sign-in is on another host than `base_url`); both apply to the company-wide pass and to photos, never to the clients that decide sign-in access, and with either set the group refresh reads no profiles; a custom Google `base_url` needs a stored service account key (keyless answers `not_configured`), and `interval_minutes` between sweeps (`60`, `360` for Google, 5 to 10080). The main source of people and the source order, providers included, live on the source rows and are set in Directory > Sources. A provider with a Group Source and no entry sweeps with the defaults. Read on every call | — | `directory.sources.<provider>` | `{}` | `source_settings()` in `src/directory/sync.py` |
+| Per SCIM source (any name that is not an identity provider): `kind` (`scim`) and `rate_limit_per_minute` (600); its place in the source order is set with `PATCH /api/admin/directory/sources/{source}`, not here. A SCIM source has no secret in the vault; its bearer token is issued with `POST /api/admin/directory/sources/{source}/scim-token`. Added with `POST /api/admin/directory/sources`, read on every call | — | `directory.sources.<name>` | `{}` | `hr_settings()` in `src/directory/sources/hr.py` |
+| Working hours (Monday to Friday in the addressee's time zone) after which an unanswered agent question to the agent's owner goes to the agent's backup, then up the owner's manager line, while `features.people` is on. Editable in Instance settings, read on every call | — | `people.handover_after_hours` | `4` | `get_value("people", "handover_after_hours")` in `src/agent_tasks/handover.py` |
+| Groups (names or ids) whose members the People section leaves out while `features.people` is on: they are not listed by `GET /api/directory/people`, not counted by `GET /api/directory/units`, and `GET /api/directory/person` about them answers `404 directory_person_not_found` to everyone else; their own card carries `hidden_from_listing: true`. For external guests, for example. Editable in Instance settings, read on every call | — | `people.hidden_groups` | `[]` | `get_value("people", "hidden_groups")` in `src/people/hidden.py` |
+| Groups (ids or exact Group Keys) that the People section does not show while `features.people` is on: they are not listed by `GET /api/directory/groups`, not shown as chips on a person, and `GET /api/directory/groups/{group_id}` answers `404 people_group_not_found` for them; an admin with admin rights active still sees them marked `unlisted`. Their members stay listed, unlike `people.hidden_groups`. Editable in Instance settings, read on every call | — | `people.unlisted_groups` | `[]` | `get_value("people", "unlisted_groups")` in `src/people/groups.py` |
 | Stack membership mode (auto-membership vs. the classic subscribe model); an explicit `false` still wins over the default | `AGNES_STACK_AUTO_MEMBERSHIP` | `features.stack_auto_membership` | `true` (explicit `false` still wins) | `get_stack_auto_membership()` |
 | Analyst workspace folder name (`~/<name>`; ASCII letters, digits, `.`, `_` and `-` only, at most 64 — the install guide prints it unquoted in shell commands, so anything else is not used) | `AGNES_WORKSPACE_DIR_NAME` | `instance.workspace_dir` | derived from brand (non-alphanumerics stripped) | `get_workspace_dir_name()` |
 | The one word an analyst types to open that workspace — what `agnes init` installs as a launcher and what the install guide tells them to type. Derived, not configurable: the folder name stripped to lowercase alphanumerics, plus an `ai` suffix when the word would shadow a shell built-in or the `agnes`/`claude` binaries. Shared with the CLI via `src/launcher_word.py` | — (derived) | — (derived) | derived from the workspace folder name | `get_workspace_launcher_word()` |
 | Operator-injected HTML/JS blocks (analytics, widgets) | — | `instance.custom_scripts` | `[]` | `get_custom_scripts()` |
-| Hide individual `/login` feature cards (keys: `data`, `marketplace`, `mcp`, `memory`, `anywhere`; list or comma-string) | `AGNES_INSTANCE_HIDE_LOGIN_FEATURES` | `instance.hide_login_features` | `""` (nothing hidden) | `get_hidden_login_features()` |
 | Expose the authoring Studio (`/admin/studio*` incl. the admin moderation queue, plus the public suggestion API). `false` hides the nav/palette entries, redirects the routes home, and 403s the suggestion API. **Default flipped to `false`** when the admin cleanup retired the surface — the Library builders (`/library` → "+ New") do the same authoring jobs; the pages are intact, so `true` restores all of it | `AGNES_STUDIO_ENABLED` | `studio.enabled` | `false` | `get_studio_enabled()` |
 | Expose in-product news: the `/admin/news` editor, the `/news` reader, the `/home` "What's new" strip and their rail/palette entries. UI only — `/api/admin/news/*` keeps serving and a published version is preserved, so re-enabling restores the surface with its content | `AGNES_NEWS_ENABLED` | `features.news_enabled` | `false` | `get_news_enabled()` |
 | Expose Agnes features: the product pages that explain what Agnes can do (`/features`) and the timeline of what is new (`/features/whats-new`), reached from the Help menu, plus `/api/agnes-features*`. `false` makes the pages and the API answer 404 and Help keeps pointing at the documentation and the changelog. See [`feature-flags.md`](feature-flags.md) | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
-| Expose workflows: write, validate, save and read declarative workflows stored as Artifacts, through `/api/workflows*`, `agnes workflow` and the `workflow_*` MCP tools. `false` makes every route answer 404 and hides the tools. See [`workflows.md`](workflows.md) | — | `features.agent_workflows` | `false` | `src.workflows.exposure.visible()`; works: `get_agent_workflows_works()` |
-| Run workflows without showing them: the engine, schedules, actions and signed triggers work while `features.agent_workflows` is off. Non-admins get 404 on every workflow surface; admins see only Instance Workflows and may create and operate them. See [`workflows.md`](workflows.md#engine-only-agent_workflows_engine) | — | `features.agent_workflows_engine` | `false` | `src.workflows.exposure.mode()` |
-| Expose private My labels on apps, shared with the labels on pages: `PUT /api/data-apps/{slug}/labels`, `GET /api/data-apps/labels`, `agnes app label`, the `data_app_label` MCP tool and the label chips, bar action and My labels section in the web app. Needs a Postgres-backed instance. `false` makes the label routes answer 404 `data_app_labels_disabled` and listed apps carry `my_labels: null`. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_labels_enabled` | `false` | `get_data_app_labels_enabled()` |
-| Expose Move to trash for apps: an owner or admin moves an app to trash instead of deleting it, restores it, or deletes it permanently, over the web, REST, the CLI and MCP. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a Postgres-backed instance. `false` makes the trash route, the trash list and the cleanup of apps in trash answer 404 `data_app_trash_disabled` or stay idle, and keeps only the permanent delete; apps already in trash can still be restored or deleted by slug. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_trash_enabled` | `false` | `get_data_app_trash_enabled()` |
-| Expose owner alerts for apps: `GET\|PUT /api/data-apps/{slug}/alerts` and its Slack channel, webhook, test and delivery log routes, `agnes app alerts`, the `data_app_alert*` MCP tools and the Alerts section of an app's page. Needs a Postgres-backed instance. `false` makes those routes answer 404 `data_app_owner_alerts_disabled`, queues nothing and hides the section. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_owner_alerts_enabled` | `false` | `get_data_app_owner_alerts_enabled()` |
+| Expose workflows: write, validate, save and read declarative workflows stored as Artifacts, through `/api/workflows*`, `agnes workflow` and the `workflow_*` MCP tools, with every workflow capability: email, Jira, data and web reads, rework loops, other people's agents and phone calls, each of which still needs its own configuration (a mail relay, a connection, `voice.enabled` with Twilio). `false` makes every route answer 404 and hides the tools. See [`workflows.md`](workflows.md) | — | `features.agent_workflows` | `false` | `src.workflows.exposure.visible()`; works: `get_agent_workflows_works()` |
+| Run workflows without showing them: the engine, schedules, actions and signed triggers work while `features.agent_workflows` is off. Non-admins get 404 on every workflow surface; admins see only Service Workflows and may create and operate them. See [`workflows.md`](workflows.md#engine-only-agent_workflows_engine) | — | `features.agent_workflows_engine` | `false` | `src.workflows.exposure.mode()` |
+| Let agents read hosted data apps through their declared views and actions, open a hosted app inside Agnes at `/apps/view/{slug}` (the page frames the app, with the Ask Agnes bar and its side panel) and pin an app or one page of it to the left rail (`/api/nav-pins`). `false` makes the API routes answer 404 `agent_data_app_access_disabled`, the in-Agnes page show Not found, and hides the entry points. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_data_app_access` | `false` | `get_agent_data_app_access_enabled()` |
 | Minutes during which a repeat of the same app error, failed wake or failed deploy with the same error alerts Telegram, Slack and webhooks only once; a failed deploy still reaches the Agnes bell every time while the bell is on for the app. Whole minutes from 1 to 10080; anything else falls back to the default. See [`feature-flags.md`](feature-flags.md) | — | `data_apps.alerts.cooldown_minutes` | `60` | `get_data_app_alert_cooldown_minutes()` |
 | How many test alerts an app owner can send per app per hour. Whole numbers from 1 to 1000; anything else falls back to the default | — | `data_apps.alerts.tests_per_hour` | `10` | `get_data_app_alert_tests_per_hour()` |
-| Expose workflow rework loops: a `rework` block that returns a workflow to its start when an approval inside it is rejected, and the `agent(...) or person(...)` approval. `false` refuses definitions that use them and holds runs that already contain one. Needs `features.agent_workflows`. See [`feature-flags.md`](feature-flags.md) | — | `features.workflow_rework_loops` | `false` | `switch_value("workflow_rework_loops")` |
-| Workflow email: let a workflow send an email from the instance's mail relay in a named person's name after that person approves the exact text, and read the direct replies from the instance's technical reply mailbox. `false` removes the `email.send` and `email.find_replies` actions. Needs `features.agent_workflows` and a configured mail relay. See [`feature-flags.md`](feature-flags.md) | — | `features.workflow_email_send` | `false` | `switch_value("workflow_email_send")` |
 | Reply address for workflow emails: an address containing `{token}`, such as `agnes-replies+{token}@example.com`, delivered to the reply mailbox. Empty: no reply address, replies cannot be read | — | `workflows.email_reply_address_template` | empty | `get_value("workflows", "email_reply_address_template")` |
 | Trusted `authserv-id` of the reply mailbox's mail server: a reply is accepted only when the topmost `Authentication-Results` header with this id reports `dmarc=pass`. Empty: no reply is accepted | — | `workflows.email_trusted_authserv_id` | empty | `get_value("workflows", "email_trusted_authserv_id")` |
 | Reply mailbox credentials (IMAP host, port, username, password, folder), a write-only vault secret `workflows/reply_mailbox` set with `agnes workflow reply-mailbox set|check|clear` or `PUT /api/admin/workflows/reply-mailbox` | — | vault `workflows/reply_mailbox` | unset | `system_secrets_repo().get("workflows/reply_mailbox")` |
-| Let a person lend one of their agents, by consent, to run or approve named steps of one workflow; activation copies it into an agent of the workflow's owner. `false` makes a workflow that uses another person's agent not ready and stops its steps and approvals. See [`workflows.md`](workflows.md) | — | `features.workflow_shared_agents` | `false` | `switch_value("workflow_shared_agents")` |
-| Let workflows read data for their agents: a fixed query over catalog tables (`agnes.query`) and a search over a bound collection (`agnes.search_collection`), whose results reach an agent step as input. `false` makes both unknown to workflows. Needs `features.agent_workflows`. See [`feature-flags.md`](feature-flags.md) | — | `features.workflow_data_reads` | `false` | `switch_value("workflow_data_reads")` |
-| Let workflows read public web pages from domains they bind (`web.fetch`), whose text reaches an agent step as input. `false` makes the action unknown to workflows. Needs `features.agent_workflows`. See [`feature-flags.md`](feature-flags.md) | — | `features.workflow_web_reads` | `false` | `switch_value("workflow_web_reads")` |
-| Expose the workflow Jira action: `jira.create_issue` creates an issue in a Jira project through the Atlassian connection, with site, project and issue type fixed by a `jira_project` binding. Needs `features.agent_workflows`. `false` removes the action from the contract list and makes definitions that use it invalid. See [`feature-flags.md`](feature-flags.md) | — | `features.workflow_jira_actions` | `false` | `get_workflow_jira_actions_enabled()` |
-| Workflow phone calls: the `phone.call` action has an agent ring an allowed number and ask fixed questions after a person approves the exact call. `false` removes the action and places no new call; calls already placed finish. Needs `features.agent_workflows`, `voice.enabled` and the voice secrets. See [`feature-flags.md`](feature-flags.md) | — | `features.workflow_phone_calls` | `false` | `switch_value("workflow_phone_calls")` |
 | Expose metric governance: metric approvals and owners, the Metrics catalog (`/metric-catalog`) and verified numbers from metrics in Artifacts. `false` makes the catalog pages and the approval and owner APIs answer 404 and restores the `All metrics` tab of `/semantic-layer`. See [`feature-flags.md`](feature-flags.md) | — | `features.metric_governance_enabled` | `false` | `get_metric_governance_enabled()` |
 | Expose the company decision log: binding decisions recorded by people with decision rights on a memory domain and delivered to agents as authority. `false` makes the decision API answer 404 and hides the `decisions_list` and `decision_get` MCP tools. Postgres-only. See [`feature-flags.md`](feature-flags.md) | — | `company_decisions.enabled` | `false` | `get_company_decisions_enabled()` |
 | Largest size, in tokens, of the company decisions file delivered to an agent (`.claude/rules/km_decisions.md`). Decisions that do not fit are listed by title, then counted. Clamped to 500 to 50000 | — | `company_decisions.bundle_token_budget` | `4000` | `get_company_decisions_bundle_token_budget()` |
@@ -352,30 +359,28 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose the paste-a-SKILL.md publish page (`/admin/contribute-skill`), the landing target for an external "Load skill to Agnes" button. While off, the page redirects home, so a stale external button cannot publish past it; the Library's skill builder is the supported path | `AGNES_CONTRIBUTE_SKILL_ENABLED` | `features.contribute_skill_enabled` | `false` | `get_contribute_skill_enabled()` |
 | Expose the Moderation & Trust hub (`/admin/store`) and its nav + palette entries. Its three zones each have a nearer door — Submissions is its own nav row, curation is `/admin/marketplaces`, verification has `store.verification_enabled` — so the page was a landing spot for links already in the column. UI only: the store APIs and `/api/admin/share-requests*` keep serving | `AGNES_STORE_MODERATION_ENABLED` | `features.store_moderation_enabled` | `false` | `get_store_moderation_enabled()` |
 | Expose the unattended ANALYST onboarding layer: the three guided coach-mark tours (the welcome walkthrough on `/chat`, the `/agents` and Connect cards) and the analyst checklist card in the rail foot, with its popover, its replay control and the Help menu's "Restart getting started" entry. **On by default** — a kill switch for a surface every instance already has, so an upgrade changes nothing. The ADMIN setup chain is a separate card and stays. UI only: `/api/chat/journey` keeps serving and keeps recording steps, so re-enabling resumes every user where they were. The chat's greeting and the empty-Stack data-package recommendation are outside the switch | `AGNES_ONBOARDING_ENABLED` | `features.onboarding_enabled` | `true` | `get_onboarding_enabled()` |
-| Show the Home page at `/dashboard` and its rail item: what needs you, your agents' reports, recent chats and artifacts, and pinned live-data numbers. The sidebar then also leads with one "Ask or search" field in place of New chat and Search, groups its rows, and moves Wallet into the account menu. Off: `/dashboard` redirects to Chat (or the Library without a chat grant) and `/api/me/home/*` answers 404. Pins and layouts need a Postgres-backed instance. See [`feature-flags.md`](feature-flags.md) | — | `features.home_dashboard_enabled` | `false` | `get_home_dashboard_enabled()` |
+| Show the Home page at `/dashboard` and its rail item: what needs you, your agents' reports, recent chats and artifacts, and pinned live-data numbers. With Home enabled, Home comes first in the sidebar. One "Ask or search" field replaces New chat and Search. The sidebar groups its rows and moves Wallet into the account menu. Off: `/dashboard` redirects to Chat (or the Library without a chat grant) and `/api/me/home/*` answers 404. Pins and layouts need a Postgres-backed instance. See [`feature-flags.md`](feature-flags.md) | — | `features.home_dashboard_enabled` | `false` | `get_home_dashboard_enabled()` |
 | Give named agents a glass-bot look: a colour and shape that tell them apart, chosen by Agnes and changeable by the owner. Off: the avatar routes answer 404 and agent payloads carry no `avatar`. Needs agent profiles on: while they are off, avatars keep the classic style. Owner choices are stored on Postgres only. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_glass_avatars_enabled` | `false` | `app.agent_looks.avatars_enabled()` |
 | Show the "What Agnes knows" map of the Knowledge Graph at the top of the Library's All view. Needs `graph` on; hides itself while the graph is empty. UI only. See [`feature-flags.md`](feature-flags.md) | — | `features.library_knowledge_map` | `false` | `get_library_knowledge_map_enabled()` |
 | Fold Apps into Artifacts: `/apps` opens Artifacts filtered to apps, the Apps sidebar row hides, and Artifacts gets Kind and Hosting filters. Needs Artifacts and data apps on. Off: `/apps` keeps its own page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifacts_apps_merged_enabled` | `false` | `get_artifacts_apps_merged_enabled()` |
 | Show the Plugins page for skills, plugins and connections, with the Library keeping data and knowledge; old Library and `/marketplace` links open Plugins. Ignored while `named_browse_destinations` is on. Off: `/plugins` opens the Library. See [`feature-flags.md`](feature-flags.md) | — | `features.plugins_destination_enabled` | `false` | `get_plugins_destination_enabled()` |
 | Show Knowledge in the menu, with definitions, decisions and company memory in one place and the Library slimmed to data and files; old Decisions, Memory and Semantic layer links open the matching tab. Off: `/knowledge` is not reachable. See [`feature-flags.md`](feature-flags.md) | — | `features.knowledge_enabled` | `false` | `get_knowledge_enabled()` |
-| Resolve Inbox items in place with Undo and keyboard keys, show a Today digest of agent runs (`GET /api/v1/agent-runs/recent`) and offer one-click fixes on a failed run card. Off: Inbox and Agents behave as before and the recent-runs endpoint answers 404. See [`feature-flags.md`](feature-flags.md) | — | `features.agents_inbox_next_enabled` | `false` | `get_agents_inbox_next_enabled()` |
-| Show the "Discuss in Agnes" header menu item on a hosted data app's detail page and gate the matching `data-app-discuss` chat profile. Off: the menu item is hidden and the profile 404s. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_discuss_chat_enabled` | `false` | `get_data_app_discuss_chat_enabled()` |
 | Open artifacts in the in-app viewer (a slim bar, the page on a full canvas, Comments and Details beside it, a settings sheet) and offer the web editor's entry from it. Off: an artifact opens on the classic detail page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifact_viewer` | `false` | `get_artifact_viewer_enabled()` |
-| Store the git access token of a private-repository semantic source in the vault, on the source or with `agnes admin semantic source set-secret`, instead of naming a server environment variable. Off: only `config.token_env` gives a source a credential. See [`feature-flags.md`](feature-flags.md) | — | `features.semantic_source_vault_token_enabled` | `false` | `app.instance_config.get_semantic_source_vault_token_enabled()` |
+| Store the git access token of a private-repository semantic source in the vault, on the source or with `agnes admin semantic source set-secret`, instead of naming a server environment variable. Off: only `config.token_env` gives a source a credential. See [`feature-flags.md`](feature-flags.md) | — | `features.semantic_source_vault_token_enabled` | `true` | `app.instance_config.get_semantic_source_vault_token_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
-| Confirm an action whose success the page declares (`meta.success` on a mutation) with a short success message. Off: no message, as before. See [`feature-flags.md`](feature-flags.md) | — | `features.mutation_success_toast` | `false` | `get_mutation_success_toast_enabled()` |
 | Show an app's state in Admin → Apps with the shared status marks; a running app stays unmarked. Off: the coloured state badges. See [`feature-flags.md`](feature-flags.md) | — | `features.admin_apps_status_marks` | `false` | `get_admin_apps_status_marks_enabled()` |
 | Show each waiting proposal's check result on Brain › Learned and offer Approve there only on verified ones; Review stops leading with Approve on failed or unchecked proposals. Off: one-click Approve on every waiting proposal. See [`feature-flags.md`](feature-flags.md) | — | `features.learned_check_results` | `false` | `get_learned_check_results_enabled()` |
 | Let people edit their watch channels: Edit on My watches, and a new receiver URL for a URL channel through the API, CLI and MCP (the channel keeps its id, watches and signing secret). Off: no Edit, and a new URL answers `409 watch_channel_edit_disabled`. See [`feature-flags.md`](feature-flags.md) | — | `features.watch_channel_edit` | `false` | `get_watch_channel_edit_enabled()` |
 | Show an agent you have not talked to yet its greeting and suggested first prompts instead of an empty page. Off: the empty page. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_first_prompts` | `false` | `get_agent_first_prompts_enabled()` |
 | Show the Agents page as one flat list: Agnes first with her own conversation, then your agents by their newest message or finished run, with a last-message preview, an unread dot and mark as unread, rename and delete in a row menu. Off: the grouped list with views and filters. See [`feature-flags.md`](feature-flags.md) | — | `features.simple_agents_list` | `false` | `get_simple_agents_list_enabled()` |
-| Show a narrow panel of small collapsible cards beside an agent's chat on the Agents page, with an About card whose fields save as you leave them (Undo). Off: the wider tabbed panel. See [`feature-flags.md`](feature-flags.md) | — | `features.compact_agent_panel` | `false` | `get_compact_agent_panel_enabled()` |
-| Keep agent work in the main chat: one progress line that replaces itself while the agent works and one summary line when it is done, no step list; on the Agents page your own agent's side panel opens closed with no Runs tab. Off: the step group and the Runs tab work as before. See [`feature-flags.md`](feature-flags.md) | — | `features.inline_agent_output` | `false` | `get_inline_agent_output_enabled()` |
+| Retire the agent builder, together with `agent_chat_setup` (no effect while that is off): + creates a New agent that asks for its job and names itself after it, the agent panel edits the name, schedules and data, templates and the builder are gone (the rest is changed by asking the agent); old builder links open the agent's chat. Off: the agent builder as before. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_builder_retired` | `false` | `get_agent_builder_retired()` |
 | Expose the Agnes features pages — what Agnes can do and what is new, reached from the Help menu — and their API (`/api/agnes-features*`). **Off by default.** Off: the pages and the API answer 404 and the Help menu keeps pointing at the documentation and the changelog | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
 | Answer the public inbound agent-trigger endpoint (`POST /api/v1/triggers/{trigger_id}/fire`), which starts an unattended agent run from a signed webhook without any session credential. **Off by default** for that reason; while off every fire URL answers `404`, and owners can still create and manage triggers. Needs the Postgres app-state backend and `AGNES_VAULT_KEY`. See [`agents.md`](agents.md) → *Inbound triggers* | `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED` | `agents.inbound_triggers.enabled` | `false` | `get_agent_inbound_triggers_enabled()` |
 | Allowed MCP OAuth redirect-URI prefixes, read on every registration, authorization and consent submission. Absent uses the built-in Claude, VS Code, ChatGPT, Cursor, Google Antigravity, Gemini Enterprise and Vertex AI Search callback list; an explicit list replaces it, and `[]` permits only loopback; a value that is not a list also permits only loopback. Scheme, host and port must match; a path ending in `/` admits paths with that prefix, other paths match exactly. HTTP(S) loopback (`127.0.0.1`, `::1`, `localhost`, any port and path) is always allowed. Editable live in `/admin/server-config`. | none | `mcp.oauth_redirect_uri_allowlist` | built-in callback list | `get_mcp_oauth_redirect_uri_allowlist()` |
-| Expose the user-facing MCP connector surface (`/me/ai-connector`, `/mcp-connect`, and the MCP tab of `/home#connect`, plus their nav/palette entries). `false` hides all of them — for a VPN/intranet-only instance whose cloud-side MCP clients can never reach the endpoint. UI only: the MCP protocol endpoints (`/api/mcp/http`, `/api/mcp/sse`) keep serving in-network clients regardless. See [`DEPLOYMENT.md`](DEPLOYMENT.md) | `AGNES_MCP_CONNECTOR_UI_ENABLED` | `mcp.connector_ui_enabled` | `true` | `get_mcp_connector_ui_enabled()` |
+| Show setup for MCP clients that reach Agnes from their vendor's cloud (the Claude connector for claude.ai and Claude desktop, and ChatGPT). `false` hides only those, for a VPN/intranet-only instance they can never reach; in-network setups stay. UI only: the MCP protocol endpoints (`/api/mcp/http`, `/api/mcp/sse`) keep serving in-network clients regardless. See [`DEPLOYMENT.md`](DEPLOYMENT.md) | `AGNES_MCP_CONNECTOR_UI_ENABLED` | `mcp.connector_ui_enabled` | `true` | `get_mcp_connector_ui_enabled()` |
+| Send people who haven't finished setup to the `/connect` page ("Use {brand} in your AI tool") after their first sign-in, instead of `/home#connect`. `false` (default): first sign-in lands on `/home#connect` as before | — | `features.connect_page` | `false` | `get_connect_page_enabled()` |
+| Use the saved ontology as a map when a Collection is searched: a question that names an ontology term, or one of its other names, is also searched with those names, the answer lists the terms used, and the workspace prompt names the vocabulary. Nothing is stored per passage and no document is read again when the ontology changes. `false` (default): Collections search ignores the ontology | — | `features.ontology_query_map` | `false` | `switch_value("ontology_query_map")` |
 | Colour/font override block. Recolors both the legacy `--*` variable family AND, for known keys (`primary`, `background`, `surface`, `border`, `text_primary`, `text_secondary`, `success`, `warning`, `error`), the matching design-system `--ds-*` token — so it rebrands the "paper"/"navy"/"dark" surfaces too, not just the pre-redesign chrome. See `THEME_CSS_VAR_MAP` in `app/instance_config.py` for the full key-by-key mapping | — | `theme` | `{}` | `get_theme()` / `get_theme_css_overrides()` |
 
 ### Onboarding & `/home`
@@ -385,7 +390,6 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Landing route after auth (`/home` vs `/dashboard`) | `AGNES_HOME_ROUTE` | `instance.home_route` | `/dashboard` | `get_home_route()` |
 | Offer the org-verification axis on the store/marketplace (Verify / Request changes / Request verification + the Verified marker). Off means the whole vocabulary is hidden — publisher attribution still carries accountability — and every user-authored item stays at Community with no admin action able to move it. | — | `store.verification_enabled` | `false` | `get_store_verification_enabled()` |
 | Require an MCP source's `url` to be https to a public, resolvable address. Off by default, which is **not** unguarded: link-local/metadata, multicast and reserved addresses, and cleartext http to a public address, are refused either way. What the default permits is a source on an internal address — an organization's own tool server, a developer's localhost — because those are ordinary deployments. Turn on for instances that only ever talk to third-party MCP services; it makes an intranet source unconfigurable. | `AGNES_MCP_SOURCE_URL_STRICT` | `mcp.source_url_strict` | `false` | `get_mcp_source_url_strict()` |
-| Enforce the DNS-free half of the MCP source url policy every time an http/sse MCP source is dialed with a credential (tool calls, scheduled materialize, admin introspection, an analyst's connection test), not only when a source is configured (#1216). On by default. A source listed as `would_refuse` in the `url_policy_verdict` column of the admin MCP source list fails at call time and is logged as a WARNING at startup; fix its url. Private, loopback and hostname urls are not affected. Turning this off restores the unenforced behaviour. | `AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE` | `mcp.source_url_runtime_enforce` | `true` | `get_mcp_source_url_runtime_enforce()` |
 | Show the "turn on auto-accept mode" install block | `AGNES_HOME_SHOW_AUTOMODE` | `instance.home.show_automode` | `true` | `get_home_automode_visibility()` |
 | Show the homepage status frame (sync/sessions/tokens) | `AGNES_HOME_SHOW_STATUS_FRAME` | `instance.home.show_status_frame` | `true` | `get_home_status_frame_visibility()` |
 | Operator-authored Overview HTML on `/home` | `AGNES_INSTANCE_OVERVIEW` | `instance.overview` | `""` (hidden) | `get_instance_overview()` |
@@ -405,21 +409,31 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Knob | Env override | `instance.yaml` path | Default | Resolver |
 |------|--------------|----------------------|---------|----------|
 | Data source type (`keboola`/`bigquery`/`local`) — the one knob in this table where the overlay wins over env, not the reverse (D1 residual, 2026-08) | `DATA_SOURCE` (fallback only, consulted when `data_source.type` is unset) | `data_source.type` | `local` | `get_data_source_type()` |
-| Public base URL (used by Slack bot to mint **absolute** `/slack/bind` magic-link + `/chat` deep links — request-less code paths can't synthesize a base URL otherwise) | `PUBLIC_URL` | `server.public_url` | `AGNES_BASE_URL`, then `SERVER_URL`, each only as an absolute `http(s)://` URL (a bare `host:port` is skipped); unset when none applies (links degrade to root-relative) | `get_public_url()` |
+| Public base URL (used by Slack bot to mint **absolute** `/slack/bind` magic-link + `/chat` deep links — request-less code paths can't synthesize a base URL otherwise; also the issue-report links in operator notifications and the issue connector API, which fall back to the request's host only when this is unset) | `PUBLIC_URL` | `server.public_url` | `AGNES_BASE_URL`, then `SERVER_URL`, each only as an absolute `http(s)://` URL (a bare `host:port` is skipped); unset when none applies (links degrade to root-relative) | `get_public_url()`; issue-report links use `get_public_link_base()`, the first source that is an absolute `http(s)` URL |
+| Gateway process origin for a process without the gateway role: its MCP tools' calls to gateway paths go there | — | `server.gateway_url` | unset: `agent_ask` goes to the public URL, other calls stay local; unused on a process that holds the gateway role | `app.roles.gateway_origin()` |
 | Inbound Slack transport (`http`/`socket`) | `SLACK_TRANSPORT` | `chat.slack.transport` | `http` | `get_slack_transport()` |
-| Chat LLM platform (`anthropic`/`vertex`/`gateway`/`main`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai); gateway (behind the `chat_llm_gateway` switch) sends chat to an Anthropic-compatible gateway the instance's owner runs, see [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway); main (set only while `ai_settings_redesign` is on) sends chat to the `ai:` main provider when it is Anthropic or Vertex, with its key or its `ai.vertex.*`, see [`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
+| Chat LLM platform (`anthropic`/`vertex`/`gateway`/`main`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai); gateway sends chat to an Anthropic-compatible gateway the instance's owner runs, see [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway); main (set only while `ai_settings_redesign` is on) sends chat to the `ai:` main provider when it is Anthropic or Vertex, with its key or its `ai.vertex.*`, see [`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
 | Vertex GCP project for chat (required when `chat.llm.provider: vertex`; pinned server-side by the broker) | — | `chat.llm.vertex.project_id` | unset | `load_chat_config()` |
 | Vertex region for chat (`global` or a specific region; required when `chat.llm.provider: vertex`) | — | `chat.llm.vertex.region` | unset | `load_chat_config()` |
 | Chat LLM gateway address (required when `chat.llm.provider: gateway`): the Anthropic-compatible base URL before `/v1/messages`, its host on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`; its key is the vault row `chat/llm_gateway/api_key` (`agnes admin ai-key set --chat-gateway`), never part of the configuration. Read on every call | — | `chat.llm.gateway.base_url` | unset | `app/chat/llm_gateway.py::resolve()` |
-| Vertex model for the chat CLI's background work (reading a web page it fetched and the like), e.g. `claude-haiku-4-5@20251001`; blank keeps the CLI's default `claude-sonnet-4-5@20250929`, which answers 404 in a project that has not enabled it. Read when a chat session starts; editable in `/admin/server-config` | — | `chat.vertex_background_model` | blank | `vertex_background_model()` |
+| Named provider chat's Claude calls use as its LLM gateway (with `chat.llm.provider: gateway`): the name of an `openai_compat` entry in `ai.providers` that sets `anthropic_base_url`; chat then uses that address and the provider's own key, and `chat.llm.gateway.base_url` and the chat gateway key are not used. Read on every call | — | `chat.llm.gateway.provider` | unset | `app/chat/llm_gateway.py::resolve()` |
+| Vertex model for the chat CLI's background work (reading a web page it fetched and the like), e.g. `claude-haiku-5-5`; blank uses the latest Haiku (the CLI's own default, `claude-sonnet-4-5@20250929`, answers 404 in a project that has not enabled it). Read when a chat session starts; editable in `/admin/server-config` | — | `chat.vertex_background_model` | blank | `vertex_background_model()` |
 | Allowed login email domains | — | `auth.allowed_domain` | `[]` | `get_allowed_domains()` |
+| Who confirms an admin's CLI elevation (`agnes auth elevate`): `browser` approves it on a page in a signed-in browser session, `self` needs only the CLI sign-in (and also allows the 90-day `agnes init --as-admin` token), `off` refuses (an unquoted YAML `off`, read as false, counts as `off`). An unknown value counts as `browser`. Read on every call | — | `auth.cli_elevation` | `browser` | `app.api.cli_auth.elevation_mode()` |
+| Longest elevation the server grants, in minutes, clamped to 5-1440. Read on every call | — | `auth.cli_elevation_max_minutes` | `1440` | `app.api.cli_auth.max_elevation_minutes()` |
 | Full auth block | — | `auth` | `{}` | `get_auth_config()` |
 | SSRF allowlist — hostnames exempt from the private/reserved-network guard on **all** admin URLs routed through the shared validator (marketplace + initial-workspace clone URLs, Keboola `stack_url`, server-config URL fields), not just clone URLs; use for an internal git host on a private network (e.g. on-prem GitHub Enterprise). List or comma-string. Empty = guard fail-closed. | `AGNES_SSRF_ALLOWED_HOSTS` | `security.ssrf_allowed_hosts` | `""` (fail-closed) | `get_ssrf_allowed_hosts()` |
-| Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`, `credential_refresh_days`, `credential_expiry_warning_days`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
+| Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `home_number_refresh_minutes`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`, `credential_refresh_days`, `credential_expiry_warning_days`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
 
 Hosted-app credentials expire after 365 days. `data_apps.credential_refresh_days` (default 30) sets the renewal window; `data_apps.credential_expiry_warning_days` (default 14) sets the audit-only warning window for credentials that were not rotated. Both are integers clamped to 1–364 days, read on every call and editable in `/admin/server-config`. Automatic redeploy renews only internal non-draft apps whose `agnes-live` branch still points at the deployed commit; drafts, external-repo and linked apps are excluded.
 
-`data_apps.trash_retention_days` (default 30, `0` = never, read on every run) is how long an app stays in trash before the daily cleanup deletes it permanently and frees its slug; the cleanup never deletes the data the app collected and only runs while `features.data_app_trash_enabled` is on. Change it in the admin server settings, no restart needed. See [`feature-flags.md`](feature-flags.md).
+The Code tab limits are `data_apps` keys read on every call, editable in `/admin/server-config`: `code_open_max_bytes` (default 524288, the largest file opened as text), `code_tree_max_entries` (default 5000, files listed before the tree is cut), `code_upload_max_file_bytes` (default 5242880, one uploaded file), `code_upload_max_bytes` (default 26214400, one upload in total) and `code_upload_max_files` (default 500, files in one upload).
+
+`data_apps.max_apps_per_user` (default 3, 1–1000, read on every create and restore) is how many apps one person may own at once; drafts and apps in trash do not count and admins are not limited. Change it in the admin server settings, no restart needed.
+
+`data_apps.max_idle_timeout_s` (default 172800, 60–172800) is the longest idle timeout an app owner may choose, and the `data_app_owner_pause` switch (`features.data_app_owner_pause`, default `true`) is whether an owner may choose pause as the sleep mode; a paused app keeps its memory while asleep. An admin sets either on any app, and an app already above a lowered limit or already in pause mode keeps its setting. Both are read on every change and changed in the admin server settings, no restart needed. `data_apps.stop_paused_after_s` (default 14400, 0–172800) is how long an app asleep in pause mode keeps its memory before the idle sweep removes its container; its next visit starts it again, as in recreate mode, and 0 keeps paused apps paused. An app can carry its own value: an owner may set a shorter one, an admin any. It is read by every sweep and changed in the same server settings (**Free a paused app's memory after**).
+
+`data_apps.trash_retention_days` (default 30, `0` = never, read on every run) is how long an app stays in trash before the daily cleanup deletes it permanently and frees its slug; the cleanup never deletes the data the app collected and only runs on a Postgres-backed instance. Change it in the admin server settings, no restart needed. See [`feature-flags.md`](feature-flags.md).
 
 ### Connection ownership (`source_connections` vs `instance.yaml`)
 
@@ -447,10 +461,9 @@ See [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) for the pipeline these tune.
 | Guardrail block | `guardrails` | `{}` | `get_guardrails_config()` |
 | Pipeline enabled (operator intent) | `guardrails.enabled` | `true` | `get_guardrails_enabled()` |
 | LLM review model tier | `guardrails.review_model` | `haiku` | `get_guardrails_review_model()` |
-| Large-path total byte budget (65536 to 2952000) | `guardrails.review_max_bytes` | `262144` (256 KiB) | `get_guardrails_review_max_bytes()` |
-| Large-path per-file head bytes (8192 to 2952000) | `guardrails.review_per_file_max_bytes` | `65536` (64 KiB) | `get_guardrails_review_per_file_max_bytes()` |
-| Large-path file omission threshold (262144 to 2952000 bytes) | `guardrails.review_max_file_bytes` | `262144` (256 KiB) | `get_guardrails_review_max_file_bytes()` |
+| LLM review byte budget (65536 to 2952000) | `guardrails.review_max_bytes` | `262144` | `get_guardrails_review_max_bytes()` |
 | Per-submitter blocked-row quota / day | `guardrails.blocked_quota_per_day` | `50` | `get_guardrails_blocked_quota_per_day()` |
+| Dry-run LLM reviews per user / hour | `guardrails.dryrun_reviews_per_hour` | `30` | `get_guardrails_dryrun_reviews_per_hour()` |
 | Blocked-bundle byte TTL (days) | `guardrails.blocked_bundle_ttl_days` | `30` | `get_guardrails_blocked_bundle_ttl_days()` |
 | Stuck-review reaper grace (seconds) | `guardrails.stuck_review_grace_seconds` | `1800` | `get_guardrails_stuck_review_grace_seconds()` |
 | Min description chars | `guardrails.min_description_chars` | `60` | `get_guardrails_min_description_chars()` |
@@ -461,17 +474,6 @@ See [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) for the pipeline these tune.
 | Skill-lint duplicate candidate count | `guardrails.lint_duplicate_top_n` | `5` | `get_lint_duplicate_top_n()` |
 | Skill-lint audit min interval (hours) | `guardrails.lint_audit_min_interval_hours` | `144` | `get_lint_audit_min_interval_hours()` |
 
-The three review byte limits apply only with `features.store_review_gates` on.
-They are read on every review and are editable in `/admin/server-config`
-without a restart. The total budget also respects the smaller context window
-of the first review and its second opinion. At approximately 3 bytes/token,
-the 1,000,000-token Haiku/Sonnet/Opus 5.5 context leaves
-`(1000000 - 6000 response - 10000 prompt overhead) * 3 = 2952000` bytes.
-The overhead reserve covers the system prompt, JSON schema and framing.
-A 200,000-token model, or one with an unknown context window, reduces the
-effective total to 552000 bytes. The default total stays at 256 KiB.
-The switch-off path retains its 50 KiB total, 8 KiB head and 256 KiB file limit.
-
 ### Collections search
 
 See `src/ingest/retrieval.py`'s module docstring for the hybrid
@@ -480,8 +482,9 @@ lexical+vector ranking this bounds.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Max chunks ranked per `GET /api/collections/search` (or the `/api/knowledge/search` chunk leg) request | `collections.search_max_chunks` | `25000` | `get_collections_search_max_chunks()` |
-| Minimum content-word score for a passage (needs `features.knowledge_search_relevance_floor`) | `knowledge.retrieval.min_lexical` | `0.3` | `_float_setting("min_lexical")` in `src/ingest/retrieval.py` |
-| Minimum cosine for a passage (needs `features.knowledge_search_relevance_floor`) | `knowledge.retrieval.min_cosine` | `0.58` | `_float_setting("min_cosine")` in `src/ingest/retrieval.py` |
+| Words the second, any-word pass of a Collections search may use, longest first (Postgres only; each word adds one scan to that pass). The default, 8, uses the first eight different words of the question; a lower number, at least 1, keeps the longest of its first 64 different words; common filler words are left out in both cases. Applies to every search that uses the Collections index, including the documents gathered for monitored indicators. Editable in `/admin/server-config` | `collections.search_any_term_max_terms` | `8` | `_any_term_cap()` in `src/repositories/corpus_chunks_pg.py` |
+| Minimum content-word score for a passage | `knowledge.retrieval.min_lexical` | `0.3` | `_float_setting("min_lexical")` in `src/ingest/retrieval.py` |
+| Minimum cosine for a passage | `knowledge.retrieval.min_cosine` | `0.5` for `bge-m3`, `0.58` for `bge-small` | `_float_setting("min_cosine")` in `src/ingest/retrieval.py` |
 
 Above the cap, the search runs over a SQL-side lexical prefilter + `LIMIT`
 instead of every chunk in the caller's accessible collections, and the
@@ -497,8 +500,15 @@ Semantic artifact search (rollout switch `better_search`, see
 [`artifacts.md`](artifacts.md)) calls two model servers, typically vLLM on the
 instance's own network. All keys live in the `search:` section, are editable in
 `/admin/server-config` (Integrations → Artifact search) and are read on every
-call through `src/artifacts/search_models.py`. With `search.embeddings.url` or
-`.model` empty, search stays word matching. Both URLs must name a host in
+call through `src/artifacts/search_models.py`. With `search.embeddings.url` and
+`.model` both empty, search ranks by meaning with the model built into the image
+(`search.embeddings.builtin_model`: `bge-small`, 384 dimensions and English only, or `bge-m3`, 1024 dimensions and many languages, about 10 times slower on a CPU; unset, it is `bge-small` while the rollout switch `bge_m3_default` is off and `bge-m3` once it is on; on the CPU; re-ranking only when
+`search.reranker.*` is set); with only one of the two set, search stays word matching.
+The same source (the endpoint when `url` and `model` are set, else the built-in model) embeds Collections and artifacts, so one instance runs one model for them. Collections follow the endpoint with no switch (on an instance that already holds vectors of the built-in model, after the endpoint's vectors are filled in, see below); only artifact search waits for `better_search`. Personal and derived text (notes in the knowledge repository, corporate memory, session analysis) is always embedded by the built-in model in the process, so it never leaves the instance; with an endpoint of another vector length those vectors are not comparable with Collections vectors, which is intended. Changing
+`builtin_model` builds the vectors of the new model in the background beside the stored ones; search keeps using the stored model until every source (Collections chunks, corporate memory notes, artifact sections and session facets) holds the new model's vectors, then switches in one step and drops the old vectors. The old Collections chunk and note vectors go in batches of 2000 rows, for about 20 s per run of the Collections embedding job and with the same rest between runs, and only for a text that already has its new vector, starting with the first run of the job after the switch is a minute old, so that a process holding the old model for up to 30 s does not lose its vectors; the freed space is reused by Postgres after vacuum, and the files shrink only after a `VACUUM FULL` or a rewrite of the table; the job records when it is done, so an idle instance pays two small reads per run. Switching back to the old model before that point keeps the old vectors and discards the partial new ones; switching back after it embeds the old model again from the start. Setting a custom embeddings endpoint (`embeddings.url` and `.model`) on an instance whose Collections vectors come from the built-in model works the same way for Collections: search and new uploads keep the built-in model while the Collections embedding job sends the stored chunks to the endpoint, in id order, from a saved position, and stores the new vectors beside the old ones; Collections switch when a whole pass finds at most 2000 chunks left to embed, and the job then waits ten minutes and keeps going until a pass finds none. Nothing is overwritten or deleted, so clearing `embeddings.url` and `.model` returns Collections to the built-in vectors at once (chunks that have none are embedded again by the built-in model, in the background), and chunks added or ingested again during the last pass rank by words only until the job reaches them. Artifacts do not wait: they follow the endpoint at once, and notes, session analysis and corporate memory stay on the built-in model. An instance without the built-in model, with no stored built-in vectors, or that already used an endpoint switches at once. Changing the endpoint's model or revision at the same vector length embeds nothing again; another length switches at once and the job embeds the chunks again. Before an instance with more than a million chunks gets an endpoint, see [Moving Collections to a model server](DEPLOYMENT.md#moving-collections-to-a-model-server). On the CPU the background jobs work in small steps and leave the CPU to the app between them: Collections chunks are embedded 8 at a time in runs of up to 60 s, each followed by a rest that keeps the CPU seconds used (run time times the encoder threads) to `search.embeddings.background_cpu_percent` of one CPU on average (default 25, so a rest of three times a one-thread run), artifact sections are indexed in runs of about 120 s with the same rest before the next run, and a sweep asked for during that rest waits for it, and session analysis embeds for about 300 s per run (it stops when the next slice is expected, from the last one, to pass it). A large collection therefore needs hours to days on `bge-m3`, not minutes. Move to `bge-m3` one instance at a time and watch the CPU of the app container before the next.
+The frozen DuckDB backend always uses `bge-small`.
+`search.embeddings.model_revision` also applies to the built-in model: change it after an
+image update that ships new weights under the same name, and artifacts are indexed again. Both URLs must name a host in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist `ai.base_url` uses, checked
 on save and before every call. The `vector` extension is optional: the
 migration creates it when it can; without it the section vectors are stored as
@@ -507,20 +517,39 @@ arrays and each app process ranks them in memory, up to
 
 | Knob | `instance.yaml` path | Default |
 |------|----------------------|---------|
+| Search model: a built-in model of the image (`bge-small` or `bge-m3`), or `keboola-gpu`, which is never stored here and instead copies the preset below into the endpoint and re-ranker settings | `search.embeddings.builtin_model` | empty: `bge-small`, or `bge-m3` with the switch `bge_m3_default` on |
+| Keboola GPU preset, written by whoever runs the server: `embeddings_url` and `embeddings_model` (required), `dimensions`, `reranker_url` and `reranker_model` (together or not at all), `reranker_prompt_template`, `timeout_ms`. Read when `keboola-gpu` is chosen, which also needs the rollout switch `keboola_gpu_search`; the copied values are recorded in `search.keboola_gpu_applied`, written by the server; the access key is the vault row `search/api_key`. See [Keboola GPU](admin/better-search-setup.md#keboola-gpu) | `search.keboola_gpu.*` | empty: the choice is greyed out |
+| Share of a CPU the background embedding of stored texts may use on the built-in model, 1 to 100 | `search.embeddings.background_cpu_percent` | `25` |
+| Maximum CPU share per background embedding job, 1 to 100. Up to two jobs can run at once. The floor is `background_cpu_percent`. After each run with no task waiting for CPU and no throttling, the share rises by 25 percentage points up to this ceiling. It returns to the floor on the first run with either kind of CPU pressure. Set both limits to the same value to keep the share fixed. | `search.embeddings.background_cpu_percent_max` | the floor (`25`) |
 | Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
 | Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |
 | Optional label of the model's weights; change it when new weights are served under the same name | `search.embeddings.model_revision` | empty |
-| Vector length; changing it, the model, the endpoint address or the revision re-indexes every artifact | `search.embeddings.dimensions` | `1024` |
+| Vector length of an endpoint (the built-in model has 384 for `bge-small` and 1024 for `bge-m3`); changing it, the model or the revision re-indexes every artifact; changing only the endpoint address, or moving between an endpoint and the built-in model that has the same model name, vector length and revision, keeps the stored vectors | `search.embeddings.dimensions` | `1024` |
 | Wait for a query's embedding, milliseconds | `search.embeddings.timeout_ms` | `300` |
 | Sections per embeddings request while indexing | `search.embeddings.batch` | `32` |
-| Rerank endpoint (vLLM/Jina shape: `POST {model, query, documents: [str]}` answers `results: [{index, relevance_score}]`); empty skips re-ranking | `search.reranker.url` | empty |
+| Re-ranking model built into the image, on the CPU, used when the address and model below are empty (`none` or `minilm-multilingual`; about 0.75 s for 10 passages of 400 characters on 4 cores, so raise `search.deadline_ms` above 3000); an endpoint is faster and more accurate | `search.reranker.builtin_model` | `none` |
+| Rerank endpoint (vLLM/Jina shape: `POST {model, query, documents: [str]}` answers `results: [{index, relevance_score}]`); with the model empty too, the built-in model above or no re-ranking | `search.reranker.url` | empty |
 | Rerank model, for example `BAAI/bge-reranker-v2-m3` or `Qwen/Qwen3-Reranker-4B` | `search.reranker.model` | empty |
 | Prompt wrapping: `none`, or `qwen3` for Qwen3 rerankers | `search.reranker.prompt_template` | `none` |
-| Wait for re-ranking, milliseconds | `search.reranker.timeout_ms` | `800` |
-| Results re-ranked | `search.reranker.top_n` | `20` |
-| Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` |
+| Wait for re-ranking, milliseconds | `search.reranker.timeout_ms` | `800` (`2000` for the built-in model) |
+| Results re-ranked | `search.reranker.top_n` | `20` (`10` for the built-in model) |
+| Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` (`400` for the built-in model) |
 | Whole semantic search budget, milliseconds; past it the search answers with word matching | `search.deadline_ms` | `1500` |
+| Failed calls in a row (1 to 100) to one model address before searches stop calling it and use words (the check `agnes admin search-models check` still calls it and shows the pause) | `search.breaker_failures` | `5` |
+| Seconds a paused model is skipped; then one call tries it again | `search.breaker_pause_seconds` | `30` |
 | Most sections held in the app's memory to rank by meaning on a database without the `vector` extension; above it the search answers with word matching | `search.memory_max_sections` | `200000` |
+| Lowest score, 0 to 1, a Nearby artifacts result needs to be shown (the share of the source it covers; a section's similarity at the section level); a value outside 0 to 1 is refused on save and ignored when read | `search.nearby_min_score` | `0.65` |
+| How similar two sections must be to count as copies of the same template text, 0.8 to 0.99 (section text starts with its document's title, so copies rarely reach 0.95); read on every indexing run | `search.nearby_template_similarity` | `0.90` |
+| In how many other artifacts a section needs a copy (at `search.nearby_template_similarity` or more) to count as template text, which Nearby artifacts ignores; from 2 to 2000, read on every indexing run | `search.nearby_template_min_artifacts` | `10` |
+
+To check the saved settings before the switch goes on, run `agnes admin search-models check`
+(`GET /api/admin/search/check`, admin). The server calls the embeddings model, and the
+re-ranking model when set, once with a fixed sample text, using the stored key. Each part
+answers `ok`, `slow` (slower than its `timeout_ms`, so a search would skip it), `failed` with
+the reason (host not allowlisted, no answer, a malformed answer, a vector length other than
+`search.embeddings.dimensions`, a re-ranker that puts an unrelated text first) or `off`. A
+failed call also prints a hint with the setting or step that fixes it (allowlist, key, wrong
+route, unreachable server, wrong answer shape). The command exits 1 when the models are not ready. It also prints how many collection chunks still need a vector of the active model and, with the switch on, how many artifacts the indexer still has to work on (to embed, or to clear from the index once trashed; up to 1000), which shows the progress of a reindex after an upgrade or a model change; `--throughput` embeds eight full-size chunks through the active source (endpoint or built-in) and prints chunks per second and the hours the rest would take, which is the estimate to read before changing the model on an instance with a large collection.
 
 The optional API key both servers receive as `Authorization: Bearer` is the
 vault row `search/api_key`, set with `agnes admin search-key set` (or
@@ -545,11 +574,22 @@ proportional to its length, so it has its own, lower cap:
 request, so a change in `/admin/server-config` applies without a restart. A
 non-positive or non-numeric value falls back to the default.
 
-### Query answer size
+### Query answer limits
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
+| Maximum rows returned by `POST /api/query` | `query.max_rows` | `1000000` | `app.api.query._max_query_rows()` |
 | Approximate size of the rows one query answer carries, in bytes | `query.max_result_bytes` | `268435456` (256 MiB) | `src.result_rows.max_result_bytes()` |
+
+`query.max_rows` clamps the request's `limit`. The same ceiling applies to
+callers of the catalog runner, including artifact live data, workflows and
+certified-query reference runs. It must be a positive integer. When the key is unset or invalid, existing deployments still use
+`AGNES_MAX_QUERY_ROWS` with its original parsing, then the built-in default
+if needed. An invalid value in `instance.yaml` logs a warning once per
+process. Set `query.max_rows` in Server config or in `instance.yaml` to take
+over live, then remove the legacy variable from the deployment configuration.
+Server config offers the legacy fallback or the built-in default as the
+reset value when the static file leaves this key unset.
 
 The cap covers `POST /api/query` (and every caller of the same code: the MCP
 `query` tool, `agnes query` on the server, artifact live data, certified
@@ -563,10 +603,12 @@ cap, Agnes stops taking rows and the answer holds the rows that fit with
 Agnes builds (row list, response model, JSON body), not the engine's own
 result: DuckDB holds a statement's whole result before the first row is
 taken, and a BigQuery or Databricks result arrives whole. That is bounded by
-the row limit and `query.timeout_s` (and the remote engines' own caps). `agnes query` then says the result reached a server
-limit. A single row larger than the cap gives an empty, truncated answer.
-Read on every request, so a change in `/admin/server-config` applies without
-a restart. A non-positive, non-numeric or boolean value falls back to the default.
+the row limit and `query.timeout_s` (and the remote engines' own caps). A single
+row larger than the cap gives an empty, truncated answer. The REST response
+includes the limiting setting and its effective value, and the CLI and MCP
+tool explain what to change. Both settings are read on every request, so a
+change in `/admin/server-config` applies without a restart. A non-positive,
+non-numeric or boolean byte cap falls back to the default.
 `/api/v2/scan` has its own cap, `api.scan.max_result_bytes`.
 
 ### CLAUDE.local.md uploads
@@ -673,18 +715,32 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
 | `artifact_visits` retention (days, `0` = keep forever), by close or, for a visit stranded open, last report | `retention.artifact_visits_days` | `365` | `get_artifact_visits_retention_days()` |
 | Recently opened history retention (days, 1 to 3650; `0` or an invalid value in `instance.yaml` means the default 90, logged as a warning, and the admin write path refuses them with `422`), by last open; a person may choose shorter for their own history | `retention.artifact_recent_opens_days` | `90` | `get_artifact_recent_opens_retention_days()` |
-| Finished workflow run detail retention (days, `0` = keep forever), by `finished_at`; unset keeps instance workflow runs 30 days and people's workflow runs forever (`docs/workflows.md` → Run history) | `retention.workflow_runs_days` | unset | `get_workflow_runs_retention_days()` |
+| Finished workflow run detail retention (days, `0` = keep forever, at least 7), by `finished_at`; unset keeps service workflow runs 30 days and people's workflow runs forever (`docs/workflows.md` → Run history) | `retention.workflow_runs_days` | unset | `get_workflow_runs_retention_days()` |
 | Time one bulk reassign of a person's artifacts may run before it reports the rest as not attempted (`docs/artifacts.md`) | `artifacts.handover.request_budget_s` | `20` | `_budget_s()` in `app/api/artifacts_handover.py`, every request |
 | Hours before an artifact access end date its owner is reminded, once per date; `0` is off (`docs/artifacts.md` → Access end dates) | `artifacts.access_end_reminder_hours` | `72` | `artifacts_config()["access_end_reminder_hours"]` |
 | Time and scroll measuring on public links (`docs/artifacts.md`) | `artifacts.engagement.idle_seconds`, `report_seconds`, `close_minutes`, `min_active_seconds`, `max_new_visits_per_hour` | `60`, `15`, `15`, `10`, `500` | `src.artifacts.engagement.settings()` |
+| Admin > Activity > Artifacts: failed previews one retry call queues (1 to 5000) and seconds a computed overview section is reused (0 to 3600, `0` computes every request) | `artifacts.admin_overview.retry_cap`, `cache_seconds` | `500`, `60` | `retry_cap()` and `cache_seconds()` in `app/services/artifacts_overview.py`, every call |
 | Live cursors on artifact documents (`docs/artifacts.md` → *Live cursors*, switch `artifact_live_cursors`), each per app process: open sockets per person per room, per room, per process, and sockets still waiting for their ticket | `artifacts.live_cursors.max_sockets_per_user`, `max_sockets_per_room`, `max_sockets_per_process`, `max_unauthenticated_sockets` | `5`, `300`, `3000`, `200` | `app.artifacts.presence.limits()`, per connection |
 | Finished background job retention (days, `0` = keep forever), by `finished_at`; applies only while the `jobs_retention` rollout switch is on. Only `done` and `failed` rows, deleted by the hourly `jobs-prune` job in batches of 5,000 for about 20 seconds a run, so a large backlog drains over several runs; agent runs and the SharePoint baseline kinds are kept (`docs/jobs-classification.md`) | `retention.jobs_days` | `30` | `get_jobs_retention_days()`, every run |
+| Extraction run detail retention (days, `0` = keep everything), by `started_at`: the detail of a run older than the window (and of its shards) is deleted by the hourly `extraction-runs-prune` job, in batches of 1,000, deleting for about 20 seconds a run (on top of the time it takes to find the runs to keep), and replaced by one summary row per day, connection, status and phase in `extraction_run_days` (runs, files seen and done, tokens, estimated cost), which the fleet export `extraction_runs_daily` reads together with the detail, so its counts do not drop. Running runs are never deleted, and per connection the newest 20 top-level runs, the newest failed, the newest finished, the newest 10 done ones, the first run and the first finished one, and for every scope the newest run that covered it stay with their shards, because the source card, the folder reindex and the graph onboarding export read them. The run history of a connection lists only the retained runs, the extraction breakdown says how many runs were pruned on the UTC days of its period (their failures and skips are not counted), and the detail of a pruned run answers 404 `run_not_found` | `retention.extraction_runs_days` | `90` | `get_extraction_runs_retention_days()`, every run |
 | `web_journey_samples` retention (days, `0` = keep forever) — defaults ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
 | Daily state-backup retention (number of dated backups kept, the new one included, at least `1`; unlike the trails above `0` never means forever) — the nightly `agnes-db-backup.sh` job on a VM deployed with the Terraform module; covers the `system.duckdb` copy and the Postgres side-car `pg_dump`. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `retention.daily_backups_days` | `8` | read by the host script on every run |
 | When the nightly backup and its quick restore check run, as a systemd calendar expression — see [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `backup.daily_schedule` | `*-*-* 03:17:00` | re-read by the host every 5 minutes |
 | When and how often the newest Postgres dump is restored in full, as a systemd calendar expression | `backup.full_restore_schedule` | `Sun 19:00:00` | re-read by the host every 5 minutes |
-| Tables, comma-separated, whose rows the daily quick check does not load; also list any table that references one of them through a foreign key, or the check fails on a healthy dump | `backup.quick_check_skip_table_data` | `corpus_chunks` | read by the host script on every run |
+| Tables, comma-separated, whose rows the daily quick check does not load; tables that reference one of them through a foreign key or are partitions of one, directly or through other tables, are skipped too (until a VM runs the current backup script, keep listing them, such as `corpus_chunk_vectors`) | `backup.quick_check_skip_table_data` | `corpus_chunks` | read by the host script on every run |
 | Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
+
+**Unsent form answer retention.** `artifacts.limits.draft_retention_days` (Server config, 1 to 365, default 30) is how many days a reader's unsent answers to an artifact form stay on the server after their last change; the daily `artifacts-reserved-expire` job deletes older ones. Read on every run.
+
+**Form answer receipt retention.** `artifacts.limits.response_receipt_retention_days` (Server config, 1 to 3650, default 90; a value outside that range in `instance.yaml` is held to it) is how many days the receipt of a saved form answer stays. Within it a resent answer with the same ref is recognised and saved once, and the fields it carried count as sent; after it a resent ref creates a new answer and those fields count as unsent again. The daily `artifacts-reserved-expire` job deletes older receipts (Postgres only). Read on every run.
+
+**Composed artifact limits.** `artifacts.limits.max_composed_part_bytes` (64 KiB to 100 MiB, default 5 MiB) caps one part of a composed artifact version (its design, behaviour, content or one dataset) and `artifacts.limits.max_composed_total_bytes` (1 MiB to 100 MiB, default 30 MiB) all its parts together; both are editable in Server config and read on every publish, and the compiled page is still held to `max_html_bytes`.
+
+**Row check at publish.** `artifacts.limits.publish_row_check_s` (Server config, 1 to 20, default 20; optional, a missing, malformed or out-of-range value uses the default) is how long creating or publishing a `shared`-mode artifact may spend running its new or changed live-data queries once to check their row cap; each query gets the lower of `query_timeout_s` and the time left. A query over its cap refuses the publish with `422 row_cap_exceeded`; one the check cannot finish in time is published with a `row_check_unavailable` warning. The cap of 20 seconds leaves time for the write within the CLI's 30 second and MCP's 60 second request timeouts. Read on every publish.
+
+**MCP tool fetch limits.** `artifacts.limits.max_fetch_pages`, `max_fetch_rows`, `max_fetch_bytes`, `max_fetch_run_bytes`, `max_fetch_calls_per_day` and `max_fetch_page_concurrency` (Server config, read on every run) bound the MCP tool fetches of an artifact's live data and, with the same values, the inputs of a certified query when it is certified and in its daily check; one run of either may take as long as `artifacts.limits.query_timeout_s`. The daily call budget is counted per artifact and per certified query (`certified_query:<id>`), each against `max_fetch_calls_per_day`. A certified query run stops with an `input_*` error instead of using an input that hit any of these limits. A person's or an agent's own run of a certified query (`POST /api/certified-queries/{id}/run`) uses the same limits for its inputs, counted against the same per-query budget.
+
+**Certified query run rows.** `certified_queries.run_max_rows` (Server config, default `1000`, at least `1`, read on every run) is the most rows a run of a certified query returns, through `POST /api/certified-queries/{id}/run`, `agnes certified-query run` and the MCP tool `certified_query_run`; the rest is cut off and the answer carries `truncated: true`. The value is never more than the `POST /api/query` row ceiling, and its SQL runs within `query.timeout_s`. A value that is not a whole number of at least 1 is refused by the admin save with `422`; one already in `instance.yaml` falls back to the default with a warning. Certifying and the daily check keep their own limit of 1000 rows.
 
 **Artifact size limit and a reverse proxy.** `artifacts.limits.max_html_bytes` (Server config, 1 MiB to 100 MiB, default 30 MiB) is read on every request. A request to `/api/artifacts*` or `/api/mcp*` carries serialized bytes, with JSON escaping and the envelope, so a reverse proxy in front of Agnes needs a request body limit above up to 6 x the value + 1 MiB (the bundled Caddyfile sets none). Agnes refuses a larger body with `413` before parsing it (a chunked body is read until a chunk takes it over the cap); that check bounds request body bytes, not process memory, and it reads the setting separately from the publish check, so a save in between can let one request see the old value at one step. A publish near the limit needs several times its size in memory while it is built, indexed and stored; the artifact code review sends a bounded excerpt to the model but scans the whole page, and an agent reading a page in 200,000-character chunks loads the whole page on every chunk (measured: about 1.5 GB peak server memory for a 29 MB page and 2.2 GB for a 50 MB page while one reader reads it to the end), so size memory for it before raising the limit. Asset uploads and working copies have their own caps.
 
@@ -735,12 +791,53 @@ key is read on each call, so an admin changes it without a restart, on
 | `computers.cpus` | `2` | CPUs per machine. |
 | `computers.memory_mb` | `4096` | Memory per machine, in MiB. |
 | `computers.disk_gb` | `20` | Disk per machine, in GiB. |
-| `computers.max_running` | `5` | Machines running at once on the instance. |
-| `computers.max_per_owner` | `10` | Machines one owner may have, their agents' computers included. An agent whose owner is at the limit works on the owner's "My computer". |
-| `computers.pool_min_free_gb` | `5` | Free space, in GiB, the host's storage pool must keep; below it no new agent computer is created and the agent works on its owner's "My computer". |
+| `computers.max_running` | `0` (no cap) | Host-safety cap on machines running at once on the instance, counted over everyone. A conversation whose computer cannot start because of it does not run, and the chat says why. |
+| `computers.max_per_owner` | `1` | Computers one person may have, their agents' computers included. A person's agents share "My computer"; raise it to let people give an agent a computer of its own. Creating one beyond it answers `409 computer_limit_per_owner`; people already above it keep their computers. |
+| `computers.pool_min_free_gb` | `5` | Free space, in GiB, the host's storage pool must keep; below it a computer of an agent's own is refused with `409 computer_no_room`. |
 | `computers.idle_stop_minutes` | `60` | Minutes without activity before a running machine is stopped. |
 | `computers.terminate_idle_days` | `0` | Days stopped before a machine is deleted; `0` never deletes. |
 | `computers.runner_url` | `http://computers-runner:8791` | Address of the computers runner sidecar. |
+
+### Render service
+
+Headless-browser renders of artifact versions and URLs (`POST /api/render-jobs`,
+MCP `artifact_render`, CLI `agnes render`), behind the
+`artifact_content_and_design_separation` switch. Every key, `render.previews.*`
+included, is read on each call and set without a restart on
+`/admin/server-config` (Integrations → Artifacts), with
+`agnes admin config apply` or in `instance.yaml`; reader:
+`app.render.settings.settings()`. Renders run in the
+apps-runner sidecar (compose profile `apps`), from the Agnes image itself,
+which carries Chromium; URL renders follow `chat.docker_egress_mode` and
+`chat.docker_egress_allow_hosts`. See
+[`architecture.md` → Render service](architecture.md#render-service).
+
+| `instance.yaml` key | Default | Meaning |
+|---|---|---|
+| `render.max_concurrent` | `2` | Renders running at once (1 to 16); the rest wait in the queue. |
+| `render.max_queued` | `10` | Renders that may wait (1 to 200); one more answers `429 render_queue_full`. |
+| `render.max_per_caller` | `2` | Renders one caller may have queued or running (`429 render_caller_busy`). |
+| `render.timeout_seconds` | `60` | Hard limit for one render, browser start included (10 to 110). |
+| `render.capture_reserve_seconds` | `10` | Seconds of that limit kept for each viewport still to capture while an artifact's live data loads (3 to 30). The wait for live data ends early enough to leave them; queries still running then report `timed_out`. |
+| `render.retention_minutes` | `60` | How long results and screenshots stay readable to their caller. |
+| `render.browser_memory_mb` | `1024` | Memory limit of one browser container, in MiB (256 to 8192). |
+| `render.browser_cpus` | `1.0` | CPUs of one browser container (0.25 to 8). |
+| `render.browser_pids` | `512` | Process limit of one browser container (64 to 4096). |
+| `render.browser_tmp_mb` | `256` | In-memory temporary space of one browser container, in MiB (64 to 4096). |
+| `render.previews.sizes` | `[720, 480, 240]` | Widths in pixels of the WebP copies of each artifact's stored cover that cards load (at most 4, each 64 to 1200; other values are ignored). Read by `src.artifacts.thumbs.sizes()` on every call, also while the render switch is off; covered by `artifact_static_previews`. See [`artifacts.md` → Cover images](artifacts.md#cover-images-and-link-previews). |
+
+The preview service ([`architecture.md` → Preview service](architecture.md#preview-service))
+photographs artifact versions without a picture of their own. It uses the
+`render.browser_*` limits above and runs while the `artifact_static_previews`
+switch is on; reader: `app.render.settings.preview_settings()`.
+
+| `instance.yaml` key | Default | Meaning |
+|---|---|---|
+| `render.previews.enabled` | `true` | Off stops new screenshots at once and cancels waiting ones. |
+| `render.previews.timeout_seconds` | `45` | Hard limit for one screenshot (10 to 110); past it the try is a problem. |
+| `render.previews.recycle_after_renders` | `200` | Screenshots before the preview container is started fresh (1 to 10000). |
+| `render.previews.recycle_after_minutes` | `60` | Minutes before the preview container is started fresh (1 to 1440). |
+| `render.previews.backfill_per_hour` | `120` | Older artifacts queued per hour (0 to 3600, 0 stops it); new versions are not limited. |
 
 ### AI model routing
 
@@ -756,15 +853,14 @@ resolution order, the cascade, the fallback and the refusals.
 | Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key and, while the switch is on, a priced model | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Tiers or models, comma-separated and tried in order, that a call moves to when its model is unreachable, rate-limited, out of quota or failing upstream, per the same keys; needs a route under the same key and, while the switch is on, priced models | `ai.fallbacks` | `{}` (no fallback: a failed call fails) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Admin-set price per model id the built-in price table does not know: `input=<USD> output=<USD>`, optionally `cache_read=` and `cache_write=`, per million tokens | `ai.prices` | `{}` (an unknown model prices at the default price) | `src/llm_pricing.py::admin_prices()`, every priced call |
-| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key). An `openai_compat`, `openai` or `vertex` provider also takes `reasoning_effort` (`low`, `medium` or `high`), sent with the chat calls of a Copilot conversation on one of its models while `copilot_model_providers` is on; see [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built; `app/chat/copilot_providers.py::resolve()`, on every chat call to a named provider |
+| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key). An `openai_compat`, `openai` or `vertex` provider also takes `reasoning_effort` (`low`, `medium` or `high`), sent with the chat calls of a Copilot conversation on one of its models; see [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built; `app/chat/copilot_providers.py::resolve()`, on every chat call to a named provider |
 
 ### Copilot model routing
 
 Select `chat.provider: docker` and `chat.harness: copilot`, enable the
 default-off `features.copilot_conversations` rollout, and enable its independent
 `chat_durable_turns`, `agent_job_durable_runs` and `agent_run_cancel`
-prerequisites. This makes model routing, eligible lightweight
-private conversations, preparation and bounded background work available
+prerequisites. This makes model routing, preparation and bounded background work available
 without user model settings. Startup refuses missing prerequisites. Postgres
 and sandbox contract 10 or newer are required.
 An explicit agent model, current access, approvals and budgets still take
@@ -815,28 +911,32 @@ before changing the application image.
 
 Unpinned adaptive turns can request the light, standard or heavy tier with an
 actually confirmed generation-3 Copilot runner. Eligible fresh private Web
-conversations use fixed Haiku 5.5/low execution and can delegate demanding
-work to a separate Opus 5.5/high run. This does not use `ai.routes` or enable
+conversations use fixed Haiku 5.5/low execution. They, and routed
+conversations of the person who owns the agent, can delegate demanding work
+to a separate background run on `chat.copilot.background_run_model` (or the
+agent's pinned Claude model) at high effort. This does not use `ai.routes` or enable
 `llm_model_routing`. See [the runtime contract](cloud-chat.md#keep-the-sandbox-image-fresh-docker-provider).
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Model of interactive conversations with no pinned model. A Claude model (the default) leaves the choice to the tiers below; a model an `openai_compat` or `openai` named provider lists, or a model that is not Claude from a `vertex` one, runs them all on that provider as one fixed model, while `copilot_model_providers` and `llm_model_routing` are on. See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.conversation.model` | `claude-sonnet-5-5` | `current_model_policy()`, at every turn; `copilot_providers.default_model()`, on every model call |
+| Model of interactive conversations with no pinned model. A Claude model (the default) leaves the choice to the tiers below; a model an `openai_compat` or `openai` named provider lists, or a model that is not Claude from a `vertex` one, runs them all on that provider as one fixed model, while `llm_model_routing` is on. See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.conversation.model` | `claude-sonnet-5-5` | `current_model_policy()`, at every turn; `copilot_providers.default_model()`, on every model call |
 | The same for agent API runs and delegated work | `chat.copilot.work.model` | `claude-opus-5-5` | `current_model_policy()`, at every turn; `copilot_providers.default_model()`, on every model call |
-| Models a person may choose for a web conversation while `copilot_model_choice` is on: Claude models the Copilot engine serves and models a named provider serves to chat. See [`cloud-chat.md`](cloud-chat.md#a-persons-model-choice-copilot-engine) | `chat.copilot.choice.models` | `[]` (no choice) | `copilot_choice.models()`, at every turn, on every model call and on `GET /api/chat/models` |
+| Models a person may choose for a web conversation: Claude models the Copilot engine serves and models a named provider serves to chat. See [`cloud-chat.md`](cloud-chat.md#a-persons-model-choice-copilot-engine) | `chat.copilot.choice.models` | `[]` (no choice) | `copilot_choice.models()`, at every turn, on every model call and on `GET /api/chat/models` |
 | Native tier requests and broker tier transitions per turn, integer 1–32 | `chat.copilot.routing.max_changes` | `8` | `current_routing_policy()`, every provider attempt; the bridge captures the turn limit at turn start |
-| Light model and effort. A tier's model is a Claude model or, while `copilot_model_providers` is on, a model a named provider serves to chat; the three tiers are all Claude models or all named providers' models that speak one wire, and a named provider's tier takes `low`, `medium` or `high` (unset: the provider's own). See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.routing.light` | `model: claude-haiku-5-5`, `reasoning_effort: low` | `current_routing_policy()`, every provider attempt |
+| Light model and effort. A tier's model is a Claude model or, while `llm_model_routing` is on, a model a named provider serves to chat; the three tiers are all Claude models or all named providers' models that speak one wire, and a named provider's tier takes `low`, `medium` or `high` (unset: the provider's own). See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.routing.light` | `model: claude-haiku-5-5`, `reasoning_effort: low` | `current_routing_policy()`, every provider attempt |
 | Standard model and effort | `chat.copilot.routing.standard` | `model: claude-sonnet-5-5`, `reasoning_effort: medium` | `current_routing_policy()`, every provider attempt |
 | Heavy model and effort | `chat.copilot.routing.heavy` | `model: claude-opus-5-5`, `reasoning_effort: high` | `current_routing_policy()`, every provider attempt |
-| Per-conversation background run observed-spend limit, finite positive USD | `chat.copilot.background_run_budget_usd` | `0.25` | `background_run_budget_usd()`, every admission and dispatch; smaller admitted, profile and conversation limits win |
+| Per-conversation background run observed-spend limit, finite positive USD | `chat.copilot.background_run_budget_usd` | `1.00` | `background_run_budget_usd()`, every admission and dispatch; smaller admitted, profile and conversation limits win |
+| Background run model, one of the three supported Claude 5.5 model IDs, run at `high` effort | `chat.copilot.background_run_model` | `claude-opus-5-5` | `background_run_model()`, every admission; an agent's pinned Claude model wins and an admitted run keeps its model |
+| Background run time limit, whole seconds from 60 to 3600 | `chat.copilot.background_run_time_limit_seconds` | `600` | `background_run_time_limit_seconds()`, every admission; the agent's stricter response timeout wins and an admitted run keeps its deadline |
 
 Each tier accepts one of the three supported Claude 5.5 model IDs and
 `low`, `medium`, `high` or `max` effort. Invalid settings are refused.
 An accepted tier request is a hint; current agent authority, model pin,
 pause and budgets still decide whether the next model call can run.
 
-The background-run setting applies to eligible selected Copilot conversations.
-An increase cannot enlarge an already admitted run. It limits observed token
+The background-run settings apply to eligible selected Copilot conversations,
+both fixed and routed. An increase cannot enlarge an already admitted run. It limits observed token
 spend; usage may arrive late, so it is not an invoice guarantee. Invalid or unavailable budget
 configuration refuses admission or dispatch instead of removing the limit.
 
@@ -872,6 +972,23 @@ its absence is a clean fallback, not an error.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Topic-clustering config block (`None` = off) | `session_analysis.clustering.enabled` | `true` | `get_session_analysis_clustering_config()` |
+| Session sensitivity config (`None` = off; also off while `session_analysis` is off) | `session_analysis.sensitivity.enabled` | `false` | `get_session_sensitivity_config()` |
+| Who rates sessions: `builtin` (the instance's model) or `http` (the organization's own provider, [contract](session-sensitivity-provider-contract.md)) | `session_analysis.sensitivity.provider` | `builtin` | `get_session_sensitivity_config()` |
+| HTTP provider address; its host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`. Its bearer token is the vault row `session_analysis/sensitivity/provider_token` | `session_analysis.sensitivity.http.url` | — | `get_session_sensitivity_config()` |
+| HTTP provider timeout per attempt, seconds (1 to 600); never longer than what is left before the rating run's call deadline, nine minutes into the run | `session_analysis.sensitivity.http.timeout_s` | `120` | `get_session_sensitivity_config()` |
+| HTTP provider retries on 429, 5xx and network errors (0 to 10) | `session_analysis.sensitivity.http.retries` | `5` | `get_session_sensitivity_config()` |
+| HTTP provider requests are gzip-compressed and sent with `Content-Encoding: gzip`; turn on only when the provider accepts it | `session_analysis.sensitivity.http.gzip` | `false` | `get_session_sensitivity_config()` |
+| What a `yes` on a category does: `restrict`, `erase`, `record` (store only) or `off` (not required); merged over the shipped `personal: erase`, `pii_high: erase`, `mnpi: restrict`. A `yes` on a category with no action restricts. The retired `categories.<name>.action` is read as a fallback | `session_analysis.sensitivity.actions.<category>` | see left | `get_session_sensitivity_config()` |
+| Days an `erase` session is kept after it ended before its content is erased (1 to 3650; the retired `not_saved_hold_days` is read when unset; the sweep keeps running while rating is off if an erase is still waiting) | `session_analysis.sensitivity.erase_hold_days` | `7` | `get_session_sensitivity_hold_days()` |
+| A session's participants (the person who ran an analyst session, a chat's participants) still read it in admin viewers, downloads and, except the conversation's creator who always reads it there, the agent API when it is restricted or erase-pending; off, only a super admin does | `session_analysis.sensitivity.owner_reads_restricted` | `true` | `get_session_sensitivity_config()` |
+| Unrated characters that make a session due; also the built-in provider's chunk size (1000 to 200000) | `session_analysis.sensitivity.triggers.seal_chars` | `8000` | `get_session_sensitivity_config()` |
+| Minutes after which a shorter unrated tail is rated (1 to 10080) | `session_analysis.sensitivity.triggers.tail_after_minutes` | `60` | `get_session_sensitivity_config()` |
+| Minutes of quiet after which a session counts as ended (1 to 10080) | `session_analysis.sensitivity.triggers.quiet_minutes` | `30` | `get_session_sensitivity_config()` |
+| Smallest unrated tail rated on the time trigger (0 to 200000) | `session_analysis.sensitivity.triggers.min_tail_chars` | `500` | `get_session_sensitivity_config()` |
+| Failed ratings in a row before a session gets an error mark (1 to 1000) | `session_analysis.sensitivity.error_after_attempts` | `24` | `get_session_sensitivity_config()` |
+| Provider calls a rating run makes at once: built-in chunk calls of all due sessions, or HTTP provider requests (1 to 64); the model's or provider's rate limits bound how many help | `session_analysis.sensitivity.concurrency` | `8` | `get_session_sensitivity_config()` |
+| Built-in questions version; raise it after changing a question: raising the version re-asks pieces of sessions that are rated from now on; to re-rate stored sessions, run a backfill for their date range (1 to 1000000) | `session_analysis.sensitivity.builtin.questions_version` | `1` | `get_session_sensitivity_config()` |
+| Built-in provider per category (`mnpi`, `personal`, `pii_high` or a new one): `question`, `threshold` (0 to 100) and `aggregate` (`max`, or `share` of text in pieces scoring 50 or more) | `session_analysis.sensitivity.builtin.categories.<category>.question\|threshold\|aggregate` | `mnpi` 70 max, `personal` 30 share, `pii_high` 90 max | `get_session_sensitivity_config()` |
 
 Nested under, and a separate gate from, `session_analysis.enabled` above,
 and on by default whenever that is on; set it to `false` to keep facets
@@ -929,7 +1046,7 @@ embedding above which naming waits. See
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
+| Recurring-failure issue reports (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
 | Topic Findings (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_findings_config()` |
 | Skill proposals from Topic Findings | `session_analysis.skill_proposals.enabled` | `false` | `switch_value("session_analysis_skill_proposals")` |
 | Skill checks and apply | `session_analysis.skill_proposals.apply` | `false` | `switch_value("session_analysis_skill_apply")` |
@@ -971,10 +1088,15 @@ share are privacy floors: a setting can make them stricter, never looser. See
 |------|----------------------|---------|----------|
 | Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `false` | `get_memory_config()` |
 | Model for the signal pass, improvement agent and check drafting | `corporate_memory_v2.model` | blank: `claude-haiku-5-5` on Anthropic/Vertex (falls back to the session analysis model when the provider lacks it); the session analysis model on `openai_compat` | `src/corporate_memory/llm_client.py::build_memory_extractor()`, every run |
+| Model that writes Brain Pages and checks each sentence against its memory | `corporate_memory_v2.brain_pages_model` | blank: the `standard` tier model (`ai.tiers.standard`, Sonnet) | `src/corporate_memory/llm_client.py::build_brain_pages_extractor()`, every run |
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
+| Share of conversations with a correction the fast path should catch (with the `brain_fast_path` switch) | `corporate_memory_v2.fast_path_catch_target` | `0.9` (clamped `0.5`-`0.99`) | `memory_fast_path_catch_target()`, every scored turn |
+| Shortest evidence quote a re-read keeps | `corporate_memory_v2.keep_quoted_min_chars` | `20` (characters after collapsing spaces, clamped `1`-`500`) | `memory_keep_quoted_min_chars()`, every capture |
 | Audience hints `auto` may apply (`org-wide`, `team`; `personal` and unknown values never) | `corporate_memory_v2.auto_audience_hints` | `[org-wide]` (empty or no known value = default; `POST /api/admin/server-config` refuses other values) | `get_memory_config()` |
-| Groups that keep their own knowledge (needs the `memory_group_scoped_knowledge` switch) | `corporate_memory_v2.knowledge_groups` | `[]` | the improvement agent, at the start of each run |
+| Groups that keep their own knowledge | `corporate_memory_v2.knowledge_groups` | `[]` | the improvement agent, at the start of each run |
+| Under Brain autopilot, who company knowledge reaches: `groups` keeps an item with the group it was kept for (widening waits for a person); `everyone` proposes new and changed knowledge for everyone and lets Agnes widen a group's item, except sensitive domains, secrets and private conversations | `corporate_memory_v2.autopilot_reach` | `groups` | `src/corporate_memory/reach.py::reaches_everyone()`, every proposal and every autopilot decision |
+| Memory Domains (id, slug or name) whose knowledge keeps its group reach under `autopilot_reach: everyone` | `corporate_memory_v2.sensitive_domains` | `[]` | `src/corporate_memory/reach.py::sensitive_domain_ids()`, every improvement run, autopilot decision and reach widening |
 | Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
 | Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
 | Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |
@@ -983,7 +1105,6 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | Days without use or a passing re-check before an item is proposed for retirement (`0` = never) | `corporate_memory_v2.stale_after_days` | `90` (clamped `0`-`3650`) | `get_memory_config()` |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
 | Under `approval_policy: auto`, settle proposals whose checks show no gain | `corporate_memory_v2.settle_unproven` | `false` | `get_memory_config()` |
-| Flag memory checks that may give their answer away, let a reliable neighbouring-item check fail a proposal only by the margin, hold proposals whose only evidence was withdrawn | `corporate_memory_v2.check_fair_scoring` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
 users teach or correct, where the written-down description of the data is
@@ -1013,6 +1134,23 @@ Turning it off again returns to version 1 and re-analyzes nothing: rows
 already at a signals version count as current. An instance that never turns it on
 keeps the version 1 prompt and pays for no re-analysis.
 
+### Brain Score
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Points for a right answer by a trusted path | `brain_score.weights.trusted` | `1.0` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Points for a right answer by a cited source | `brain_score.weights.sourced` | `0.75` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Points for a right answer from nothing stored | `brain_score.weights.improvised` | `0.5` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Points for a wrong answer | `brain_score.weights.wrong` | `0.0` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Run budget, USD | `brain_score.default_budget_usd` | `15.0` (clamped `0`-`1000`) | `get_brain_score_settings()` |
+| People asked at once | `brain_score.parallel_attempts` | `2` (clamped `1`-`4`) | `get_brain_score_settings()` |
+| Time limit per question, seconds | `brain_score.attempt_timeout_s` | `600` (clamped `60`-`3600`) | `get_brain_score_settings()` |
+
+The `brain_score` switch (`features.brain_score`, on by default) turns the
+feature off for every route and command; stored sets are kept. A weight that
+is not a number falls back to its default. All of it is read on every call, so
+a save needs no restart.
+
 ### Voice calls to agents
 
 People call an agent from its card on `/agents` or by dialling the agent's
@@ -1033,7 +1171,7 @@ restart; a running call keeps the settings it started with.
 | Minutes per agent per month / per person per day | `voice.agent_monthly_minutes`, `voice.user_daily_minutes` | `600`, `60` | `voice_config()` |
 | Voice an agent speaks with unless its owner picks one | `voice.default_voice` | `Kore` | `voice_config()` |
 | Speak a workflow call's opening lines (the phone line's own voice, before the agent connects) in the agent's voice when Twilio offers it as a Chirp 3 HD voice for the call's language (not Czech) | `voice.say_voice_follow_agent` | `false` | `twilio.chirp3_hd_voice()` |
-| Tell the speech recogniser the call language (`inputAudioTranscription.languageCodes`); verified on `v1beta` (29 Oct 2026 dev call); off by default until rolled out; applies to every call, inbound and outbound | `voice.transcription_language_hint` | `false` | `gemini_live._input_transcription()` |
+| Tell the speech recogniser the call language (`inputAudioTranscription.languageCodes`); verified on `v1beta` (29 Oct 2026 dev call); a permanent setting, off by default; applies to every call, inbound and outbound | `voice.transcription_language_hint` | `false` | `gemini_live._input_transcription()` |
 | Number Phone Enrolment calls come from (E.164, a number on the Twilio account) | `voice.enrolment_from_number` | empty (enrolment answers `503 voice_enrolment_not_configured`) | `voice_config()` |
 | Switchboard number: callers type an agent's four-digit extension (E.164, a number on the Twilio account) | `voice.switchboard_number` | empty (no switchboard) | `switchboard_number()` |
 | Seconds to wait for Gemini to accept a call | `voice.connect_timeout_s` | `5` | `voice_config()` |
@@ -1106,6 +1244,45 @@ so the ingress must keep a WebSocket open for longer than
 
 ---
 
+### iPhone push notifications
+
+Push notifications to the Agnes iPhone app through Apple's push service: an
+answer is ready, an approval or question card waits, and a silent retract once
+that card is answered. User guide: `app/user_docs/push-notifications.md`;
+design: [`architecture.md` → *iPhone push and human decisions*](architecture.md#iphone-push-and-human-decisions).
+Postgres-only. Every key is in the `push` section of `/admin/server-config`; a
+save needs no restart. The switch, the team ID, the key IDs and the signing keys
+are read on every send. The topic, the device cap and the registration rate are
+read when a phone registers: a phone keeps the topic it registered with, so a
+changed `push.apns.topic` reaches a phone only once it registers again.
+The team ID and the topic also form the app ID in
+`/.well-known/apple-app-site-association` on the artifacts host, independent of
+the switch; without a valid team ID that host answers 404 there.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| On/off (the `push_notifications` switch) | `push.apns.enabled` | `false` | `apns_enabled()` |
+| Apple team ID that owns the key | `push.apns.team_id` | empty (nothing is sent) | `apns_config()` |
+| Bundle ID of the app build (the APNs topic) | `push.apns.topic` | `com.keboola.agnes.ios` | `apns_config()` |
+| Key ID for production (Release builds: TestFlight, App Store) and sandbox (Debug builds) | `push.apns.production_key_id`, `push.apns.sandbox_key_id` | empty (a phone of that environment is refused with `503 push_not_enabled`; the other environment is unaffected) | `apns_config()` |
+| Phones one person can have registered | `push.max_devices_per_user` | `10` | `max_devices_per_user()` |
+| Device registrations per person per hour | `push.registrations_per_hour` | `30` | `registrations_per_hour()` |
+| Age in minutes after which an Inbox notification is no longer pushed (it stays in the Inbox); read on every drain | `push.inbox_max_age_minutes` | `30` | `inbox_max_age_minutes()` |
+| Inbox notifications pushed one by one to one phone within a minute; the rest arrive as one summary | `push.inbox_burst_limit` | `5` | `inbox_burst_limit()` |
+
+The `.p8` signing key of each environment is a vault row,
+`push/apns/production/signing_key` and `push/apns/sandbox/signing_key`, set
+through the write-only `/api/admin/push-secrets/{environment}`
+(`agnes admin push-secret set production --value-stdin < /path/to/apns-key.p8`).
+The two environments are independent: either one key enabled for Sandbox &
+Production, with the same key ID in both settings and the same file in both
+vault rows, or a separate key per environment, which is Apple's default for a
+new key. A key serves every instance that pushes to the same app; each instance
+stores its own copy. The resolvers live in
+`src/push/config.py`.
+
+---
+
 ### Session telemetry required by group
 
 | Knob | `instance.yaml` path | Default | Resolver |
@@ -1121,6 +1298,21 @@ start when it was switched off. Read on every call, so a save in
 [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md)
 → *People without a managed machine*.
 
+### Claude Enterprise organization ids: `session_telemetry.enterprise_organization_ids`
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Claude organization ids that count as the company's Claude Enterprise organization | `session_telemetry.enterprise_organization_ids` | absent (no session is labelled `enterprise_org` or `other_account`) | `src.session_telemetry.account.enterprise_organization_ids()` |
+
+A list of organization ids, compared case-insensitively with the
+`organization.id` a Claude Code session's telemetry carries. The label is
+decided when the session is projected, so a save applies without a restart to
+every session projected afterwards; sessions already projected keep theirs until
+the client-session reprojection runs again. The id is the organization's UUID,
+which an owner of the Claude Enterprise organization finds in Claude under
+**Settings › Account › Organization ID** (or **Organization settings ›
+Organization**); Claude Code reports the same UUID as `organization.id`.
+
 ### Telemetry inbox limit: `session_telemetry.inbox_limit_mib`
 
 | Knob | `instance.yaml` path | Default | Resolver |
@@ -1132,6 +1324,53 @@ the store-first receiver answers `503` with `Retry-After: 1`. An unset value, a
 value outside the range or one that is not a whole number means 512. The
 receiver refreshes it together with its pending-total read (at most every two
 seconds), so a save in `/admin/server-config` applies without a restart.
+
+### Identity claims read limits: `session_telemetry.claims_statement_timeout_s`, `session_telemetry.claims_read_timeout_s`
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Limit per database statement of one claims read, in seconds | `session_telemetry.claims_statement_timeout_s` | `10` (valid 1 to 25) | `app.api.admin_telemetry_ingest.claims_timeout_s()` |
+| Limit for all statements of one claims read together, in seconds | `session_telemetry.claims_read_timeout_s` | `20` (valid 1 to 25) | `app.api.admin_telemetry_ingest.claims_timeout_s()` |
+
+`GET /api/admin/telemetry/identities/{identity_id}/claims` (`agnes admin
+telemetry claims`, MCP `admin_telemetry_identity_claims`) reads the identity's
+latest stored telemetry batches newest first, first today's partition (and any
+later one), then one earlier day at a time, and stops once it has the requested
+number. Batches are found through the identity's latest 100 sessions; each
+found batch is then decoded for every session of the identity it carries. The
+limits apply to the identity and batch queries: each query gets at most the
+first limit, or what is left of the second, shared by all of them, whichever is
+smaller, and the wait for a free connection slot is bounded the same way; a
+query or wait cut off this way makes the request answer
+`503 identity_claims_timeout`. Neither the pool's own connection checkout nor the
+audit write after a successful read is covered. An unset value, a value outside the
+range or one that is not a whole number means the default. The maximum is 25 s because
+the CLI and the MCP tool give up after 30 s. Read on every call, so a save in
+`/admin/server-config` applies without a restart.
+
+The read relies on the GIN index `ix_telemetry_batches_session_refs`. Migration
+0369 skips building it when the heaps of the `telemetry_batches` day partitions
+add up to more than 1 GiB (TOAST and indexes not counted) and logs the
+`CREATE INDEX` statement to run once off-peak. Without the index every day read
+is a sequential scan of that day's partition, which on a busy instance can run
+into these limits: build the index rather than raising the limits. Check with
+`select indexrelid::regclass, indisvalid from pg_index where indrelid =
+'telemetry_batches'::regclass`.
+
+The build statement, `create index if not exists
+ix_telemetry_batches_session_refs on telemetry_batches using gin (session_refs)
+where session_refs is not null` (the one migration 0369 logs when it skips the
+build), indexes every partition in one go and blocks telemetry inserts while it
+runs, so run it in a maintenance window. If the index is listed but not valid,
+rebuild it in a maintenance window in one transaction: `begin; drop index
+ix_telemetry_batches_session_refs; create index
+ix_telemetry_batches_session_refs on telemetry_batches using gin (session_refs)
+where session_refs is not null; commit;` (a failure rolls both back). Until it ends, both reads and writes of `telemetry_batches` wait, so
+the window has to allow for both. Building it while telemetry keeps arriving is possible with
+PostgreSQL's per-partition procedure
+(https://www.postgresql.org/docs/current/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-MAINTENANCE),
+but it needs care with lock waits and with the day partitions ingest creates
+and retention drops while it runs.
 
 ---
 
@@ -1224,6 +1463,30 @@ window by the daily `service-account-token-expiry` job), editable in
 `/admin/server-config` under Sign-in & access, with no environment
 override. See [`RBAC.md`](RBAC.md#token-scopes).
 
+### Admin changes from a chat: `chat_admin_policy` and `chat_admin_trust`
+
+Both sections apply to admin changes from an admin's own chat. They are
+read on every call and editable in `/admin/server-config` under Chat, with no
+environment override and no restart. A chat can never write them, nor
+`chat.broker_admin_reads`, `data_apps.allow_same_origin` or
+`auth.allowed_domain`: the server-config and configure routes refuse a patch
+that touches one of them when it comes from a chat credential.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| What a chat does for one category of admin change: `allow`, `ask` or `deny` | `chat_admin_policy.<category>` | `allow` for `data_apps`, `tables`, `jobs_routine`, `knowledge`, `semantic`; `ask` for the other nine | `src.chat_admin_policy.policy_for()` |
+| MCP sources whose results a chat may read without the conversation becoming untrusted | `chat_admin_trust.trusted_connectors` | `[]` | `app.instance_config.chat_admin_trust()` |
+| MCP sources that read mail | `chat_admin_trust.mail_connectors` | `[]` | same |
+| Sender domains whose mail is trusted | `chat_admin_trust.trusted_email_domains` | the sign-in domains (`auth.allowed_domain`) | same |
+| Web address prefixes whose pages are trusted | `chat_admin_trust.trusted_web_prefixes` | `[]` | same |
+
+The categories are `data_apps`, `tables`, `jobs_routine`, `knowledge`,
+`semantic`, `other_peoples_content`, `ownership_transfers`, `authority_graph`,
+`accounts`, `secrets_and_sign_in`, `instance_config`, `audit_trail`,
+`deletes_and_purges` and `other_admin`. An invalid policy value falls back to
+the category's default. Admin changes from a chat are unavailable while
+`data_apps.allow_same_origin` is on. List values are lower-cased.
+
 ## Annotated `instance.yaml` examples
 
 The main configuration file lives at `config/instance.yaml`. See
@@ -1276,6 +1539,10 @@ email:
   from_address: "noreply@acme.com"   # the only key read from YAML
 ```
 
+The value must be one e-mail address: no display name, spaces or line breaks, ASCII only, at most
+254 characters (64 before the `@`), with a host name after the `@` made of letters, digits and hyphens. Settings refuses anything else on save, and a stored value that does not pass is
+not used: mail goes out as `noreply@example.com` and the server log says so.
+
 Used for magic link authentication. The relay itself is env-only —
 `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS`; there
 are no `email.smtp_*` YAML keys (the send path reads the environment
@@ -1300,6 +1567,14 @@ server:
 ```
 
 `server.host` was dropped: nothing read it.
+
+### Document source catalog
+
+`document_sources.available_types` lists the reader-scoped document connectors an administrator can configure in Data sources when the instance uses PostgreSQL app state. The supported values are `sharepoint_documents`, `google_drive_documents`, `confluence`, and `domino`. The default is an empty list. Saving a connection defines its Collection and upstream scope. Each reader needs a delegated provider credential for that scope. SharePoint with reader access uses an eligible folder from an existing SharePoint connection and a dedicated destination Collection. The separate `google_drive` service account connection uses Collection grants and has its own setup.
+
+`document_sources.reviewed_manifests` maps up to 500 document source connection IDs to SHA-256 digests of reviewed evidence manifests. The default `{}` approves no manifests. Copy the connection ID from the `source` parameter in the Data sources detail URL. Compute the SHA-256 digest of the manifest's exact file bytes, then stage the file at `${DATA_DIR}/document-evidence/<digest>.json`. In Instance settings → Data sources → Advanced, save the complete map using 64 lowercase hexadecimal characters for each digest. Agnes checks the staged file and source scope for each new or changed approval. After saving, choose **Refresh access** for each reader under **Reader access** on the connection detail.
+
+The writable map replaces the static map as a whole. Remove an entry to revoke its approval. Clearing or resetting this setting saves `{}` and revokes every approval. Changes apply live. See [Reviewed Evidence Manifest](document-sources.md#reviewed-evidence-manifest) for the file format and refresh procedure.
 
 ### Data Source
 
@@ -1398,16 +1673,11 @@ Three URL variables with distinct jobs:
   exposed as `agnes_server_url()` in `app/chat/manager.py`): the URL the
   cloud-chat sandbox (`AGNES_SERVER` for the agnes CLI) and the seeded analyst
   workspace use to reach the server. Falls back to loopback for local dev. The
-  order depends on `chat.provider`, because the two sandbox topologies want
-  opposite answers:
-  - **`docker`** — **`AGNES_INTERNAL_URL`**, then **`SERVER_URL`**. The
+  order is **`AGNES_INTERNAL_URL`**, then **`SERVER_URL`**. The
     sandbox is a container on this host whose only network (under the default
     `chat.docker_egress_mode: none`) is an `internal` bridge with no route off
     the host and no external DNS, so the container-reachable address wins and
     a domain instance does not have to give up its public origin to fix chat.
-  - **anything else** (the embedded `kai-agent` engine) — **`SERVER_URL`**,
-    then **`AGNES_INTERNAL_URL`**. That sandbox is a remote microVM egressing
-    from the public internet; a compose service name does not resolve there.
 
 > **Plain-HTTP deployments** (`tls_mode=none`, no TLS proxy): an `http://`
 > non-localhost URL cannot serve as an MCP OAuth issuer (RFC 8414 requires
@@ -1450,7 +1720,7 @@ When the `mcp_edge_identity` switch is on (see [`feature-flags.md`](feature-flag
 | Issuer | `mcp_edge_identity.issuer` | empty (feature inert) | same |
 | Audience | `mcp_edge_identity.audience` | empty (feature inert) | same |
 | Allowed email domains | `mcp_edge_identity.allowed_email_domains` | none (feature inert) | same |
-| Tool allowlist | `mcp_edge_identity.tool_allowlist` | none (no tool served) | same |
+| Tool allowlist | `mcp_edge_identity.tool_allowlist` | none (every tool the account may use) | same |
 
 ### Chat message length
 

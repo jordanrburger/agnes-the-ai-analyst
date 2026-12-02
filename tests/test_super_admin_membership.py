@@ -214,7 +214,9 @@ def test_admin_cannot_rename_a_group_that_carries_a_right(seeded_app, super_admi
     assert renamed.json()["name"] == "Auditors"
 
 
-@pytest.mark.parametrize("right", [ResourceType.TRANSCRIPT_ACCESS, ResourceType.AUDIT_LOG_ACCESS])
+@pytest.mark.parametrize(
+    "right", [ResourceType.TRANSCRIPT_ACCESS, ResourceType.AUDIT_LOG_ACCESS, ResourceType.FULL_DATA_ACCESS]
+)
 def test_admin_cannot_grant_or_revoke_a_right(seeded_app, super_admin_on, monkeypatch, right):
     client = seeded_app["client"]
     compliance = _group("Compliance")

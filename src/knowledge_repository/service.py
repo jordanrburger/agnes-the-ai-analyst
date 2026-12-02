@@ -142,9 +142,7 @@ def set_local_only_paths(user_id: str, requested: list[object]) -> LocalOnlyChan
         _repo().set_local_only_paths(
             user_id, entries, head_sha=storage.head(user_id), size_bytes=storage.size_bytes(user_id)
         )
-        removed = storage.remove_from_head(
-            user_id, lambda path: kr_paths.is_local_only(path, entries), REMOVAL_MESSAGE
-        )
+        removed = storage.remove_from_head(user_id, lambda path: kr_paths.is_local_only(path, entries), REMOVAL_MESSAGE)
         _repo().set_local_only_paths(
             user_id, entries, head_sha=storage.head(user_id), size_bytes=storage.size_bytes(user_id)
         )

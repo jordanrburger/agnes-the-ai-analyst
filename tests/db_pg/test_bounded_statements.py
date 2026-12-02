@@ -5,7 +5,13 @@ import threading
 import pytest
 import sqlalchemy as sa
 
-from src.db_pg import _apply_statement_bound, bounded_statements, install_statement_bounds
+from src.db_pg import (
+    _apply_statement_bound,
+    bounded_statements,
+    capped_statements,
+    install_statement_bounds,
+    statement_budget_ms,
+)
 
 
 @pytest.fixture
@@ -14,8 +20,9 @@ def bounded_engine(pg_engine):
     return pg_engine
 
 
-def test_a_bounded_statement_is_cancelled_at_the_bound(bounded_engine):
-    with bounded_statements(200), pytest.raises(sa.exc.OperationalError) as caught:
+@pytest.mark.parametrize("bound", [bounded_statements, capped_statements])
+def test_a_bounded_statement_is_cancelled_at_the_bound(bounded_engine, bound):
+    with bound(200), pytest.raises(sa.exc.OperationalError) as caught:
         with bounded_engine.begin() as conn:
             conn.execute(sa.text("SELECT pg_sleep(5)"))
     assert caught.value.orig.sqlstate == "57014"
@@ -87,3 +94,15 @@ def test_each_statement_in_one_transaction_gets_the_time_left(bounded_engine):
         conn.execute(sa.text("SELECT pg_sleep(0.2)"))
         conn.execute(sa.text("SELECT pg_sleep(0.2)"))
     assert caught.value.orig.sqlstate == "57014"
+
+
+def test_nested_caps_take_the_smaller_and_zero_changes_nothing():
+    assert statement_budget_ms() is None
+    with capped_statements(1000):
+        with capped_statements(500):
+            assert statement_budget_ms() == 500
+        with capped_statements(0):
+            assert statement_budget_ms() == 1000
+        with bounded_statements(60_000):
+            assert statement_budget_ms() == 1000
+    assert statement_budget_ms() is None

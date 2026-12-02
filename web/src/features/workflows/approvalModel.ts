@@ -1,4 +1,4 @@
-import { humanize, isObj } from './present'
+import { humanize, isObj, type StepTitles } from './present'
 
 const ACTION_LABELS: Record<string, string> = {
   'artifact.update': 'Update an artifact',
@@ -8,6 +8,8 @@ const ACTION_LABELS: Record<string, string> = {
   'linear.create_comment': 'Comment in Linear',
   'phone.call': 'Phone call',
   'agent.start': 'Start an agent',
+  'tool.write': 'Use a connected tool',
+  'agnes.recipients': 'Approve the people to contact',
 }
 
 export const LONG_TEXT = 80
@@ -21,9 +23,10 @@ export function actionLabel(contract: string | null | undefined): string {
 export function approvalTitle(
   step: string | null | undefined,
   contract: string | null | undefined,
+  titles?: StepTitles,
 ): string {
   const action = actionLabel(contract)
-  return step ? `${humanize(step)} · ${action}` : action
+  return step ? `${titles?.get(step) ?? humanize(step)} · ${action}` : action
 }
 
 const HIDDEN =
@@ -71,6 +74,49 @@ export function envelopeInput(payload: unknown): [string, unknown][] | null {
   return Object.entries(payload.input)
 }
 
+export interface ArtifactLead {
+  artifact: string
+  title: string | null
+  note: string | null
+}
+
+export function artifactLead(
+  contract: string | null | undefined,
+  content: Record<string, unknown> | null | undefined,
+  titles: Record<string, string> | null | undefined,
+): ArtifactLead | null {
+  if (contract !== 'artifact.update' || !content || !isObj(content.destination)) return null
+  const artifact = content.destination.artifact
+  if (typeof artifact !== 'string' || !artifact) return null
+  const input = isObj(content.payload) && isObj(content.payload.input) ? content.payload.input : {}
+  const note = typeof input.note === 'string' ? input.note : ''
+  const title = titles?.artifact?.trim() || null
+  return {
+    artifact,
+    title: title && hasHiddenChars(title) ? escapeHidden(title) : title,
+    note: note && isPlainLine(note) && !hasHiddenChars(note) ? note : null,
+  }
+}
+
+export interface DestinationName {
+  id: string
+  title: string
+}
+
+export function destinationNames(
+  content: Record<string, unknown> | null | undefined,
+  titles: Record<string, string> | null | undefined,
+): Record<string, DestinationName> {
+  if (!content || !isObj(content.destination) || !titles) return {}
+  const names: Record<string, DestinationName> = {}
+  for (const [field, id] of Object.entries(content.destination)) {
+    const title = titles[field]?.trim()
+    if (typeof id !== 'string' || !id || !title) continue
+    names[field] = { id, title: hasHiddenChars(title) ? escapeHidden(title) : title }
+  }
+  return names
+}
+
 export function prettyJson(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? 'null'
 }
@@ -86,3 +132,13 @@ export function originPath(source: {
   const where = source.kind === 'step' ? `step ${source.step ?? ''}` : source.kind
   return `${where}: ${path.join(' › ')}`
 }
+
+export function unavailableSentence(name: string | null | undefined): string {
+  const who = name?.trim() ? `The approving agent ${name.trim()}` : 'The approving agent'
+  return `${who} could not answer because of an error.`
+}
+
+export const UNAVAILABLE_HEADING = 'The approving agent could not answer'
+
+export const UNAVAILABLE_NEXT =
+  'Nothing was sent. Try again, or hand the approval to a person: the next approval stage when it is a person’s, otherwise the workflow’s owner.'

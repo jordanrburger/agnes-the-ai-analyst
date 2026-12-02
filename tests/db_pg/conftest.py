@@ -441,6 +441,20 @@ def pg_engine_with_schema(_pg_engine_session) -> Engine:
 
 
 @pytest.fixture(autouse=True)
+def _pin_builtin_embedding_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.ingest.embeddings.builtin_model_key", lambda: "bge-small")
+
+
+@pytest.fixture(autouse=True)
+def _forget_the_ontology_vocabulary() -> Iterator[None]:
+    from src.repositories.graph_resolution_pg import clear_identity_cache
+
+    clear_identity_cache()
+    yield
+    clear_identity_cache()
+
+
+@pytest.fixture(autouse=True)
 def _truncate_pg_user_tables(request) -> Iterator[None]:
     if "pg_engine_with_schema" not in request.fixturenames:
         yield
@@ -756,7 +770,7 @@ def cli_client_both(seeded_app_both, monkeypatch):
         "api_put_json": _v2_put,
     }
     for _mod_name, _mod in list(_sys.modules.items()):
-        if _mod_name.startswith("cli.commands.") and _mod is not None:
+        if _mod_name.startswith(("cli.commands.", "cli.mcp.")) and _mod is not None:
             for _attr, _replacement in _cmd_patches.items():
                 _bound = getattr(_mod, _attr, None)
                 if _bound is _v2_originals[_attr] or getattr(_bound, "_cli_client_fixture_replacement", False):
@@ -870,3 +884,23 @@ def data_app_table_rebuilds(monkeypatch, isolated_data_app_debounce):
 @pytest.fixture
 def corporate_memory_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("app.api.memory_review.delivery_enabled", lambda: True)
+
+
+@pytest.fixture
+def search_index_mirror_on(tmp_path, monkeypatch) -> Iterator[None]:
+    import yaml
+
+    from app.instance_config import reset_cache
+    from app.secrets import _state_dir
+
+    current = _state_dir() / "instance.yaml"
+    config = (yaml.safe_load(current.read_text()) if current.exists() else None) or {}
+    config.setdefault("features", {})["search_index_mirror"] = True
+    state = tmp_path / "mirror-state"
+    state.mkdir(exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.safe_dump(config))
+    monkeypatch.setenv("STATE_DIR", str(state))
+    reset_cache()
+    yield
+    monkeypatch.undo()
+    reset_cache()

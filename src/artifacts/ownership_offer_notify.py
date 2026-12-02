@@ -3,8 +3,9 @@ from __future__ import annotations
 import html
 import logging
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
-from src.artifacts.access_request_notify import EXCERPT_MAX, neutralise_chat
+from src.artifacts.access_request_notify import EXCERPT_MAX, neutralise_chat, notify_base_url
 from src.notification_wording import person_name, row_body
 
 logger = logging.getLogger(__name__)
@@ -38,9 +39,20 @@ def _within_recipient_cap(user_id: str) -> bool:
 
 
 def _absolute(path: str) -> str:
-    from app.auth.public_url import public_base_url
+    return f"{notify_base_url()}{path}"
 
-    return f"{public_base_url()}{path}"
+
+def _answer_elsewhere(url: str, readable: bool) -> str:
+    from app.instance_config import get_instance_name
+
+    site = get_instance_name()
+    host = urlsplit(url).netloc
+    if host:
+        site = f"{site} ({host})"
+    where = "“Needs you” in your Inbox"
+    if readable:
+        where += " or the banner on the artifact page"
+    return f"You can also answer in {site}: open {where}."
 
 
 def _can_read(user: dict, artifact: dict) -> bool:
@@ -52,21 +64,6 @@ def _can_read(user: dict, artifact: dict) -> bool:
         return False
 
 
-def _email_html(lines: list[str], message: str, url: str, link_label: str) -> str:
-    body = "".join(f"<p>{html.escape(line)}</p>" for line in lines)
-    if message:
-        body += f'<blockquote style="white-space:pre-wrap">{html.escape(message[:EXCERPT_MAX])}</blockquote>'
-    return body + f'<p><a href="{html.escape(url)}">{html.escape(link_label)}</a></p>'
-
-
-def _plain_text(lines: list[str], message: str, url: str) -> str:
-    parts = list(lines)
-    if message:
-        parts.append(message[:EXCERPT_MAX])
-    parts.append(url)
-    return "\n\n".join(parts)
-
-
 def _chat_text(lines: list[str], message: str, url: str, *, slack: bool) -> str:
     parts = [neutralise_chat(line, slack=slack) for line in lines]
     if message:
@@ -75,17 +72,50 @@ def _chat_text(lines: list[str], message: str, url: str, *, slack: bool) -> str:
     return "\n".join(parts)
 
 
-def _deliver(recipient: dict, subject: str, lines: list[str], message: str, url: str, link_label: str) -> None:
+def _offer_email(name: str, title: str, message: str, url: str, readable: bool) -> tuple[str, str]:
+    from app.auth.email_templates import Quote, Text, compose_email
+
+    note = (
+        f"As owner you decide who can see and edit it. {name} stays on as an Editor. Nothing changes until you accept."
+    )
+    blocks: list = [Quote(name, message[:EXCERPT_MAX], detail="Current owner")]
+    elsewhere = _answer_elsewhere(url, readable)
+    blocks.extend([Text(note, html.escape(note)), Text(elsewhere, html.escape(elsewhere))])
+    return compose_email(
+        kind="Ownership",
+        preheader=_one_line(message)[:140] if message else "Nothing changes until you accept.",
+        heading=f"{name} wants to make you the owner of “{title}”",
+        blocks=blocks,
+        cta=("Review the offer", url),
+        why=f"You're getting this because {name} offered you ownership.",
+    )
+
+
+def _outcome_email(name: str, title: str, accepted: bool, url: str) -> tuple[str, str]:
+    from app.auth.email_templates import Notice, compose_email
+
+    if accepted:
+        heading = f"{name} is now the owner of “{title}”"
+        notice = Notice("You're now an Editor of it.", "ok")
+    else:
+        heading = f"{name} declined ownership of “{title}”"
+        notice = Notice("You're still the owner. You can offer it to someone else from its sharing settings.", "warn")
+    return compose_email(
+        kind="Ownership",
+        preheader=notice.text,
+        heading=heading,
+        blocks=[notice],
+        cta=("Open artifact", url),
+        why=f"You're getting this because you offered {name} ownership.",
+    )
+
+
+def _deliver(recipient: dict, subject: str, lines: list[str], message: str, url: str, email: tuple[str, str]) -> None:
     from src.artifacts.share_notify import send_user_chat, send_user_email
 
     if not _within_recipient_cap(str(recipient["id"])):
         return
-    send_user_email(
-        recipient,
-        subject,
-        _plain_text(lines, message, url),
-        _email_html(lines, message, url, link_label),
-    )
+    send_user_email(recipient, subject, *email)
     send_user_chat(
         str(recipient["id"]),
         _chat_text(lines, message, url, slack=False),
@@ -144,13 +174,14 @@ def _notify_target(transfer_id: str) -> None:
         f"{name} offers to make you the owner of “{title}”.",
         "Nothing changes until you accept. You would become the owner of the artifact as it is at that moment.",
     ]
+    url = _absolute(path)
     _deliver(
         target,
-        f"{name} offers you ownership of “{title}”",
+        f"{name} wants to make you the owner of “{title}”",
         lines,
         message,
-        _absolute(path),
-        "Review the offer",
+        url,
+        _offer_email(name, title, message, url, readable),
     )
 
 
@@ -196,13 +227,14 @@ def _notify_outcome(transfer_id: str) -> None:
             "target_id": transfer_id,
         },
     )
+    url = _absolute(f"/artifacts/{artifact['id']}")
     _deliver(
         recipient,
-        f"{name} {'accepted' if accepted else 'declined'} ownership of “{title}”",
+        f"{name} is now the owner of “{title}”" if accepted else f"{name} declined ownership of “{title}”",
         [sentence],
         "",
-        _absolute(f"/artifacts/{artifact['id']}"),
-        "Open the artifact",
+        url,
+        _outcome_email(name, title, accepted, url),
     )
 
 

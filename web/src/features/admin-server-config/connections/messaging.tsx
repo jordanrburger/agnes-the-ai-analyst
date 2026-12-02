@@ -558,8 +558,7 @@ export const messagingModules: ConnectionModule[] = [
   {
     area: 'integrations',
     replaces: [],
-    render: ({ api, data }) =>
-      valueOf(data, 'teams.enabled') === true ? <ServiceCards service={teamsService(api)} /> : null,
+    render: ({ api }) => <ServiceCards service={teamsService(api)} />,
   },
   {
     area: 'integrations',

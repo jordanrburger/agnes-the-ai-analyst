@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
+
+
+def _ref(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def waiting_on(step: dict[str, Any]) -> tuple[str, str] | None:
+    decision = step.get("decision")
+    if not isinstance(decision, dict):
+        return None
+    detail = decision.get("detail")
+    if not isinstance(detail, dict):
+        return None
+    task_id = _ref(detail.get("task_id"))
+    if decision.get("waiting") == "human" and task_id:
+        return "question", task_id
+    approval_id = _ref(detail.get("approval_id"))
+    if step.get("state") == "waiting_for_approval" and approval_id:
+        return "approval", approval_id
+    return None
+
+
+def _names(user_ids: Iterable[str | None]) -> dict[str, str]:
+    from src.repositories import users_repo
+
+    ids = sorted({u for u in user_ids if u})
+    if not ids:
+        return {}
+    named: dict[str, str] = {}
+    for uid, row in users_repo().get_info_by_ids(ids).items():
+        name = " ".join(str((row or {}).get("name") or "").split()) or (row or {}).get("email")
+        if name:
+            named[uid] = str(name)
+    return named
+
+
+def _approval_wait(row: dict[str, Any], context: dict[str, Any] | None, caller: str | None) -> dict[str, Any]:
+    from src.repositories import workflows_repo
+    from src.workflows.approvals import approver_name, visible_to
+
+    you = caller is not None and visible_to(row, context, caller, datetime.now(UTC))
+    if row["policy"] == "agent":
+        return {"kind": "approval", "who": "agent", "name": approver_name(row), "you": you}
+    if row.get("assignee_user_id"):
+        return {"kind": "approval", "who": "person", "user": str(row["assignee_user_id"]), "you": you}
+    artifact_id = (context or {}).get("artifact_id")
+    workflow = workflows_repo().get(str(artifact_id)) if artifact_id else None
+    return {"kind": "approval", "who": "owner", "user": (workflow or {}).get("owner_user_id"), "you": you}
+
+
+def add_waits_for(steps: list[dict[str, Any]], caller: str | None) -> None:
+    from src.repositories import workflow_approvals_repo, workflow_human_tasks_repo
+
+    refs = {str(step["id"]): found for step in steps if (found := waiting_on(step))}
+    approvals = workflow_approvals_repo()
+    contexts = approvals.context_for([ref for kind, ref in refs.values() if kind == "approval"]) if refs else {}
+    waits: dict[str, dict[str, Any]] = {}
+    for step_id, (kind, ref) in refs.items():
+        if kind == "question":
+            task = workflow_human_tasks_repo().get(ref)
+            if task is not None and task["state"] == "open":
+                person = str(task["assignee_user_id"])
+                waits[step_id] = {"kind": kind, "who": "person", "user": person, "you": person == caller}
+            continue
+        row = approvals.get(ref)
+        if row is not None and row["state"] == "pending":
+            waits[step_id] = _approval_wait(row, contexts.get(ref), caller)
+    names = _names(wait.get("user") for wait in waits.values())
+    for step in steps:
+        wait = waits.get(str(step["id"]))
+        step["waits_for"] = (
+            None
+            if wait is None
+            else {
+                "kind": wait["kind"],
+                "who": wait["who"],
+                "name": wait.get("name") or names.get(wait.get("user") or ""),
+                "you": wait["you"],
+            }
+        )

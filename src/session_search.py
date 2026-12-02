@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -193,6 +193,18 @@ def _texts(obj: Any) -> Iterable[tuple[str | None, str]]:
         value = obj.get(key)
         if isinstance(value, str):
             yield obj.get("type"), value
+
+
+def search_turns(turns: Iterable[Any], needle: str, ignore: Collection[str] = ()) -> tuple[str, str | None] | None:
+    folded = needle.casefold()
+    for turn in turns:
+        for role, text in _texts(turn):
+            if text in ignore:
+                continue
+            span = _locate(text, folded)
+            if span is not None:
+                return _snippet(text, span[0], span[1] - span[0]), role
+    return None
 
 
 def _raw_prefilter_is_safe(needle: str) -> bool:

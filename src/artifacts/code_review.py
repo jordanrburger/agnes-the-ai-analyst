@@ -253,8 +253,9 @@ def reader_version(artifact: dict, repo: Any = None) -> int | None:
         return head
     from src.request_memo import memoized
 
+    source = repo or _repo()
     key = ("artifact_reader_version", str(artifact["id"]), int(head))
-    return memoized(key, lambda: _newest_approved(artifact, int(head), repo or _repo()))
+    return memoized(key, lambda: _newest_approved(artifact, int(head), source), on=source)
 
 
 def _newest_approved(artifact: dict, head: int, repo: Any) -> int:
@@ -274,7 +275,7 @@ def reader_view(artifact: dict, repo: Any = None) -> dict:
         return artifact
     from src.request_memo import prime
 
-    prime(("artifact_reader_version", str(artifact["id"]), int(number)), number)
+    prime(("artifact_reader_version", str(artifact["id"]), int(number)), number, on=repo or _repo())
     return {**artifact, "head_version": number}
 
 
@@ -610,6 +611,7 @@ def admin_decide(
         _resolve_holds(
             str(artifact["id"]), int(version["number"]), f"Approved by {_person_name(admin_id)}", by_user_id=admin_id
         )
+        resolve_older_holds(str(artifact["id"]), int(version["number"]), by_user_id=admin_id)
     else:
         _resolve_holds(str(artifact["id"]), int(version["number"]), "Reviewed again", keep=state)
         _announce_hold(artifact, int(version["number"]), state)
@@ -646,6 +648,28 @@ def _resolve_holds(
     for hold in _HOLD_STATES:
         if hold != keep:
             resolve_notifications(f"code_review:{artifact_id}:{number}:{hold}", outcome, by_user_id=by_user_id)
+
+
+def resolve_version_holds(artifact_id: str, number: int, outcome: str) -> None:
+    _resolve_holds(artifact_id, number, outcome)
+
+
+def resolve_older_holds(artifact_id: str, number: int, *, by_user_id: str | None = None) -> None:
+    try:
+        from app.notifications import resolve_notifications
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            inbox = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return
+        prefix = f"code_review:{artifact_id}:"
+        for row in inbox.open_by_event_prefix("artifact_code_review", prefix):
+            older = str(row["event_key"])[len(prefix) :].split(":", 1)[0]
+            if older.isdigit() and int(older) < number:
+                resolve_notifications(str(row["event_key"]), f"Version {number} approved", by_user_id=by_user_id)
+    except Exception:
+        log.warning("artifacts: could not close the holds older than v%s of %s", number, artifact_id, exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1288,7 +1312,9 @@ def _record(artifact: dict, number: int, *, state: str, findings: list[dict], re
         "Approved by the automatic review" if state == "approved" else "Reviewed again",
         keep=state,
     )
-    if state != "approved":
+    if state == "approved":
+        resolve_older_holds(str(artifact.get("id")), int(number))
+    else:
         _announce_hold(artifact, number, state)
 
 

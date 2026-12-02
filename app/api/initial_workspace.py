@@ -37,6 +37,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.instance_config import normalize_renamed_feature_keys
+from app.instance_overlay import replace_overlay_file
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.super_admin import require_super_admin
 from app.secrets import persist_overlay_token
@@ -212,18 +213,7 @@ def _write_section(patch: dict) -> dict:
         merged = _deep_merge(existing, patch)
         overlay_payload["initial_workspace"] = merged
 
-        tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
-        tmp_path.write_text(yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))
-        # 0600 on the TEMP file, before the rename — see the server-config
-        # editor in app/api/admin.py. `write_text` creates the temp at the
-        # process umask and `os.replace` carries that mode onto the
-        # destination, so without this a save here would hand the whole
-        # overlay — database url with its password inline, connector
-        # credentials — back to every uid on the shared data volume, undoing
-        # the lockdown for the file's entire lifetime rather than for an
-        # instant.
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, config_path)
+        replace_overlay_file(config_path, yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))
         logger.info(
             "initial-workspace: wrote `initial_workspace:` section to %s",
             config_path,
@@ -266,13 +256,7 @@ def _drop_section() -> bool:
         if "initial_workspace" not in overlay_payload:
             return False
         overlay_payload.pop("initial_workspace", None)
-        tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
-        tmp_path.write_text(yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))
-        # 0600 before the rename — see `_write_section` above. Clearing the
-        # section rewrites the whole overlay, so this path relaxes the mode
-        # just as thoroughly as saving one.
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, config_path)
+        replace_overlay_file(config_path, yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))
         reset_cache()
         return True
 

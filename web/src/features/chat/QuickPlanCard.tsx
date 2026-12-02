@@ -73,7 +73,9 @@ export const QuickPlanCard = ({
           {...PLAN_COPY}
         />
       </div>
-      <KeyHints align="start" hints={planHints(editing)} />
+      <div className="chat-decision-hints">
+        <KeyHints align="start" hints={planHints(editing)} />
+      </div>
     </div>
   )
 }

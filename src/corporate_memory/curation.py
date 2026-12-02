@@ -8,6 +8,7 @@ from app.resource_types import ResourceType
 from src.corporate_memory.delivery import delivery_enabled
 from src.repositories import resource_grants_repo
 from src.repositories.improvement_proposals_pg import TARGET_KIND_MEMORY
+from src.request_memo import memoized_read
 
 
 def curated_domain_ids(user: dict) -> set[str] | None:
@@ -18,8 +19,11 @@ def curated_domain_ids(user: dict) -> set[str] | None:
 
 def explicit_curated_domain_ids(user: dict) -> set[str]:
     return set(
-        resource_grants_repo().list_resource_ids_for_user(
-            user["id"], ResourceType.MEMORY_DOMAIN_CURATION.value, include_everyone=False
+        memoized_read(
+            ("curated_domain_ids", user["id"]),
+            lambda: resource_grants_repo().list_resource_ids_for_user(
+                user["id"], ResourceType.MEMORY_DOMAIN_CURATION.value, include_everyone=False
+            ),
         )
     )
 
@@ -60,12 +64,6 @@ def sees_proposal(curated: set[str] | None, proposal: dict[str, Any]) -> bool:
 
 def memory_review_reachable(user: dict) -> bool:
     return delivery_enabled() and memory_reviewer_visible(user)
-
-
-def curator_tools_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("memory_curator_tools"))
 
 
 def approval_item_ids(proposal: Mapping[str, Any]) -> list[str]:

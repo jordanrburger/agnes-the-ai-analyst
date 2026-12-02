@@ -128,7 +128,7 @@ describe('needsYouGroup', () => {
     ])
     expect(group.counts).toEqual({ agent: 1, inbox: 2, signal: 1 })
     expect(group.items[1]?.action).toEqual({ label: 'Review', href: '/inbox?item=n1' })
-    expect(group.items[0]?.action).toEqual({ label: 'Fix', href: '/admin/tables' })
+    expect(group.items[0]?.action).toEqual({ label: 'Review', href: '/admin/tables' })
   })
 
   it('says where the rows that did not fit are', () => {

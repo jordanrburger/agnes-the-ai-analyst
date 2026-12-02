@@ -27,6 +27,13 @@ def test_alike_wordings_cluster_together_and_one_domain_must_clearly_win():
         }
     )
     assert found == [["a", "b"]]
+    chain = {
+        "a": [wording("nightly warehouse load timing")],
+        "b": [wording("nightly warehouse load timing and invoice approval limits")],
+        "c": [wording("invoice approval limits")],
+    }
+    assert clusters(chain) == [["a", "b", "c"]]
+    assert clusters(chain, complete=True) == [["a", "b"]]
     profiles = [
         DomainProfile("finance", (wording("Finance: fiscal year, budgets and invoices"),)),
         DomainProfile("data", (wording("Data platform: warehouses, tables and nightly loads"),)),

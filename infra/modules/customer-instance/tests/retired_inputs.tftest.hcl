@@ -71,13 +71,11 @@ run "retired_otlp_fields_in_caller_objects_plan_and_reach_nothing" {
 
   variables {
     prod_instance = {
-      name                          = "agnes-prod"
-      deployment_env                = "agnes-prod-label"
-      kai_agent_enabled             = true
-      kai_agent_broker_otlp_enabled = true
-      otlp_endpoint                 = "https://collector.example.com/base"
-      otlp_headers_secret           = "example-otlp-headers"
-      otlp_capture_content          = true
+      name                 = "agnes-prod"
+      deployment_env       = "agnes-prod-label"
+      otlp_endpoint        = "https://collector.example.com/base"
+      otlp_headers_secret  = "example-otlp-headers"
+      otlp_capture_content = true
     }
     dev_instances = [{
       name                 = "agnes-dev"
@@ -85,17 +83,6 @@ run "retired_otlp_fields_in_caller_objects_plan_and_reach_nothing" {
       otlp_headers_secret  = "example-otlp-headers"
       otlp_capture_content = true
     }]
-    kai_agent_image      = "example.registry/kai-agent:1"
-    kai_agent_jwt_secret = "example-kai-jwt"
-    kai_agent_env = {
-      HOST_AGENT_IDENTITY = "agnes"
-      CLOUD_LLM_PROVIDER  = "vertex"
-    }
-  }
-
-  assert {
-    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "HOST_BROKER_OTLP_URL=$SERVER_URL/api/broker/otlp")
-    error_message = "kai_agent_broker_otlp_enabled no longer reaches the engine env"
   }
 
   assert {
@@ -114,51 +101,61 @@ run "retired_otlp_fields_in_caller_objects_plan_and_reach_nothing" {
   }
 }
 
-run "retired_per_instance_kai_e2b_key_secret_plans_and_reaches_nothing" {
+run "retired_kai_engine_inputs_plan_and_reach_nothing" {
   command = plan
 
   variables {
     prod_instance = {
-      name                     = "agnes-prod"
-      kai_agent_enabled        = true
-      kai_agent_e2b_key_secret = "old"
+      name                          = "agnes-prod"
+      chat_provider                 = "docker"
+      kai_agent_enabled             = true
+      kai_sandbox_backend           = "docker"
+      kai_sandbox_gateway_enabled   = true
+      kai_sandbox_warm_pool         = 2
+      kai_agent_image               = "example.registry/kai-agent:2"
+      kai_agent_mem_limit           = "4g"
+      kai_agent_broker_mcp_enabled  = true
+      kai_agent_broker_otlp_enabled = true
+      kai_agent_e2b_key_secret      = "old"
     }
     dev_instances = [{
-      name                     = "agnes-dev"
-      kai_agent_enabled        = true
-      kai_agent_e2b_key_secret = "old"
+      name              = "agnes-dev"
+      kai_agent_enabled = true
     }]
-    kai_agent_image      = "example.registry/kai-agent:1"
     kai_agent_jwt_secret = "example-kai-jwt"
-    kai_agent_env = {
-      HOST_AGENT_IDENTITY = "agnes"
-      CLOUD_LLM_PROVIDER  = "vertex"
-    }
   }
 
   assert {
-    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "agnes-kai-e2b-key-sync.sh\" boot")
-    error_message = "the enabled engine's boot no longer writes the E2B key from the vault"
+    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_CHAT_PROVIDER=docker")
+    error_message = "chat_provider no longer reaches the app .env"
   }
 
   assert {
     condition = alltrue([
       for name in ["agnes-prod", "agnes-dev"] :
-      !strcontains(google_compute_instance.vm[name].metadata_startup_script, "--secret=old")
+      !strcontains(google_compute_instance.vm[name].metadata_startup_script, "docker-compose.kai-agent.yml")
+      && !strcontains(google_compute_instance.vm[name].metadata_startup_script, "KAI_")
+      && !strcontains(google_compute_instance.vm[name].metadata_startup_script, "example-kai-jwt")
+      && !strcontains(google_compute_instance.vm[name].metadata_startup_script, "example.registry/kai")
     ])
-    error_message = "a retired per-instance kai_agent_e2b_key_secret still reaches the startup script"
+    error_message = "a retired Kai engine input still reaches a startup script"
+  }
+
+  assert {
+    condition     = keys(google_secret_manager_secret_iam_member.vm_kai_agent) == ["example-kai-jwt"]
+    error_message = "the VM service account lost read access to the Kai JWT secret that a VM created by an earlier release reads at boot"
   }
 }
 
-run "retired_module_kai_e2b_key_secret_fails_the_plan" {
+run "retired_kai_agent_chat_provider_fails_the_plan" {
   command = plan
 
   variables {
     prod_instance = {
-      name = "agnes-prod"
+      name          = "agnes-prod"
+      chat_provider = "kai-agent"
     }
-    kai_agent_e2b_key_secret = "old"
   }
 
-  expect_failures = [var.kai_agent_e2b_key_secret]
+  expect_failures = [var.prod_instance]
 }

@@ -22,7 +22,7 @@ export interface RevokeAccessProps {
 export function RevokeAccess({ client, access, onCancel, onDone }: RevokeAccessProps) {
   const [reason, setReason] = useState('')
   const revoke = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: (text: string) => client.revokeAccess(access.access_id, text),
     onSuccess: (view) => onDone(view),
   })

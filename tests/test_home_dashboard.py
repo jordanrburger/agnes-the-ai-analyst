@@ -43,7 +43,44 @@ def test_dashboard_is_the_home_page_when_switched_on(home_env, monkeypatch):
     assert match is not None
     bootstrap = json.loads(match.group(1))
     assert bootstrap["route"] == "/dashboard"
-    assert set(_get(home_env, "/api/page-data/home", home_env["analyst_token"]).json()) == {"artifacts", "agents", "guided_add"}
+    assert set(_get(home_env, "/api/page-data/home", home_env["analyst_token"]).json()) == {
+        "artifacts",
+        "agents",
+        "guided_add",
+        "monitored_indicators",
+        "focus",
+    }
+
+
+def test_one_column_home_follows_its_switch(home_env, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: name in ("home_dashboard", "home_focus_layout") or real(name)
+    )
+    assert _get(home_env, "/api/page-data/home", home_env["analyst_token"]).json()["focus"] is True
+
+    from app import instance_config
+    from src import repositories
+
+    class _Members:
+        def list_group_names_for_user(self, user_id):
+            return ["Home Pilots"]
+
+    monkeypatch.setattr(repositories, "user_group_members_repo", lambda: _Members())
+    real_value = instance_config.get_value
+
+    def groups(names):
+        monkeypatch.setattr(
+            instance_config,
+            "get_value",
+            lambda *keys, **kw: names if keys == ("features", "home_focus_layout_groups") else real_value(*keys, **kw),
+        )
+        return _get(home_env, "/api/page-data/home", home_env["analyst_token"]).json()["focus"]
+
+    assert groups(["home pilots"]) is True
+    assert groups(["Finance"]) is False
 
 
 def test_dashboard_still_requires_sign_in_when_switched_on(home_env, monkeypatch):

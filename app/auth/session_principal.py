@@ -1,11 +1,4 @@
-"""SessionPrincipal — the auth subject of a live co-drive session.
-
-A co-session is driven by 2+ humans. Its effective authority is the
-*intersection* of all live participants' grants (never any one user's full
-set, never the Admin god-mode short-circuit). The resolver builds this from
-``chat_session_participants WHERE left_at IS NULL`` on every request; the JWT
-carries no participant identity (SR-4), so this object is always live-fresh.
-"""
+"""Principal dataclasses: the auth subjects of restricted (non-person) callers."""
 
 from __future__ import annotations
 
@@ -14,19 +7,13 @@ from typing import ClassVar, Union
 
 
 @dataclass(frozen=True)
-class SessionPrincipal:
-    #: Whether ``src.rbac`` keeps the internal usage tables
-    #: (``agnes_sessions`` & co.) reachable for this principal kind despite
-    #: its intersection — the chat-context carve-out (a co-session or agent
-    #: has no personal stack, and the row filter still yields only its own
-    #: rows). A NEW principal kind must opt in explicitly; the default read by
-    #: ``src.rbac`` is False.
-    internal_tables_reachable: ClassVar[bool] = True
+class ChannelAnswerPrincipal:
+    internal_tables_reachable: ClassVar[bool] = False
 
     session_id: str
     participant_user_ids: list[str]
     participant_emails: list[str]
-    intersection: dict[str, frozenset[str]]  # resource_type -> allowed resource_ids
+    intersection: dict[str, frozenset[str]]
 
 
 @dataclass(frozen=True)
@@ -42,7 +29,7 @@ class AgentPrincipal:
     THIRD-PARTY admin explicitly granted to the agent (recorded via
     ``agent_scope.granted_by``, granter distinct from the owner) — that item
     is the agent's own authority in its own right and MAY exceed what the
-    owner personally holds (D-C2). Like ``SessionPrincipal`` the
+    owner personally holds (D-C2). The
     intersection is rebuilt live per request (the token bakes in no
     grants), so revoking a grant or narrowing the agent takes effect on the
     next request with no stale-replay window.
@@ -62,7 +49,6 @@ class AgentPrincipal:
     exercised there.
     """
 
-    #: See :attr:`SessionPrincipal.internal_tables_reachable`.
     internal_tables_reachable: ClassVar[bool] = True
 
     session_id: str
@@ -73,6 +59,7 @@ class AgentPrincipal:
     caller_user_id: str | None = None
     caller_email: str | None = None
     action_mode: bool = False
+    channel_answer: bool = False
 
 
 @dataclass(frozen=True)
@@ -133,20 +120,26 @@ class ChannelPrincipal:
     intersection: dict[str, frozenset[str]]
 
 
-#: Any restricted principal. Consumers that mean "not a full user dict —
-#: use the intersection, deny admin" should branch on this union, not on one
-#: member, so a new principal kind cannot silently bypass a seam.
-Principal = Union[SessionPrincipal, AgentPrincipal, DataAppViewerPrincipal, ChannelPrincipal]
+@dataclass(frozen=True)
+class MonitoringPrincipal:
+    internal_tables_reachable: ClassVar[bool] = False
 
-#: Runtime companion to :data:`Principal` for ``isinstance`` checks —
-#: ``isinstance(x, Principal)`` is a TypeError on a ``typing.Union``. Every
-#: seam that means "restricted principal" MUST test against this tuple, never
-#: against a single member, so adding another principal kind cannot silently
-#: leave a seam behind (``DataAppViewerPrincipal`` was the third; the one seam
-#: that had hard-coded the original pair — ``can_access_session`` — denied it
-#: everywhere until it was moved onto this tuple). Checks that are deliberately co-drive-specific (the
-#: participant bookkeeping in ``app/api/chat_copresence.py``, the resolver's
-#: construction site in ``app/auth/pat_resolver.py``) keep naming
-#: ``SessionPrincipal`` directly — that is the signal they are NOT a
-#: restricted-principal seam.
-PRINCIPAL_TYPES: tuple[type, ...] = (SessionPrincipal, AgentPrincipal, DataAppViewerPrincipal, ChannelPrincipal)
+    evaluation_id: str
+    set_id: str
+    attempt_token: str
+    agent_id: str
+    member_user_ids: tuple[str, ...]
+    intersection: dict[str, frozenset[str]]
+    personal_user_id: str | None = None
+    personal_email: str | None = None
+
+
+Principal = Union[ChannelAnswerPrincipal, AgentPrincipal, DataAppViewerPrincipal, ChannelPrincipal, MonitoringPrincipal]
+
+PRINCIPAL_TYPES: tuple[type, ...] = (
+    ChannelAnswerPrincipal,
+    AgentPrincipal,
+    DataAppViewerPrincipal,
+    ChannelPrincipal,
+    MonitoringPrincipal,
+)

@@ -31,6 +31,8 @@ See also: surfaced as the "Agent Workspace Prompt" admin editor at
 from __future__ import annotations
 
 import logging
+import unicodedata
+import posixpath
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,7 @@ from app.instance_config import (
     get_sync_interval,
 )
 from src.chat_icons import CHAT_INLINE_ICON_NAMES
+from src.how_to_talk import HOW_TO_TALK, HOW_TO_TALK_INTRO
 from src.prompt_render import make_prompt_env
 
 logger = logging.getLogger(__name__)
@@ -255,6 +258,16 @@ def _user_memory_enabled() -> bool:
         return False
 
 
+def _brain_autopilot_on() -> bool:
+    try:
+        from src.corporate_memory.autopilot import autopilot_on
+
+        return autopilot_on()
+    except Exception:
+        logger.exception("CLAUDE.md render: brain autopilot could not be resolved; treating it as off")
+        return False
+
+
 def _company_decisions_enabled() -> bool:
     try:
         from src.company_decisions.delivery import delivery_active
@@ -265,10 +278,10 @@ def _company_decisions_enabled() -> bool:
         return False
 
 
-def _cant_answer_reports_enabled() -> bool:
-    from app.switches import switch_value
+def _cant_answer_reports_available() -> bool:
+    from src.repositories import use_pg
 
-    return bool(switch_value("cant_answer_reports"))
+    return bool(use_pg())
 
 
 def _metric_governance_enabled() -> bool:
@@ -283,10 +296,16 @@ def _answer_card_enabled() -> bool:
     return bool(switch_value("answer_card"))
 
 
-def _short_answers_enabled() -> bool:
-    from app.switches import switch_value
+def _artifacts_enabled() -> bool:
+    from app.artifacts.access import artifacts_enabled
 
-    return bool(switch_value("short_answers"))
+    return artifacts_enabled()
+
+
+def _data_app_agent_access_enabled() -> bool:
+    from app.instance_config import get_agent_data_app_access_enabled
+
+    return get_agent_data_app_access_enabled()
 
 
 def _quick_choices_enabled() -> bool:
@@ -295,10 +314,22 @@ def _quick_choices_enabled() -> bool:
     return bool(switch_value("quick_choices"))
 
 
+def _agent_opens_ready() -> bool:
+    from src.agent_chat_setup.switch import opens_ready
+
+    return opens_ready()
+
+
 def _agent_chat_setup_enabled() -> bool:
     from src.agent_chat_setup.switch import available
 
     return available()
+
+
+def _settings_card_rails() -> str:
+    from app.chat.agent_profile import SETTINGS_CARD_RAILS
+
+    return SETTINGS_CARD_RAILS
 
 
 def _chief_of_staff_enabled() -> bool:
@@ -315,6 +346,26 @@ def _tool_search_enabled() -> bool:
     except Exception:
         logger.exception("CLAUDE.md render: chat tool search could not be resolved; leaving it out")
         return False
+
+
+_ONTOLOGY_TERMS = 12
+_ONTOLOGY_SYNONYMS = 4
+_ONTOLOGY_NAME_CHARS = 60
+
+
+def _ontology_name(name: str) -> str:
+    visible = "".join(ch for ch in str(name) if unicodedata.category(ch) not in ("Cc", "Cf") or ch.isspace())
+    return " ".join(visible.replace(";", ",").split())[:_ONTOLOGY_NAME_CHARS]
+
+
+def _ontology_terms(reader: Any, conn: duckdb.DuckDBPyConnection | None) -> list[str]:
+    from src.search.ontology_map import visible_terms
+
+    out: list[str] = []
+    for term in visible_terms(reader, conn)[:_ONTOLOGY_TERMS]:
+        names = [_ontology_name(n) for n in term.synonyms[:_ONTOLOGY_SYNONYMS]]
+        out.append(f"{_ontology_name(term.name)} (also: {', '.join(names)})" if names else _ontology_name(term.name))
+    return out
 
 
 def _graph_enabled() -> bool:
@@ -541,12 +592,21 @@ def build_claude_md_context(
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
-        "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
+        "ontology": {"terms": _ontology_terms(reader, conn)},
+        "cant_answer_reports": {"enabled": _cant_answer_reports_available()},
         "metric_governance": {"enabled": _metric_governance_enabled()},
-        "short_answers": {"enabled": _short_answers_enabled()},
+        "how_to_talk": HOW_TO_TALK,
+        "short_answers": {"enabled": False},
+        "texting_style": {"enabled": False},
+        "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
+        "artifacts": {"enabled": _artifacts_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
-        "agent_chat_setup": {"enabled": _agent_chat_setup_enabled()},
+        "agent_chat_setup": {
+            "enabled": _agent_chat_setup_enabled(),
+            "opens_ready": _agent_opens_ready(),
+            "card_rails": _settings_card_rails(),
+        },
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
         "collections": _collections_for_user(conn, user=reader),
         "marketplaces": _marketplaces_for_user(conn, reader),
@@ -562,9 +622,9 @@ def build_claude_md_context(
         "is_sandbox": is_sandbox,
         "has_cli": has_cli,
         "data_overview": {"shipped": bool(data_overview)},
-        "user_memory": {"enabled": _user_memory_enabled()},
+        "user_memory": {"enabled": _user_memory_enabled(), "autopilot": _brain_autopilot_on()},
         "company_decisions": {"enabled": _company_decisions_enabled()},
-        "tool_search": {"enabled": is_sandbox and has_cli and _tool_search_enabled()},
+        "tool_search": {"enabled": is_sandbox and has_cli},
         # The inline icon vocabulary the chat UI renders (#1503) — the
         # template's "Icons — never emoji" rule lists exactly these names, so
         # the model is only ever told about icons that actually render.
@@ -683,6 +743,68 @@ def _with_period_bound_rule(rendered: str) -> str:
     return rendered.rstrip("\n") + "\n" + PERIOD_BOUND_RULE
 
 
+CHECKED_FACTS_MARKER = "<!-- agnes:checked-facts -->"
+
+CHECKED_FACTS_PHRASE = "Never save a value you inferred or guessed"
+
+CHECKED_FACTS_RULE = f"""
+---
+
+## Say what you checked, and never save a guess {CHECKED_FACTS_MARKER}
+
+- State as fact only what you read or ran in this conversation. When you could
+  not check something, such as whether a system has an API, the name of a table
+  or an address, say that you could not check it and give it as an assumption.
+- {CHECKED_FACTS_PHRASE}: not in an app's settings or
+  secrets, a workflow, an agent's settings or a connection. Ask the person to
+  confirm it first, and show the value you would use.
+"""
+
+
+def _with_checked_facts_rule(rendered: str) -> str:
+    if CHECKED_FACTS_MARKER in rendered and CHECKED_FACTS_PHRASE in rendered:
+        return rendered
+    return rendered.rstrip("\n") + "\n" + CHECKED_FACTS_RULE
+
+
+HOW_TO_TALK_HEADING = "## How to talk"
+
+HOW_TO_TALK_RULE = f"""
+---
+
+{HOW_TO_TALK_HEADING}
+
+{HOW_TO_TALK}"""
+
+
+def _with_how_to_talk_rule(rendered: str) -> str:
+    if HOW_TO_TALK_HEADING in rendered and HOW_TO_TALK_INTRO in rendered:
+        return rendered
+    return rendered.rstrip("\n") + "\n" + HOW_TO_TALK_RULE
+
+
+PERSONAL_INSTRUCTIONS_IMPORT = "@.claude/CLAUDE.local.md"
+
+PERSONAL_INSTRUCTIONS_RULE = f"""
+---
+
+## Personal instructions
+
+Your own instructions for this workspace, from `.claude/CLAUDE.local.md` when that file exists:
+
+{PERSONAL_INSTRUCTIONS_IMPORT}
+"""
+
+
+def _with_personal_instructions(rendered: str) -> str:
+    from src.memory_imports import import_targets, strip_comments
+
+    wanted = posixpath.normpath(PERSONAL_INSTRUCTIONS_IMPORT[1:])
+    if any(posixpath.normpath(target) == wanted for target in import_targets(strip_comments(rendered))):
+        return rendered
+    return rendered.rstrip("\n") + "\n" + PERSONAL_INSTRUCTIONS_RULE
+
+
 def render_claude_md(
     # Optional because Postgres instances pass ``None``: the function routes
     # its own state reads through the repository factory, so on PG there is no
@@ -751,4 +873,6 @@ def render_claude_md(
     # for the open-period date-bound rule — see PERIOD_BOUND_RULE.
     if not content:
         return rendered
-    return _with_period_bound_rule(_with_locale_rule(rendered))
+    return _with_personal_instructions(
+        _with_how_to_talk_rule(_with_checked_facts_rule(_with_period_bound_rule(_with_locale_rule(rendered))))
+    )

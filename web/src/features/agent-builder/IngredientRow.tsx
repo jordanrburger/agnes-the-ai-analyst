@@ -1,4 +1,4 @@
-import { Badge, Button, Skeleton } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import type { ComponentProps, MouseEvent, ReactNode } from 'react'
 import { StatusMark } from '../../patterns'
 import { BuilderItem } from '../../patterns/BuilderShell'
@@ -17,7 +17,7 @@ export interface IngredientRowProps {
 }
 
 function StateMark({ state }: { state: string }) {
-  if (state === 'Loading') return <Skeleton className="tw:h-3 tw:w-16" aria-label="Checking" />
+  if (state === 'Loading') return <StatusMark tone="waiting" label="Checking…" />
   if (state === 'Sign in needed' || state === 'Sign-in expired') {
     const sign = signInStatus(state === 'Sign in needed' ? 'needed' : 'expired')
     return (

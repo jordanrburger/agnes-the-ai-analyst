@@ -76,6 +76,7 @@ async function step(prefix: string, savedId: string, run: () => Promise<unknown>
 export async function saveSource(client: McpSourceBuilderApi, input: SaveInput): Promise<string> {
   const { draft, secret, tools, groupIds } = input
   const oauth = signsInPerUser(draft)
+  const memberGroups = oauth ? memberAccessGroups(groupIds, input.groups) : []
   let id = input.savedId
   if (!id) {
     try {
@@ -84,7 +85,7 @@ export async function saveSource(client: McpSourceBuilderApi, input: SaveInput):
         enabled: true,
         scope: sourceScope(draft),
         ...connectionPayload(draft),
-        ...(oauth && groupIds.length ? { member_access_group_ids: groupIds } : {}),
+        ...(memberGroups.length ? { member_access_group_ids: memberGroups } : {}),
       })
     } catch (error) {
       throw new SaveError(errorMessage(error, 'Could not register the source.'), null)

@@ -87,3 +87,45 @@ export const ComparingWithDefault: Story = {
     )
   },
 }
+
+function QueryEditor({ onSave }: { onSave: (values: FormValues) => Promise<void> }) {
+  return (
+    <FormPage
+      query={{ data: { sql: '' }, isPending: false, isError: false }}
+      header={() => ({ eyebrow: 'Workflow', title: 'Read the stock' })}
+      sections={(data) => [
+        {
+          id: 'query',
+          title: 'Run a fixed query',
+          fields: [
+            {
+              kind: 'code',
+              name: 'sql',
+              label: 'SQL',
+              mode: 'text/x-sql',
+              tools: [
+                {
+                  label: 'Insert a table…',
+                  run: async (sql) => `${sql.trim() || 'SELECT *\nFROM'} "ax_stock"`,
+                },
+              ],
+            },
+          ],
+          values: { sql: data.sql },
+          onSubmit: onSave,
+        },
+      ]}
+      loading="Loading the query…"
+    />
+  )
+}
+
+export const ToolWritesTheText: StoryObj<typeof QueryEditor> = {
+  render: (args) => <QueryEditor {...args} />,
+  args: { onSave: fn(() => Promise.resolve()) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(await canvas.findByRole('button', { name: 'Insert a table…' }))
+    await expect(await canvas.findByText(/"ax_stock"/)).toBeInTheDocument()
+  },
+}

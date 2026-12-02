@@ -179,6 +179,52 @@ class TestKeboolaExtractor:
         finally:
             conn.close()
 
+    def test_remote_view_keeps_filters_out_of_the_extension_scan(self, output_dir):
+        from connectors.keboola.extractor import run
+
+        configs = [
+            {
+                "name": "big_table",
+                "bucket": "in.c-events",
+                "source_table": "big_table",
+                "query_mode": "remote",
+                "description": "Too large to sync",
+            }
+        ]
+
+        def mock_attach_with_schema(conn, url, token):
+            conn.execute("ATTACH ':memory:' AS kbc")
+            conn.execute('CREATE SCHEMA kbc."in.c-events"')
+            conn.execute('CREATE TABLE kbc."in.c-events"."big_table" (k INTEGER, code VARCHAR, date_key INTEGER)')
+            return True
+
+        with patch("connectors.keboola.extractor._try_attach_extension", side_effect=mock_attach_with_schema):
+            result = run(output_dir, configs, "https://example.com", "test-token")
+        assert result["tables_failed"] == 0, result
+
+        conn = duckdb.connect(str(Path(output_dir) / "extract.duckdb"))
+        try:
+            conn.execute("ATTACH ':memory:' AS kbc")
+            conn.execute('CREATE SCHEMA kbc."in.c-events"')
+            conn.execute(
+                'CREATE TABLE kbc."in.c-events"."big_table" AS '
+                "SELECT i AS k, 'c' || i AS code, 20240000 + i AS date_key FROM range(1000) r(i)"
+            )
+            queries = [
+                "SELECT COUNT(*) FROM big_table WHERE date_key = 20240327",
+                "SELECT COUNT(*) FROM (SELECT * FROM big_table) WHERE date_key = 20240327",
+                "SELECT k, date_key FROM big_table WHERE date_key = 20240327",
+                "SELECT COUNT(*) FROM big_table WHERE code = 'c327'",
+            ]
+            for query in queries:
+                plan = "\n".join(row[1] for row in conn.execute("EXPLAIN " + query).fetchall())
+                assert "Filters" not in plan, (query, plan)
+            assert conn.execute(queries[0]).fetchone()[0] == 1
+            assert conn.execute(queries[1]).fetchone()[0] == 1
+            assert conn.execute(queries[3]).fetchone()[0] == 1
+        finally:
+            conn.close()
+
     def test_local_extension_path_heals_bucket_prefixed_source_table(self, output_dir):
         """The query_mode='local' extension path re-composes the same
         kbc.<bucket>.<source_table> identifier, so a legacy wizard row would

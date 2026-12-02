@@ -106,6 +106,8 @@ class HeadlessSink:
             kind = str(frame.get("kind") or "error")
             self.error = {"kind": kind, "message": str(frame.get("message") or kind)}
         if frame.get("type") == "done":
+            if self.turn_done and self.done_turn_id == frame.get("turn_id"):
+                return
             self.turn_done = True
             self.completion = frame.get("completion")
             self.done_turn_id = frame.get("turn_id")
@@ -493,6 +495,8 @@ def _latest_turn_result(manager, chat_id: str, expected_turn_id: str | None = No
         None,
     )
     content = getattr(message, "content", None)
+    if interrupted is not None and _answered_before_failure(interrupted, content):
+        return {"answer": content, "error": None}
     if interrupted is not None:
         failed_kind = interrupted.get("error_kind")
         if failed_kind:
@@ -502,6 +506,17 @@ def _latest_turn_result(manager, chat_id: str, expected_turn_id: str | None = No
         reason = str(interrupted.get("reason") or "interrupted")
         return {"answer": None, "error": {"kind": "interrupted", "message": reason}}
     return {"answer": content, "error": None} if content else None
+
+
+def _answered_before_failure(marker: dict, content: Any) -> bool:
+    from app.api.broker_agent_policy import BUDGET_REFUSAL_CODES
+    from app.chat.manager import TURN_FAILED_REASON
+
+    return (
+        marker.get("reason") == TURN_FAILED_REASON
+        and bool(str(content or "").strip())
+        and str(marker.get("error_kind") or "") not in BUDGET_REFUSAL_CODES
+    )
 
 
 async def _owned_elsewhere(manager, chat_id: str) -> bool:

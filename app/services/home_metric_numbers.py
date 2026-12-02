@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -67,6 +68,13 @@ def offered(user: Any) -> list[dict]:
 
 
 def _number(value: Any) -> float | int | None:
+    if isinstance(value, str):
+        if (
+            len(value) > 128
+            or re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value) is None
+        ):
+            return None
+        value = Decimal(value)
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, int):
@@ -74,7 +82,10 @@ def _number(value: Any) -> float | int | None:
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     if isinstance(value, Decimal):
-        return float(value) if value.is_finite() else None
+        if not value.is_finite():
+            return None
+        number = float(value)
+        return number if math.isfinite(number) else None
     return None
 
 
@@ -109,9 +120,10 @@ def _instant(cell: Any) -> datetime | None:
 
 def _chronological(cells: list[Any]) -> list[int] | None:
     instants = [_instant(c) for c in cells]
-    if any(i is None for i in instants):
+    moments = [moment for moment in instants if moment is not None]
+    if len(moments) != len(cells):
         return None
-    return sorted(range(len(cells)), key=lambda i: instants[i])
+    return sorted(range(len(cells)), key=moments.__getitem__)
 
 
 def shape(rows: list[list[Any]], width: int, unit: str | None) -> tuple[list[str], list[list[Any]]] | str:

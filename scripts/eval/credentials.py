@@ -12,6 +12,9 @@ class CredentialMissing(RuntimeError):
     pass
 
 
+REQUEST_TIMEOUT_S = 120.0
+
+
 @dataclass(frozen=True)
 class Provider:
     name: ProviderName
@@ -28,7 +31,7 @@ class Provider:
         if self.name == "anthropic":
             import anthropic
 
-            return anthropic.Anthropic(api_key=os.environ[str(self.api_key_env)]), model
+            return anthropic.Anthropic(api_key=os.environ[str(self.api_key_env)], timeout=REQUEST_TIMEOUT_S), model
         from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id
 
         client = create_vertex_client(project_id=str(self.vertex_project), region=str(self.vertex_region))

@@ -294,7 +294,7 @@ def test_unexpected_service_failure_is_503_without_detail(env, monkeypatch, erro
     monkeypatch.setattr("app.api.wallet_purchases.wallet_service", Broken)
     r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
     assert r.status_code == 503
-    assert r.json() == {"error": "purchase_failed"}
+    assert r.json() == {"error": "purchase_failed", "request_id": r.headers["x-request-id"]}
 
 
 def test_invalid_method_and_url_are_422_before_the_service(env, monkeypatch):
@@ -321,7 +321,7 @@ def test_chain_unavailable_is_503_without_detail(env):
     env["chain"].unavailable = True
     r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
     assert r.status_code == 503
-    assert r.json() == {"error": "chain_unavailable"}
+    assert r.json() == {"error": "chain_unavailable", "request_id": r.headers["x-request-id"]}
 
 
 def test_same_key_after_chain_unavailable_is_402_purchase_released_naming_it(env):
@@ -331,7 +331,7 @@ def test_same_key_after_chain_unavailable_is_402_purchase_released_naming_it(env
     body = _body()
     first = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
     assert first.status_code == 503
-    assert first.json() == {"error": "chain_unavailable"}
+    assert first.json() == {"error": "chain_unavailable", "request_id": first.headers["x-request-id"]}
     env["chain"].unavailable = False
     again = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
     assert again.status_code == 402
@@ -563,17 +563,16 @@ def test_new_merchant_notice_names_the_origin_payee_and_first_agent(env, monkeyp
     assert MERCHANT_PAY_TO.lower() in full.lower()
 
 
-def _kai_mcp_headers(session_id: str) -> dict:
-    from app.api.kai import _mint_mcp_access_token
-
-    return {"Authorization": f"Bearer {_mint_mcp_access_token(session_id)}"}
+def _session_mcp_headers(session_id: str) -> dict:
+    token = mint_mcp_oauth_token("owner1", "owner@test.com", chat_session_id=session_id)
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.mark.parametrize("agent_id", ["ag_buyer", "ag_narrow"])
-def test_kai_mcp_credential_spends_the_session_agents_mandate(env, agent_id):
+def test_session_mcp_credential_spends_the_session_agents_mandate(env, agent_id):
     session_id = _session(agent_id)
     _mandate(agent_id, session_id)
-    headers = _kai_mcp_headers(session_id)
+    headers = _session_mcp_headers(session_id)
     r = env["client"].post("/api/v1/wallet/purchases", headers=headers, json=_body())
     assert r.status_code == 200, r.text
     row = _purchase_rows(env)[0]
@@ -612,24 +611,9 @@ def test_mcp_token_naming_another_users_session_is_403(env):
 
 def test_mcp_token_on_a_session_without_agent_is_403(env):
     session_id = _session(agent_id=None)
-    r = env["client"].post("/api/v1/wallet/purchases", headers=_kai_mcp_headers(session_id), json=_body())
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_session_mcp_headers(session_id), json=_body())
     assert r.status_code == 403
     assert r.json()["detail"]["code"] == "wallet_requires_agent"
-
-
-def test_mcp_token_on_a_co_session_is_refused(env):
-    import sqlalchemy as sa
-
-    from src.repositories import chat_session_repo
-
-    session_id = _session()
-    _mandate("ag_buyer", session_id)
-    headers = _kai_mcp_headers(session_id)
-    with chat_session_repo()._engine.begin() as conn:
-        conn.execute(sa.text("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = :id"), {"id": session_id})
-    r = env["client"].post("/api/v1/wallet/purchases", headers=headers, json=_body())
-    assert r.status_code == 401
-    assert _purchase_rows(env) == []
 
 
 def test_human_pat_is_403(env):
@@ -665,7 +649,7 @@ class _ToolHttpx:
 
 
 @pytest.mark.parametrize("agent_id", ["ag_buyer", "ag_narrow"])
-def test_kai_foundation_wallet_tools_buy_under_the_kai_credential(env, monkeypatch, agent_id):
+def test_foundation_wallet_tools_buy_under_the_session_credential(env, monkeypatch, agent_id):
     import asyncio
 
     import app.api.mcp_http as mcp_mod
@@ -673,7 +657,7 @@ def test_kai_foundation_wallet_tools_buy_under_the_kai_credential(env, monkeypat
     monkeypatch.setattr("app.api.mcp.foundation_tools.httpx", _ToolHttpx(env["client"].app))
     session_id = _session(agent_id)
     _mandate(agent_id, session_id)
-    token = _kai_mcp_headers(session_id)["Authorization"].removeprefix("Bearer ")
+    token = _session_mcp_headers(session_id)["Authorization"].removeprefix("Bearer ")
 
     def call(name, **kwargs):
         reset = mcp_mod._current_token.set(token)

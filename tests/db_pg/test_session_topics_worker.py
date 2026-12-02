@@ -121,8 +121,8 @@ def fake_embedder(monkeypatch):
         calls.append(list(texts))
         return [[float(len(t) % 7), float(sum(map(ord, t)) % 11), *([0.0] * 382)] for t in texts]
 
-    monkeypatch.setattr(worker, "embed_texts", _embed)
-    monkeypatch.setattr(worker, "embedding_available", lambda: True)
+    monkeypatch.setattr(worker, "embed_builtin_texts", _embed)
+    monkeypatch.setattr(worker, "builtin_available", lambda: True)
     monkeypatch.setattr(worker, "clustering_available", lambda: True)
     return calls
 
@@ -160,6 +160,7 @@ def fake_kmeans(monkeypatch):
     monkeypatch.setattr(worker, "kmeans_fit", _fit)
     return _fit
 
+
 @pytest.fixture(autouse=True)
 def _reset_degradation(monkeypatch):
     """``worker._DEGRADATION`` is a module global, not per-test state.
@@ -186,7 +187,7 @@ def test_skips_cleanly_without_the_embeddings_extra(monkeypatch, pg_app, cluster
     CI (no extra) and "raise" on a developer machine that has the extra with
     a broken model — passing for a reason that has nothing to do with it.
     """
-    monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    monkeypatch.setattr(worker, "builtin_available", lambda: False)
     monkeypatch.setattr(worker, "embedding_extra_installed", lambda: False)
     result = worker.run_assign({})
     assert result["status"] == "skipped"
@@ -203,6 +204,34 @@ def test_assign_embeds_only_new_or_changed_facets(pg_app, clustering_on, fake_em
     fake_embedder.clear()
     worker.run_assign({})
     assert fake_embedder == [], "unchanged facets must be a cache hit"
+
+
+def test_assign_embeds_in_slices_and_leaves_the_rest_when_the_run_budget_is_spent(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    monkeypatch.setattr(worker, "EMBED_SLICE", 1)
+    monkeypatch.setattr(worker, "EMBED_SECONDS_PER_RUN", 0.0)
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta"), ("chat", "t3", "gamma")])
+
+    embedded = []
+    for _ in range(3):
+        embedded.append(worker.run_assign({})["embedded"])
+    assert embedded == [1, 1, 1]
+    assert sorted(text for call in fake_embedder for text in call) == ["alpha", "beta", "gamma"]
+
+    fake_embedder.clear()
+    assert worker.run_assign({})["embedded"] == 0
+    assert fake_embedder == []
+
+
+def test_assign_embeds_every_slice_while_the_run_budget_lasts(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    monkeypatch.setattr(worker, "EMBED_SLICE", 1)
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta"), ("chat", "t3", "gamma")])
+
+    assert worker.run_assign({})["embedded"] == 3
+    assert [len(call) for call in fake_embedder] == [1, 1, 1]
 
 
 def test_embedding_version_bump_re_embeds_unchanged_text(
@@ -351,7 +380,7 @@ def test_an_encode_failure_records_a_distinguishable_degradation_signal(
     in-process signal this same worker can consult immediately.
     """
     seed_facets([("chat", "t1", "alpha")])
-    monkeypatch.setattr(worker, "embed_texts", lambda texts: None)
+    monkeypatch.setattr(worker, "embed_builtin_texts", lambda texts: None)
 
     with pytest.raises(worker.EmbedderDegraded, match=r"^embedder_degraded:"):
         worker.run_assign({})
@@ -380,12 +409,12 @@ def test_a_second_tick_after_degradation_reports_restart_not_missing_extra(
     every tick keeps refreshing the persisted marker instead.
     """
     seed_facets([("chat", "t1", "alpha")])
-    monkeypatch.setattr(worker, "embed_texts", lambda texts: None)
+    monkeypatch.setattr(worker, "embed_builtin_texts", lambda texts: None)
     with pytest.raises(worker.EmbedderDegraded):
         worker.run_assign({})
 
     # Simulate the real, sticky degradation this worker would now exhibit.
-    monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    monkeypatch.setattr(worker, "builtin_available", lambda: False)
     with pytest.raises(worker.EmbedderDegraded) as exc_info:
         worker.run_assign({})
 
@@ -412,8 +441,8 @@ def test_fit_still_runs_on_a_process_whose_embedder_degraded(
     seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
     worker.run_assign({})
 
-    monkeypatch.setattr(worker, "embed_texts", lambda texts: None)
-    monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    monkeypatch.setattr(worker, "embed_builtin_texts", lambda texts: None)
+    monkeypatch.setattr(worker, "builtin_available", lambda: False)
     assert worker.run_fit({})["status"] == "ok"
 
 
@@ -453,7 +482,7 @@ def test_an_embedding_model_change_enqueues_a_cold_refit_and_pauses_assignment(
     worker.run_assign({})
     worker.run_fit({})
 
-    monkeypatch.setattr(worker, "embedding_model_name", lambda: "another-model")
+    monkeypatch.setattr(worker, "builtin_model_name", lambda: "another-model")
     seed_facets([("chat", "t3", "gamma")])
     result = worker.run_assign({})
 
@@ -543,6 +572,7 @@ def test_last_degradation_from_jobs_reads_the_real_persisted_marker(pg_app):
 
     assert worker.last_degradation_from_jobs() is None
 
+
 def test_degradation_marker_survives_the_retry_window(pg_app):
     """A requeued failure still reports as degraded.
 
@@ -566,14 +596,14 @@ def test_degradation_marker_survives_the_retry_window(pg_app):
                 {"s": status, "e": marker, "i": job_id},
             )
         got = worker.last_degradation_from_jobs()
-        assert (got is not None) is expected, f"status={status!r} should {'report' if expected else 'clear'} degradation"
+        assert (got is not None) is expected, (
+            f"status={status!r} should {'report' if expected else 'clear'} degradation"
+        )
         with get_engine().begin() as conn:
             conn.execute(sa_text("DELETE FROM jobs WHERE id=:i"), {"i": job_id})
 
 
-def test_a_facet_losing_its_text_loses_its_topic_membership_too(
-    pg_app, clustering_on, fake_embedder, seed_facets
-):
+def test_a_facet_losing_its_text_loses_its_topic_membership_too(pg_app, clustering_on, fake_embedder, seed_facets):
     """Retracting an embedding must retract the assignment with it.
 
     Topic sizes are counted LIVE from assignment rows, so an embedding
@@ -610,8 +640,7 @@ def test_a_facet_losing_its_text_loses_its_topic_membership_too(
     worker.run_assign({})
 
     assert repo.drift_for(run_id)["total"] == before - 1, (
-        "a conversation with no clusterable text must lose its topic membership, "
-        "not just its embedding"
+        "a conversation with no clusterable text must lose its topic membership, not just its embedding"
     )
 
 
@@ -717,7 +746,7 @@ def test_a_model_that_will_not_load_is_a_degradation_not_a_missing_extra(monkeyp
     package probe, answered True, and rendered the feature as healthy
     (Devin review PR #2746).
     """
-    monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    monkeypatch.setattr(worker, "builtin_available", lambda: False)
     monkeypatch.setattr(worker, "embedding_extra_installed", lambda: True)
 
     with pytest.raises(worker.EmbedderDegraded, match=r"^embedder_degraded:") as exc:
@@ -743,7 +772,7 @@ def test_a_worker_whose_model_never_loaded_keeps_reporting_it(monkeypatch, pg_ap
     than fall through to a clean skip that would let the page read healthy
     within one scheduler interval.
     """
-    monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    monkeypatch.setattr(worker, "builtin_available", lambda: False)
     monkeypatch.setattr(worker, "embedding_extra_installed", lambda: True)
 
     with pytest.raises(worker.EmbedderDegraded):
@@ -763,7 +792,7 @@ def test_fit_survives_a_model_that_never_loaded(monkeypatch, pg_app, clustering_
     seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
     worker.run_assign({})
 
-    monkeypatch.setattr(worker, "embedding_available", lambda: False)
+    monkeypatch.setattr(worker, "builtin_available", lambda: False)
     monkeypatch.setattr(worker, "embedding_extra_installed", lambda: True)
     with pytest.raises(worker.EmbedderDegraded):
         worker.run_assign({})
@@ -804,8 +833,8 @@ def test_an_assignment_is_stamped_before_its_vector_is_read(
     read_at: dict[str, datetime] = {}
     real = type(repo).rows_needing_assignment
 
-    def spy(self, rid, version):
-        rows = real(self, rid, version)
+    def spy(self, rid, version, model):
+        rows = real(self, rid, version, model)
         read_at["at"] = datetime.now(UTC)
         return rows
 
@@ -819,8 +848,7 @@ def test_an_assignment_is_stamped_before_its_vector_is_read(
     with get_engine().connect() as conn:
         assigned_at = conn.execute(
             sa_text(
-                "SELECT assigned_at FROM session_topic_assignments "
-                "WHERE run_id=:r AND source='chat' AND thread_id='t3'"
+                "SELECT assigned_at FROM session_topic_assignments WHERE run_id=:r AND source='chat' AND thread_id='t3'"
             ),
             {"r": run_id},
         ).scalar_one()
@@ -828,6 +856,79 @@ def test_an_assignment_is_stamped_before_its_vector_is_read(
         assigned_at = assigned_at.replace(tzinfo=UTC)
 
     assert assigned_at < read_at["at"], (
-        "the assignment stamp must predate the vector read, or a concurrent re-embed "
-        "in between can never be repaired"
+        "the assignment stamp must predate the vector read, or a concurrent re-embed in between can never be repaired"
     )
+
+
+@pytest.fixture
+def two_models(monkeypatch, pg_app, fake_embedder):
+    from src.ingest import embeddings as emb
+    from src.repositories import embedding_serving_repo, session_facet_embeddings_repo
+
+    def _embed(texts, model_key=None):
+        dim = 1024 if model_key == "bge-m3" else 384
+        return [[float(len(t) % 7), float(sum(map(ord, t)) % 11), *([0.0] * (dim - 2))] for t in texts]
+
+    monkeypatch.setattr(worker, "embed_builtin_texts", _embed)
+    monkeypatch.setattr(emb, "TRANSITION_READY", True)
+    monkeypatch.setattr(emb, "_source_repos", lambda: [session_facet_embeddings_repo()])
+    monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
+    monkeypatch.setattr(worker, "target_model_key", lambda: "bge-m3")
+    embedding_serving_repo().ensure("bge-small")
+    emb.reset_serving_cache()
+    yield emb
+    emb.reset_serving_cache()
+
+
+def test_the_serving_model_keeps_assigning_while_the_target_vectors_are_built(
+    monkeypatch, pg_app, clustering_on, two_models, seed_facets
+):
+    from src.ingest.embeddings import BUILTIN_MODELS
+    from src.repositories import embedding_serving_repo, session_facet_embeddings_repo
+
+    small, large = BUILTIN_MODELS["bge-small"][0], BUILTIN_MODELS["bge-m3"][0]
+    embeddings = session_facet_embeddings_repo()
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+
+    first = worker.run_assign({})
+    assert first["embedded"] == 2 and first["embedded_target"] == 2
+    assert worker.run_fit({})["status"] == "ok"
+    assert embeddings.stored_models() == {"bge-small", "bge-m3"}
+    assert embeddings.has_missing_embeddings("bge-m3") is False
+
+    seed_facets([("chat", "t3", "gamma")])
+    assert embeddings.has_missing_embeddings("bge-m3") is True
+    second = worker.run_assign({})
+    assert second["refit_enqueued"] is None
+    assert second["assigned"] == 1
+    assert second["embedded_target"] == 1
+    assert [len(r["embedding"]) for r in embeddings.load_for_version(1, small)] == [384, 384, 384]
+    assert [len(r["embedding"]) for r in embeddings.load_for_version(1, large)] == [1024, 1024, 1024]
+
+    assert two_models.promote_if_complete() is True
+    assert embedding_serving_repo().get() == "bge-m3"
+    monkeypatch.setattr(worker, "builtin_model_name", lambda: large)
+    third = worker.run_assign({})
+    assert third["refit_enqueued"] == "embedding_model_changed"
+    assert third["assigned"] == 0
+    assert embeddings.stored_models() == {"bge-m3"}
+
+
+def test_a_target_model_that_does_not_answer_leaves_the_serving_model_assigning(
+    monkeypatch, pg_app, clustering_on, two_models, seed_facets
+):
+    from src.repositories import session_facet_embeddings_repo
+
+    def _embed(texts, model_key=None):
+        if model_key == "bge-m3":
+            return None
+        return [[float(len(t) % 7), float(sum(map(ord, t)) % 11), *([0.0] * 382)] for t in texts]
+
+    monkeypatch.setattr(worker, "embed_builtin_texts", _embed)
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+
+    result = worker.run_assign({})
+
+    assert result["embedded"] == 2
+    assert result["embedded_target"] == 0
+    assert session_facet_embeddings_repo().stored_models() == {"bge-small"}

@@ -22,6 +22,13 @@ export const designerStarters: StarterRow = {
       blank: null,
     },
     {
+      id: 'designer-run',
+      label: 'What happened in a run?',
+      reason: '',
+      text: 'What happened in the run I have open, or in the latest run? Tell me which step stopped it, why, and what I can do.',
+      blank: null,
+    },
+    {
       id: 'designer-add',
       label: 'Add a step after ...',
       reason: '',

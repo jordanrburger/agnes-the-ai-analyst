@@ -46,6 +46,7 @@ SYSTEM_IDENTITY_EMAILS = (
     "memory-curator@system.local",
     "memory-check-runner@system.local",
     "agnes@system.local",
+    "brain@system.local",
 )
 
 
@@ -209,12 +210,13 @@ class ServiceAccountRightForbidden(Exception):
 
 
 def describe_right_refusal(refusal: ServiceAccountRightForbidden) -> dict[str, str]:
+    from app.auth.group_sources import group_labels
     from src.repositories import user_groups_repo, users_repo
 
     account = users_repo().get_by_id(refusal.user_id) or {}
     group = user_groups_repo().get(refusal.group_id) or {}
     account_name = str(account.get("name") or account.get("email") or refusal.user_id)
-    group_name = str(group.get("name") or refusal.group_id)
+    group_name = group_labels.group_label(group) or refusal.group_id
     right = right_display_name(refusal.resource_type)
     return {
         "detail": (

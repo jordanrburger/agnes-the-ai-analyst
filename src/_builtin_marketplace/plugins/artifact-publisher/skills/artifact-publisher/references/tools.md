@@ -16,6 +16,15 @@ have not made before.
 | `artifact_create` | `agnes artifact create --html F [--markdown-source F] \| --markdown F [--mode M --remote]` | `POST /api/artifacts` | any signed-in user |
 | `artifact_update` | `agnes artifact update ID --base-version N --html F ...` | `POST /api/artifacts/{id}/versions` | Editors, or permitted agent content grant plus current read |
 | `artifact_get` | `agnes artifact show ID` | `GET /api/artifacts/{id}` | readers |
+| `artifact_edit` | `agnes artifact edit ID --base-version N [--from-version M] --old TEXT --new TEXT [--span ID --span-new TEXT] [--ops-file F] [--title T] [--summary S] [--keywords K] [--idempotency-key KEY]` | `POST /api/artifacts/{id}/edits`, body `{base_version, from_version?, ops: [{op: "replace_text", old or span, new} or {op: "set_meta", title?, summary?, keywords?}], idempotency_key, note?}`; answers a server `receipt` whose `summary` is quoted as it is, then render the published version | Editors, or permitted agent content grant plus current read; HTML versions only (a Markdown artifact takes only `to: "working_copy"` with `replace_text` and `old`, on one line outside code, links and math), only while artifact edits are turned on; `to: "working_copy"` (CLI `--to working-copy`) edits the caller's private working copy and publishes nothing; read its text with `artifact_outline working_copy=true` (CLI `outline --working-copy`) |
+| `artifact_outline(artifact_id=ID, version=N?, cursor=C?, limit=200)` (the head version when left out) | `agnes artifact outline ID [--version N] [--cursor C] [--limit N] [--json]` (the head version when left out) | `GET /api/artifacts/{id}/versions/{n}/outline?limit=200&cursor=C`; spans in `data` with `path`, `heading`, `duplicates`, `occurrence`, `section_id` (null unless you may read the source and the headings line up with the section map) and, for repeated text, `before`/`after`; continue with `next_cursor` while `has_more` | readers; HTML versions only |
+| `artifact_part_read` | `agnes artifact part ID --version N --part design\|behaviour\|content\|data\|manifest [--name DATASET] [--working-copy]` | `GET /api/artifacts/{id}/versions/{n}/parts/{part}?name=&working_copy=` | readers; composed versions only (see `composed.md`); `working_copy` reads your own working copy |
+| `artifact_lock` | `agnes artifact lock ID [--unlock]` | `PUT /api/artifacts/{id}/look-lock`, body `{locked}` | the owner; composed artifacts only |
+| `artifact_working_copy_get` | `agnes artifact working-copy show ID` | `GET /api/artifacts/{id}/working-copy` | the person who holds the copy, manage access; needs the Agnes panel switch |
+| `artifact_working_copy_publish` | `agnes artifact working-copy publish ID --expected-revision N [--overwrite] [--working-copy-id ID]` | `POST /api/artifacts/{id}/working-copy/publish` | only on the person's request; `working_copy_stale` means a newer version exists |
+| `artifact_working_copy_discard` | `agnes artifact working-copy discard ID` | `DELETE /api/artifacts/{id}/working-copy` | only on the person's request |
+| `artifact_working_copy_restore` | `agnes artifact working-copy restore ID --revision R --expected-revision N` | `POST /api/artifacts/{id}/working-copy/restore` | the person who holds the copy |
+| `artifact_render` | `agnes render ID [--version N] [--viewport desktop --viewport phone] [--out DIR]` or `agnes render URL --url` | `POST /api/render-jobs` then `GET /api/render-jobs/{id}` | readers of the artifact; a URL only within the instance's sandbox egress rules; only while rendering is turned on |
 | `artifact_list` | `agnes artifact list [QUERY]` | `GET /api/artifacts` | anyone |
 | `artifact_versions` | `agnes artifact versions ID` / `show ID --version N` | `GET /api/artifacts/{id}/versions[/{n}]` | readers |
 | `artifact_diff` | `agnes artifact diff ID A..B [--format unified\|json\|html]` | `GET /api/artifacts/{id}/diff/{a}..{b}?fmt=` | readers |
@@ -168,6 +177,7 @@ the files. Never edit an export to change content; publish instead.
 | `artifact_settings(visibility=)` | `agnes artifact visibility ID instance\|public` | `PUT /api/artifacts/{id}/visibility` | owner |
 | `artifact_share` | `agnes artifact share ID --group GROUP_ID\|--user EMAIL --level L` | `PUT /api/sharing/artifact/{id}` | owner, admin |
 | `artifact_unshare` | `agnes artifact share ID --remove GROUP_ID\|--remove-user EMAIL` | `PUT /api/sharing/artifact/{id}` | owner, admin |
+| `artifact_share_check` | `agnes artifact share ID --user EMAIL --check` | `POST /api/sharing/artifact/{id}/outcome` | owner, admin |
 | `artifact_share_get` | `agnes artifact share ID` | `GET /api/sharing/artifact/{id}` | owner, admin |
 | `artifact_password` | `agnes artifact password ID [--clear]` | `PUT` / `DELETE /api/artifacts/{id}/password` | owner |
 | `artifact_rotate_link` | `agnes artifact rotate-link ID` | `POST /api/artifacts/{id}/rotate-link` | owner |
@@ -249,6 +259,9 @@ in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
 | `artifact_links` | `agnes artifact connections ID` | `GET /api/artifacts/{id}/links` | readers |
+| `artifact_nearby` | `agnes artifact nearby ID` | `GET /api/artifacts/{id}/nearby` | readers |
+| `artifact_review` | `agnes artifact review` | `GET /api/artifacts/review` | readers (rows they may read); only where the `better_search` switch is on |
+| `artifact_review_trash` | `agnes artifact review-trash IDS...` | `POST /api/artifacts/review/trash` | Editors, per artifact; only where the `better_search` switch is on |
 | `artifact_knowledge` | `agnes artifact knowledge ID [--max-chars N]` | `GET /api/artifacts/{id}/knowledge` | readers; only where the `artifact_knowledge_spaces` switch is on |
 | `artifact_link_add` | `agnes artifact link add ID TARGET` | `POST /api/artifacts/{id}/related` | Editors of ID; TARGET must be readable |
 | `artifact_link_remove` | `agnes artifact link remove ID TARGET` | `DELETE /api/artifacts/{id}/related/{target_id}` | Editors |
@@ -258,7 +271,14 @@ each row may carry `search_snippet` and the default sort is `relevance`.
 Where the `better_search` switch is on, the answer also carries
 `search_mode` (`semantic` or `degraded`), `reranked` and `partial`, and a
 search ranked by meaning gives each row `best_section` (`heading`,
-`snippet`, `page_id`, `page_title`).
+`snippet`, `page_id`, `page_title`, and where Pages are on the section
+address `section_id`, `revision`, `section_sha256` or the reason
+`address_unavailable`: `no_markdown`, `too_many_sections`, `not_a_section`,
+`no_source_access`, `stale`, `unavailable`). Open an address with
+`artifact_page_section_read` (`page_id` `"home"` for the home document,
+`version` = `revision`); `artifact_page_section_replace` takes
+`section_sha256` as `expected_sha256` and `revision` as `base_version` and
+works on Markdown sources only.
 A link to another artifact inside a document is recorded as a reference
 automatically.
 
@@ -272,8 +292,9 @@ title 200 characters, note 500 characters.
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
 | `artifact_data` | `agnes artifact data ID` | `GET /api/artifacts/{id}/data` | readers (SQL shown to Editors) |
+| `artifact_data_status` | `agnes artifact data-status ID` | `GET /api/artifacts/{id}/live-data-status` | readers |
 | `artifact_refresh` | `agnes artifact data ID --refresh` | `POST /api/artifacts/{id}/data/refresh` | Editors, `shared` mode |
-| `artifact_data_settings` | `agnes artifact data-settings ID [--mode] [--identity] [--cadence] [--remote] [--public-snapshot]` | `GET` / `PUT /api/artifacts/{id}/data-settings` | Editors |
+| `artifact_data_settings` | `agnes artifact data-settings ID [--mode] [--identity] [--cadence] [--remote] [--public-snapshot] [--lock NAME] [--unlock NAME]` | `GET` / `PUT /api/artifacts/{id}/data-settings` | Editors |
 | `artifact_code_review` | `agnes artifact code-review ID [--version N] [--rerun]` | `GET /api/artifacts/{id}/code-review`, `POST .../code-review/rerun` | Editors, admins |
 
 How to use them: the `artifact-live-data` skill.
@@ -298,6 +319,7 @@ How to use them: the `artifact-live-data` skill.
 | `artifact_watch_channel_remove` | `agnes artifact channel remove ...` | `DELETE /api/me/artifact-watch-channels/{cid}` |
 | `artifact_watch_add` | `agnes artifact watch add ID --channel NAME [--events version,comment]` | `POST /api/artifacts/{id}/watches` |
 | `artifact_watch_list` | `agnes artifact watch list [ID]` | `GET /api/me/artifact-watches`, `GET /api/artifacts/{id}/watches` |
+| `artifact_watch_update` | `agnes artifact watch update ID WATCH_ID --events comment` | `PATCH /api/artifacts/{id}/watches/{wid}` |
 | `artifact_watch_remove` | `agnes artifact watch remove ID WATCH_ID` | `DELETE /api/artifacts/{id}/watches/{wid}` |
 | `artifact_follow_list` | `agnes artifact follow list` | `GET /api/me/artifact-follows` |
 | `artifact_follow_add` | `agnes artifact follow add ID` | `POST /api/me/artifact-follows` |
@@ -337,9 +359,13 @@ The bundle, starter and CSS are reader-host routes: `design-systems.md`.
 | MCP tool | CLI | REST |
 |---|---|---|
 | `admin_artifacts_usage` | `agnes admin artifacts usage` | `GET /api/admin/artifacts/usage` |
+| `admin_artifacts_overview` | `agnes admin artifacts overview [--section S] [--window N]` | `GET /api/admin/artifacts/overview` |
+| `admin_artifacts_public_link_off` | `agnes admin artifacts public-link-off ARTIFACT_ID --reason TEXT` | `POST /api/admin/artifacts/{id}/public-link/off` |
+| `admin_artifacts_previews_retry` | `agnes admin artifacts previews-retry --reason TEXT` | `POST /api/admin/artifacts/previews/retry-failed` |
 | `admin_artifacts_transfer` | `agnes admin artifacts transfer ARTIFACT_ID --to USER_ID` | `POST /api/admin/artifacts/{id}/transfer-ownership` |
 | `admin_artifacts_deactivated_owners` | `agnes admin artifacts deactivated-owners` | `GET /api/admin/artifacts/deactivated-owners` |
 | `admin_artifacts_owned_by` | `agnes admin artifacts owned-by USER` | `GET /api/admin/artifacts/owned-by/{user_id}` |
+| `admin_artifacts_data_approvals` | `agnes admin artifacts data-approvals [--artifact ID] [--user USER] [--state valid\|not_valid]` | `GET /api/admin/artifact-data-approvals` |
 | `admin_artifacts_reassign` | `agnes admin artifacts reassign --from USER --to USER [--artifact ID ...]` | `POST /api/admin/artifacts/reassign` |
 | `admin_artifacts_audience` | `agnes admin artifacts audience SERVICE_ACCOUNT_ID [--groups a,b \| --clear]` | `GET` / `PUT /api/admin/service-accounts/{id}/artifact-audience` |
 | `admin_artifacts_code_review` | `agnes admin artifacts code-review ARTIFACT_ID --approve\|--revoke --reason TEXT` | `POST /api/admin/artifacts/{id}/code-review` |

@@ -20,6 +20,10 @@ type Story = StoryObj<typeof meta>
 
 export const Passage: Story = {}
 
+export const ScrollTarget: Story = {
+  args: { id: 'comment-thread-42' },
+}
+
 export const WholeDocument: Story = {
   args: {
     quote: undefined,

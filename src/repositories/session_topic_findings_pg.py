@@ -59,16 +59,17 @@ def _signal_family_sql() -> str:
     return f"CASE WHEN ms.signal_kind = '{KNOWLEDGE_MISSING_KIND}' THEN 'missing' ELSE 'teaching' END"
 
 
-_BASELINE = sa.text(
-    "WITH conv AS (SELECT f.source, f.thread_id, f.task_succeeded FROM session_facets f "
-    "WHERE f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
-    "AND f.conversation_end >= :since AND f.conversation_end < :until "
-    f"AND {not_private_sql('f')}) "
-    "SELECT (SELECT count(*) FROM conv) AS conversations, "
-    "(SELECT count(*) FROM conv WHERE task_succeeded) AS succeeded, "
-    "(SELECT count(*) FROM conv c JOIN memory_signals ms ON ms.source = c.source AND ms.thread_id = c.thread_id "
-    f"WHERE {CURRENT_SIGNAL_SQL} AND ms.signal_kind = ANY(:teaching)) AS teaching_signals"
-)
+def _baseline():
+    return sa.text(
+        "WITH conv AS (SELECT f.source, f.thread_id, f.task_succeeded FROM session_facets f "
+        "WHERE f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
+        "AND f.conversation_end >= :since AND f.conversation_end < :until "
+        f"AND {not_private_sql('f')}) "
+        "SELECT (SELECT count(*) FROM conv) AS conversations, "
+        "(SELECT count(*) FROM conv WHERE task_succeeded) AS succeeded, "
+        "(SELECT count(*) FROM conv c JOIN memory_signals ms ON ms.source = c.source AND ms.thread_id = c.thread_id "
+        f"WHERE {CURRENT_SIGNAL_SQL} AND ms.signal_kind = ANY(:teaching)) AS teaching_signals"
+    )
 
 
 def _signal_stats_sql(path_column: str) -> sa.TextClause:
@@ -96,52 +97,62 @@ def _evidence_sql(path_column: str, kind: str) -> sa.TextClause:
     )
 
 
-_AGENT_CONV = (
-    "SELECT f.source, f.thread_id, f.user_id, f.agent_id, f.task_succeeded, f.conversation_end, p.topic_id, "
-    "(NOT f.task_succeeded AND f.failure_type = ANY(:behavioural)) AS behavioural "
-    "FROM session_conversation_paths p JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
-    "WHERE p.placement = 'placed' AND p.topic_id IS NOT NULL AND f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
-    "AND f.conversation_end >= :since AND f.conversation_end < :until "
-    f"AND {not_private_sql('f')} "
-    "AND (f.source <> 'chat' OR EXISTS (SELECT 1 FROM chat_sessions cs WHERE cs.id = f.thread_id "
-    "AND cs.channel_thread_id IS NULL AND cs.profile IS NULL "
-    "AND COALESCE(cs.memory_off, FALSE) = FALSE AND cs.is_co_session = FALSE))"
-)
+def _agent_conv():
+    return (
+        "SELECT f.source, f.thread_id, f.user_id, f.agent_id, f.task_succeeded, f.conversation_end, p.topic_id, "
+        "(NOT f.task_succeeded AND f.failure_type = ANY(:behavioural)) AS behavioural "
+        "FROM session_conversation_paths p JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
+        "WHERE p.placement = 'placed' AND p.topic_id IS NOT NULL AND f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
+        "AND f.conversation_end >= :since AND f.conversation_end < :until "
+        f"AND {not_private_sql('f')} "
+        "AND (f.source <> 'chat' OR EXISTS (SELECT 1 FROM chat_sessions cs WHERE cs.id = f.thread_id "
+        "AND cs.channel_thread_id IS NULL AND cs.profile IS NULL "
+        "AND COALESCE(cs.memory_off, FALSE) = FALSE))"
+    )
+
 
 _NAMED_AGENTS = sa.text("SELECT id FROM agents WHERE is_default IS FALSE AND deleted_at IS NULL")
 
-_AGENT_CELLS = sa.text(
-    "SELECT c.agent_id, c.topic_id, c.user_id, count(*) AS conversations, "
-    "count(*) FILTER (WHERE c.task_succeeded) AS succeeded, count(*) FILTER (WHERE NOT c.task_succeeded) AS failures, "
-    f"count(*) FILTER (WHERE c.behavioural) AS behavioral_failures FROM ({_AGENT_CONV}) c "
-    "GROUP BY c.agent_id, c.topic_id, c.user_id"
-)
 
-_AGENT_EVIDENCE = sa.text(
-    "SELECT source, thread_id FROM (SELECT c.source, c.thread_id, c.conversation_end, row_number() OVER ("
-    "PARTITION BY c.user_id ORDER BY c.conversation_end DESC, c.source, c.thread_id) AS per_person "
-    f"FROM ({_AGENT_CONV}) c WHERE c.agent_id = :agent_id AND c.behavioural AND c.topic_id = ANY(:topic_ids)) e "
-    "WHERE e.per_person <= :per_person ORDER BY e.conversation_end DESC, e.source, e.thread_id LIMIT :limit"
-)
+def _agent_cells():
+    return sa.text(
+        "SELECT c.agent_id, c.topic_id, c.user_id, count(*) AS conversations, "
+        "count(*) FILTER (WHERE c.task_succeeded) AS succeeded, count(*) FILTER (WHERE NOT c.task_succeeded) AS failures, "
+        f"count(*) FILTER (WHERE c.behavioural) AS behavioral_failures FROM ({_agent_conv()}) c "
+        "GROUP BY c.agent_id, c.topic_id, c.user_id"
+    )
 
-_AGENT_EXPLAINED_BY = sa.text(
-    f"WITH ev AS (SELECT c.source, c.thread_id, c.topic_id FROM ({_AGENT_CONV}) c "
-    "WHERE c.agent_id = :agent_id AND c.behavioural AND c.topic_id = ANY(:topic_ids)), "
-    "ev_nodes AS (SELECT DISTINCT topic_id AS node_id FROM ev UNION SELECT n.parent_id FROM session_taxonomy_nodes n "
-    "JOIN (SELECT DISTINCT topic_id FROM ev) t ON t.topic_id = n.id WHERE n.parent_id IS NOT NULL), "
-    "live AS (SELECT pr.id FROM improvement_proposals pr WHERE pr.target_kind <> 'prompt' "
-    "AND (pr.status = ANY(:open) OR pr.decided_at >= :recent)) "
-    "SELECT DISTINCT e.proposal_id AS id FROM improvement_proposal_evidence e JOIN live ON live.id = e.proposal_id "
-    "JOIN ev ON ev.source = e.source AND ev.thread_id = e.thread_id WHERE e.withdrawn_at IS NULL "
-    "UNION SELECT tf.proposal_id FROM session_topic_findings tf JOIN live ON live.id = tf.proposal_id "
-    "JOIN ev_nodes ON ev_nodes.node_id = tf.node_id"
-)
 
-_VISIBLE_EVIDENCE = sa.text(
-    "SELECT k FROM (SELECT k, split_part(k, '/', 1) AS source, substr(k, length(split_part(k, '/', 1)) + 2) "
-    "AS thread_id FROM unnest(CAST(:keys AS text[])) AS k) e "
-    f"WHERE {not_private_sql('e')}"
-)
+def _agent_evidence():
+    return sa.text(
+        "SELECT source, thread_id FROM (SELECT c.source, c.thread_id, c.conversation_end, row_number() OVER ("
+        "PARTITION BY c.user_id ORDER BY c.conversation_end DESC, c.source, c.thread_id) AS per_person "
+        f"FROM ({_agent_conv()}) c WHERE c.agent_id = :agent_id AND c.behavioural AND c.topic_id = ANY(:topic_ids)) e "
+        "WHERE e.per_person <= :per_person ORDER BY e.conversation_end DESC, e.source, e.thread_id LIMIT :limit"
+    )
+
+
+def _agent_explained_by():
+    return sa.text(
+        f"WITH ev AS (SELECT c.source, c.thread_id, c.topic_id FROM ({_agent_conv()}) c "
+        "WHERE c.agent_id = :agent_id AND c.behavioural AND c.topic_id = ANY(:topic_ids)), "
+        "ev_nodes AS (SELECT DISTINCT topic_id AS node_id FROM ev UNION SELECT n.parent_id FROM session_taxonomy_nodes n "
+        "JOIN (SELECT DISTINCT topic_id FROM ev) t ON t.topic_id = n.id WHERE n.parent_id IS NOT NULL), "
+        "live AS (SELECT pr.id FROM improvement_proposals pr WHERE pr.target_kind <> 'prompt' "
+        "AND (pr.status = ANY(:open) OR pr.decided_at >= :recent)) "
+        "SELECT DISTINCT e.proposal_id AS id FROM improvement_proposal_evidence e JOIN live ON live.id = e.proposal_id "
+        "JOIN ev ON ev.source = e.source AND ev.thread_id = e.thread_id WHERE e.withdrawn_at IS NULL "
+        "UNION SELECT tf.proposal_id FROM session_topic_findings tf JOIN live ON live.id = tf.proposal_id "
+        "JOIN ev_nodes ON ev_nodes.node_id = tf.node_id"
+    )
+
+
+def _visible_evidence():
+    return sa.text(
+        "SELECT k FROM (SELECT k, split_part(k, '/', 1) AS source, substr(k, length(split_part(k, '/', 1)) + 2) "
+        "AS thread_id FROM unnest(CAST(:keys AS text[])) AS k) e "
+        f"WHERE {not_private_sql('e')}"
+    )
 
 
 def _signal_kinds(kind: str) -> list[str]:
@@ -178,7 +189,7 @@ class SessionTopicFindingsPgRepository:
     def baseline(self, *, since: datetime, until: datetime) -> dict[str, int]:
         params = {"since": since, "until": until, "teaching": list(TEACHING_KINDS)}
         with self._engine.connect() as conn:
-            row = conn.execute(_BASELINE, params).mappings().one()
+            row = conn.execute(_baseline(), params).mappings().one()
         return {key: int(row[key] or 0) for key in ("conversations", "succeeded", "teaching_signals")}
 
     def signal_stats(self, *, level: str, since: datetime, until: datetime) -> dict[str, dict[str, int]]:
@@ -206,7 +217,7 @@ class SessionTopicFindingsPgRepository:
     def agent_cells(self, *, since: datetime, until: datetime) -> list[Cell]:
         params = {"since": since, "until": until, "behavioural": list(BEHAVIOURAL_FAILURE_TYPES)}
         with self._engine.connect() as conn:
-            rows = conn.execute(_AGENT_CELLS, params).mappings().all()
+            rows = conn.execute(_agent_cells(), params).mappings().all()
         return [
             Cell(
                 agent_id=row["agent_id"],
@@ -237,7 +248,7 @@ class SessionTopicFindingsPgRepository:
             "behavioural": list(BEHAVIOURAL_FAILURE_TYPES),
         }
         with self._engine.connect() as conn:
-            rows = conn.execute(_AGENT_EVIDENCE, params).all()
+            rows = conn.execute(_agent_evidence(), params).all()
         return [f"{row.source}/{row.thread_id}" for row in rows]
 
     def agent_explained_by(
@@ -253,7 +264,7 @@ class SessionTopicFindingsPgRepository:
             "behavioural": list(BEHAVIOURAL_FAILURE_TYPES),
         }
         with self._engine.connect() as conn:
-            return sorted({row.id for row in conn.execute(_AGENT_EXPLAINED_BY, params) if row.id})
+            return sorted({row.id for row in conn.execute(_agent_explained_by(), params) if row.id})
 
     def latest_agent(self) -> dict[tuple[str, str], dict[str, Any]]:
         t = self._table
@@ -370,7 +381,7 @@ class SessionTopicFindingsPgRepository:
         if not keys:
             return rows
         with self._engine.connect() as conn:
-            visible = {row.k for row in conn.execute(_VISIBLE_EVIDENCE, {"keys": keys})}
+            visible = {row.k for row in conn.execute(_visible_evidence(), {"keys": keys})}
         return [{**row, "evidence": [key for key in row.get("evidence") or [] if key in visible]} for row in rows]
 
     def get(self, finding_id: str) -> dict[str, Any] | None:

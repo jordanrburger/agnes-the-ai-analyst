@@ -24,9 +24,10 @@ const PROVIDER_KEY_NOTE =
 const PROVIDER_KEY_BLOCK = "Add the provider's key under AI providers first."
 
 const CHAT_NEEDS: Record<string, string> = {
+  chat_provider:
+    'chat.provider set to docker (the provider it names was removed, so chat stays off until it is set and Agnes restarts)',
   anthropic_api_key: 'the chat key',
   jwt_secret_key: 'a sign-in secret on the server (JWT_SECRET_KEY)',
-  kai_host_jwt_secret: 'the chat engine secret on the server (KAI_HOST_JWT_SECRET)',
   apps_runner_token: 'the sandbox runner token on the server (APPS_RUNNER_TOKEN)',
   chat_docker_image: 'the chat sandbox image',
   vertex_project_id: 'the Google Cloud project for chat',
@@ -35,14 +36,8 @@ const CHAT_NEEDS: Record<string, string> = {
   main_ai_key: "the main provider's key",
 }
 
-const GATEWAY_NEEDS = new Set([
-  'chat_llm_gateway_switch',
-  'chat_gateway_base_url',
-  'chat_gateway_api_key',
-])
+const GATEWAY_NEEDS = new Set(['chat_gateway_base_url', 'chat_gateway_api_key'])
 
-const GATEWAY_SWITCH_KEY = 'features.chat_llm_gateway_enabled'
-const PROVIDER_KEY = 'chat.llm.provider'
 const MAIN = 'main'
 const AI_AREA_HREF = areaHref('ai', 'ai.api_key')
 const GATEWAY_ADDRESS_KEY = 'chat.llm.gateway.base_url'
@@ -77,46 +72,30 @@ const CHAT_FAILURE: Record<string, { status: string; text: string }> = {
   },
 }
 
-function ChatGatewayConnection({
-  r,
-  client,
-  switchLabel,
-  pending,
-}: {
-  r: ChatReadiness
-  client: ServerConfigApi
-  switchLabel: string
-  pending: boolean
-}) {
+function ChatGatewayConnection({ r, client }: { r: ChatReadiness; client: ServerConfigApi }) {
   const queryClient = useQueryClient()
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
-  const switchOn = !!r.secrets.chat_llm_gateway_switch?.set
   const addressSet = !!r.secrets.chat_gateway_base_url?.set
   const keySet = !!r.secrets.chat_gateway_api_key?.set
-  const ready = switchOn && addressSet && keySet
+  const ready = addressSet && keySet
+  const named = r.gateway_provider ?? null
   const otherNeeds = r.missing
     .filter((m) => m !== 'anthropic_api_key' && !GATEWAY_NEEDS.has(m))
     .map((m) => CHAT_NEEDS[m] ?? m)
-  const failureCopy = pending ? CHAT_FAILURE : GATEWAY_FAILURE
   const failure = r.llm_runtime
-    ? (failureCopy[r.llm_runtime.reason] ?? failureCopy.provider_error)
+    ? (GATEWAY_FAILURE[r.llm_runtime.reason] ?? GATEWAY_FAILURE.provider_error)
     : null
-  const turnOn = `Turn on “${switchLabel}” under Advanced settings below.`
-  const firstStep = !switchOn
-    ? turnOn
-    : !addressSet
-      ? 'Set the gateway address first.'
-      : !keySet
-        ? "Add the gateway's key first."
-        : pending
-          ? 'Chat uses your LLM gateway only after Agnes restarts.'
-          : undefined
+  const firstStep = !addressSet
+    ? named
+      ? `Set ${named}’s Anthropic address in the AI area first.`
+      : 'Set the gateway address first.'
+    : !keySet
+      ? named
+        ? `Add ${named}’s key in the AI area first.`
+        : "Add the gateway's key first."
+      : undefined
   let status: { tone: ConnectionTone; text: string }
-  if (pending)
-    status = ready
-      ? { tone: 'warn', text: 'Saved, applies after restart' }
-      : { tone: 'off', text: 'Not set up' }
-  else if (r.enabled && (!ready || otherNeeds.length))
+  if (r.enabled && (!ready || otherNeeds.length))
     status = { tone: 'bad', text: 'Chat is missing something' }
   else if (!ready) status = { tone: 'off', text: 'Not set up' }
   else if (failure)
@@ -126,58 +105,60 @@ function ChatGatewayConnection({
     }
   else status = { tone: r.enabled ? 'ok' : 'off', text: 'Uses your LLM gateway' }
   const notes = [
-    pending
-      ? 'Chat moves to your LLM gateway after Agnes restarts: use the banner at the top of the page. Until then it keeps calling the AI company directly.'
+    named
+      ? `Chat sends its Claude calls to ${named}, a provider in the AI area, with ${named}’s own key, so it doesn't use an Anthropic key.`
       : "Chat runs through your LLM gateway here, with the gateway's own key, so it doesn't use an Anthropic key.",
-    !switchOn && turnOn,
     !addressSet &&
-      'Enter the LLM gateway address under Advanced settings below. Whoever runs the server adds its host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.',
-    switchOn && !keySet && "Add the gateway's key below.",
+      (named
+        ? `Set ${named}’s Anthropic address on its row in the AI area. Whoever runs the server adds its host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.`
+        : 'Enter the LLM gateway address under Advanced settings below. Whoever runs the server adds its host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.'),
+    !keySet &&
+      (named ? `Add ${named}’s key on its row in the AI area.` : "Add the gateway's key below."),
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
     ready &&
       !r.enabled &&
       'Next: turn on Web chat in Essentials above and save. Chat starts after Agnes restarts.',
-    failure &&
-      (pending
-        ? failure.text
-        : `${failure.text} The note clears once the gateway answers chat again.`),
+    failure && `${failure.text} The note clears once the gateway answers chat again.`,
   ].filter(Boolean) as string[]
-  const gatewayKey: ConnectionKey = {
-    label: 'LLM gateway key',
-    stored: keySet,
-    placeholder: keySet ? 'Paste a new key to replace it' : 'The key your gateway issued for Agnes',
-    hint: 'Chat uses a new key from its next call.',
-    lockedReason: switchOn ? undefined : turnOn,
-    onSave: async (value) => {
-      await client.saveChatGatewayKey(value)
-      await refresh()
-      return addressSet && !pending ? 'Saved. Testing it now…' : 'Saved.'
-    },
-    onRemove: keySet
-      ? async () => {
-          await client.removeChatGatewayKey()
+  const gatewayKey: ConnectionKey | undefined = named
+    ? undefined
+    : {
+        label: 'LLM gateway key',
+        stored: keySet,
+        placeholder: keySet
+          ? 'Paste a new key to replace it'
+          : 'The key your gateway issued for Agnes',
+        hint: 'Chat uses a new key from its next call.',
+        onSave: async (value) => {
+          await client.saveChatGatewayKey(value)
           await refresh()
-          return "Removed. Chat on the gateway can't answer until a new key is added."
-        }
-      : undefined,
-    removeNote: "Chat on the gateway can't answer until a new key is added.",
-  }
-  const anthropicKey: ConnectionKey | undefined = pending
-    ? r.secrets.anthropic_api_key?.set
-      ? anthropicKeyField(r, client, refresh)
-      : undefined
-    : r.anthropic_api_key_source === 'page'
+          return addressSet ? 'Saved. Testing it now…' : 'Saved.'
+        },
+        onRemove: keySet
+          ? async () => {
+              await client.removeChatGatewayKey()
+              await refresh()
+              return "Removed. Chat on the gateway can't answer until a new key is added."
+            }
+          : undefined,
+        removeNote: "Chat on the gateway can't answer until a new key is added.",
+      }
+  const anthropicKey: ConnectionKey | undefined =
+    r.anthropic_api_key_source !== 'server'
       ? {
           ...anthropicKeyField(r, client, refresh),
-          hint: 'Not used while chat runs through your LLM gateway.',
+          hint: 'Not used while chat runs through your LLM gateway. Add one here first if chat should go back to its own Anthropic key.',
           removeNote:
             'Chat runs through your LLM gateway, so removing this key does not change chat.',
-          onRemove: async () => {
-            await client.removeChatKey()
-            await refresh()
-            return 'Removed. Chat is not affected.'
-          },
+          onRemove:
+            r.anthropic_api_key_source === 'page'
+              ? async () => {
+                  await client.removeChatKey()
+                  await refresh()
+                  return 'Removed. Chat is not affected.'
+                }
+              : undefined,
           onSave: async (value) => {
             await client.saveChatKey(value)
             await refresh()
@@ -188,15 +169,15 @@ function ChatGatewayConnection({
   return (
     <TrackedConnectionCard
       id="card-chat-section"
-      ready={ready && !pending}
-      config={fingerprint(r.llm_provider, r.provider, switchOn, addressSet, keySet)}
+      ready={ready}
+      config={fingerprint(r.llm_provider, r.provider, named, addressSet, keySet)}
       title="Chat key"
       about="Chat sends its model calls to your LLM gateway with the gateway's own key, separate from the main AI key that powers summaries and checks."
       status={status}
       note={notes.map((n) => (
         <p key={n}>{n}</p>
       ))}
-      keyFields={anthropicKey ? [gatewayKey, anthropicKey] : [gatewayKey]}
+      keyFields={[gatewayKey, anthropicKey].filter((k): k is ConnectionKey => !!k)}
       test={{
         label: 'Test chat',
         blockedReason: firstStep,
@@ -206,15 +187,7 @@ function ChatGatewayConnection({
   )
 }
 
-function ChatMainConnection({
-  r,
-  client,
-  pending,
-}: {
-  r: ChatReadiness
-  client: ServerConfigApi
-  pending: 'joining' | 'leaving' | null
-}) {
+function ChatMainConnection({ r, client }: { r: ChatReadiness; client: ServerConfigApi }) {
   const queryClient = useQueryClient()
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
   const mainKeyMissing = r.missing.includes('main_ai_key')
@@ -226,8 +199,7 @@ function ChatMainConnection({
     ? (CHAT_FAILURE[r.llm_runtime.reason] ?? CHAT_FAILURE.provider_error)
     : null
   let status: { tone: ConnectionTone; text: string }
-  if (pending) status = { tone: 'warn', text: 'Saved, applies after restart' }
-  else if (r.enabled && mainKeyMissing) status = { tone: 'bad', text: 'Main provider has no key' }
+  if (r.enabled && mainKeyMissing) status = { tone: 'bad', text: 'Main provider has no key' }
   else if (r.enabled && (otherNeeds.length || providerKeyMissing))
     status = { tone: 'bad', text: 'Chat is missing something' }
   else if (failure)
@@ -237,33 +209,30 @@ function ChatMainConnection({
     }
   else status = { tone: r.enabled ? 'ok' : 'off', text: 'Uses the main provider' }
   const notes = [
-    pending === 'joining' &&
-      'Chat moves to the main provider after Agnes restarts: use the banner at the top of the page. Until then it keeps using its own provider.',
-    pending === 'leaving' &&
-      'Chat goes back to its own provider after Agnes restarts: use the banner at the top of the page. Until then it keeps using the main provider.',
-    !pending &&
-      mainKeyMissing &&
+    mainKeyMissing &&
       "Add the main provider's key in the AI area. Chat uses it from its next call.",
-    !pending && providerKeyMissing && PROVIDER_KEY_NOTE,
+    providerKeyMissing && PROVIDER_KEY_NOTE,
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
-    !pending &&
-      !r.enabled &&
+    !r.enabled &&
       'Next: turn on Web chat in Essentials above and save. Chat starts after Agnes restarts.',
     failure &&
       `${failure.text}${r.llm_runtime?.detail ? ` (${r.llm_runtime.detail})` : ''} The note clears once the main provider answers chat again.`,
   ].filter(Boolean) as string[]
   const chatKey: ConnectionKey | undefined =
-    r.anthropic_api_key_source === 'page'
+    r.anthropic_api_key_source !== 'server'
       ? {
           ...anthropicKeyField(r, client, refresh),
-          hint: 'Not used while chat runs on the main provider.',
+          hint: 'Not used while chat runs on the main provider. Add one here first if chat should go back to its own Anthropic key.',
           removeNote: 'Chat runs on the main provider, so removing this key does not change chat.',
-          onRemove: async () => {
-            await client.removeChatKey()
-            await refresh()
-            return 'Removed. Chat is not affected.'
-          },
+          onRemove:
+            r.anthropic_api_key_source === 'page'
+              ? async () => {
+                  await client.removeChatKey()
+                  await refresh()
+                  return 'Removed. Chat is not affected.'
+                }
+              : undefined,
           onSave: async (value) => {
             await client.saveChatKey(value)
             await refresh()
@@ -274,8 +243,8 @@ function ChatMainConnection({
   return (
     <TrackedConnectionCard
       id="card-chat-section"
-      ready={!mainKeyMissing && !providerKeyMissing && !pending}
-      config={fingerprint(r.llm_provider, r.provider, MAIN, mainKeyMissing, pending)}
+      ready={!mainKeyMissing && !providerKeyMissing}
+      config={fingerprint(r.llm_provider, r.provider, MAIN, mainKeyMissing)}
       title="Chat key"
       about="Chat uses the main provider, so it needs no key of its own."
       status={status}
@@ -292,13 +261,11 @@ function ChatMainConnection({
       keyField={chatKey}
       test={{
         label: 'Test chat',
-        blockedReason: pending
-          ? 'Chat changes provider only after Agnes restarts.'
-          : mainKeyMissing
-            ? "Add the main provider's key in the AI area first."
-            : providerKeyMissing
-              ? PROVIDER_KEY_BLOCK
-              : undefined,
+        blockedReason: mainKeyMissing
+          ? "Add the main provider's key in the AI area first."
+          : providerKeyMissing
+            ? PROVIDER_KEY_BLOCK
+            : undefined,
         run: client.testChatKey,
       }}
     />
@@ -359,37 +326,13 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
         onRetry={() => void readiness.refetch()}
       />
     )
-  const savedProvider = text(valueOf(data, PROVIDER_KEY)).toLowerCase()
-  if (r.follows_main || savedProvider === MAIN)
-    return (
-      <ChatMainConnection
-        r={r}
-        client={client}
-        pending={
-          r.follows_main === (savedProvider === MAIN)
-            ? null
-            : r.follows_main
-              ? 'leaving'
-              : 'joining'
-        }
-      />
-    )
-  const pending = r.llm_provider !== 'gateway' && savedProvider === 'gateway'
-  if (r.llm_provider === 'gateway' || pending)
+  if (r.follows_main) return <ChatMainConnection r={r} client={client} />
+  if (r.llm_provider === 'gateway')
     return (
       <ChatGatewayConnection
-        key={fingerprint(
-          pending,
-          r.secrets.chat_llm_gateway_switch?.set,
-          text(valueOf(data, GATEWAY_ADDRESS_KEY)),
-        )}
+        key={fingerprint(r.gateway_provider, text(valueOf(data, GATEWAY_ADDRESS_KEY)))}
         r={r}
         client={client}
-        pending={pending}
-        switchLabel={
-          data.settings.find((s) => s.key === GATEWAY_SWITCH_KEY)?.label ??
-          'Chat through your LLM gateway'
-        }
       />
     )
   const key = r.secrets.anthropic_api_key ?? { set: false, required: false }

@@ -80,6 +80,8 @@ The S1 notifier gains one new per-item queue, `data_requests`, which slice 1 reg
 
 One Inbox item per request, not per report: a request that gains reporters updates its card's count and does not toast again.
 
+**Amendment 2026-11-22 (TEAG-2425).** L15's "only producer" no longer holds. Session analysis adds a conversation stopped by missing data in which nobody filed a report, as a report with `surface = session_analysis` that carries only the facet's label and summary. Its person is counted but neither listed nor notified; its name and conversation link are shown only with Transcript access; and a request found only that way reaches the Inbox once a person reports it or two conversations hold it. Details: `docs/session-analysis.md`, *Data gaps become Data Requests*.
+
 ## 6. What closes it
 
 An admin resolves a request on the Data requests tab, or with `agnes admin data-request resolve`, as one of:

@@ -30,8 +30,8 @@ export function AccountPicker({ panel, value, pageAdmin, onChange }: AccountPick
     return (
       <div className="tw:flex tw:flex-col tw:gap-1">
         <p className="tw:m-0">
-          No technical account is available for artifacts yet. Ask an admin to allow a technical
-          account for artifacts — they choose which groups it may serve.
+          No service account is available for artifacts yet. Ask an admin to allow a service account
+          for artifacts — they choose which groups it may serve.
         </p>
         {adminNote}
       </div>
@@ -39,7 +39,7 @@ export function AccountPicker({ panel, value, pageAdmin, onChange }: AccountPick
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       <FormGroup>
-        <Label htmlFor={id}>Technical account</Label>
+        <Label htmlFor={id}>Service account</Label>
         <Select
           id={id}
           placeholder="Choose an account…"

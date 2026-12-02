@@ -21,12 +21,6 @@ from src.workflows.actions.errors import ActionBlocked, ActionRefused
 from src.workflows.engine.executors import AttemptRef, EffectPlan, SendResult, StepContext
 
 
-def require_web_reads() -> None:
-    require_switch()
-    if not web_sources.enabled():
-        raise ActionBlocked("web reads are switched off", code="feature_disabled")
-
-
 def _domain_scope(ctx: StepContext, content: Mapping[str, Any]) -> list[str]:
     declared = (ctx.body.get("input") or {}).get("domains")
     rendered = content["domains"]
@@ -151,7 +145,7 @@ def _spent(ctx: StepContext, *, claimed: bool = False) -> tuple[int, bool]:
 
 class WebFetch:
     def _build(self, ctx: StepContext, *, check_budget: bool) -> EffectPlan:
-        require_web_reads()
+        require_switch()
         contract = contract_for(ctx)
         content = validate_input(
             contract,

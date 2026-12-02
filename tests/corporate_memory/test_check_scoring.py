@@ -47,11 +47,6 @@ def test_a_baseline_error_never_counts_as_a_baseline_failure():
     assert (verdict.status, verdict.reason) == ("unverified", "error")
 
 
-def test_a_regression_in_a_neighbouring_items_check_blocks_verification():
-    results = _pair("c1", 0, 3) + _pair("c_other", 3, 2, role="regression")
-    assert score_evaluation(results, margin=0.5).reason == "regression"
-
-
 @pytest.mark.parametrize(
     ("neighbour", "reason"),
     [
@@ -68,13 +63,13 @@ def test_a_regression_in_a_neighbouring_items_check_blocks_verification():
         ),
     ],
 )
-def test_with_fair_scoring_a_neighbour_fails_a_proposal_only_by_a_proven_drop_of_the_margin(neighbour, reason):
-    assert score_evaluation(_pair("c1", 0, 3) + neighbour, margin=0.5, fair=True).reason == reason
+def test_a_neighbour_fails_a_proposal_only_by_a_proven_drop_of_the_margin(neighbour, reason):
+    assert score_evaluation(_pair("c1", 0, 3) + neighbour, margin=0.5).reason == reason
 
 
-def test_with_fair_scoring_the_proposals_own_checks_still_fail_on_any_drop():
+def test_the_proposals_own_checks_still_fail_on_any_drop():
     results = _pair("c1", 0, 3) + _pair("c2", 0, 3) + _pair("c3", 3, 2)
-    assert score_evaluation(results, margin=0.5, fair=True).reason == "regression"
+    assert score_evaluation(results, margin=0.5).reason == "regression"
 
 
 def test_a_revised_target_check_that_never_passes_blocks_verification_despite_the_mean_lift():

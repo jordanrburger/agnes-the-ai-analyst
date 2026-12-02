@@ -1,0 +1,138 @@
+- id: 20261135/layer/01-store-net-sales
+  shape: null
+  shape_name: store-net-sales
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: cleo@outfitters.example
+  question: What were the Fernlow Harbor Store's net sales in fiscal 2023?
+  params: []
+  answer:
+    kind: number
+    value: 4078959
+    tolerance: 1.0
+- id: 20261135/layer/02-region-net-sales
+  shape: null
+  shape_name: region-net-sales
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: lena@outfitters.example
+  question: What were the net sales of the Lakes region's stores in fiscal 2024?
+  params: []
+  answer:
+    kind: number
+    value: 46527499
+    tolerance: 1.0
+- id: 20261135/layer/03-team-active-budget
+  shape: null
+  shape_name: team-active-budget
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: ken@outfitters.example
+  question: What is the average budget of the Merchandising team's active projects?
+  params: []
+  answer:
+    kind: number
+    value: 895000.0
+    tolerance: 1.0
+  company_answer:
+    kind: number
+    value: 916750.0
+    tolerance: 1.0
+- id: 20261135/layer/04-category-list-price
+  shape: null
+  shape_name: category-list-price
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: lena@outfitters.example
+  question: What is the average list price of the active Fleece Pullover products?
+  params: []
+  answer:
+    kind: number
+    value: 450.0
+    tolerance: 1.0
+- id: 20261135/layer/05-renamed-store-net-sales
+  shape: null
+  shape_name: renamed-store-net-sales
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: cleo@outfitters.example
+  question: What were the Knotwood Quay Store's net sales in fiscal 2024?
+  params: []
+  answer:
+    kind: number
+    value: 2411099
+    tolerance: 1.0
+- id: 20261135/layer/06-merged-team-active-budget
+  shape: null
+  shape_name: merged-team-active-budget
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: lena@outfitters.example
+  question: What is the average budget of the Product Design team's active projects?
+  params: []
+  answer:
+    kind: number
+    value: 799657.14
+    tolerance: 1.0
+  company_answer:
+    kind: number
+    value: 800800.0
+    tolerance: 1.0
+- id: 20261135/layer/07-replacement-price
+  shape: null
+  shape_name: replacement-price
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 0
+  asker: devika@outfitters.example
+  question: What is the list price of the product that replaced the Pinewick Meadow Base Layer?
+  params: []
+  answer:
+    kind: number
+    value: 215.0
+    tolerance: 1.0
+- id: 20261135/layer/08-supplier-projects-active-budget
+  shape: null
+  shape_name: supplier-projects-active-budget
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 2
+  asker: lena@outfitters.example
+  question: What is the average budget of the active projects that evaluated Bluewater Yarns GmbH?
+  params: []
+  answer:
+    kind: number
+    value: 867000.0
+    tolerance: 1.0
+- id: 20261135/layer/09-low-rated-stores-net-sales
+  shape: null
+  shape_name: low-rated-stores-net-sales
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 8
+  asker: lena@outfitters.example
+  question: What were the combined net sales in fiscal 2024 of the Lakes region's stores rated below 3.5 in fiscal 2024?
+  params: []
+  answer:
+    kind: number
+    value: 11997508.0
+    tolerance: 1.0
+- id: 20261135/layer/10-material-products-list-price
+  shape: null
+  shape_name: material-products-list-price
+  covered_by_slice_1: false
+  tier: layer
+  documents_needed: 14
+  asker: eli@outfitters.example
+  question: What is the average list price of the active products that use Aluminium Alloy Grade-B?
+  params: []
+  answer:
+    kind: number
+    value: 472.73
+    tolerance: 1.0

@@ -1,131 +1,61 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
-import { follow, passwordApi, searchString } from '../../../features/password/api'
-import { Note } from '../../../patterns'
-import { FormPage, type FormSection } from '../../../patterns/FormPage'
-import { flashToast } from '../../../patterns/toast'
+import { useState } from 'react'
+import {
+  NewPasswordForm,
+  ResetRequestForm,
+  type PasswordOutcomeMessage,
+} from '../../../features/login/passwordForms'
+import { termParams } from '../../../patterns/listState'
+import { SignInBackLink, SignInPage } from '../../../patterns/SignInPage'
+import { useSignInBrand } from '../../../features/login/api'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/auth/password/reset')({
+  validateSearch: (raw: Record<string, unknown>) =>
+    termParams(raw, ['email', 'token', 'reason', 'next']),
   component: PasswordResetRoute,
 })
 
-const LOGIN = { href: '/login/password', label: 'Back to Login' }
-
-interface ResetLink {
-  email: string
-  token: string
-  forced: boolean
-  next: string
-}
+const BACK = '/login/password'
 
 function PasswordResetRoute() {
   const { api } = Route.useRouteContext()
-  const search = Route.useSearch()
-  const client = useMemo(() => passwordApi(api), [api])
-  const [done, setDone] = useState<{ title: string; message: string } | null>(null)
-  const email = searchString(search, 'email')
-  const token = searchString(search, 'token')
-  const link: ResetLink | null =
-    email && token
-      ? {
-          email,
-          token,
-          forced: searchString(search, 'reason') === 'must_change',
-          next: searchString(search, 'next'),
+  const signIn = useSignInBrand(api)
+  const { email = '', token = '', reason, next = '' } = useValidatedSearch(Route)
+  const [done, setDone] = useState<PasswordOutcomeMessage | null>(null)
+  const forced = reason === 'must_change'
+  const withLink = Boolean(email && token)
+  const head = done
+    ? { title: done.title, description: done.message }
+    : withLink
+      ? forced
+        ? {
+            title: 'Choose your password',
+            description:
+              'You signed in with a one-time password that was set for you. Choose your own to finish signing in.',
+          }
+        : {
+            title: 'Choose a new password',
+            description: "Pick a password you don't use anywhere else.",
+          }
+      : {
+          title: 'Reset your password',
+          description: "Enter your email and we'll send you a link to choose a new password.",
         }
-      : null
-  const query = { data: link, isPending: false, isError: false }
-
-  const requestSection = (): FormSection => ({
-    id: 'request',
-    title: 'Reset link',
-    fields: [
-      {
-        kind: 'text',
-        type: 'email',
-        name: 'email',
-        label: 'Email Address',
-        placeholder: 'your@email.com',
-        required: true,
-      },
-    ],
-    values: { email },
-    submitLabel: 'Send Reset Link',
-    onSubmit: async (values) => {
-      setDone(follow(await client.requestReset(String(values.email ?? ''))))
-    },
-  })
-
-  const resetSection = (reset: ResetLink): FormSection => ({
-    id: 'reset',
-    title: 'New password',
-    fields: [
-      {
-        kind: 'readonly',
-        name: 'email',
-        label: 'Email',
-        value: reset.email,
-        autoComplete: 'username',
-      },
-      {
-        kind: 'secret',
-        name: 'password',
-        label: 'New password',
-        state: 'unset',
-        placeholder: 'Create a strong password',
-        help: 'At least 8 characters.',
-      },
-      {
-        kind: 'secret',
-        name: 'confirm_password',
-        label: 'Confirm password',
-        state: 'unset',
-        placeholder: 'Re-enter your password',
-      },
-    ],
-    values: {},
-    submitLabel: 'Reset Password',
-    onSubmit: async (values) => {
-      const outcome = await client.confirmReset({
-        email: reset.email,
-        token: reset.token,
-        password: String(values.password ?? ''),
-        confirm_password: String(values.confirm_password ?? ''),
-        next: reset.next,
-      })
-      if ('redirect' in outcome && outcome.password_changed) {
-        flashToast('Password changed', 'success')
-      }
-      setDone(follow(outcome))
-    },
-  })
-
   return (
-    <FormPage<ResetLink | null>
-      query={query}
-      header={(reset) => ({
-        title: reset
-          ? reset.forced
-            ? 'Choose Your Password'
-            : 'Reset Your Password'
-          : 'Forgot Your Password?',
-        subtitle: reset
-          ? reset.forced
-            ? 'You signed in with a one-time password that was set for you. Choose your own password to finish signing in.'
-            : 'Enter a new password for your account.'
-          : "Enter your email address and we'll send you a link to reset your password.",
-        back: LOGIN,
-      })}
-      notes={() =>
-        done ? (
-          <Note tone="neutral" heading={done.title}>
-            {done.message}
-          </Note>
-        ) : null
-      }
-      sections={(reset) => (done ? [] : [reset ? resetSection(reset) : requestSection()])}
-      loading="Loading reset form"
-      width="narrow"
-    />
+    <SignInPage
+      loading={signIn.pending}
+      logoSvg={signIn.logoSvg}
+      title={head.title}
+      description={head.description}
+      view={done ? 'done' : withLink ? 'choose' : 'request'}
+    >
+      {done ? null : withLink ? (
+        <NewPasswordForm api={api} email={email} token={token} next={next} onDone={setDone} />
+      ) : (
+        <ResetRequestForm api={api} email={email} onDone={setDone} />
+      )}
+      <SignInBackLink href={BACK}>Back to sign in</SignInBackLink>
+    </SignInPage>
   )
 }

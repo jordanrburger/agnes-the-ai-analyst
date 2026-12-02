@@ -48,12 +48,39 @@ const utcDayTimeFormat = new Intl.DateTimeFormat(undefined, {
 })
 const relativeFormat = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
 
+const monthYearFormat = new Intl.DateTimeFormat(undefined, {
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+
+export function formatMonth(value: TimestampInput) {
+  const date = parseTimestamp(value)
+  return date ? monthYearFormat.format(date) : ''
+}
+
 export function formatAbsolute(value: TimestampInput, options: { dateOnly?: boolean } = {}) {
   const date = parseTimestamp(value)
   if (!date) return ''
   if (options.dateOnly)
     return isCalendarDate(value) ? utcDateFormat.format(date) : dateFormat.format(date)
   return absoluteFormat.format(date)
+}
+
+const dayFormat = new Intl.DateTimeFormat(undefined, {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+})
+const dayYearFormat = new Intl.DateTimeFormat(undefined, {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+})
+
+export function formatDay(day: Date, now: Date = new Date()) {
+  return (day.getFullYear() === now.getFullYear() ? dayFormat : dayYearFormat).format(day)
 }
 
 export function formatRelative(value: TimestampInput, now: Date = new Date()) {

@@ -342,6 +342,30 @@ def test_materialize_query_csv_handles_embedded_quotes_and_commas(tmp_path, head
     ]
 
 
+def test_materialize_query_csv_fits_a_small_memory_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(kbe, "_CONSOLIDATION_MEMORY_LIMIT", "600MB")
+
+    def fake_export(table_id, dest, *, export_filter=None, export_timeout=None):
+        _seed_csv(Path(dest), "id,name", ["1,alpha", "2,beta"])
+        return {"job_id": 1, "file_id": 2, "rows": 2, "bytes": Path(dest).stat().st_size, "file_type": "csv"}
+
+    client = MagicMock()
+    client.export_table.side_effect = fake_export
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+
+    result = kbe.materialize_query(
+        table_id="small_cap_csv",
+        bucket="in.c-x",
+        source_table="t",
+        source_query='{"file_type": "csv"}',
+        storage_client=client,
+        output_dir=output_dir,
+    )
+
+    assert result["rows"] == 2
+
+
 # ---- tempdir cleanup on failure --------------------------------------------
 
 
@@ -1381,7 +1405,7 @@ def test_materialize_typed_retype_handles_dates_timestamps_and_empties(tmp_path,
     assert table.schema.field("ts").type == pa.timestamp("us")
     assert table.schema.field("d").type == pa.date32()
     assert table.column("ts").to_pylist() == [
-        datetime.datetime(2026, 1, 2, 3, 4, 5),
+        datetime.datetime(2026, 1, 2, 3, 4, 5),  # noqa: DTZ001
         None,
     ]
     assert table.column("d").to_pylist() == [datetime.date(2026, 1, 2), None]

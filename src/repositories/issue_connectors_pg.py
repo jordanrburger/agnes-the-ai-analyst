@@ -9,6 +9,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.issue_answer_hold import OUTCOME_REPORTER_RESOLVED
+from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
 from src.repositories.issue_triage_pg import ANSWER_HELD_SQL, AUTOMATED_COMMENT_SQL
 
 _SETTABLE = frozenset(
@@ -91,6 +93,33 @@ class IssueConnectorsPgRepository:
                 sa.text("SELECT 1 FROM issue_connectors WHERE lower(name) = lower(:name)"), {"name": name}
             ).first()
         return found is not None
+
+    def duplicate_originals(self, connector_id: str, issue_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not issue_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT d.issue_id, d.marked_at, o.id, o.number, o.title, o.page_url, o.source_surface "
+                        "FROM issue_duplicates d JOIN issue_reports o ON o.id = d.original_id "
+                        "WHERE d.issue_id = ANY(:ids) AND EXISTS (SELECT 1 FROM issue_connector_links l "
+                        "WHERE l.issue_id = o.id AND l.connector_id = :c)"
+                    ),
+                    {"ids": issue_ids, "c": connector_id},
+                )
+                .mappings()
+                .all()
+            )
+        return {row["issue_id"]: dict(row) for row in rows}
+
+    def thread_opener_names(self) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(f"SELECT c.name FROM issue_connectors c WHERE {_OPENS_THREADS} ORDER BY lower(c.name)")
+                ).scalars()
+            )
 
     def list_all(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -250,6 +279,17 @@ class IssueConnectorsPgRepository:
             )
         return dict(row) if row else None
 
+    def inbound_comment_issue(self, connector_id: str, comment_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT m.issue_id FROM issue_connector_messages m JOIN issue_connector_links l "
+                    "ON l.connector_id = m.connector_id AND l.issue_id = m.issue_id "
+                    "WHERE m.connector_id = :c AND m.comment_id = :k AND m.direction = 'in'"
+                ),
+                {"c": connector_id, "k": comment_id},
+            ).scalar()
+
     def via_many(self, issue_ids: list[str]) -> dict[str, dict[str, Any]]:
         if not issue_ids:
             return {}
@@ -303,11 +343,12 @@ class IssueConnectorsPgRepository:
         role: str,
         thread_ref: str,
         reporter_external_user_id: str | None,
+        thread_url: str | None,
     ) -> None:
         conn.execute(
             sa.text(
                 "INSERT INTO issue_connector_links (id, issue_id, connector_id, role, thread_ref, "
-                "reporter_external_user_id) VALUES (:id, :i, :c, :r, :t, :u)"
+                "reporter_external_user_id, thread_url) VALUES (:id, :i, :c, :r, :t, :u, :url)"
             ),
             {
                 "id": link_id,
@@ -316,6 +357,7 @@ class IssueConnectorsPgRepository:
                 "r": role,
                 "t": thread_ref,
                 "u": reporter_external_user_id,
+                "url": thread_url,
             },
         )
 
@@ -330,16 +372,6 @@ class IssueConnectorsPgRepository:
             {"c": connector_id, "m": message_id, "i": issue_id, "k": comment_id},
         )
 
-    def request_threads(self, conn: Connection, issue_id: str) -> int:
-        return conn.execute(
-            sa.text(
-                "INSERT INTO issue_connector_events (event_id, issue_id, connector_id, kind) "
-                f"SELECT {_NEW_EVENT_ID}, :i, c.id, 'thread.requested' FROM issue_connectors c "
-                "WHERE c.enabled AND c.opens_threads ORDER BY c.id"
-            ),
-            {"i": issue_id},
-        ).rowcount
-
     def request_answer(self, conn: Connection, issue_id: str, connector_id: str, answer_by: datetime) -> None:
         conn.execute(
             sa.text(
@@ -353,7 +385,7 @@ class IssueConnectorsPgRepository:
     def assign_positions(self, limit: int) -> int:
         with self._engine.connect() as conn:
             waiting = conn.execute(
-                sa.text("SELECT EXISTS (SELECT 1 FROM issue_connector_events WHERE position IS NULL)")
+                sa.text(f"SELECT EXISTS (SELECT 1 {_SEQUENCEABLE})"), {"screenshot_wait": SCREENSHOT_WAIT_SECONDS}
             ).scalar()
         if not waiting:
             return 0
@@ -361,8 +393,8 @@ class IssueConnectorsPgRepository:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": _SEQUENCER_LOCK})
             ids = (
                 conn.execute(
-                    sa.text("SELECT id FROM issue_connector_events WHERE position IS NULL ORDER BY id LIMIT :n"),
-                    {"n": int(limit)},
+                    sa.text(f"SELECT e.id {_SEQUENCEABLE} ORDER BY e.id LIMIT :n"),
+                    {"n": int(limit), "screenshot_wait": SCREENSHOT_WAIT_SECONDS},
                 )
                 .scalars()
                 .all()
@@ -404,8 +436,9 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"SELECT e.event_id, e.position, e.issue_id, e.kind, e.data, e.occurred_at, l.thread_ref "
-                    f"{_visible_events(':c')} AND e.position > :p ORDER BY e.position LIMIT :scan"
+                    f"SELECT e.event_id, e.position, e.issue_id, e.kind, e.data, e.occurred_at, l.thread_ref, "
+                    f"m.move {_visible_events(':c', _EVENT_MOVE)} AND e.position > :p "
+                    "ORDER BY e.position LIMIT :scan"
                 ),
                 {"c": connector_id, "p": after, "scan": scan},
             ).mappings()
@@ -428,14 +461,22 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.source_surface, r.created_by, "
-                    "r.created_by_email, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name, "
-                    "t.responder_id, "
-                    "t.responder_kind, h.state AS hold_state, h.answer_by FROM issue_reports r "
+                    "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.context_json, "
+                    "r.screenshot_path, r.source_surface, r.created_by, r.created_at, "
+                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT}, t.responder_id, "
+                    "t.responder_kind, h.state AS hold_state, h.answer_by, r.status, r.resolved_by, "
+                    "r.external_resolved_by, r.external_key, "
+                    "CASE WHEN r.status = 'resolved' THEN (SELECT NULLIF(x.name, '') FROM users x "
+                    "WHERE x.id = r.resolved_by OR x.email = r.resolved_by LIMIT 1) END AS resolver_name, "
+                    "r.status = 'resolved' AND COALESCE(r.resolved_by = r.created_by OR lower(r.resolved_by) = lower(u.email), FALSE) "
+                    "AS resolver_is_reporter, "
+                    "CASE WHEN h.state = 'resolved' AND r.resolved_at <= h.ended_at THEN h.outcome END "
+                    "AS hold_resolved_outcome, rc.author_kind AS reply_kind, rc.name AS reply_name "
+                    "FROM issue_reports r "
                     "LEFT JOIN users u ON u.id = r.created_by LEFT JOIN issue_triage t ON t.issue_id = r.id "
-                    "LEFT JOIN issue_answer_holds h ON h.issue_id = r.id WHERE r.id = ANY(:ids)"
+                    f"LEFT JOIN issue_answer_holds h ON h.issue_id = r.id {_RESOLVING_REPLY} WHERE r.id = ANY(:ids)"
                 ),
-                {"ids": list(issue_ids)},
+                {"ids": list(issue_ids), "reply_resolved": OUTCOME_REPORTER_RESOLVED},
             ).mappings()
             return {row["id"]: dict(row) for row in rows}
 
@@ -513,6 +554,7 @@ class IssueConnectorsPgRepository:
         thread_ref: str | None,
         new_link_id: str,
         pending_limit: int,
+        thread_url: str | None,
     ) -> dict[str, Any]:
         issue_id, event_id, comment_id = target["issue_id"], target["event_id"], target["comment_id"]
         with self._engine.begin() as conn:
@@ -535,10 +577,10 @@ class IssueConnectorsPgRepository:
                     link_id = new_link_id
                     conn.execute(
                         sa.text(
-                            "INSERT INTO issue_connector_links (id, issue_id, connector_id, role, thread_ref, created_at) "
-                            "VALUES (:id, :i, :c, 'mirror', :t, clock_timestamp())"
+                            "INSERT INTO issue_connector_links (id, issue_id, connector_id, role, thread_ref, "
+                            "thread_url, created_at) VALUES (:id, :i, :c, 'mirror', :t, :url, clock_timestamp())"
                         ),
-                        {"id": link_id, "i": issue_id, "c": connector_id, "t": thread_ref},
+                        {"id": link_id, "i": issue_id, "c": connector_id, "t": thread_ref, "url": thread_url},
                     )
                 conn.execute(
                     sa.text(
@@ -588,8 +630,9 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT e.event_id, e.issue_id, e.occurred_at, r.number, r.title, r.body, r.status, r.page_url, "
-                    "r.source_surface, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name "
+                    "SELECT e.event_id, e.issue_id, r.id, e.occurred_at, r.number, r.title, r.body, r.status, "
+                    "r.page_url, r.context_json, r.screenshot_path, "
+                    f"r.source_surface, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT} "
                     "FROM issue_connector_events e JOIN issue_reports r ON r.id = e.issue_id "
                     "LEFT JOIN users u ON u.id = r.created_by "
                     f"WHERE e.connector_id = :c AND e.position IS NOT NULL AND {_LIVE_REQUEST} "
@@ -603,14 +646,18 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT h.issue_id, h.answer_by, r.number, r.title, r.body, r.page_url, r.source_surface, r.created_by, "
-                    "r.created_by_email, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name, "
+                    "SELECT h.issue_id, r.id, r.created_at, h.answer_by, r.number, r.title, r.body, r.page_url, "
+                    "r.source_surface, r.created_by, "
+                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT}, "
                     "t.responder_id, "
                     "t.responder_kind, l.thread_ref FROM issue_answer_holds h "
                     "JOIN issue_reports r ON r.id = h.issue_id LEFT JOIN users u ON u.id = r.created_by "
                     "LEFT JOIN issue_triage t ON t.issue_id = h.issue_id "
                     "LEFT JOIN issue_connector_links l ON l.issue_id = h.issue_id AND l.connector_id = :c "
-                    "WHERE h.connector_id = :c AND h.state = 'answering' ORDER BY h.answer_by, h.issue_id LIMIT :n"
+                    "WHERE h.connector_id = :c AND h.state = 'answering' "
+                    "AND NOT EXISTS (SELECT 1 FROM issue_connector_events t WHERE t.connector_id = h.connector_id "
+                    "AND t.issue_id = h.issue_id AND t.kind = 'thread.requested' AND t.position IS NULL) "
+                    "ORDER BY h.answer_by, h.issue_id LIMIT :n"
                 ),
                 {"c": connector_id, "n": limit},
             ).mappings()
@@ -672,12 +719,12 @@ def _via_links(conn: Connection, issue_ids: list[str]) -> dict[str, dict[str, An
         conn.execute(
             sa.text(
                 "SELECT DISTINCT ON (l.issue_id) l.issue_id, l.connector_id, c.name, c.service_account_id, "
-                "p.display_name AS reporter_name FROM issue_connector_links l "
+                "l.thread_url, p.display_name AS reporter_name FROM issue_connector_links l "
                 "JOIN issue_connectors c ON c.id = l.connector_id "
                 "LEFT JOIN issue_connector_people p ON p.connector_id = l.connector_id "
                 "AND p.external_user_id = l.reporter_external_user_id "
                 "WHERE l.issue_id = ANY(:ids) AND l.role IN ('origin', 'mirror') "
-                "ORDER BY l.issue_id, (l.role = 'origin') DESC, l.created_at"
+                "ORDER BY l.issue_id, (l.role = 'origin') DESC, (l.thread_url IS NOT NULL) DESC, l.created_at"
             ),
             {"ids": list(issue_ids)},
         )
@@ -694,6 +741,15 @@ def _link(conn: Connection, where: str, params: dict[str, Any]) -> dict[str, Any
 
 _SEQUENCER_LOCK = "issue_connector_events:sequencer"
 
+
+_SEQUENCEABLE = (
+    "FROM issue_connector_events e WHERE e.position IS NULL "
+    "AND NOT EXISTS (SELECT 1 FROM issue_connector_events t JOIN issue_reports s ON s.id = t.issue_id "
+    "WHERE t.connector_id = e.connector_id AND t.issue_id = e.issue_id AND t.kind = 'thread.requested' "
+    "AND t.position IS NULL AND s.screenshot_expected AND s.screenshot_path IS NULL "
+    "AND s.created_at > now() - make_interval(secs => :screenshot_wait))"
+)
+
 _LIVE_REQUEST = (
     "e.kind = 'thread.requested' AND e.connector_id IS NOT NULL "
     "AND NOT EXISTS (SELECT 1 FROM issue_connector_messages m WHERE m.connector_id = e.connector_id "
@@ -704,6 +760,37 @@ _LIVE_REQUEST = (
     "OR q.resolved_at > now() - make_interval(days => :days)))"
 )
 _NEW_EVENT_ID = "'ice_' || replace(gen_random_uuid()::text, '-', '')"
+_OPENS_THREADS = "c.enabled AND c.opens_threads"
+
+
+def request_threads(conn: Connection, issue_id: str) -> int:
+    return conn.execute(
+        sa.text(
+            "INSERT INTO issue_connector_events (event_id, issue_id, connector_id, kind) "
+            f"SELECT {_NEW_EVENT_ID}, :i, c.id, 'thread.requested' FROM issue_connectors c "
+            f"WHERE {_OPENS_THREADS} ORDER BY c.id"
+        ),
+        {"i": issue_id},
+    ).rowcount
+
+
+_POSTER_NAME = (
+    "(SELECT NULLIF(p.display_name, '') FROM issue_connector_links pl "
+    "JOIN issue_connectors pc ON pc.id = pl.connector_id AND pc.service_account_id = r.created_by "
+    "JOIN issue_connector_people p ON p.connector_id = pl.connector_id "
+    "AND p.external_user_id = pl.reporter_external_user_id "
+    "WHERE pl.issue_id = r.id AND pl.role = 'origin' LIMIT 1)"
+)
+_RESOLVING_REPLY = (
+    "LEFT JOIN LATERAL (SELECT c.author_kind, COALESCE(NULLIF(c.author_display_name, ''), "
+    "(SELECT NULLIF(a.name, '') FROM users a WHERE a.id = c.author_id), c.author_email) AS name "
+    "FROM issue_comments c WHERE h.state = 'resolved' AND h.outcome = :reply_resolved AND r.status = 'resolved' "
+    "AND c.issue_id = r.id AND c.author_kind IN ('reporter', 'participant') "
+    "AND c.created_at BETWEEN r.resolved_at AND h.ended_at ORDER BY c.created_at DESC LIMIT 1) rc ON TRUE"
+)
+_REPORTER_NAME = f"COALESCE({_POSTER_NAME}, NULLIF(u.name, ''), r.created_by_email)"
+_REPORTER_ACCOUNT = "u.email AS reporter_email, u.kind AS reporter_kind"
+_EVENT_MOVE = "LEFT JOIN issue_responder_moves m ON e.kind = 'responder.changed' AND m.id = e.data ->> 'move_id'"
 
 
 def _visible_events(connector: str, join: str = "") -> str:

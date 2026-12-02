@@ -2,8 +2,7 @@
 
 Connecting an outside AI client moves from a page of per-tool instructions to
 a conversation. Two things have to hold for that to be safe: the skill must
-ship on an ordinary instance (its flag is default-ON, unlike every gated
-skill before it), and it must never invite a token into the transcript.
+ship on every instance, and it must never invite a token into the transcript.
 """
 
 from __future__ import annotations
@@ -38,26 +37,12 @@ def workspace(tmp_path: Path) -> Path:
 # ── it has to actually ship ────────────────────────────────────────────────
 
 
-def test_a_default_on_flag_means_the_skill_ships_when_nobody_configured_it(workspace, monkeypatch):
-    """The regression the per-entry default exists to prevent.
-
-    Every gated skill before this one was default-OFF, so the reader hardcoded
-    `default=False`. `mcp.connector_ui_enabled` is default-ON — under the old
-    reader this skill would have been pruned from every instance that simply
-    never mentioned the flag, which is nearly all of them."""
-    monkeypatch.delenv("AGNES_MCP_CONNECTOR_UI_ENABLED", raising=False)
+@pytest.mark.parametrize("switch", ["true", "false"])
+def test_the_skill_ships_whatever_the_connector_ui_switch_says(workspace, monkeypatch, switch):
+    monkeypatch.setenv("AGNES_MCP_CONNECTOR_UI_ENABLED", switch)
     assert skill_disabled_on_this_instance("connect-this-tool") is False
     _prune_disabled_feature_skills(workspace)
     assert (workspace / ".claude" / "skills" / "connect-this-tool").exists()
-
-
-def test_the_skill_goes_when_the_connector_ui_is_switched_off(workspace, monkeypatch):
-    """With the connector UI off there is no /mcp-connect to send anyone to,
-    so the skill could only ever walk someone into a dead end."""
-    monkeypatch.setenv("AGNES_MCP_CONNECTOR_UI_ENABLED", "false")
-    assert skill_disabled_on_this_instance("connect-this-tool") is True
-    _prune_disabled_feature_skills(workspace)
-    assert not (workspace / ".claude" / "skills" / "connect-this-tool").exists()
 
 
 def test_every_gate_entry_carries_its_own_default():

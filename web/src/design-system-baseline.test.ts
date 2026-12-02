@@ -151,7 +151,7 @@ const NATIVE_ELEMENT_CEILING: Record<string, TagCounts> = {
   'src/routes/setup-advanced.tsx': { a: 1 },
   'src/routes/store/examples.tsx': { a: 1 },
 }
-const PAGE_STYLESHEETS = 13
+const PAGE_STYLESHEETS = 12
 const PATTERN_STYLESHEETS = new Set(['css/filter_toolbar.css'])
 
 const nativeElementCounts: Record<string, TagCounts> = baseline.native_elements

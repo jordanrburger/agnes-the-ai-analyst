@@ -156,9 +156,9 @@ def test_a_metadata_read_is_not_a_use():
 
 def test_the_accepted_servers_are_the_approval_seams_constants():
     from app.chat import artifact_sources as mod
-    from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER
+    from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, HOST_MCP_SERVER
 
-    assert mod._ARTIFACT_TOOL_SERVERS == frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER})
+    assert mod._ARTIFACT_TOOL_SERVERS == frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, HOST_MCP_SERVER})
 
 
 def test_a_failed_call_is_not_a_source():
@@ -517,7 +517,8 @@ def test_the_conversation_aggregate_ranks_writes_above_reads_and_dedupes():
     assert rows[1]["roles"] == [ROLE_READ] and rows[1]["version"] == 2 and rows[1]["comment_url"] is None
 
 
-def test_a_new_version_names_its_number_and_becomes_the_version_touched():
+@pytest.mark.parametrize("tool", ["mcp__agnes__artifact_update", "mcp__agnes__artifact_update_from_file"])
+def test_a_new_version_names_its_number_and_becomes_the_version_touched(tool):
     turns = [
         [
             _tool(
@@ -526,7 +527,7 @@ def test_a_new_version_names_its_number_and_becomes_the_version_touched():
                 _read_result(artifact_id="art2", version=5),
             )
         ],
-        [_tool("mcp__agnes__artifact_update", {"artifact_id": "art2", "base_version": 5}, json.dumps({"number": 6}))],
+        [_tool(tool, {"artifact_id": "art2", "base_version": 5}, json.dumps({"number": 6}))],
     ]
     (row,) = conversation_artifacts(turns, USER, resolver=_resolver)
     assert row["roles"] == [ROLE_NEW_VERSION, ROLE_READ]
@@ -679,29 +680,30 @@ def test_resolve_artifact_has_no_url_without_a_reader_host(monkeypatch):
 
 
 def _principal(*artifact_ids: str):
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
-    return SessionPrincipal(
+    return AgentPrincipal(
         session_id="cs1",
-        participant_user_ids=["u1", "u2"],
-        participant_emails=["u1@example.com", "u2@example.com"],
+        agent_id="agent-restricted",
+        owner_user_id="u1",
+        owner_email="u1@example.com",
         intersection={"artifact": frozenset(artifact_ids)},
     )
 
 
-def test_a_co_session_principal_sees_only_what_its_intersection_holds(monkeypatch, artifacts_host):
+def test_a_restricted_principal_sees_only_what_its_intersection_holds(monkeypatch, artifacts_host):
     """Review on PR E: the live frame resolved artifacts as the OWNER and
-    went to every sink, so a co-drive participant who cannot read artifact
-    X still saw its title and link. A co-session resolves for the session's
-    effective principal — the participants' grant intersection — and a
-    public link never opens for a principal."""
+    went to every sink, so a reader who cannot read artifact
+    X still saw its title and link. A restricted session resolves for the
+    session's effective principal and a public link never opens for a
+    principal."""
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub(visibility="public")))
     assert resolve_artifact("art1", _principal("art1"))["artifact_id"] == "art1"
     assert resolve_artifact("art1", _principal()) is None
     assert resolve_artifact("shr_cur", _principal()) is None
 
 
-def test_artifact_sources_for_a_participant_who_cannot_read_are_empty(monkeypatch, artifacts_host):
+def test_artifact_sources_for_a_principal_who_cannot_read_are_empty(monkeypatch, artifacts_host):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub()))
     parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "art1"}, _read_result())]
     cannot = attach_artifact_sources({"declared": False, "claims": []}, parts, _principal())
@@ -1265,7 +1267,7 @@ def test_a_delta_fetch_derives_prior_artifact_reads_from_rows_before_the_slice(m
     from app.chat.message_parts import artifact_read_uses_at_or_before
 
     read = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]
-    t0 = datetime(2026, 1, 1)
+    t0 = datetime(2026, 1, 1)  # noqa: DTZ001
 
     def row(i, role, parts=None):
         return SimpleNamespace(id=str(i), role=role, parts=parts, created_at=t0 + timedelta(seconds=i))
@@ -1291,7 +1293,7 @@ def test_prior_reads_sharing_a_timestamp_keep_transcript_order():
 
     from app.chat.message_parts import artifact_read_uses_at_or_before
 
-    t0 = datetime(2026, 1, 1)
+    t0 = datetime(2026, 1, 1)  # noqa: DTZ001
 
     def read(version):
         return [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": version}, _read_result())]

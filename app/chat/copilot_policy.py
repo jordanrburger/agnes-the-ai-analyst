@@ -30,9 +30,6 @@ DEFAULT_POLICIES = {
 }
 SUPPORTED_MODELS = frozenset({"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"})
 SUPPORTED_EFFORTS = frozenset({"low", "medium", "high", "max"})
-FAST_CONVERSATION_PROTOCOL_VERSION = 4
-FAST_CONVERSATION_SCOPE = "copilot_fast_model"
-FAST_CONVERSATION_MODEL_POLICY = CopilotModelPolicy("claude-haiku-5-5", "low")
 
 
 def purpose_for(surface: Any) -> str:
@@ -71,12 +68,11 @@ def copilot_enabled(config: Any = None) -> bool:
     )
 
 
-def fast_conversation_allowed(
+def background_parent_allowed(
     session: Any, agent: dict | None = None, caller_user_id: str | None = None, *, config: Any = None
 ) -> bool:
     from app.auth.access import has_resource_access
     from app.auth.run_identity import agent_run_block
-    from app.chat.copilot_choice import chosen_model
     from app.chat.copilot_providers import default_model
     from app.resource_types import ResourceType
     from src.repositories import agents_repo, use_pg, users_repo
@@ -88,7 +84,6 @@ def fast_conversation_allowed(
         or not copilot_enabled(config)
         or getattr(session.surface, "value", session.surface) != "web"
         or session.archived
-        or session.is_co_session
         or getattr(session, "agent_thread", None) not in (None, "main", "topic")
         or getattr(session, "thread_closed_at", None) is not None
         or getattr(session, "profile", None) is not None
@@ -98,46 +93,23 @@ def fast_conversation_allowed(
         or getattr(session, "delegation_depth", None) not in (0, None)
         or getattr(session, "origin", None) not in (None, "session")
         or not session.agent_id
-        or default_model(session.surface) is not None
-        or not claude_tiers(config)
-        or chosen_model(session, config) is not None
     ):
         return False
     agent = agent if agent is not None else agents_repo().get_by_id(session.agent_id, include_managed=True)
     user = users_repo().get_by_email_ci(session.user_email)
+    pinned = agent.get("model") if agent else None
     return bool(
         user
         and user.get("active")
         and agent
         and agent.get("id") == session.agent_id
-        and not agent.get("model")
+        and (pinned in SUPPORTED_MODELS if pinned else default_model(session.surface) is None and claude_tiers(config))
+        and agent.get("deleted_at") is None
         and agent.get("owner_user_id") == user["id"]
         and (caller_user_id is None or caller_user_id == user["id"])
         and agent_run_block(agent, user["id"]) is None
         and has_resource_access(user, ResourceType.CHAT, "chat")
         and may_read_repository(session.id, user["id"])
-    )
-
-
-def fast_conversation_fresh(session: Any, repo: Any) -> bool:
-    from src.repositories import chat_turns_repo
-
-    if session.sandbox_id is not None or session.runner_pid is not None or session.message_count > 1:
-        return False
-    messages = repo.list_messages(session.id, limit=2)
-    if not messages:
-        return True
-    if len(messages) != 1 or messages[0].role != "user" or not messages[0].turn_id:
-        return False
-    turn = chat_turns_repo().get_turn(session.id, messages[0].turn_id)
-    return bool(
-        turn
-        and turn.get("seq") == 1
-        and turn.get("exec_state") in {"pending", "reserved"}
-        and turn.get("admission_payload") is not None
-        and turn.get("outcome") is None
-        and turn.get("stop_requested_at") is None
-        and turn.get("assistant_message_id") is None
     )
 
 

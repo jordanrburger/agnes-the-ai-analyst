@@ -185,7 +185,12 @@ export const useDiscussStart = ({
     if (intent.kind === 'data_app') {
       client
         .createDataAppDiscuss(intent.slug)
-        .then((created) => open(created.id))
+        .then((created) => {
+          if (created.subject) {
+            queryClient.setQueryData(['chat', 'created-subject', created.id], created.subject)
+          }
+          return open(created.id)
+        })
         .catch((error: unknown) => {
           const failure = failureOf(error)
           toneToast(

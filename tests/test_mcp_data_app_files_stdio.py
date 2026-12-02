@@ -3,8 +3,10 @@ from __future__ import annotations
 import base64
 from unittest.mock import patch
 
+import httpx
 import pytest
 
+from cli import v2_client
 from cli.mcp import server
 from cli.v2_client import V2ClientError
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
@@ -58,6 +60,20 @@ def test_list_passes_prefix_and_limit():
     with patch.object(server, "api_get_json", return_value={"files": []}) as get:
         server.data_app_files_list("demo", prefix="img", limit=5)
     get.assert_called_once_with("/api/data-apps/demo/files", prefix="img", limit=5)
+
+
+def test_code_read_sends_the_file_path_as_a_query_parameter(monkeypatch):
+    sent = {}
+
+    def fake_get(url, *, headers, params, timeout):
+        sent["url"], sent["params"] = url, params
+        return httpx.Response(200, json={"path": "server.py"}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(v2_client.httpx, "get", fake_get)
+    monkeypatch.setattr(v2_client, "get_server_url", lambda: "https://agnes.test")
+    monkeypatch.setattr(v2_client, "_headers", lambda: {})
+    assert server.data_app_code_read("demo", "server.py") == {"path": "server.py"}
+    assert sent == {"url": "https://agnes.test/api/data-apps/demo/code/file", "params": {"path": "server.py"}}
 
 
 def test_delete_returns_status():

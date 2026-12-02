@@ -16,6 +16,7 @@ PROFILE_UNSAFE_RE = re.compile(r"[^A-Za-z0-9_-]")
 GUEST_SCREENS_URL = "http://127.0.0.1:8900/screens"
 OWNER_BROWSER_SCRIPT = "/opt/agnes-computer/owner-browser.py"
 OWNER_CONFIG_PATH = "/home/agent/.agnes-owner-extension.json"
+OWNER_PROXY_PATH = "/home/agent/.agnes-owner-browser-proxy"
 LIST_TIMEOUT_SECONDS = 6
 LAUNCH_TIMEOUT_SECONDS = 30
 
@@ -95,21 +96,15 @@ def screens_for(computer: dict) -> list[dict[str, Any]]:
 BROWSER_CHECK_TTL_SECONDS = 30.0
 BROWSER_PRESENT_TTL_SECONDS = 600.0
 AGENT_NOT_ANSWERING = 75
-_browser_checks: dict[tuple[str, str, bool, bool], tuple[bool, float]] = {}
+_browser_checks: dict[tuple[str, str], tuple[bool, float]] = {}
 
 
 def browser_check_command() -> list[str]:
-    from src.computers.config import logins_enabled, screens_enabled
-
-    parts = ["{ command -v playwright-mcp || command -v mcp-server-playwright; } >/dev/null"]
-    if logins_enabled():
-        parts.append("test -d /usr/local/lib/agnes-vault-extension")
-    script = " && ".join(parts)
-    if screens_enabled():
-        script = (
-            f"{{ {script}; }} || exit 1; "
-            f"curl -fsS --max-time 3 {GUEST_SCREENS_URL} >/dev/null || exit {AGENT_NOT_ANSWERING}"
-        )
+    script = (
+        "{ { command -v playwright-mcp || command -v mcp-server-playwright; } >/dev/null"
+        " && test -d /usr/local/lib/agnes-vault-extension; } || exit 1; "
+        f"curl -fsS --max-time 3 {GUEST_SCREENS_URL} >/dev/null || exit {AGENT_NOT_ANSWERING}"
+    )
     return ["/bin/sh", "-c", script]
 
 
@@ -121,11 +116,11 @@ def forget_browser_check(computer_id: str) -> None:
 def image_has_browser(computer: dict) -> bool | None:
     import time
 
-    from src.computers.config import browser_enabled, logins_enabled, screens_enabled
+    from src.computers.config import browser_enabled
 
     if not browser_enabled() or computer.get("status") != "running":
         return None
-    key = (str(computer["id"]), str(computer.get("image") or ""), screens_enabled(), logins_enabled())
+    key = (str(computer["id"]), str(computer.get("image") or ""))
     cached = _browser_checks.get(key)
     now = time.monotonic()
     if cached is not None:
@@ -146,7 +141,6 @@ def image_has_browser(computer: dict) -> bool | None:
 
 def start_owner_browser(computer: dict) -> bool:
     from app.chat.config import sandbox_rails_url
-    from src.computers.config import logins_enabled, teach_enabled
     from src.computers.logins import extension_token
     from src.computers.runner_client import runner_client
 
@@ -157,8 +151,8 @@ def start_owner_browser(computer: dict) -> bool:
             "agnesUrl": sandbox_rails_url(""),
             "computerId": str(computer["id"]),
             "token": extension_token(computer["id"]),
-            "logins": logins_enabled(),
-            "teach": teach_enabled(),
+            "logins": True,
+            "teach": True,
             "store": True,
             "role": "owner",
             "profile": OWNER_PROFILE,
@@ -171,6 +165,17 @@ def start_owner_browser(computer: dict) -> bool:
         return False
     if code != 0:
         logger.warning("computer %s: the owner's browser did not start: %s", computer.get("id"), err[:200])
+    return code == 0
+
+
+def forget_owner_browser(computer: dict) -> bool:
+    if computer.get("status") != "running":
+        return False
+    try:
+        code, _, _ = _guest(computer, ["rm", "-f", OWNER_CONFIG_PATH, OWNER_PROXY_PATH], LIST_TIMEOUT_SECONDS)
+    except Exception:
+        logger.warning("computer %s: the owner's browser config was not removed", computer.get("id"), exc_info=True)
+        return False
     return code == 0
 
 

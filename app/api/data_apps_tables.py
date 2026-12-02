@@ -49,10 +49,10 @@ from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
 from app.auth.pat_resolver import DATA_APP_SERVICE_SCOPE_PREFIX
 from app.auth.rate_limit import limiter as _rate_limiter
-from app.auth.session_principal import PRINCIPAL_TYPES
+from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
 from app.utils import get_data_dir
 from src.audit_helpers import log_safe
-from src.data_apps import files_service, tables, tables_service, tables_store
+from src.data_apps import files_service, tables, tables_service, tables_store, views_service
 from src.data_apps.identity import service_account_of
 from src.repositories import data_app_tables_repo, data_apps_repo, users_repo
 
@@ -137,11 +137,16 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
     ``slug`` and ``app_id`` must match, so a token minted for app A can never
     write to app B's tables even if the slug was reused. The check is
     attribute-based rather than an ``isinstance`` on the class so the two
-    modules stay decoupled; every other restricted principal
-    (``SessionPrincipal``/``AgentPrincipal``) is refused. Note the principal
+    modules stay decoupled; an ``AgentPrincipal`` may only append, per
+    ``views_service.agent_may_append_tables``. Note the principal
     branch runs BEFORE ``_require_app_editor``, which indexes ``user["id"]``
     and would crash on the frozen dataclass.
     """
+    if isinstance(user, AgentPrincipal):
+        if not (allow_viewer and views_service.agent_may_append_tables(row, user)):
+            raise HTTPException(status_code=403, detail="forbidden")
+        return "agent", f"agent:{user.agent_id}", user.owner_user_id
+
     if isinstance(user, PRINCIPAL_TYPES):
         if not allow_viewer:
             raise HTTPException(status_code=403, detail="forbidden")
@@ -245,7 +250,7 @@ async def append_data_app_table_rows(
 ):
     _feature_gate()
     row = _get_row_or_404(slug, user=user)
-    via, submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=True)
+    via, submitted_by, actor_id = await run_in_threadpool(_authorize, request, user, row, slug, allow_viewer=True)
 
     limits = tables_service.TableLimits.from_config(_effective_config())
 
@@ -268,7 +273,7 @@ async def append_data_app_table_rows(
         claims = verify_viewer_assertion(row, payload.viewer_assertion)
         if claims is None:
             raise HTTPException(status_code=422, detail="invalid_viewer_assertion")
-        if via != "viewer_token":
+        if via not in ("viewer_token", "agent"):
             submitted_by = claims.get("email")
 
     try:
@@ -282,6 +287,7 @@ async def append_data_app_table_rows(
             via=via,
             limits=limits,
             idempotency_key=payload.idempotency_key,
+            agent_id=user.agent_id if isinstance(user, AgentPrincipal) else None,
         )
     except tables_service.TableNotDeclared as exc:
         raise HTTPException(status_code=404, detail="table_not_declared") from exc

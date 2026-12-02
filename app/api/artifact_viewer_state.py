@@ -14,10 +14,12 @@ from app.api.artifacts_models import (
     ArtifactDataProgress,
     ArtifactDataStatus,
     ArtifactLiveCursorsChoice,
+    ArtifactLiveDataStatus,
     ArtifactPresenceRoster,
 )
 from app.artifacts.access import human_id, require_artifact_level, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
+from app.observability.metrics import artifact_live_phase
 from src.artifacts import reader_data_status
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import WindowedAuditGate, log_safe
@@ -63,6 +65,11 @@ router = APIRouter(
     tags=["artifacts"],
     route_class=_NoStoreRoute,
     dependencies=[Depends(require_artifacts_enabled), Depends(_require_viewer_switch)],
+)
+agent_router = APIRouter(
+    tags=["artifacts"],
+    route_class=_NoStoreRoute,
+    dependencies=[Depends(require_artifacts_enabled)],
 )
 _require_read = require_artifact_level("read")
 
@@ -137,22 +144,77 @@ def get_data_status(
     frame opened with that view code still has live data. Never rows, SQL or
     error text. Behind the ``artifact_viewer`` switch.
     """
+    from app.artifacts.reader_auth import browser_reader
+
     user, pub, level = ctx
     _under_limit(STATUS_RATE_LIMIT, "artifact-viewer-data-status", human_id(user), str(pub["id"]))
-    _live_version(pub, version)
+    with artifact_live_phase("version"):
+        _live_version(pub, version)
+        caller = _caller(request, user, level)
+    try:
+        out = reader_data_status.status_for(live, pub, version, caller, reader=browser_reader(request, user))
+    except ArtifactError as exc:
+        reason = {"reason": exc.extra["reason"]} if exc.extra.get("reason") else {}
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code, **reason}) from exc
+    with artifact_live_phase("frame"):
+        out["frame"] = reader_data_status.frame_state(
+            frame,
+            pub,
+            user_id=caller.person["id"] if caller.person else None,
+            version=version,
+            level=level,
+        )
+    return out
+
+
+@agent_router.get(
+    "/api/artifacts/{artifact_id}/live-data-status",
+    response_model=ArtifactLiveDataStatus,
+    response_model_exclude_unset=True,
+)
+def get_live_data_status(
+    request: Request,
+    version: int | None = Query(
+        default=None,
+        ge=1,
+        le=1_000_000_000,
+        description="The version to report on; omit for the version whose live data readers get.",
+    ),
+    ctx: Any = Depends(_require_read),
+    live: Any = Depends(_live),
+) -> dict:
+    """Live-data state of one version for the caller, with each query's state and timing: for scripts and agents.
+
+    The same service and the same authority rule as the viewer's
+    ``data-status``: per-reader (``viewer`` mode) results only for a person
+    in their own browser session; a personal access token, an agent or
+    view-as gets the shared state, or ``scope: none`` with ``reason:
+    not_observable_to_this_credential``. ``scope`` is ``shared``,
+    ``personal`` or ``none``; ``reason`` tells ``never_run`` from
+    ``not_observable_to_this_credential``, ``held`` and ``no_live_data``.
+    Live data belongs to one version, ``served_version`` (the default); any
+    other version answers ``scope: none`` with ``reason:
+    version_not_current`` (or ``held``) instead of that version's numbers.
+    Each query carries ``state``, ``row_count``, ``refreshed_at``,
+    ``stale_seconds``, ``result_duration_ms`` (the run behind the result
+    shown), ``last_attempt_duration_ms`` and ``last_attempt_status``. A
+    status read never runs a query. Never rows, SQL or error text. Behind the
+    ``artifacts`` switch only.
+    """
+    from app.artifacts.reader_auth import browser_reader
+
+    user, pub, level = ctx
+    _under_limit(STATUS_RATE_LIMIT, "artifact-live-data-status", human_id(user), str(pub["id"]))
+    number = version if version is not None else _served_head(pub)
+    if number is None:
+        raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": None})
+    _live_version(pub, number)
     caller = _caller(request, user, level)
     try:
-        out = reader_data_status.status_for(live, pub, version, caller)
+        return reader_data_status.agent_status_for(live, pub, number, caller, reader=browser_reader(request, user))
     except ArtifactError as exc:
-        raise HTTPException(status_code=exc.status, detail={"error": exc.code}) from exc
-    out["frame"] = reader_data_status.frame_state(
-        frame,
-        pub,
-        user_id=caller.person["id"] if caller.person else None,
-        version=version,
-        level=level,
-    )
-    return out
+        reason = {"reason": exc.extra["reason"]} if exc.extra.get("reason") else {}
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code, **reason}) from exc
 
 
 @router.get(
@@ -195,6 +257,20 @@ def _roster_gate(request: Request, user: Any, pub: dict, version: int, page: str
     return person, presence.visibility_of(person)
 
 
+def _served_head(pub: dict) -> int | None:
+    from src.artifacts.code_review import reader_view
+
+    head = reader_view(pub).get("head_version")
+    return int(head) if head is not None else None
+
+
+def _seen_head(pub: dict, level: str) -> int | None:
+    from src.artifacts.code_review import as_seen_at
+
+    head = as_seen_at(pub, level).get("head_version")
+    return int(head) if head is not None else None
+
+
 def _roster(artifact_id: str, version: int, page: str | None) -> tuple[int, list[dict]]:
     from app.artifacts import presence, presence_hub
 
@@ -227,15 +303,19 @@ async def get_presence(
     and colour the live-cursor socket uses. ``enabled`` is false, with nobody
     listed, unless the caller is a person in their own browser session and
     live cursors are on for the instance and the artifact. ``visibility`` is
-    the caller's own choice. Behind the ``artifact_viewer`` switch.
+    the caller's own choice. ``head_version`` is the newest version the caller
+    may read, answered whether live cursors are on or not, so the viewer
+    notices a new version while it is open. Behind the ``artifact_viewer``
+    switch.
     """
-    user, pub, _level = ctx
+    user, pub, level = ctx
     await asyncio.to_thread(
         _under_limit, PRESENCE_RATE_LIMIT, "artifact-viewer-presence", human_id(user), str(pub["id"])
     )
+    head = await asyncio.to_thread(_seen_head, pub, level)
     gate = await asyncio.to_thread(_roster_gate, request, user, pub, version, page_id)
     if gate is None:
-        return {"enabled": False, "visibility": "unset", "count": 0, "people": []}
+        return {"enabled": False, "visibility": "unset", "count": 0, "people": [], "head_version": head}
     person, visibility = gate
     count, people = _roster(str(pub["id"]), version, page_id)
     if _ROSTER_AUDIT.should_log((person, str(pub["id"]), version, page_id or "")):
@@ -246,7 +326,7 @@ async def get_presence(
             resource=f"artifact:{pub['id']}",
             params={"version": version, "page": bool(page_id), "listed": len(people)},
         )
-    return {"enabled": True, "visibility": visibility, "count": count, "people": people}
+    return {"enabled": True, "visibility": visibility, "count": count, "people": people, "head_version": head}
 
 
 @router.put(

@@ -418,15 +418,15 @@ class TestTablePolicyPreviewSurfaceRefusal:
             "This endpoint requires an admin credential with the full "
             "('all') data-read surface — a surface='stack' PAT (the "
             "`agnes init` default) is filtered like an analyst here. "
-            "Use a browser session, a regular PAT, or "
-            "`agnes init --as-admin`."
+            "Run `agnes auth elevate` for a short full-surface sign-in, "
+            "or use a browser session or a regular PAT."
         )
 
         with patch("cli.commands.admin.api_post", side_effect=lambda *a, **k: _resp(403, {"detail": detail})):
             result = runner.invoke(app, ["admin", "table-policy", "preview", "invoices", "--as-groups", "Finance"])
 
         assert result.exit_code == 1, result.output
-        assert "agnes init --as-admin" in result.output
+        assert "agnes auth elevate" in result.output
         assert "data-read surface" in result.output
 
 

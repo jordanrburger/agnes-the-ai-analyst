@@ -72,6 +72,9 @@ class FakeRepo:
         self.calls.append(kwargs)
         return True
 
+    def captured_at_end(self, **kwargs):
+        return False
+
     def record_incomplete(self, **kwargs):
         self.incomplete.append(kwargs)
         return self.incomplete_status

@@ -156,6 +156,27 @@ agnes_auto_scheduler_mem_limit_gb() {
     echo 2
 }
 
+agnes_pg_sizing_basis_mb() {
+    local ram_mb="$1" limit="$2" digits unit limit_mb
+    if [ -z "$limit" ]; then
+        echo "$ram_mb"
+        return 0
+    fi
+    digits=$(printf '%s' "$limit" | tr -d 'a-zA-Z')
+    unit=$(printf '%s' "$limit" | tr -d '0-9' | tr 'A-Z' 'a-z' | cut -c1)
+    case "$unit" in
+        k) limit_mb=$(( digits / 1024 )) ;;
+        m) limit_mb="$digits" ;;
+        g) limit_mb=$(( digits * 1024 )) ;;
+        *) limit_mb=$(( digits / 1048576 )) ;;
+    esac
+    if [ "$limit_mb" -lt "$ram_mb" ]; then
+        echo "$limit_mb"
+    else
+        echo "$ram_mb"
+    fi
+}
+
 # Postgres tuning — MiB integers (the caller adds the MB/m unit suffix).
 agnes_pg_shared_buffers_mb() {
     local ram_mb="$1"
@@ -259,12 +280,13 @@ RESOLVED_EXTRACTION_WORKER_REPLICAS="${extraction_worker_replicas}"
 # further down. ALTER SYSTEM values set by hand on a running instance
 # (postgresql.auto.conf) take precedence over these -c flags — see
 # docs/DEPLOYMENT.md ("Sizing the Postgres side-car") for how to clear them.
-AGNES_PG_SHARED_BUFFERS="$(agnes_pg_shared_buffers_mb "$AGNES_TOTAL_MEM_MB")MB"
+AGNES_PG_BASIS_MB="$(agnes_pg_sizing_basis_mb "$AGNES_TOTAL_MEM_MB" "${postgres_mem_limit}")"
+AGNES_PG_SHARED_BUFFERS="$(agnes_pg_shared_buffers_mb "$AGNES_PG_BASIS_MB")MB"
 AGNES_PG_EFFECTIVE_CACHE_SIZE="$(agnes_pg_effective_cache_size_mb "$AGNES_TOTAL_MEM_MB")MB"
 AGNES_PG_WORK_MEM="$(agnes_pg_work_mem_mb "$AGNES_TOTAL_MEM_MB")MB"
-AGNES_PG_MAINTENANCE_WORK_MEM="$(agnes_pg_maintenance_work_mem_mb "$AGNES_TOTAL_MEM_MB")MB"
+AGNES_PG_MAINTENANCE_WORK_MEM="$(agnes_pg_maintenance_work_mem_mb "$AGNES_PG_BASIS_MB")MB"
 AGNES_PG_MAX_PARALLEL_WORKERS_PER_GATHER="$(agnes_pg_max_parallel_workers_per_gather "$AGNES_NPROC")"
-AGNES_PG_SHM_SIZE="$(agnes_pg_shm_size_mb "$AGNES_TOTAL_MEM_MB")m"
+AGNES_PG_SHM_SIZE="$(agnes_pg_shm_size_mb "$AGNES_PG_BASIS_MB")m"
 # Sized from the replica count, not RAM — see agnes_pg_max_connections above.
 AGNES_PG_MAX_CONNECTIONS="$(agnes_pg_max_connections "$RESOLVED_EXTRACTION_WORKER_REPLICAS")"
 AGNES_EXTRACTION_WORKER_PG_POOL_SIZE="$(agnes_pg_extraction_worker_pool_size)"
@@ -583,14 +605,6 @@ cd "$APP_DIR"
 #     internet is no longer required for boot.
 #   - Rollback: revert is one tag bump. Curl-from-main has no per-customer
 #     rollback path.
-#
-# Registry auth: when the image lives in GCP Artifact Registry
-# (*-docker.pkg.dev) the VM's own service account authenticates the pull —
-# grant it artifactregistry.reader on the repository. Same helper (and the
-# same best-effort posture) as the kai-agent engine image further down; the
-# credential helper lands in root's docker config, so the recurring
-# agnes-auto-upgrade tick inherits it with no extra step. Any other private
-# registry needs pre-authenticated pull access on the VM.
 IMAGE_HOST="$${IMAGE_REPO%%/*}"
 case "$IMAGE_HOST" in
     *-docker.pkg.dev) gcloud auth configure-docker "$IMAGE_HOST" --quiet \
@@ -1489,23 +1503,6 @@ else
     COMPOSE_FILE_VALUE="docker-compose.yml:docker-compose.prod.yml:docker-compose.host-mount.yml"
 fi
 
-# GCP Cloud Logging overlay — the canonical resolver's own gate
-# (scripts/ops/agnes-compose-file.sh::agnes_gcp_logging_active, sourced in
-# section 3 next to the boot-time driver probe), reused here because only
-# the recurring drivers (agnes-auto-upgrade.sh, agnes-state-applier.sh)
-# call agnes_resolve_compose_file; this script's first
-# `docker compose up -d` builds COMPOSE_FILE_VALUE itself. Without this
-# append the very first boot ran the stack on the json-file driver, and the
-# first auto-upgrade tick lazily initializes its config marker to the status
-# quo (no drift detected) — so logs didn't reach Cloud Logging until some
-# unrelated recreate. Section 3 above removed the extracted file whenever
-# Cloud Logging is not the chosen destination (container_logs_destination)
-# and armed $APP_DIR/.gcp-logging-ok only when something answered on the
-# collector's forward port, so file presence + marker is the single switch,
-# exactly as the resolver sees it (#1557, #1558). Appended before
-# the deploy-layer overlays (dispatcher/kai-agent) to match the resolver's
-# managed-first ordering and keep kai-agent last for the strict-boot strip
-# below.
 if agnes_gcp_logging_active "$APP_DIR"; then
     COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.gcp-logging.yml"
 fi
@@ -1634,15 +1631,7 @@ DISPYAML
 
 COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.dispatcher.yml"
 %{ endif ~}
-%{ if data_apps_enabled || chat_provider == "docker" || kai_sandbox_gateway_enabled ~}
-# --- apps-runner sidecar (data apps, chat.provider=docker, kai sandbox gateway) ---
-# Three features ride the same sidecar: hosted data apps, web chat with
-# `chat_provider = "docker"`, whose sandboxes it creates, and the kai-agent
-# engine's local sandbox gateway (`kai_sandbox_gateway_enabled`, on whenever
-# `kai_sandbox_backend = "docker"`), the E2B-compatible gateway it serves (it
-# is the only process holding the Docker socket). The token + gid
-# below are therefore minted whenever ANY of them is on; only the
-# runtime-image lines further down are data-apps-specific.
+%{ if data_apps_enabled || chat_provider == "docker" ~}
 # APPS_RUNNER_TOKEN — shared secret between the app and the apps-runner sidecar
 # (both source the same .env). Preserve across reboots like SCHEDULER_API_TOKEN:
 # read back from an existing .env, mint fresh only on first boot.
@@ -1658,12 +1647,6 @@ fi
 # a supplementary group. Resolve the host socket's gid so uid 999 can talk to
 # the daemon (else every up()/stop() 502s with PermissionError(13)).
 DOCKER_GID=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 999)
-%{ if kai_sandbox_gateway_enabled ~}
-# Defined up front (set -u): the engine section (4c) mints the real value, but
-# only on a boot that materializes the engine; the app .env write further down
-# names it either way, and an empty key makes the gateway fail closed.
-KAI_SANDBOX_GATEWAY_KEY=""
-%{ endif ~}
 %{ if data_apps_enabled ~}
 # The runner only pulls images under this prefix (everything before the last
 # ':' of the full runtime image); the app reads the full image via the env var.
@@ -1813,291 +1796,6 @@ EXTRYAML
 
 COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.extraction.yml"
 %{ endif ~}
-%{ if kai_agent_enabled ~}
-# --- 4c. Opt-in embedded kai-agent turn engine ---
-# Runs the kai-agent turn engine (an external Claude-Agent-SDK engine that
-# embeds in Agnes through its jwt host adapter; the Agnes half of the contract
-# lives in app/api/kai.py) as extra compose services: the engine, its own
-# Postgres, and a one-shot schema migrate between them. The overlay rides the
-# existing lifecycle for free, exactly like the dispatcher's: agnes-auto-
-# upgrade honors COMPOSE_FILE from .env (pull + up include the overlay), and
-# agnes-state-applier only targets named services with --no-deps.
-KAI_DIR="$APP_DIR/kai-agent"
-mkdir -p "$KAI_DIR"
-
-KAI_HOST_JWT_SECRET=$(gcloud secrets versions access latest --secret=${kai_agent_jwt_secret})
-
-# Engine Postgres password — same durability dance as the dispatcher ledger's:
-# the data dir on the persistent DATA disk honors POSTGRES_PASSWORD on first
-# initdb only, while .env lives on the wipeable BOOT disk. Precedence:
-# existing keyfile on the data disk > value already in .env (adopted into the
-# keyfile so it survives the NEXT recreate) > mint fresh.
-# --- kai-agent-pg-password begin (extracted + executed by tests/test_startup_kai_agent_toggle.py) ---
-# The keyfile must NOT live inside $DATA_MNT/kai-agent-postgres — that
-# directory is bind-mounted as the container's PGDATA, and postgres:16-alpine's
-# initdb aborts on first boot if PGDATA contains anything but "lost+found".
-KAI_AGENT_PG_PASSWORD_FILE="$DATA_MNT/state/kai-agent-pg-password"
-KAI_AGENT_PG_PASSWORD=""
-if [ -f "$KAI_AGENT_PG_PASSWORD_FILE" ]; then
-    KAI_AGENT_PG_PASSWORD=$(tr -d '[:space:]' < "$KAI_AGENT_PG_PASSWORD_FILE" || true)
-fi
-if [ -z "$KAI_AGENT_PG_PASSWORD" ] && [ -f "$APP_DIR/.env" ]; then
-    KAI_AGENT_PG_PASSWORD=$(grep -E '^KAI_AGENT_PG_PASSWORD=' "$APP_DIR/.env" | head -1 | cut -d= -f2- | tr -d '"' || true)
-fi
-if [ -z "$KAI_AGENT_PG_PASSWORD" ]; then
-    KAI_AGENT_PG_PASSWORD=$(openssl rand -hex 24)
-fi
-
-mkdir -p "$DATA_MNT/state"
-(umask 077; printf '%s\n' "$KAI_AGENT_PG_PASSWORD" > "$KAI_AGENT_PG_PASSWORD_FILE")
-chmod 600 "$KAI_AGENT_PG_PASSWORD_FILE"
-
-mkdir -p "$DATA_MNT/kai-agent-postgres"
-# --- kai-agent-pg-password end ---
-# Outside the extracted test block: chown needs root, which the block's test
-# harness doesn't have (same note as the dispatcher's; this dir is excluded
-# from the blanket data-disk chown in section 2).
-chown -R 70:70 "$DATA_MNT/kai-agent-postgres"
-
-# Artifact Registry images authenticate through the VM SA via gcloud's docker
-# credential helper — configured for the image's own registry host only, and
-# persisted in root's docker config so the agnes-auto-upgrade pulls keep
-# working. Best-effort (`|| echo WARN`): the engine must never gate the
-# machine, and a genuine credential problem still surfaces as a failed
-# engine pull in the tolerant block in section 5. Any other private registry
-# needs pre-authenticated pull access on the VM (not provided here).
-KAI_AGENT_IMAGE_HOST="${kai_agent_image}"
-KAI_AGENT_IMAGE_HOST="$${KAI_AGENT_IMAGE_HOST%%/*}"
-case "$KAI_AGENT_IMAGE_HOST" in
-    *-docker.pkg.dev) gcloud auth configure-docker "$KAI_AGENT_IMAGE_HOST" --quiet \
-        || echo "WARN: gcloud auth configure-docker $KAI_AGENT_IMAGE_HOST failed — the engine image pull will likely fail below" >&2 ;;
-esac
-
-# An engine without a public origin cannot serve a single turn: its E2B
-# sandbox must reach the LLM broker from the public internet. SERVER_URL is
-# legitimately empty when the VM has no domain AND the metadata read for the
-# external IP failed (that read is deliberately tolerant) — pasting that
-# into the URL below would configure the broker as "/api/broker/anthropic"
-# and every conversation would fail with nothing in the boot log saying why.
-# SKIP the engine materialization this boot rather than abort: the metadata
-# blip is transient, and the engine must never turn a degraded add-on into
-# an unprovisioned machine — the base stack, TLS, cron and watchdog proceed
-# untouched; a reboot or VM recreate retries with a fresh derivation.
-KAI_AGENT_MATERIALIZE=1
-if [ -z "$SERVER_URL" ] && [ -z "$DOMAIN" ]; then
-    # The transient case the skip below exists for: the earlier tolerant
-    # metadata read may have raced the network coming up. Retry it briefly
-    # here, so a mere blip recovers in-place instead of costing the engine
-    # until the next reboot (a skipped boot tears the engine down and drops
-    # the overlay from COMPOSE_FILE, so the tick cannot re-materialize it).
-    # A persistent failure still skips — deliberately louder than broken.
-    # Scoped to the engine: the app's own SERVER_URL line for this boot is
-    # already decided, an accepted pre-existing degradation on such a boot.
-    for _kai_ip_try in 1 2 3; do
-        sleep 5
-        KAI_EXTERNAL_IP=$(curl -sf -H "Metadata-Flavor: Google" \
-            "http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip" \
-            2>/dev/null || true)
-        if [ -n "$KAI_EXTERNAL_IP" ]; then
-            SERVER_URL="http://$KAI_EXTERNAL_IP:8000"
-            break
-        fi
-    done
-fi
-if [ -z "$SERVER_URL" ]; then
-    echo "WARN: kai-agent engine SKIPPED this boot — no resolvable public origin (set a domain on the instance, or the GCE metadata read failed); reboot or recreate to retry" >&2
-    KAI_AGENT_MATERIALIZE=0
-elif [ "$TLS_MODE" = "caddy" ] && [ -z "$DOMAIN" ]; then
-    # A caddy VM without a domain derives http://<external-ip>:8000, but the
-    # web_raw firewall rule only tags tls_mode != "caddy" VMs — so :8000 is
-    # CLOSED and the sandbox could never reach the broker. As loud as the
-    # empty case, and for the same reason: a URL that resolves but is
-    # unreachable fails every conversation with nothing saying why.
-    case "$SERVER_URL" in
-        http://*:8000*)
-            echo "WARN: kai-agent engine SKIPPED this boot — SERVER_URL ($SERVER_URL) is the raw :8000 shape on a tls_mode=caddy VM, whose firewall does not expose that port; set a domain (or hand-set a reachable SERVER_URL in /opt/agnes/.env) and reboot" >&2
-            KAI_AGENT_MATERIALIZE=0
-            ;;
-    esac
-fi
-if [ "$KAI_AGENT_MATERIALIZE" = "0" ] && [ -f "$APP_DIR/docker-compose.kai-agent.yml" ]; then
-    # A PREVIOUS boot materialized the engine. Left alone, its containers
-    # would keep running under restart:always with that boot's env (stale
-    # broker URL; a stale HOST_JWT_SECRET if the secret rotated) while the
-    # .env rewrite below drops the overlay from COMPOSE_FILE — live but
-    # outside compose management, and the tick's retry would not see them.
-    # Converge a skipped boot to a clean "engine off" state instead. The old
-    # .env is still on disk here (the rewrite happens after this block), so
-    # compose can interpolate the overlay's variables for the teardown.
-    # `rm -sf` (stop + remove the file's services), NOT `down`: down would
-    # also try to remove the project's default network, which the base
-    # stack's containers still hold — that removal fails with "active
-    # endpoints" and a non-zero exit, firing the WARN on a teardown that
-    # actually succeeded.
-    (cd "$APP_DIR" && docker compose -f docker-compose.kai-agent.yml rm -sf 2>/dev/null) \
-        || echo "WARN: could not tear down the previous boot's kai-agent containers — check 'docker ps' by hand" >&2
-    rm -f "$APP_DIR/docker-compose.kai-agent.yml"
-fi
-if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
-
-# The engine's env. Derived URLs split by who calls them: the E2B sandbox
-# egresses to the LLM broker from the public internet, so that URL must be
-# the deployment's public origin (SERVER_URL — a domain-less plain-HTTP VM
-# only works if its :8000 is reachable from the sandbox, so give the instance
-# a domain); the ticket + workspace fetches are made by the engine's own
-# server and ride compose DNS to the app, avoiding a TLS hairpin.
-# HOST_JWT_ISSUER/AUDIENCE mirror the app-side defaults in app/api/kai.py.
-# The caller's kai_agent_env is appended AFTER these lines: env_file gives
-# later duplicate keys precedence, so the map can override any derived value.
-%{ if kai_sandbox_gateway_enabled ~}
-# --- 4c'. Local Docker sandbox gateway for the engine ---
-# The engine's chat sandboxes can run as containers of ${kai_sandbox_image} on
-# THIS VM, created and proxied by the apps-runner sidecar's E2B-compatible
-# gateway (services/apps_runner/kai_sandbox_gateway.py) — no E2B microVM, no
-# Kubernetes. The engine keeps speaking the e2b SDK; only its target changes.
-# Two knobs, deliberately: the GATEWAY (this block: sidecar, key, URLs) stays
-# configured for every chat that already lives on it, while the DEFAULT for
-# new chats (SANDBOX_BACKEND_DEFAULT below) follows kai_sandbox_backend — so
-# rolling the default back to e2b never strands a chat whose sandbox is a
-# local container (the engine pins each chat to the backend it started on).
-#
-# KAI_SANDBOX_GATEWAY_KEY is the shared secret between the engine (its
-# SANDBOX_KEBOOLA_API_KEY) and the gateway. Same durability dance as
-# APPS_RUNNER_TOKEN: read back from an existing .env, mint fresh only on first
-# boot. The shape is the e2b SDK's own (`e2b_` + hex) — the SDK refuses any
-# other key format client-side before making a single call.
-if [ -f "$APP_DIR/.env" ]; then
-    KAI_SANDBOX_GATEWAY_KEY=$(grep -E '^KAI_SANDBOX_GATEWAY_KEY=' "$APP_DIR/.env" | head -1 | cut -d= -f2- | tr -d '"' || true)
-fi
-if [ -z "$KAI_SANDBOX_GATEWAY_KEY" ]; then
-    KAI_SANDBOX_GATEWAY_KEY="e2b_$(openssl rand -hex 20)"
-fi
-# Pre-pull the sandbox image (best effort, same registry-auth posture as the
-# engine image above) so the first chat does not wait on a multi-GB fetch
-# inside the sidecar's Docker call; the gateway pulls on first use otherwise.
-KAI_SANDBOX_IMAGE_HOST="${kai_sandbox_image}"
-KAI_SANDBOX_IMAGE_HOST="$${KAI_SANDBOX_IMAGE_HOST%%/*}"
-case "$KAI_SANDBOX_IMAGE_HOST" in
-    *-docker.pkg.dev) gcloud auth configure-docker "$KAI_SANDBOX_IMAGE_HOST" --quiet \
-        || echo "WARN: gcloud auth configure-docker $KAI_SANDBOX_IMAGE_HOST failed — the sandbox image pull will likely fail" >&2 ;;
-esac
-docker pull "${kai_sandbox_image}" \
-    || echo "WARN: could not pre-pull the kai sandbox image ${kai_sandbox_image}; the gateway pulls it on the first chat instead" >&2
-%{ endif ~}
-
-# HOST_BROKER_GIT_URL is the engine's `git` egress upstream (git broker for
-# agents, §D of the 2026-09-23 autonomous-coding-agents design). Unconditional:
-# the engine enables its insteadOf rewrite only for a session whose
-# `sandbox_profile` claim carries `git: true`, and Agnes sets that flag, and
-# mints the matching `git` ticket, only for an agent holding a git credential.
-cat > "$KAI_DIR/.env" <<KAIENVEOF
-HOST_MODULE=jwt
-HOST_JWT_SECRET=$KAI_HOST_JWT_SECRET
-HOST_JWT_ISSUER=agnes
-HOST_JWT_AUDIENCE=kai-agent
-HOST_BROKER_LLM_URL=$SERVER_URL/api/broker/anthropic
-HOST_BROKER_GIT_URL=$SERVER_URL/api/broker/git
-HOST_BROKER_TICKET_URL=http://app:8000/api/kai/tickets
-HOST_WORKSPACE_URL=http://app:8000/api/kai/workspace
-LLM_MODEL_NAME=${kai_agent_model}
-TITLE_MODEL_NAME=${kai_agent_utility_model}
-SUGGESTIONS_MODEL_NAME=${kai_agent_utility_model}
-%{ if kai_agent_broker_mcp_enabled ~}
-HOST_BROKER_MCP_URL=$SERVER_URL/api/kai/mcp
-%{ endif ~}
-%{ if kai_agent_broker_otlp_enabled ~}
-HOST_BROKER_OTLP_URL=$SERVER_URL/api/broker/otlp
-%{ endif ~}
-POSTGRES_URL=postgresql://kai:$KAI_AGENT_PG_PASSWORD@kai-agent-pg:5432/kai_agent
-%{ if kai_sandbox_gateway_enabled ~}
-SANDBOX_KEBOOLA_API_URL=http://apps-runner:8600/e2b
-SANDBOX_KEBOOLA_SANDBOX_URL=http://apps-runner:8600/e2b
-SANDBOX_KEBOOLA_API_KEY=$KAI_SANDBOX_GATEWAY_KEY
-SANDBOX_KEBOOLA_TEMPLATE=kai
-%{ endif ~}
-%{ if kai_sandbox_backend == "docker" ~}
-SANDBOX_BACKEND_DEFAULT=keboola
-%{ endif ~}
-KAIENVEOF
-echo "${kai_agent_env_b64}" | base64 -d >> "$KAI_DIR/.env"
-chmod 600 "$KAI_DIR/.env"
-
-# Quoted heredoc: the $${...} below are resolved by docker compose from
-# /opt/agnes/.env at `compose up` time, not by this shell. The one-shot
-# migrate runs from the engine's app dir inside the image because its
-# migrator resolves the ./drizzle folder relative to the cwd; the engine
-# waits on it via service_completed_successfully (the migrator is
-# idempotent, so the auto-upgrade tick re-running it is harmless).
-cat > "$APP_DIR/docker-compose.kai-agent.yml" <<'KAIYAML'
-services:
-  kai-agent:
-    image: $${KAI_AGENT_IMAGE}
-    restart: always
-    env_file: /opt/agnes/kai-agent/.env
-    # Bounded like the app/scheduler containers (heavy work happens in the
-    # remote E2B sandbox, not here), and hardened like the data-app
-    # containers: caps are ceilings, not reservations. The values come from
-    # the per-VM kai_agent_mem_limit / kai_agent_cpus / kai_agent_pg_mem_limit
-    # TF fields via /opt/agnes/.env — NOT from hand-edits of that file, which
-    # every boot rewrites from scratch (the same reason app_mem_limit is a TF
-    # field). The :-defaults below are a belt-and-braces fallback only.
-    mem_limit: $${KAI_AGENT_MEM_LIMIT:-2g}
-    cpus: $${KAI_AGENT_CPUS:-1.0}
-    pids_limit: 512
-    security_opt:
-      - no-new-privileges:true
-    ports:
-      - "127.0.0.1:3001:3000" # host-side testing via SSH tunnel; the app uses compose DNS
-    depends_on:
-      kai-agent-pg:
-        condition: service_healthy
-      kai-agent-migrate:
-        condition: service_completed_successfully
-  kai-agent-migrate:
-    image: $${KAI_AGENT_IMAGE}
-    restart: "no"
-    working_dir: /app/apps/kai-agent
-    command: ["node", "dist/db/migrate.js"]
-    env_file: /opt/agnes/kai-agent/.env
-    mem_limit: $${KAI_AGENT_MEM_LIMIT:-2g}
-    security_opt:
-      - no-new-privileges:true
-    depends_on:
-      kai-agent-pg:
-        condition: service_healthy
-  kai-agent-pg:
-    image: $${AGNES_POSTGRES_IMAGE:-postgres:16-alpine}
-    restart: always
-    environment:
-      POSTGRES_USER: kai
-      POSTGRES_PASSWORD: $${KAI_AGENT_PG_PASSWORD}
-      POSTGRES_DB: kai_agent
-    # no-new-privileges is safe here: the entrypoint drops root -> postgres
-    # via setuid()/su-exec syscalls, which no_new_privs does not restrict
-    # (it blocks GAINING privilege across execve, not shedding it).
-    mem_limit: $${KAI_AGENT_PG_MEM_LIMIT:-1g}
-    security_opt:
-      - no-new-privileges:true
-    volumes:
-      - /data/kai-agent-postgres:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U kai -d kai_agent"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-KAIYAML
-
-if agnes_gcp_logging_active "$APP_DIR"; then
-    agnes_kai_overlay_adopt_gcp_logging "$APP_DIR" \
-        || echo "WARN: kai-agent engine logs stay on the local json-file driver this boot — could not add the Cloud Logging driver to docker-compose.kai-agent.yml" >&2
-fi
-
-COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.kai-agent.yml"
-
-# Closes the KAI_AGENT_MATERIALIZE guard: everything above (engine env,
-# overlay, COMPOSE_FILE append) is skipped on a boot with no public origin.
-fi
-%{ endif ~}
 cat > "$APP_DIR/.env" <<ENVEOF
 JWT_SECRET_KEY=$JWT_KEY
 SESSION_SECRET=$SESSION_KEY
@@ -2131,18 +1829,6 @@ AGNES_APP_MEM_LIMIT=$RESOLVED_APP_MEM_LIMIT
 AGNES_SCHEDULER_MEM_LIMIT=$RESOLVED_SCHEDULER_MEM_LIMIT
 AGNES_APP_CPUS=${app_cpus}
 AGNES_SCHEDULER_CPUS=${scheduler_cpus}
-# home_route / studio_enabled / theme / experience / data_source.type do NOT
-# write env lines here (D1, 2026-08 + residual): an always-wins line
-# rewritten into this file on EVERY boot permanently shadowed the admin UI's
-# `/admin/server-config` control of the same knob. They ride the
-# instance_branding_b64 first-boot-only seed instead — see section 2's
-# INSTANCE_YAML block above. $DATA_SOURCE (the bash var, not an env line) is
-# still used further up in this script to decide whether to fetch the
-# keboola-storage-token secret — that boot-time decision is unrelated to what
-# the running app reads back as its config. chat_provider is the one
-# exception that still writes an env line: it pins deployment-provisioned
-# backing (the kai-agent sidecar / apps-runner), not a pure presentation
-# choice.
 %{ if chat_provider != "" ~}
 AGNES_CHAT_PROVIDER=${chat_provider}
 %{ endif ~}
@@ -2210,17 +1896,6 @@ DISPATCHER_PG_PASSWORD=$DISPATCHER_PG_PASSWORD
 LLM_DISPATCHER_URL=http://dispatcher:8600
 LLM_DISPATCHER_API_KEY=$DISPATCHER_KEY
 %{ endif ~}
-%{ if kai_agent_enabled ~}
-KAI_HOST_JWT_SECRET=$KAI_HOST_JWT_SECRET
-KAI_AGENT_IMAGE=${kai_agent_image}
-KAI_AGENT_PG_PASSWORD=$KAI_AGENT_PG_PASSWORD
-KAI_AGENT_MEM_LIMIT=${kai_agent_mem_limit}
-KAI_AGENT_CPUS=${kai_agent_cpus}
-KAI_AGENT_PG_MEM_LIMIT=${kai_agent_pg_mem_limit}
-%{ if kai_agent_broker_mcp_enabled ~}
-KAI_BROKER_MCP_ENABLED=true
-%{ endif ~}
-%{ endif ~}
 %{ if extraction_worker_enabled ~}
 AGNES_COORDINATION_BACKEND=redis
 AGNES_REDIS_URL=redis://redis:6379/0
@@ -2261,24 +1936,10 @@ APPS_RUNNER_IMAGE_PREFIX=$APPS_RUNNER_IMAGE_PREFIX
 DOCKER_GID=$DOCKER_GID
 %{ endif ~}
 %{ if !data_apps_enabled ~}
-%{ if chat_provider == "docker" || kai_sandbox_gateway_enabled ~}
-# chat.provider=docker and the engine's docker sandbox backend need the same
-# sidecar as data apps, but NOT the data-apps feature itself: no
-# AGNES_DATA_APPS_ENABLED here, so the app keeps hosted apps off while the
-# sidecar's sandbox APIs stay reachable. The negated guard exists only to keep
-# these two keys from being written twice when several features are on.
+%{ if chat_provider == "docker" ~}
 APPS_RUNNER_TOKEN=$APPS_RUNNER_TOKEN
 DOCKER_GID=$DOCKER_GID
 %{ endif ~}
-%{ endif ~}
-%{ if kai_sandbox_gateway_enabled ~}
-# kai-sandbox gateway (apps-runner `/e2b/*`): the engine's chat sandboxes run
-# as containers of this image on this VM. The key is the engine's
-# SANDBOX_KEBOOLA_API_KEY — same value, written to the engine env in 4c above —
-# and agnes-auto-upgrade reads its presence as "keep --profile apps".
-KAI_SANDBOX_GATEWAY_KEY=$KAI_SANDBOX_GATEWAY_KEY
-KAI_SANDBOX_IMAGE=${kai_sandbox_image}
-KAI_SANDBOX_WARM_POOL=${kai_sandbox_warm_pool}
 %{ endif ~}
 $CADDY_TLS_LINE
 $DOMAIN_ALIAS_LINE
@@ -2373,7 +2034,7 @@ COMPOSE_PROFILES_ARG=""
 if [ "$TLS_MODE" = "caddy" ] && [ -n "$DOMAIN" ]; then
     COMPOSE_PROFILES_ARG="--profile tls"
 fi
-%{ if data_apps_enabled || chat_provider == "docker" || kai_sandbox_gateway_enabled ~}
+%{ if data_apps_enabled || chat_provider == "docker" ~}
 # The `apps` profile MUST be a command-line --profile flag, not COMPOSE_PROFILES
 # in .env: docker compose does not merge the two — the moment ANY --profile flag
 # is passed (e.g. `--profile tls` on the default caddy/TLS instance) the
@@ -2426,29 +2087,7 @@ COMPOSE_FILE_DEFAULT="docker-compose.yml:docker-compose.prod.yml:docker-compose.
 # shellcheck disable=SC1091
 set -a; . "$APP_DIR/.env"; set +a
 export COMPOSE_FILE="$${COMPOSE_FILE:-$COMPOSE_FILE_DEFAULT}"
-%{ if kai_agent_enabled ~}
-# The engine overlay is OPTIONAL and must never gate the machine: its
-# one-shot migrate is a hard start condition for the engine SERVICE, so an
-# unpullable engine image or a failed migration would fail the strict
-# pull/up below and abort this script BEFORE the auto-upgrade cron and the
-# watchdog are installed — an engine-enabled VM would then sit half
-# provisioned while the app looks healthy. Pull + start the BASE stack
-# strictly first (overlay stripped; it was appended last in section 4c),
-# then bring the engine up tolerantly after the strict block.
-KAI_FULL_COMPOSE_FILE="$COMPOSE_FILE"
-export COMPOSE_FILE="$${COMPOSE_FILE%:docker-compose.kai-agent.yml}"
-%{ endif ~}
 %{ if extraction_worker_enabled ~}
-# Same never-gate-the-machine posture for the extraction lane: its worker
-# image comes from a private registry, so an unpullable image would fail the
-# strict pull below and abort this script before cron and the watchdog are
-# installed. Strip the overlay for the strict phase (it was appended in
-# section 4b2, directly before kai's — so after kai's own strip above it is
-# the list's suffix in every enabled combination) and bring the lane up
-# tolerantly after the strict block. The .env keeps the FULL list either
-# way: the coordination env lines and the overlay must engage together on
-# every later tick, or the app boots multi-process without a redis to
-# coordinate through.
 EXTRACTION_FULL_COMPOSE_FILE="$COMPOSE_FILE"
 export COMPOSE_FILE="$${COMPOSE_FILE%:docker-compose.extraction.yml}"
 %{ endif ~}
@@ -2485,6 +2124,12 @@ else
         exit 78
     fi
     echo "WARN: chat sandbox image unavailable — chat.provider=docker will refuse to start"
+fi
+%{ endif ~}
+%{ if extraction_worker_enabled ~}
+if ! COMPOSE_FILE="$EXTRACTION_FULL_COMPOSE_FILE" docker compose $COMPOSE_PROFILES_ARG pull redis \
+    || ! COMPOSE_FILE="$EXTRACTION_FULL_COMPOSE_FILE" docker compose $COMPOSE_PROFILES_ARG up -d --wait --wait-timeout 60 redis; then
+    echo "WARN: redis coordination backend failed to pull or become healthy; the app starts without its coordination subscriptions — bring redis up with docker compose up -d redis, then restart the app container" >&2
 fi
 %{ endif ~}
 # Retry `up`: on a first boot the app can exceed its healthcheck start window
@@ -2567,62 +2212,12 @@ else
 fi
 # --- container-metadata-hardening end ---
 %{ endif ~}
-%{ if kai_sandbox_gateway_enabled ~}
-# --- kai-sandbox-metadata-hardening begin (the helper is executed by tests/test_startup_kai_sandbox_metadata_hardening.py) ---
-# Same hardening for the kai sandbox bridge: a chat sandbox runs agent-authored
-# code, and the agnes-kai-sandbox network is deliberately NOT internal (the
-# sandbox reaches the LLM broker and package registries), so without this rule
-# it could read the VM's service-account token from the metadata server.
-# Shared helper rather than a copy of the block above so agnes-auto-upgrade can
-# re-apply it every tick — the rule follows the live subnet, so a recreated
-# network is covered again within one tick, not only at the next boot.
-"$APP_DIR/scripts/ops/agnes-metadata-harden.sh" agnes-kai-sandbox "kai sandbox" \
-    || echo "WARN: kai-sandbox metadata hardening helper failed; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
-# --- kai-sandbox-metadata-hardening end ---
-%{ endif ~}
 CHAT_SANDBOX_NETWORK="$(agnes_chat_docker_network "$DATA_MNT/state")" || CHAT_SANDBOX_NETWORK=agnes-apps
 for sandbox_network in agnes-apps $([ "$CHAT_SANDBOX_NETWORK" = agnes-apps ] || printf '%s' "$CHAT_SANDBOX_NETWORK"); do
     "$APP_DIR/scripts/ops/agnes-metadata-harden.sh" "$sandbox_network" "chat sandbox" \
         || echo "WARN: chat-sandbox metadata hardening helper failed for $sandbox_network; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
 done
-%{ if kai_agent_enabled ~}
-# Now the engine, tolerantly: the base stack (incl. Caddy/TLS) is up, and the
-# sections below (auto-upgrade cron, watchdog) must install regardless of the
-# engine's fate. TARGETED at the engine services — a full-list pull/up here
-# would fetch and start the whole stack a second time on every boot, and an
-# unrelated base-stack failure would be reported as an engine problem.
-# Gated on materialization: a skipped boot has no overlay to bring up. On
-# failure the .env keeps the FULL list, so the next auto-upgrade tick (and
-# any operator `docker compose up -d`) retries the engine with no state to
-# repair.
-if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
-    export COMPOSE_FILE="$KAI_FULL_COMPOSE_FILE"
-    AGNES_DIR="$APP_DIR" KAI_ENV_FILE="$KAI_DIR/.env" \
-        "$APP_DIR/scripts/ops/agnes-kai-e2b-key-sync.sh" boot $COMPOSE_PROFILES_ARG \
-        || { echo "WARN: could not write the kai-agent E2B key from the vault" >&2
-             printf '\n%s\n%s\n%s\n' "# BEGIN agnes-vault-e2b-key" "E2B_API_KEY=not-configured" "# END agnes-vault-e2b-key" >> "$KAI_DIR/.env"; }
-    KAI_AGENT_PULLED=1
-    docker compose $COMPOSE_PROFILES_ARG pull kai-agent kai-agent-migrate kai-agent-pg || KAI_AGENT_PULLED=0
-%{ if kai_sandbox_backend == "e2b" ~}
-    docker compose $COMPOSE_PROFILES_ARG run --rm --no-deps -T -w /app/apps/kai-agent kai-agent \
-        sh -c 'case "$E2B_API_KEY" in e2b_*) exec npm run e2b:build:prod ;; *) echo "WARN: the kai-agent E2B key is not an e2b_ key; skipping the sandbox template build" >&2 ;; esac' \
-        || echo "WARN: kai-agent could not build its E2B sandbox template; a sandbox turn answers 404 template not found until a boot builds it or an operator runs npm run e2b:build:prod in the engine container" >&2
-%{ endif ~}
-    if [ "$KAI_AGENT_PULLED" = "0" ] || ! docker compose $COMPOSE_PROFILES_ARG up -d kai-agent; then
-        echo "WARN: kai-agent engine sidecar failed to pull or start; base stack is up — fix the engine image/migration and re-run docker compose up -d (or wait for the auto-upgrade tick)" >&2
-    fi
-fi
-%{ endif ~}
 %{ if extraction_worker_enabled ~}
-# Now the extraction lane, tolerantly (same posture as the kai engine
-# above). Redis FIRST and in its own step: the strict phase just started the
-# app with redis coordination declared in .env, so every second without the
-# redis service is a second of degraded coordination (leases/tickets) — and
-# a broken WORKER image must not take redis down with it. The worker's own
-# pull is where a private-registry failure would land; on failure the .env
-# keeps the FULL list, so the next auto-upgrade tick (and any operator
-# `docker compose up -d`) retries with no state to repair.
-#
 # --scale threads RESOLVED_EXTRACTION_WORKER_REPLICAS through so a VM whose
 # operator raised extraction_worker_replicas boots with that many containers
 # from the start, not one recreate later (TCRD-296 gap #76). The recurring
@@ -2630,10 +2225,6 @@ fi
 # back from .env and applies its own --scale, so a routine recreate never
 # silently collapses it back to one.
 export COMPOSE_FILE="$EXTRACTION_FULL_COMPOSE_FILE"
-if ! docker compose $COMPOSE_PROFILES_ARG pull redis \
-    || ! docker compose $COMPOSE_PROFILES_ARG up -d redis; then
-    echo "WARN: redis coordination backend failed to pull or start; the app runs with degraded coordination until it appears — re-run docker compose up -d redis (or wait for the auto-upgrade tick)" >&2
-fi
 if ! docker compose $COMPOSE_PROFILES_ARG pull extraction-worker \
     || ! docker compose $COMPOSE_PROFILES_ARG up -d --scale "extraction-worker=$RESOLVED_EXTRACTION_WORKER_REPLICAS" extraction-worker; then
     echo "WARN: extraction-worker failed to pull or start; base stack is up — check the image ref/registry access and re-run docker compose up -d (or wait for the auto-upgrade tick)" >&2

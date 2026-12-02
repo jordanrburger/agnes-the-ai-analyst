@@ -52,6 +52,104 @@ semantic_model:
               expression: SUM(amount)
 ```
 
+### Power BI models
+
+Part of the `semantic_ossie_0_3` switch (`semantic_layer.ossie_0_3_enabled`, off by
+default), an `upload` source with
+`adapter: powerbi_tmsl` takes one TMSL `model.bim` per entry in
+`config.documents` and composes an Ossie `0.3.0.dev0` document
+(`src/semantic/powerbi_tmsl.py`). A `createOrReplace` or `database` wrapper
+around the model is read too.
+
+`adapter: powerbi_tmdl` reads a Power BI project in TMDL (the
+`<name>.SemanticModel/definition/` folders of a PBIP): a `git` source reads every
+`**/*.tmdl` file of the clone (override with `config.glob`), an `upload` source
+takes `config.files` as `{path: text}`. The files are grouped by their
+`.SemanticModel/definition/` folder, so one repository can hold many models, and
+each group is parsed (`src/semantic/powerbi_tmdl.py`) into the TMSL shape and
+converted by the same code as a `model.bim`, so the output is identical. A
+table's source expression comes from its partition or, for an incremental
+refresh table, from the refresh policy.
+
+The admin API accepts Power BI source registration while the switch is off;
+the web form hides those formats. If the adapter refuses a manual sync because
+the switch is off, the API returns HTTP 409 (`feature_disabled`) with a hint
+naming `semantic_layer.ossie_0_3_enabled`.
+
+| Power BI | Ossie document |
+|---|---|
+| table | dataset, `source: powerbi:<table>` (never guessed from Power Query) |
+| column | field; a calculated column is declared in `DAX`, others in `ANSI_SQL` |
+| measure | model metric in `DAX`, `AGNES.dataset` names its table |
+| active relationship | relationship, many side `from`, one side `to` |
+| inactive, many-to-many, or to a table left out | not a relationship; listed in the model extension |
+| private, auto date and calculation group tables | left out; listed in the model extension |
+
+Roles with their filter expressions, perspectives, cultures, shared M
+expressions, hierarchies, KPIs, partitions, hidden state and formats are kept in
+the `AGNES` extension (`{"_v": 1, "powerbi": {...}}`) of the model, dataset,
+field, metric or relationship they belong to. Nothing reads the roles or the
+partitions yet; they are stored so a later step can propose table links and
+table access policies without re-parsing the model.
+
+A metric whose only expression is DAX, MDX, Tableau or MAQL is *definition
+only*: Agnes cannot run it anywhere, so it is not written to the metric list,
+`get_semantic_context` returns it with a reason that says so, and the sync
+report lists it under `definition_only`. A `NULL` or `BLANK()` placeholder is
+treated the same way. Such a metric is never counted as running server-side.
+
+What an agent reads from an imported model (`get_semantic_context`): a listing
+leaves hidden datasets and metrics out and reports the count as
+`hidden_omitted`; asking for one by name returns it with `hidden: true`. A full
+dataset adds `not_joinable`, one line per inactive or many-to-many relationship
+that touches it, and a `format` on fields and metrics that have a Power BI
+format string. Hidden columns stay in the dataset because relationships often
+join on them, and carry `hidden: true`.
+
+### Ossie 0.3.0
+
+Off by default, the `semantic_ossie_0_3` switch (`semantic_layer.ossie_0_3_enabled`
+in `/admin/server-config`, no restart) makes Agnes also accept the current
+schema, `0.3.0.dev0`. There the document *is* the model: `name`, `datasets`,
+`relationships` and `metrics` sit at the root, with no `semantic_model` list.
+Agnes stores it wrapped as `{version, semantic_model: [model]}`, so every reader
+sees the shape above. That wrapped form is Agnes's own: it is read back from
+a stored model, and an upload in that form is refused. Metrics declared on a
+dataset move to the model's `metrics` and keep their dataset as an AGNES
+binding, so they resolve against its table. A name already used on the model
+or another dataset is renamed `<dataset>_<name>`.
+
+- Each stored model carries the version of the translator that produced its
+  parsed form (`semantic_models.translator_version`, Postgres only). When Agnes
+  ships a better translator, every source sync first re-reads the stored
+  document text of each model with an older translator and rewrites its parsed
+  form and projection, without a fetch. Detached models are left alone.
+
+- A document that says `0.2.0.dev0` but has `datasets` at the root and no
+  `semantic_model` list is a draft snapshot, which is what the Apache Ossie Power BI
+  converter writes. With the switch on it is read as `0.3.0.dev0` and stored under
+  that version; its text is kept as it came.
+- `0.2.0.dev0` documents, stored or incoming, are read exactly as before. Nothing
+  is rewritten; turning the switch off loses nothing.
+- With the switch on, any version other than the ones the instance accepts is
+  refused with a message naming the accepted versions and the declared one. With
+  it off the messages are today's.
+- A document already stored, such as the one annotation approval re-checks, and
+  `agnes semantic-model validate` (offline, no instance configuration to read)
+  accept both versions whatever the switch says. `get_semantic_schema`
+  reports the `spec_version` it serves and the `accepted_versions`.
+- A dialect is any non-empty string. Only `ANSI_SQL` (and the dormant `DUCKDB`)
+  runs locally; `DAX` is kept as a readable definition and never spliced into
+  a local query. The 0.3 `sql` key and an `OSSIE_SQL_2026` entry in `dialects`
+  (the form the Power BI converter writes) are read as `ANSI_SQL` when they
+  pass the SQL gate (a parse, a function allow-list and no catalog listing) and
+  are otherwise kept as a definition.
+- A 0.3 document may carry extensions as `nonportable_extensions` with `data`
+  as an object (the form upstream Ossie uses since 2026-11-18) or as
+  `custom_extensions` with `data` as a string. Validation reads the first as
+  the second, so stored documents and every reader keep one shape.
+- The Keboola, Snowflake and Databricks adapters keep emitting `0.2.0.dev0`.
+
 Three shapes trip people up, all enforced by the schema:
 
 - `datasets` is required and must be non-empty. A model with `datasets: []` is
@@ -161,12 +259,75 @@ is the only way to give a source a credential.
 ### Scheduled refresh
 
 Every registered source — regardless of kind — is also synced automatically by
-`POST /api/admin/run-semantic-sources-refresh`, on a cadence set by
-`SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL` (default 6 h). One failing
+`POST /api/admin/run-semantic-sources-refresh`. The sweep runs on the cadence
+set by `SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL` (default 1 h) and syncs
+each source only when it is due: `config.sync_interval_hours` (1, 6, 12, 24 or
+168; default 6) after its last successful sync, or at once after a failed or
+skipped one. `0` means the sweep never syncs it and only a manual sync does;
+the Keboola sync started by a sign-in also leaves such a source alone
+(`sync_semantic_layer(skip_manual_only=True)`), while an admin's explicit
+Keboola refresh still syncs it. A
+source that is not due is reported as `skipped_not_due` with the time of its
+next sync, and its row is left as it was. One failing
 source never stops the sweep over the rest; each source's own
 `last_sync_at`/`last_sync_status`/`last_sync_error` (surfaced on `GET
 /api/admin/semantic-sources` and in Health, below) still reflects only its own
 outcome.
+
+### Choosing which models a source syncs
+
+A source imports every model its upstream holds unless its config narrows it
+(`src/semantic/model_filter.py`):
+
+| Key | Effect |
+|---|---|
+| `include_models` | only these model names are imported; a model added upstream later is not |
+| `exclude_models` | these model names are never imported |
+| `exclude_objects` | per model name, the `datasets`, `fields` (`dataset.field`), `metrics`, `relationships` and `glossary` terms left out of the stored document |
+
+The filter runs on the fetched documents before the importer sees them, in both
+writers of a Keboola source's rows: `import_source` and the Keboola
+login-triggered sync (`_sync_one_source`). It reads every model of a document:
+each entry of `semantic_model`, or the document root when the model sits there
+(0.3 documents, Power BI). A document that fails validation is never filtered,
+so the importer still sees the failure and holds back its prune. A model whose
+every dataset is left out counts as a left-out model, because a model without
+datasets is not a valid document. A file holding several models is stored as
+one row named after its first model, so leaving out that first model stores
+the file under the next model's name: a new row, and the package and dataset
+links set on the old row have to be set again. The models dropped from a
+rewritten file are pruned from the projection by identity.
+
+A left-out model is treated as a model upstream no longer has: `delete_missing`
+prunes it and its projection (metrics, glossary terms, column descriptions) is
+pruned by identity (`projection.prune_model`). A dataset left out of a kept
+model also drops its column descriptions (`projection.prune_dropped_tables`).
+The full-wipe guard (`safe_prune`) does not hold back a prune when the filter
+itself removed metrics or glossary terms, because then the upstream answered
+with them and the empty category is the admin's choice. While the scope holds a
+detached model, the projection prune is narrowed to the models it carries, so a
+detached model keeps its edited definitions whether or not the filter leaves
+it out; a detached model the filter leaves out is not marked missing either.
+
+A left-out object is removed from the model's document, which is then dumped
+back to YAML and stored like any other content change. A left-out dataset also
+removes the relationships that join it and the metrics that read it: a metric
+reads a dataset when an expression in any dialect names it as `dataset.` or its
+Agnes extension binds it (`dataset` or `table`) to the dataset's `source`. A
+left-out field removes the relationships that join on it and the metrics that
+read it as `dataset.field`, or by its bare name when the metric is bound to that
+dataset. Metrics kept in the Agnes extension because their dialect is unknown
+are described and filtered like the others. `POST /api/admin/semantic-sources/preview` returns each
+model's objects with the datasets and fields each metric reads, so the admin
+page shows what an exclusion takes along before it is saved.
+
+The settings are written as top-level fields of `POST`/`PUT
+/api/admin/semantic-sources` (merged into the stored config, so a settings-only
+update keeps the transport config and the Agnes-managed `provenance`), by
+`agnes admin semantic source update` and by the MCP tool
+`semantic_source_update`; `agnes admin semantic source preview` and
+`semantic_source_preview` show the result. They are stripped from the config
+before it reaches an adapter.
 
 ### Did the sync actually bring anything back?
 
@@ -347,11 +508,12 @@ Return the document text **as produced**, never re-serialized through a YAML
 dumper. Export hands that exact text back out, so a round-trip through
 parse-and-dump would silently reorder keys and strip comments.
 
-Four adapters ship today: `native` (the source already publishes Ossie),
+Five adapters ship today: `native` (the source already publishes Ossie),
 `keboola_metastore` (composes a document from a Keboola project's metastore
 objects), `snowflake_semantic` (composes one document per Snowflake semantic
-view), and `databricks_metric_views` (composes one document per Unity Catalog
-metric view).
+view), `databricks_metric_views` (composes one document per Unity Catalog
+metric view), and `powerbi_tmsl` (composes one Ossie 0.3.0 document from each
+uploaded Power BI `model.bim`; see *Power BI models* below).
 
 Every `connection`-kind adapter must also be named by its `source_type` in
 `SEMANTIC_ADAPTER_BY_SOURCE_TYPE` (`src/semantic/coverage.py`) in the same
@@ -1183,7 +1345,7 @@ artifact entry's own `reader_filters`, which filters readers may apply to a repo
 The tables are **Postgres-only**; on the DuckDB backend the write routes answer
 `501 requires_postgres_backend` and the `approval` block of `GET
 /api/metrics/{id}` reports `state: unavailable`. The owner or an admin may
-approve; a restricted principal (co-session or agent token) may not.
+approve; a restricted principal (an agent token) may not.
 
 ## Commands
 
@@ -1233,6 +1395,9 @@ agnes admin semantic link-package|unlink-package <slug> <package-id>
 agnes admin semantic source add --kind git|upload|connection --name "..." [...]
 agnes admin semantic source list [--enabled-only] [--json]
 agnes admin semantic source sync <id>
+agnes admin semantic source preview <id> [--detail] [--json]   # upstream models, nothing imported
+agnes admin semantic source update <id> [--name] [--only M]... [--all-models] [--exclude M]... [--restore M]...
+    [--exclude-object M:KIND:NAME]... [--restore-object M:KIND:NAME]... [--interval HOURS] [--enable|--disable]
 agnes admin semantic source rm <id> [--yes]     # unregisters the source; keeps its models
 
 agnes admin semantic coverage [--source <id>] [--json]   # PER SOURCE × domain grid
@@ -1281,7 +1446,7 @@ the Postgres-only refusals stay in one place.
 | `validate_semantic_query` | `agnes semantic-model validate-query` |
 | `apply_semantic_model` | `agnes semantic-model apply` |
 | `flag_semantic_issue` | `agnes semantic-model feedback submit` |
-| `semantic_source_add` / `_list` / `_sync` / `_remove` | `agnes admin semantic source add\|list\|sync\|rm` |
+| `semantic_source_add` / `_list` / `_sync` / `_update` / `_preview` / `_remove` | `agnes admin semantic source add\|list\|sync\|update\|preview\|rm` |
 | `semantic_model_detach` / `semantic_model_reattach` | `agnes admin semantic detach` / `reattach` |
 | `semantic_model_link_package` / `_unlink_package` | `agnes admin semantic link-package` / `unlink-package` |
 | `semantic_model_coverage[_tag/_untag]`, `admin_semantic_coverage`, `admin_semantic_layer_coverage` | `agnes admin semantic coverage*` / `keboola-import` |

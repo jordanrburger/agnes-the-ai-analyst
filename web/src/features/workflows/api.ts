@@ -1,8 +1,14 @@
 import type { ApiClient } from '../../api/client'
 import { irreversible, unwrap } from '../../api/errors'
 import { APPROVALS_CAP, RUNS_PAGE, TASKS_CAP } from './keys'
+import { serviceAppsOf, type ServiceApp } from './instanceJob'
 import type { RunQuery } from './runsFilter'
 import type {
+  AppJob,
+  ConnectionToolsView,
+  BuiltInJobs,
+  EditPreview,
+  EditPreviewRequest,
   EventWebhook,
   EventWebhookSecret,
   FormReceipt,
@@ -11,12 +17,15 @@ import type {
   WebhookTriggerArm,
   WebhookTriggerSecret,
   WorkflowActivation,
+  WorkflowAskLenders,
   WorkflowConsent,
+  WorkflowConsentRequest,
   WorkflowDeputies,
   WorkflowDeputy,
   WorkflowForm,
   WorkflowHandover,
   WorkflowApproval,
+  ApprovalAnswer,
   WorkflowApprovalDecision,
   WorkflowApprovalDetail,
   WorkflowTask,
@@ -26,18 +35,27 @@ import type {
   NextSchedule,
   WorkflowRun,
   WorkflowRunCancel,
+  WorkflowRerun,
   WorkflowRunDetail,
   RunsSummary,
   WorkflowReadiness,
   WorkflowReconcile,
   WorkflowReconcileOutcome,
   WorkflowRestored,
+  WorkflowSaved,
   WorkflowShow,
+  WorkflowValidation,
+  WorkflowJobGranted,
+  WorkflowTemplateDetail,
+  WorkflowTemplateList,
+  RecipientsPreview,
+  WorkflowDsl,
 } from './types'
 
 export interface WorkflowList {
   rows: WorkflowListItem[]
   truncated: boolean
+  spacesEnabled: boolean
 }
 
 export interface RunsPage {
@@ -53,10 +71,29 @@ export interface PersonMatch {
 
 export function workflowsApi(api: ApiClient) {
   return {
+    templates: (): Promise<WorkflowTemplateList> => unwrap(api.GET('/api/workflows/templates')),
+    template: (id: string): Promise<WorkflowTemplateDetail> =>
+      unwrap(
+        api.GET('/api/workflows/templates/{template_id}', {
+          params: { path: { template_id: id } },
+        }),
+      ),
+    recipientsPreview: (
+      id: string,
+      step: string,
+      version: number | null,
+    ): Promise<RecipientsPreview> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/recipients-preview', {
+          params: { path: { artifact_id: id } },
+          body: { step, ...(version ? { version } : {}) },
+        }),
+      ),
     list: async (): Promise<WorkflowList> => {
-      const { data, truncated } = await unwrap(api.GET('/api/workflows'))
-      return { rows: data, truncated: truncated === true }
+      const { data, truncated, spaces_enabled } = await unwrap(api.GET('/api/workflows'))
+      return { rows: data, truncated: truncated === true, spacesEnabled: spaces_enabled === true }
     },
+    builtInJobs: async (): Promise<BuiltInJobs> => unwrap(api.GET('/api/admin/scheduler/jobs')),
     show: (id: string, version?: number | null, before?: number | null): Promise<WorkflowShow> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}', {
@@ -87,6 +124,58 @@ export function workflowsApi(api: ApiClient) {
           },
         }),
       ),
+    validate: (yaml: string, instance: boolean): Promise<WorkflowValidation> =>
+      unwrap(api.POST('/api/workflows/validate', { body: { yaml, instance } })),
+    create: (yaml: string, title: string | null, instance = false): Promise<WorkflowSaved> =>
+      unwrap(
+        api.POST('/api/workflows', {
+          body: { yaml, instance, ...(title ? { title } : {}) },
+        }),
+      ),
+    grantJob: (id: string, app: string, job: string): Promise<WorkflowJobGranted> =>
+      unwrap(
+        api.PUT('/api/workflows/{artifact_id}/job-grant', {
+          params: { path: { artifact_id: id } },
+          body: { app, job },
+        }),
+      ),
+    revokeJob: (id: string) =>
+      unwrap(
+        api.DELETE('/api/workflows/{artifact_id}/job-grant', {
+          params: { path: { artifact_id: id } },
+        }),
+      ),
+    serviceApps: async (): Promise<ServiceApp[]> =>
+      serviceAppsOf(
+        await unwrap(
+          api.GET('/api/data-apps', { params: { query: { view: 'instance', kind: 'hosted' } } }),
+        ),
+      ),
+    appJobs: async (slug: string): Promise<AppJob[]> =>
+      (await unwrap(api.GET('/api/data-apps/{slug}/jobs', { params: { path: { slug } } }))).data,
+    saveVersion: (
+      id: string,
+      yaml: string,
+      base: number,
+      note?: string | null,
+    ): Promise<WorkflowSaved> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/versions', {
+          params: { path: { artifact_id: id } },
+          body: { yaml, base_version: base, instance: false, ...(note ? { note } : {}) },
+        }),
+      ),
+    connectionTools: (connection: string): Promise<ConnectionToolsView> =>
+      unwrap(api.GET('/api/workflows/connection-tools', { params: { query: { connection } } })),
+    dsl: (instance = false): Promise<WorkflowDsl> =>
+      unwrap(api.GET('/api/workflows/dsl', { params: { query: instance ? { instance } : {} } })),
+    previewEdits: (id: string, body: EditPreviewRequest): Promise<EditPreview> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/edits/preview', {
+          params: { path: { artifact_id: id } },
+          body,
+        }),
+      ),
     restore: (id: string, version: number, base: number): Promise<WorkflowRestored> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/versions/{version}/restore', {
@@ -100,6 +189,7 @@ export function workflowsApi(api: ApiClient) {
       acknowledged: string[],
       note: string,
       expectedActive: string | null,
+      jobGrant?: { app: string; job: string },
     ): Promise<WorkflowActivation> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/activation', {
@@ -109,6 +199,7 @@ export function workflowsApi(api: ApiClient) {
             acknowledged,
             note,
             expected_active_activation_id: expectedActive,
+            ...(jobGrant ? { job_grant: jobGrant } : {}),
           },
         }),
       ),
@@ -150,6 +241,19 @@ export function workflowsApi(api: ApiClient) {
           params: { path: { artifact_id: id, consent_id: consentId } },
         }),
       ),
+    askLenders: (id: string, version: number | null): Promise<WorkflowAskLenders> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/consent-asks', {
+          params: { path: { artifact_id: id } },
+          body: { version },
+        }),
+      ),
+    consentRequest: (id: string): Promise<WorkflowConsentRequest> =>
+      unwrap(
+        api.GET('/api/workflows/{artifact_id}/consent-request', {
+          params: { path: { artifact_id: id } },
+        }),
+      ),
     deputies: (id: string): Promise<WorkflowDeputies> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}/deputies', { params: { path: { artifact_id: id } } }),
@@ -167,6 +271,12 @@ export function workflowsApi(api: ApiClient) {
           params: { path: { artifact_id: id, deputy_user_id: deputyId } },
         }),
       ),
+    artifactTitle: async (id: string): Promise<string | null> => {
+      const artifact = (await unwrap(
+        api.GET('/api/artifacts/{artifact_id}', { params: { path: { artifact_id: id } } }),
+      )) as { title?: unknown }
+      return typeof artifact.title === 'string' && artifact.title ? artifact.title : null
+    },
     collectionName: async (id: string): Promise<string | null> => {
       const collection = (await unwrap(
         api.GET('/api/collections/{collection_id}', {
@@ -236,7 +346,7 @@ export function workflowsApi(api: ApiClient) {
         }),
       ),
     handover: (id: string, newOwner: string): Promise<WorkflowHandover> =>
-      unwrap(
+      irreversible(
         api.POST('/api/workflows/{artifact_id}/handover', {
           params: { path: { artifact_id: id } },
           body: { new_owner_user_id: newOwner },
@@ -278,11 +388,18 @@ export function workflowsApi(api: ApiClient) {
           params: { path: { artifact_id: id }, query: filter },
         }),
       ),
-    startRun: (id: string, idempotencyKey: string): Promise<WorkflowRun> =>
+    startRun: (
+      id: string,
+      idempotencyKey: string,
+      expectedActivationId?: string,
+    ): Promise<WorkflowRun> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/runs', {
           params: { path: { artifact_id: id } as never },
-          body: { idempotency_key: idempotencyKey },
+          body: {
+            idempotency_key: idempotencyKey,
+            ...(expectedActivationId ? { expected_activation_id: expectedActivationId } : {}),
+          },
         }),
       ),
     form: (id: string): Promise<WorkflowForm> =>
@@ -312,15 +429,19 @@ export function workflowsApi(api: ApiClient) {
     run: (runId: string): Promise<WorkflowRunDetail> =>
       unwrap(api.GET('/api/workflow-runs/{run_id}', { params: { path: { run_id: runId } } })),
     cancelRun: (runId: string): Promise<WorkflowRunCancel> =>
-      unwrap(
+      irreversible(
         api.POST('/api/workflow-runs/{run_id}/cancel', { params: { path: { run_id: runId } } }),
+      ),
+    rerunRun: (runId: string): Promise<WorkflowRerun> =>
+      unwrap(
+        api.POST('/api/workflow-runs/{run_id}/rerun', { params: { path: { run_id: runId } } }),
       ),
     reconcileInvocation: (
       runId: string,
       invocationId: string,
       outcome: WorkflowReconcileOutcome,
     ): Promise<WorkflowReconcile> =>
-      unwrap(
+      irreversible(
         api.POST('/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile', {
           params: { path: { run_id: runId, invocation_id: invocationId } },
           body: { outcome },
@@ -330,6 +451,8 @@ export function workflowsApi(api: ApiClient) {
       id: string,
       from?: { fromStep: string; seedRunId: string },
       input?: Record<string, unknown>,
+      idempotencyKey?: string,
+      expectedActivationId?: string,
     ): Promise<WorkflowRun> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/test-runs', {
@@ -337,7 +460,20 @@ export function workflowsApi(api: ApiClient) {
           body: {
             ...(from ? { from_step: from.fromStep, seed_run_id: from.seedRunId } : {}),
             ...(input ? { input } : {}),
+            ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+            ...(expectedActivationId ? { expected_activation_id: expectedActivationId } : {}),
           },
+        }),
+      ),
+    startVersionTest: (
+      id: string,
+      version: number,
+      input?: Record<string, unknown>,
+    ): Promise<WorkflowRun> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/test-runs', {
+          params: { path: { artifact_id: id } as never },
+          body: { version, ...(input ? { input } : {}) },
         }),
       ),
     startReplay: (
@@ -370,7 +506,7 @@ export function workflowsApi(api: ApiClient) {
       ),
     decideApproval: (
       approvalId: string,
-      decision: 'approve' | 'reject',
+      decision: ApprovalAnswer,
       payloadHash: string,
       reason?: string,
     ): Promise<WorkflowApprovalDecision> =>

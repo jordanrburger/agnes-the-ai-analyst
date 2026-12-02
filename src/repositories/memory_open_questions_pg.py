@@ -22,48 +22,62 @@ def question_key_sql(column: str) -> str:
     return f"lower(regexp_replace(btrim({column}), '\\s+', ' ', 'g'))"
 
 
-_SIGNALS = (
-    "SELECT ms.source, ms.thread_id, ms.user_id, ms.subject, ms.conversation_end, ms.created_at, ms.prompt_version, "
-    f"{question_key_sql('ms.subject')} AS k FROM memory_signals ms "
-    "WHERE ms.signal_kind = 'knowledge_missing' AND ms.prompt_version <= :pv AND ms.withdrawn_at IS NULL "
-    "AND ms.owner_user_id IS NULL "
-    "AND ms.origin NOT IN ('personal_capture', 'personal_decline', 'agent_capture', 'agent_decline') "
-    "AND ms.prompt_version = coalesce((SELECT max(c.prompt_version) FROM memory_signal_captures c "
-    "WHERE c.source = ms.source AND c.thread_id = ms.thread_id AND c.status = 'complete' "
-    "AND c.prompt_version <= :pv), ms.prompt_version) "
-    f"AND {not_private_sql('ms')}"
-)
+def _signals():
+    return (
+        "SELECT ms.source, ms.thread_id, ms.user_id, ms.subject, ms.conversation_end, ms.created_at, ms.prompt_version, "
+        "ms.audience_hint, "
+        f"{question_key_sql('ms.subject')} AS k FROM memory_signals ms "
+        "WHERE ms.signal_kind = 'knowledge_missing' AND ms.prompt_version <= :pv AND ms.withdrawn_at IS NULL "
+        "AND ms.owner_user_id IS NULL "
+        "AND ms.origin NOT IN ('personal_capture', 'personal_decline', 'agent_capture', 'agent_decline') "
+        "AND ms.prompt_version = coalesce((SELECT max(c.prompt_version) FROM memory_signal_captures c "
+        "WHERE c.source = ms.source AND c.thread_id = ms.thread_id AND c.status = 'complete' "
+        "AND c.prompt_version <= :pv), ms.prompt_version) "
+        "AND NOT EXISTS (SELECT 1 FROM memory_signal_placements p WHERE p.signal_id = ms.id AND p.place <> 'question') "
+        f"AND {not_private_sql('ms')}"
+    )
+
+
 _UNCONSIDERED = (
     "EXISTS (SELECT 1 FROM s WHERE s.k = g.k AND s.created_at > q.decided_at AND NOT "
     "(q.considered_threads @> jsonb_build_array(s.source || '/' || s.thread_id)))"
 )
-_GROUPS = sa.text(
-    f"WITH s AS ({_SIGNALS}), "
-    "g AS (SELECT k, left(encode(sha256(convert_to(k, 'UTF8')), 'hex'), 16) AS question_id, "
-    "(array_agg(subject ORDER BY created_at DESC))[1] AS subject, count(*) AS signals, "
-    "count(DISTINCT user_id) AS distinct_users, count(DISTINCT (source, thread_id)) AS conversations, "
-    "min(created_at) AS first_seen_at, max(created_at) AS last_seen_at FROM s GROUP BY k), "
-    "d AS (SELECT g.*, q.status AS decided_status, q.decided_by, q.decided_at, q.answer_signal_id, q.note, "
-    "q.decision_id, coalesce(q.considered_threads, '[]'::jsonb) AS considered_threads, "
-    f"q.question_key IS NOT NULL AND {_UNCONSIDERED} AS reopened "
-    "FROM g LEFT JOIN memory_open_questions q ON q.question_key = g.k) "
-    "SELECT d.*, (SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (SELECT s.source, s.thread_id, "
-    "s.conversation_end FROM s WHERE s.k = d.k ORDER BY s.created_at DESC LIMIT 3) x) AS samples, "
-    "(SELECT coalesce(jsonb_object_agg(v.prompt_version, v.n), '{}'::jsonb) FROM (SELECT s.prompt_version, "
-    "count(*) AS n FROM s WHERE s.k = d.k GROUP BY s.prompt_version) v) AS versions "
-    "FROM d ORDER BY d.distinct_users DESC, d.last_seen_at DESC, d.question_id"
-)
-_MEMBERSHIP = sa.text(
-    f"WITH s AS ({_SIGNALS}) SELECT s.k, s.user_id, s.source || '/' || s.thread_id AS thread, s.created_at, "
-    "p.topic_id, p.topic_name FROM s "
-    "LEFT JOIN session_conversation_paths p ON p.source = s.source AND p.thread_id = s.thread_id"
-)
-_CONVERSATIONS = sa.text(
-    f"WITH s AS ({_SIGNALS}) SELECT s.k, s.source, s.thread_id, s.user_id, s.conversation_end, s.created_at, "
-    "s.prompt_version, p.topic_id, p.topic_name FROM s "
-    "LEFT JOIN session_conversation_paths p ON p.source = s.source AND p.thread_id = s.thread_id "
-    "WHERE s.k = ANY(:keys) ORDER BY s.created_at DESC, s.source, s.thread_id"
-)
+
+
+def _groups():
+    return sa.text(
+        f"WITH s AS ({_signals()}), "
+        "g AS (SELECT k, left(encode(sha256(convert_to(k, 'UTF8')), 'hex'), 16) AS question_id, "
+        "(array_agg(subject ORDER BY created_at DESC))[1] AS subject, count(*) AS signals, "
+        "count(DISTINCT user_id) AS distinct_users, count(DISTINCT (source, thread_id)) AS conversations, "
+        "min(created_at) AS first_seen_at, max(created_at) AS last_seen_at FROM s GROUP BY k), "
+        "d AS (SELECT g.*, q.status AS decided_status, q.decided_by, q.decided_at, q.answer_signal_id, q.note, "
+        "q.decision_id, coalesce(q.considered_threads, '[]'::jsonb) AS considered_threads, "
+        f"q.question_key IS NOT NULL AND {_UNCONSIDERED} AS reopened "
+        "FROM g LEFT JOIN memory_open_questions q ON q.question_key = g.k) "
+        "SELECT d.*, (SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (SELECT s.source, s.thread_id, "
+        "s.conversation_end FROM s WHERE s.k = d.k ORDER BY s.created_at DESC LIMIT 3) x) AS samples, "
+        "(SELECT coalesce(jsonb_object_agg(v.prompt_version, v.n), '{}'::jsonb) FROM (SELECT s.prompt_version, "
+        "count(*) AS n FROM s WHERE s.k = d.k GROUP BY s.prompt_version) v) AS versions "
+        "FROM d ORDER BY d.distinct_users DESC, d.last_seen_at DESC, d.question_id"
+    )
+
+
+def _membership():
+    return sa.text(
+        f"WITH s AS ({_signals()}) SELECT s.k, s.user_id, s.audience_hint, s.source || '/' || s.thread_id AS thread, "
+        "s.created_at, p.topic_id, p.topic_name FROM s "
+        "LEFT JOIN session_conversation_paths p ON p.source = s.source AND p.thread_id = s.thread_id"
+    )
+
+
+def _conversations():
+    return sa.text(
+        f"WITH s AS ({_signals()}) SELECT s.k, s.source, s.thread_id, s.user_id, s.conversation_end, s.created_at, "
+        "s.prompt_version, p.topic_id, p.topic_name FROM s "
+        "LEFT JOIN session_conversation_paths p ON p.source = s.source AND p.thread_id = s.thread_id "
+        "WHERE s.k = ANY(:keys) ORDER BY s.created_at DESC, s.source, s.thread_id"
+    )
 
 
 class MemoryOpenQuestionsPgRepository:
@@ -75,12 +89,12 @@ class MemoryOpenQuestionsPgRepository:
     def questions(self, *, prompt_version: int, reader: MemoryReader) -> list[dict[str, Any]]:
         reader.require_organisation()
         with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(_GROUPS, {"pv": prompt_version})]
+            return [dict(r._mapping) for r in conn.execute(_groups(), {"pv": prompt_version})]
 
     def membership(self, *, prompt_version: int, reader: MemoryReader) -> list[dict[str, Any]]:
         reader.require_organisation()
         with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(_MEMBERSHIP, {"pv": prompt_version})]
+            return [dict(r._mapping) for r in conn.execute(_membership(), {"pv": prompt_version})]
 
     def placements(self, *, reader: MemoryReader) -> dict[str, dict[str, Any]]:
         reader.require_organisation()
@@ -95,7 +109,7 @@ class MemoryOpenQuestionsPgRepository:
             return []
         params = {"pv": prompt_version, "keys": list(question_keys)}
         with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(_CONVERSATIONS, params)]
+            return [dict(r._mapping) for r in conn.execute(_conversations(), params)]
 
     def decide(
         self,
@@ -145,6 +159,18 @@ class MemoryOpenQuestionsPgRepository:
         with self._conn(conn) as c:
             row = c.execute(stmt.with_for_update()).first()
             return dict(row._mapping) if row else None
+
+    @contextmanager
+    def question_lock(self, question_id: str) -> Iterator[bool]:
+        key = {"key": f"open-question:{question_id}"}
+        with self._engine.connect() as conn:
+            acquired = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:key))"), key).scalar())
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:key))"), key)
+                conn.commit()
 
     @contextmanager
     def _conn(self, conn: Connection | None) -> Iterator[Connection]:

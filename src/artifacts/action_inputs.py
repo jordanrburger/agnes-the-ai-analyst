@@ -31,6 +31,7 @@ class ResolvedInput:
     verification: dict[str, Any] | None = None
     serialized: str = field(default="")
     bindings: dict[str, Any] | None = None
+    certified: dict[str, Any] | None = None
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -54,6 +55,7 @@ def _compact_verification(raw: Any) -> dict[str, Any] | None:
         "status": str(raw["status"]),
         "reason": raw.get("reason"),
         "metric_name": raw.get("metric_name"),
+        "missing_columns": raw.get("missing_columns"),
     }
 
 
@@ -156,11 +158,14 @@ def resolve_input(
     result_id: str | None,
     reader: dict,
     http_request: Any = None,
+    agent_id: str | None = None,
 ) -> ResolvedInput:
+    from src.artifacts.audience import with_agent_owner
     from src.artifacts.filtered_runs import filtered_runs
     from src.artifacts.live_data import live_data_service
     from src.source_access.refusals import SourceAccessRefusal
 
+    disclosed_to = with_agent_owner(reader, agent_id)
     live = live_data_service()
     mode = artifact.get("data_mode") or "none"
     if mode not in ("viewer", "shared"):
@@ -173,9 +178,9 @@ def resolve_input(
             if held is not None:
                 raise _unavailable(alias, held)
         else:
-            live._require_audience(artifact)
+            live._require_audience(artifact, reader=disclosed_to)
         if result_id:
-            found = _from_result_id(artifact, result_id, reader, http_request, live, filtered_runs())
+            found = _from_result_id(artifact, result_id, reader, http_request, live, filtered_runs(), disclosed_to)
         else:
             found = _from_snapshot(artifact, query_name, reader, live)
     except SourceAccessRefusal as exc:
@@ -193,6 +198,10 @@ def resolve_input(
         raise _unavailable(alias, str(found.get("reason") or state))
     piece = found.get("result_id") or f"g{found.get('generation') or 0}:{found.get('computed_at') or ''}"
     resolved = _freeze(alias, query_name, found, str(piece))
+    try:
+        resolved.certified = live.certified_binding(artifact, query_name, found, reader)
+    except Exception as exc:
+        raise _unavailable(alias, "the certification behind this data could not be verified") from exc
     if mode == "viewer":
         try:
             resolved.bindings = live.entitlement_bindings(artifact, query_name, found, reader, runs=filtered_runs())
@@ -202,7 +211,7 @@ def resolve_input(
 
 
 def _from_result_id(
-    artifact: dict, result_id: str, reader: dict, http_request: Any, live: Any, runs: Any
+    artifact: dict, result_id: str, reader: dict, http_request: Any, live: Any, runs: Any, disclosed_to: Any
 ) -> dict[str, Any] | None:
     if (artifact.get("data_mode") or "none") == "viewer":
         try:
@@ -211,7 +220,7 @@ def _from_result_id(
             found = None
         if found is not None:
             return _with_verification(artifact, found, live)
-    return runs.action_result(artifact, result_id, reader)
+    return runs.action_result(artifact, result_id, reader, disclosed_to=disclosed_to)
 
 
 def _with_verification(artifact: dict, found: dict[str, Any], live: Any) -> dict[str, Any]:

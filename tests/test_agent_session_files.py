@@ -51,11 +51,20 @@ class FakeObjectStore:
         return self.objects.get(key)
 
 
+def _persist_session(session_id: str, user_email: str) -> None:
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    if chat_session_repo().get_session(session_id) is None:
+        chat_session_repo().create_session(user_email=user_email, surface=Surface.WEB, session_id=session_id)
+
+
 class FakeChatRepo:
     def __init__(self) -> None:
         self.sessions: dict[str, SimpleNamespace] = {}
 
     def add(self, session_id: str, *, user_email: str, agent_id: str | None) -> None:
+        _persist_session(session_id, user_email)
         self.sessions[session_id] = SimpleNamespace(
             id=session_id, user_email=user_email, agent_id=agent_id, sandbox_id=None, private_since=None
         )
@@ -724,6 +733,7 @@ def test_session_bound_credential_cannot_mint_a_link_for_another_session(env):
 
     _install_producing_turn(env)
     session_id = _ask_sync(env)["session_id"]
+    _persist_session("some-other-session", OWNER_EMAIL)
     bound_elsewhere = mint_session_jwt(OWNER_EMAIL, "some-other-session")
 
     minted = _mint(env, session_id, "outputs/deck.pptx", token=bound_elsewhere)
@@ -737,6 +747,7 @@ def test_session_bound_credential_can_still_list_and_download_another_session(en
 
     _install_producing_turn(env)
     session_id = _ask_sync(env)["session_id"]
+    _persist_session("some-other-session", OWNER_EMAIL)
     bound_elsewhere = mint_session_jwt(OWNER_EMAIL, "some-other-session")
 
     listing = env["client"].get(f"/api/v1/sessions/{session_id}/files", headers=_auth(bound_elsewhere))
@@ -759,6 +770,7 @@ def test_session_bound_credential_can_mint_for_its_own_session_and_its_delegated
     own = _mint(env, session_id, "outputs/deck.pptx", token=mint_session_jwt(OWNER_EMAIL, session_id))
     assert own.status_code == 200, own.text
 
+    _persist_session("parent-session", OWNER_EMAIL)
     env["repo"].sessions[session_id].delegated_from = "parent-session"
     child = _mint(env, session_id, "outputs/deck.pptx", token=mint_session_jwt(OWNER_EMAIL, "parent-session"))
     assert child.status_code == 200, child.text
@@ -769,6 +781,7 @@ def test_large_file_download_tool_falls_back_to_the_authenticated_path_for_a_for
 
     _install_producing_turn(env)
     session_id = _ask_sync(env)["session_id"]
+    _persist_session("some-other-session", OWNER_EMAIL)
     bound_elsewhere = mint_session_jwt(OWNER_EMAIL, "some-other-session")
 
     result = env["call_tool"](

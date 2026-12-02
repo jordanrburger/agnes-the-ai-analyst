@@ -1,4 +1,4 @@
-import type { ResultCell } from '../../patterns'
+import { multiValues, type ResultCell } from '../../patterns'
 import type { PolicyColumn, PolicyCompileBody, PolicyPreview, PolicyRevision } from './policyApi'
 
 export const OPERATORS = [
@@ -10,6 +10,9 @@ export const OPERATORS = [
 ] as const
 
 export const OPERATORS_WITH_VALUE = new Set(['eq', 'in'])
+
+export const GROUPS_FAILED =
+  "Couldn't load this instance's groups. Type a group's key, or try again to pick by name."
 
 export const MASKS = [
   { value: 'hide', label: 'Hide', help: 'The column is omitted from the result entirely.' },
@@ -160,8 +163,8 @@ export function compileBody(
         tiers: m.tiers.map((tier) => ({ groups: [...tier.groups], reveal: tier.reveal })),
         default: m.fallback || 'nullify',
       }
-    } else if (maskTakesGroups(m.mask) && splitList(m.groups).length > 0) {
-      column_masks[m.column] = { choice: m.mask, groups: splitList(m.groups) }
+    } else if (maskTakesGroups(m.mask) && multiValues(m.groups).length > 0) {
+      column_masks[m.column] = { choice: m.mask, groups: multiValues(m.groups) }
     } else {
       column_masks[m.column] = m.mask
     }
@@ -175,11 +178,10 @@ export function filtersNothing(sql: string): boolean {
 
 export function personaOf(
   email: string,
-  groups: string,
+  groups: readonly string[],
 ): { as_user: string } | { as_groups: string[] } | null {
   if (email.trim()) return { as_user: email.trim() }
-  const names = splitList(groups)
-  return names.length > 0 ? { as_groups: names } : null
+  return groups.length > 0 ? { as_groups: [...groups] } : null
 }
 
 function same(a: unknown, b: unknown): boolean {

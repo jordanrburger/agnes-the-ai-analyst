@@ -116,6 +116,19 @@ def test_purge_expired_noop_when_nothing_expired(repo):
     assert repo.purge_expired() == 0
 
 
+def test_creation_record_names_the_agent_that_made_it_while_the_record_lives(repo):
+    repo.put("conversational-agent:op-1", "owner-1", "maker", "hash", '{"agent_id": "made"}', 201, ttl_s=3600)
+    repo.put("conversational-agent:op-2", "owner-1", "maker", "hash", '{"agent_id": "old"}', 201, ttl_s=-1)
+    repo.put("other:op-3", "owner-1", "maker", "hash", '{"agent_id": "elsewhere"}', 201, ttl_s=3600)
+
+    record = repo.creation_record("owner-1", "made")
+    assert record is not None and record["source_agent_id"] == "maker" and record["created_at"] is not None
+    assert repo.creation_record("owner-2", "made") is None
+    assert repo.creation_record("owner-1", "another") is None
+    assert repo.creation_record("owner-1", "old") is None
+    assert repo.creation_record("owner-1", "elsewhere") is None
+
+
 # ---------------------------------------------------------------------------
 # in-flight reservation (review carry-over): reserve/conflict/fulfill/stale
 # ---------------------------------------------------------------------------

@@ -33,14 +33,8 @@ def _auth(token: str) -> dict:
 
 
 @pytest.fixture
-def trig_env(tmp_path, monkeypatch, pg_engine_at_head):
-    """PG-backed app with an owner, an unrelated user, and one agent.
-
-    Per-test ``create_app()`` because the Postgres backend must be selected
-    through ``AGNES_DB_URL`` before the app is constructed — the same reason
-    as ``db_pg/test_agent_ask_run_bridge_pg.py::pg_bridge_env`` (both are in
-    ``tests/test_shared_app_contract.py``'s ``ALLOWED``).
-    """
+def trig_env(tmp_path, monkeypatch, pg_engine_at_head, _shared_seeded_app):
+    """PG-backed app with an owner, an unrelated user, and one agent."""
     pg_engine = pg_engine_at_head
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
@@ -65,19 +59,18 @@ def trig_env(tmp_path, monkeypatch, pg_engine_at_head):
     users_repo().create(id="other1", email="other@test.com", name="Other")
     agents_repo().create(id="ag_coder", owner_user_id="owner1", name="Coder", slug="coder")
 
-    from fastapi.testclient import TestClient
+    from tests.db_pg.conftest import _client_for, _shared_app_client_cls
 
-    from app.main import create_app
-    from tests.db_pg._parity_sweep_util import _reregister_requires_pg_handler
-
-    app = create_app()
-    _reregister_requires_pg_handler(app)
-    return {
-        "client": TestClient(app),
+    app, pristine_state = _shared_seeded_app
+    yield {
+        "client": _client_for(app, _shared_app_client_cls()),
         "owner": _auth(create_access_token("owner1", "owner@test.com")),
         "other": _auth(create_access_token("other1", "other@test.com")),
         "engine": pg_engine,
     }
+    app.state._state.clear()
+    app.state._state.update(pristine_state)
+    app.dependency_overrides.clear()
 
 
 _TEMPLATE = "Work on {{ payload.ticket }} ({{ event }})"
@@ -331,6 +324,30 @@ class TestManagement:
 
         assert _agnes_fire(env, t, delivery="old").status_code == 401
         assert _agnes_fire(env, {**t, "secret": new_secret}, delivery="new").status_code == 202
+
+    def test_a_revoked_secret_blocks_turning_on_until_rotated(self, trig_env):
+        import sqlalchemy as sa
+
+        env = trig_env
+        t = _created(env)
+        url = f"/api/v1/agents/coder/triggers/{t['id']}"
+        with env["engine"].begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agent_triggers SET enabled = false, secret_enc = decode('', 'hex') WHERE id = :i"),
+                {"i": t["id"]},
+            )
+
+        r = env["client"].patch(url, json={"enabled": True}, headers=env["owner"])
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "trigger_secret_missing"
+
+        r = env["client"].post(f"{url}/rotate-secret", headers=env["owner"])
+        assert r.status_code == 200, r.text
+        new_secret = r.json()["secret"]
+        r = env["client"].patch(url, json={"enabled": True}, headers=env["owner"])
+        assert r.status_code == 200, r.text
+        assert r.json()["enabled"] is True
+        assert _agnes_fire(env, {**t, "secret": new_secret}, delivery="after-rotate").status_code == 202
 
     def test_delete_removes_the_trigger(self, trig_env):
         env = trig_env
@@ -1150,3 +1167,18 @@ class TestRepository:
         repo.claim_delivery(t["id"], "b", status="ignored", received_at=now)
         repo.claim_delivery(t["id"], "c", status="accepted", run_id="r", received_at=now - timedelta(hours=2))
         assert repo.count_accepted_since(t["id"], now - timedelta(hours=1)) == 1
+
+
+def test_a_delivery_for_a_deactivated_owner_starts_no_run(trig_env):
+    from src.repositories import agent_triggers_repo, users_repo
+
+    t = _created(trig_env)
+    users_repo().update(id="owner1", active=False)
+
+    r = _agnes_fire(trig_env, t, delivery="d-left")
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "agent_owner_deactivated"
+    assert _jobs(trig_env) == []
+    assert agent_triggers_repo().get_delivery(t["id"], "d-left")["status"] == "owner_deactivated"
+    assert agent_triggers_repo().get(t["id"])["last_status"] == "owner_deactivated"

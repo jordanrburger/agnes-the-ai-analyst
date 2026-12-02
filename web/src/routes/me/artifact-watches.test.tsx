@@ -109,7 +109,6 @@ function mount(overrides: Record<string, Handler> = {}, entry = PAGE, channelEdi
       ? {
           switches: {
             plugins_destination: false,
-            agents_inbox_next: false,
             watch_channel_edit: true,
           },
         }

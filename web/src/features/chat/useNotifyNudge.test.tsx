@@ -13,16 +13,17 @@ vi.mock('./shellBridge', () => ({
 interface Props {
   chatId: string | null
   turnInFlight: boolean
+  answerStarted?: boolean
 }
 
-const setup = () => {
+const setup = (initialProps: Props = { chatId: 'c1', turnInFlight: true }) => {
   const queries = new QueryClient()
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queries}>{children}</QueryClientProvider>
   )
   return renderHook(
     (props: Props) => useNotifyNudge({ ...props, client: { telegramLinked: async () => false } }),
-    { initialProps: { chatId: 'c1', turnInFlight: true }, wrapper },
+    { initialProps, wrapper },
   )
 }
 
@@ -41,5 +42,17 @@ describe('useNotifyNudge', () => {
     hook.rerender(next)
     hook.rerender({ chatId: 'c1', turnInFlight: false })
     expect(hook.result.current).toBeNull()
+  })
+
+  it('times only an answer that started, and keeps the offer while a follow-up is sent', () => {
+    const hook = setup({ chatId: 'c1', turnInFlight: true, answerStarted: false })
+    act(() => vi.advanceTimersByTime(LONG_RUN_MS * 2))
+    expect(hook.result.current).toBeNull()
+    hook.rerender({ chatId: 'c1', turnInFlight: true, answerStarted: true })
+    act(() => vi.advanceTimersByTime(LONG_RUN_MS))
+    expect(hook.result.current).not.toBeNull()
+    hook.rerender({ chatId: 'c1', turnInFlight: true, answerStarted: false })
+    hook.rerender({ chatId: 'c1', turnInFlight: true, answerStarted: true })
+    expect(hook.result.current).not.toBeNull()
   })
 })

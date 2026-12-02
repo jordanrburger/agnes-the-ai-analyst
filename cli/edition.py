@@ -30,6 +30,8 @@ APP_EDITION_COMMANDS = frozenset(
     }
 )
 
+APP_EDITION_SUBCOMMANDS = {"profile": frozenset({"list"})}
+
 CODE_COMMAND_UNAVAILABLE = "command_unavailable_in_app"
 CODE_BUNDLE_INCOMPLETE = "app_bundle_incomplete"
 
@@ -49,7 +51,10 @@ def is_app_edition() -> bool:
 
 
 def is_supported_in_app(path: list[str]) -> bool:
-    return not path or path[0] in APP_EDITION_COMMANDS
+    if not path or path[0] in APP_EDITION_COMMANDS:
+        return True
+    allowed = APP_EDITION_SUBCOMMANDS.get(path[0])
+    return allowed is not None and len(path) > 1 and path[1] in allowed
 
 
 def resolve_invocation(root, argv: list[str]):

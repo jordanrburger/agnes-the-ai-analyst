@@ -3,6 +3,7 @@ import { useRouteContext } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { AccessExtras } from '../artifact-detail/AccessExtras'
+import { ShareRequests } from '../artifact-detail/ShareRequests'
 import { KEYS, artifactDetailApi } from '../artifact-detail/api'
 import { SettingsSheet } from '../artifact-viewer/settings/SettingsSheet'
 import { ShareDialog } from '../share-dialog/ShareDialog'
@@ -14,6 +15,7 @@ export function ArtifactPanels({
   artifactId,
   title,
   me,
+  ownerName,
   canManage,
   onRename,
   open,
@@ -23,6 +25,7 @@ export function ArtifactPanels({
   artifactId: string
   title: string
   me: string
+  ownerName: string
   canManage: boolean
   onRename: () => void
   open: ArtifactPanel
@@ -41,6 +44,7 @@ export function ArtifactPanels({
     Promise.all([
       queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId), exact: true }),
       queryClient.invalidateQueries({ queryKey: ['artifact-viewer', artifactId] }),
+      queryClient.invalidateQueries({ queryKey: KEYS.contentsPages(artifactId) }),
     ])
   const closeShare = () => {
     setExtraDirty(false)
@@ -68,8 +72,24 @@ export function ArtifactPanels({
           resourceId: artifactId,
           title: title || artifact.title || 'Untitled artifact',
           editPeople: true,
+          linkUrl: artifact.share_url ?? artifact.url ?? null,
+          linkPassword: Boolean(artifact.has_password),
+          publicLinks: bootstrap.artifacts?.public_links !== false,
+          linkOwner: {
+            name: ownerName,
+            you: !!bootstrap.user.id && artifact.owner_user_id === bootstrap.user.id,
+          },
+          linkTitle: title || artifact.title || 'Untitled artifact',
         }}
         extraDirty={extraDirty}
+        lead={
+          canManage
+            ? (controls) => (
+                <ShareRequests client={detailClient} artifactId={artifactId} controls={controls} />
+              )
+            : undefined
+        }
+        findPeople={detailClient.searchPeople}
         onClose={closeShare}
         onDeclinesSeen={() => undefined}
         onSaved={() => void refresh()}
@@ -81,14 +101,6 @@ export function ArtifactPanels({
             publicLinks={bootstrap.artifacts?.public_links !== false}
             people={people}
             onDirtyChange={setExtraDirty}
-            onCommentSettings={
-              canManage
-                ? () => {
-                    setExtraDirty(false)
-                    onOpen({ kind: 'settings', target: 'pd-comments' })
-                  }
-                : undefined
-            }
           />
         )}
       />

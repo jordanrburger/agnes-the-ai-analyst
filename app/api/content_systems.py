@@ -212,7 +212,7 @@ def get_content_system_page(ref: str, user: Any = Depends(get_current_user)) -> 
     worked example, showcase and links. A bare built-in slug opens its latest version."""
     from urllib.parse import urlencode
 
-    from app.api.content_system_examples import example_link_for
+    from app.api.content_system_examples import example_link_for, showcase_link_for
     from src.content_systems import render, starters
 
     try:
@@ -226,7 +226,7 @@ def get_content_system_page(ref: str, user: Any = Depends(get_current_user)) -> 
         latest_ref = next((s.ref for s in starters.latest_versions() if s.slug == builtin_slug), None)
     is_style = found.content_kind == "style"
     show_example = builtin_slug is not None and latest_ref == found.ref and not is_style
-    showcase_url = example_link_for("showcase", user) if is_style and builtin_slug else None
+    showcase_url = showcase_link_for(builtin_slug, user) if is_style and builtin_slug else None
     return {
         "ref": found.ref,
         "title": found.title,
@@ -239,7 +239,7 @@ def get_content_system_page(ref: str, user: Any = Depends(get_current_user)) -> 
         "example": starters.example_markdown(builtin_slug) if show_example and builtin_slug else None,
         "example_url": example_link_for(builtin_slug, user) if show_example and builtin_slug else None,
         "showcase": starters.showcase_renditions().get(builtin_slug) if is_style and builtin_slug else None,
-        "showcase_url": f"{showcase_url}#style={builtin_slug}" if showcase_url else None,
+        "showcase_url": showcase_url,
         "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
         "latest_link": builtin_slug if builtin_slug and latest_ref != found.ref else None,
         "back_href": "/artifacts?"

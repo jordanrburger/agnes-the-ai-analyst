@@ -30,7 +30,6 @@ from src.issue_triage import (
     MOVE_TRIAGE,
     MOVE_UNSURE,
     MOVE_WITHDRAW,
-    REASON_REPORTER_ALONE,
     REASON_RESTRICTED,
     REASON_WITHHELD,
     REFUSED_CHANGED,
@@ -50,7 +49,7 @@ from src.issue_triage import (
     ReassignRefused,
     Responder,
 )
-from src.models.issue_triage import DEFAULT_RESPONDER_ID, RUBRIC_ROW_ID, TRIAGE_JOB_KIND
+from src.models.issue_triage import RUBRIC_ROW_ID, TRIAGE_JOB_KIND
 from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
 
 logger = logging.getLogger(__name__)
@@ -68,7 +67,8 @@ def answer_held_sql(issue_id: str) -> str:
 ANSWER_HELD_SQL = answer_held_sql("r.id")
 
 AUTOMATED_COMMENT_SQL = (
-    "EXISTS (SELECT 1 FROM issue_answer_holds h WHERE h.issue_id = c.issue_id AND h.answer_comment_id = c.id)"
+    "(c.automated OR EXISTS (SELECT 1 FROM issue_answer_holds h "
+    "WHERE h.issue_id = c.issue_id AND h.answer_comment_id = c.id))"
 )
 
 NOT_HELD_FROM_TRACKER_SQL = (
@@ -277,7 +277,13 @@ def _request_answer(conn: Connection, issue_id: str, hold: Mapping[str, Any]) ->
 
 
 def end_hold(
-    conn: Connection, issue_id: str, *, outcome: str, route: bool, states: tuple[str, ...] = ACTIVE_STATES
+    conn: Connection,
+    issue_id: str,
+    *,
+    outcome: str,
+    route: bool,
+    states: tuple[str, ...] = ACTIVE_STATES,
+    actor_name: str | None = None,
 ) -> bool:
     found = conn.execute(
         sa.text("SELECT 1 FROM issue_answer_holds WHERE issue_id = :id AND state = ANY(:states)"),
@@ -298,18 +304,20 @@ def end_hold(
     if current is None or current["responder_id"] is None:
         return True
     reason = OUTCOME_REASONS[outcome]
-    redirect = _past_reporter(conn, issue_id, current) if route else None
+    redirect = _redirect(conn, issue_id, current) if route else None
     if redirect is not None:
+        to, why = redirect
         set_responder(
             conn,
             issue_id,
             current,
             state=current["state"],
-            responder=redirect,
+            responder=to,
             confidence=None,
-            reason=f"{reason}; {REASON_REPORTER_ALONE}",
+            reason=f"{reason}; {why}",
             actor_id=None,
             move=MOVE_ANSWER_ROUTED,
+            actor_name=actor_name,
         )
     else:
         move_id = insert_move(
@@ -322,6 +330,7 @@ def end_hold(
             confidence=None,
             reason=reason,
             actor_id=None,
+            actor_name=actor_name,
         )
         if route:
             conn.execute(
@@ -344,12 +353,13 @@ def end_hold(
     return True
 
 
-def _past_reporter(conn: Connection, issue_id: str, current: Mapping[str, Any]) -> Responder | None:
-    if current["responder_kind"] != "group" or current["responder_id"] == DEFAULT_RESPONDER_ID:
-        return None
+def _redirect(conn: Connection, issue_id: str, current: Mapping[str, Any]) -> tuple[Responder, str] | None:
     report = (
         conn.execute(
-            sa.text("SELECT created_by, created_by_email, source_surface, page_url FROM issue_reports WHERE id = :id"),
+            sa.text(
+                "SELECT id, created_at, created_by, created_by_email, source_surface, page_url "
+                "FROM issue_reports WHERE id = :id"
+            ),
             {"id": issue_id},
         )
         .mappings()
@@ -357,16 +367,13 @@ def _past_reporter(conn: Connection, issue_id: str, current: Mapping[str, Any]) 
     )
     if report is None:
         return None
-    from app.services.issue_responders import past_reporter
-    from src.issue_triage import load_rubric, resolve_responder
+    from app.services.issue_responders import answer_redirect
+    from src.issue_triage import load_rubric
 
     try:
-        rubric = load_rubric()
-        return past_reporter(rubric, resolve_responder(rubric, current["responder_id"]), dict(report))
+        return answer_redirect(load_rubric(), current["responder_id"], current["responder_kind"], dict(report))
     except Exception:
-        logger.warning(
-            "issue %s: could not check its reporter against its group; it routes as triaged", issue_id, exc_info=True
-        )
+        logger.warning("issue %s: could not check where it routes; it routes as triaged", issue_id, exc_info=True)
         return None
 
 
@@ -516,6 +523,17 @@ class IssueTriagePgRepository:
             )
         return dict(row) if row else None
 
+    def responders_of(self, issue_ids: list[str]) -> dict[str, str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT issue_id, responder_id FROM issue_triage "
+                    "WHERE issue_id = ANY(:ids) AND responder_id IS NOT NULL"
+                ),
+                {"ids": issue_ids},
+            ).all()
+        return {str(issue_id): str(responder_id) for issue_id, responder_id in rows}
+
     def reopen_items_closed_while_off(self, *, kind: str, resolution: str) -> int:
         with self._engine.begin() as conn:
             return int(
@@ -659,6 +677,24 @@ class IssueTriagePgRepository:
                 _request_answer(conn, issue_id, started)
             return Assigned(version, held=started is not None)
 
+    def leave_tracker(self, issue_id: str, *, responder: Responder, reason: str) -> int | None:
+        with self._engine.begin() as conn:
+            current = lock_triage(conn, issue_id)
+            if current is None or current["responder_kind"] != "support_tracker":
+                return None
+            version, _ = set_responder(
+                conn,
+                issue_id,
+                current,
+                state=current["state"],
+                responder=responder,
+                confidence=None,
+                reason=reason,
+                actor_id=None,
+                move=MOVE_TRIAGE,
+            )
+            return version
+
     def answer_hold(self, issue_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
@@ -706,8 +742,6 @@ class IssueTriagePgRepository:
         reason: str,
         actor_id: str,
         version: int,
-        allow_withdraw: bool = False,
-        allow_relink: bool = False,
     ) -> Reassigned:
         with self._engine.begin() as conn:
             report = (
@@ -755,7 +789,7 @@ class IssueTriagePgRepository:
             if relink is not None and relink["error"] is None:
                 raise ReassignRefused(REFUSED_RELINK_PENDING)
             retries = relink is not None and responder.kind == "support_tracker"
-            if current["responder_id"] == responder.id and not retries:
+            if (current["responder_id"], current["responder_kind"]) == (responder.id, responder.kind) and not retries:
                 raise ReassignRefused(REFUSED_SAME)
             end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=False)
             if responder.kind == "support_tracker" and report["status"] == "awaiting_customer":
@@ -768,8 +802,6 @@ class IssueTriagePgRepository:
                 )
             source = releases[0] if releases else relink
             if responder.kind == "support_tracker" and source is not None:
-                if not allow_relink:
-                    raise ReassignRefused(REFUSED_WITHDRAWN if source["cause"] == "withdraw" else REFUSED_DECLINED)
                 if any(
                     r["cause"] == "withdraw" and r["withdraw_answered_at"] is None and r["withdraw_error"] is None
                     for r in releases
@@ -788,7 +820,7 @@ class IssueTriagePgRepository:
             withdraws = bool(key) and responder.kind != "support_tracker" and released is None
             if released is not None and current["responder_kind"] == "support_tracker":
                 raise ReassignRefused(REFUSED_WITHDRAWN if released == "withdraw" else REFUSED_DECLINED)
-            if withdraws and not (allow_withdraw and current["responder_kind"] == "support_tracker"):
+            if withdraws and current["responder_kind"] != "support_tracker":
                 raise ReassignRefused(REFUSED_WITHDRAW)
             new_version, move_id = set_responder(
                 conn,
@@ -882,6 +914,15 @@ class IssueTriagePgRepository:
                     ),
                     {"id": issue_id, "key": key, "move_id": move_id},
                 ).rowcount
+            )
+
+    def has_duplicates(self, issue_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text("SELECT 1 FROM issue_duplicates WHERE original_id = :id LIMIT 1"), {"id": issue_id}
+                ).first()
+                is not None
             )
 
     def key_released(self, issue_id: str, key: str) -> bool:
@@ -1099,6 +1140,7 @@ def set_responder(
     actor_id: str | None,
     move: str,
     related_issue_id: str | None = None,
+    actor_name: str | None = None,
 ) -> tuple[int, str]:
     version = int(current["version"]) + 1
     conn.execute(
@@ -1128,6 +1170,7 @@ def set_responder(
         confidence=confidence,
         reason=reason,
         actor_id=actor_id,
+        actor_name=actor_name,
         related_issue_id=related_issue_id,
     )
     return version, move_id

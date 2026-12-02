@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -22,8 +23,12 @@ def _wheel(directory, version):
     dist = f"agnes_the_ai_analyst-{version}.dist-info"
     files = {
         "agnes_probe.py": (
-            "import sys\n"
+            "import os, sys\n"
             "def main():\n"
+            "    if sys.argv[1:] == ['hold']:\n"
+            "        print(os.getpid(), flush=True)\n"
+            "        sys.stdin.read()\n"
+            "        return\n"
             "    if sys.argv[1:] == ['mcp']:\n"
             "        print('serving', flush=True)\n"
             "        sys.stdin.read()\n"
@@ -48,6 +53,16 @@ def _wheel(directory, version):
     return path
 
 
+def _wait_from_a_later_process(helper, pid, started, timeout_s):
+    code = (
+        f"helper = __import__('runpy').run_path({str(helper)!r}); "
+        f"chain = helper['_staging_chain']({pid}, {started}); "
+        "print(len(chain), flush=True); "
+        f"print(helper['_wait_for_chain'](chain, {timeout_s}) or 'exited')"
+    )
+    return subprocess.Popen([sys.executable, "-I", "-c", code], stdout=subprocess.PIPE, text=True)
+
+
 def _tree(root):
     return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
 
@@ -65,13 +80,20 @@ def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatc
 
     subprocess.run(["uv", "tool", "install", "--force", str(old_wheel)], check=True)
     holder = subprocess.Popen(
-        [str(venv / "Scripts" / "python.exe"), "-c", "import sys; print('ready', flush=True); sys.stdin.read()"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
+        [str(tmp_path / "bin" / "agnes.exe"), "hold"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     )
     try:
-        assert holder.stdout.readline().strip() == "ready"
+        staging = int(holder.stdout.readline())
+        helper = tmp_path / "agnes_deferred_update.py"
+        shutil.copyfile(h.__file__, helper)
+        chain = h._staging_chain(staging, None)
+        me = os.getpid()
+        assert h.own_start_time() == h._process_table(ancestors_of=me)[me].created
+        assert [p.pid for p in chain][::2] == [staging, holder.pid]
+        assert [os.path.basename(p.exe).lower() for p in chain] == ["python.exe", "python.exe", "agnes.exe"]
+        alive = _wait_from_a_later_process(helper, staging, chain[0].created, 1.0).communicate(timeout=60)[0].split()
+        assert alive[0] == "3"
+        assert " ".join(alive[1:]) == h._STILL_RUNNING
         before = _tree(venv)
 
         assert h.run(_EXITED_PID, str(new_wheel), "2.0.0", str(cfg)) == h._DEFERRED_RC
@@ -81,10 +103,13 @@ def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatc
         assert new_wheel.exists()
         assert json.loads((cfg / "upgrade_status.json").read_text())["last_outcome"] == "deferred"
         assert h._installed_version_ok("1.0.0")[0]
+        waiter = _wait_from_a_later_process(helper, staging, chain[0].created, 60.0)
+        assert waiter.stdout.readline().strip() == "3"
     finally:
         holder.stdin.close()
-        holder.wait(timeout=60)
 
+    assert waiter.communicate(timeout=120)[0].strip() == "exited"
+    assert holder.poll() is not None
     assert h.run(_EXITED_PID, str(new_wheel), "2.0.0", str(cfg)) == 0
     assert h._installed_version_ok("2.0.0")[0]
     assert [p.name for p in venv.parent.glob(h._TOOL_PKG + "*")] == [h._TOOL_PKG]

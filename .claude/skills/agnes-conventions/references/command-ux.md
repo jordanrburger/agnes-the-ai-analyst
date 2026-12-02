@@ -38,20 +38,49 @@ work — that is worse than not having the flag.
 
 | command | why no `--scope` |
 |---|---|
+| `agnes collections document-counts` | The visible Collection inventory, revision checks and prepared file contents live on the server. |
+| `agnes auth token setup-bundle list` | The server tracks which Cowork setup bundles are still exchangeable. Text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes monitoring sets list\|show`, `selection`, `brief`, `evaluation` and `findings list` | indicator sets, personal selection and saved assessments are server app-state, never pulled locally; text output labels `source: server` and JSON labels `origin: server`. |
+| `agnes brain-score sets list\|show` | Brain Score sets live only on the server; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes agent flag list\|show` | Agent flags (findings and actions agents raised for a person) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes memory waiting` | Review assignments (questions asked of you, proposals you may decide, decision requests for your domains) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes admin user daily-budget show` | One person's daily AI budget, today's extra budget and today's spend are server app-state and in-memory counters, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes admin jobs scheduled` | The scheduler's rows, their runs and failures are the server's own state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes admin sharepoint labels summary\|items\|probe` | Sensitivity-label readings of SharePoint files are server app-state and the probe runs on the server with the connection's credentials; neither is ever pulled locally. Text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes app code ls\|show\|diff` | An app's code lives in its repository on the server and is never pulled locally; text output ends with `source: server`. |
+| `agnes admin service-account policy-tables list` | Writer allowances are server app-state, never pulled locally; text output labels `source: server`. |
 | `agnes artifact page list\|show\|read\|versions\|links\|outline\|section\|section-update` | Pages, version history and stored page links live on the server; output labels server origin. |
+| `agnes artifact outline` | an artifact version's stored page lives only on the server and is never pulled locally; text output ends with `source: server`. |
+| `agnes artifact part` | the parts of a composed artifact version are stored only on the server and are never pulled locally; output ends with `source: server`. |
 | `agnes artifact guests list` | Guest invitations are per-artifact server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact transfer list` | Ownership offers are per-person server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact sheet show\|read\|changes\|export` | A Sheet draft and its change log live only on the server and are never pulled locally; text output ends with `source: server`. |
 | `agnes artifact space members\|parents` | Space membership is server app-state, never pulled locally; output labels server origin. |
 | `agnes artifact space map` | Space membership, Pages and effective reader roles live on the server and are never pulled locally; output labels server origin. |
 | `agnes artifact agent-access list` | Agent content grants are server app-state; output labels server origin. |
+| `agnes certified-query run` | the query runs on the server under the caller's identity, and its inputs call MCP tools with the caller's own sign-in, which only the server holds; there is no local copy to run against. Text output ends with `source: server` on stderr. |
 | `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
+| `agnes chat admin-change wait <id>` | an admin change a chat asked to make is server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes workflow list` | workflows are server app-state, never pulled locally; `--query`, `--active`/`--not-active` and `--mine` narrow it on the server, and text output ends with `source: server`. |
 | `agnes chat sessions model <chat_id>` | the models an admin allows people to choose and a conversation's choice are server app-state, never pulled locally; the list ends with `source: server`. |
 | `agnes marketplace skill read` | a skill is read from the marketplace clones on the server under the caller's access, never from a local copy; the instructions go to stdout and `source: server` with the plugin goes to stderr. |
 | `agnes app alerts [show] <slug>` and `agnes app alerts log <slug>` | an app's alert settings, destinations and delivery log are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes directory person\|unit\|units\|search\|capabilities\|groups\|group` | the directory is imported by an admin and its people, units, Responsibilities and Capabilities are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes directory reporting-lines` | the reporting lines are built on the server from the imported directory, the accounts and the agents the caller may see, never pulled locally; text output ends with `source: server`. |
+| `agnes directory resolve` and `agnes directory changes` | role holders are derived on the server from the directory and Job Descriptions, and the change log is written by the server's import and edits; neither is pulled locally; text output ends with `source: server`. |
+| `agnes directory route` | the answer is built on the server from the directory, Responsibilities, Capabilities and the agents the caller may run, never pulled locally; text output ends with `source: server`. |
+| `agnes admin semantic source preview` | the server reads the source upstream with its stored settings and credentials, and a source's models are never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes help-records list` | Help Records are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes capabilities list\|evidence` and `agnes directory job-description show` | Capabilities, the work awaiting confirmation and a Job Description are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin directory corrections\|orphans` and `agnes admin directory sync status` | correction reports, orphaned agents and directory sync state are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin directory differences` | admin edits and the imported directory sources are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin directory main-source show\|preview`, `only-in-provider`, `provider-notices` | the main source, its preview and the Review lists are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
+| `agnes artifact nearby` | the section index it compares lives on the server and is built from artifacts, their Pages and their access rules, all server app-state never pulled locally; text output ends with `source: server`. |
+| `agnes artifact data-status` | the state and timing of an artifact's live-data queries are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes artifact review` | artifacts, their links, readership and Space membership are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
 | `agnes artifact import` and `agnes artifact import-status` | the import runs on the server and its operation record, progress and report are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact export` | the archive is assembled on the server from an artifact's versions, Pages, comments and decisions, all server app-state never pulled locally; text output ends with `source: server`. |
@@ -65,14 +94,21 @@ work — that is worse than not having the flag.
 | `agnes wallet discover` | the x402 discovery catalog is mirrored into server app-state on a schedule and searched there, never pulled locally; output names the server searched and the snapshot's refresh time, warns on stderr when the snapshot is stale, and ends with `source: server`. |
 | `agnes admin artifacts deactivated-owners` and `agnes admin artifacts owned-by` | who owns which artifacts, and which owners are deactivated, is server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin service-account show` | a service account, its groups, grants and tokens are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin apps usage` | apps, their usage and the service accounts they run as are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin issue connector list\|show` | Issue Connectors, their settings and health are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin teams-secret status` | whether the Teams app password is stored and which Teams settings are filled are server state (the vault and `instance.yaml`), never pulled locally; text output ends with `source: server`. |
 | `agnes admin wallet catalog status\|refresh` | the catalog copy and its sync state are server app-state and the refresh is a server job; `status` ends with `source: server`. |
 | `agnes admin memory questions show` | open knowledge questions, their history and their paraphrase groups are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin memory gaps list` | source gaps, their status, domain and linked questions are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
+| `agnes admin memory improvements` | the Improvement Summary is built from company decisions, memory proposals and open questions, all corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
+| `agnes admin memory use-report` | memory usage rows, session analysis facets and the chat answers it reads are app-state on the server, never pulled locally; text output ends with `source: server`. |
+| `agnes admin memory use-judge\|use-judge-result` | the judge is a server job over memory usage, session analysis facets and chat answers, and its result is that job's app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app jobs list\|runs\|show` | an app's jobs and their runs are server app-state, never pulled locally; text output ends with `source: server`. |
-| `agnes admin kai e2b-key status` | the key's presence lives in the server's secrets vault and the domain in its config overlay, never pulled locally; output ends with `source: server`. |
+| `agnes app views list\|read` | an app's declared views are read from its deployed version and run on the server against governed data, never locally; text output ends with `source: server`. |
 | `agnes admin product-events status\|export` | the product-event outbox, its delivery state and the presence of the receiver's credentials are server app-state, never pulled locally; `status` output ends with `source: server`. |
+| `agnes agent approval-level show` | a person's approval levels are per-user server app-state, never pulled locally; text output ends with `source: server`, `--json` carries `"source": "server"`. |
+| `agnes agent settings-change list\|show` | settings changes made from chat are per-user server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes agent connection list` | connections and their state for the person are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes computer list\|show\|files\|services` | computers, their state, their files and their containers are server app-state and live on the server's runner, never pulled locally; text output ends with `source: server`. |
 | `agnes agent computer [show] <agent>` | the computer an agent works on, its state and its source are server app-state on the server's runner, never pulled locally; text output ends with `source: server`. |
 | `agnes agent revisions list\|show` | an agent's Instruction Revisions are server app-state, written in the same transaction as the agent's instructions and never pulled locally; `list` text output ends with `source: server`. |
@@ -80,11 +116,16 @@ work — that is worse than not having the flag.
 | `agnes knowledge-repo shared [search\|read]` | notes other people share with you live only in their owners' repositories in Agnes, never on your computer; every hit is labelled with its owner's repository and who else it is shared with; text output ends with `source: server`. |
 | `agnes admin wallet overview\|purchases\|purchase\|reconciliation\|ledger\|exposure\|mandates\|mandate show\|funding-users\|people\|agents\|allowance list\|merchants\|trend\|top\|notice show\|notice-settings` | Agent Wallet records, ledger and controls are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin session-analysis status` | the schedule, the analysed rows and the waiting sessions are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin session-analysis history` and `snapshots list\|show\|compare\|export` | the analysed conversations and the saved snapshots are server app-state, never pulled locally; text output ends with `source: server` (export writes the file and nothing else). |
 | `agnes admin graph merges` | past Knowledge Graph merges are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin graph organisations review` | the Entity List review is computed on the server from the graph and the list table, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry shadow-runs` | shadow runs and their judge verdicts are recorded by the server's own background runs as server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry llm-route-preview` | the LLM call ledger it prices is server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry route-compare` | the stored answers it replays, the LLM call ledger it prices and the run results are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin telemetry worker-load` | the per-route, event-loop and database pool numbers are recorded by the server's own processes as server app-state, never pulled locally; text output ends with `source: server` and JSON carries `origin: server`. |
+| `agnes admin cards report` | how chat approvals and questions were answered is recorded by the server as server app-state, never pulled locally; text output ends with `source: server` and JSON carries `origin: server`. |
+| `agnes admin telemetry identities` | client identities and their session counts are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin telemetry claims` | the telemetry batches it decodes are stored only on the server and are never pulled locally; text output ends with `source: server`. |
 
 Reference implementations: `cli/commands/query.py` (`--scope auto` with
 local→server fallback), `cli/commands/search.py` (`--scope auto` with the
@@ -177,6 +218,57 @@ next correct step, not just echo the server error:
   `agnes search`.
 - MCP tools mirror the same hints with tool-appropriate wording
   (`surface="mcp"` points at the auto-routing `query` tool).
+- Before a destructive call the CLI resolves a name to a live object only and
+  refuses an ambiguous match, listing the candidates.
+
+## Bad input is a usage error, never an internal error
+
+A parameter value the command cannot use is a usage error (exit 2) that names
+the parameter: a declared float while the arguments are parsed, a non-finite
+number in a value whose type comes from a server schema after that schema is
+read and before the command's own request (other malformed schema-typed values
+may still go to the server, which validates them). Command-specific refusals keep their documented exit
+code. `Error: internal CLI error` is reserved for bugs.
+
+- A float parameter (scalar or repeated) is declared with
+  `parser=FiniteFloat(minimum=..., maximum=...)` from `cli/lib/numbers.py`,
+  never a plain `float` with Typer's `min`/`max`: `nan` passes a `<= 0` or
+  range check and infinity passes a minimum, and both then fail later (in
+  `json.dumps`, a timeout). The parser does not render a range in `--help`, so
+  put the bounds in the help text (the metavar reads `FLOAT RANGE` when a
+  bound is set). Typer applies a parser to every slot of a
+  tuple, so a float goes in its own option, never in a tuple.
+  `tests/test_cli_finite_numbers.py` walks the whole command tree and fails on
+  a float parameter that accepts `nan`, `inf` or `-inf`, and on a tuple with a
+  float slot.
+- A number parsed from text inside a command (a `float:` filter value, a
+  `--param` typed by a query or job schema) goes through `require_finite`
+  from `cli/lib/numbers.py`, which raises `typer.BadParameter` naming the
+  option and key, and JSON a user supplies goes through `loads_finite_json`
+  (it refuses `NaN`, `Infinity` and an overflowing `1e309`); the tree guard
+  cannot see either.
+- A file is read through `cli/lib/user_input.py` (`read_user_text`), which
+  accepts UTF-8 and BOM-marked UTF-16 and, for other bytes, names the file and
+  the byte and exits 1 (`not_utf8`); `-` for stdin goes through
+  `read_user_text_or_stdin`, which decodes with the stream's own encoding and
+  names stdin on a decode error. The fallback in
+  `cli/main.py` covers an uncaught decode error and an encode error from an
+  argument byte that is not UTF-8 (it exits 1 naming the byte); any other
+  encode error is still an internal error, so a new input path reads text
+  through the helper instead of relying on the fallback.
+
+## Show what the server left out
+
+A command that prints a server response also prints every field in which the
+server says something was left out, hidden, refused or cut: lists such as
+`omitted_keys`, `hidden_invalid_keys`, `hidden_unknown_keys` or `skipped`, and
+flags such as `truncated`. A CLI command names them on stderr in human output
+(or in a header comment of an exported file, which must still parse) and keeps
+them in `--json` where its documented shape has room (a bare-array shape
+reports them on stderr instead); an MCP tool keeps them in its structured
+result. A
+changelog fragment or a doc that promises such a listing is verified by
+running the command against a response that has the field set.
 
 ## MCP tool parity (one definition, every transport)
 
@@ -189,8 +281,22 @@ next correct step, not just echo the server error:
 - The stdio server (`cli/mcp/server.py`) is intentionally separate (offline
   filesystem access). When a tool exists on both sides, cross-link the
   docstrings and keep parameter names/defaults identical.
+- A write that changes who is in a shared directory may stay CLI and web
+  only when the preview tool says so in its docstring: `agnes admin directory
+  main-source set` and `agnes admin directory source add` are not MCP tools,
+  and the read and preview tools point the admin to them.
 - Tool docstrings are the agent-facing UX: state the default scope, the
   routing behavior, and the sibling tool to use when scope is wrong.
+- A tool that reads a document or other growing text returns, while a positive
+  output budget is set, bounded parts with
+  an explicit continuation while another part can be read (and says the result
+  is incomplete when the source is cut beyond its read window), each within the
+  tool-output cap after serialization
+  (a typed error when the cap cannot hold one part);
+  its description says how to continue and how the end is marked. Verify by
+  reading a multi-part document inside the read window to its end, and, where
+  a source can exceed the window, that its last part says it is incomplete and
+  offers no continuation.
 
 ## Web search surfaces
 
@@ -217,5 +323,11 @@ next correct step, not just echo the server error:
       envelope; no existing `--json` shape changed without a `**BREAKING**`
       changelog entry.
 - [ ] "Not found" paths hint the next step (shared helpers where they exist).
+- [ ] An invalid parameter value is a usage error naming the parameter; float
+      parameters use `FiniteFloat`, state their bounds in the help text and
+      never sit in a tuple.
+- [ ] Every "left out" field of the server response (hidden, omitted,
+      skipped, truncated) reaches the human output and `--json` (on stderr
+      when `--json` is a bare array), or the MCP tool's structured result.
 - [ ] MCP: foundation tool added via `foundation_tools.py` +
       `FOUNDATION_TOOL_NAMES`; parity test green; docstring documents scope.

@@ -39,6 +39,21 @@ export const SameOriginImages: Story = {
   },
 }
 
+export const FillsItsContainer: Story = {
+  args: {
+    fill: true,
+    source:
+      'Without `fill` the text and its tables stop at the reading measure.\n\n| Product | Current list | Proposed list | Change % | Expected margin | Reason |\n|---|---|---|---|---|---|\n| AX-LT-30000 | 40.06 | 43.67 | +9.0% | 24.24% | Aug-2026 +9% cost increase |',
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 1000 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
 export const ClampedInReadMore: Story = {
   args: {
     source: Array.from(

@@ -11,7 +11,7 @@ import pytest
 import sqlalchemy as sa
 
 from app.auth.dependencies import get_current_user
-from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 from src.artifacts.errors import ArtifactError, InsufficientLevel, InvalidState, NotFound, SheetsDisabled
 from src.artifacts.sheets.errors import SheetEngineBehind, SheetEngineBusy
 from src.artifacts.sheets import engine
@@ -949,10 +949,16 @@ def test_a_sheet_is_created_private_and_only_by_people_and_agents(env):
         "/api/artifacts/sheets", data={"title": "Open", "visibility": "public"}, headers=env["owner"]
     )
     assert widened.status_code == 422
-    co_session = SessionPrincipal(
-        session_id="s1", participant_user_ids=["analyst1"], participant_emails=["analyst@test.com"], intersection={}
+    viewer = DataAppViewerPrincipal(
+        slug="app",
+        app_id="app-1",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        viewer_user_id="analyst1",
+        viewer_email="analyst@test.com",
+        intersection={},
     )
-    _as(env, co_session)
+    _as(env, viewer)
     try:
         refused = env["c"].post("/api/artifacts/sheets", data={"title": "Shared"})
         assert refused.status_code == 403 and refused.json()["detail"]["error"] == "principal_not_supported"

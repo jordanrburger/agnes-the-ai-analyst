@@ -104,6 +104,7 @@ class TableRegistryRow(BaseModel):
     packaged: bool
 
     policy_mapping_status: list[RegistryPolicyMappingStatus] | None = None
+    policy_unknown_groups: list[str] | None = None
 
 
 class RegistryListResponse(BaseModel):

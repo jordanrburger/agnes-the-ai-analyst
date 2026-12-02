@@ -1,6 +1,7 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
+import { useNarrow } from '../../patterns/useNarrow'
 
 export interface NewAgentDialogProps {
   open: boolean
@@ -11,6 +12,7 @@ export interface NewAgentDialogProps {
 }
 
 export function NewAgentDialog({ open, busy, problem, onCancel, onCreate }: NewAgentDialogProps) {
+  const touch = useNarrow('(hover: none) and (pointer: coarse)')
   const nameId = useId()
   const hintId = useId()
   const [name, setName] = useState('')
@@ -56,7 +58,8 @@ export function NewAgentDialog({ open, busy, problem, onCancel, onCreate }: NewA
             </p>
           ) : (
             <p id={hintId} className="agents-save-template__note">
-              Enter creates it. Then tell the agent what to do in its chat.
+              {touch ? 'Create it, then' : 'Enter creates it. Then'} tell the agent what to do in
+              its chat.
             </p>
           )}
         </FormGroup>

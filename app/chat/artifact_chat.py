@@ -22,7 +22,7 @@ follows the artifact's HEAD — no version is bound.
 
 Everything the companion enforces at every seam, a bound conversation
 enforces too, through :func:`is_artifact_bound` — the one predicate the
-manager, the WebSocket route, the kai-agent workspace, the token API, memory
+manager, the WebSocket route, the token API, memory
 writes and co-presence ask. Its validator :func:`validate_artifact_chat`
 runs the companion's order without the version check: restricted principal
 → readable (404) → the instance switch and the artifact's own
@@ -60,6 +60,9 @@ __all__ = [
     "ARTIFACT_CHAT_FIXED_RULES_HEADING",
     "ARTIFACT_CHAT_KIND",
     "ARTIFACT_PROFILES",
+    "EDITING_RULES",
+    "READER_REFUSAL",
+    "READER_RULES",
     "ArtifactChatBinding",
     "ArtifactChatResolution",
     "is_artifact_bound",
@@ -94,8 +97,7 @@ class ArtifactChatBinding:
     so "Rotate link" cuts a public-link reader off here as everywhere else);
     ``agent_id`` is the pin as of creation (``None`` = unpinned), and
     ``pin_fingerprint`` its name + instructions hash, present exactly when
-    pinned — the kai-agent provider compares it to refuse a persona it cannot
-    refresh.
+    pinned.
     """
 
     artifact_id: str
@@ -149,6 +151,8 @@ class ArtifactChatResolution:
     #: Fingerprint of the pin's CURRENT instructions (``""`` unpinned) —
     #: compared per turn exactly as a companion's is.
     pin_fingerprint: str
+    can_edit: bool = False
+    panel: bool = False
 
 
 def is_artifact_profile(profile: Any) -> bool:
@@ -181,7 +185,8 @@ def validate_artifact_chat(user: Any, binding: ArtifactChatBinding) -> ArtifactC
 
     deny_principal(user)
     pub = _resolve_readable(user, binding.artifact_id)
-    _check_chat_on(pub)
+    if not _may_edit_working_copy(user, pub):
+        _check_chat_on(pub)
     agent = _check_pin(pub, binding)  # type: ignore[arg-type]  # reads .agent_id only
     return ArtifactChatResolution(
         binding=binding,
@@ -189,7 +194,21 @@ def validate_artifact_chat(user: Any, binding: ArtifactChatBinding) -> ArtifactC
         agent=agent,
         agent_prompt=_pin_prompt(agent),
         pin_fingerprint=pin_fingerprint(agent),
+        can_edit=_may_edit_working_copy(user, pub),
+        panel=_panel_open(pub),
     )
+
+
+def _panel_open(pub: dict[str, Any]) -> bool:
+    from src.artifacts import agnes_working_copy
+
+    return pub.get("status") != "trashed" and agnes_working_copy.enabled(pub)
+
+
+def _may_edit_working_copy(user: Any, pub: dict[str, Any]) -> bool:
+    from app.artifacts.access import at_least, effective_level
+
+    return _panel_open(pub) and at_least(effective_level(user, pub), "manage")
 
 
 def _creation_context(raw: dict[str, Any]):
@@ -233,7 +252,8 @@ def resolve_for_discuss_creation(context: dict[str, Any], user: Any) -> Artifact
     deny_principal(user)
     ctx = _creation_context(context)
     pub = _resolve_readable(user, ctx.artifact_id)
-    _check_chat_on(pub)
+    if not _may_edit_working_copy(user, pub):
+        _check_chat_on(pub)
     pinned_id = pub.get("chat_agent_id") or None
     probe = validate_artifact_chat(
         user,
@@ -265,6 +285,53 @@ def _session_context(resolution: ArtifactChatResolution) -> str:
     )
 
 
+EDITING_RULES = """## Editing this artifact
+
+You may change this artifact for the person you are talking with. Your changes stay private to them until they press the Publish button in the viewer; readers keep seeing the published page until then.
+
+- Edit only with `artifact_edit`, always with `to: "working_copy"`, and only with precise operations (`replace_text`, or the block and data operations of a composed page). Never rewrite the whole page.
+- Before editing, read the current text with `artifact_outline(artifact_id=..., working_copy=true)`.
+- On a Markdown page use only `replace_text` with `old`: the exact text as the page shows it, on one line, outside code, links and math. For anything else, tell the person to open the editor.
+- Never publish: do not call `artifact_update`, and do not call `artifact_edit` without `to: "working_copy"`. When the person wants readers to see the change, tell them to press Publish.
+- After an edit, answer with the receipt's `summary` sentence, quoted as it is, and add nothing the receipt does not say. Never say "revision", "markup" or "working copy" to the person; say "your changes" and "Publish".
+- When a request needs a full rewrite or a new design, say so and suggest continuing in the full chat instead of forcing it into small edits."""
+
+READER_REFUSAL = "Only editors can change this page. You can leave a comment for {owner}."
+
+
+def reader_rules(owner: str) -> str:
+    name = " ".join(str(owner or "").replace('"', "").split())[:60] or "the owner"
+    sentence = READER_REFUSAL.format(owner=name)
+    quote = '"'
+    return (
+        "## Change requests\n\n"
+        "You cannot change this artifact for the person you are talking with, because they cannot edit it. "
+        "When they ask for a change, answer with exactly this sentence and nothing else: "
+        + quote
+        + sentence
+        + quote
+        + " Do not read the page or call any tool before answering, and do not offer anything else."
+    )
+
+
+READER_RULES = reader_rules("the owner")
+
+
+def _owner_label(artifact: dict[str, Any]) -> str:
+    owner_id = artifact.get("owner_user_id")
+    if not owner_id:
+        return "the owner"
+    try:
+        from app.artifacts.access import person_label
+        from src.repositories import users_repo
+
+        row = users_repo().get_by_id(str(owner_id))
+    except Exception:
+        logger.warning("artifact chat: owner of %s not readable", artifact.get("id"), exc_info=True)
+        return "the owner"
+    return str(person_label(row, signed_in=True, fallback="the owner")) if row else "the owner"
+
+
 def render_artifact_chat_claude_md(profile: ChatProfile, resolution: ArtifactChatResolution) -> str:
     """Discuss persona → pin block (pinned and non-empty) → fixed rules →
     session context."""
@@ -274,6 +341,10 @@ def render_artifact_chat_claude_md(profile: ChatProfile, resolution: ArtifactCha
             _pin_block(resolution.agent, resolution.agent_prompt, rules="fixed rules of this conversation").rstrip()
         )
     parts.append(_fixed_rules().rstrip())
+    if resolution.can_edit:
+        parts.append(EDITING_RULES)
+    elif resolution.panel:
+        parts.append(reader_rules(_owner_label(resolution.artifact)))
     parts.append(_session_context(resolution).rstrip())
     return "\n\n".join(parts) + "\n"
 

@@ -7,7 +7,7 @@ from app.auth.access import require_admin
 from app.auth.public_url import public_base_url
 from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
-from services.teams_bot.config import messaging_endpoint, teams_enabled, teams_settings
+from services.teams_bot.config import messaging_endpoint, teams_settings
 from services.teams_bot.secrets import SECRET_NAMES, VAULT_KEYS, teams_secret_status
 from src.repositories import system_secrets_repo
 
@@ -43,11 +43,6 @@ class TeamsSecretsStatus(BaseModel):
     messaging_endpoint: str
 
 
-def require_teams_bot_enabled() -> None:
-    if not teams_enabled():
-        raise HTTPException(status_code=404, detail={"kind": "teams_bot_disabled"})
-
-
 def _require_known(name: str) -> str:
     if name not in SECRET_NAMES:
         raise HTTPException(status_code=400, detail="unknown_teams_secret")
@@ -65,7 +60,6 @@ def _secret_row(name: str) -> TeamsSecretStatus:
 )
 def list_teams_secrets(request: Request, _admin: dict = Depends(require_admin)) -> TeamsSecretsStatus:
     """Presence of the Teams app password, which Teams settings are filled, and the messaging endpoint to give the Azure Bot. Never a value."""
-    require_teams_bot_enabled()
     settings = teams_settings()
     return TeamsSecretsStatus(
         secrets=[_secret_row(name) for name in SECRET_NAMES],
@@ -88,7 +82,6 @@ def set_teams_secret(
     _admin: dict = Depends(require_super_admin),
 ) -> TeamsSecretStatus:
     """Store or rotate the Teams app password in the vault. Write-only; the next request uses it."""
-    require_teams_bot_enabled()
     vault_key = _require_known(name)
     value = body.value.strip()
     if not value:
@@ -109,5 +102,4 @@ def set_teams_secret(
 )
 def delete_teams_secret(name: str, _admin: dict = Depends(require_super_admin)) -> None:
     """Clear the Teams app password from the vault. The bot stops answering until a new one is stored."""
-    require_teams_bot_enabled()
     system_secrets_repo().delete(_require_known(name))

@@ -96,6 +96,7 @@ class ToolRegistry(Base):
     description: Mapped[str | None] = mapped_column(String, nullable=True)
     mutating: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
     read_only_hint: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    admin_read_only: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     pii_fields: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     rate_limit_pm: Mapped[int | None] = mapped_column(Integer, nullable=True)
     schedule: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -232,6 +233,7 @@ class MCPUserOAuthToken(Base):
         server_default=text("CURRENT_TIMESTAMP"),
         nullable=False,
     )
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (PrimaryKeyConstraint("source_id", "user_id"),)
 

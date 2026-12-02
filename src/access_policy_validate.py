@@ -34,6 +34,7 @@ from typing import Any
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from src.access_policy_time import zoned_bound
 from src.access_policy_udf import POLICY_HMAC_FUNCTION, POLICY_UDF_NAMES
@@ -273,10 +274,10 @@ def _parse_as_select(sql: str) -> exp.Select:
     knowing *which* rule it hit (§16).
     """
     try:
-        statements = sqlglot.parse(sql, read="duckdb")
+        parsed_statements = sqlglot.parse(sql, read="duckdb")
     except Exception as exc:
         raise PolicyValidationError("policy_not_single_select", f"could not parse as SQL: {exc}") from exc
-    statements = [s for s in (statements or []) if s is not None]
+    statements = [s for s in parsed_statements if s is not None]
     if len(statements) != 1:
         raise PolicyValidationError(
             "policy_not_single_select",
@@ -355,8 +356,7 @@ def _reject_disallowed_constructs(statement: exp.Select, *, allow_time_bounds: b
                 continue
             raise PolicyValidationError(
                 "policy_disallowed_construct",
-                f"construct not allowed in an access policy: {type(node).__name__} "
-                "outside a type declaration",
+                f"construct not allowed in an access policy: {type(node).__name__} outside a type declaration",
             )
         if not isinstance(node, _PERMITTED_NODE_TYPES):
             raise PolicyValidationError(
@@ -385,6 +385,19 @@ def _is_inside_data_type(node: exp.Expression) -> bool:
     return False
 
 
+def _physical_table_references(statement: exp.Select) -> Iterable[exp.Table]:
+    normalized = statement.copy()
+    for identifier in normalized.find_all(exp.Identifier):
+        identifier.set("this", identifier.name.lower())
+    cte_references = {
+        id(table)
+        for scope in traverse_scope(normalized)
+        for table in scope.tables
+        if not table.db and not table.catalog and isinstance(scope.cte_sources.get(table.name), Scope)
+    }
+    return (table for table in normalized.find_all(exp.Table) if id(table) not in cte_references)
+
+
 def _reject_bad_table_references(
     statement: exp.Select,
     *,
@@ -392,16 +405,6 @@ def _reject_bad_table_references(
     mapping_table_names: set[str],
     view_name: str | None = None,
 ) -> None:
-    """Rule 4: every table reference is the policy's own table or an
-    explicitly marked mapping table (§15).
-
-    CTE aliases defined by the policy's own ``WITH`` clause are local names,
-    not table references, and are excluded -- collected tree-wide rather than
-    only from the outer statement's ``WITH``, which is a deliberate v1
-    simplification for admin-authored SQL (see the module docstring on the
-    allowlist-not-denylist stance): the physical tables actually touched are
-    still checked wherever they appear, CTE-nested or not.
-    """
     cte_names = {c.alias_or_name.lower() for c in statement.find_all(exp.CTE) if c.alias_or_name}
     allowed = {table_name.lower()} | {n.lower() for n in mapping_table_names}
     if view_name:
@@ -413,14 +416,12 @@ def _reject_bad_table_references(
             f"policy defines a CTE named {cte_name!r}, which is the name of this table; "
             "rename the CTE so the table's own name still resolves to the table",
         )
-    for table in statement.find_all(exp.Table):
+    for table in _physical_table_references(statement):
         if not isinstance(table.this, exp.Identifier):
             # A $variable in table position (`FROM $t`) has no static name
             # to check here -- rule 5's identifier-position check rejects it.
             continue
         name = table.name
-        if name.lower() in cte_names and not table.db:
-            continue
         if table.catalog or (table.db or "").lower() not in ("", "main"):
             raise PolicyValidationError(
                 "policy_qualified_table_reference",
@@ -508,7 +509,8 @@ def _is_pattern_position(node: exp.Placeholder) -> bool:
     ``owner LIKE CONCAT('%', $user_email)`` is caught too, not just the bare
     ``owner LIKE $user_email`` form.
     """
-    child, parent = node, node.parent
+    child: exp.Expr = node
+    parent = node.parent
     while parent is not None:
         if isinstance(parent, _PATTERN_NODES) and parent.args.get("expression") is child:
             return True
@@ -899,7 +901,7 @@ def _reject_unreadable_mapping_tables(
             f"policy defines a CTE named {cte_name!r}, which is the name of a mapping table; on a remote "
             "BigQuery or Databricks table that name is read as the mapping table itself, so rename the CTE",
         )
-    for table in statement.find_all(exp.Table):
+    for table in _physical_table_references(statement):
         if refuse_qualified and isinstance(table.this, exp.Identifier) and (table.db or table.catalog):
             raise PolicyValidationError(
                 "policy_qualified_table_reference",
@@ -907,7 +909,7 @@ def _reject_unreadable_mapping_tables(
                 "table and mapping tables by their unqualified registered names",
             )
         name = table.name.lower()
-        if name in own_names or (name in cte_names and not table.db):
+        if name in own_names:
             continue
         if name in unreadable:
             raise PolicyValidationError("policy_mapping_unreadable", unreadable[name])

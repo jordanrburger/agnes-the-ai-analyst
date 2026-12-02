@@ -109,3 +109,58 @@ class SharepointCrawlItem(Base):
     updated_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
     )
+
+
+class SharepointFactsDoc(Base):
+    __tablename__ = "sharepoint_facts_docs"
+    __table_args__ = (sa.Index("ix_sharepoint_facts_docs_doc_key", "doc_key"),)
+
+    connection_id: Mapped[str] = mapped_column(sa.String, primary_key=True)
+    doc_key: Mapped[str] = mapped_column(sa.String, primary_key=True)
+    entry: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
+    )
+
+
+class SharepointLabelObservation(Base):
+    __tablename__ = "sharepoint_label_observations"
+    __table_args__ = (
+        sa.Index("ix_sharepoint_label_observations_outcome", "connection_id", "outcome"),
+        sa.Index("ix_sharepoint_label_observations_scope", "connection_id", "scope_id"),
+        sa.Index("ix_sharepoint_label_observations_recent", "connection_id", sa.text("last_seen_at DESC"), "item_id"),
+        sa.Index(
+            "ix_sharepoint_label_observations_changed",
+            "connection_id",
+            sa.text("label_changed_at DESC"),
+            postgresql_where=sa.text("label_changed_at IS NOT NULL"),
+        ),
+    )
+
+    connection_id: Mapped[str] = mapped_column(sa.String, primary_key=True)
+    item_id: Mapped[str] = mapped_column(sa.String, primary_key=True)
+    scope_id: Mapped[str] = mapped_column(sa.String, nullable=False)
+    drive_id: Mapped[str] = mapped_column(sa.String, nullable=False)
+    outcome: Mapped[str] = mapped_column(sa.String, nullable=False)
+    label_ids: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=sa.text("'[]'::jsonb"))
+    http_status: Mapped[Optional[int]] = mapped_column(sa.Integer, nullable=True)
+    error_code: Mapped[str] = mapped_column(sa.String, nullable=False, server_default=sa.text("''"))
+    latency_ms: Mapped[Optional[int]] = mapped_column(sa.Integer, nullable=True)
+    ext: Mapped[str] = mapped_column(sa.String, nullable=False, server_default=sa.text("''"))
+    size_bytes: Mapped[Optional[int]] = mapped_column(sa.BigInteger, nullable=True)
+    ctag: Mapped[Optional[str]] = mapped_column(sa.String, nullable=True)
+    etag: Mapped[Optional[str]] = mapped_column(sa.String, nullable=True)
+    decision: Mapped[str] = mapped_column(sa.String, nullable=False)
+    purged_at: Mapped[Optional[datetime]] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    reads: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default=sa.text("1"))
+    first_seen_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
+    )
+    prev_label_ids: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    prev_ctag: Mapped[Optional[str]] = mapped_column(sa.String, nullable=True)
+    label_changed_at: Mapped[Optional[datetime]] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    last_conclusive_at: Mapped[Optional[datetime]] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    label_change_ctag_moved: Mapped[Optional[bool]] = mapped_column(sa.Boolean, nullable=True)

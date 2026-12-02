@@ -383,22 +383,12 @@ def write_backend_state(target: BackendState, *, url: "str | None" = ...) -> Non
         db["url"] = url
     data["database"] = db
 
-    tmp = overlay.with_suffix(".yaml.tmp")
-    tmp.write_text(yaml.safe_dump(data, default_flow_style=False, sort_keys=True))
-    # 0600 on the TEMP file, before the rename. This used to chmod the
-    # destination afterwards, which leaves the real path observable at the
-    # umask default for the window between the two calls — and the file holds
-    # the database url with its password inline. `os.replace` is atomic and
-    # carries the temp file's mode, so doing it here closes the window
-    # entirely. The overlay's other writers (app/api/admin.py,
-    # app/api/initial_workspace.py) follow the same order.
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, overlay)
+    from app.instance_overlay import replace_overlay_file
 
-    # Invalidate the parse-once cache so an in-process write is
-    # observed by the next read — most write_backend_state callers are the
-    # migrator, but tests and any same-process flip rely on this.
-    reset_backend_state_cache()
+    try:
+        replace_overlay_file(overlay, yaml.safe_dump(data, default_flow_style=False, sort_keys=True))
+    finally:
+        reset_backend_state_cache()
 
 
 class MigrationInProgressError(RuntimeError):

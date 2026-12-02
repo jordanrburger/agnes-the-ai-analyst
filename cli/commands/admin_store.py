@@ -258,7 +258,7 @@ def pull_bundle(
                 api_get_stream("/api/store/bundle.zip", str(zip_path), **params)
             except V2ClientError as e:
                 typer.echo(str(e), err=True)
-                raise typer.Exit(1)
+                raise typer.Exit(1) from e
             if unpack.exists():
                 shutil.rmtree(unpack)
             unpack.mkdir(parents=True, exist_ok=True)
@@ -274,7 +274,7 @@ def pull_bundle(
         size = api_get_stream("/api/store/bundle.zip", str(out), **params)
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo(f"Wrote {size:,} bytes → {out}")
 
 
@@ -301,7 +301,7 @@ def store_info(
             )
         except V2ClientError as e:
             typer.echo(str(e), err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
         items = body.get("items", [])
         if not items:
             break
@@ -392,7 +392,7 @@ def push_bundle(
             )
         except V2ClientError as e:
             typer.echo(str(e), err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
         typer.echo(
             f"imported={body.get('imported', 0)} "
             f"replaced={body.get('replaced', 0)} "

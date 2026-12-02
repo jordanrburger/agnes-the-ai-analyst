@@ -49,6 +49,10 @@ class ArtifactError(Exception):
         return f"{type(self).__name__}(code={self.code!r}, status={self.status}, message={self.message!r})"
 
 
+class CertifiedLockRefused(ArtifactError):
+    pass
+
+
 class _Coded(ArtifactError):
     """Base for the fixed (code, status) pairs: ``Finalized("...")``."""
 

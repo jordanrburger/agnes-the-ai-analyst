@@ -134,8 +134,9 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from cli.client import api_get, api_patch, api_post
+from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
+from cli.commands.admin_sharepoint_labels import labels_app
 from cli.lib.terminal_text import terminal_plain, terminal_row, terminal_text
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import sharepoint_connection_not_found_hint
@@ -157,7 +158,10 @@ admin_sharepoint_app.add_typer(collections_app, name="collections", rich_help_pa
 admin_sharepoint_app.add_typer(acl_app, name="acl", rich_help_panel=_SECTION_PERMISSIONS)
 admin_sharepoint_app.add_typer(graph_app, name="facts", rich_help_panel=_SECTION_CRAWLS)
 admin_sharepoint_app.add_typer(access_app, name="access", rich_help_panel=_SECTION_PERMISSIONS)
+admin_sharepoint_app.add_typer(labels_app, name="labels", rich_help_panel=_SECTION_PERMISSIONS)
 admin_sharepoint_app.add_typer(webhook_secret_app, name="webhook-secret", rich_help_panel=_SECTION_SETTINGS)
+site_app = typer.Typer(help="Register, remove and list a connection's SharePoint sites by URL.")
+admin_sharepoint_app.add_typer(site_app, name="site", rich_help_panel=_SECTION_SETTINGS)
 
 # `runs` renders a nine-column table (connection through error). A default,
 # terminal-detected width truncates every cell to a few characters when
@@ -1656,6 +1660,11 @@ def _print_breakdown(
         f"{runs.get('considered', 0)} run(s) considered — {runs.get('with_report', 0)} finished with a full "
         f"report, {runs.get('progress_only', 0)} interrupted (progress-only; a few counters undercount for those)."
     )
+    if runs.get("pruned"):
+        _console.print(
+            f"[yellow]Up to {runs['pruned']} older run(s) on the UTC days of this period were pruned "
+            "(retention.extraction_runs_days); their failures and skips are not counted here.[/yellow]"
+        )
     unexplained = rec.get("unexplained", 0)
     style = "bold red" if unexplained else "green"
     _console.print(
@@ -1827,6 +1836,8 @@ def _fmt_facts_backlog_suffix(facts: Dict[str, Any]) -> str:
     limit = facts.get("provider_limit")
     if limit:
         return f" · [bold yellow]paused: provider limit ({limit.get('provider')})[/bold yellow]"
+    if facts.get("facts_waiting_for_ontology"):
+        return " · [bold yellow]waiting for an ontology (build one at /admin/ontology)[/bold yellow]"
     n = facts.get("facts_pending_documents")
     if not n:
         return ""
@@ -1908,6 +1919,10 @@ def _fmt_error_cell(run: Optional[Dict[str, Any]]) -> str:
         return error
     scan_ocr = run.get("scan_ocr") or {}
     disabled_reason = scan_ocr.get("disabled_reason")
+    if disabled_reason == "daily_spend_cap":
+        return "OCR: paused — daily spend cap reached, retry the empty documents after 00:00 UTC"
+    if disabled_reason == "daily_spend_cap_unreadable":
+        return "OCR: paused — daily spend cap cannot be checked"
     if disabled_reason:
         return f"OCR: paused — provider refused ({disabled_reason})"
     return ""
@@ -1970,7 +1985,9 @@ def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
     rows = body.get("connections") or []
     totals = body.get("totals") or {}
     scope = "all connections" if show_all else "active"
-    table = Table(title=terminal_text(f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})"))
+    table = Table(
+        title=terminal_text(f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})")
+    )
     table.add_column("CONNECTION", style="bold")
     table.add_column("PHASE")
     table.add_column("FILES DONE/SEEN", justify="right")
@@ -2457,6 +2474,31 @@ def crawl_config(
         )
 
 
+@scope_app.command("load")
+def scope_load(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    scope_id: str = typer.Argument(..., help="source_scope_id of a folder or drive scope"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Load a scope on a never-walked library without crawling the connection.
+
+    Starts a permission walk of the scope's drive alone. When it finishes, the content delta lists that drive
+    once and ingests what the connection's scopes on it cover; other drives keep syncing meanwhile. Watch it with
+    `agnes admin sharepoint access status` and `agnes admin sharepoint runs`. A drive that is already walked is
+    reported and left alone. Needs document mode.
+    """
+    resp = api_post(f"/api/admin/sharepoint/connections/{connection_id}/scopes/load", json={"scope_id": scope_id})
+    if resp.status_code not in (200, 202):
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body))
+    elif body["status"] == "drive_already_managed":
+        typer.echo(f"drive {body['drive_id']} is already walked; nothing started")
+    else:
+        typer.echo(f"drive {body['drive_id']}: job {body['job_id']}{' (already queued)' if body['deduped'] else ''}")
+
+
 @scope_app.command("set-mode")
 def scope_set_mode(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
@@ -2586,3 +2628,152 @@ def acl_map_site_group(
         typer.echo(f"Unmapped site group {site_group!r}.")
     else:
         typer.echo(f"Mapped site group {site_group!r} -> {', '.join(group)}")
+
+
+@site_app.command("add")
+def site_add(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    site_url: str = typer.Argument(..., help="The site's URL, e.g. https://contoso.sharepoint.com/sites/Project"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Register a site the app is granted; the next scheduled crawl picks it up.
+
+    The site gets its own collection, granted to the groups set with
+    ``agnes admin sharepoint site registration``. Registering a site that is
+    already a scope changes nothing. A site SharePoint refuses answers
+    ``409 site_not_granted``. CLI counterpart to
+    ``POST /api/sharepoint/connections/{connection_id}/sites``.
+    """
+    resp = api_post(f"/api/sharepoint/connections/{connection_id}/sites", json={"site_url": site_url})
+    if resp.status_code not in (200, 201):
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    verb = "Registered" if body.get("created") else "Already registered"
+    name = terminal_plain(body.get("name") or body.get("site_id"))
+    typer.echo(f"{verb}: {name} -> collection {body.get('collection_id')}")
+
+
+@site_app.command("remove")
+def site_remove(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    site_url: Optional[str] = typer.Option(None, "--url", help="The URL the site was registered with"),
+    site_id: Optional[str] = typer.Option(None, "--site-id", help="The registered site's id (from `site list`)"),
+    yes: bool = typer.Option(False, "--yes", help="Purge without asking"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Remove a registered site and purge it.
+
+    Deletes the site's scope, its documents, their chunks, the facts
+    extracted from them and its collection. This cannot be undone. CLI
+    counterpart to ``DELETE /api/sharepoint/connections/{connection_id}/sites``.
+    """
+    if not site_url and not site_id:
+        raise typer.BadParameter("Name the site with --url or --site-id.")
+    if not yes and not typer.confirm(
+        "Remove this site and permanently delete its documents and facts from Agnes?", default=False
+    ):
+        raise typer.Exit(1)
+    params = {"site_id": site_id} if site_id else {"site_url": site_url}
+    resp = api_delete(f"/api/sharepoint/connections/{connection_id}/sites", params=params, timeout=600.0)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Removed {body.get('site_id')}: {body.get('files_purged', 0)} document(s) purged.")
+
+
+@site_app.command("list")
+def site_list(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the sites registered on this connection by URL.
+
+    CLI counterpart to ``GET /api/sharepoint/connections/{connection_id}/sites``.
+    """
+    resp = api_get(f"/api/sharepoint/connections/{connection_id}/sites")
+    if resp.status_code != 200:
+        _fail(resp)
+    items = resp.json().get("items") or []
+    if as_json:
+        typer.echo(json.dumps(items, indent=2))
+        return
+    table = Table(title=f"Registered SharePoint sites ({len(items)})")
+    table.add_column("site_id")
+    table.add_column("name")
+    table.add_column("url")
+    table.add_column("collection")
+    table.add_column("registered")
+    for item in items:
+        table.add_row(
+            *terminal_row(
+                item.get("site_id"),
+                item.get("name"),
+                item.get("site_url") or "-",
+                item.get("collection_id") or "-",
+                item.get("registered_at") or "-",
+            )
+        )
+    _console.print(table)
+
+
+@site_app.command("registration")
+def site_registration_set(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    service_account: List[str] = typer.Option(
+        [], "--service-account", help="Service account id that may register sites (repeatable)"
+    ),
+    group: List[str] = typer.Option([], "--group", help="Group id granted each new site's collection (repeatable)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Set who may register this connection's sites and which groups see them.
+
+    Replaces both lists. The groups apply to sites registered from now on.
+    CLI counterpart to
+    ``PUT /api/admin/sharepoint/connections/{connection_id}/site-registration``.
+    """
+    resp = api_put(
+        f"/api/admin/sharepoint/connections/{connection_id}/site-registration",
+        json={"service_account_ids": service_account, "group_ids": group},
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Site registrars: {', '.join(body.get('service_account_ids') or []) or 'none'}")
+    typer.echo(f"Groups granted each new site: {', '.join(body.get('group_ids') or []) or 'none'}")
+
+
+@site_app.command("token")
+def site_token(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    service_account: str = typer.Option(..., "--service-account", help="A service account named as a registrar"),
+    expires_in_days: Optional[int] = typer.Option(None, "--expires-in-days", min=1, max=365),
+    raw: bool = typer.Option(False, "--raw", help="Print only the raw token"),
+):
+    """Mint a token a site registrar uses to manage this connection's sites.
+
+    The token can only add, remove and list this connection's sites. Minting
+    it requires an interactive admin session: a PAT-authenticated admin gets a
+    typed 403. CLI counterpart to
+    ``POST /api/admin/sharepoint/connections/{connection_id}/site-registration/tokens``.
+    """
+    body: Dict[str, Any] = {"service_account_id": service_account}
+    if expires_in_days is not None:
+        body["expires_in_days"] = expires_in_days
+    resp = api_post(f"/api/admin/sharepoint/connections/{connection_id}/site-registration/tokens", json=body)
+    if resp.status_code != 201:
+        _fail(resp)
+    minted = resp.json()
+    if raw:
+        typer.echo(minted.get("token"))
+        return
+    typer.echo(f"Token {minted.get('prefix')}… expires {minted.get('expires_at') or 'never'}. Shown once:")
+    typer.echo(minted.get("token"))

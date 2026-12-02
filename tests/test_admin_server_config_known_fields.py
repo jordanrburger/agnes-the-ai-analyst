@@ -471,3 +471,29 @@ def test_computers_section_offers_every_key_the_settings_read_with_their_default
     applied = dataclasses.asdict(config.settings())
     for key in read - {"image"}:
         assert fields[key]["default"] == applied[key], key
+
+
+def test_render_section_saves_live_from_the_panel(seeded_app, tmp_path, monkeypatch):
+    import app.instance_config as ic
+    from app.render.settings import preview_settings
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    (tmp_path / "state").mkdir(exist_ok=True)
+    ic._instance_config = None
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+    try:
+        body = client.get("/api/admin/server-config", headers=headers).json()
+        assert "render" in body["editable_sections"]
+        saved = client.post(
+            "/api/admin/server-config",
+            headers=headers,
+            json={"sections": {"render": {"previews": {"backfill_per_hour": 30}}}},
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["sections_effect"] == {"render": "live"}
+        stored = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
+        assert stored["render"]["previews"]["backfill_per_hour"] == 30
+        assert preview_settings().backfill_per_hour == 30
+    finally:
+        ic._instance_config = None

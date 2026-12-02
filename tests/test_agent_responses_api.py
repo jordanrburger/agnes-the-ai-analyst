@@ -419,6 +419,29 @@ def test_sync_concurrency_cap_hit_returns_429(env, monkeypatch):
     assert "Retry-After" not in r.headers
 
 
+def test_sync_computer_that_cannot_start_returns_409_with_the_reason(env, monkeypatch):
+    from app.chat.manager import ComputerStartFailed
+
+    async def _boom(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
+        raise ComputerStartFailed("chat-1", "computer_capacity", "Your computer could not start: the host is full.")
+
+    from app.api import agent_runtime
+
+    monkeypatch.setattr(agent_runtime, "run_one_shot", _boom)
+    monkeypatch.setattr(agent_runtime, "get_current_chat_manager", lambda: object())
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "hi"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 409
+    assert r.json()["detail"] == {
+        "code": "computer_start_failed",
+        "message": "Your computer could not start: the host is full.",
+    }
+
+
 # ---------------------------------------------------------------------------
 # background: true -> immediate 202
 # ---------------------------------------------------------------------------
@@ -523,17 +546,22 @@ def test_background_job_completed_via_worker_handler(env, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_worker_handler_concurrency_cap_hit_raises_with_recognizable_prefix(env, monkeypatch):
+@pytest.mark.parametrize("after_persist", [False, True], ids=["at_create", "after_persist"])
+def test_worker_handler_concurrency_cap_hit_raises_with_recognizable_prefix(env, monkeypatch, after_persist):
     """`_run_agent_response` must not let a `ConcurrencyCapHit` from
     `run_one_shot`'s `create_session()` call fail the job with a raw
     traceback — it re-raises with `CONCURRENCY_CAP_ERROR_PREFIX` so
     `app/api/agent_runtime.py::_serialize_job` can surface a structured
-    `{"code": "concurrency_cap", ...}` for `GET /api/v1/jobs/{id}`."""
+    `{"code": "concurrency_cap", ...}` for `GET /api/v1/jobs/{id}`. The
+    same holds when the cap is hit after the prompt row was persisted."""
     from app.chat import headless
-    from app.chat.manager import ConcurrencyCapHit
+    from app.chat.manager import ConcurrencyCapHit, UserMessagePersistedButUndelivered
 
     async def _boom(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
-        raise ConcurrencyCapHit("user owner@test.com has 3 active sessions; cap = 3")
+        cap = ConcurrencyCapHit("user owner@test.com has 3 active sessions; cap = 3")
+        if not after_persist:
+            raise cap
+        raise UserMessagePersistedButUndelivered("msg-1", None) from cap
 
     monkeypatch.setattr(headless, "run_one_shot", _boom)
 
@@ -936,7 +964,6 @@ def test_background_message_limit_errors_use_structured_422():
         status, body = _durable_sync_response({"status": "failed", "error": error}, {}, "request", None, Response())
         assert status == 422
         assert body["detail"]["code"] == "message_too_long"
-
 
     budget_error = TURN_FAILED_ERROR_PREFIX + json.dumps({"code": "budget_exhausted", "message": "budget spent"})
     status, body = _durable_sync_response({"status": "failed", "error": budget_error}, {}, "request", None, Response())

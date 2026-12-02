@@ -606,3 +606,24 @@ def test_unreached_results_stay_hidden_when_a_leaver_visibility_ends_mid_batch(c
     assert results[0]["outcome"] == "moved" and results[0]["title"] and results[0]["details_hidden"] is False
     for row in results[1:]:
         assert row["outcome"] == "not_attempted" and row["details_hidden"] is True and row["title"] is None
+
+
+def test_moving_a_workflow_records_what_the_handover_ended_on_both_admin_routes(world):
+    import json
+
+    from src.repositories import artifacts_repo, audit_repo, workflows_repo
+
+    a, b = world["make"](2)
+    with artifacts_repo().engine.begin() as conn:
+        for artifact_id in (a, b):
+            workflows_repo().create_in(conn, artifact_id, "analyst1", 1)
+    single = world["c"].post(
+        f"{BASE}/{a}/transfer-ownership", json={"new_owner_user_id": "new1"}, headers=world["admin"]
+    )
+    assert single.status_code == 200, single.text
+    assert _outcomes(_reassign(world, [b])) == {b: "moved"}
+    for artifact_id, by in ((a, "admin"), (b, "admin_bulk")):
+        rows, _ = audit_repo().query(action="workflow.handover", resource=artifact_id, limit=5)
+        params = [json.loads(r["params"]) if isinstance(r["params"], str) else r["params"] for r in rows]
+        assert [(p["by"], p["new_owner_user_id"]) for p in params] == [(by, "new1")], artifact_id
+        assert {"authority_epoch", "approvals_voided", "consents_lapsed", "deputies_removed"} <= set(params[0])

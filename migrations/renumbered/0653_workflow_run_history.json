@@ -1,0 +1,32 @@
+{
+  "apply": [
+    "0652_package_access_requests",
+    "0653_embedding_serving",
+    "0654_issue_comment_automated",
+    "0655_knowledge_vectors",
+    "0656_fast_path_decisions",
+    "0657_claims_file_corpus_index",
+    "0658_user_agent_listings",
+    "0659_mcp_oauth_rejected_at",
+    "0660_query_input_fingerprints",
+    "0661_agent_task_outside_origin",
+    "0662_artifact_vectors",
+    "0663_chat_admin_changes",
+    "0664_revoke_orphan_credentials",
+    "0665_table_profile_owner",
+    "0666_settings_change_withdrawn",
+    "0667_facet_embeddings_per_model",
+    "0668_issue_connector_thread_url",
+    "0669_daily_budget_topups",
+    "0670_decision_offers",
+    "0671_orphan_corpus_file_grants",
+    "0672_data_app_signals",
+    "0673_data_app_signal_reports",
+    "0674_brain_pages",
+    "0675_brain_pages_for_people",
+    "0676_brain_pages_brains",
+    "0677_brain_conflict_comments",
+    "0678_search_index"
+  ],
+  "stamp": "0680_workflow_run_history"
+}

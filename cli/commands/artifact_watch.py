@@ -106,7 +106,9 @@ def channel_add(
     agent: str | None = typer.Option(None, "--agent", help="Run this agent of yours (slug, or a shared agent's id)"),
     instruction: str | None = typer.Option(None, "--instruction", help="What the agent does with each digest"),
     instruction_file: Path | None = typer.Option(None, "--instruction-file", exists=True, dir_okay=False),
-    deliver_to: str = typer.Option("agnes", "--deliver-to", help="agnes | telegram | slack (agent channels)"),
+    deliver_to: str = typer.Option(
+        "agnes", "--deliver-to", help="agnes | telegram | slack | google_chat (agent channels)"
+    ),
     digest_minutes: int = typer.Option(15, "--digest-minutes", help="Coalesce changes this long; 0 = immediately"),
     header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
     header_stdin: bool = typer.Option(False, "--header-stdin", help=auth_header_lib.HEADER_STDIN_HELP),
@@ -153,7 +155,7 @@ def channel_update(
     ),
     instruction: str | None = typer.Option(None, "--instruction"),
     instruction_file: Path | None = typer.Option(None, "--instruction-file", exists=True, dir_okay=False),
-    deliver_to: str | None = typer.Option(None, "--deliver-to", help="agnes | telegram | slack"),
+    deliver_to: str | None = typer.Option(None, "--deliver-to", help="agnes | telegram | slack | google_chat"),
     digest_minutes: int | None = typer.Option(None, "--digest-minutes"),
     active: bool | None = typer.Option(None, "--active/--inactive", help="Switch the channel on or off"),
     header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
@@ -324,6 +326,28 @@ def watch_list(
         typer.echo("Not watching anything. Start: agnes artifact watch add <link> --channel NAME")
     for wt in rows:
         typer.echo(_watch_line(wt))
+
+
+@watch_app.command("update")
+def watch_update(
+    artifact_id: str = _ARTIFACT,
+    watch_id: str = typer.Argument(...),
+    events: str = typer.Option(
+        ...,
+        "--events",
+        help="Comma-separated subset of version,comment,read,expiry; adding read or expiry needs an artifact you can manage",
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Change which kinds of change one watch delivers.
+
+    Anything already queued for the watch is kept.
+    """
+    resp = api_patch(f"/api/artifacts/{artifact_id}/watches/{watch_id}", json={"events": _events(events)})
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    typer.echo(json.dumps(row, indent=2, default=str) if as_json else f"watching — {_watch_line(row)}")
 
 
 @watch_app.command("remove")

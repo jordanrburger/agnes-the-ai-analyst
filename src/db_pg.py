@@ -44,6 +44,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from src.audit_context import auto_correlation_id
+from src.observability import worker_load
 
 
 class Base(DeclarativeBase):
@@ -69,9 +70,37 @@ def compare_column_type(
     return not matches(inspected_type)
 
 
+MIGRATION_OWNED_INDEXES = frozenset(
+    {
+        ("corpus_files", "idx_corpus_files_filename_trgm"),
+        ("corpus_files", "idx_corpus_files_path_trgm"),
+        ("corpus_files", "idx_corpus_files_filename_raw_trgm"),
+    }
+)
+
+
+def include_schema_object(obj: object, name: str | None, type_: str, reflected: bool, compare_to: object) -> bool:
+    if type_ != "index":
+        return True
+    table = getattr(getattr(obj, "table", None), "name", None)
+    return (table, name) not in MIGRATION_OWNED_INDEXES
+
+
 _engine: Optional[sa.Engine] = None
 _session_factory: Optional[sessionmaker] = None
 _lock = threading.Lock()
+
+
+def _forget_engine_after_fork() -> None:
+    global _engine, _session_factory, _lock
+    _lock = threading.Lock()
+    if _engine is not None:
+        _engine.dispose(close=False)
+    _engine = None
+    _session_factory = None
+
+
+os.register_at_fork(after_in_child=_forget_engine_after_fork)
 
 
 def _resolve_url() -> str:
@@ -396,10 +425,14 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
         except sa.exc.TimeoutError:
             holds.end(hold)
             holds.report_exhaustion(capacity=self.size() + max(self._max_overflow, 0))
+            if worker_load.active():
+                worker_load.pool_timed_out(hold.since, self.checkedout(), self._load_capacity())
             raise
         except BaseException:
             holds.end(hold)
             raise
+        if worker_load.active():
+            worker_load.pool_acquired(hold.since, self.checkedout(), self._load_capacity())
         record_info = connection.record_info
         if record_info is None:
             holds.end(hold)
@@ -407,6 +440,9 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
             hold.phase = _HOLD_HELD
             record_info[_CONNECTION_HOLD] = functools.partial(holds.end, hold)
         return connection
+
+    def _load_capacity(self) -> int:
+        return self.size() + self._max_overflow if self._max_overflow >= 0 else -1
 
     def _connect_under_hold(self, hold: _ConnectionHold) -> sa.pool.PoolProxiedConnection:
         slots = self._thread_slots
@@ -455,27 +491,40 @@ def _release_connection_on_detach(dbapi_connection, connection_record) -> None:
 _statement_deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar(
     "agnes_pg_statement_deadline", default=None
 )
+_statement_cap_ms: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "agnes_pg_statement_cap_ms", default=None
+)
+
+
+@contextlib.contextmanager
+def _narrowed(var: contextvars.ContextVar[Any], own: float | None) -> Iterator[None]:
+    token = var.set(min((v for v in (var.get(), own) if v is not None), default=None))
+    try:
+        yield
+    finally:
+        var.reset(token)
 
 
 @contextlib.contextmanager
 def bounded_statements(timeout_ms: int) -> Iterator[None]:
-    outer = _statement_deadline.get()
-    deadline = outer
-    if int(timeout_ms) > 0:
-        own = time.monotonic() + int(timeout_ms) / 1000
-        deadline = own if outer is None else min(own, outer)
-    token = _statement_deadline.set(deadline)
-    try:
+    own = time.monotonic() + int(timeout_ms) / 1000 if int(timeout_ms) > 0 else None
+    with _narrowed(_statement_deadline, own):
         yield
-    finally:
-        _statement_deadline.reset(token)
+
+
+@contextlib.contextmanager
+def capped_statements(timeout_ms: int) -> Iterator[None]:
+    with _narrowed(_statement_cap_ms, int(timeout_ms) if int(timeout_ms) > 0 else None):
+        yield
 
 
 def statement_budget_ms() -> int | None:
     deadline = _statement_deadline.get()
+    cap = _statement_cap_ms.get()
     if deadline is None:
-        return None
-    return max(0, int((deadline - time.monotonic()) * 1000))
+        return cap
+    remaining = max(0, int((deadline - time.monotonic()) * 1000))
+    return remaining if cap is None else min(remaining, cap)
 
 
 STATEMENT_BOUND_SQLSTATES = frozenset({"55P03", "57014"})
@@ -613,8 +662,23 @@ def _pin_session_time_zone(dbapi_connection, connection_record) -> None:
 
 
 def create_pg_engine(url: str | sa.URL, **kwargs: Any) -> sa.Engine:
-    engine = sa.create_engine(url, **kwargs)
+    engine = sa.create_engine(url, hide_parameters=True, **kwargs)
     sa.event.listen(engine, "connect", _pin_session_time_zone)
+    from src.request_memo import (
+        note_checkin,
+        note_commit,
+        note_cursor_execute,
+        note_cursor_executed,
+        note_rollback,
+        note_savepoint_rollback,
+    )
+
+    sa.event.listen(engine, "before_cursor_execute", note_cursor_execute)
+    sa.event.listen(engine, "after_cursor_execute", note_cursor_executed)
+    sa.event.listen(engine, "commit", note_commit)
+    sa.event.listen(engine, "rollback", note_rollback)
+    sa.event.listen(engine, "rollback_savepoint", note_savepoint_rollback)
+    sa.event.listen(engine.pool, "checkin", note_checkin)
     return engine
 
 
@@ -1031,6 +1095,7 @@ _INSUFFICIENT_PRIVILEGE_SQLSTATE = "42501"
 
 
 _REPAIR_AWAITS_SCHEMA_CHECK = "agnes: schema check pending after repairing: "
+_DEFERRED_INDEXES_IN_MARKER = " ; deferred indexes: "
 _DATA_STATEMENT = re.compile(
     r"^\s*(?:(?:INSERT|UPDATE|DELETE|TRUNCATE|MERGE)\b|WITH\b.*\b(?:INSERT|UPDATE|DELETE)\b)",
     re.IGNORECASE | re.DOTALL,
@@ -1088,11 +1153,45 @@ def _run_revision_skipping_existing_objects(migration_ctx: Any, rev_id: str, upg
         sa.event.remove(conn, "before_cursor_execute", refuse_data_statement_after_a_skip)
 
 
-def _repairs_awaiting_schema_check(conn: sa.Connection) -> list[str]:
+def _pending_repair_marker(conn: sa.Connection) -> tuple[list[str], set[str]]:
     comment = conn.execute(sa.text("SELECT obj_description(to_regclass('alembic_version'), 'pg_class')")).scalar()
     if not comment or not comment.startswith(_REPAIR_AWAITS_SCHEMA_CHECK):
-        return []
-    return comment.removeprefix(_REPAIR_AWAITS_SCHEMA_CHECK).split()
+        return [], set()
+    repaired, _separator, deferred = comment.removeprefix(_REPAIR_AWAITS_SCHEMA_CHECK).partition(
+        _DEFERRED_INDEXES_IN_MARKER
+    )
+    return repaired.split(), set(deferred.split())
+
+
+def _repairs_awaiting_schema_check(conn: sa.Connection) -> list[str]:
+    return _pending_repair_marker(conn)[0]
+
+
+def _pending_repair_marker_text(repaired: list[str], deferred: set[str]) -> str:
+    marker = f"{_REPAIR_AWAITS_SCHEMA_CHECK}{' '.join(repaired)}"
+    if deferred:
+        marker += f"{_DEFERRED_INDEXES_IN_MARKER}{' '.join(sorted(deferred))}"
+    return marker
+
+
+def _upgrade_recording_deferred_indexes(module: Any, deferred: set[str]) -> Callable[[], None]:
+    rule = getattr(module, "deferred_indexes", None)
+    if rule is None:
+        return module.upgrade
+
+    def record_what_the_upgrade_defers(bind: sa.Connection) -> set[str]:
+        names = set(rule(bind))
+        deferred.update(names)
+        return names
+
+    def upgrade() -> None:
+        module.deferred_indexes = record_what_the_upgrade_defers
+        try:
+            module.upgrade()
+        finally:
+            module.deferred_indexes = rule
+
+    return upgrade
 
 
 def _schema_gap_names(diff: Any) -> tuple[str, list[str]]:
@@ -1112,9 +1211,7 @@ def _names_in_upgrade_code(source: str) -> set[str]:
     tree = ast.parse(source)
     tree.body = [node for node in tree.body if getattr(node, "name", None) != "downgrade"]
     docstrings = {
-        id(node.value)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+        id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
     }
     names: set[str] = set()
     for node in ast.walk(tree):
@@ -1126,7 +1223,7 @@ def _names_in_upgrade_code(source: str) -> set[str]:
     return names
 
 
-def _schema_gaps_in_replayed_revisions(conn: sa.Connection, repaired: list[str]) -> list[str]:
+def _schema_gaps_in_replayed_revisions(conn: sa.Connection, repaired: list[str], deferred: set[str]) -> list[str]:
     from alembic.autogenerate import compare_metadata
     from alembic.runtime.migration import MigrationContext
     from alembic.script import ScriptDirectory
@@ -1144,15 +1241,17 @@ def _schema_gaps_in_replayed_revisions(conn: sa.Connection, repaired: list[str])
     for diff in compare_metadata(migration_ctx, Base.metadata):
         if (diff[0][0] if isinstance(diff, list) else diff[0]).startswith("remove_"):
             continue
+        if diff[0] == "add_index" and diff[1].name in deferred:
+            continue
         description, names = _schema_gap_names(diff)
         if any(named.issuperset(names) for named in named_by_revision):
             gaps.append(description)
     return sorted(gaps)
 
 
-def _finish_repair_schema_check(engine: sa.Engine, repaired: list[str]) -> None:
+def _finish_repair_schema_check(engine: sa.Engine, repaired: list[str], deferred: set[str]) -> None:
     with engine.begin() as conn:
-        gaps = _schema_gaps_in_replayed_revisions(conn, repaired)
+        gaps = _schema_gaps_in_replayed_revisions(conn, repaired, deferred)
         if gaps:
             raise RuntimeError(
                 f"The repair of renumbered revision(s) {', '.join(repaired)} left the schema short of what those "
@@ -1177,9 +1276,9 @@ def _finish_repair_schema_check(engine: sa.Engine, repaired: list[str]) -> None:
 
 def _finish_pending_repair_schema_check(engine: sa.Engine) -> None:
     with engine.connect() as conn:
-        repaired = _repairs_awaiting_schema_check(conn)
+        repaired, deferred = _pending_repair_marker(conn)
     if repaired:
-        _finish_repair_schema_check(engine, repaired)
+        _finish_repair_schema_check(engine, repaired, deferred)
 
 
 def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
@@ -1230,13 +1329,17 @@ def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
     config = _alembic_config()
     script = ScriptDirectory.from_config(config)
     with engine.begin() as conn:
+        already_repaired, deferred = _pending_repair_marker(conn)
         for rev_id in apply_ids:
+            module = script.get_revision(rev_id).module
             migration_ctx = MigrationContext.configure(conn, environment_context=EnvironmentContext(config, script))
-            _run_revision_skipping_existing_objects(migration_ctx, rev_id, script.get_revision(rev_id).module.upgrade)
+            _run_revision_skipping_existing_objects(
+                migration_ctx, rev_id, _upgrade_recording_deferred_indexes(module, deferred)
+            )
 
-        repaired = [*_repairs_awaiting_schema_check(conn), current]
+        repaired = [*already_repaired, current]
         conn.execute(
-            sa.text(f"COMMENT ON TABLE alembic_version IS '{_REPAIR_AWAITS_SCHEMA_CHECK}{' '.join(repaired)}'")
+            sa.text(f"COMMENT ON TABLE alembic_version IS '{_pending_repair_marker_text(repaired, deferred)}'")
         )
         result = conn.execute(
             sa.text("UPDATE alembic_version SET version_num = :new WHERE version_num = :old"),

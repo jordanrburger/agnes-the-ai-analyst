@@ -13,6 +13,7 @@ from connectors.sharepoint import graph_client
 from connectors.sharepoint.access import memberships, walk
 from connectors.sharepoint.access.enumerate import EnumerationInvalid
 from connectors.sharepoint.access.http import AccessHttp
+from connectors.sharepoint.content_delta import first_listing_cursor
 from connectors.sharepoint.settings import SharePointSettings
 from src.repositories import corpus_files_repo, sharepoint_acl_repo, sharepoint_memberships_repo
 from tests.db_pg.test_graph_audience import (  # noqa: F401
@@ -172,9 +173,11 @@ def _rows(engine, sql: str) -> list[tuple]:
         return [tuple(r) for r in conn.execute(sa.text(sql))]
 
 
-def _run_walk(connection_id: str, drive_id: str, *, budget_s: float | None = None) -> dict:
+def _run_walk(connection_id: str, drive_id: str, *, budget_s: float | None = None, first_listing: bool = False) -> dict:
     while True:
-        outcome = asyncio.run(walk.run_walk_slice(connection_id, drive_id, budget_s=budget_s))
+        outcome = asyncio.run(
+            walk.run_walk_slice(connection_id, drive_id, budget_s=budget_s, first_listing=first_listing)
+        )
         if outcome.done:
             return outcome.summary
 
@@ -215,6 +218,40 @@ def test_walk_writes_sets_bindings_and_exclusions(graph, pg_env):  # noqa: F811
     assert _rows(pg_env, "SELECT delta_status, acl_cursor IS NOT NULL, site_id FROM sp_drives") == [
         ("ok", True, SITE_ID)
     ]
+
+
+def test_a_first_listing_walk_that_resumes_a_leftover_checkpoint_still_prepares_the_content_stream(graph, pg_env):  # noqa: F811
+    graph.page_size = 1
+    assert not asyncio.run(walk.run_walk_slice("conn1", DRIVE, budget_s=0)).done
+    _run_walk("conn1", DRIVE, first_listing=True)
+    assert _rows(pg_env, "SELECT content_cursor, content_read_at IS NOT NULL FROM sp_drives") == [
+        (first_listing_cursor(DRIVE), True)
+    ]
+
+
+@pytest.mark.parametrize(("first_listing", "content_jobs"), [(False, 0), (True, 1)])
+def test_the_walk_job_prepares_the_first_listing_and_queues_the_content_delta_only_when_asked(
+    graph,  # noqa: F811
+    pg_env,  # noqa: F811
+    first_listing,
+    content_jobs,
+):
+    from app.coordination.factory import reset_coordination_for_tests
+    from app.worker import kinds_sharepoint_access as kinds
+    from app.worker.registry import Deferred
+    from src.repositories import source_connections_repo
+
+    source_connections_repo().create(id="conn1", name="sp", source_type="sharepoint", config=CONFIG)
+    reset_coordination_for_tests()
+    payload = {"connection_id": "conn1", "drive_id": DRIVE, **({"first_listing": True} if first_listing else {})}
+    result = kinds.run_sp_acl_walk(payload)
+    while isinstance(result, Deferred):
+        result = kinds.run_sp_acl_walk(payload)
+    assert result["status"] == "ok"
+    assert _rows(pg_env, "SELECT content_cursor, content_read_at IS NOT NULL FROM sp_drives") == [
+        (first_listing_cursor(DRIVE) if first_listing else "https://graph/delta-link", first_listing)
+    ]
+    assert _rows(pg_env, "SELECT count(*) FROM jobs WHERE kind = 'sp-content-delta'") == [(content_jobs,)]
 
 
 def test_walk_without_shared_on_root_fails_and_keeps_earlier_data(graph, pg_env):  # noqa: F811

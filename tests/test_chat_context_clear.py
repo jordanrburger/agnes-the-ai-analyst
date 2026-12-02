@@ -153,18 +153,6 @@ def test_only_messages_after_the_last_divider_survive():
     }
 
 
-def test_a_fresh_engine_period_gets_a_new_key_and_no_seed(tmp_path, monkeypatch):
-    from app.chat import runtime_handoff
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    chat_id = "0b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6a"
-    runtime_handoff.start_fresh_engine_period(chat_id)
-    first = runtime_handoff.engine_chat_key(chat_id)
-    runtime_handoff.start_fresh_engine_period(chat_id)
-    assert runtime_handoff.engine_chat_key(chat_id) not in (chat_id, first)
-    assert not runtime_handoff.engine_seed_pending(chat_id)
-
-
 def test_clear_is_refused_while_a_queued_turn_has_not_finished(manager: ChatManager):
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
@@ -270,7 +258,7 @@ def test_clear_preserves_a_native_executor_until_retirement_is_verified(manager:
     asyncio.run(_run())
 
 
-def test_a_topic_turn_never_merges_follow_ups(manager: ChatManager):
+def test_agent_conversation_turns_merge_follow_ups_but_agent_runs_do_not(manager: ChatManager):
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
@@ -278,10 +266,23 @@ def test_a_topic_turn_never_merges_follow_ups(manager: ChatManager):
         await _wait_until(lambda: s.id in manager._live and any(e.sink is ws for e in manager._live[s.id].sinks))
         live = manager._live[s.id]
         with patch("app.switches.switch_value", return_value=True):
-            assert manager._follow_up_mergeable(live, "t1") is True
-            topic = MagicMock(agent_thread="topic")
-            with patch.object(manager._repo, "get_session", return_value=topic):
-                assert manager._follow_up_mergeable(live, "t1") is False
+            for thread in (None, "main", "topic"):
+                with patch.object(manager._repo, "get_session", return_value=MagicMock(agent_thread=thread)):
+                    assert manager._follow_up_mergeable(live, "t1") is True
+            manager.expect_run(s.id, "t2", "run-1")
+            assert manager._follow_up_mergeable(live, "t2") is False
+        with patch("app.switches.switch_value", return_value=False):
+            assert manager._follow_up_mergeable(live, "t1") is False
         attach.cancel()
 
     asyncio.run(_run())
+
+
+def test_the_workflow_designer_clears_whatever_the_switch_says():
+    from app.chat.context_clear import clear_allowed, is_clear_command
+
+    with _switch(False):
+        assert clear_allowed("workflow-designer") and is_clear_command(" /clear ", "workflow-designer")
+        assert not clear_allowed(None) and not is_clear_command("/clear")
+    with _switch(True):
+        assert clear_allowed(None)

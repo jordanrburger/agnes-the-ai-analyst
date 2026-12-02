@@ -69,6 +69,7 @@ export function ConnectSection({
         <McpConnect
           key={initialTool ?? ''}
           brand={brand}
+          brandShort={brandShort}
           agents={data.agents}
           initialTool={initialTool}
           onPick={markSeen}
@@ -87,9 +88,9 @@ export function ConnectSection({
       <UrlTabs
         label="Choose how to set up"
         source={{ hash: true }}
-        defaultTab={data.mcp_connector_ui ? 'connect' : 'cli'}
+        defaultTab="connect"
         keepMounted
-        tabs={data.mcp_connector_ui ? [mcp, cli] : [cli]}
+        tabs={[mcp, cli]}
       />
     </section>
   )

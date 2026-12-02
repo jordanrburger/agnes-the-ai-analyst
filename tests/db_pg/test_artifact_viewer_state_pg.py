@@ -46,6 +46,8 @@ class FakeLive:
         second = {"name": "tickets", "refreshed_at": None, "over": "fetches", "complete": False}
         if who in self.cached:
             first.update(self.cached[who])
+            if who == BOB:
+                first["missing_columns"] = {"sales": ["amount"], "crm": ["amount"]}
             second["refusal"] = {
                 "kind": "needs_connection",
                 "source": "Linear",
@@ -187,6 +189,7 @@ def _per_reader_absent(body: dict) -> None:
     assert body["refreshed_at"] is None
     assert body["last_error"] is None
     assert body["refusals"] == []
+    assert body["missing_columns"] == []
     assert body["can_refresh"] is False
     assert body["next_allowed_at"] is None
 
@@ -228,6 +231,8 @@ def test_two_readers_each_get_only_their_own_state_and_only_a_manager_gets_the_r
     carol = _status(world, artifact, CAROL)
     assert bob.json()["refreshed_at"] == BOB_REFRESHED
     assert carol.json()["refreshed_at"] == CAROL_REFRESHED
+    missing = [{"query": "revenue", "column": column} for column in ("sales.amount", "crm.amount")]
+    assert (bob.json()["missing_columns"], carol.json()["missing_columns"]) == (missing, [])
     assert CAROL_REFRESHED not in bob.text and BOB_REFRESHED not in carol.text
     assert _status(world, artifact, CAROL, version=2).json()["readers_note"]
     assert _status(world, artifact, BOB, version=2).json()["readers_note"] is None
@@ -361,6 +366,7 @@ def test_the_roster_lists_only_shown_readers_to_a_person_in_their_own_session(wo
     monkeypatch.setattr("app.artifacts.presence_hub.hub", lambda: types.SimpleNamespace(rooms=rooms))
     artifact_viewer_state._ROSTER_AUDIT.reset()
     url = f"/api/artifacts/{artifact['id']}/presence"
+    seen = world.client.get(f"/api/artifacts/{artifact['id']}", headers=world.tokens[BOB]).json()["head_version"]
 
     first = world.client.get(url, params={"version": 1}, headers=world.tokens[BOB])
     assert first.status_code == 200, first.text
@@ -369,6 +375,7 @@ def test_the_roster_lists_only_shown_readers_to_a_person_in_their_own_session(wo
         "visibility": "unset",
         "count": 1,
         "people": [{"u": "k1", "name": "Carol", "colour": "#123456"}],
+        "head_version": seen,
     }
     assert first.headers["cache-control"] == NO_STORE
     world.client.get(url, params={"version": 1}, headers=world.tokens[BOB])
@@ -376,7 +383,7 @@ def test_the_roster_lists_only_shown_readers_to_a_person_in_their_own_session(wo
     assert len([r for r in rows if r.get("user_id") == BOB]) == 1
 
     pat = world.client.get(url, params={"version": 1}, headers=_pat(BOB)).json()
-    assert pat == {"enabled": False, "visibility": "unset", "count": 0, "people": []}
+    assert pat == {"enabled": False, "visibility": "unset", "count": 0, "people": [], "head_version": seen}
     assert world.client.get(url, params={"version": 1}, headers=world.tokens[STRANGER]).status_code == 404
     world.switches["artifact_live_cursors"] = False
     assert world.client.get(url, params={"version": 1}, headers=world.tokens[BOB]).json()["enabled"] is False
@@ -427,3 +434,93 @@ def test_the_viewer_payload_carries_the_status_bar_settings_as_currently_configu
     assert second == {"draft_mode": "badge", "expiry_warning_days": 21}
     comments = world.client.get(f"/api/artifacts/{artifact['id']}/comments", headers=world.tokens[BOB]).json()
     assert isinstance(comments["page_passages"], bool)
+
+
+def _live_status(world, artifact: dict, who: str | None = None, *, headers: dict | None = None, **params):
+    return world.client.get(
+        f"/api/artifacts/{artifact['id']}/live-data-status",
+        params=params or None,
+        headers=headers if headers is not None else world.tokens[who],
+    )
+
+
+def _scope(body: dict) -> tuple:
+    return body["scope"], body["reason"]
+
+
+def test_r9_agent_data_status_needs_only_artifacts_and_says_whose_numbers_it_reports(world):
+    artifact = _artifact(world)
+    world.switches["artifact_viewer"] = False
+    world.live.cached[BOB].update(
+        row_count=3, result_duration_ms=2000, last_attempt_duration_ms=60000, last_attempt_status="failed"
+    )
+
+    own = _live_status(world, artifact, BOB, version=1)
+    assert own.status_code == 200, own.text
+    assert own.headers["cache-control"] == NO_STORE
+    body = own.json()
+    assert _scope(body) == ("personal", None)
+    revenue, tickets = body["queries"]
+    assert (revenue["name"], revenue["state"], revenue["row_count"]) == ("revenue", "ready", 3)
+    assert tickets["state"] == "refused" and tickets["refusal_kind"] == "needs_connection"
+    timing = (revenue["result_duration_ms"], revenue["last_attempt_duration_ms"], revenue["last_attempt_status"])
+    assert timing == (2000, 60000, "failed")
+    assert revenue["error"]["code"] == "refresh_failed"
+    assert "ACME-42" not in own.text and "secret_value" not in own.text
+
+    pat = _live_status(world, artifact, headers=_pat(BOB), version=1).json()
+    assert _scope(pat) == ("none", "not_observable_to_this_credential") and pat["queries"] == []
+    _as_principal(world, _agent(BOB, artifact["id"]))
+    try:
+        agent = world.client.get(f"/api/artifacts/{artifact['id']}/live-data-status", params={"version": 1})
+    finally:
+        from app.auth.dependencies import get_current_user
+
+        world.client.app.dependency_overrides.pop(get_current_user, None)
+    assert agent.status_code == 200, agent.text
+    assert _scope(agent.json()) == ("none", "not_observable_to_this_credential")
+
+    assert _scope(_live_status(world, artifact, OWNER, version=1).json()) == ("personal", "no_kept_result")
+    assert _scope(_live_status(world, artifact, BOB, version=2).json()) == ("none", "held")
+    assert _live_status(world, artifact, BOB).status_code == 200
+    assert _live_status(world, artifact, STRANGER, version=1).status_code == 404
+
+
+def test_r9_a_token_reads_the_shared_state_and_never_run_differs_from_not_observable(world, monkeypatch):
+    artifact = _artifact(world)
+    _sql("UPDATE artifacts SET data_mode = 'shared' WHERE id = :id", id=artifact["id"])
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda *a, **k: None)
+
+    response = _live_status(world, artifact, headers=_pat(BOB), version=2)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert _scope(body) == ("shared", "never_run")
+    assert [q["state"] for q in body["queries"]] == ["not_run", "not_run"]
+    assert world.live.calls[-1][1] is None
+
+
+def test_a_version_whose_data_is_not_served_is_never_labelled_with_the_served_numbers(world, monkeypatch):
+    artifact = _artifact(world)
+    _sql("UPDATE artifacts SET data_mode = 'shared' WHERE id = :id", id=artifact["id"])
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda *a, **k: None)
+    pat = _pat(BOB)
+    calls = len(world.live.calls)
+
+    old = _live_status(world, artifact, headers=pat, version=1)
+    assert old.status_code == 200, old.text
+    body = old.json()
+    assert _scope(body) == ("none", "version_not_current")
+    assert (body["version"], body["served_version"], body["queries"]) == (1, 2, [])
+    assert len(world.live.calls) == calls
+
+    current = _live_status(world, artifact, headers=pat).json()
+    assert (current["version"], current["served_version"], current["scope"]) == (2, 2, "shared")
+
+
+def test_r13_agent_data_status_is_gone_with_artifacts_off(world, monkeypatch):
+    artifact = _artifact(world)
+    monkeypatch.setattr("app.artifacts.access.artifacts_enabled", lambda: False)
+    response = _live_status(world, artifact, BOB, version=1)
+    assert response.status_code == 404
+    assert response.json()["detail"]["error"] == "artifacts_disabled"
+    assert response.headers["cache-control"] == NO_STORE

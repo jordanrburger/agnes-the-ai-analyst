@@ -8,6 +8,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 
+@pytest.fixture(autouse=True)
+def self_confirmed_elevation(monkeypatch):
+    monkeypatch.setattr("app.api.cli_auth.elevation_mode", lambda: "self")
+
+
 @pytest.fixture
 def admin_client(tmp_path, monkeypatch, shared_app):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -170,3 +175,40 @@ def test_artifact_credentials_minted_with_a_rescoped_token_end_with_the_first_pa
 
     assert not origin_credential_live(origin, admin)
     assert not _binding_holds({"bnd": binding}, admin["id"])
+
+
+def test_an_elevation_needs_a_browser_approval_for_its_minutes(admin_client, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+    from tests._pkce import loopback_query, new_pkce, start_body
+
+    monkeypatch.setattr("app.api.cli_auth.elevation_mode", lambda: "browser")
+    client, admin = admin_client
+    client.cookies.clear()
+    parent = {"Authorization": f"Bearer {_mint_pat(admin, 'cli-login')}"}
+    session = {"Authorization": f"Bearer {create_access_token(admin['id'], admin['email'])}"}
+    rescope = "/cli/auth/rescope-surface"
+
+    assert client.post(rescope, json={"ttl_minutes": 1}, headers=parent).status_code == 422
+    unconfirmed = client.post(rescope, json={"ttl_minutes": 60}, headers=parent)
+    assert unconfirmed.status_code == 403
+    assert unconfirmed.json()["detail"]["code"] == "elevation_needs_browser"
+    assert client.post(rescope, json={}, headers=parent).status_code == 403
+
+    verifier, challenge = new_pkce()
+    approved = client.post("/cli/auth/start", json={**start_body(challenge), "elevate_minutes": 60}, headers=session)
+    assert approved.status_code == 200, approved.text
+    code = loopback_query(approved.json()["redirect_url"])["code"]
+    confirmation = {"code": code, "code_verifier": verifier}
+
+    assert client.post(rescope, json={"ttl_minutes": 30, **confirmation}, headers=parent).status_code == 400
+    assert client.post("/cli/auth/exchange", json={**confirmation, "name": "x"}).status_code == 400
+    resp = client.post(rescope, json={"ttl_minutes": 60, **confirmation}, headers=parent)
+
+    assert resp.status_code == 200, resp.text
+    left = datetime.fromisoformat(resp.json()["expires_at"]) - datetime.now(UTC)
+    assert timedelta(minutes=59) < left <= timedelta(minutes=60)
+    row = access_token_repo().get_by_id(resp.json()["token_id"])
+    assert (row["surface"], row["name"]) == ("all", "Agnes CLI (elevated, 60 min)")
+    assert client.get("/api/me", headers={"Authorization": f"Bearer {resp.json()['token']}"}).status_code == 200
+    assert client.post(rescope, json={"ttl_minutes": 60, **confirmation}, headers=parent).status_code == 400

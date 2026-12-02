@@ -125,6 +125,7 @@ class ConversationExportRepoBundle:
     users: Any
     content_mode: str
     anonymizer: Callable[[str], str] | None = None
+    message_view: Callable[[str, list[Any]], tuple[list[Any], dict[str, Any]]] | None = None
     #: Cache of email -> resolved user_id, filled in as sessions are
     #: processed (a page rarely spans more than a handful of distinct
     #: owners, so this reduces the resolution from O(sessions) calls to
@@ -207,6 +208,8 @@ def _pseudonymize_parts(parts: list[dict] | None, fn: Callable[[str], str]) -> l
         p = dict(part)
         if p.get("type") == "text" and isinstance(p.get("text"), str):
             p["text"] = fn(p["text"]) if p["text"] else p["text"]
+        elif p.get("type") == "continued_from" and isinstance(p.get("source_title"), str):
+            p["source_title"] = fn(p["source_title"]) if p["source_title"] else p["source_title"]
         elif p.get("type") == "tool":
             if "args" in p:
                 p["args"] = _walk_strings(p["args"], fn)
@@ -585,7 +588,9 @@ def build_conversation_record(
                 "created_at": created_at_iso,
                 "parts": transformed_parts,
                 "by_other_person": _by_other_person(m.get("sender_email"), owner_email),
+                "by_agent": bool(m.get("sender_agent_id")),
                 "author_user_id": _author_user_id(m.get("sender_email"), owner_email, author_id_of),
+                "copied_from_message_id": m.get("copied_from_message_id"),
             }
         )
         if raw_parts:
@@ -736,6 +741,18 @@ def _routed_export_calls(repo: Any, session_id: str, messages: list[dict], calls
     return {**calls, "routed_cost_complete": complete}
 
 
+def _shown_feedback(rows: list[Any], hidden: dict[str, Any]) -> list[Any]:
+    if not hidden:
+        return rows
+    return [{**row, "comment": None} for row in rows]
+
+
+def _viewed(bundle: ConversationExportRepoBundle, session_id: str, rows: list[Any]) -> tuple[list[Any], dict[str, Any]]:
+    if bundle.message_view is None:
+        return rows, {}
+    return bundle.message_view(session_id, list(rows))
+
+
 def iter_conversations(
     repo_bundle: ConversationExportRepoBundle,
     *,
@@ -746,6 +763,7 @@ def iter_conversations(
     agent_id: str | None = None,
     limit: int = 200,
     cursor: str | None = None,
+    typed_only: bool = False,
 ) -> tuple[list[dict[str, Any]], str | None, list[tuple[datetime, str]]]:
     """One page of conversation-corpus records, newest-cursor-forward.
 
@@ -810,7 +828,8 @@ def iter_conversations(
             "agent_id": row.get("agent_id"),
             "user_id": _resolve_user_id(repo_bundle, row.get("user_email")),
         }
-        messages = _messages_to_dicts(messages_by_session.get(sid, []))
+        shown, hidden = _viewed(repo_bundle, sid, messages_by_session.get(sid, []))
+        messages = _messages_to_dicts(_typed(shown) if typed_only else shown)
         calls = None
         if sid in totals_by_session:
             calls = {**totals_by_session[sid], **statuses_by_session.get(sid, {})}
@@ -819,20 +838,26 @@ def iter_conversations(
             session_view,
             messages,
             calls,
-            feedback_by_session.get(sid, []),
+            _shown_feedback(feedback_by_session.get(sid, []), hidden),
             memories_by_session.get(sid, []),
             content_mode=repo_bundle.content_mode,
             anonymizer=repo_bundle.anonymizer,
             owner_email=row.get("user_email"),
             author_id_of=authors,
         )
-        records.append(record)
+        records.append({**record, **hidden})
     return records, next_cursor, keys
+
+
+def _typed(messages: list[Any]) -> list[Any]:
+    return [m for m in messages if not getattr(m, "copied_from_message_id", None)]
 
 
 def records_for_session_ids(
     repo_bundle: ConversationExportRepoBundle,
     session_ids: Sequence[str],
+    *,
+    typed_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Records for an explicit list of session ids, built through the exact
     same bulk reads + :func:`build_conversation_record` call as
@@ -897,7 +922,8 @@ def records_for_session_ids(
             "agent_id": getattr(session, "agent_id", None),
             "user_id": _resolve_user_id(repo_bundle, getattr(session, "user_email", None)),
         }
-        messages = _messages_to_dicts(messages_by_session.get(sid, []))
+        shown, hidden = _viewed(repo_bundle, sid, messages_by_session.get(sid, []))
+        messages = _messages_to_dicts(_typed(shown) if typed_only else shown)
         calls = None
         if sid in totals_by_session:
             calls = {**totals_by_session[sid], **statuses_by_session.get(sid, {})}
@@ -906,14 +932,14 @@ def records_for_session_ids(
             session_view,
             messages,
             calls,
-            feedback_by_session.get(sid, []),
+            _shown_feedback(feedback_by_session.get(sid, []), hidden),
             memories_by_session.get(sid, []),
             content_mode=repo_bundle.content_mode,
             anonymizer=repo_bundle.anonymizer,
             owner_email=getattr(session, "user_email", None),
             author_id_of=authors,
         )
-        records.append(record)
+        records.append({**record, **hidden})
     return records
 
 

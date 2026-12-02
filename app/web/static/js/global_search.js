@@ -278,6 +278,18 @@
         query
       );
       if (artifactRows.length) groups.push({ label: "Artifacts", rows: artifactRows, tagless: true });
+      const brainRows = titleFirst(
+        (server.brain || []).map((a) => ({
+          key: "brain:" + a.id,
+          icon: "artifact",
+          title: a.title || "Untitled page",
+          sub: plainText(a.search_snippet) || "",
+          where: "Brain page",
+          href: "/artifacts/" + encodeURIComponent(a.id),
+        })),
+        query
+      );
+      if (brainRows.length) groups.push({ label: "Brain", rows: brainRows, tagless: true });
       const libraryRows = titleFirst(
         (server.library || []).map((item) => ({
           key: "library:" + item.row.key,
@@ -327,6 +339,7 @@
   let askContext = null;
   const canArtifacts = dialog.dataset.canArtifacts === "1";
   const canAgents = dialog.dataset.canAgents === "1";
+  const canBrain = canArtifacts && dialog.dataset.brainPages === "1";
   const wantsTopics = dialog.dataset.knowledge === "1";
   const wantsLibrarySections = dialog.dataset.librarySections === "1";
   const pages = readJSON("agnes-search-pages");
@@ -360,6 +373,7 @@
   let chats = [];
   let libraryPages = [];
   let libraryPromise = null;
+  let appPages = [];
   let agents = [];
   let topics = [];
   let topicsPromise = null;
@@ -443,6 +457,34 @@
     return libraryPromise;
   }
 
+  function appMenuPages(data) {
+    const out = [];
+    ((data && data.sections) || []).forEach((section) => {
+      if (!section || !section.label) return;
+      (section.items || []).forEach((page) => {
+        if (!page || !page.label || !page.href) return;
+        out.push({
+          label: section.label + " › " + page.label,
+          href: page.href,
+          where: "Page",
+          keywords: section.app_name || "",
+          sub: "",
+        });
+      });
+    });
+    return out;
+  }
+
+  function loadAppPages() {
+    return getJSON("/api/app-menu")
+      .then((data) => {
+        appPages = appMenuPages(data);
+      })
+      .catch(() => {
+        appPages = [];
+      });
+  }
+
   function runServerSearch(query) {
     if (controller) controller.abort();
     controller = "AbortController" in window ? new AbortController() : null;
@@ -452,7 +494,7 @@
     server = emptyServer();
     server.query = query;
     server.pending = true;
-    const got = { knowledge: [], library: null, artifacts: [] };
+    const got = { knowledge: [], library: null, artifacts: [], brain: [] };
     const knowledgeTooLong = Array.from(query).length > KNOWLEDGE_MAX_CHARS;
     const tasks = [
       getJSON("/api/library?query=" + q + "&limit=30", signal).then((data) => {
@@ -473,6 +515,13 @@
         })
       );
     }
+    if (canBrain) {
+      tasks.push(
+        getJSON("/api/artifacts?origin=brain&q=" + q + "&limit=5&include_trashed=false", signal).then((data) => {
+          got.brain = ((data && data.data) || []).filter((a) => a && a.id);
+        })
+      );
+    }
     Promise.allSettled(tasks).then((results) => {
       if (mine !== generation) return;
       server = {
@@ -483,6 +532,7 @@
         knowledge: got.knowledge.filter((hit) => KNOWLEDGE_LABELS[hit.type] && knowledgeHref(hit)),
         library: libraryMatches(got.library, got.knowledge, query),
         artifacts: got.artifacts,
+        brain: got.brain,
       };
       render();
     });
@@ -533,7 +583,7 @@
       admin: inAdmin,
       canChat: canChat,
       askLabel: askLabel,
-      pages: pages.concat(libraryPages),
+      pages: pages.concat(libraryPages, appPages),
       chats: chats,
       agents: agents,
       topics: topics,
@@ -645,6 +695,11 @@
     const question = helper && askContext ? helper.withContext(text, askContext) : text;
     try {
       sessionStorage.setItem("agnes.home.ask", JSON.stringify({ text: question, files: 0, at: Date.now(), send: true }));
+      if (window.location.pathname !== "/chat" && typeof window.agnesNavigateInApp === "function" && window.agnesNavigateInApp("/chat")) {
+        close();
+        setBeam("off");
+        return;
+      }
       window.location.assign("/chat");
     } catch (e) {
       window.location.assign("/chat?q=" + encodeURIComponent(question));
@@ -758,7 +813,7 @@
   function choose(index) {
     const row = rows[index];
     if (!row) return;
-    if (unified && row.ask) {
+    if (row.ask) {
       askNow(row.askText || row.title);
       return;
     }
@@ -804,7 +859,7 @@
     syncBeam();
     render();
     if (input.value.trim()) scheduleServer();
-    Promise.all([loadChats(), loadAgents(), loadLibrarySections(), loadTopics()]).then(() => {
+    Promise.all([loadChats(), loadAgents(), loadLibrarySections(), loadTopics(), loadAppPages()]).then(() => {
       if (dialog.open) render();
     });
   }

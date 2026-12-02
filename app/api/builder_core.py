@@ -113,7 +113,7 @@ def _fence_re(fence: str) -> re.Pattern[str]:
 def extract_fenced_json(text: str, fence: str) -> tuple[dict[str, Any] | None, str]:
     """The FIRST ```<fence> block as a JSON object, and the text without it.
 
-    The engine-backed builders' patch channel: the model ends a configuring
+    The chat builders' patch channel: the model ends a configuring
     reply with a fenced block, the same contract shape as ``next_actions``.
     Model output is untrusted, so a block that is not valid JSON, or is JSON
     but not an object, is dropped (logged at warning) and the prose still

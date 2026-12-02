@@ -41,6 +41,7 @@ from typing import Optional
 
 import typer
 
+from cli.auth_errors import emit_setup_401
 from cli.client import api_get, api_post
 from cli.config import _config_dir
 from cli.error_render import render_error
@@ -89,19 +90,7 @@ def probe_status(server_url: str, token: str) -> Optional[StatusInfo]:
         # error by a Claude Code session running `agnes init`.
         return None
     if resp.status_code == 401:
-        typer.echo(
-            render_error(
-                401,
-                {
-                    "detail": {
-                        "kind": "auth_failed",
-                        "hint": f"Token expired or invalid — get a fresh one at {server_url}/setup",
-                    }
-                },
-            ),
-            err=True,
-        )
-        raise typer.Exit(1)
+        emit_setup_401(resp, server_url)
     if resp.status_code != 200:
         typer.echo(
             render_error(

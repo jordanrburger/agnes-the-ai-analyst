@@ -161,6 +161,51 @@ def test_auto_mode_returns_201_active_and_in_list_active(env):
     assert active[0]["activated_at"] is not None
 
 
+def test_the_agent_learns_on_its_next_turn_that_the_user_undid_a_note_it_saved_in_this_chat(env):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from app.chat.manager import ChatManager
+
+    session, agent = env["auto_session"], env["auto_agent"]
+    saved = (
+        env["client"]
+        .post(
+            f"/api/v1/sessions/{session}/memories",
+            json={"content": "Owner reports in EUR."},
+            headers=_auth(env["owner_token"]),
+        )
+        .json()
+    )
+    result = {"ok": True, "id": saved["id"], "status": saved["status"], "scope": "personal", "agent_id": agent}
+    part = {
+        "type": "tool",
+        "tool": "mcp__agnes__remember",
+        "args": {"content": "Owner reports in EUR."},
+        "result": json.dumps(result),
+    }
+    transcript = [SimpleNamespace(parts=[part])]
+    live = SimpleNamespace(chat_id=session, agent_id=agent, channel_seat=False, memory_notes_told={})
+    manager = SimpleNamespace()
+
+    def next_turn(text: str) -> str:
+        states = asyncio.run(ChatManager._memory_note_states(manager, live, transcript))
+        wire, told = ChatManager._with_memory_state_note(live, text, states)
+        live.memory_notes_told.update(told)
+        return wire
+
+    assert next_turn("hi") == "hi"
+    undone = env["client"].patch(
+        f"/api/v1/agents/{agent}/memories/{saved['id']}", json={"action": "undo"}, headers=_auth(env["owner_token"])
+    )
+    assert undone.status_code == 200, undone.text
+    wire = next_turn("what did you remember?")
+    assert f"(memory id={saved['id']}) was undone by the user" in wire
+    assert wire.endswith("what did you remember?")
+    assert next_turn("and now?") == "and now?"
+
+
 # ---------------------------------------------------------------------------
 # Guards (all modes)
 # ---------------------------------------------------------------------------

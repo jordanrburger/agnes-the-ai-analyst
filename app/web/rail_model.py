@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from app.instance_config import (
     get_artifacts_apps_merged_enabled,
+    get_connect_page_enabled,
     get_home_dashboard_enabled,
     get_instance_copyright,
     get_instance_logo_mark_svg,
@@ -25,6 +26,7 @@ from app.web.chrome_state import (
     admin_nav_visible_sections,
     admin_setup_rail,
     journey_rail,
+    with_waiting_decisions,
 )
 from app.web.look import look_next
 from app.web.nav_availability import onboarding_enabled
@@ -34,6 +36,7 @@ CAPABILITIES: tuple[str, ...] = (
     "can_chat",
     "can_notifications",
     "can_agent_profiles",
+    "can_people",
     "can_computers",
     "can_artifacts",
     "can_company_decisions",
@@ -45,6 +48,8 @@ CAPABILITIES: tuple[str, ...] = (
     "named_browse_destinations",
     "rail_library_bands",
     "knowledge_enabled",
+    "brain_pages",
+    "brain_autopilot",
     "can_workflows",
     "can_agent_conversations",
     "can_agent_topics",
@@ -91,12 +96,13 @@ def _section(section: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _admin_model(ctx: Mapping[str, Any], *, attention: bool) -> dict[str, Any]:
+    waiting = with_waiting_decisions(ctx) if attention else ctx
     return {
         "home": {"label": ADMIN_NAV_HOME["label"], "href": ADMIN_NAV_HOME["href"]},
         "sections": [_section(s) for s in admin_nav_visible_sections(ctx)],
         "docs": [{"label": d["label"], "href": d["href"]} for d in ADMIN_NAV_DOCS],
-        "attention": admin_nav_attention(ctx) if attention else {},
-        "hints": admin_nav_attention_hints(ctx) if attention else {},
+        "attention": admin_nav_attention(waiting) if attention else {},
+        "hints": admin_nav_attention_hints(waiting) if attention else {},
     }
 
 
@@ -182,6 +188,7 @@ def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, An
             **{key: bool(ctx.get(key)) for key in CAPABILITIES},
             "data_apps": data_apps_nav_enabled(),
             "onboarding": onboarding_enabled(),
+            "connect_page": get_connect_page_enabled(),
             "home_dashboard": get_home_dashboard_enabled(ctx.get("request")),
             "plugins_destination": bool(get_plugins_destination_enabled()),
             "apps_in_artifacts": bool(get_artifacts_apps_merged_enabled()),

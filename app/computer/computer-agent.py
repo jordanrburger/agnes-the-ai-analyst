@@ -17,6 +17,7 @@ OWNER_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 SCREEN_SIZE = "1280x800x24"
 SCREEN_READY_SECONDS = 10
 REAP_SECONDS = 5
+WALLPAPER = "/run/agnes-computer/wallpaper.png"
 
 
 class ScreenError(Exception):
@@ -65,6 +66,7 @@ class Screens:
                     raise ScreenError(503, "screen_display_failed")
                 time.sleep(0.1)
             spawn(["openbox"])
+            set_wallpaper(env)
             spawn(
                 ["x11vnc", "-display", display, "-forever", "-shared", "-nopw", "-localhost"]
                 + ["-rfbport", str(5900 + index), "-quiet", "-noxdamage"]
@@ -167,6 +169,21 @@ class Screens:
 
 
 SCREENS = Screens()
+
+
+def set_wallpaper(env) -> None:
+    try:
+        subprocess.run(
+            ["feh", "--no-fehbg", "--bg-fill", WALLPAPER],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def docker_ready() -> bool:

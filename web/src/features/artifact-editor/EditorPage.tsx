@@ -1,12 +1,13 @@
 import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouteContext } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { StateView } from '../../patterns'
 import { editorApi, KEYS, type WorkingCopy } from './api'
 import { prepare } from './document'
+import { embedsInViewer } from './host'
 import { LiveEditor } from './LiveEditor'
 import { RefusedView } from './RefusedView'
 
@@ -16,10 +17,12 @@ export function EditorPage({
   client,
   workingCopyId,
   userId,
+  stay = false,
 }: {
   client: ApiClient
   workingCopyId: string
   userId: string
+  stay?: boolean
 }) {
   const api = useMemo(() => editorApi(client), [client])
   const navigate = useNavigate()
@@ -55,7 +58,7 @@ export function EditorPage({
       />
     )
   }
-  return <Opened api={api} client={client} copy={copy.data} userId={userId} />
+  return <Opened api={api} client={client} copy={copy.data} userId={userId} stay={stay} />
 }
 
 function Opened({
@@ -63,14 +66,34 @@ function Opened({
   client,
   copy,
   userId,
+  stay,
 }: {
   api: ReturnType<typeof editorApi>
   client: ApiClient
   copy: WorkingCopy
   userId: string
+  stay: boolean
 }) {
   const prepared = useMemo(() => prepare(copy.markdown), [copy.markdown])
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const switches = useRouteContext({ from: '__root__' }).bootstrap.switches
+  const redirect = !stay && prepared.refusal === null && embedsInViewer(copy, switches)
+  useEffect(() => {
+    if (!redirect || !copy.artifact_id) return
+    const params = new URLSearchParams(window.location.search)
+    const space = params.get('space')
+    const spacePath = params.get('space_path')
+    void navigate({
+      to: '/artifacts/$artifact_id',
+      params: { artifact_id: copy.artifact_id },
+      search: {
+        edit: true,
+        ...(space ? { space, ...(spacePath ? { space_path: spacePath } : {}) } : {}),
+      },
+      replace: true,
+    } as never)
+  }, [redirect, copy.artifact_id, navigate])
   const discardUnsaved = prepared.refusal !== null && copy.revision === SEED_REVISION
   useEffect(() => {
     if (!discardUnsaved) return
@@ -79,6 +102,7 @@ function Opened({
       .then(() => queryClient.invalidateQueries({ queryKey: KEYS.mine }))
       .catch(() => undefined)
   }, [api, copy.id, discardUnsaved, queryClient])
+  if (redirect) return <StateView state="loading" message="Opening the editor" />
   if (prepared.refusal) return <RefusedView copy={copy} reason={prepared.refusal} />
   return (
     <LiveEditor

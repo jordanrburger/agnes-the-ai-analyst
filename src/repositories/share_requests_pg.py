@@ -18,9 +18,20 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.term_search import all_terms
+
 _VALID_STATUSES = frozenset({"pending", "approved", "rejected", "withdrawn"})
 _DECISIONS = frozenset({"approved", "rejected"})
 COVERED_NOTE = "Closed automatically: already shared with everyone"
+
+
+_SEARCH_FIELDS = (
+    "(SELECT concat_ws(' ', a.name, a.description) FROM agents a"
+    " WHERE share_requests.resource_type = 'agent' AND a.id = share_requests.resource_id)",
+    "(SELECT concat_ws(' ', e.title, e.name, e.description) FROM store_entities e"
+    " WHERE share_requests.resource_type = 'store_entity' AND e.id = share_requests.resource_id)",
+    "(SELECT concat_ws(' ', u.name, u.email) FROM users u WHERE u.id = share_requests.requested_by)",
+)
 
 
 class ShareRequestsPgRepository:
@@ -199,6 +210,7 @@ class ShareRequestsPgRepository:
         resource_id: str | None = None,
         limit: int = 100,
         skip: int = 0,
+        q: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """Admin queue listing, newest first. ``status`` defaults to every
         row when omitted (unlike the store-submissions sibling, there is no
@@ -219,6 +231,9 @@ class ShareRequestsPgRepository:
         if resource_id:
             clauses.append("resource_id = :rid")
             params["rid"] = resource_id
+        terms, term_params = all_terms(_SEARCH_FIELDS, q)
+        clauses += terms
+        params |= term_params
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
 
         with self._engine.connect() as conn:

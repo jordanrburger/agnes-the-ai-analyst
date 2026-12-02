@@ -236,7 +236,7 @@ processors:
     error_mode: ignore
     metrics:
       metric:
-        - IsMatch(resource.attributes["container.name"], "^agnes-(migrate|data-migrate|kai-agent-migrate|extract)-[0-9]+$")
+        - IsMatch(resource.attributes["container.name"], "^agnes-(migrate|data-migrate|extract)-[0-9]+$")
 
   transform/service:
     error_mode: ignore

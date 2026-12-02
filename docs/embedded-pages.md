@@ -5,7 +5,8 @@ Agnes refuses to be framed. Every response carries `X-Frame-Options: DENY` and
 (`app/middleware/security_headers.py`), because the admin and owner pages are
 the most valuable clickjacking target in the product.
 
-The Inbox pane and the Agents page are the places Agnes frames its own pages. A React page
+The Inbox pane, the workflow designer and the skill builder preview are the places Agnes
+frames its own pages. A React page
 renders natively in the pane and needs nothing from this document. An older
 Jinja page cannot, so it is framed, and each framed page is a reviewed
 exception listed in one place: `EMBEDDABLE_PAGES` in
@@ -201,9 +202,9 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
 - **Route:** `/chat`
 - **Who can open it:** anyone who may chat, as on the full page; a caller
   without chat access is redirected home inside the frame, which the host
-  detects and replaces with a plain message. The Agents page frames it with
-  `?agent=<id>` and optionally `&session=<id>` for an earlier conversation.
-  The Inbox frames it with `?session=<id>` when a notice links to a
+  detects and replaces with a plain message. The Agents page does not frame
+  it: it renders the same conversation component inline and keeps the last
+  four conversations mounted (TEAG-2452). The Inbox frames it with `?session=<id>` when a notice links to a
   conversation (an agent's question, a task that could not be finished), so
   the pane shows the conversation itself, not only the notice text.
 - **Actions:** the conversation itself: send, stop, start fresh, restore and
@@ -212,20 +213,16 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
   No HTML form posts.
 - **Links out:** every link leaves through the main window except the page's
   own. Opened standalone, `/chat?agent=<id>` and `/chat?session=<id>` for a
-  named agent redirect the main window to `/agents`, so the frame is the only
-  place a named agent's conversation renders.
+  named agent redirect the main window to `/agents`, so the Agents page is the
+  only place a named agent's conversation renders.
 - **Reviewed:** 2026-10-14. The rail is dropped, the conversation fills the
   frame and the agent panel opens as an overlay.
 - **Run cards:** scheduled and Run now results render in the conversation as
-  cards. The page posts `{type: "agnes:run-details", runId, inChat}` to the
-  parent when a card's top line is chosen (`inChat: true`) or when a run the
-  parent asked for is not in the conversation (`inChat: false`, the parent then
-  shows the whole run). It also sends `agnes:agent-panel-ready` once and asks the
-  parent to toggle its panel with `agnes:agent-panel`, and listens for `{type: "agnes:show-run",
-  runId}` from the parent (accepted only from the Agnes origin and its own
-  parent) to scroll to a card, opening the conversation that holds it first. The
-  same two names fire as window events (`agnes:run-details`,
-  `agnes:show-run`) on the standalone page. Cards read
+  cards. On the Agents page the inline conversation tells the page through
+  `AgentConversationHost` (`web/src/features/agent-conversation/host.ts`) when a
+  card's top line is chosen or a run the page asked for is not in the
+  conversation, and the page asks it to show a run the same way; there are no
+  frame messages. Standalone, Run details opens the run on the Agents page. Cards read
   `GET /api/chat/agents/{agent_ref}/runs` and Run again calls the schedule's
   existing Run now endpoint.
   The page script owns the data and where each card sits among the messages;

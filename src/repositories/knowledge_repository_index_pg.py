@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -10,18 +9,22 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.ingest.embeddings import BUILTIN_MODELS, builtin_dimension, builtin_model_key, vector_model_key
+from src.knowledge_repository import search_mirror
+from src.search.index_mirror import mirror_enabled, mirror_safely
 from src.knowledge_repository.privacy import scope_text
 from src.knowledge_repository.reader import SHARED, RepositoryReader
+from src.search.words import words
 
 _FTS_CONFIG = "simple"
 _MAX_TERMS = 8
 _CANDIDATE_CAP = 2000
-_EMBED_DIM = 384
+_RETIRE_TIMEOUT_MS = 30_000
 DAILY_ACTION_ITEMS_PATTERN = r"(^|/)action-items(/|-[0-9]{4}-[0-9]{2}-[0-9]{2}[^/]*$)"
 
 
 def _terms(query: str) -> list[str]:
-    return list(dict.fromkeys(re.findall(r"[a-z0-9]+", (query or "").lower())))[:_MAX_TERMS]
+    return list(dict.fromkeys(words(query)))[:_MAX_TERMS]
 
 
 def _like_prefix(prefix: str) -> str:
@@ -80,10 +83,11 @@ class KnowledgeRepositoryIndexPgRepository:
         links: list[tuple[str, str]],
     ) -> None:
         path = file["path"]
+        dim = builtin_dimension()
         for chunk in chunks:
             embedding = chunk.get("embedding")
-            if embedding is not None and len(embedding) != _EMBED_DIM:
-                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+            if embedding is not None and len(embedding) != dim:
+                raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
         with self._engine.begin() as conn:
             self._delete_paths(conn, user_id, [path])
             conn.execute(
@@ -134,9 +138,22 @@ class KnowledgeRepositoryIndexPgRepository:
                     ),
                     {"u": user_id, "f": path, "t": target, "x": text},
                 )
+            mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, [path]))
+
+    def sync_search_index(self, user_id: str) -> bool:
+        if not mirror_enabled():
+            return False
+        return search_mirror.sync_owner(self._engine, user_id)
+
+    def owners_out_of_sync_with_search_index(self, *, reader: RepositoryReader, limit: int) -> list[str]:
+        reader.require_relabel_sweep()
+        if not mirror_enabled():
+            return []
+        return search_mirror.owners_out_of_sync(self._engine, limit)
 
     def move_file(self, user_id: str, old_path: str, new_path: str, commit_sha: str) -> None:
         with self._engine.begin() as conn:
+            self._lock_files(conn, user_id, [old_path, new_path])
             self._delete_paths(conn, user_id, [new_path])
             params = {"u": user_id, "old": old_path, "new": new_path}
             conn.execute(
@@ -157,6 +174,8 @@ class KnowledgeRepositoryIndexPgRepository:
                 ),
                 params,
             )
+            mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, [old_path]), removal=True)
+            mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, [new_path]))
 
     def delete_files(self, user_id: str, paths: list[str]) -> None:
         if not paths:
@@ -169,17 +188,31 @@ class KnowledgeRepositoryIndexPgRepository:
             with self._engine.begin() as owned:
                 self.clear(user_id, conn=owned)
             return
+        self._lock_files(conn, user_id)
         for table in ("knowledge_repository_chunks", "knowledge_repository_links", "knowledge_repository_files"):
             conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": user_id})
+        mirror_safely(conn, "the notes", lambda: search_mirror.delete_owner(conn, user_id), removal=True)
 
     @staticmethod
-    def _delete_paths(conn: Any, user_id: str, paths: list[str]) -> None:
+    def _lock_files(conn: Any, user_id: str, paths: list[str] | None = None) -> None:
+        conn.execute(
+            sa.text(
+                "SELECT 1 FROM knowledge_repository_files WHERE user_id = :u "
+                "AND (CAST(:p AS text[]) IS NULL OR path = ANY(:p)) ORDER BY path FOR UPDATE"
+            ),
+            {"u": user_id, "p": None if paths is None else list(paths)},
+        )
+
+    @classmethod
+    def _delete_paths(cls, conn: Any, user_id: str, paths: list[str]) -> None:
+        cls._lock_files(conn, user_id, paths)
         params = {"u": user_id, "p": list(paths)}
         conn.execute(sa.text("DELETE FROM knowledge_repository_chunks WHERE user_id = :u AND path = ANY(:p)"), params)
         conn.execute(
             sa.text("DELETE FROM knowledge_repository_links WHERE user_id = :u AND from_path = ANY(:p)"), params
         )
         conn.execute(sa.text("DELETE FROM knowledge_repository_files WHERE user_id = :u AND path = ANY(:p)"), params)
+        mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, list(paths)), removal=True)
 
     def search_candidates(
         self,
@@ -189,6 +222,8 @@ class KnowledgeRepositoryIndexPgRepository:
         path_prefix: str | None = None,
         note_type: str | None = None,
     ) -> list[dict[str, Any]]:
+        from app.switches import switch_value
+
         user_id = reader.require_index_read()
         terms = _terms(query)
         if not terms:
@@ -207,14 +242,28 @@ class KnowledgeRepositoryIndexPgRepository:
         if note_type:
             filters += " AND f.type = :type"
             params["type"] = note_type
+        model = vector_model_key()
+        chunks = "knowledge_repository_chunks c"
+        embedding = "c.embedding"
+        vector_join = ""
+        if model is not None:
+            embedding = "COALESCE(v.embedding, CASE WHEN cardinality(c.embedding) = :vdim THEN c.embedding END)"
+            vector_join = " LEFT JOIN knowledge_repository_chunk_vectors v ON v.chunk_id = c.id AND v.model = :vmodel"
+            params.update({"vmodel": model, "vdim": BUILTIN_MODELS[model][1]})
+        if switch_value("knowledge_repository_search_index"):
+            chunks, index_params = search_mirror.chunk_source(builtin_model_key())
+            params.update(index_params)
+            filters += f" AND {search_mirror.LABEL_MATCHES}"
+            embedding = f"COALESCE(c.indexed_embedding, {embedding})"
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT c.id, c.path, c.path AS file_id, c.ordinal, c.section_path, c.text, c.embedding, "
+                        "SELECT c.id, c.path, c.path AS file_id, c.ordinal, c.section_path, c.text, "
+                        f"{embedding} AS embedding, "
                         "f.title, f.type, "
                         "f.kind, f.visibility, f.commit_sha, f.blob_sha "
-                        "FROM knowledge_repository_chunks c JOIN knowledge_repository_files f "
+                        f"FROM {chunks}{vector_join} JOIN knowledge_repository_files f "
                         "ON f.user_id = c.user_id AND f.path = c.path "
                         f"WHERE c.user_id = :u AND c.tsv @@ ({tsquery}){filters} "
                         f"ORDER BY ts_rank_cd(c.tsv, {tsquery}) DESC, c.id LIMIT :cap"
@@ -327,6 +376,172 @@ class KnowledgeRepositoryIndexPgRepository:
             ).all()
         return [row.user_id for row in rows]
 
+    def paths_with_other_embeddings(
+        self, *, reader: RepositoryReader, dimension: int, model: str | None = None
+    ) -> list[str]:
+        user_id = reader.require_indexer()
+        covered = ""
+        params: dict[str, Any] = {"u": user_id, "dim": dimension}
+        if model is not None:
+            covered = (
+                " AND NOT EXISTS (SELECT 1 FROM knowledge_repository_chunk_vectors v "
+                "WHERE v.chunk_id = c.id AND v.model = :model)"
+            )
+            params["model"] = model
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT path FROM knowledge_repository_chunks c WHERE user_id = :u "
+                    f"AND embedding IS NOT NULL AND cardinality(embedding) <> :dim{covered} ORDER BY path"
+                ),
+                params,
+            ).all()
+        return [row.path for row in rows]
+
+    @staticmethod
+    def _missing_clause(model: str) -> str:
+        return (
+            "(c.embedding IS NULL OR cardinality(c.embedding) <> :dim) AND c.text <> '' "
+            "AND NOT EXISTS (SELECT 1 FROM knowledge_repository_chunk_vectors v "
+            "WHERE v.chunk_id = c.id AND v.model = :model)"
+        )
+
+    def has_missing_embeddings(self, *, reader: RepositoryReader, model: str) -> bool:
+        reader.require_vector_state()
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        f"SELECT EXISTS (SELECT 1 FROM knowledge_repository_chunks c WHERE {self._missing_clause(model)})"
+                    ),
+                    {"dim": BUILTIN_MODELS[model][1], "model": model},
+                ).scalar()
+            )
+
+    def stored_models(self, *, reader: RepositoryReader) -> set[str]:
+        reader.require_vector_state()
+        found: set[str] = set()
+        with self._engine.connect() as conn:
+            for key, (_, dim) in BUILTIN_MODELS.items():
+                if conn.execute(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM knowledge_repository_chunks WHERE cardinality(embedding) = :dim) "
+                        "OR EXISTS (SELECT 1 FROM knowledge_repository_chunk_vectors WHERE model = :model)"
+                    ),
+                    {"dim": dim, "model": key},
+                ).scalar():
+                    found.add(key)
+        return found
+
+    def drop_retired_vectors(self, *, reader: RepositoryReader, keep_model: str, limit: int) -> int:
+        reader.require_vector_state()
+        dim = BUILTIN_MODELS[keep_model][1]
+        retired = (
+            "o.model <> :model AND (EXISTS (SELECT 1 FROM knowledge_repository_chunk_vectors k "
+            "WHERE k.chunk_id = o.chunk_id AND k.model = :model) OR EXISTS (SELECT 1 FROM "
+            "knowledge_repository_chunks c WHERE c.id = o.chunk_id AND cardinality(c.embedding) = :dim))"
+        )
+        superseded = (
+            "c.embedding IS NOT NULL AND cardinality(c.embedding) <> :dim AND EXISTS (SELECT 1 FROM "
+            "knowledge_repository_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model)"
+        )
+        removed = 0
+        while removed < limit:
+            room = limit - removed
+            with self._engine.begin() as conn:
+                conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
+                params = {"model": keep_model, "dim": dim, "room": room}
+                candidates = list(
+                    conn.execute(
+                        sa.text(
+                            "(SELECT o.chunk_id FROM knowledge_repository_chunk_vectors o "
+                            f"WHERE {retired} ORDER BY o.chunk_id LIMIT :room) "
+                            "UNION (SELECT c.id FROM knowledge_repository_chunks c "
+                            f"WHERE {superseded} ORDER BY c.id LIMIT :room)"
+                        ),
+                        params,
+                    ).scalars()
+                )
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM knowledge_repository_files f WHERE EXISTS (SELECT 1 FROM "
+                        "knowledge_repository_chunks c WHERE c.id = ANY(:ids) AND c.user_id = f.user_id "
+                        "AND c.path = f.path) ORDER BY f.user_id, f.path FOR UPDATE"
+                    ),
+                    {"ids": candidates},
+                )
+                handled = list(
+                    conn.execute(
+                        sa.text(
+                            "DELETE FROM knowledge_repository_chunk_vectors WHERE ctid IN (SELECT o.ctid FROM "
+                            f"knowledge_repository_chunk_vectors o WHERE o.chunk_id = ANY(:ids) AND {retired} "
+                            "LIMIT :room) RETURNING chunk_id"
+                        ),
+                        {**params, "ids": candidates},
+                    ).scalars()
+                )
+                if len(handled) < room:
+                    handled += conn.execute(
+                        sa.text(
+                            "UPDATE knowledge_repository_chunks SET embedding = NULL WHERE ctid IN "
+                            f"(SELECT c.ctid FROM knowledge_repository_chunks c WHERE c.id = ANY(:ids) AND {superseded} "
+                            "LIMIT :room) RETURNING id"
+                        ),
+                        {**params, "ids": candidates, "room": room - len(handled)},
+                    ).scalars()
+                mirror_safely(
+                    conn, "the notes", lambda ids=sorted(set(handled)): search_mirror.sync_chunk_vectors(conn, ids)
+                )
+            removed += len(handled)
+            if set(handled) == set(candidates):
+                break
+        return removed
+
+    def owners_missing_embeddings(self, *, reader: RepositoryReader, model: str, limit: int) -> list[str]:
+        reader.require_relabel_sweep()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT user_id FROM (SELECT DISTINCT c.user_id FROM knowledge_repository_chunks c "
+                    f"WHERE {self._missing_clause(model)}) AS missing ORDER BY random() LIMIT :limit"
+                ),
+                {"dim": BUILTIN_MODELS[model][1], "model": model, "limit": limit},
+            ).all()
+        return [row.user_id for row in rows]
+
+    def list_missing_embeddings(self, *, reader: RepositoryReader, model: str, limit: int) -> list[dict[str, Any]]:
+        user_id = reader.require_indexer()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT c.id, c.text FROM knowledge_repository_chunks c "
+                    f"WHERE c.user_id = :u AND {self._missing_clause(model)} ORDER BY c.id LIMIT :limit"
+                ),
+                {"u": user_id, "dim": BUILTIN_MODELS[model][1], "model": model, "limit": limit},
+            ).all()
+        return [{"id": row.id, "text": row.text} for row in rows]
+
+    def set_missing_embeddings(self, vectors: dict[int, list[float]], *, reader: RepositoryReader, model: str) -> int:
+        user_id = reader.require_indexer()
+        dim = BUILTIN_MODELS[model][1]
+        for embedding in vectors.values():
+            if len(embedding) != dim:
+                raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
+        stored = 0
+        with self._engine.begin() as conn:
+            for chunk_id, embedding in vectors.items():
+                result = conn.execute(
+                    sa.text(
+                        "INSERT INTO knowledge_repository_chunk_vectors (chunk_id, model, embedding) "
+                        "SELECT id, :model, :embedding FROM knowledge_repository_chunks "
+                        "WHERE id = :id AND user_id = :u ON CONFLICT (chunk_id, model) DO NOTHING"
+                    ),
+                    {"id": chunk_id, "u": user_id, "model": model, "embedding": list(embedding)},
+                )
+                stored += result.rowcount or 0
+            mirror_safely(conn, "the notes", lambda: search_mirror.sync_chunk_vectors(conn, list(vectors)))
+        return stored
+
     def has_stale_labels(self, *, reader: RepositoryReader, classifier_version: int) -> bool:
         user_id = reader.require_indexer()
         with self._engine.connect() as conn:
@@ -383,6 +598,7 @@ class KnowledgeRepositoryIndexPgRepository:
         if not labels:
             return
         with self._engine.begin() as conn:
+            self._lock_files(conn, user_id, list(labels))
             for path, label in labels.items():
                 conn.execute(
                     sa.text(
@@ -398,3 +614,4 @@ class KnowledgeRepositoryIndexPgRepository:
                         "c": commit_sha,
                     },
                 )
+            mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, list(labels)))

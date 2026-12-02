@@ -13,6 +13,8 @@ import {
 import { LintToolbar } from '../../../features/store-lint/Toolbar'
 import type { LintFinding } from '../../../features/store-lint/types'
 import { humanError } from '../../../api/errorMessages'
+import { termParams, useUrlSearchTerm } from '../../../patterns/listState'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const SUBTITLE =
   'Advisory craft findings across published skills. Findings never block publication — they flag bloat, weak triggers, and likely duplicates for authors and curators.'
@@ -29,7 +31,7 @@ const without = (targets: readonly string[], one: string) => {
   return at < 0 ? targets : [...targets.slice(0, at), ...targets.slice(at + 1)]
 }
 
-type LintSearch = { include_dismissed?: true }
+type LintSearch = { include_dismissed?: true; q?: string }
 
 // Read the way the Jinja handler reads it (app/web/router.py
 // `store_lint_admin_page`), so a bookmarked `?include_dismissed=true` opens
@@ -37,7 +39,10 @@ type LintSearch = { include_dismissed?: true }
 // flag arrives as a boolean; the string form is accepted too.
 function validateSearch(raw: Record<string, unknown>): LintSearch {
   const value = raw.include_dismissed
-  return value === true || value === 'true' ? { include_dismissed: true } : {}
+  return {
+    ...(value === true || value === 'true' ? { include_dismissed: true } : {}),
+    ...termParams(raw, ['q']),
+  }
 }
 
 export const Route = createFileRoute('/admin/store/lint')({
@@ -50,9 +55,7 @@ function StoreLintRoute() {
   const client = useMemo(() => storeLintApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  // Normalised again here: the root route validates nothing, so its raw
-  // search is merged into this route's.
-  const includeDismissed = validateSearch(Route.useSearch()).include_dismissed === true
+  const includeDismissed = useValidatedSearch(Route).include_dismissed === true
   // Findings dismissed on this page. The inclusive view refetches a dismissed
   // finding straight back, so its button must not offer the same dismiss
   // again; a completed audit clears the set, since a changed skill can bring
@@ -62,7 +65,7 @@ function StoreLintRoute() {
   // by the first's — React Query's own `isPending` reports only the most
   // recent mutation call, which would disable the wrong row's button.
   const [writing, setWriting] = useState<readonly string[]>([])
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm()
   const beginWrite = useCallback((target: string) => {
     setWriting((current) => [...current, target])
   }, [])
@@ -132,7 +135,10 @@ function StoreLintRoute() {
             onToggleDismissed={() =>
               void navigate({
                 resetScroll: false,
-                search: includeDismissed ? {} : { include_dismissed: true },
+                search: (prev) => ({
+                  ...prev,
+                  include_dismissed: includeDismissed ? undefined : true,
+                }),
               })
             }
             lastRun={findings.data?.last_run}

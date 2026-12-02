@@ -9,6 +9,7 @@ import duckdb
 
 from src.audit_events import OWNER_ONLY_ACTIONS
 from src.audit_context import (
+    apply_admin_bypass_attribution,
     apply_broker_replay_attribution,
     apply_view_as_attribution,
     auto_client_ip,
@@ -146,6 +147,7 @@ class AuditRepository:
         # through); mirrored verbatim in audit_pg.py.
         user_id, params = apply_view_as_attribution(user_id, params)
         client_kind, params = apply_broker_replay_attribution(client_kind, params)
+        params = apply_admin_bypass_attribution(params)
         self.conn.execute(
             """INSERT INTO audit_log
                (id, timestamp, user_id, action, resource, params, result, duration_ms,
@@ -208,8 +210,8 @@ class AuditRepository:
             where.append("action = ?")
             params.append(action)
         if action_prefix is not None:
-            where.append("action LIKE ?")
-            params.append(action_prefix + "%")
+            where.append("starts_with(action, ?)")
+            params.append(action_prefix)
         if action_in:
             placeholders = ",".join("?" for _ in action_in)
             where.append(f"action IN ({placeholders})")
@@ -218,8 +220,8 @@ class AuditRepository:
             where.append("resource = ?")
             params.append(resource)
         if resource_prefix is not None:
-            where.append("resource LIKE ?")
-            params.append(resource_prefix + "%")
+            where.append("starts_with(resource, ?)")
+            params.append(resource_prefix)
         if result_pattern is not None:
             where.append("result LIKE ?")
             params.append(result_pattern)

@@ -99,9 +99,9 @@ def _page_answer(seeded_app, template, slug, file, headers):
 
 def _restrict_to_unshared_principal(seeded_app) -> None:
     from app.auth.dependencies import get_current_user
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
-    principal = SessionPrincipal("chat_oracle", ["analyst1"], ["analyst@test.com"], {"collection": frozenset()})
+    principal = AgentPrincipal(session_id="chat_oracle", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={"collection": frozenset()})
     seeded_app["client"].app.dependency_overrides[get_current_user] = lambda: principal
 
 

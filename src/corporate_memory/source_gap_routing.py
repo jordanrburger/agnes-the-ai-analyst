@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from src.corporate_memory.curator_routing import (
+    MATCH_SCORE,
     DomainProfile,
     GapRef,
     cluster_peers,
@@ -12,7 +13,10 @@ from src.corporate_memory.curator_routing import (
     domain_from_wording,
     domain_profiles,
     gap_wordings,
+    match_score,
+    strict_gap_merges_on,
 )
+from src.corporate_memory.item_vectors import GAP_KIND, neighbours
 from src.corporate_memory.scope import MemoryReader
 from src.repositories.improvement_proposals_pg import (
     OPEN_STATUSES,
@@ -30,6 +34,8 @@ GAP_STATUSES: dict[str, tuple[str, ...]] = {
     "dismissed": (STATUS_REJECTED,),
 }
 PROMOTED = "promoted"
+PERSON_SET_KEY = "domain_set_by_person"
+SUGGESTED_NEIGHBOURS = 6
 
 
 class SourceGapError(Exception):
@@ -85,6 +91,7 @@ class RoutedGap:
             or ((self.domain_id,) if self.domain_id else ()),
             threads=self.threads,
             wordings=gap_wordings(self.title, self.statement),
+            person_set=(self.row.get("payload") or {}).get(PERSON_SET_KEY) is True,
         )
 
 
@@ -96,18 +103,36 @@ def _status_of(row: dict[str, Any]) -> GapStatus:
     return "dismissed"
 
 
-def _load(statuses: tuple[str, ...], profiles: list[DomainProfile] | None) -> list[RoutedGap]:
+def _rows(statuses: tuple[str, ...]) -> list[dict[str, Any]]:
     from src.repositories import improvement_proposals_repo
 
     repo = improvement_proposals_repo()
     reader = MemoryReader.organisation()
-    rows = [
+    return [
         row
         for view in statuses
         for status in GAP_STATUSES[view]
         for row in repo.list(target_kind=TARGET_KIND_SOURCE_GAP, status=status, limit=None, reader=reader)
         if _status_of(row) == view
     ]
+
+
+def _text(row: dict[str, Any]) -> str:
+    payload = row.get("payload") or {}
+    title = str(payload.get("title") or row.get("subject") or "")
+    return f"{title}. {payload.get('statement') or ''}".strip()
+
+
+def open_gap_texts() -> dict[str, str]:
+    return {str(row["id"]): _text(row) for row in _rows(("open",))}
+
+
+def _load(statuses: tuple[str, ...], profiles: list[DomainProfile] | None) -> list[RoutedGap]:
+    from src.repositories import improvement_proposals_repo
+
+    repo = improvement_proposals_repo()
+    reader = MemoryReader.organisation()
+    rows = _rows(statuses)
     ids = [str(row["id"]) for row in rows]
     summary = repo.evidence_summary(ids, reader=reader)
     threads = repo.evidence_threads(ids, reader=reader)
@@ -165,10 +190,26 @@ def list_source_gaps(status: str) -> list[RoutedGap]:
         gap.linked_questions = by_gap.get(gap.gap_id, [])
     if status == "open":
         titles = {gap.gap_id: gap.title for gap in gaps}
-        peers = cluster_peers({gap.gap_id: gap.ref().wordings for gap in gaps})
+        wordings = {gap.gap_id: gap.ref().wordings for gap in gaps}
+        complete = strict_gap_merges_on()
+        peers = cluster_peers(wordings, complete=complete)
         named = {gap.gap_id: gap.domain_id for gap in gaps if gap.domain_id and not gap.domain_suggested}
+        ranked = neighbours(GAP_KIND, list(titles))
+        near = {gap_id: set(others) for gap_id, others in ranked.items()}
+
+        def alike_pair(left: str, right: str) -> bool:
+            return right in near.get(left, ()) or match_score(wordings[left], wordings[right]) >= MATCH_SCORE
+
         for gap in gaps:
-            gap.suggested_merges = [(other, titles[other]) for other in peers.get(gap.gap_id, [])]
+            words = peers.get(gap.gap_id, [])
+            alike = list(words)
+            for other in ranked.get(gap.gap_id, []):
+                if len(alike) - len(words) >= SUGGESTED_NEIGHBOURS:
+                    break
+                if other in alike or (complete and not all(alike_pair(other, member) for member in alike)):
+                    continue
+                alike.append(other)
+            gap.suggested_merges = [(other, titles[other]) for other in alike]
             if gap.domain_id is None:
                 found = domain_from_neighbours([[named[o]] for o in peers.get(gap.gap_id, []) if o in named])
                 if found is not None:
@@ -224,7 +265,9 @@ def set_source_gap_domain(gap_id: str, *, domain_id: str | None) -> RoutedGap:
     if domain_id is not None and memory_domains_repo().get(domain_id) is None:
         raise SourceGapError("unknown_domain", 422)
     _open_gap(gap_id)
-    improvement_proposals_repo().set_payload_value(gap_id, "domain_ids", [domain_id] if domain_id else [])
+    repo = improvement_proposals_repo()
+    repo.set_payload_value(gap_id, "domain_ids", [domain_id] if domain_id else [])
+    repo.set_payload_value(gap_id, PERSON_SET_KEY, domain_id is not None)
     return find_source_gap(gap_id)
 
 
@@ -239,11 +282,16 @@ def confirm_suggested_gap_domains(gap_ids: list[str]) -> int:
     confirmed = 0
     for gap in gaps:
         if gap.domain_suggested and gap.domain_id and repo.set_payload_value(gap.gap_id, "domain_ids", [gap.domain_id]):
+            repo.set_payload_value(gap.gap_id, PERSON_SET_KEY, True)
             confirmed += 1
     return confirmed
 
 
 def merge_source_gaps(gap_ids: list[str], *, actor_id: str) -> RoutedGap:
+    return find_source_gap(merge_gaps(gap_ids, actor_id=actor_id))
+
+
+def merge_gaps(gap_ids: list[str], *, actor_id: str, mark_target: dict[str, Any] | None = None) -> str:
     from src.repositories import improvement_proposals_repo, memory_items_repo
 
     rows = {row["id"]: row for row in (_open_gap(gap_id) for gap_id in dict.fromkeys(gap_ids))}
@@ -253,10 +301,9 @@ def merge_source_gaps(gap_ids: list[str], *, actor_id: str) -> RoutedGap:
         rows.values(), key=lambda r: (-int(r.get("support_distinct_users") or 0), r.get("created_at"), r["id"])
     )
     target, others = ordered[0], ordered[1:]
-    domains = next(
-        ((r.get("payload") or {}).get("domain_ids") for r in ordered if (r.get("payload") or {}).get("domain_ids")),
-        None,
-    )
+    source = next((r for r in ordered if (r.get("payload") or {}).get("domain_ids")), None)
+    domains = (source.get("payload") or {}).get("domain_ids") if source else None
+    person_set = bool(source and (source.get("payload") or {}).get(PERSON_SET_KEY) is True)
     repo = improvement_proposals_repo()
     with memory_items_repo().transaction() as conn:
         for row in ordered:
@@ -268,4 +315,7 @@ def merge_source_gaps(gap_ids: list[str], *, actor_id: str) -> RoutedGap:
             repo.mark_merged(other["id"], into=target["id"], decided_by=actor_id, conn=conn)
         if domains and not (target.get("payload") or {}).get("domain_ids"):
             repo.set_payload_value(target["id"], "domain_ids", list(domains), conn=conn)
-    return find_source_gap(target["id"])
+            repo.set_payload_value(target["id"], PERSON_SET_KEY, person_set, conn=conn)
+        for key, value in (mark_target or {}).items():
+            repo.set_payload_value(target["id"], key, value, conn=conn)
+    return str(target["id"])

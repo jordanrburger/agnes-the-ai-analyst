@@ -49,7 +49,7 @@ def test_stranger_gets_the_agnes_bar_above_the_document(guest):
     assert response.status_code == 200
     body = response.text
     assert 'class="gr-bar"' in body
-    assert f'src="/p/{SHARE}/guest/frame?utm_source=news"' in body
+    assert f'src="/p/{SHARE}/guest/frame?v=1&amp;latest=1&amp;utm_source=news"' in body
     assert "Sign in" in body
     assert "reader-menu.js" not in body
     assert response.headers["x-frame-options"] == "DENY"
@@ -59,6 +59,22 @@ def test_an_older_version_frames_that_version(guest):
     body = guest.get(f"/p/{SHARE}/v/1", headers=TAB).text
     assert f'src="/p/{SHARE}/guest/frame?v=1"' in body
     assert "Version 1" in body
+
+
+def test_a_copied_passage_link_names_the_version_the_frame_shows(guest, reader_state):
+    import re
+    from urllib.parse import parse_qs, urlsplit
+
+    from tests._passage_js import guest_copies, run_passage
+
+    built = run_passage("P.withPassage(hash, spec)", hash="", spec={"exact": "Hello", "prefix": "", "suffix": ""})
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    frame_src = re.search(r'id="gr-frame"[^>]*src="([^"]+)"', body).group(1).replace("&amp;", "&")
+    passage_url = re.search(r'data-passage-url="([^"]+)"', body).group(1)
+    frame_version = parse_qs(urlsplit(frame_src).query)["v"]
+    copied = guest_copies(passage_url, built)["written"]
+    assert frame_version == ["1"] and copied == [passage_url + built]
+    assert urlsplit(copied[0]).path == f"/p/{SHARE}/v/1"
 
 
 def test_author_hidden_items_stay_hidden(guest, reader_state):
@@ -131,6 +147,7 @@ def test_guest_frame_is_the_document_framed_by_the_reader_host_only(guest):
         "guest-reader.js",
         "guest-reader.css",
         "guest-frame.js",
+        "guest-drafts.js",
         "guest-theme.js",
         "style-custom.css",
         "design-tokens.css",
@@ -186,6 +203,38 @@ def test_sign_in_starts_the_handoff_for_a_stranger(guest):
     response = guest.get(f"/p/{SHARE}/signin", headers=TAB, follow_redirects=False)
     assert response.status_code == 401
     assert "/artifacts/handoff?share=" in response.text
+
+
+def test_link_end_date_is_the_notice(guest, reader_state):
+    reader_state["artifact"]["public_link_ends_at"] = "2099-03-04T10:00:00+00:00"
+    reader_state["artifact"]["expires_at"] = "2099-01-01T00:00:00+00:00"
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert "This link stops working on Mar 4, 2099." in body
+    assert "Available until" not in body
+    assert "Valid until" not in body
+
+
+def test_no_link_end_means_no_link_notice(guest, reader_state):
+    reader_state["artifact"]["expires_at"] = "2020-01-01T00:00:00+00:00"
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert "stops working" not in body
+    assert "Available until" not in body
+
+
+def test_validity_uses_the_viewer_wording_when_the_viewer_shows_it(guest, reader_state, monkeypatch):
+    import app.switches
+
+    real = app.switches.switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value",
+        lambda name: True if name in ("artifact_viewer", "artifact_settings_redesign") else real(name),
+    )
+    monkeypatch.setattr(_fx.FakeService, "effective_reminder_days", lambda self, pub: 14, raising=False)
+    reader_state["artifact"]["expires_at"] = "2020-01-02T00:00:00+00:00"
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert "This may be out of date." in body
+    assert "Valid until Jan 2, 2020. Check with its owner before relying on it." in body
+    assert "stops working" not in body
 
 
 @pytest.fixture
@@ -265,3 +314,39 @@ def test_a_signed_in_reader_still_sees_an_authors_email(hosts, viewer_switch, na
     thread = reader.get(f"/p/{SHARE}/comments").json()["threads"][0]
     assert thread["author_name"] == NAMELESS_EMAIL
     assert thread["mentions"] == [{"name": NAMELESS_EMAIL}]
+
+
+def test_an_anonymous_reader_gets_no_drafts_even_with_form_responses_on(guest, reader_state):
+    reader_state["artifact"]["form_responses"] = True
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert 'class="gr-bar"' in body
+    assert "data-draft-reader" not in body
+    assert 'id="gr-draft"' not in body
+    assert "guest-drafts.js" not in body
+
+
+def _attribute_query(body: str, pattern: str) -> tuple[str, list[tuple[str, str]]]:
+    import html
+    import re
+    from urllib.parse import parse_qsl, urlsplit
+
+    match = re.search(pattern, body)
+    assert match is not None
+    parts = urlsplit(html.unescape(match.group(1)))
+    return parts.path, parse_qsl(parts.query)
+
+
+def test_the_link_language_reaches_the_guest_frame_and_the_sign_in(guest):
+    body = guest.get(f"/p/{SHARE}?utm_source=news&lang=pt-BR", headers=TAB).text
+    frame_path, frame_query = _attribute_query(body, r'<iframe[^>]* src="([^"]+)"')
+    assert frame_path == f"/p/{SHARE}/guest/frame"
+    assert frame_query == [("v", "1"), ("latest", "1"), ("utm_source", "news"), ("lang", "pt-BR")]
+    assert _attribute_query(body, r'href="([^"]+)">Sign in</a>') == (f"/p/{SHARE}/signin", [("lang", "pt-BR")])
+
+
+@pytest.mark.parametrize("query", ["lang=en&lang=cs", "lang=en%22%3E%3Cx", "lang=e", "lang="])
+def test_a_repeated_or_malformed_language_stays_off_the_guest_frame(guest, query):
+    body = guest.get(f"/p/{SHARE}?{query}", headers=TAB).text
+    _path, frame_query = _attribute_query(body, r'<iframe[^>]* src="([^"]+)"')
+    assert "lang" not in dict(frame_query)
+    assert _attribute_query(body, r'href="([^"]+)">Sign in</a>') == (f"/p/{SHARE}/signin", [])

@@ -17,16 +17,3 @@ export interface CollectionSearch {
   files_page?: number
   facts_page?: number
 }
-
-export interface ContentHit {
-  fileId?: string
-  filename: string
-  text: string
-  nameMatch: boolean
-}
-
-export interface ContentResults {
-  hits: ContentHit[]
-  hint?: string
-  lexicalOnly: boolean
-}

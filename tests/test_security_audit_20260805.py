@@ -430,12 +430,20 @@ _QUOTED_IDENT_SHAPE_RE = r'(?<![fFrRbB])\\?"\{[^{}"]*\}\\?"'
 # if it matches one of these.
 _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
+        r'app/auth/email_templates\.py:\d+:.*bgcolor="\{background\}"',
+        "email avatar circle: a hex colour from the template's own palette in an HTML bgcolor attribute, not a SQL identifier",
+    ),
+    (
         r'app/chat/channel_turns\.py:\d+:.*\[(Collaborative Session|Team channel) "\{channel_name\}"\]',
         "channel turn prompt header: the channel's display name quoted for the agent to read, not a SQL identifier",
     ),
     (
         r'src/artifacts/builder\.py:\d+:.*f\'data-agnes-n="\{nonce\}"\'',
         "artifact page-link marker: a random nonce in an HTML data attribute, not a SQL identifier",
+    ),
+    (
+        r'src/artifacts/nearby_explanation\.py:\d+:.*f\'strongest match: "\{',
+        "nearby explanation sentence: section headings quoted for a person to read, not a SQL identifier",
     ),
     (
         r'src/artifacts/page_links\.py:\d+:.*f\' title="\{escaped\}"\'',
@@ -454,7 +462,7 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "asset ETag: a quoted hex digest in an HTTP header value, not a SQL identifier",
     ),
     (
-        r'app/artifacts/asset_delivery\.py:\d+:.*attachment; filename=',
+        r"app/artifacts/asset_delivery\.py:\d+:.*attachment; filename=",
         "asset Content-Disposition header: a quoted file name, not a SQL identifier",
     ),
     (
@@ -479,7 +487,7 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     ),
     (
         r'cli/lib/windows_install\.py:\d+:.*\$env:\{name\} = "\{_powershell_profile_path',
-        "Windows install hint: a PowerShell $env:NAME = \"<path>\" assignment printed for the user to paste, not a SQL identifier",
+        'Windows install hint: a PowerShell $env:NAME = "<path>" assignment printed for the user to paste, not a SQL identifier',
     ),
     (
         r'"\{html\.escape\([^)]*quote=True\)\}"',
@@ -539,6 +547,12 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "install-prompt click-time placeholder literal (compared/filtered as a string), not SQL",
     ),
     (r'<\w+[^>]*="\{', "HTML/XML attribute value"),
+    (
+        r"^src/ingest/workbook_evidence\.py:\d+:(?:"
+        r'_SPREADSHEET = "\{http://schemas\.openxmlformats\.org/spreadsheetml/2006/main\}"|'
+        r'_PACKAGE_REL = "\{http://schemas\.openxmlformats\.org/package/2006/relationships\}")$',
+        "workbook evidence uses fixed OOXML namespace prefixes in Clark notation for XML element names",
+    ),
     (r"launch_cmd", "shell/batch command quoting in the launcher shortcut"),
     (r'", "\.join\(f\'"\{n\}": \{n\}\'', "building a Python dict literal for generated code"),
     (r'agnes search "\{', "CLI help text showing a quoted search term"),
@@ -592,6 +606,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
         r'^scripts/c4\.py:\d+:.*"\{relationship\.label\}" \(first at ',
         "C4 model tool: a relationship label quoted in its duplicate-relationship lint message, not a SQL identifier",
+    ),
+    (
+        r'^cli/lib/telemetry_token\.py:\d+:.*f\'if /i "%\{SWITCH_VARIABLE\}%"=="\{value\}" goto ',
+        "telemetry header helper: a Windows batch comparison of an environment variable, not a SQL identifier",
     ),
 ]
 

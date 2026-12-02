@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest'
 import {
   composeMarkdown,
   contentKey,
+  contentWritesBack,
   prepare,
   serializeBody,
+  serializeContent,
   verifyRoundTrip,
   writesBackSame,
 } from './document'
@@ -400,6 +402,21 @@ describe('what the editor writes back', () => {
     const written = serializeBody(opened.editor)
     expect(writesBackSame(opened.editor, written, () => editorExtensions())).toBe(true)
     opened.editor.destroy()
+  })
+
+  it('refuses bold punctuation right after a word but can still save the text before it', () => {
+    const opened = open('Ship by December\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    const { editor } = opened
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1)
+    editor.commands.insertContent(' soon')
+    const before = editor.getJSON()
+    editor.chain().setMark('bold').insertContent('!').run()
+    expect(writesBackSame(editor, serializeBody(editor), () => editorExtensions())).toBe(false)
+    const kept = serializeContent(editor, before)
+    expect(kept).toBe('Ship by December soon\n')
+    expect(contentWritesBack(before, kept, () => editorExtensions())).toBe(true)
+    editor.destroy()
   })
 
   const PNG =

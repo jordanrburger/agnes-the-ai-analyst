@@ -100,13 +100,11 @@ def skill_apply_enabled() -> bool:
 
 
 def checked_target_kinds() -> frozenset[str]:
-    from src.repositories.improvement_proposals_pg import CHECKED_TARGET_KINDS
+    from src.corporate_memory.autopilot import autopilot_on
+    from src.repositories.improvement_proposals_pg import CHECKED_TARGET_KINDS, TARGET_KIND_MEMORY
 
-    return (
-        CHECKED_TARGET_KINDS | {TARGET_KIND_SKILL}
-        if skill_apply_enabled()
-        else CHECKED_TARGET_KINDS
-    )
+    kinds = CHECKED_TARGET_KINDS | {TARGET_KIND_SKILL} if skill_apply_enabled() else CHECKED_TARGET_KINDS
+    return kinds - {TARGET_KIND_MEMORY} if autopilot_on() else kinds
 
 
 def skill_markdown(name: str, description: str, body: str) -> str:

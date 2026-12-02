@@ -3,13 +3,22 @@ import { DisplayMenu } from '../../patterns'
 import type { ArtifactRowData } from './types'
 import { NOT_PUBLISHED, isUnpublished, kindOf } from './appRows'
 import { accessShort, ownerName, statusMark } from './columns'
-import { SORT_LABELS, YOU, defaultSort, sortOf, type FiltersSearch, type Sort } from './state'
+import {
+  ARTIFACT_DISPLAY_STORAGE_KEY,
+  SORT_LABELS,
+  YOU,
+  defaultSort,
+  sortOf,
+  type FiltersSearch,
+  type Sort,
+} from './state'
 
 export type Grouping = 'none' | 'kind' | 'status' | 'owner' | 'agent' | 'access' | 'edited' | 'tags'
 
 export const PROPERTIES = [
   'status',
   'made_by',
+  'spaces',
   'topics',
   'tags',
   'access',
@@ -23,6 +32,7 @@ export type Property = (typeof PROPERTIES)[number]
 
 export const PROPERTY_LABELS: Record<Property, string> = {
   status: 'Status',
+  spaces: 'Spaces',
   topics: 'Tags',
   tags: 'My labels',
   summary: 'Summary',
@@ -35,8 +45,9 @@ export const PROPERTY_LABELS: Record<Property, string> = {
 }
 
 const PROPERTY_HINTS: Partial<Record<Property, string>> = {
+  spaces: 'The space an artifact sits in, or how many artifacts a space holds',
   marks: 'New, live data, open comments and link warnings',
-  opens: 'How often it was opened, where you can see the count',
+  opens: 'How often it was opened. Shows only where its owner counts opens',
 }
 
 export type Layout = 'list' | 'grid'
@@ -49,7 +60,7 @@ export interface DisplayPrefs {
   cardHidden?: readonly Property[]
 }
 
-export const CARD_OPT_IN: readonly Property[] = ['summary', 'topics', 'tags', 'marks']
+export const CARD_OPT_IN: readonly Property[] = ['summary', 'topics', 'tags', 'marks', 'access']
 
 export function layoutOf(prefs: DisplayPrefs): Layout {
   return prefs.layout === 'grid' ? 'grid' : 'list'
@@ -72,8 +83,6 @@ export const GROUP_LABELS = Object.fromEntries(GROUPINGS.map((g) => [g.value, g.
   Grouping,
   string
 >
-
-const STORAGE_KEY = 'agnes.artifacts-filters.display'
 
 const OPT_IN: readonly Property[] = ['opens']
 
@@ -111,7 +120,7 @@ export function parseDisplay(value: unknown): DisplayPrefs {
 }
 
 function storageKey(place: string): string {
-  return place === 'all' ? STORAGE_KEY : `${STORAGE_KEY}.${place}`
+  return place === 'all' ? ARTIFACT_DISPLAY_STORAGE_KEY : `${ARTIFACT_DISPLAY_STORAGE_KEY}.${place}`
 }
 
 export function readDisplay(place = 'all'): DisplayPrefs {
@@ -239,7 +248,7 @@ const STATUS_ORDER = [
   NOT_PUBLISHED,
   'In trash',
 ]
-const ACCESS_ORDER = ['Private', 'Selected', 'Everyone', 'Public link']
+const ACCESS_ORDER = ['Private', 'People and groups', 'Everyone', 'Public link']
 const EDITED_ORDER = ['Today', '1 to 7 days ago', '8 to 30 days ago', 'Over 30 days ago', 'Never']
 const NO_AGENT = '\u0000no-agent'
 const NO_TAGS = '\u0000no-tags'
@@ -333,6 +342,16 @@ export function groupRows(
     }))
 }
 
+export function spaceGroups(rows: readonly ArtifactRowData[]): RowGroup[] | undefined {
+  const spaces = rows.filter((row) => row.is_space)
+  const artifacts = rows.filter((row) => !row.is_space)
+  if (spaces.length === 0 || artifacts.length === 0) return undefined
+  return [
+    { key: 'kind:spaces', label: 'Spaces', rows: spaces },
+    { key: 'kind:artifacts', label: 'Artifacts', rows: artifacts },
+  ]
+}
+
 function sortsFor(search: FiltersSearch): Sort[] {
   return search.q
     ? ['relevance', 'updated', 'created', 'title', 'opens']
@@ -359,14 +378,14 @@ export function ArtifactDisplayMenu({
   cards?: boolean
   cardTags?: boolean
   onChange: (next: DisplayPrefs) => void
-  onLayout: (next: Layout) => void
+  onLayout?: (next: Layout) => void
   onPatch: (next: Partial<FiltersSearch>) => void
 }) {
   const sort = sortOf(search)
   const sortChanged = sort !== defaultSort(search)
   return (
     <DisplayMenu
-      layout={{ value: layout, onChange: onLayout }}
+      layout={onLayout ? { value: layout, onChange: onLayout } : undefined}
       ordering={{
         items: sortsFor(search).map((value) => ({ value, label: SORT_LABELS[value] })),
         value: sort,
@@ -385,11 +404,13 @@ export function ArtifactDisplayMenu({
       }}
       fields={{
         label: 'Show on each artifact',
-        items: PROPERTIES.map((key) => ({
-          key,
-          label: PROPERTY_LABELS[key],
-          hint: PROPERTY_HINTS[key],
-        })),
+        items: PROPERTIES.filter((key) => !(cards && layout === 'grid' && key === 'summary')).map(
+          (key) => ({
+            key,
+            label: PROPERTY_LABELS[key],
+            hint: PROPERTY_HINTS[key],
+          }),
+        ),
         shown: PROPERTIES.filter((p) => shows(prefs, p, cards ? layout : 'list', cardTags)),
         onChange: (shown) =>
           onChange(

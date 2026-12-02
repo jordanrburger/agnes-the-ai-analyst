@@ -531,6 +531,9 @@ def purchases(
     ),
     since: str | None = typer.Option(None, "--since", help="Reservation date from, ISO-8601 (UTC when no offset)"),
     until: str | None = typer.Option(None, "--until", help="Reservation date until, exclusive"),
+    search: str | None = typer.Option(
+        None, "--search", help="Only purchases whose merchant, purpose, agent or Funding User holds every word"
+    ),
     sort: str | None = typer.Option(None, "--sort", help="reserved_at (default) or amount"),
     order: str | None = typer.Option(None, "--order", help="desc (default) or asc"),
     cursor: str | None = typer.Option(None, "--cursor", help="Continue from a previous page's next cursor"),
@@ -550,6 +553,7 @@ def purchases(
         "state": state or None,
         "since": since,
         "until": until,
+        "q": search,
         "sort": sort,
         "order": order,
     }
@@ -790,6 +794,9 @@ def mandates(
     user: str | None = typer.Option(None, "--user", help="Funding User id"),
     agent: str | None = typer.Option(None, "--agent", help="Agent id"),
     mandate: str | None = typer.Option(None, "--mandate", help="Only this mandate id"),
+    search: str | None = typer.Option(
+        None, "--search", help="Only mandates whose task, agent or Funding User holds every word"
+    ),
     cursor: str | None = typer.Option(None, "--cursor", help="Continue from a previous page's next cursor"),
     limit: int | None = typer.Option(None, "--limit", min=1, max=200, help="Rows per page (server default 50)"),
     follow: bool = typer.Option(False, "--all", help="Follow next cursors to the last page"),
@@ -800,7 +807,7 @@ def mandates(
     Runs on the server."""
     params: dict = {
         k: v
-        for k, v in {"status": status, "user_id": user, "agent_id": agent, "mandate_id": mandate}.items()
+        for k, v in {"status": status, "user_id": user, "agent_id": agent, "mandate_id": mandate, "q": search}.items()
         if v is not None
     }
     if cursor is not None:
@@ -951,10 +958,13 @@ def notices(
     limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum notices"),
     before: str | None = typer.Option(None, "--before", help="Only notices created before this timestamp"),
     before_id: str | None = typer.Option(None, "--before-id", help="With --before: break a tie on the notice id"),
+    search: str | None = typer.Option(None, "--search", help="Only notices whose title or message holds every word"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """List Agent Wallet notices, delivered or not, newest first."""
     params: dict = {"kind": kind} if kind else {}
+    if search:
+        params["q"] = search
     if status:
         params["status"] = status
     if before:
@@ -1421,6 +1431,9 @@ def access_list(
     ),
     adapter: str | None = typer.Option(None, "--adapter", help="Access Adapter, e.g. apify"),
     user: str | None = typer.Option(None, "--user", help="Funding User id"),
+    search: str | None = typer.Option(
+        None, "--search", help="Only accesses whose service, buying agent or Funding User holds every word"
+    ),
     limit: int = typer.Option(100, "--limit", min=1, max=500, help="Maximum accesses"),
     offset: int = typer.Option(0, "--offset", min=0, help="Accesses to skip"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
@@ -1428,7 +1441,7 @@ def access_list(
     """List every Purchased Access with usage, generations and finance lock.
 
     Newest first."""
-    filters = {"status": status, "adapter": adapter, "funding_user_id": user}
+    filters = {"status": status, "adapter": adapter, "funding_user_id": user, "q": search}
     params: dict = {k: v for k, v in filters.items() if v is not None}
     params.update({"limit": limit, "offset": offset})
     resp = api_get(_ACCESS, params=params)

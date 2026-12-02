@@ -29,6 +29,30 @@ def absolute_link(session_id: str) -> str:
     return f"{origin.rstrip('/')}{link(session_id)}" if origin else link(session_id)
 
 
+def is_home(agent_id: str | None) -> bool:
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_by_id(str(agent_id)) if agent_id else None
+    return bool(agent and agent.get("is_default"))
+
+
+def home_agent_id(user_id: str) -> str | None:
+    from src.repositories import RequiresPostgresBackend, personal_agents_repo
+
+    try:
+        binding = personal_agents_repo().get(str(user_id))
+    except RequiresPostgresBackend:
+        return None
+    agent_id = str(binding["agent_id"]) if binding else None
+    return agent_id if is_home(agent_id) else None
+
+
+def listed_home_agent_id(user_id: str) -> str | None:
+    from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
+
+    return home_agent_id(user_id) if chief_of_staff_enabled() else None
+
+
 def _may_chat(user_id: str) -> bool:
     from app.auth.access import can_access
     from app.resource_types import ResourceType
@@ -46,14 +70,6 @@ def _person(user_id: str) -> tuple[str, str] | None:
     return str(user["email"]), str(binding["agent_id"])
 
 
-def _new_session_id() -> str | None:
-    from app.chat.config import load_chat_config
-    from app.chat.manager import engine_session_id
-    from app.secrets import _state_dir
-
-    return engine_session_id(load_chat_config(_state_dir() / "instance.yaml"))
-
-
 def resolve_main(user_id: str) -> str | None:
     person = _person(user_id)
     if person is None or not _may_chat(user_id):
@@ -64,9 +80,7 @@ def resolve_main(user_id: str) -> str | None:
         from src.voice.instructions import assert_email_may_use
 
         assert_email_may_use(email, agent_id)
-        session, _ = agent_conversation_repo().ensure_main(
-            user_email=email, agent_id=agent_id, session_id=_new_session_id()
-        )
+        session, _ = agent_conversation_repo().ensure_main(user_email=email, agent_id=agent_id)
     except Exception:
         log.warning("personal agent: no main conversation to deliver into", exc_info=True)
         return None

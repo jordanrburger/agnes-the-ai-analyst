@@ -195,7 +195,7 @@ def test_menu_js_offers_open_in_agnes_chat_only_when_the_discuss_attribute_is_pr
 
 
 def test_menu_js_discuss_link_has_no_target_blank():
-    """"Open in Agnes chat" navigates the top document rather than opening a
+    """ "Open in Agnes chat" navigates the top document rather than opening a
     new tab (spec §5.7, PM decision). It was also the workaround for a tab
     opened from the sandboxed document inheriting origin null, which
     ``allow-popups-to-escape-sandbox`` has since fixed; the same-tab
@@ -373,9 +373,26 @@ class El {
   addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
   removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] || []).filter((x) => x !== f); }
   focus() { document.activeElement = this; }
+  canvasBox() {
+    const base = this.rect || [0, 0, 100, 20];
+    const zoom = parseFloat(this.style.getPropertyValue("zoom") || "1");
+    const set = parseFloat(this.style.getPropertyValue("width"));
+    const width = (isNaN(set) ? base[2] : set) * zoom;
+    return { width, height: (width * 9) / 16 };
+  }
   getBoundingClientRect() {
     const base = this.rect || [0, 0, 100, 20];
     let left = base[0], top = base[1], width = base[2], height = base[3];
+    if (cfg.flow && this.classList.contains("slide")) {
+      const box = this.canvasBox();
+      width = box.width; height = box.height;
+      left = Math.max(0, (cfg.viewport[0] - width) / 2);
+      const slides = this.parentNode.childNodes.filter((n) => n.nodeType === 1 && n.classList.contains("slide"));
+      top = base[1];
+      for (const prior of slides.slice(0, slides.indexOf(this))) {
+        if (!(html.classList.contains("agnes-presenting") && prior.hasAttribute("data-agnes-slide-hidden"))) { top += prior.canvasBox().height + 16; }
+      }
+    }
     measures.push({
       id: this.attrs.id || null,
       presenting: html.classList.contains("agnes-presenting"),
@@ -385,8 +402,9 @@ class El {
     const authorWins = this.style.getPropertyValue("transform") && this.style.getPropertyPriority("transform") !== "important";
     if (this.hasAttribute("data-agnes-slide-scale") && !cfg.scaleBlocked && !authorWins) {
       const s = parseFloat(this.style.getPropertyValue("--agnes-present-scale") || "1");
-      left += parseFloat(this.style.getPropertyValue("--agnes-present-tx") || "0");
-      top += parseFloat(this.style.getPropertyValue("--agnes-present-ty") || "0");
+      const zoomed = cfg.flow ? parseFloat(this.style.getPropertyValue("zoom") || "1") : 1;
+      left += parseFloat(this.style.getPropertyValue("--agnes-present-tx") || "0") * zoomed;
+      top += parseFloat(this.style.getPropertyValue("--agnes-present-ty") || "0") * zoomed;
       width *= s; height *= s;
     }
     top -= window.scrollY; left -= window.scrollX;
@@ -446,6 +464,18 @@ if (cfg.ownEngine) {
     return { display: hidden ? "none" : "block" };
   };
 }
+if (cfg.zoom) {
+  window.CSS = { supports: (prop) => prop === "zoom" };
+}
+if (cfg.canvas) {
+  window.getComputedStyle = (el) => ({
+    display: "block",
+    aspectRatio: el.classList.contains("slide") || el.tagName === "IMG" ? "16 / 9" : "auto",
+    maxWidth: cfg.maxWidth || "none",
+    overflowX: "visible",
+    overflowY: "visible",
+  });
+}
 const docState = cfg.historyState === undefined ? null : cfg.historyState;
 global.history = {
   state: docState,
@@ -472,6 +502,7 @@ function snapshot() {
       scale: d.style.getPropertyValue("--agnes-present-scale") || null,
       tx: d.style.getPropertyValue("--agnes-present-tx") || null,
       ty: d.style.getPropertyValue("--agnes-present-ty") || null,
+      ...(cfg.flow && d.classList.contains("slide") ? { box: (({ left, top, right, bottom }) => [left, top, right, bottom].map(Math.round))(d.getBoundingClientRect()) } : {}),
     };
   });
   return {
@@ -479,6 +510,7 @@ function snapshot() {
     scrolling: html.classList.contains("agnes-present-scroll"),
     htmlClass: html.getAttribute("class"),
     counter: counter ? counter.textContent : null,
+    hint: !!body.descendants().find((d) => d.className === "agnes-present-hint"),
     chromeHidden: chrome ? chrome.hidden : null,
     focused: document.activeElement && document.activeElement !== body ? document.activeElement.textContent : null,
     hidden: html.querySelectorAll("[data-agnes-slide-hidden]").map(describe),
@@ -826,19 +858,17 @@ def test_clicking_a_thread_scrolls_the_document_to_its_passage():
     assert "revealInFrame(thread.id)" in card
     assert 'closest("textarea, input, button, a")' in card
     assert '{ type: "pub-reveal", tid: String(tid) }' in shell
-    helper = _code(STATIC / "review-helper.js")
-    assert 'data.type === "pub-reveal" && typeof data.tid === "string"' in helper
-    reveal = helper[helper.index("function reveal(") :]
-    assert "getAttribute(ATTR) === tid" in reveal
-    assert "scrollIntoView" in reveal
 
 
 def test_review_helper_never_reads_a_credential():
     """It runs in an opaque origin and has nothing to read, and it must not
-    start trying: no cookie access, no storage, no fetch."""
+    start trying: no cookie access, no storage, one credential-free fetch."""
     js = _code(STATIC / "review-helper.js")
-    for forbidden in ("document.cookie", "localStorage", "sessionStorage", "fetch(", "XMLHttpRequest"):
+    for forbidden in ("document.cookie", "localStorage", "sessionStorage", "XMLHttpRequest"):
         assert forbidden not in js, f"review-helper.js must not touch {forbidden}"
+    assert js.count("fetch(") == 1
+    assert 'fetch("/p/" + encodeURIComponent(SIMILAR_SHARE) + "/similar"' in js
+    assert 'credentials: "omit"' in js
 
 
 def test_review_js_validates_messages_and_checks_the_source_window():
@@ -1025,7 +1055,9 @@ def test_present_js_exit_removes_only_what_the_presenter_added():
         {"tag": "section", "id": "s1", "cls": "slide", "style": "color: red", "rect": [0, 0, 1600, 1200]},
         *_slides("s2"),
     ]
-    _, presenting, left = _present(body, steps=[("htmlClass", "mine"), ("click", "Exit")], hash="#present", htmlClass="author")
+    _, presenting, left = _present(
+        body, steps=[("htmlClass", "mine"), ("click", "Exit")], hash="#present", htmlClass="author"
+    )
     assert presenting["fitted"]["s1"]["scaled"] is True
     assert left["htmlClass"] == "author mine"
     assert left["fitted"]["s1"] == {"style": "color: red", "scaled": False, "scale": None, "tx": None, "ty": None}
@@ -1077,6 +1109,99 @@ def test_present_fit_overrides_an_author_inline_transform_and_restores_it():
         body, steps=[("style", "s1", "transform", "rotate(5deg)"), ("click", "Exit")], hash="#present"
     )
     assert "transform: rotate(5deg);" in changed["fitted"]["s1"]["style"]
+
+
+def test_present_fits_a_whole_canvas_slide_on_a_turned_phone_and_restores_it_on_exit():
+    deck = _slides("s1", "s2", rect=[8, 28, 744, 360])
+    presenting, left = _present(
+        deck, steps=[("click", "Exit")], viewport=(760, 390), hash="#present", canvas=True, zoom=True, flow=True
+    )
+    x0, y0, x1, y1 = presenting["fitted"]["s1"]["box"]
+    assert 0 <= x0 and x1 <= 760 and 0 <= y0 and y1 <= 390
+    assert abs((x0 + x1) / 2 - 380) <= 1
+    assert x1 - x0 > 600
+    assert presenting["scrolling"] is False
+    assert left["fitted"]["s1"]["style"] is None
+    assert left["fitted"]["s1"]["scaled"] is False
+
+
+def test_present_leaves_a_slide_wider_than_the_screen_to_the_regular_fit():
+    (snap,) = _present(
+        _slides("s1", "s2", rect=[0, 0, 1920, 1080]), viewport=(390, 760), hash="#present", canvas=True, zoom=True
+    )
+    assert "width" not in (snap["fitted"]["s1"]["style"] or "")
+    assert snap["fitted"]["s1"]["scale"] is not None
+
+
+def test_present_keeps_a_report_with_a_wide_figure_at_its_own_width_on_a_phone():
+    body = [
+        {"tag": "h2", "id": "h-a", "kids": [{"text": "A"}], "rect": [8, 0, 374, 40]},
+        {"tag": "img", "id": "fig", "rect": [8, 40, 374, 210]},
+        {"tag": "p", "id": "p-a", "kids": [{"text": "a"}], "rect": [8, 250, 374, 200]},
+        {"tag": "h2", "id": "h-b", "kids": [{"text": "B"}]},
+    ]
+    (snap,) = _present(body, viewport=(390, 760), hash="#present", canvas=True, zoom=True)
+    assert all("width" not in (snap["fitted"][i]["style"] or "") for i in ("h-a", "fig", "p-a"))
+
+
+def test_present_lays_a_canvas_slide_out_at_the_authors_max_width_when_it_has_one():
+    (snap,) = _present(
+        _slides("s1", "s2", rect=[8, 28, 374, 210]),
+        viewport=(390, 760),
+        hash="#present",
+        canvas=True,
+        zoom=True,
+        flow=True,
+        maxWidth="960px",
+    )
+    assert "width: 960px !important" in snap["fitted"]["s1"]["style"]
+
+
+def test_present_stacks_a_canvas_deck_into_a_reading_view_on_an_upright_phone():
+    deck = _slides("s1", "s2", "s3", rect=[8, 28, 374, 210])
+    entered, moved, left = _present(
+        deck,
+        steps=[("click", "\u203a"), ("click", "Exit")],
+        viewport=(390, 760),
+        hash="#present",
+        canvas=True,
+        zoom=True,
+        flow=True,
+    )
+    assert entered["hidden"] == []
+    assert entered["scrolling"] is True
+    assert entered["hint"] is True
+    boxes = [entered["fitted"][slide]["box"] for slide in ("s1", "s2", "s3")]
+    for x0, _, x1, _ in boxes:
+        assert 0 <= x0 and x1 <= 390 and x1 - x0 >= 360
+    assert all(boxes[i][1] >= boxes[i - 1][3] for i in (1, 2))
+    assert moved["counter"] == "2 / 3"
+    assert moved["hash"] == "#present=2"
+    assert left["hint"] is False
+    assert left["htmlClass"] is None
+    assert all(left["fitted"][slide]["style"] is None for slide in ("s1", "s2", "s3"))
+
+
+def test_present_keeps_one_slide_at_a_time_for_a_turned_phone_a_horizontal_deck_or_no_zoom():
+    (landscape,) = _present(
+        _slides("s1", "s2", rect=[8, 28, 744, 360]), viewport=(760, 390), hash="#present", canvas=True, zoom=True
+    )
+    assert landscape["hidden"] == ["s2"]
+    assert landscape["hint"] is False
+
+    row = [
+        {"tag": "section", "id": "s1", "cls": "slide", "kids": [{"text": "s1"}], "rect": [8, 28, 374, 210]},
+        {"tag": "section", "id": "s2", "cls": "slide", "kids": [{"text": "s2"}], "rect": [390, 28, 374, 210]},
+    ]
+    (horizontal,) = _present(row, viewport=(390, 760), hash="#present", canvas=True, zoom=True)
+    assert horizontal["hidden"] == ["s2"]
+
+    (no_zoom,) = _present(
+        _slides("s1", "s2", rect=[8, 28, 374, 210]), viewport=(390, 760), hash="#present", canvas=True
+    )
+    assert no_zoom["hidden"] == ["s2"]
+    assert no_zoom["hint"] is False
+    assert "width" not in (no_zoom["fitted"]["s1"]["style"] or "")
 
 
 def test_present_fit_scrolls_when_the_scale_did_not_take_effect():
@@ -1363,6 +1488,77 @@ def test_menu_tail_offers_manage_url_only_to_a_manager_not_view_as(monkeypatch):
         artifact=pub, actor=manager.actor, level="manage", user=manager.user, read_only=True
     )
     assert "data-manage" not in artifacts_reader._menu_tail(view_as_manager, _chat_request()).decode()
+
+
+def test_menu_tail_offers_sharing_only_to_an_owner(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+    from app.artifacts.reader_auth import ReaderContext
+
+    origin = "https://agnes.example.com"
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: origin)
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "owner")
+
+    pub = {
+        "id": "pub_1",
+        "share_id": SHARE,
+        "owner_user_id": "owner",
+        "visibility": "instance",
+        "status": "live",
+        "reader_menu": True,
+    }
+    owner = ReaderContext(artifact=pub, actor={"id": "owner", "level": "owner"}, level="owner", user={"id": "owner"})
+    tag = artifacts_reader._menu_tail(owner, _chat_request()).decode()
+    assert f'data-sharing="{origin}/artifacts/pub_1#pd-share"' in tag
+    assert f'data-manage="{origin}/artifacts/pub_1#pd-sheet"' in tag
+
+    manager = ReaderContext(artifact=pub, actor={"id": "m", "level": "manage"}, level="manage", user={"id": "m"})
+    assert "data-sharing" not in artifacts_reader._menu_tail(manager, _chat_request()).decode()
+
+    view_as_owner = ReaderContext(artifact=pub, actor=owner.actor, level="owner", user=owner.user, read_only=True)
+    assert "data-sharing" not in artifacts_reader._menu_tail(view_as_owner, _chat_request()).decode()
+@pytest.mark.parametrize(
+    ("switch_on", "level", "read_only", "signed_in", "page", "offered"),
+    [
+        pytest.param(True, "read", False, True, None, True, id="granted_reader"),
+        pytest.param(False, "read", False, True, None, False, id="better_search_off"),
+        pytest.param(True, None, False, True, None, False, id="public_link_without_grant"),
+        pytest.param(True, "read", True, True, None, False, id="view_as"),
+        pytest.param(True, "read", False, False, None, False, id="anonymous"),
+        pytest.param(True, "read", False, True, {"id": "pg_1", "title": "P"}, False, id="page"),
+    ],
+)
+def test_menu_tail_offers_nearby_only_to_a_granted_reader_on_the_home(
+    monkeypatch, switch_on, level, read_only, signed_in, page, offered
+):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    origin = "https://agnes.example.com"
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: origin)
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: level)
+    monkeypatch.setattr("app.switches.switch_value", lambda name: switch_on and name == "better_search")
+    ctx = _granted_reader_ctx()
+    ctx.read_only = read_only
+    if not signed_in:
+        ctx.actor = None
+        ctx.user = None
+    tag = artifacts_reader._menu_tail(ctx, _chat_request(), page=page).decode()
+    assert ("data-nearby" in tag) is offered
+    if offered:
+        assert f'data-nearby="{origin}/artifacts/pub_1?view=connections#pd-nearby"' in tag
+
+
+def test_menu_tail_drops_nearby_when_the_author_hid_it(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "better_search")
+    ctx = _granted_reader_ctx()
+    ctx.artifact["reader_menu_hidden"] = ["nearby"]
+    assert "data-nearby" not in artifacts_reader._menu_tail(ctx, _chat_request()).decode()
 
 
 def test_menu_tail_offers_discuss_after_a_stale_google_group_resyncs(monkeypatch):

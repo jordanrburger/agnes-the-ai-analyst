@@ -50,6 +50,7 @@ from src.process_restart import (
     supervisor_detected,
 )
 from src.scheduler import INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT, is_table_due
+from src.scheduler_outcomes import classify, newest
 
 setup_logging(__name__)
 logger = logging.getLogger(__name__)
@@ -118,6 +119,90 @@ def _persist_last_run(last_run: dict[str, "str | None"]) -> None:
             os.replace(tmp, _LAST_RUN_PATH)
     except Exception:
         logger.warning("scheduler: could not persist last_run to %s (non-fatal)", _LAST_RUN_PATH, exc_info=True)
+
+
+_STATUS_PATH = _LAST_RUN_PATH.with_name("scheduler_status.json")
+_STATUS_VERSION = 1
+_STATUS_ERROR_MAX = 300
+_status_lock = threading.Lock()
+_status: dict = {"rows": [], "outcomes": {}, "failures": {}}
+_call_detail = threading.local()
+
+
+def _short_error(text: str) -> str:
+    folded = " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
+    return folded[: _STATUS_ERROR_MAX - 1] + "…" if len(folded) > _STATUS_ERROR_MAX else folded
+
+
+def _status_row(row: tuple) -> dict:
+    name, schedule, endpoint, method = row[:4]
+    body = row[5] if len(row) > 5 else None
+    entry = {"name": name, "schedule": schedule, "endpoint": endpoint, "method": method}
+    if isinstance(body, dict) and isinstance(body.get("kind"), str):
+        entry["kind"] = body["kind"]
+    return entry
+
+
+def _load_status() -> None:
+    try:
+        if not _STATUS_PATH.exists():
+            return
+        stored = json.loads(_STATUS_PATH.read_text())
+        with _status_lock:
+            for key in ("outcomes", "failures"):
+                value = stored.get(key)
+                if isinstance(value, dict):
+                    _status[key] = {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, dict)}
+    except Exception:
+        logger.warning("scheduler: could not read %s; starting from no outcomes", _STATUS_PATH, exc_info=True)
+
+
+def _on_disk() -> dict:
+    try:
+        if _STATUS_PATH.exists():
+            stored = json.loads(_STATUS_PATH.read_text())
+            return stored if isinstance(stored, dict) else {}
+    except Exception:
+        logger.debug("scheduler: could not read %s before writing it", _STATUS_PATH, exc_info=True)
+    return {}
+
+
+def _persist_status() -> None:
+    try:
+        with _status_lock:
+            stored = _on_disk()
+            for key in ("outcomes", "failures"):
+                _status[key] = newest(_status[key], stored.get(key))
+            payload = {
+                "version": _STATUS_VERSION,
+                "process": _process_identity(),
+                "seen_at": datetime.now(UTC).isoformat(),
+                "rows": list(_status["rows"]),
+                "outcomes": dict(_status["outcomes"]),
+                "failures": dict(_status["failures"]),
+            }
+            _STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            tmp = _STATUS_PATH.with_suffix(f".json.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(payload))
+            os.replace(tmp, _STATUS_PATH)
+    except Exception:
+        logger.warning("scheduler: could not persist its status to %s (non-fatal)", _STATUS_PATH, exc_info=True)
+
+
+def _report_rows(jobs: list) -> None:
+    with _status_lock:
+        _status["rows"] = [_status_row(row) for row in jobs]
+    _persist_status()
+
+
+def _record_outcome(name: str, at: str, ok: bool, status: "int | None", error: "str | None") -> None:
+    state = classify(ok, status, error)
+    entry = {"at": at, "ok": ok, "status": status, "error": error, "state": state}
+    with _status_lock:
+        _status["outcomes"][name] = entry
+        if state == "failed":
+            _status["failures"][name] = entry
+    _persist_status()
 
 
 API_URL = os.environ.get("API_URL", "http://localhost:8000")
@@ -191,20 +276,13 @@ _DEFAULTS = {
     # registry, short enough that operator-edited tables show real numbers
     # within an analyst's working day.
     "SCHEDULER_BQ_METADATA_REFRESH_INTERVAL": 4 * 60 * 60,
-    # Semantic-sources refresh (issue #1707 Block 3): the ONE scheduled sweep
-    # over every registered `semantic_sources` row (git/upload/connection
-    # kinds), honoring each row's `enabled` flag. Default 6 h — semantic
-    # models change less often than BQ metadata cache entries (4 h default),
-    # and each run does far fewer HTTP calls (a handful of upstream list
-    # requests vs one BQ metadata fetch per registered table).
-    #
     # It REPLACED the two per-connector jobs that used to run beside it
     # (SCHEDULER_KEBOOLA_SEMANTIC_LAYER_REFRESH_INTERVAL /
     # SCHEDULER_DATABRICKS_SEMANTIC_LAYER_REFRESH_INTERVAL, removed in
     # step 4): their sources are auto-registered on this sweep under the same
     # provenance they already carried, so nothing an operator has to do —
     # see src/semantic/legacy_migration.py.
-    "SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL": 6 * 60 * 60,
+    "SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL": 60 * 60,
     # Pause between scheduler startup and the first tick. Keeps the
     # scheduler from synchronising its "Table never synced, marking as
     # due" burst with the app's own startup cache_warmup. Set to 0 to
@@ -261,8 +339,8 @@ def _read_positive_int(name: str) -> int:
         raise ValueError(f"{name}='' must be a positive integer (seconds)")
     try:
         value = int(raw)
-    except (TypeError, ValueError):
-        raise ValueError(f"{name}={raw!r} must be a positive integer (seconds)")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name}={raw!r} must be a positive integer (seconds)") from exc
     if value <= 0:
         raise ValueError(f"{name}={value} must be > 0 (seconds)")
     return value
@@ -284,8 +362,8 @@ def _read_non_negative_int(name: str) -> int:
         raise ValueError(f"{name}='' must be a non-negative integer (seconds)")
     try:
         value = int(raw)
-    except (TypeError, ValueError):
-        raise ValueError(f"{name}={raw!r} must be a non-negative integer (seconds)")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name}={raw!r} must be a non-negative integer (seconds)") from exc
     if value < 0:
         raise ValueError(f"{name}={value} must be >= 0 (seconds)")
     return value
@@ -582,6 +660,41 @@ def _corporate_memory_improve_schedule() -> "str | None":
     return _seconds_to_schedule(3600)
 
 
+def _brain_pages_schedule(row: str, schedule: str) -> "str | None":
+    try:
+        from app.instance_config import get_memory_config
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        if not use_pg() or get_memory_config() is None or not switch_value("brain_pages"):
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read the brain pages settings; no %s row", row)
+        return None
+    return schedule
+
+
+def _brain_pages_sync_schedule() -> "str | None":
+    return _brain_pages_schedule("brain-pages-sync", _seconds_to_schedule(300))
+
+
+def _brain_pages_settle_schedule() -> "str | None":
+    return _brain_pages_schedule("brain-pages-settle", _seconds_to_schedule(120))
+
+
+def _session_sensitivity_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_sensitivity_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_sensitivity_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read session sensitivity config; no session-sensitivity-rate row")
+        return None
+    return _seconds_to_schedule(600)
+
+
 def _corporate_memory_check_schedule() -> "str | None":
     try:
         from app.instance_config import get_memory_config
@@ -624,14 +737,51 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
     return "every 15m"
 
 
-def _computers_idle_sweep_schedule() -> "str | None":
+def _capability_evidence_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
 
         if not use_pg():
             return None
     except Exception:
-        logger.exception("scheduler: could not tell the app-state backend; no computers-idle-sweep row")
+        logger.exception("scheduler: could not tell the app-state backend; no capability-evidence row")
+        return None
+    return "every 6h"
+
+
+def _directory_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no directory-sweep row")
+        return None
+    return "every 5m"
+
+
+def _computers_idle_sweep_schedule() -> "str | None":
+    try:
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        if not use_pg() or not switch_value("computers"):
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read the computers switch; no computers-idle-sweep row")
+        return None
+    return "every 5m"
+
+
+def _render_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no render-sweep row")
         return None
     return "every 5m"
 
@@ -732,6 +882,18 @@ def _artifact_follow_maintenance_schedule() -> "str | None":
     return "every 1h"
 
 
+def _artifact_thumbs_fill_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-thumbs-fill row")
+        return None
+    return "every 5m"
+
+
 def _issue_connector_maintenance_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -782,6 +944,18 @@ def _push_maintenance_schedule() -> "str | None":
     return "every 5m"
 
 
+def _push_inbox_drain_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no push-inbox-drain row")
+        return None
+    return "every 1m"
+
+
 def _knowledge_repository_relabel_sweep_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -806,6 +980,30 @@ def _admin_queue_notifications_schedule() -> "str | None":
     return "every 5m"
 
 
+def _memory_question_asks_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no memory-question-asks row")
+        return None
+    return "cron 0 8 * * *"
+
+
+def _new_agent_cleanup_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no new-agent-cleanup row")
+        return None
+    return "cron 30 3 * * *"
+
+
 def _sharepoint_crawl_watch_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -816,6 +1014,41 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no sharepoint-crawl-watch row")
         return None
     return "every 1h"
+
+
+def _document_source_sync_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no document-source-sync row")
+        return None
+    return "every 5m"
+
+
+def _telemetry_identity_watch_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no telemetry-identity-watch row")
+        return None
+    return "every 1h"
+
+
+def _document_reader_schedule() -> str | None:
+    from src.ingest.document_source_config import available_document_source_types
+    from src.repositories import use_pg
+
+    try:
+        return "every 1m" if use_pg() and available_document_source_types() else None
+    except Exception:
+        logger.exception("scheduler: unable to resolve document reader schedules")
+        return None
 
 
 def _data_app_jobs_due_schedule() -> "str | None":
@@ -940,18 +1173,20 @@ def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
     return "every 1m", "daily 00:15"
 
 
-def _product_events_schedules() -> "tuple[str, str, str] | None":
+def _product_events_schedules() -> "tuple[str, str, str | None] | None":
     try:
+        from src.product_events import emit
         from src.product_events.sink import settings
         from src.repositories import use_pg
 
         if not use_pg():
             return None
         flush_interval_s = int(settings()["flush_interval_s"])
+        recording = emit.enabled()
     except Exception:
         logger.exception("scheduler: could not read the product events settings; no product-events rows")
         return None
-    return f"every {max(1, flush_interval_s // 60)}m", "daily 02:10", "every 10m"
+    return f"every {max(1, flush_interval_s // 60)}m", "daily 02:10", "every 10m" if recording else None
 
 
 def _ops_export_schedule() -> "str | None":
@@ -1016,6 +1251,19 @@ def _session_failure_issues_schedule() -> "str | None":
     return "daily 06:30"
 
 
+def _session_data_requests_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_analysis_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_analysis_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to read the session-analysis Data Requests config")
+        return None
+    return "daily 06:45"
+
+
 def _issue_triage_sweep_schedule() -> "str | None":
     try:
         from app.switches import switch_value
@@ -1045,13 +1293,25 @@ def _session_topic_findings_schedule() -> "str | None":
 
 def _corpus_chunks_embed_schedule() -> "str | None":
     try:
-        from src.ingest.embeddings import embedding_extra_installed
+        from src.ingest.embeddings import embedding_source_available
 
-        installed = embedding_extra_installed()
+        installed = embedding_source_available()
     except Exception:
         logger.exception("scheduler: could not tell whether the embeddings extra is installed")
         return None
     return "every 15m" if installed else None
+
+
+def _collections_search_mirror_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no collections-search-mirror row")
+        return None
+    return "every 15m"
 
 
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
@@ -1189,6 +1449,7 @@ def _agent_schedules_enabled() -> bool:
 # Full queued-vs-stays-HTTP classification of every scheduler row:
 # docs/jobs-classification.md.
 _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
+    "monitoring-sweep": {"kind": "monitoring-sweep", "idempotency_key": "monitoring-sweep"},
     "data-refresh": {"kind": "data-refresh", "idempotency_key": "sync"},
     "marketplaces": {"kind": "marketplaces-sync", "idempotency_key": "marketplaces-sync"},
     "session-collector": {"kind": "session-collector", "idempotency_key": "session-collector"},
@@ -1198,6 +1459,8 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # unconditionally — harmless on a legacy-backend instance.
     "ducklake-maintenance": {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"},
     "jobs-prune": {"kind": "jobs-prune", "idempotency_key": "jobs-prune"},
+    "extraction-runs-prune": {"kind": "extraction-runs-prune", "idempotency_key": "extraction-runs-prune"},
+    "session-sensitivity-rate": {"kind": "session-sensitivity-rate", "idempotency_key": "session-sensitivity-rate"},
     # Jira organizations dimension. Daily rather than interval-driven: organization
     # names and detail fields change on a scale of weeks, and the refresh costs one
     # API request per organization. The handler no-ops when Jira is unconfigured, so
@@ -1242,6 +1505,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "corporate-memory-improve",
         "idempotency_key": "corporate-memory-improve",
     },
+    "brain-pages-sync": {
+        "kind": "brain-pages-sync",
+        "idempotency_key": "brain-pages-sync",
+    },
+    "brain-pages-settle": {
+        "kind": "brain-pages-settle",
+        "idempotency_key": "brain-pages-settle",
+    },
     "corporate-memory-check": {
         "kind": "corporate-memory-check",
         "idempotency_key": "corporate-memory-check",
@@ -1264,6 +1535,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "session-failure-issues",
         "idempotency_key": "session-failure-issues",
     },
+    "session-data-requests": {
+        "kind": "session-data-requests",
+        "idempotency_key": "session-data-requests",
+    },
     "issue-triage-sweep": {
         "kind": "issue-triage-sweep",
         "idempotency_key": "issue-triage-sweep",
@@ -1276,6 +1551,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "corpus-chunks-embed",
         "idempotency_key": "corpus-chunks-embed",
     },
+    "collections-search-mirror": {
+        "kind": "collections-search-mirror",
+        "idempotency_key": "collections-search-mirror",
+    },
     # Artifact expiry reminders (spec 2026-09-26 §1). Postgres only — the
     # notice outbox is a Postgres-only table; the handler also no-ops while
     # `artifacts.enabled` is off, which it reads live on every tick.
@@ -1283,9 +1562,25 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
     },
+    "artifacts-prepare": {
+        "kind": "artifacts-prepare",
+        "idempotency_key": "artifacts-prepare",
+    },
+    "capability-evidence": {
+        "kind": "capability-evidence",
+        "idempotency_key": "capability-evidence",
+    },
+    "directory-sweep": {
+        "kind": "directory-sweep",
+        "idempotency_key": "directory-sweep",
+    },
     "computers-idle-sweep": {
         "kind": "computers-idle-sweep",
         "idempotency_key": "computers-idle-sweep",
+    },
+    "render-sweep": {
+        "kind": "render-sweep",
+        "idempotency_key": "render-sweep",
     },
     "artifacts-access-ends": {
         "kind": "artifacts-access-ends",
@@ -1302,6 +1597,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifact-follow-maintenance": {
         "kind": "artifact-follow-maintenance",
         "idempotency_key": "artifact-follow-maintenance",
+    },
+    "artifact-thumbs-fill": {
+        "kind": "artifact-thumbs-fill",
+        "idempotency_key": "artifact-thumbs-fill",
     },
     "issue-connector-maintenance": {
         "kind": "issue-connector-maintenance",
@@ -1343,9 +1642,21 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "push-maintenance",
         "idempotency_key": "push-maintenance",
     },
+    "push-inbox-drain": {
+        "kind": "push-inbox-drain",
+        "idempotency_key": "push-inbox-drain",
+    },
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
         "idempotency_key": "admin-queue-notifications",
+    },
+    "memory-question-asks": {
+        "kind": "memory-question-asks",
+        "idempotency_key": "memory-question-asks",
+    },
+    "new-agent-cleanup": {
+        "kind": "new-agent-cleanup",
+        "idempotency_key": "new-agent-cleanup",
     },
     "sharepoint-origin-classify": {
         "kind": "sharepoint-origin-classify",
@@ -1358,6 +1669,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
+    },
+    "document-source-sync": {
+        "kind": "document-source-sync",
+        "idempotency_key": "document-source-sync",
+    },
+    "telemetry-identity-watch": {
+        "kind": "telemetry-identity-watch",
+        "idempotency_key": "telemetry-identity-watch",
     },
     "service-account-token-expiry": {
         "kind": "service-account-token-expiry",
@@ -1374,6 +1693,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-job-deliveries": {
         "kind": "agent-job-deliveries",
         "idempotency_key": "agent-job-deliveries",
+    },
+    "service-problem-posts": {
+        "kind": "service-problem-posts",
+        "idempotency_key": "service-problem-posts",
     },
     "agent-job-sweep": {
         "kind": "agent-job-sweep",
@@ -1572,6 +1895,14 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["jobs-prune"],
         ),
+        (
+            "extraction-runs-prune",
+            "every 1h",
+            "/api/jobs",
+            "POST",
+            _ENQUEUE_TIMEOUT_SEC,
+            _ENQUEUE_BODIES["extraction-runs-prune"],
+        ),
         # 2026-08-31 plan, Task 2: SharePoint ACL mirroring's sync
         # (connectors/sharepoint/acl_sync.py::run_acl_sync), now hours-scale
         # rather than a fixed daily row — the source-side revocation window
@@ -1735,6 +2066,8 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     if _agent_schedules_enabled():
         jobs.append(("agents:run-due", "every 1m", "/api/v1/agents/run-due", "POST", 600))
 
+    jobs.append(("monitoring-sweep", "every 1m", "/api/jobs", "POST", 60, _ENQUEUE_BODIES["monitoring-sweep"]))
+
     autoscaling_sched = _autoscaling_schedule()
     if autoscaling_sched is not None:
         jobs.append(("data-app-autoscaling", autoscaling_sched, "/api/admin/data-apps/autoscaling/passes", "POST", 600))
@@ -1866,6 +2199,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    sensitivity_sched = _session_sensitivity_schedule()
+    if sensitivity_sched is not None:
+        jobs.append(
+            (
+                "session-sensitivity-rate",
+                sensitivity_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-sensitivity-rate"],
+            )
+        )
+
     improve_sched = _corporate_memory_improve_schedule()
     if improve_sched is not None:
         jobs.append(
@@ -1876,6 +2222,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["corporate-memory-improve"],
+            )
+        )
+
+    brain_sched = _brain_pages_sync_schedule()
+    if brain_sched is not None:
+        jobs.append(
+            (
+                "brain-pages-sync",
+                brain_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["brain-pages-sync"],
+            )
+        )
+
+    settle_sched = _brain_pages_settle_schedule()
+    if settle_sched is not None:
+        jobs.append(
+            (
+                "brain-pages-settle",
+                settle_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["brain-pages-settle"],
             )
         )
 
@@ -1923,6 +2295,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    mirror_sched = _collections_search_mirror_schedule()
+    if mirror_sched is not None:
+        jobs.append(
+            (
+                "collections-search-mirror",
+                mirror_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["collections-search-mirror"],
+            )
+        )
+
     topics_assign_sched = _session_topics_schedule()
     if topics_assign_sched is not None:
         jobs.append(
@@ -1946,6 +2331,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["session-failure-issues"],
+            )
+        )
+
+    data_requests_sched = _session_data_requests_schedule()
+    if data_requests_sched is not None:
+        jobs.append(
+            (
+                "session-data-requests",
+                data_requests_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-data-requests"],
             )
         )
 
@@ -1990,6 +2388,44 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    if expiry_sched is not None:
+        jobs.append(
+            (
+                "artifacts-prepare",
+                expiry_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifacts-prepare"],
+            )
+        )
+
+    capability_evidence_sched = _capability_evidence_schedule()
+    if capability_evidence_sched is not None:
+        jobs.append(
+            (
+                "capability-evidence",
+                capability_evidence_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["capability-evidence"],
+            )
+        )
+
+    directory_sweep_sched = _directory_sweep_schedule()
+    if directory_sweep_sched is not None:
+        jobs.append(
+            (
+                "directory-sweep",
+                directory_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["directory-sweep"],
+            )
+        )
+
     computers_sweep_sched = _computers_idle_sweep_schedule()
     if computers_sweep_sched is not None:
         jobs.append(
@@ -2000,6 +2436,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["computers-idle-sweep"],
+            )
+        )
+
+    render_sweep_sched = _render_sweep_schedule()
+    if render_sweep_sched is not None:
+        jobs.append(
+            (
+                "render-sweep",
+                render_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["render-sweep"],
             )
         )
 
@@ -2065,6 +2514,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifact-follow-maintenance"],
+            )
+        )
+
+    thumbs_fill_sched = _artifact_thumbs_fill_schedule()
+    if thumbs_fill_sched is not None:
+        jobs.append(
+            (
+                "artifact-thumbs-fill",
+                thumbs_fill_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-thumbs-fill"],
             )
         )
 
@@ -2182,6 +2644,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    push_inbox_drain_sched = _push_inbox_drain_schedule()
+    if push_inbox_drain_sched is not None:
+        jobs.append(
+            (
+                "push-inbox-drain",
+                push_inbox_drain_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["push-inbox-drain"],
+            )
+        )
+
     admin_queue_sched = _admin_queue_notifications_schedule()
     if admin_queue_sched is not None:
         jobs.append(
@@ -2192,6 +2667,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["admin-queue-notifications"],
+            )
+        )
+
+    question_asks_sched = _memory_question_asks_schedule()
+    if question_asks_sched is not None:
+        jobs.append(
+            (
+                "memory-question-asks",
+                question_asks_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["memory-question-asks"],
+            )
+        )
+
+    new_agent_cleanup_sched = _new_agent_cleanup_schedule()
+    if new_agent_cleanup_sched is not None:
+        jobs.append(
+            (
+                "new-agent-cleanup",
+                new_agent_cleanup_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["new-agent-cleanup"],
             )
         )
 
@@ -2208,6 +2709,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    document_sync_sched = _document_source_sync_schedule()
+    if document_sync_sched is not None:
+        jobs.append(
+            (
+                "document-source-sync",
+                document_sync_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["document-source-sync"],
+            )
+        )
+
+    identity_watch_sched = _telemetry_identity_watch_schedule()
+    if identity_watch_sched is not None:
+        jobs.append(
+            (
+                "telemetry-identity-watch",
+                identity_watch_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["telemetry-identity-watch"],
+            )
+        )
+
     token_expiry_sched = _service_account_token_expiry_schedule()
     if token_expiry_sched is not None:
         jobs.append(
@@ -2219,6 +2746,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["service-account-token-expiry"],
             )
+        )
+
+    reader_schedule = _document_reader_schedule()
+    if reader_schedule:
+        jobs.append(
+            ("document-reader-schedules", reader_schedule, "/api/admin/document-reader-schedules/run-due", "POST", 60)
         )
 
     jobs_due_sched = _data_app_jobs_due_schedule()
@@ -2270,6 +2803,16 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-job-deliveries"],
+            )
+        )
+        jobs.append(
+            (
+                "service-problem-posts",
+                deliveries_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["service-problem-posts"],
             )
         )
 
@@ -2333,10 +2876,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
 
     product_events_scheds = _product_events_schedules()
     if product_events_scheds is not None:
-        for name, sched in zip(
+        for name, event_sched in zip(
             ("product-events-flush", "product-events-prune", "product-events-unfinished-turns"), product_events_scheds
         ):
-            jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
+            if event_sched is None:
+                continue
+            jobs.append((name, event_sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
 
     ops_export_sched = _ops_export_schedule()
     if ops_export_sched is not None:
@@ -2504,6 +3049,7 @@ def _call_api(
     token = _get_auth_token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    _call_detail.value = None
     try:
         if method == "POST":
             resp = httpx.post(url, headers=headers, timeout=timeout_sec, json=json_body)
@@ -2511,11 +3057,14 @@ def _call_api(
             resp = httpx.get(url, headers=headers, timeout=timeout_sec)
         if resp.status_code < 400:
             logger.info(f"Job {endpoint}: {resp.status_code}")
+            _call_detail.value = (resp.status_code, None)
             return True
         else:
             logger.warning(f"Job {endpoint}: HTTP {resp.status_code} - {resp.text[:200]}")
+            _call_detail.value = (resp.status_code, _short_error(f"HTTP {resp.status_code}: {resp.text[:200]}"))
             return False
     except Exception as e:
+        _call_detail.value = (None, _short_error(f"{type(e).__name__}: {e}"))
         logger.error(
             "Job %s failed: %s",
             endpoint,
@@ -2741,6 +3290,8 @@ def run():
         return
 
     last_run: dict[str, str | None] = _load_last_run({name for name, *_ in jobs}, keep_others=True)
+    _load_status()
+    _report_rows(jobs)
 
     # Suppress the first ``bq-metadata-refresh`` fire by pretending the
     # job ran ``bqmeta_offset`` seconds ago at startup. ``is_table_due``
@@ -2819,6 +3370,7 @@ def run():
         if time.monotonic() >= next_reconcile:
             next_reconcile = time.monotonic() + RECONCILE_INTERVAL_SECONDS
             reconcile_tick(jobs, last_run, reconcile_state)
+            _report_rows(jobs)
         time.sleep(tick)
 
     if _restart_requested:
@@ -2865,14 +3417,22 @@ def _run_job(
     ``json_body`` (default None) is forwarded to ``_call_api`` unchanged —
     set only for the four enqueue-migrated jobs (see ``_ENQUEUE_BODIES``).
     """
+    _call_detail.value = None
+    ok = False
     try:
-        _call_api(endpoint, method, timeout, json_body=json_body)
+        ok = bool(_call_api(endpoint, method, timeout, json_body=json_body))
+    except Exception as exc:
+        _call_detail.value = (None, _short_error(f"{type(exc).__name__}: {exc}"))
+        raise
     finally:
         last_run[name] = now_iso
         # Persist so this run survives a scheduler restart/recreate (see
         # _LAST_RUN_PATH). Best-effort — never blocks the tick loop's
         # bookkeeping on a disk error.
         _persist_last_run(last_run)
+        detail = getattr(_call_detail, "value", None)
+        status, error = detail if detail else (None, None if ok else "The call failed.")
+        _record_outcome(name, now_iso, ok, status, error)
         with in_flight_lock:
             in_flight.discard(name)
 

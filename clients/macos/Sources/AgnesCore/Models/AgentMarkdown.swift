@@ -4,6 +4,18 @@ public struct AgentMarkdownListItem: Equatable, Sendable {
   public let level: Int
   public let ordinal: Int?
   public let text: String
+  public var checked: Bool?
+  public var children: [AgentMarkdownBlock]
+
+  public init(
+    level: Int, ordinal: Int?, text: String, checked: Bool? = nil, children: [AgentMarkdownBlock] = []
+  ) {
+    self.level = level
+    self.ordinal = ordinal
+    self.text = text
+    self.checked = checked
+    self.children = children
+  }
 }
 
 public enum AgentMarkdownBlock: Equatable, Sendable {
@@ -14,10 +26,13 @@ public enum AgentMarkdownBlock: Equatable, Sendable {
   case code(language: String?, content: String)
   case table(headers: [String], rows: [[String]])
   case divider
+  case svg(String)
+  case image(alt: String, source: String, link: String?)
+  case quoteBlocks([AgentMarkdownBlock])
 }
 
 public enum AgentMarkdownParser {
-  public static func parse(_ markdown: String) -> [AgentMarkdownBlock] {
+  public static func parse(_ markdown: String, rich: Bool = false) -> [AgentMarkdownBlock] {
     let normalized =
       markdown
       .replacingOccurrences(of: "\r\n", with: "\n")
@@ -38,7 +53,7 @@ public enum AgentMarkdownParser {
 
       if let fence = fence(in: line) {
         let parsed = parseCodeBlock(lines: lines, startingAt: index, fence: fence)
-        blocks.append(parsed.block)
+        blocks.append(rich ? richCode(parsed.block) : parsed.block)
         index = parsed.nextIndex
         continue
       }
@@ -63,21 +78,28 @@ public enum AgentMarkdownParser {
       }
 
       if let firstItem = listItem(in: line) {
-        let parsed = parseList(lines: lines, startingAt: index, firstItem: firstItem)
+        let parsed =
+          rich
+          ? parseRichList(lines: lines, startingAt: index, firstItem: firstItem)
+          : parseList(lines: lines, startingAt: index, firstItem: firstItem)
         blocks.append(parsed.block)
         index = parsed.nextIndex
         continue
       }
 
       if isQuote(line) {
-        let parsed = parseQuote(lines: lines, startingAt: index)
+        let parsed = parseQuote(lines: lines, startingAt: index, rich: rich)
         blocks.append(parsed.block)
         index = parsed.nextIndex
         continue
       }
 
       let parsed = parseParagraph(lines: lines, startingAt: index)
-      blocks.append(parsed.block)
+      if rich, case .paragraph(let text) = parsed.block {
+        blocks.append(contentsOf: splitImages(text))
+      } else {
+        blocks.append(parsed.block)
+      }
       index = parsed.nextIndex
     }
 
@@ -245,7 +267,8 @@ public enum AgentMarkdownParser {
 
   private static func parseQuote(
     lines: [String],
-    startingAt start: Int
+    startingAt start: Int,
+    rich: Bool = false
   ) -> (block: AgentMarkdownBlock, nextIndex: Int) {
     var quoted: [String] = []
     var index = start
@@ -253,10 +276,20 @@ public enum AgentMarkdownParser {
     while index < lines.count {
       let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
       guard trimmed.hasPrefix(">") else { break }
-      quoted.append(trimmed.dropFirst().trimmingCharacters(in: .whitespaces))
+      if rich {
+        let line = lines[index].drop { $0 == " " || $0 == "\t" }.dropFirst()
+        quoted.append(String(line.first == " " ? line.dropFirst() : line))
+      } else {
+        quoted.append(trimmed.dropFirst().trimmingCharacters(in: .whitespaces))
+      }
       index += 1
     }
 
+    if rich {
+      let inner = parse(quoted.joined(separator: "\n"), rich: true)
+      if inner.count == 1, case .paragraph(let text) = inner[0] { return (.quote(text), index) }
+      return (inner.isEmpty ? .quote("") : .quoteBlocks(inner), index)
+    }
     return (.quote(quoted.joined(separator: "\n")), index)
   }
 
@@ -370,6 +403,274 @@ public enum AgentMarkdownParser {
     if value.hasPrefix(":") { value.removeFirst() }
     if value.hasSuffix(":") { value.removeLast() }
     return value.count >= 3 && value.allSatisfy { $0 == "-" }
+  }
+}
+
+extension AgentMarkdownParser {
+  public static func fenceLanguage(_ info: String?) -> String? {
+    info?.split(whereSeparator: \.isWhitespace).first.map { $0.lowercased() }
+  }
+
+  private static func richCode(_ block: AgentMarkdownBlock) -> AgentMarkdownBlock {
+    guard case .code(let language, let content) = block,
+      let svg = SvgFence.document(language: fenceLanguage(language), body: content)
+    else { return block }
+    return .svg(svg)
+  }
+
+  enum InlinePiece: Equatable {
+    case text(String)
+    case image(alt: String, source: String, link: String?)
+  }
+
+  static func inlinePieces(_ text: String) -> [InlinePiece] {
+    let characters = Array(text)
+    var pieces: [InlinePiece] = []
+    var plain = ""
+    var index = 0
+    func runLength(_ from: Int) -> Int {
+      var end = from
+      while end < characters.count, characters[end] == "`" { end += 1 }
+      return end - from
+    }
+    while index < characters.count {
+      let character = characters[index]
+      if character == "\\", index + 1 < characters.count {
+        plain.append(character)
+        plain.append(characters[index + 1])
+        index += 2
+        continue
+      }
+      if character == "`" {
+        let size = runLength(index)
+        var probe = index + size
+        var close: Int?
+        while probe < characters.count {
+          if characters[probe] == "`" {
+            let length = runLength(probe)
+            if length == size {
+              close = probe
+              break
+            }
+            probe += length
+          } else {
+            probe += 1
+          }
+        }
+        let end = close.map { $0 + size } ?? index + size
+        plain += String(characters[index..<end])
+        index = end
+        continue
+      }
+      if character == "[", index + 1 < characters.count, characters[index + 1] == "!",
+        let image = image(in: characters, at: index + 1), image.end < characters.count, characters[image.end] == "]",
+        let target = destination(in: characters, at: image.end + 1)
+      {
+        if !plain.isEmpty { pieces.append(.text(plain)) }
+        plain = ""
+        pieces.append(.image(alt: image.alt, source: image.source, link: target.value))
+        index = target.end
+        continue
+      }
+      if character == "!", let image = image(in: characters, at: index) {
+        if !plain.isEmpty { pieces.append(.text(plain)) }
+        plain = ""
+        pieces.append(.image(alt: image.alt, source: image.source, link: nil))
+        index = image.end
+        continue
+      }
+      plain.append(character)
+      index += 1
+    }
+    if !plain.isEmpty { pieces.append(.text(plain)) }
+    return pieces
+  }
+
+  private static func image(in characters: [Character], at start: Int) -> (alt: String, source: String, end: Int)? {
+    guard start + 1 < characters.count, characters[start] == "!", characters[start + 1] == "[" else { return nil }
+    var index = start + 2
+    var alt = ""
+    while index < characters.count, characters[index] != "]" {
+      if characters[index] == "[" || characters[index].isNewline { return nil }
+      alt.append(characters[index])
+      index += 1
+    }
+    guard index < characters.count, let target = destination(in: characters, at: index + 1) else { return nil }
+    return (alt, target.value, target.end)
+  }
+
+  private static func destination(in characters: [Character], at start: Int) -> (value: String, end: Int)? {
+    guard start < characters.count, characters[start] == "(" else { return nil }
+    var index = start + 1
+    while index < characters.count, characters[index] == " " { index += 1 }
+    var value = ""
+    if index < characters.count, characters[index] == "<" {
+      index += 1
+      while index < characters.count, characters[index] != ">" {
+        if characters[index].isNewline { return nil }
+        value.append(characters[index])
+        index += 1
+      }
+      guard index < characters.count else { return nil }
+      index += 1
+    } else {
+      while index < characters.count, characters[index] != ")", !characters[index].isWhitespace {
+        value.append(characters[index])
+        index += 1
+      }
+    }
+    while index < characters.count, characters[index] == " " { index += 1 }
+    if index < characters.count, characters[index] == "\"" || characters[index] == "'" {
+      let quote = characters[index]
+      index += 1
+      while index < characters.count, characters[index] != quote { index += 1 }
+      guard index < characters.count else { return nil }
+      index += 1
+      while index < characters.count, characters[index] == " " { index += 1 }
+    }
+    guard index < characters.count, characters[index] == ")", !value.isEmpty else { return nil }
+    return (value, index + 1)
+  }
+
+  static func splitImages(_ text: String) -> [AgentMarkdownBlock] {
+    guard text.contains("![") else { return [.paragraph(text)] }
+    let pieces = inlinePieces(text)
+    guard pieces.contains(where: { if case .image = $0 { return true } else { return false } }) else {
+      return [.paragraph(text)]
+    }
+    return pieces.compactMap { piece in
+      switch piece {
+      case .text(let value):
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : .paragraph(trimmed)
+      case .image(let alt, let source, let link):
+        return .image(alt: alt, source: source, link: link)
+      }
+    }
+  }
+
+  private static func withImages(_ item: AgentMarkdownListItem) -> AgentMarkdownListItem {
+    let blocks = splitImages(item.text)
+    guard blocks != [.paragraph(item.text)] else { return item }
+    var text = ""
+    var rest = blocks
+    if case .paragraph(let first)? = blocks.first {
+      text = first
+      rest.removeFirst()
+    }
+    return AgentMarkdownListItem(
+      level: item.level, ordinal: item.ordinal, text: text, checked: item.checked, children: rest + item.children)
+  }
+
+  private static func taskItem(_ item: AgentMarkdownListItem) -> AgentMarkdownListItem {
+    let text = item.text
+    for (prefix, checked) in [("[ ]", false), ("[x]", true), ("[X]", true)] where text.hasPrefix(prefix) {
+      let rest = text.dropFirst(prefix.count)
+      guard rest.isEmpty || rest.first?.isWhitespace == true else { continue }
+      return AgentMarkdownListItem(
+        level: item.level, ordinal: item.ordinal, text: rest.trimmingCharacters(in: .whitespaces), checked: checked)
+    }
+    return item
+  }
+
+  private static func contentIndent(of line: String) -> Int {
+    let indent = leadingWhitespace(in: line)
+    let content = line.drop { $0.isWhitespace }
+    if let marker = content.first, "-*+".contains(marker) { return indent + 2 }
+    let digits = content.prefix { $0.isNumber }
+    return indent + digits.count + 2
+  }
+
+  private static func dedent(_ line: String, by columns: Int) -> String {
+    var removed = 0
+    var index = line.startIndex
+    while index < line.endIndex, removed < columns, line[index].isWhitespace {
+      removed += line[index] == "\t" ? 2 : 1
+      index = line.index(after: index)
+    }
+    return String(line[index...])
+  }
+
+  private static func isBlank(_ line: String) -> Bool {
+    line.trimmingCharacters(in: .whitespaces).isEmpty
+  }
+
+  private static func parseRichList(
+    lines: [String],
+    startingAt start: Int,
+    firstItem: ParsedListItem
+  ) -> (block: AgentMarkdownBlock, nextIndex: Int) {
+    var items: [AgentMarkdownListItem] = []
+    var index = start
+    let baseLevel = firstItem.item.level
+
+    while index < lines.count {
+      if isBlank(lines[index]) {
+        var next = index
+        while next < lines.count, isBlank(lines[next]) { next += 1 }
+        guard next < lines.count, let upcoming = listItem(in: lines[next]),
+          upcoming.ordered == firstItem.ordered || upcoming.item.level > baseLevel
+        else { break }
+        index = next
+        continue
+      }
+      guard let parsed = listItem(in: lines[index]),
+        parsed.ordered == firstItem.ordered || parsed.item.level > baseLevel,
+        parsed.item.level >= baseLevel
+      else { break }
+      let indent = contentIndent(of: lines[index])
+      var item = taskItem(parsed.item)
+      var text = item.text
+      var childLines: [String] = []
+      index += 1
+
+      while index < lines.count {
+        let line = lines[index]
+        if isBlank(line) {
+          var next = index
+          while next < lines.count, isBlank(lines[next]) { next += 1 }
+          guard next < lines.count, leadingWhitespace(in: lines[next]) >= indent, listItem(in: lines[next]) == nil
+          else { break }
+          childLines.append("")
+          index += 1
+          continue
+        }
+        let columns = leadingWhitespace(in: line)
+        if fence(in: line) != nil, columns > parsed.item.level * 2 {
+          let marker = fence(in: line)?.marker ?? "```"
+          childLines.append(dedent(line, by: indent))
+          index += 1
+          while index < lines.count {
+            let inner = lines[index]
+            childLines.append(dedent(inner, by: indent))
+            index += 1
+            let trimmed = inner.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix(marker), trimmed.dropFirst(marker.count).trimmingCharacters(in: .whitespaces).isEmpty {
+              break
+            }
+          }
+          continue
+        }
+        if listItem(in: line) != nil { break }
+        if columns >= indent, !childLines.isEmpty || isQuote(line) || heading(in: line) != nil {
+          childLines.append(dedent(line, by: indent))
+          index += 1
+          continue
+        }
+        guard childLines.isEmpty, columns > parsed.item.level * 2 else { break }
+        text += " " + line.trimmingCharacters(in: .whitespaces)
+        index += 1
+      }
+      if text != item.text {
+        item = AgentMarkdownListItem(level: item.level, ordinal: item.ordinal, text: text, checked: item.checked)
+      }
+      if !childLines.isEmpty {
+        item.children = parse(childLines.joined(separator: "\n"), rich: true)
+      }
+      items.append(withImages(item))
+    }
+
+    return (.list(ordered: firstItem.ordered, items: items), index)
   }
 }
 

@@ -135,7 +135,7 @@ def _sample(conn, *, days: int, limit: int, seed: str) -> list[dict[str, Any]]:
             """
             SELECT id, user_email, surface, origin, agent_id, started_at, last_message_at
             FROM chat_sessions
-            WHERE NOT is_co_session AND NOT COALESCE(memory_off, false) AND NOT ephemeral
+            WHERE NOT COALESCE(memory_off, false) AND NOT ephemeral
               AND message_count >= :min_messages
               AND last_message_at >= now() - make_interval(days => :days)
             ORDER BY md5(id || :seed)

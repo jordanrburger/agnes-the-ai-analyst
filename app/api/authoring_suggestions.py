@@ -421,7 +421,7 @@ async def approve_suggestion(
                 created_resource_id = replay(*replay_args)
         except KeyError as exc:
             repo.reopen(sid)
-            raise HTTPException(status_code=400, detail={"kind": "invalid_payload", "hint": str(exc)})
+            raise HTTPException(status_code=400, detail={"kind": "invalid_payload", "hint": str(exc)}) from exc
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             repo.reopen(sid)
             raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": "already_exists"}) from None
@@ -431,7 +431,7 @@ async def approve_suggestion(
             raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": "database_error"}) from None
         except Exception as exc:  # validation / UNIQUE collision — roll the claim back
             repo.reopen(sid)
-            raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": str(exc)})
+            raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": str(exc)}) from exc
         repo.set_created_resource_id(sid, created_resource_id)
     audit_repo().log(
         user_id=admin["id"],

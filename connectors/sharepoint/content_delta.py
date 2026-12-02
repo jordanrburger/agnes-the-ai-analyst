@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from app.api.v2_cache import TTLCache
 from connectors.sharepoint import graph_client, state_store
 from connectors.sharepoint.access.ancestry import ParentSource
 from connectors.sharepoint.access.enumerate import latest_cursor
@@ -15,7 +19,9 @@ from connectors.sharepoint.access.rate_limit import ResourceUnitLimiter, ru_cost
 from connectors.sharepoint.crawler import (
     _DELTA_PAGE_SIZE,
     CrawlStats,
+    CrawlTimeout,
     DriveTarget,
+    _ExclusionIndex,
     GraphAuth,
     GraphGone,
     GraphTransport,
@@ -48,7 +54,9 @@ from connectors.sharepoint.crawler import (
     save_state,
     stored_ctag_matcher,
 )
+from connectors.sharepoint.content_delta_log import age_seconds, log_event
 from connectors.sharepoint.drive_paths import scope_kind
+from connectors.sharepoint.run_liveness import is_stalled
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from src.repositories import (
     RequiresPostgresBackend,
@@ -64,14 +72,23 @@ logger = logging.getLogger(__name__)
 
 CONTENT_SHARE = 0.7
 DEFER_WHILE_CRAWLING_S = 60
+RETRY_REPLAY_BUDGET_S = 900
 MAX_PARENT_LOOKUPS = 500
 GRAPH_STABLE_ID_PREFIX = "graph:"
+PROGRESS_LOG_EVERY_PAGES = 10
+ROUTE_CACHE_TTL_S = 3600
+
+_ROUTE_CACHE = TTLCache(maxsize=4096, ttl_seconds=ROUTE_CACHE_TTL_S)
 
 
 class LimitedGraphTransport(GraphTransport):
     def __init__(self, auth: GraphAuth, stats: CrawlStats, limiter: ResourceUnitLimiter, **kwargs: Any) -> None:
         super().__init__(auth, stats, **kwargs)
         self._limiter = limiter
+
+    @property
+    def limiter(self) -> ResourceUnitLimiter:
+        return self._limiter
 
     async def get_json(self, url: str) -> dict[str, Any]:
         await self._limiter.acquire(ru_cost("GET", url))
@@ -141,16 +158,47 @@ class _Run:
     bindings_written: int = 0
     unresolved: int = 0
     pages: int = 0
+    rows: int = 0
 
     def save(self) -> None:
         save_state(self.connection_id, self.state, shard_key=self.shard_key)
 
 
-def _crawl_in_flight(connection_id: str) -> bool:
+def _running_crawl(connection_id: str) -> dict[str, Any] | None:
     try:
-        return extraction_runs_repo().get_running(connection_id) is not None
+        return extraction_runs_repo().get_running(connection_id)
     except RequiresPostgresBackend:
-        return False
+        return None
+
+
+def _progress(run: _Run) -> dict[str, Any]:
+    stats = run.stats
+    elapsed = time.monotonic() - stats.started
+    return {
+        "pages": run.pages,
+        "rows": run.rows,
+        "new": stats.new,
+        "changed": stats.changed,
+        "deleted": stats.deleted,
+        "errors": stats.errors,
+        "unresolved": run.unresolved,
+        "parent_lookups": run.parents.lookups,
+        "downloads": stats.downloads,
+        "mb": stats.bytes_downloaded // (1024 * 1024),
+        "requests": stats.requests,
+        "http_429": stats.http_429,
+        "throttle_wait_s": round(stats.throttle_wait_s),
+        "retry_wait_s": round(stats.retry_wait_s),
+        "item_s": round(stats.item_seconds),
+        "max_in_flight": stats.max_in_flight,
+        "convert_failed": stats.convert_failed,
+        "files_per_min": round((stats.new + stats.changed) * 60 / max(elapsed, 1), 1),
+        "elapsed_s": round(elapsed),
+    }
+
+
+def _log(run: _Run, event: str, level: int = logging.INFO, **fields: Any) -> None:
+    log_event(run.connection_id, run.drive_id, event, level, **fields)
 
 
 def _crawl_kinds(connection_id: str) -> list[str]:
@@ -242,6 +290,23 @@ def _parent_id(row: dict[str, Any]) -> str | None:
     return parent if isinstance(parent, str) and parent else None
 
 
+def _scope_key(connection_id: str, drive_id: str, scope: dict[str, Any]) -> str:
+    digest = hashlib.sha256(json.dumps(scope, sort_keys=True, default=str).encode()).hexdigest()
+    return f"{connection_id}|{drive_id}|{digest}"
+
+
+async def _resolve_scope(
+    key: str, drive_id: str, scope: dict[str, Any], transport: LimitedGraphTransport
+) -> tuple[list[DriveTarget], _ExclusionIndex]:
+    cached = _ROUTE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    targets = [t for t in await _drive_targets(transport, scope) if t.drive_id == drive_id]
+    exclusions = await _excluded_path_prefixes(transport, scope) if targets else _ExclusionIndex()
+    _ROUTE_CACHE.set(key, (targets, exclusions))
+    return targets, exclusions
+
+
 async def _build_routes(
     connection: dict[str, Any], drive_id: str, transport: LimitedGraphTransport, stored_matches: Any
 ) -> list[_Route]:
@@ -259,7 +324,9 @@ async def _build_routes(
             continue
         if kind == "folder" and str(scope.get("drive_id") or "") != drive_id:
             continue
-        targets = [t for t in await _drive_targets(transport, scope) if t.drive_id == drive_id]
+        targets, exclusions = await _resolve_scope(
+            _scope_key(connection_id, drive_id, scope), drive_id, scope, transport
+        )
         if not targets:
             continue
         min_modified, _source = resolve_min_modified(connection, scope=scope)
@@ -268,7 +335,9 @@ async def _build_routes(
             source_scope_id=scope_id,
             collection_id=str(scope["collection_id"]),
             anonymize=bool(scope.get("anonymize")),
-            exclusions=await _excluded_path_prefixes(transport, scope),
+            preparation_profile=scope.get("preparation_profile") or "default",
+            preparation_revision=scope.get("preparation_revision") or "",
+            exclusions=exclusions,
             zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
             min_modified=min_modified,
             legacy_ctags={},
@@ -470,9 +539,13 @@ async def _remove_absent(run: _Run, listed: set[str]) -> bool:
     return complete and run.parents.lookup_errors == errors_before
 
 
+def first_listing_cursor(drive_id: str) -> str:
+    return f"{DriveTarget(drive_id=drive_id, drive_name=None).delta_url}?$top={_DELTA_PAGE_SIZE}"
+
+
 async def _read_feed(run: _Run, cursor: str | None) -> bool:
     repo = sharepoint_drive_sync_repo()
-    base = f"{DriveTarget(drive_id=run.drive_id, drive_name=None).delta_url}?$top={_DELTA_PAGE_SIZE}"
+    base = first_listing_cursor(run.drive_id)
     listing = cursor is None
     url: str | None = cursor or base
     listed: set[str] = set()
@@ -483,6 +556,7 @@ async def _read_feed(run: _Run, cursor: str | None) -> bool:
         except GraphGone:
             if listing:
                 raise
+            _log(run, "cursor reset", logging.WARNING, reason="graph_gone", **_progress(run))
             repo.on_gone(run.connection_id, run.drive_id, Stream.CONTENT, run.epoch, None)
             run.stats.add(delta_resyncs=1)
             listing, url = True, base
@@ -494,6 +568,9 @@ async def _read_feed(run: _Run, cursor: str | None) -> bool:
         await _route_page(run, rows)
         _maybe_stream_facts_extraction(run.connection_id, run.stats)
         run.pages += 1
+        run.rows += len(rows)
+        if run.pages == 1 or run.pages % PROGRESS_LOG_EVERY_PAGES == 0:
+            _log(run, "page done", listing=listing, **_progress(run))
         with _state_lock:
             run.save()
         delta_link = page.get("@odata.deltaLink")
@@ -514,38 +591,94 @@ async def _read_feed(run: _Run, cursor: str | None) -> bool:
     return True
 
 
+def retry_replay_budget_s() -> int:
+    from app.instance_config import get_value
+
+    value = get_value("extraction", "retry_replay_budget_s", default=RETRY_REPLAY_BUDGET_S)
+    try:
+        resolved = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return RETRY_REPLAY_BUDGET_S
+    return resolved if resolved > 0 else RETRY_REPLAY_BUDGET_S
+
+
+def _routes_with_failures(run: _Run) -> list[_Route]:
+    oldest: dict[str, str] = {}
+    for entry in (run.state.get("failed_items") or {}).values():
+        attempted = str(entry.get("last_failed_at") or "")
+        key = str(entry.get("state_key"))
+        oldest[key] = min(attempted, oldest.get(key, attempted))
+    return sorted(
+        (route for route in run.routes if route.target.state_key in oldest), key=lambda r: oldest[r.target.state_key]
+    )
+
+
 async def _replay_failed(run: _Run) -> None:
     ctags = run.state["ctags"]
-    for route in run.routes:
+    replay_started = time.monotonic()
+    limit_s = retry_replay_budget_s()
+    if run.deadline.timeout_s > 0:
+        limit_s = min(limit_s, run.deadline.timeout_s / 2)
+    budget = _Deadline(limit_s)
+    time_boxed = False
+    for route in _routes_with_failures(run):
         entries = [
             entry["item"]
             for entry in (run.state.get("failed_items") or {}).values()
             if entry.get("state_key") == route.target.state_key and isinstance(entry.get("item"), dict)
         ]
         before = {str(item["id"]): ctags.get(_stable_id(str(item["id"]))) for item in entries}
-        await _retry_failed_items(
-            route.target,
-            ctx=route.ctx,
-            transport=run.transport,
-            ingestor=run.ingestor,
-            connection_id=run.connection_id,
-            state=run.state,
-            stats=run.stats,
-            max_file_mb=run.max_file_mb,
-            anonymization_key=run.anonymization_key,
-            detector=run.detector,
-            deadline=run.deadline,
-            recorder=None,
-            convert_pool=run.convert_pool,
-            include_given_up=True,
-            save_state_fn=run.save,
-        )
+        try:
+            await _retry_failed_items(
+                route.target,
+                ctx=route.ctx,
+                transport=run.transport,
+                ingestor=run.ingestor,
+                connection_id=run.connection_id,
+                state=run.state,
+                stats=run.stats,
+                max_file_mb=run.max_file_mb,
+                anonymization_key=run.anonymization_key,
+                detector=run.detector,
+                deadline=budget,
+                recorder=None,
+                convert_pool=run.convert_pool,
+                include_given_up=True,
+                save_state_fn=run.save,
+            )
+        except CrawlTimeout:
+            time_boxed = True
+            with _state_lock:
+                run.save()
         await _bind_ingested(run, route, entries, before)
+        if time_boxed:
+            break
+    _log(
+        run,
+        "replayed failed items",
+        failed_items=len(run.state.get("failed_items") or {}),
+        time_boxed=time_boxed,
+        budget_s=round(budget.timeout_s),
+        elapsed_s=round(time.monotonic() - replay_started),
+    )
 
 
 async def _run_rounds(run: _Run, retry_failed: bool) -> dict[str, Any]:
     repo = sharepoint_drive_sync_repo()
     cid, did = run.connection_id, run.drive_id
+    _log(
+        run,
+        "started",
+        epoch=run.epoch,
+        retry_failed=retry_failed,
+        failed_items=len(run.state.get("failed_items") or {}),
+        routes=len(run.routes),
+        setup_s=round(time.monotonic() - run.stats.started),
+        concurrency=run.stats.concurrency,
+        concurrency_source=run.stats.concurrency_source,
+        max_file_mb=run.max_file_mb,
+        timeout_s=round(run.deadline.timeout_s),
+    )
     if retry_failed:
         await _replay_failed(run)
     rounds = 0
@@ -557,6 +690,12 @@ async def _run_rounds(run: _Run, retry_failed: bool) -> dict[str, Any]:
         target_gen = int(sync["requested_gen"])
         if target_gen <= int(sync["content_completed_gen"]):
             break
+        _log(
+            run,
+            "round started",
+            mode="resumed_feed" if sync["content_cursor"] else "full_listing",
+            backlog_gens=target_gen - int(sync["content_completed_gen"]),
+        )
         if not await _read_feed(run, sync["content_cursor"]):
             complete = False
             break
@@ -566,6 +705,7 @@ async def _run_rounds(run: _Run, retry_failed: bool) -> dict[str, Any]:
         repo.request_delta(cid, did)
     if run.stats.new + run.stats.changed > 0:
         _maybe_stream_facts_extraction(cid, run.stats, final=True)
+    _log(run, "finished", status="done" if complete else "incomplete", rounds=rounds, **_progress(run))
     return {
         "status": "done" if complete else "incomplete",
         "rounds": rounds,
@@ -661,7 +801,11 @@ async def _execute(
                 peers=await _run_blocking(None, _peers, connection_id, drive_id),
                 own=_Peer(connection_id, await _run_blocking(None, _crawl_kinds, connection_id), {}),
             )
-            return await _run_rounds(run, retry_failed)
+            try:
+                return await _run_rounds(run, retry_failed)
+            except CrawlTimeout:
+                _log(run, "timed out", logging.WARNING, **_progress(run))
+                raise
     finally:
         convert_pool.shutdown()
 
@@ -680,12 +824,23 @@ def run_content_delta(
     connection = source_connections_repo().get(connection_id)
     if connection is None:
         return {"status": "skipped", "reason": "connection_missing"}
-    if _crawl_in_flight(connection_id):
-        return {"status": "deferred", "run_after_s": DEFER_WHILE_CRAWLING_S}
+    crawl = _running_crawl(connection_id)
+    if crawl is not None:
+        checkpoint_age = age_seconds(crawl.get("checkpoint_at"))
+        crawl_fields = {
+            "crawl_run": crawl.get("id"),
+            "crawl_phase": crawl.get("phase"),
+            "crawl_checkpoint_age_s": checkpoint_age,
+        }
+        if not is_stalled(checkpoint_age):
+            log_event(connection_id, drive_id, "deferred", **crawl_fields)
+            return {"status": "deferred", "run_after_s": DEFER_WHILE_CRAWLING_S}
+        log_event(connection_id, drive_id, "stalled crawl ignored", logging.WARNING, **crawl_fields)
     epoch = repo.acquire_stream(connection_id, drive_id, Stream.CONTENT)
     try:
         return asyncio.run(
             _execute(connection, drive_id, epoch, retry_failed, on_activation, sync["content_read_at"] is None)
         )
     except LeaseLost:
+        log_event(connection_id, drive_id, "lease lost", logging.WARNING)
         return {"status": "lease_lost"}

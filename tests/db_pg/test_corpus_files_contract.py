@@ -129,8 +129,41 @@ def test_add_returns_unique_ids(repo):
     assert id1 != id2
 
 
+def test_list_ids_outside_sharepoint_leaves_out_sharepoint_files(repo):
+    plain = repo.add(
+        corpus_id=CORPUS_ID, filename="a.txt", sha256="s1", file_type=None, size_bytes=None, storage_path=None
+    )
+    synced = repo.add(
+        corpus_id=CORPUS_ID,
+        filename="b.txt",
+        sha256="s2",
+        file_type=None,
+        size_bytes=None,
+        storage_path=None,
+        sp_origin="sharepoint",
+    )
+    ids = repo.list_ids_outside_sharepoint(CORPUS_ID)
+    assert plain in ids
+    assert (synced in ids) == (type(repo).__name__ == "CorpusFilesRepository")
+    assert repo.list_ids_outside_sharepoint("col_nonexistent") == []
+
+
 def test_get_returns_none_when_missing(repo):
     assert repo.get("cf_nonexistent") is None
+
+
+def test_get_many_returns_requested_rows_by_id(repo):
+    first, second, _ = [
+        repo.add(corpus_id=CORPUS_ID, filename=name, sha256=name, file_type=None, size_bytes=None, storage_path=None)
+        for name in ("a.txt", "b.txt", "unrequested.txt")
+    ]
+    repo.set_status(first, status="needs_review", detail={"reason": "manual review"})
+
+    assert repo.get_many([second, "cf_nonexistent", first, second]) == {
+        first: repo.get(first),
+        second: repo.get(second),
+    }
+    assert repo.get_many([]) == {}
 
 
 def test_list_for_corpus_empty_when_no_files(repo):
@@ -878,6 +911,32 @@ def test_status_counts_for_corpora_only_counts_requested_ids(repo):
     assert set(counts) == {"col_a"}
 
 
+def test_in_flight_counts_skip_images_parked_without_vision(repo):
+    def add(corpus_id, name, ext):
+        return repo.add(
+            corpus_id=corpus_id,
+            filename=f"{name}.{ext}",
+            sha256=f"sha_{corpus_id}_{name}",
+            file_type=ext,
+            size_bytes=10,
+            storage_path=f"/tmp/{name}.{ext}",
+        )
+
+    add("col_a", "waiting", "pdf")
+    working = add("col_a", "working", "pdf")
+    repo.set_status(working, status="processing")
+    done = add("col_a", "done", "pdf")
+    repo.set_status(done, status="indexed")
+    parked = add("col_b", "scan", "png")
+    repo.set_status(parked, status="pending", detail={"tier": 2, "kind": "image", "note": "disabled"})
+    requeued = add("col_c", "again", "pdf")
+    repo.set_status(requeued, status="pending", detail={"reason": "reingest requested"})
+
+    counts = repo.in_flight_counts_for_corpora(["col_a", "col_b", "col_c", "col_absent"])
+    assert counts == {"col_a": 2, "col_c": 1}
+    assert repo.in_flight_counts_for_corpora([]) == {}
+
+
 def test_status_counts_for_corpora_empty_ids_returns_empty_dict(repo):
     repo.add(
         corpus_id="col_a",
@@ -1426,3 +1485,20 @@ def test_subfolders_honor_the_scope(repo):
     _seed_tree(repo)
     assert repo.subfolders(CORPUS_ID, scope=collection_scope(["col_other"])) == []
     assert len(repo.subfolders(CORPUS_ID, scope=collection_scope([CORPUS_ID]))) == 1
+
+
+def test_has_files_outside_sharepoint_ignores_sharepoint_files(repo):
+    assert repo.has_files_outside_sharepoint(CORPUS_ID) is False
+    repo.add(
+        corpus_id=CORPUS_ID,
+        filename="b.txt",
+        sha256="s2",
+        file_type=None,
+        size_bytes=None,
+        storage_path=None,
+        sp_origin="sharepoint",
+    )
+    assert repo.has_files_outside_sharepoint(CORPUS_ID) is (type(repo).__name__ == "CorpusFilesRepository")
+    repo.add(corpus_id=CORPUS_ID, filename="a.txt", sha256="s1", file_type=None, size_bytes=None, storage_path=None)
+    assert repo.has_files_outside_sharepoint(CORPUS_ID) is True
+    assert repo.has_files_outside_sharepoint("col_nonexistent") is False

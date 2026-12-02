@@ -7,6 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _translate
+from app.api.sharing import ShareDataBlocker
 from app.auth.dependencies import require_person_credential
 from app.cursor import MAX_OFFSET
 from app.switches import switch_value
@@ -39,6 +40,19 @@ class AccessRequester(BaseModel):
     email: str | None = None
 
 
+class AccessRequestDataOutcome(BaseModel):
+    data: Literal["will_see_data", "needs_data_approval", "blocked", "no_shared_data"] = Field(
+        description="What the requester would get from the live data if the request were approved now."
+    )
+    reason: str | None = None
+    approvable: bool = Field(
+        description="Whether approving would be accepted; false when the live-data account may not serve the requester."
+    )
+    blockers: list[ShareDataBlocker] = Field(
+        default_factory=list, description="What stops the live data for everyone who can open the artifact."
+    )
+
+
 class AccessRequestItem(BaseModel):
     id: str
     artifact_id: str
@@ -48,6 +62,9 @@ class AccessRequestItem(BaseModel):
     status: RequestStatus
     created_at: datetime
     decided_at: datetime | None = None
+    data_outcome: AccessRequestDataOutcome | None = Field(
+        default=None, description="Pending requests the caller may approve; null otherwise."
+    )
 
 
 class AccessRequestDetail(AccessRequestItem):
@@ -146,6 +163,9 @@ def create_access_request(
 @router.get("", response_model=AccessRequestList)
 def list_access_requests(
     artifact_id: str | None = Query(default=None, description="Only requests for this artifact."),
+    request_id: str | None = Query(
+        default=None, max_length=200, description="Only this pending request; an empty list when it is not open."
+    ),
     status: RequestStatus = Query(default="pending"),
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
@@ -155,10 +175,13 @@ def list_access_requests(
     artifact's. Pending requests whose requester already has access, was
     deactivated, or whose artifact is in the bin are left out."""
     try:
-        rows = access_requests.list_requests(user, artifact_id=artifact_id, status=status, limit=limit, offset=offset)
+        rows = access_requests.list_requests(
+            user, artifact_id=artifact_id, request_id=request_id, status=status, limit=limit, offset=offset
+        )
+        outcomes = access_requests.data_outcomes(rows, user)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return {"items": [_item(r) for r in rows]}
+    return {"items": [{**_item(r), "data_outcome": outcomes.get(r["id"])} for r in rows]}
 
 
 @router.get("/mine", response_model=AccessRequestMine)
@@ -210,9 +233,14 @@ def get_access_request(
     response.headers["Referrer-Policy"] = "no-referrer"
     try:
         row = access_requests.get_for_decider(request_id, user)
+        outcome = access_requests.data_outcomes([row], user).get(row["id"])
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return {**_item(row), "granted_level": row.get("granted_level")}
+    return {
+        **_item(row),
+        "granted_level": row.get("granted_level"),
+        "data_outcome": outcome,
+    }
 
 
 class AccessRequestDecision(BaseModel):

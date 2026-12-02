@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -37,13 +38,36 @@ def user_token(persona: str, scope: str = PBI) -> str:
 
 def sp_token(scope: str = PBI, app_name: str = "pbi-admin-reader") -> str:
     d = json.loads((SECRETS / f"{app_name}.json").read_text())
-    app = msal.ConfidentialClientApplication(
-        d["appId"], authority=AUTHORITY, client_credential=d["secrets"][0]["value"]
-    )
+    if "certificate" in d:
+        credential: object = {
+            "private_key": (SECRETS / d["certificate"]).read_text(),
+            "thumbprint": d["thumbprint"],
+        }
+    else:
+        credential = d["secrets"][0]["value"]
+    app = msal.ConfidentialClientApplication(d["appId"], authority=AUTHORITY, client_credential=credential)
     r = app.acquire_token_for_client(scopes=[scope])
     if "access_token" not in r:
-        sys.exit(f"SP token failed: {r.get('error')}: {r.get('error_description', '')[:300]}")
+        sys.exit(f"{app_name} token failed: {r.get('error')}: {r.get('error_description', '')[:300]}")
     return r["access_token"]
+
+
+def require_tenant() -> None:
+    out = subprocess.run(
+        ["m365", "tenant", "id", "get", "--output", "text"], capture_output=True, text=True, check=False
+    )
+    if out.stdout.strip() != TENANT_ID:
+        sys.exit(f"m365 CLI is signed into '{out.stdout.strip() or 'nothing'}', not {TENANT_ID}")
+
+
+def graph(url: str, method: str = "get", body: object = None) -> dict:
+    cmd = ["m365", "request", "--method", method, "--url", url, "--output", "json"]
+    if body is not None:
+        cmd += ["--content-type", "application/json", "--body", json.dumps(body)]
+    out = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if out.returncode != 0:
+        sys.exit(f"m365 request {method} {url}: {out.stderr.strip()[:300]}")
+    return json.loads(out.stdout) if out.stdout.strip() else {}
 
 
 def client(token: str) -> httpx.Client:

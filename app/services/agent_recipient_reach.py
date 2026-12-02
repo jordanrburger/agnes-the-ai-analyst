@@ -265,6 +265,8 @@ def build_recipient_reach(
         href = i.get("href")
         if i["type"] == "connection":
             href = href if i["id"] in openable_sources else None
+            if i.get("display_name"):
+                out_item["display_name"] = i["display_name"]
             if i.get("has_icon") and i.get("catalog_slug"):
                 out_item["logo"] = f"/static/icons/mcp/{quote(str(i['catalog_slug']), safe='')}.svg"
             acts = bool(i.get("acts_as_owner")) and not is_owner

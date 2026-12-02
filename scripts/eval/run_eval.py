@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import signal
 import subprocess
@@ -197,6 +198,8 @@ def _cmd_sample_extraction(args: argparse.Namespace) -> int:
         command=_resume_hint(args),
         plan_only=args.plan_only,
         table_relationships=args.table_relationships,
+        table_row_edges=args.table_row_edges,
+        table_reask=args.table_reask,
     )
     try:
         result = sample_extraction(request)
@@ -211,12 +214,14 @@ def _cmd_sample_extraction(args: argparse.Namespace) -> int:
 
 def _cmd_load_build(args: argparse.Namespace) -> int:
     from scripts.eval.checks import CheckRefused, connect
-    from scripts.eval.company_build import load_build
+    from scripts.eval.company_build import load_build, parse_identity
     from scripts.eval.lock import load_lock
 
     try:
         driver, _ = connect(args.base_url, args.instance_dir)
-        result = load_build(driver, load_lock(args.lock), source_status=args.source_status)
+        result = load_build(
+            driver, load_lock(args.lock), identity=parse_identity(args.identity), source_status=args.source_status
+        )
     except (CheckRefused, *_build_errors()) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -243,7 +248,13 @@ def _cmd_score_build(args: argparse.Namespace) -> int:
     try:
         lock = load_lock(args.lock)
         verify_lock(lock)
-        score = score_build(lock)
+        dsn = None
+        if args.graph_dsn_env:
+            dsn = os.environ.get(args.graph_dsn_env)
+            if not dsn:
+                print(f"error: {args.graph_dsn_env} is not set", file=sys.stderr)
+                return 2
+        score = score_build(lock, graph_dsn=dsn)
         if args.out is not None:
             write_score(args.out, score)
     except _build_errors() as exc:
@@ -270,7 +281,9 @@ def _build_parser() -> argparse.ArgumentParser:
     check_p.add_argument(
         "--kind", required=True, help="memory_item, skill, prompt, workspace_prompt, graph or platform"
     )
-    check_p.add_argument("--candidate", type=Path, default=None, help="The change: a prompt file, skill dir or item YAML")
+    check_p.add_argument(
+        "--candidate", type=Path, default=None, help="The change: a prompt file, skill dir or item YAML"
+    )
     check_p.add_argument(
         "--targets",
         type=Path,
@@ -291,7 +304,12 @@ def _build_parser() -> argparse.ArgumentParser:
     check_p.add_argument("--base-url", default="http://127.0.0.1:8765", help="The bench stack")
     check_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     check_p.add_argument("--cache-dir", type=Path, default=Path(".eval-cache"), help="Baseline answer cache root")
-    check_p.add_argument("--out", type=Path, default=None, help="Keep checkpoint.jsonl here, then write result.json, summary.md and answers.jsonl; rerun to resume")
+    check_p.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Keep checkpoint.jsonl here, then write result.json, summary.md and answers.jsonl; rerun to resume",
+    )
     check_p.set_defaults(func=_cmd_check)
 
     build_p = sub.add_parser(
@@ -311,9 +329,13 @@ def _build_parser() -> argparse.ArgumentParser:
     build_p.add_argument("--base-url", default="http://127.0.0.1:8765", help="The bench stack")
     build_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     build_p.add_argument("--cache-dir", type=Path, default=Path(".eval-cache"), help="Per-document checkpoints")
-    build_p.add_argument("--out", type=Path, default=None, help="Where to save the build (default: saved_build/ by the lock)")
     build_p.add_argument(
-        "--plan-only", action="store_true", help="Print the command, estimate and prompt size, then stop before any call"
+        "--out", type=Path, default=None, help="Where to save the build (default: saved_build/ by the lock)"
+    )
+    build_p.add_argument(
+        "--plan-only",
+        action="store_true",
+        help="Print the command, estimate and prompt size, then stop before any call",
     )
     build_p.set_defaults(func=_cmd_build_company)
 
@@ -321,6 +343,12 @@ def _build_parser() -> argparse.ArgumentParser:
     load_p.add_argument("--lock", required=True, type=Path, help="A protocol.lock that pins a saved build")
     load_p.add_argument("--base-url", default="http://127.0.0.1:8765", help="The bench stack")
     load_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
+    load_p.add_argument(
+        "--identity",
+        action="append",
+        default=[],
+        help="type.attr=true|alias|person_name, marked in the ontology before it is imported, as an admin would",
+    )
     load_p.add_argument(
         "--source-status",
         action="store_true",
@@ -337,6 +365,11 @@ def _build_parser() -> argparse.ArgumentParser:
     score_p = sub.add_parser("score-build", help="Score the saved build against facts.jsonl, with no model call.")
     score_p.add_argument("--lock", required=True, type=Path, help="A protocol.lock that pins a saved build")
     score_p.add_argument("--out", type=Path, default=None, help="Write extraction_score.json and .md here")
+    score_p.add_argument(
+        "--graph-dsn-env",
+        default=None,
+        help="Name of a variable holding a Postgres DSN of a stack the build is loaded into; also reads that graph, read-only",
+    )
     score_p.set_defaults(func=_cmd_score_build)
 
     sample_p = sub.add_parser(
@@ -347,7 +380,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sample_p.add_argument("--documents", required=True, type=Path, help="A file with one document id per line")
     sample_p.add_argument("--max-usd", required=True, type=float, help="Stop before a call would pass this spend")
     sample_p.add_argument("--provider", required=True, choices=("anthropic", "vertex", "scripted"))
-    sample_p.add_argument("--api-key-env", default=None, help="Env var holding the Anthropic key (--provider anthropic)")
+    sample_p.add_argument(
+        "--api-key-env", default=None, help="Env var holding the Anthropic key (--provider anthropic)"
+    )
     sample_p.add_argument("--vertex-project", default=None)
     sample_p.add_argument("--vertex-region", default=None)
     sample_p.add_argument("--base-url", default="http://127.0.0.1:8765", help="The bench stack")
@@ -357,7 +392,23 @@ def _build_parser() -> argparse.ArgumentParser:
     sample_p.add_argument(
         "--table-relationships",
         action="store_true",
-        help="Extract as with the extraction_facts_table_relationships switch on: a table row states relationships",
+        default=None,
+        help="Extract as with the extraction_facts_table_relationships switch on: a table row states relationships. "
+        "Without it, the lock's extraction_table_relationships decides",
+    )
+    sample_p.add_argument(
+        "--table-row-edges",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Extract as with the extraction_facts_table_row_edges switch on or off. "
+        "Without it, the lock's extraction_table_row_edges decides",
+    )
+    sample_p.add_argument(
+        "--table-reask",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Extract as with the extraction_facts_table_reask switch on or off. "
+        "Without it, the lock's extraction_table_reask decides",
     )
     sample_p.set_defaults(func=_cmd_sample_extraction)
 

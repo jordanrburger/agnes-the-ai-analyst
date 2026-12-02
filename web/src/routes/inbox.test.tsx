@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
 import { createAppRouter } from '../router'
+import { noteHandled } from '../handledNote'
 import {
   clickToastAction,
   shownToasts,
@@ -15,6 +16,7 @@ import {
 } from '../test-toasts'
 import { hasOpenDialog } from '../features/notifications/openDialog'
 import { SPLIT_QUERY } from '../patterns/useNarrow'
+import { approvalState } from '../features/notifications/useInboxResolve'
 import { inboxTiming } from '../features/notifications/InboxPage'
 import { InboxTestProviders } from '../features/notifications/testProviders'
 import { handoff } from './__root'
@@ -39,6 +41,7 @@ type Item = {
   resolved_at: string | null
   resolution?: string | null
   needs_you: boolean
+  upkeep?: boolean
 }
 
 let countOverride: (() => unknown) | null = null
@@ -86,6 +89,16 @@ const request = (id: string, title: string, extra: Partial<Item> = {}) =>
 beforeEach(() => {
   window.localStorage.clear()
   handlers.clear()
+  handlers.set('GET /api/artifacts/access-requests', (req) =>
+    json({
+      items: [
+        {
+          id: new URL(req.url).searchParams.get('request_id'),
+          data_outcome: { data: 'no_shared_data', approvable: true, blockers: [] },
+        },
+      ],
+    }),
+  )
   countOverride = null
   inboxTiming.staleMs = 0
   calls.length = 0
@@ -120,14 +133,12 @@ function mount(
     admin = false,
     updatesUnread = 2,
     needsYouNew = 0,
-    next = true,
     look = true,
   }: {
     at?: string
     admin?: boolean
     updatesUnread?: number
     needsYouNew?: number
-    next?: boolean
     look?: boolean
   } = {},
 ) {
@@ -149,7 +160,8 @@ function mount(
       ? json(countOverride())
       : json({
           count: 0,
-          needs_you: needsYou.length,
+          needs_you: needsYou.filter((row) => !row.upkeep).length,
+          needs_fixing: needsYou.filter((row) => row.upkeep).length,
           needs_you_new: needsYouNew,
           updates_unread: updatesUnread,
         }),
@@ -169,7 +181,6 @@ function mount(
       { path: '/me/issues', spa: true, stylesheets: ['/static/css/issues.css?v=1'] },
       { path: '/chat', spa: true },
     ],
-    ...(next ? { switches: { plugins_destination: false, agents_inbox_next: true } } : {}),
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [at] }))
   lastClient = queryClient
@@ -199,6 +210,7 @@ const queue = (id: string, title: string, extra: Partial<Item> = {}) =>
     url: '/admin/store/submissions',
     target_type: 'store_submissions',
     needs_you: true,
+    upkeep: true,
     read_at: '2026-10-07T08:00:00Z',
     ...extra,
   })
@@ -708,8 +720,8 @@ describe('Inbox', () => {
       const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
       expect(headings).toEqual([
         expect.stringMatching(/^For you/),
-        expect.stringMatching(/^Issue reports/),
-        expect.stringMatching(/^Store submissions/),
+        expect.stringMatching(/^Needs fixing · Issue reports/),
+        expect.stringMatching(/^Needs fixing · Store submissions/),
       ])
       expect(rowTitles()).toEqual([
         'Lucie wants access',
@@ -722,12 +734,15 @@ describe('Inbox', () => {
     it('puts the true total in the header and a quiet row at the end of the group', async () => {
       mount(adminQueues(), [[]], { admin: true })
       await screen.findByText('Lucie wants access')
-      const header = screen.getByRole('heading', { level: 2, name: /^Store submissions/ })
-      expect(header.textContent).toBe('Store submissions5')
+      const header = screen.getByRole('heading', {
+        level: 2,
+        name: /^Needs fixing · Store submissions/,
+      })
+      expect(header.textContent).toBe('Needs fixing · Store submissions5')
       expect(screen.queryByText('3 store submissions were already waiting')).not.toBeInTheDocument()
       expect(screen.queryByText(/from before the Inbox/)).not.toBeInTheDocument()
       const more = screen.getByRole('link', { name: /3 older store submissions/ })
-      expect(more.closest('section')).toHaveAccessibleName('Store submissions')
+      expect(more.closest('section')).toHaveAccessibleName('Needs fixing · Store submissions')
       await userEvent.click(more)
       expect(
         await screen.findByRole('region', { name: '3 older store submissions' }),
@@ -738,10 +753,13 @@ describe('Inbox', () => {
       mount([backlog('b1', '2 issue reports were already waiting', 'issue_reports')], [[]], {
         admin: true,
       })
-      const header = await screen.findByRole('heading', { level: 2, name: /^Issue reports/ })
-      expect(header.textContent).toBe('Issue reports2')
+      const header = await screen.findByRole('heading', {
+        level: 2,
+        name: /^Needs fixing · Issue reports/,
+      })
+      expect(header.textContent).toBe('Needs fixing · Issue reports2')
       const link = screen.getByRole('link', { name: /2 older issue reports/ })
-      expect(link.closest('section')).toHaveAccessibleName('Issue reports')
+      expect(link.closest('section')).toHaveAccessibleName('Needs fixing · Issue reports')
       expect(rowTitles()).toEqual([])
     })
 
@@ -758,7 +776,7 @@ describe('Inbox', () => {
       mount(adminQueues(), [[]], { admin: true })
       await screen.findByText('Lucie wants access')
       const first = screen.getByRole('button', { name: /^For you/ })
-      const later = screen.getByRole('button', { name: /^Issue reports/ })
+      const later = screen.getByRole('button', { name: /^Needs fixing · Issue reports/ })
       expect(later).toHaveStyle({ height: '28px', borderRadius: '6px', padding: '0 12px' })
       expect(later.querySelector('[data-chevron]')?.getAttribute('width')).toBe('12')
       const sectionOf = (button: HTMLElement) => button.closest('section') as HTMLElement
@@ -774,7 +792,7 @@ describe('Inbox', () => {
     it('keeps the header hover quiet: only the colours change, with no box', async () => {
       mount(adminQueues(), [[]], { admin: true })
       await screen.findByText('Lucie wants access')
-      const header = screen.getByRole('button', { name: /^Issue reports/ })
+      const header = screen.getByRole('button', { name: /^Needs fixing · Issue reports/ })
       expect(header).toHaveStyle({ background: 'transparent', color: 'var(--ds-text-secondary)' })
       await userEvent.hover(header)
       expect(header).toHaveStyle({ background: 'transparent', color: 'var(--ds-text-primary)' })
@@ -784,7 +802,7 @@ describe('Inbox', () => {
     it('folds a group from its header, remembers it, and skips it with the arrow keys', async () => {
       mount(adminQueues(), [[]], { admin: true })
       await screen.findByText('Lucie wants access')
-      const header = screen.getByRole('button', { name: /^Store submissions/ })
+      const header = screen.getByRole('button', { name: /^Needs fixing · Store submissions/ })
       expect(header).toHaveAttribute('aria-expanded', 'true')
       await userEvent.click(header)
       expect(header).toHaveAttribute('aria-expanded', 'false')
@@ -809,7 +827,7 @@ describe('Inbox', () => {
       mount(adminQueues(), [[]], { admin: true })
       await screen.findByText('Lucie wants access')
       expect(screen.queryByText('#4 Chart is broken')).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /^Issue reports/ })).toHaveAttribute(
+      expect(screen.getByRole('button', { name: /^Needs fixing · Issue reports/ })).toHaveAttribute(
         'aria-expanded',
         'false',
       )
@@ -961,7 +979,7 @@ describe('Inbox', () => {
   })
 
   describe('empty pane', () => {
-    it('tells an admin how the waiting work splits', async () => {
+    it('counts only the admin’s own items and points at Needs fixing', async () => {
       mount(
         [
           request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' }),
@@ -971,8 +989,12 @@ describe('Inbox', () => {
         [[]],
         { admin: true },
       )
-      expect(await screen.findByText('3 need you')).toBeInTheDocument()
-      expect(screen.getByText('1 for you, 2 in admin queues.')).toBeInTheDocument()
+      expect(await screen.findByText('1 needs you')).toBeInTheDocument()
+      expect(
+        screen.getByText(
+          'Needs fixing is shared with other admins and doesn’t count toward your number.',
+        ),
+      ).toBeInTheDocument()
       expect(screen.getByText('move')).toBeInTheDocument()
       expect(screen.getByText('open')).toBeInTheDocument()
       expect(screen.getByText('close')).toBeInTheDocument()
@@ -1052,10 +1074,14 @@ describe('Inbox', () => {
     go.mockRestore()
   })
 
-  it('shows six skeleton rows while the list loads, with the toolbar in place', async () => {
+  it('shows the loading placeholder while the list loads, with the toolbar in place', async () => {
     handlers.set(`GET ${LIST}`, () => new Promise<Response>(() => undefined))
     mount([], [])
-    await waitFor(() => expect(document.querySelectorAll('[data-skeleton-row]')).toHaveLength(6))
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-list-skeleton] [data-state-kind="loading"]'),
+      ).not.toBeNull(),
+    )
     expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Display' })).toBeInTheDocument()
     expect(screen.queryByText(/Loading what needs you/)).not.toBeInTheDocument()
@@ -1446,11 +1472,14 @@ describe('Inbox catches up after you act', () => {
     mount([], [], { at: `${PAGE}?item=r1` })
     await screen.findByRole('region', { name: 'Second request' })
     expect(rowTitles()).toEqual(['First request', 'Second request', 'Third request'])
+    noteHandled('Applied: Ada now reports to Bo.')
     handled = true
     await act(async () => {
       await new MutationObserver(lastClient!, { mutationFn: async () => 'ok' }).mutate()
     })
     await toastShown('Handled · moved to Updates', 'success')
+    expect(shownToasts()).toHaveLength(1)
+    expect(document.body).toHaveTextContent('Applied: Ada now reports to Bo.')
     expect(rowTitles()).toEqual(['First request', 'Second request', 'Third request'])
     const pinned = document.querySelector<HTMLElement>('[data-inbox-row="r1"]')!
     expect(pinned).toHaveTextContent('Approved by you')
@@ -1846,6 +1875,13 @@ describe('Inbox rows on a touch screen', () => {
   })
 })
 
+async function approveChurn() {
+  const find = () => screen.getByRole('button', { name: 'Approve: Churn drivers' })
+  await screen.findByText('Churn drivers')
+  await waitFor(() => expect(find()).not.toHaveAttribute('aria-disabled', 'true'))
+  return find()
+}
+
 async function screenFindRow(title: string) {
   await screen.findByText(title)
   return row(title)
@@ -1859,29 +1895,145 @@ describe('Inbox resolves in place', () => {
   const access = () =>
     request('r1', 'Churn drivers', { target_id: 'req_1', body: 'Wants access · Lucie Novak' })
 
-  it('approves a request from its row, says who gets what, and decides after the Undo window', async () => {
-    handlers.set(DECISION, () => json({ id: 'req_1', status: 'approved' }))
+  it.each([
+    ['approved', 'success'],
+    ['resolved', 'info'],
+  ] as const)(
+    'waits for the server to report %s before acknowledging the approval',
+    async (status, kind) => {
+      let respond!: (response: Response) => void
+      handlers.set(
+        DECISION,
+        () =>
+          new Promise<Response>((resolve) => {
+            respond = resolve
+          }),
+      )
+      mount([access()], [[]])
+      await screen.findByText('Churn drivers')
+      await userEvent.click(await approveChurn())
+      await toastShown(/Churn drivers/, 'info')
+      expect(toastAction(/Churn drivers/, 'Undo')).toBeVisible()
+      expect(shownToasts().some((toast) => toast.kind === 'success')).toBe(false)
+      await waitFor(() => expect(tab(/Needs you/).textContent).not.toContain('1'))
+      await act(async () => vi.advanceTimersByTime(4900))
+      expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
+      await act(async () => vi.advanceTimersByTime(300))
+      await waitFor(() =>
+        expect(posts()).toContain('/api/artifacts/access-requests/req_1/decision'),
+      )
+      expect(shownToasts().some((toast) => toast.kind === 'success')).toBe(false)
+      await act(async () => respond(json({ id: 'req_1', status })))
+      await toastShown(/Lucie Novak.*Churn drivers/, kind)
+      if (status === 'resolved')
+        expect(shownToasts().some((toast) => toast.kind === 'success')).toBe(false)
+    },
+  )
+
+  it('keeps Approve and the a key off until the check answers, and offers a retry when it fails', async () => {
+    let failing = true
+    handlers.set('GET /api/artifacts/access-requests', () =>
+      failing
+        ? json({ detail: 'boom' }, 500)
+        : json({
+            items: [
+              {
+                id: 'req_1',
+                data_outcome: {
+                  data: 'blocked',
+                  approvable: true,
+                  blockers: [{ kind: 'group', id: 'g', name: 'Operations' }],
+                },
+              },
+            ],
+          }),
+    )
+    mount([access()], [[]])
+    await screen.findByText(/Couldn't check whether this request can be approved/)
+    await userEvent.keyboard('{ArrowDown}')
+    await userEvent.keyboard('a')
+    await act(async () => vi.advanceTimersByTime(5500))
+    expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
+    failing = false
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await approveChurn()
+    expect(screen.getByText(/opens the artifact without the data/)).toBeVisible()
+  })
+
+  it('stops offering Approve when a later check fails, even with an earlier answer', () => {
+    const rows = [
+      { id: 'req_1', data_outcome: { data: 'will_see_data', approvable: true, blockers: [] } },
+    ] as unknown as Parameters<typeof approvalState>[0]
+    expect(approvalState(rows, false, 'req_1').refusal).toBeUndefined()
+    expect(approvalState(rows, true, 'req_1')).toMatchObject({ failed: true })
+  })
+
+  it('still approves against a server that does not report outcomes', async () => {
+    handlers.set('GET /api/artifacts/access-requests', () => json({ items: [{ id: 'other' }] }))
+    mount([access()], [[]])
+    expect(await approveChurn()).toBeVisible()
+  })
+
+  it('disables Approve with the reason when the requester needs data approval', async () => {
+    handlers.set('GET /api/artifacts/access-requests', () =>
+      json({ items: [{ id: 'req_1', data_outcome: { approvable: false } }] }),
+    )
     mount([access()], [[]])
     await screen.findByText('Churn drivers')
-    await userEvent.click(screen.getByRole('button', { name: 'Approve: Churn drivers' }))
-    await toastShown('Approved · Lucie Novak can open “Churn drivers”')
-    await waitFor(() => expect(tab(/Needs you/).textContent).not.toContain('1'))
-    await act(async () => vi.advanceTimersByTime(4900))
+    const approve = () => screen.getByRole('button', { name: 'Approve: Churn drivers' })
+    await waitFor(() => expect(approve()).toHaveAttribute('aria-disabled', 'true'))
+    await userEvent.click(approve())
+    await act(async () => vi.advanceTimersByTime(5500))
     expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
-    await act(async () => vi.advanceTimersByTime(300))
-    await waitFor(() => expect(posts()).toContain('/api/artifacts/access-requests/req_1/decision'))
+    expect(screen.getByRole('button', { name: 'Decline: Churn drivers' })).toBeEnabled()
+  })
+
+  it.each([
+    ['request_closed', true],
+    ['audience_exceeded', false],
+  ] as const)('reconciles the request when approval returns %s', async (code, closed) => {
+    const pending = [access()]
+    handlers.set(DECISION, () => {
+      if (closed) pending.length = 0
+      return json(
+        {
+          detail: {
+            error: code,
+            message: 'Audience does not cover this person.',
+            hint: 'Ask the owner to change the live-data account.',
+          },
+        },
+        409,
+      )
+    })
+    mount(pending, [[]])
+    const approve = { name: 'Approve: Churn drivers' }
+    await userEvent.click(await approveChurn())
+    const reads = () =>
+      calls.filter((call) => call.path === LIST && call.search.includes('needs_you')).length
+    const before = reads()
+    await act(async () => vi.advanceTimersByTime(5500))
+    if (closed) {
+      await toastShown(/closed/i, 'info')
+      expect(shownToasts().some((toast) => toast.kind === 'success')).toBe(false)
+      await waitFor(() => expect(reads()).toBeGreaterThan(before))
+      expect(screen.queryByRole('button', approve)).toBeNull()
+    } else {
+      await toastShown(/Ask the owner to change the live-data account/, 'error')
+      expect(await screen.findByRole('button', approve)).toBeVisible()
+    }
   })
 
   it('keeps the Undo window when the Inbox is left, and decides once it ends', async () => {
     handlers.set(DECISION, () => json({ id: 'req_1', status: 'approved' }))
     mount([access()], [[]])
     await screen.findByText('Churn drivers')
-    await userEvent.click(screen.getByRole('button', { name: 'Approve: Churn drivers' }))
-    await toastShown(/^Approved/)
+    await userEvent.click(await approveChurn())
+    await toastShown(/Churn drivers/, 'info')
     cleanup()
     await act(async () => vi.advanceTimersByTime(1000))
     expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
-    expect(shownToastTexts()).toContain('Approved · Lucie Novak can open “Churn drivers”')
+    expect(toastAction(/Churn drivers/, 'Undo')).toBeVisible()
     await act(async () => vi.advanceTimersByTime(4200))
     await waitFor(() => expect(posts()).toContain('/api/artifacts/access-requests/req_1/decision'))
   })
@@ -1894,8 +2046,8 @@ describe('Inbox resolves in place', () => {
     })
     mount([access()], [[]])
     await screen.findByText('Churn drivers')
-    await userEvent.click(screen.getByRole('button', { name: 'Approve: Churn drivers' }))
-    await toastShown(/^Approved/)
+    await userEvent.click(await approveChurn())
+    await toastShown(/Churn drivers/, 'info')
     cleanup()
     window.dispatchEvent(new Event('pagehide'))
     await waitFor(() => expect(keepalive).toEqual([true]))
@@ -1906,8 +2058,8 @@ describe('Inbox resolves in place', () => {
     mount([access()], [[]])
     await screen.findByText('Churn drivers')
     await userEvent.click(screen.getByRole('button', { name: 'Decline: Churn drivers' }))
-    await toastShown(/^Declined/)
-    clickToastAction('Declined · Lucie Novak does not get “Churn drivers”', 'Undo')
+    await toastShown(/Churn drivers/, 'info')
+    clickToastAction(/Churn drivers/, 'Undo')
     await act(async () => vi.advanceTimersByTime(6000))
     expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
     expect(screen.getByRole('button', { name: 'Approve: Churn drivers' })).toBeVisible()
@@ -1916,10 +2068,10 @@ describe('Inbox resolves in place', () => {
   it('approves with the a key on a focused request', async () => {
     handlers.set(DECISION, () => json({ id: 'req_1', status: 'approved' }))
     mount([access()], [[]])
-    await screen.findByText('Churn drivers')
+    await approveChurn()
     await userEvent.keyboard('{ArrowDown}')
     await userEvent.keyboard('a')
-    await toastShown(/^Approved/)
+    await toastShown(/Churn drivers/, 'info')
   })
 
   it('answers an agent question in a box under its row', async () => {
@@ -2034,24 +2186,6 @@ describe('Inbox resolves in place', () => {
     await act(async () => vi.advanceTimersByTime(6000))
     expect(posts()).not.toContain('/api/decisions/dec_1/confirmation')
   })
-
-  it('keeps the classic notification-only Inbox and count while both switches are off', async () => {
-    serveFailedAgent()
-    mount([access()], [[]], { next: false, look: false })
-    await screen.findByText('Churn drivers')
-    expect(document.querySelector('.list-row')).toBeNull()
-    expect(document.querySelector('[data-kind-tile]')).toHaveStyle({ width: '28px' })
-    expect(screen.queryByRole('button', { name: /Review/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Approve: Churn drivers' })).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Agents' })).toBeNull()
-    expect(screen.queryByText('Pipeline digest')).toBeNull()
-    expect(calls.some((c) => c.path === '/api/v1/agents/index')).toBe(false)
-    await waitFor(() => expect(synced.at(-1)).toMatchObject({ needs_you: 1, updates_unread: 2 }))
-    await userEvent.keyboard('{ArrowDown}')
-    await userEvent.keyboard('a')
-    expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
-    expect(calls.map((c) => c.path)).not.toContain('/api/v1/agent-runs/recent')
-  })
 })
 
 describe('Inbox fixes an agent in place', () => {
@@ -2096,26 +2230,9 @@ describe('Inbox fixes an agent in place', () => {
   beforeEach(() => {
     handlers.set('GET /api/v1/agents/index', () => json({ agents: [agent] }))
     handlers.set('GET /api/v1/agent-schedules', () => json({ data: [asking] }))
-    handlers.set('GET /api/v1/agent-runs/recent', () =>
-      json({
-        since: '2026-10-22T00:00:00Z',
-        data: [
-          {
-            id: 'run_1',
-            agent_id: 'a1',
-            trigger_kind: 'schedule',
-            trigger_ref: 'sch_1',
-            status: 'failed',
-            needs_attention: true,
-            usage: {},
-            started_at: CREATED_AT,
-          },
-        ],
-      }),
-    )
   })
 
-  it('retries a failed agent from its row and sums up today above the agents', async () => {
+  it('retries a failed agent from its row', async () => {
     handlers.set('POST /api/v1/agents/pipeline-digest/schedules/sch_1/runs', () =>
       json({ run_id: 'run_2' }),
     )
@@ -2124,9 +2241,6 @@ describe('Inbox fixes an agent in place', () => {
     )
     mount([], [[]])
     const agents = await screen.findByRole('region', { name: 'Agents' })
-    expect(await within(agents).findByRole('region', { name: 'Today' })).toHaveTextContent(
-      '1 failed',
-    )
     await userEvent.click(within(agents).getByRole('button', { name: 'Retry: Pipeline digest' }))
     await toastShown('Running Pipeline digest again')
     expect(posts()).toEqual(
@@ -2151,5 +2265,176 @@ describe('Inbox fixes an agent in place', () => {
     await act(async () => vi.advanceTimersByTime(6000))
     expect(posts()).not.toContain('/api/v1/agent-runs/attention/acknowledge')
     vi.useRealTimers()
+  })
+})
+
+function serveSignal(signal: Partial<{ key: string; href: string | null; failed: boolean }> = {}) {
+  handlers.set('GET /api/v1/agents/index', () => json({ agents: [] }))
+  handlers.set('GET /api/v1/agent-schedules', () => json({ data: [] }))
+  handlers.set('GET /api/admin/dashboard/signals', () =>
+    json({
+      zone: 'needs_fixing',
+      signals: [
+        {
+          key: 'artifact_viewer_held',
+          title: 'Viewer data held by code review',
+          zone: 'needs_fixing',
+          severity: 'action',
+          failed: false,
+          count: 1,
+          href: '/admin/legacy-queue',
+          blurb: '1 version’s viewer data waits for an admin.',
+          ...signal,
+        },
+      ],
+    }),
+  )
+}
+
+describe('Inbox admin checks', () => {
+  const SIGNAL_ROW = 'lead:signal:artifact_viewer_held'
+
+  it('opens an admin check in the pane instead of leaving for Admin', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    serveSignal()
+    const router = mount([], [[]], { admin: true })
+    const checks = await screen.findByRole('region', { name: 'Admin checks' })
+    expect(checks.querySelector('a[href="/admin/legacy-queue"]')).toBeNull()
+    await userEvent.click(within(checks).getByText('Viewer data held by code review'))
+    expect(router.state.location.search).toMatchObject({ item: SIGNAL_ROW })
+    const pane = await screen.findByRole('region', { name: 'Viewer data held by code review' })
+    expect(
+      within(pane).getByText('1 version’s viewer data waits for an admin.'),
+    ).toBeInTheDocument()
+    expect(within(pane).getByRole('link', { name: 'Open in Admin' })).toHaveAttribute(
+      'href',
+      '/admin/legacy-queue',
+    )
+    expect(checks.querySelector(`[data-inbox-row="${SIGNAL_ROW}"] [data-selected]`)).not.toBeNull()
+    expect(go).not.toHaveBeenCalled()
+    go.mockRestore()
+  })
+
+  it('opens the pane from Review too', async () => {
+    serveSignal()
+    const router = mount([], [[]], { admin: true })
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Review: Viewer data held by code review' }),
+    )
+    expect(router.state.location.search).toMatchObject({ item: SIGNAL_ROW })
+    expect(
+      await screen.findByRole('region', { name: 'Viewer data held by code review' }),
+    ).toBeInTheDocument()
+  })
+
+  it('renders the Admin page natively in the pane when the web app serves it', async () => {
+    serveSignal({ href: '/me/issues' })
+    mount([], [[]], { admin: true, at: `${PAGE}?item=${SIGNAL_ROW}` })
+    const pane = await screen.findByRole('region', { name: 'Viewer data held by code review' })
+    expect(
+      within(pane).getByText('1 version’s viewer data waits for an admin.'),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(pane.querySelector('.index-page')).not.toBeNull())
+    expect(within(pane).getByRole('link', { name: 'Open in Admin' })).toHaveAttribute(
+      'href',
+      '/me/issues',
+    )
+  })
+
+  it('says why when a check could not run', async () => {
+    serveSignal({ failed: true })
+    mount([], [[]], { admin: true, at: `${PAGE}?item=${SIGNAL_ROW}` })
+    const pane = await screen.findByRole('region', {
+      name: 'Viewer data held by code review: couldn’t check',
+    })
+    expect(within(pane).getByText(/Agnes couldn’t run this check/)).toBeInTheDocument()
+  })
+
+  it('opens a focused check with Enter, walks on with the arrow keys and closes with Esc', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    serveSignal()
+    const router = mount([request('r1', 'Lucie wants access', { read_at: read })], [[]], {
+      admin: true,
+    })
+    const checks = await screen.findByRole('region', { name: 'Admin checks' })
+    const checkRow = checks.querySelector<HTMLElement>(`[data-inbox-row="${SIGNAL_ROW}"]`)
+    await userEvent.keyboard('{ArrowDown}')
+    expect(checkRow).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    expect(router.state.location.search).toMatchObject({ item: SIGNAL_ROW })
+    expect(go).not.toHaveBeenCalled()
+    await userEvent.keyboard('{ArrowDown}')
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ item: 'r1' }))
+    await userEvent.keyboard('{ArrowUp}')
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ item: SIGNAL_ROW }))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(router.state.location.search).not.toHaveProperty('item'))
+    go.mockRestore()
+  })
+
+  it('keeps an open check in the pane and marks it clear when a refresh drops it', async () => {
+    serveSignal({ href: '/me/issues' })
+    mount([], [[]], { admin: true, at: `${PAGE}?item=${SIGNAL_ROW}` })
+    const pane = await screen.findByRole('region', { name: 'Viewer data held by code review' })
+    await waitFor(() => expect(pane.querySelector('.index-page')).not.toBeNull())
+    const page = pane.querySelector('.index-page')
+    handlers.set('GET /api/admin/dashboard/signals', () =>
+      json({ zone: 'needs_fixing', signals: [] }),
+    )
+    await lastClient!.refetchQueries({ queryKey: ['home-dashboard', 'signals'] })
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Admin checks' })).toBeNull())
+    expect(pane).toBeInTheDocument()
+    expect(pane).toHaveAttribute('data-signal-cleared')
+    expect(pane.querySelector('.index-page')).toBe(page)
+  })
+
+  it('says the check is clear when it is gone from the list', async () => {
+    serveSignal()
+    mount([], [[]], { admin: true, at: `${PAGE}?item=lead:signal:store_lint` })
+    expect(await screen.findByText('Nothing waits here any more')).toBeInTheDocument()
+  })
+
+  it('is a link to its own Inbox address, so it can open in a new tab', async () => {
+    serveSignal()
+    mount([], [[]], { admin: true })
+    const checks = await screen.findByRole('region', { name: 'Admin checks' })
+    const link = within(checks).getByText('Viewer data held by code review').closest('a')
+    expect(link?.getAttribute('href')).toContain('item=lead%3Asignal%3Aartifact_viewer_held')
+  })
+
+  it('waits for the admin checks before saying a linked one is clear', async () => {
+    serveSignal()
+    let release = () => {}
+    const signals = handlers.get('GET /api/admin/dashboard/signals')!
+    handlers.set(
+      'GET /api/admin/dashboard/signals',
+      (req) => new Promise<Response>((done) => (release = () => done(signals(req) as Response))),
+    )
+    mount([], [[]], { admin: true, at: `${PAGE}?item=${SIGNAL_ROW}` })
+    await screen.findByRole('region', { name: 'Admin check' })
+    expect(screen.queryByText('Nothing waits here any more')).not.toBeInTheDocument()
+    release()
+    expect(
+      await screen.findByRole('region', { name: 'Viewer data held by code review' }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the open check when a type filter is picked', async () => {
+    serveSignal()
+    mount([request('r1', 'Lucie wants access')], [[]], {
+      admin: true,
+      at: `${PAGE}?item=${SIGNAL_ROW}&type=Access%20request`,
+    })
+    expect(
+      await screen.findByRole('region', { name: 'Viewer data held by code review' }),
+    ).toBeInTheDocument()
+  })
+
+  it('still sends agent rows to the agent', async () => {
+    serveFailedAgent()
+    handlers.set('GET /api/admin/dashboard/signals', () => json({ zone: 'x', signals: [] }))
+    mount([], [[]], { admin: true })
+    const agents = await screen.findByRole('region', { name: 'Agents' })
+    expect(agents.querySelector('[data-inbox-lead] a[href]')).not.toBeNull()
   })
 })

@@ -3,13 +3,17 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { loadFailureReason } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import {
   ActivityList,
   DateRangeFilter,
   dateTime,
+  sinceWord,
   FactList,
   FactStrip,
+  InfoTip,
+  LoadFailed,
   NothingFound,
   Note,
   StateView,
@@ -17,15 +21,18 @@ import {
   type ActivityItem,
 } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
+import { STATUS_WORDS } from '../../patterns/statusWords'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
 import { RUNS_KEY, RUNS_PAGE } from './keys'
 import { RunsFilterBar } from './RunsFilterBar'
+import { workflowRunDiagramHref } from './paths'
 import { RunDetail } from './RunDetail'
 import { useNow } from './useNow'
 import { useRuns, useRunsSummary } from './useRuns'
 import { useStartForm } from './useStartForm'
+import { useVersionTest } from './useVersionTest'
 import {
   defaultRange,
   filterKey,
@@ -39,7 +46,9 @@ import {
   type RunFilters,
 } from './runsFilter'
 import {
-  budgetText,
+  finishedCost,
+  foldRuns,
+  isOpen,
   modeLabel,
   runElapsed,
   runRowNote,
@@ -47,6 +56,7 @@ import {
   runMark,
   startedBy,
   summaryFacts,
+  versionOf,
 } from './runs'
 import type { NextSchedule, WorkflowRun, WorkflowShow } from './types'
 
@@ -72,10 +82,12 @@ export function RunsTab({
   api,
   show,
   isOwner,
+  canStartRuns,
 }: {
   api: ApiClient
   show: WorkflowShow
   isOwner: boolean
+  canStartRuns: boolean
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -97,6 +109,10 @@ export function RunsTab({
       resetScroll: false,
     })
   }
+  const openRun = (runId: string) => {
+    if (show.deputy_view) setSelected(runId)
+    else void router.navigate({ href: workflowRunDiagramHref(id, runId, show.instance) })
+  }
   const now = useNow()
   const day = dayKey(now)
   const filters = useMemo(() => parseFilters(raw, day), [raw, day])
@@ -117,6 +133,7 @@ export function RunsTab({
   const runs = useRuns(client, id, !tooLong, query)
   const summary = useRunsSummary(client, id, !tooLong, query)
   const [foreign, setForeign] = useState(false)
+  const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(new Set())
   const newestKey = `${queryId}|${(runs.data?.rows ?? []).map((run) => run.id).join(',')}`
   const [loaded, setLoaded] = useState<{ key: string; rows: WorkflowRun[]; more: boolean } | null>(
     null,
@@ -130,6 +147,7 @@ export function RunsTab({
   }
   const older = loaded && loaded.key === newestKey ? loaded : null
   const loadOlder = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: async ({ before }: { before: string; key: string }) => {
       const token = generation.current
       return { page: await client.runs(id, before, query), token }
@@ -144,10 +162,16 @@ export function RunsTab({
     },
     onError: (error: unknown) => toast.error(workflowError(error)),
   })
+  const mayTest = canStartRuns || show.can_test_versions
+  const latest = show.versions.reduce<number | null>(
+    (newest, v) => (newest === null || v.version_number > newest ? v.version_number : newest),
+    null,
+  )
+  const versionTest = useVersionTest(client, show)
   const { form, formError, checking, unknown } = useStartForm(
     client,
     show,
-    isOwner && show.active_version != null,
+    mayTest && show.active_version != null,
   )
   const hasNoForm = formError instanceof ApiError && formError.status === 404
   const start = useMutation({
@@ -177,6 +201,7 @@ export function RunsTab({
         show={show}
         runId={selected}
         isOwner={isOwner}
+        canStartRuns={canStartRuns}
         onBack={() => {
           void queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
           setSelected(null)
@@ -197,9 +222,14 @@ export function RunsTab({
     return <StateView state="blocked" message="Only an Editor of this workflow can see its runs." />
   }
   if (runs.isPending && !tooLong) return <StateView state="loading" message="Loading runs…" />
-  if (runs.isError) return <StateView state="failed" message={workflowError(runs.error)} />
+  if (runs.isError)
+    return <LoadFailed what="the runs" query={runs} reason={workflowError(runs.error)} />
 
-  const canStart = isOwner && show.active_version != null
+  const canStart = mayTest && show.active_version != null
+  const canReplay = isOwner && show.active_version != null
+  const latestToTest = show.active_version == null && show.can_test_versions ? latest : null
+  const latestRefusal =
+    show.versions.find((v) => v.version_number === latestToTest)?.test_refusal ?? undefined
   const newest = runs.data?.rows ?? []
   const schedule = runs.data?.schedule ?? null
   const known = new Set(newest.map((run) => run.id))
@@ -216,41 +246,82 @@ export function RunsTab({
     summary.isSuccess &&
     !summary.data.has_runs
   const lastShown = shown[shown.length - 1]
-  const items: ActivityItem[] = shown.map((run: WorkflowRun) => {
+  const replayMenu = (run: WorkflowRun) =>
+    canReplay && show.active_activation_id
+      ? {
+          menu: [
+            {
+              label: 'Replay as test run',
+              disabled: replay.isPending,
+              onSelect: () => replay.mutate(run.id),
+            },
+          ],
+          menuLabel: `More for ${modeLabel(run)}, ${startedBy(run)}`,
+        }
+      : {}
+  const costOf = (run: WorkflowRun) => {
+    const cost = finishedCost(run.cost, isOpen(run))
+    return cost ? `Cost ${cost}` : null
+  }
+  const items: ActivityItem[] = foldRuns(shown).map((entry): ActivityItem => {
+    if (entry.kind === 'fold') {
+      const first = entry.runs[0]!
+      const oldest = entry.runs[entry.runs.length - 1]!
+      const key = first.id
+      return {
+        id: key,
+        tone: 'failed',
+        title: `Failed ${entry.runs.length}× since ${sinceWord(oldest.started_at ?? oldest.created_at, now)}`,
+        context: entry.reason,
+        when: dateTime(first.started_at ?? first.created_at),
+        outcome: STATUS_WORDS.failed,
+        open: openFolds.has(key),
+        onToggle: () =>
+          setOpenFolds((current) => {
+            const next = new Set(current)
+            if (!next.delete(key)) next.add(key)
+            return next
+          }),
+        panel: (
+          <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
+            {entry.runs.map((run) => (
+              <li key={run.id}>
+                <Button type="button" variant="inline" onClick={() => openRun(run.id)}>
+                  {`${startedBy(run)}, ${dateTime(run.started_at ?? run.created_at)}`}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ),
+      }
+    }
+    const run = entry.run
     const mark = runMark(run)
     return {
       id: run.id,
       tone: mark.tone,
       title: modeLabel(run),
       context: startedBy(run),
-      detail: [runRowNote(run), runElapsed(run, now), budgetText(run.budget)]
+      detail: [runRowNote(run), versionOf(run), runElapsed(run, now), costOf(run)]
         .filter(Boolean)
         .join(' · '),
       when: dateTime(run.started_at ?? run.created_at),
       outcome: mark.label,
-      onOpen: () => setSelected(run.id),
-      ...(canStart && show.active_activation_id
-        ? {
-            menu: [
-              {
-                label: 'Replay as test run',
-                disabled: replay.isPending,
-                onSelect: () => replay.mutate(run.id),
-              },
-            ],
-            menuLabel: `More for ${modeLabel(run)}, ${startedBy(run)}`,
-          }
-        : {}),
+      onOpen: () => openRun(run.id),
+      ...replayMenu(run),
     }
   })
+  const going = shown.some(isOpen)
 
   return (
     <SectionCard
       id="workflow-runs"
       title="Runs"
-      description={`Live runs act with the owner’s authority. A test run reads for real and only pretends to write.${
-        canStart ? ' A replay runs the active version over an earlier run’s input.' : ''
-      }`}
+      description={
+        show.instance
+          ? 'Live runs act as Agnes and may only start the granted job.'
+          : 'Live runs act with the owner’s authority.'
+      }
       actions={
         <>
           {!neverRan && (
@@ -285,6 +356,25 @@ export function RunsTab({
               {start.isPending ? 'Starting…' : 'Start test run'}
             </Button>
           )}
+          {(canStart || canReplay) && (
+            <InfoTip label="About test runs and replays">
+              {`A test run reads for real and only pretends to write.${
+                canReplay ? ' A replay runs the active version over an earlier run’s input.' : ''
+              }${show.can_test_versions ? ' To test another saved version, pick it in Versions.' : ''}`}
+            </InfoTip>
+          )}
+          {latestToTest !== null && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              disabled={versionTest.isPending}
+              disabledReason={latestRefusal}
+              onClick={() => versionTest.mutate(latestToTest)}
+            >
+              {versionTest.isPending ? 'Starting…' : `Test version ${latestToTest}`}
+            </Button>
+          )}
         </>
       }
     >
@@ -304,7 +394,7 @@ export function RunsTab({
         <StateView
           state="empty"
           message={
-            canStart
+            canStart || latestToTest !== null
               ? 'This workflow has not run yet. Start a test run to see what it would do.'
               : 'This workflow has not run yet.'
           }
@@ -317,12 +407,16 @@ export function RunsTab({
               Pick a range of at most {MAX_RANGE_DAYS} days.
             </Note>
           )}
-          {!tooLong && summary.data && !summaryStale && (
-            <FactStrip label="Runs summary" facts={summaryFacts(summary.data)} />
+          {!tooLong && summary.data && !summaryStale && summary.data.runs > 5 && (
+            <FactStrip label="Runs summary" facts={summaryFacts(summary.data, going)} />
           )}
           {!tooLong && summary.isError && (
-            <Note tone="warn" heading="The summary is not available">
-              {workflowError(summary.error)}
+            <Note
+              tone="warn"
+              heading="The summary is not available"
+              action={{ label: 'Try again', onClick: () => void summary.refetch() }}
+            >
+              {loadFailureReason(summary.error)}
             </Note>
           )}
           {tooLong ? null : stale ? (
@@ -356,7 +450,11 @@ export function RunsTab({
             disabled={loadOlder.isPending}
             onClick={() => loadOlder.mutate({ before: lastShown.id, key: newestKey })}
           >
-            {loadOlder.isPending ? 'Loading…' : 'Load older runs'}
+            {loadOlder.isPending
+              ? 'Loading…'
+              : loadOlder.isError
+                ? 'Try loading older runs again'
+                : 'Load older runs'}
           </Button>
         </div>
       )}

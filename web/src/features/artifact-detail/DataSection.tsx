@@ -18,6 +18,7 @@ import {
   type DataForm,
 } from './data'
 import { DataQueries } from './DataQueries'
+import { VersionLocks, type SaveVersionLock } from './VersionLock'
 import { ViewerAuthorsNote } from './ViewerAuthorsNote'
 import { humanError } from '../../api/errorMessages'
 
@@ -92,6 +93,12 @@ export function DataSection({
     },
     onError: (error) => setProblem(`Could not save data settings: ${error.message}`),
   })
+  const saveLock: SaveVersionLock = async (name, lock) => {
+    await client.saveDataSettings(artifactId, { certified_locks: { [name]: lock } })
+    if (!lock && saved === 'shared')
+      setWaiting({ generation: manifest.data?.generation ?? 0, tries: 0 })
+    reload()
+  }
   const refresh = useMutation({
     mutationFn: () => client.refreshData(artifactId),
     onSuccess: () => {
@@ -272,10 +279,12 @@ export function DataSection({
               mode={manifest.data.mode}
               queries={manifest.data.queries}
               fetches={manifest.data.fetches ?? []}
+              saveLock={saveLock}
             />
           </>
         )
       )}
+      <VersionLocks locks={panel.settings?.certified_locks ?? []} save={saveLock} />
       {review.data?.applies && (
         <CodeReviewPanel
           client={client}

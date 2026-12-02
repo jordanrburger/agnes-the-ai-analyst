@@ -2,6 +2,16 @@ export const RUNS_PAGE = 50
 export const APPROVALS_CAP = 200
 export const TASKS_CAP = 200
 export const LIST_KEY = ['workflows', 'list'] as const
+export const BUILT_IN_JOBS_KEY = ['workflows', 'built-in-jobs'] as const
+export const TEMPLATES_KEY = ['workflows', 'templates'] as const
+export const DSL_KEY = (instance: boolean) => ['workflows', 'dsl', instance] as const
+export const TEMPLATE_KEY = (id: string) => ['workflows', 'templates', id] as const
+export const RECIPIENTS_PREVIEW_KEY = (id: string, step: string, version: number | null) =>
+  ['workflows', id, 'recipients-preview', step, version] as const
+export const SERVICE_APPS_KEY = ['workflows', 'service-apps'] as const
+export const CONNECTION_TOOLS_KEY = (connection: string) =>
+  ['workflows', 'connection-tools', connection] as const
+export const APP_JOBS_KEY = (slug: string) => ['workflows', 'service-apps', slug, 'jobs'] as const
 export const ALL_OF = (id: string) => ['workflows', id] as const
 export const SHOW_KEY = (id: string) => ['workflows', id, 'show'] as const
 export const VERSION_KEY = (id: string, version: number | null) =>
@@ -32,4 +42,5 @@ export const TASKS_KEY = (id: string) => ['workflows', id, 'tasks'] as const
 export const FORM_KEY = (id: string) => ['workflows', id, 'form'] as const
 export const FORM_RUNS_KEY = (id: string) => ['workflows', id, 'form-runs'] as const
 export const TASK_KEY = (taskId: string) => ['workflow-tasks', taskId] as const
+export const CONSENT_REQUEST_KEY = (id: string) => ['workflow-consents', id] as const
 export const APPROVAL_KEY = (approvalId: string) => ['workflow-approvals', approvalId] as const

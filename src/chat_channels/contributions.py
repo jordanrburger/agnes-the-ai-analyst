@@ -35,7 +35,6 @@ KINDS = (
 )
 ALL_KINDS = (*KINDS, KIND_HARNESS)
 DATA_KINDS = frozenset({KIND_PACKAGE, KIND_TABLE, KIND_COLLECTION})
-READABLE_KINDS = frozenset({KIND_SKILL, KIND_PLUGIN, KIND_FILE, KIND_NOTE, KIND_INSTRUCTIONS, KIND_HARNESS})
 HARNESS_ITEM_SKILL = "skill"
 HARNESS_LIST_MAX = 200
 KIND_WORDS = {
@@ -263,13 +262,16 @@ def _entity_visible(entity: dict, user: dict) -> bool:
     if entity.get("visibility_status") == "approved":
         return True
     from app.api.store import granted_entity_readable
-    from app.auth.access import _user_group_ids
+    from app.auth.access import _reaches_everyone_scope, _user_group_ids
     from src.repositories import resource_grants_repo
 
     entity_id = str(entity.get("id") or "")
+    user_id = str(user.get("id") or "")
     try:
         grants = resource_grants_repo().list_for_groups(
-            sorted(_user_group_ids(str(user.get("id") or ""))), resource_type=ResourceType.STORE_ENTITY.value
+            sorted(_user_group_ids(user_id)),
+            resource_type=ResourceType.STORE_ENTITY.value,
+            include_everyone=_reaches_everyone_scope(user_id),
         )
     except Exception:
         logger.warning("contributed skill %s: visibility unreadable", entity_id, exc_info=True)
@@ -311,7 +313,7 @@ AGNES_SOURCE_SIGNATURE = 5
 
 def never_lent_tool_names() -> frozenset[str]:
     from app.api.mcp.foundation_tools import (
-        AGENT_EXCHANGE_TOOL_NAMES,
+        SHARING_RULES_TOOL_NAMES,
         CHAT_SESSION_TOOL_NAMES,
         KNOWLEDGE_REPOSITORY_TOOL_NAMES,
         OWNER_SHARE_TOOL_NAMES,
@@ -331,7 +333,7 @@ def never_lent_tool_names() -> frozenset[str]:
         | OWNER_SHARE_TOOL_NAMES
         | PERSONAL_HISTORY_TOOL_NAMES
         | CHAT_SESSION_TOOL_NAMES
-        | AGENT_EXCHANGE_TOOL_NAMES
+        | SHARING_RULES_TOOL_NAMES
         | personal
     )
 
@@ -1122,7 +1124,7 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
         enforce_per_user_credential,
         enforce_personal_sign_in,
         enforce_source_url_runtime_policy,
-        redact_response,
+        passthrough_text,
     )
     from connectors.mcp.client import call_tool_async
     from src.audit_helpers import log_safe
@@ -1167,10 +1169,10 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
     except Exception as exc:
         logger.warning("contributed tool %s failed", tool.get("tool_id"), exc_info=True)
         raise ContributionError(502, "contribution_tool_failed", tool=tool_name, detail=type(exc).__name__) from exc
-    text, _data = redact_response(
-        text=result.text,
-        data=result.data,
-        pii_fields=tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
+    text, _data = await asyncio.to_thread(
+        passthrough_text,
+        result,
+        tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
     )
     log_safe(
         user_id=contributor_id,
@@ -1289,6 +1291,7 @@ DATA_TOOL_COLLECTION_ARGS = {
     "collection_get": "collection_id",
     "collection_files": "collection_id",
     "collection_file_preview": "collection_id",
+    "collections_document_counts": "collection_id",
     "collections_search": "collection_id",
 }
 
@@ -1321,17 +1324,6 @@ def uses_item(r: Resolved, tool_name: str, arguments: dict) -> bool:
 
 def data_uses(ctx: ChannelContext, tool_name: str, arguments: dict) -> list[Resolved]:
     return [r for r in ctx.usable() if r.kind in DATA_KINDS and uses_item(r, tool_name, arguments)]
-
-
-def data_provenance_note(ctx: ChannelContext) -> str:
-    provenance = ctx.data_provenance()
-    if not provenance:
-        return ""
-    lines = ["Contributed by (data item -> member):"]
-    for (kind, ident), names in sorted(provenance.items()):
-        label = _table_name(ident) if kind == ResourceType.TABLE.value else ident
-        lines.append(f"- {kind} {label}: {', '.join(dict.fromkeys(names))}")
-    return "\n".join(lines)
 
 
 def suggest_enforce(text: str) -> list[str]:

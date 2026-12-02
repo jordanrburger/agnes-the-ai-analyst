@@ -16,10 +16,9 @@ export const VIEWS: { id: ChatView; label: string; empty: string }[] = [
   { id: 'active', label: 'Active', empty: 'No active conversations.' },
   { id: 'archived', label: 'Archived', empty: 'Nothing archived.' },
   { id: 'pinned', label: 'Pinned', empty: 'Nothing pinned. Pin a chat you keep coming back to.' },
-  { id: 'shared', label: 'Shared', empty: 'No shared conversations.' },
 ]
 
-const CLASSIC_ORDER: readonly ChatView[] = ['active', 'pinned', 'shared', 'archived', 'all']
+const CLASSIC_ORDER: readonly ChatView[] = ['active', 'pinned', 'archived', 'all']
 
 export const CLASSIC_VIEWS = CLASSIC_ORDER.map((id) => VIEWS.find((v) => v.id === id)!)
 
@@ -31,15 +30,13 @@ export function inView(row: ChatRow, view: ChatView): boolean {
       return row.archived
     case 'pinned':
       return row.pinned && !row.archived
-    case 'shared':
-      return row.shared && !row.archived
     default:
       return !row.archived
   }
 }
 
 export function viewCounts(rows: ChatRow[]): Record<ChatView, number> {
-  const counts = { active: 0, pinned: 0, shared: 0, archived: 0, all: 0 }
+  const counts = { active: 0, pinned: 0, archived: 0, all: 0 }
   for (const row of rows) for (const v of VIEWS) if (inView(row, v.id)) counts[v.id] += 1
   return counts
 }
@@ -158,7 +155,7 @@ export function chatAskVocabulary(list: ChatsList | undefined): AskVocabulary {
       const tail = o.label.split(/\s+/).slice(1).join(' ')
       return [{ id: o.label, name: o.label }, ...(tail ? [{ id: o.label, name: tail }] : [])]
     }),
-    scopes: { pinned: 'pinned', archived: 'archived', shared: 'shared' },
+    scopes: { pinned: 'pinned', archived: 'archived' },
     labels: { kind: 'Source', person: 'Agent', since: 'Active', text: 'Search' },
   }
 }
@@ -172,10 +169,7 @@ export interface ChatAskResult {
 }
 
 export function chatAskSearch(intent: AskIntent): ChatAskResult {
-  const view =
-    intent.scope === 'pinned' || intent.scope === 'archived' || intent.scope === 'shared'
-      ? intent.scope
-      : undefined
+  const view = intent.scope === 'pinned' || intent.scope === 'archived' ? intent.scope : undefined
   const window =
     intent.sinceDays === null
       ? undefined

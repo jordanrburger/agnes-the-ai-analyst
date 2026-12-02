@@ -4,12 +4,14 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { ProseView } from '../patterns/ProseView'
 import { StateView } from '../patterns/StateView'
+import { LoadFailed } from '../patterns/LoadFailed'
 import { mcpConnectApi } from '../features/mcp-connect/api'
 import { GenerateTokenButton } from '../features/mcp-connect/GenerateTokenButton'
 import { EditorSetup } from '../features/mcp-connect/EditorSetup'
 import { editorList, otherEditorsMarkdown } from '../features/mcp-connect/setupMarkdown'
 import { TokenStatus, type TokenState } from '../features/mcp-connect/TokenStatus'
 import type { McpConnectConfig } from '../features/mcp-connect/types'
+import { brandNames } from '../brand'
 
 export const Route = createFileRoute('/mcp-connect')({
   component: McpConnectRoute,
@@ -25,11 +27,11 @@ function McpConnectRoute() {
   const config = useQuery({ queryKey: ['mcp-connect'], queryFn: client.config })
   const [token, setToken] = useState<string>()
   const issue = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: client.issueToken,
     onSuccess: (issued) => setToken(issued.token),
   })
-  const brand = bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).full
 
   function tokenState(entity: McpConnectConfig): TokenState {
     if (issue.isPending) return { kind: 'pending' }
@@ -61,11 +63,11 @@ function McpConnectRoute() {
       )}
       source={otherEditorsMarkdown}
       loading="Loading editor setup…"
-      failed={<StateView state="failed" message="Failed to load editor setup." />}
+      failed={<LoadFailed what="the editor setup" query={config} />}
       notFound={
         <StateView
           state="not_found"
-          message="Connecting an editor is turned off on this instance."
+          message="The editor setup is not available."
           action={<AppLink href="/">Back to home</AppLink>}
         />
       }

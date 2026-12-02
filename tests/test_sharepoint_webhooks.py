@@ -277,6 +277,38 @@ class TestNotificationDelivery:
         r = seeded_app["client"].post(f"{BASE}/{conn_id}", json=huge_payload)
         assert r.status_code == 413
 
+    def test_a_sender_that_hangs_up_before_the_body_is_read_gets_a_warning_not_an_error(self, seeded_app, caplog):
+        import asyncio
+
+        conn_id, _secret = self._connection_with_secret(seeded_app)
+        sent: list[dict] = []
+
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": f"{BASE}/{conn_id}",
+            "raw_path": f"{BASE}/{conn_id}".encode(),
+            "query_string": b"",
+            "root_path": "",
+            "headers": [(b"host", b"testserver"), (b"content-type", b"application/json")],
+            "client": ("127.0.0.1", 50000),
+            "server": ("testserver", 80),
+        }
+        with caplog.at_level("WARNING", logger="app.api.sharepoint_webhooks"):
+            asyncio.run(seeded_app["client"].app(scope, receive, send))
+        assert [m["status"] for m in sent if m["type"] == "http.response.start"] == [499]
+        assert [rec.levelname for rec in caplog.records if rec.name == "app.api.sharepoint_webhooks"] == ["WARNING"]
+        assert conn_id not in caplog.text
+
     def test_secret_rotation_invalidates_the_old_clientstate(self, seeded_app, monkeypatch):
         self._stub_extraction_deps(monkeypatch)
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))

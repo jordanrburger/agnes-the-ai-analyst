@@ -130,7 +130,11 @@ def _catalog_fields(
 
 
 def connection_statuses(
-    user: dict[str, Any], *, is_admin: bool = False, popularity: InstancePopularity | None = None
+    user: dict[str, Any],
+    *,
+    is_admin: bool = False,
+    popularity: InstancePopularity | None = None,
+    only: str | None = None,
 ) -> list[dict[str, Any]]:
     """The caller's per-user MCP sources with their connection state.
 
@@ -166,6 +170,8 @@ def connection_statuses(
 
     for src in without_purchased(mcp_sources_repo().list_all(enabled_only=True)):
         if (src.get("scope") or "shared").lower() != "per_user":
+            continue
+        if only is not None and src["id"] != only:
             continue
         is_oauth = (src.get("auth_method") or "").lower() == "oauth"
         if is_oauth:
@@ -271,7 +277,9 @@ def connection_state_by_source(user: Any) -> dict[str, str]:
 
 
 def connection_fix_href(source_id: str) -> str:
-    return library_connection_href(source_id)
+    from app.api.mcp_policy import reconnect_href
+
+    return reconnect_href(source_id)
 
 
 def library_connection_href(source_id: str) -> str:

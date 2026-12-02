@@ -14,12 +14,11 @@ from jsonschema import Draft202012Validator
 from src.net import ssrf_safe_client as guard
 from src.workflows import contracts, web_sources
 from src.workflows.actions import web_reads
-from src.workflows.actions.errors import ActionBlocked, ActionRefused
+from src.workflows.actions.errors import ActionRefused
 from src.workflows.engine.executors import AttemptRef, StepContext
 from src.workflows.validator import ResolvedWorkflow, ValidationContext, validate_definition
 
-ON = {"agent_workflows", "workflow_web_reads"}
-SWITCHES = ON | {"workflow_email_send", "workflow_rework_loops"}
+ON = {"agent_workflows"}
 SCOPE = ["example.com"]
 TINY = 0.05
 
@@ -29,11 +28,11 @@ def switches_on(monkeypatch):
     from app import switches
 
     real = switches.switch_value
-    state = {"on": set(SWITCHES)}
+    state = {"on": set(ON)}
     monkeypatch.setattr(
         switches,
         "switch_value",
-        lambda name, *a, **k: name in state["on"] if name in SWITCHES else real(name, *a, **k),
+        lambda name, *a, **k: name in state["on"] if name in ON else real(name, *a, **k),
     )
     return state
 
@@ -411,14 +410,9 @@ def _codes(raw: dict, ctx: ValidationContext | None = None) -> list[str]:
     return [i.code for i in validate_definition(raw, ctx).errors]
 
 
-def test_the_web_contract_and_binding_exist_only_while_the_switch_is_on(switches_on):
+def test_the_web_contract_and_binding_exist_wherever_workflows_are_on(switches_on):
     assert validate_definition(_base()).valid
     assert "web.fetch" in {c.name for c in contracts.list_contracts()}
-    switches_on["on"].discard("workflow_web_reads")
-    assert contracts.get_contract("web.fetch") is None
-    codes = _codes(_base())
-    assert "unknown_action" in codes and "invalid_binding" in codes
-    assert [d.code for d in contracts.detect_drift({"web.fetch": "sha256:x"})] == ["removed"]
 
 
 def test_a_change_of_the_url_policy_shows_as_contract_drift(switches_on, monkeypatch):
@@ -527,7 +521,7 @@ def test_a_persons_approval_lets_a_web_source_reach_an_artifact_with_an_acknowle
     assert result.disclosure["blocked"] == []
 
 
-def test_web_pages_may_not_reach_a_chat_channel(switches_on):
+def test_web_pages_reach_a_chat_channel_with_an_acknowledgement_and_a_persons_approval(switches_on):
     raw = _base()
     raw["do"].append(
         {
@@ -539,15 +533,30 @@ def test_web_pages_may_not_reach_a_chat_channel(switches_on):
         }
     )
     result = validate_definition(raw)
+    assert result.valid, [i.public() for i in result.errors]
+    assert result.disclosure["blocked"] == []
+    assert any(
+        p["source"]["kind"] == "web" and p["destination"]["kind"] == "slack_channel"
+        for p in result.disclosure["acknowledgements_required"]
+    )
+    raw["do"][-1]["tell"]["approval"] = "agent($bindings.analyst)"
+    assert "web_write_needs_person" in _codes(raw)
+
+
+def test_web_pages_may_not_reach_a_linear_issue(switches_on):
+    raw = _base()
+    raw["bindings"]["ticket"] = {"linear_issue": "TEAG-1"}
+    raw["do"].append(
+        {
+            "note": {
+                "call": "linear.create_comment",
+                "input": {"issue": "$bindings.ticket", "body": "$digest.output.summary"},
+                "approval": "person",
+            }
+        }
+    )
+    result = validate_definition(raw)
     assert any(p["source"]["kind"] == "web" for p in result.disclosure["blocked"])
-
-
-def test_web_disclosure_pairs_follow_the_switches(switches_on):
-    pairs = web_sources.web_disclosure_pairs()
-    assert ("web", "artifact") in pairs and ("web", "slack_channel") not in pairs
-    assert ("web", "email") in pairs
-    switches_on["on"].discard("workflow_web_reads")
-    assert web_sources.web_disclosure_pairs() == frozenset()
 
 
 def _child(approval: str, *, fetches: bool) -> ResolvedWorkflow:
@@ -748,16 +757,6 @@ def test_domains_changed_after_activation_are_refused_at_plan_and_at_send(execut
     with pytest.raises(ActionRefused) as rebound:
         executor.executor.plan(other)
     assert rebound.value.code == "destination_changed"
-
-
-def test_the_switch_turned_off_between_plan_and_send_stops_the_fetch(executor, switches_on, monkeypatch):
-    requests = _serve(monkeypatch, lambda request: _html("<p>x</p>"))
-    ctx = _context(["https://example.com/a"], ["https://example.com/a"])
-    plan = executor.executor.plan(ctx)
-    switches_on["on"].discard("workflow_web_reads")
-    with pytest.raises(ActionBlocked) as blocked:
-        executor.executor.send(ctx, plan, AttemptRef("i", "a", 1, False))
-    assert blocked.value.code == "feature_disabled" and requests == []
 
 
 def test_a_run_reads_at_most_fifty_pages_across_attempts(executor):

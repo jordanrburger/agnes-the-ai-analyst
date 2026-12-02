@@ -35,6 +35,7 @@ export interface ArtifactExamplesProps {
   narrow?: boolean
   apps?: boolean
   guide?: ArtifactsGuide | null
+  onGuideNeeded?: () => void
   note?: string
   origin?: string | null
 }
@@ -195,7 +196,7 @@ function gridStyle(narrow: boolean, min: number): CSSProperties {
 
 function HeroArt() {
   return (
-    <svg viewBox="0 0 240 180" fill="none" aria-hidden width="100%" style={{ display: 'block' }}>
+    <svg viewBox="0 0 240 180" fill="none" aria-hidden width="100%" className="tw:block">
       <rect
         x="70"
         y="20"
@@ -434,10 +435,15 @@ function NextArtifactExamples({
   narrow = false,
   apps = false,
   guide,
+  onGuideNeeded,
   note,
   origin,
 }: ArtifactExamplesProps) {
   const [trying, setTrying] = useState<ArtifactExample | null>(null)
+  const tryExample = (example: ArtifactExample) => {
+    setTrying(example)
+    if (example.showsGuide) onGuideNeeded?.()
+  }
   return (
     <section
       aria-labelledby="artifact-examples-title"
@@ -452,7 +458,7 @@ function NextArtifactExamples({
       <Hero narrow={narrow} origin={origin} apps={apps} />
       <ul className="tw:grid tw:gap-3" style={gridStyle(narrow, 260)}>
         {examplesFor(apps).map((example) => (
-          <FullCard key={example.key} example={example} onTry={setTrying} />
+          <FullCard key={example.key} example={example} onTry={tryExample} />
         ))}
       </ul>
       <TryDialog example={trying} guide={guide} onClose={() => setTrying(null)} />
@@ -499,6 +505,7 @@ interface ArtifactExamplesButtonProps {
   narrow?: boolean
   apps?: boolean
   guide?: ArtifactsGuide | null
+  onGuideNeeded?: () => void
   origin?: string | null
 }
 
@@ -514,6 +521,7 @@ function NextArtifactExamplesButton({
   narrow = false,
   apps = false,
   guide,
+  onGuideNeeded,
 }: ArtifactExamplesButtonProps) {
   const examples = examplesFor(apps)
   const title = apps ? 'What can you make here?' : 'What can artifacts do?'
@@ -524,6 +532,7 @@ function NextArtifactExamplesButton({
   const pick = (key: ExampleKey) => {
     setPickedKey(key)
     setCopyState('idle')
+    if (examples.find((example) => example.key === key)?.showsGuide) onGuideNeeded?.()
   }
   const copy = () => {
     void copyText(picked.prompt, { copied: null, failed: null }).then((copied) =>
@@ -659,6 +668,7 @@ interface ClassicExample {
 interface ClassicArtifactExamplesProps {
   narrow?: boolean
   guide?: ArtifactsGuide | null
+  onGuideNeeded?: () => void
   note?: string
   origin?: string | null
 }
@@ -1019,10 +1029,15 @@ function ClassicTryDialog({
 export function ClassicArtifactExamples({
   narrow = false,
   guide,
+  onGuideNeeded,
   note,
   origin,
 }: ClassicArtifactExamplesProps) {
   const [trying, setTrying] = useState<ClassicExample | null>(null)
+  const tryExample = (example: ClassicExample) => {
+    setTrying(example)
+    if (example.showsGuide) onGuideNeeded?.()
+  }
   return (
     <section
       aria-labelledby="artifact-examples-title"
@@ -1037,7 +1052,7 @@ export function ClassicArtifactExamples({
       <ClassicHero narrow={narrow} origin={origin} />
       <ul className="tw:grid tw:gap-3" style={gridStyle(narrow, 260)}>
         {CLASSIC_EXAMPLES.map((example) => (
-          <ClassicFullCard key={example.key} example={example} onTry={setTrying} />
+          <ClassicFullCard key={example.key} example={example} onTry={tryExample} />
         ))}
       </ul>
       <ClassicTryDialog example={trying} guide={guide} onClose={() => setTrying(null)} />
@@ -1068,10 +1083,12 @@ function ClassicPromptText({ prompt }: { prompt: string }) {
 export function ClassicArtifactExamplesButton({
   narrow = false,
   guide,
+  onGuideNeeded,
   origin,
 }: {
   narrow?: boolean
   guide?: ArtifactsGuide | null
+  onGuideNeeded?: () => void
   origin?: string | null
 }) {
   const [open, setOpen] = useState(false)
@@ -1081,6 +1098,7 @@ export function ClassicArtifactExamplesButton({
   const pick = (key: ClassicExampleKey) => {
     setPickedKey(key)
     setCopyState('idle')
+    if (CLASSIC_EXAMPLES.find((example) => example.key === key)?.showsGuide) onGuideNeeded?.()
   }
   const copy = () => {
     void copyText(picked.prompt, { copied: null, failed: null }).then((copied) =>

@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+from app.middleware.request_id import forward_request_id, preserve_error_body
 from src.repositories import chat_session_repo
 
 _MCP_STREAMABLE_PATH = "/api/mcp/http/"
@@ -76,8 +77,6 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = True) -> s
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
-    if getattr(session, "is_co_session", False):
-        raise HTTPException(status_code=403, detail="mcp_not_available_to_co_session")
     agent = None
     agent_id = getattr(session, "agent_id", None)
     if agent_id:
@@ -95,9 +94,16 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = True) -> s
     agent_scoped = shape.agent_session
     kind = "agent" if agent_scoped else "owner"
     kind = f"native-{kind}"
+    from app.auth.pat_resolver import session_revoked
+
     with _mcp_token_cache_lock:
         cached = _mcp_token_cache.get(session_id)
-        if cached and cached[2] == kind and (cached[1] - _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS > now):
+        if (
+            cached
+            and cached[2] == kind
+            and cached[1] - _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS > now
+            and not session_revoked(user, cached[1] - _MCP_ACCESS_TOKEN_TTL_SECONDS)
+        ):
             return cached[0]
         _prune_mcp_token_cache(now)
     expires_at = now + _MCP_ACCESS_TOKEN_TTL_SECONDS
@@ -108,6 +114,9 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = True) -> s
         extra_claims = {"scope": "mcp-oauth", "chat_session_id": session_id}
         if shape.admin_gate_closed:
             extra_claims = {"scope": "chat", "chat_session_id": session_id, ADMIN_GATE_CLOSED_CLAIM: True}
+        from src.source_access.channel_reach import channel_claims
+
+        extra_claims.update(channel_claims(session))
         token = create_access_token(
             user_id=user["id"],
             email=user["email"],
@@ -135,6 +144,7 @@ async def _forward_mcp_request(request: Request, token: str) -> Response:
     headers = {k: v for k, v in request.headers.items() if k.lower() not in _MCP_DROP_REQUEST_HEADERS}
     headers["Authorization"] = f"Bearer {token}"
     headers["Accept-Encoding"] = "identity"
+    forward_request_id(headers)
     client = httpx.AsyncClient(base_url=_mcp_internal_base(), timeout=_MCP_PROXY_TIMEOUT)
     try:
         upstream_req = client.build_request("POST", _MCP_STREAMABLE_PATH, headers=headers, content=body)
@@ -157,9 +167,10 @@ async def _forward_mcp_request(request: Request, token: str) -> Response:
                 with contextlib.suppress(Exception):
                     await client.aclose()
 
-    return StreamingResponse(
+    response = StreamingResponse(
         _body_iter(),
         status_code=upstream.status_code,
         headers=passthrough_headers,
         media_type=upstream.headers.get("content-type"),
     )
+    return preserve_error_body(request.scope, response)

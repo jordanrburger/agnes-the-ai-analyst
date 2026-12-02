@@ -100,8 +100,8 @@ may comment; everyone who can open it sees the comments.
 
 Alice owns this travel policy; everyone may read it.
 
-1. In the artifacts list (**All I can see**) open **Filter** → **Owner** → *Alice Finance*: only the
-   travel policy. It is not under **Sent to me**, because Alice shared it with everyone.
+1. In the artifacts list (**All**) open **Filter** → **Owner** → *Alice Finance*: only the
+   travel policy. It is not under **Shared with me**, because Alice shared it with everyone.
 2. Select it, choose **Open details page** and expand **Watch this artifact** (the same form
    sits behind **Watch** on its card in the list). As an Admin you get Watch here, not
    Webhooks: webhooks belong to the owner.
@@ -119,7 +119,7 @@ Alice owns this travel policy; everyone may read it.
    the version they read.
 2. Open **Webhooks**, paste a public https address (for example from https://webhook.site),
    press **Send test**: the delivery arrives there. Then **Add webhook**. Back in the artifacts
-   list it is under **My work**.
+   list it is under **Mine**.
 3. A local `http://` address is refused: webhooks go only to public https addresses.
 
 ## 9. The over-sharing guard
@@ -199,7 +199,7 @@ Readers, Alice (Finance) is an Editor.
 
 Alice owns this page and published its current version. She is not in the group **Artifact
 live-data authors**, so no reader gets data, although an Admin approved the code. Sales are
-Readers. It is not in your *All I can see* list (it is Alice's, shared with Sales only); as an
+Readers. It is not in your *All* list (it is Alice's, shared with Sales only); as an
 Admin you find it under **All on instance**.
 
 1. View as **Bob**: "Live data is held: the author of this version is not approved for
@@ -217,7 +217,7 @@ Admin you find it under **All on instance**.
 - **Trash:** the artifacts list, view **Trash**: *Test 14 — In the trash*. Restore it from its
   actions menu; it comes back as a Draft.
 - **Search and filters:** search "policy"; under **Filter**, pick the tag `live-data` or `review`,
-  or **Data** → *Live data*; switch between **My work**, **Sent to me** and **All I can see**, and
+  or **Data** → *Live data*; switch between **Mine**, **Shared with me** and **All**, and
   between grid and list under **Display**.
 
 ## Reporting a problem

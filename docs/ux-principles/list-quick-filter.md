@@ -6,7 +6,7 @@
 
 **Applies to:** record collections (index tables and cards, sections of them, related-record tables) and option pickers (facet filters, multi-select and checkbox pickers in dialogs, selects with open-ended options). A server-paginated or partially loaded collection must search the whole collection on the server; filtering only the loaded rows is not compliant, because it reports "no match" while matches exist unloaded.
 
-**Not for:** navigation menus, row-action menus, editorial or prose lists, lists bounded at 6 or fewer by construction, and the Sources list under a chat answer (`ChatSourceList` in `ChatFootHover`): it holds one answer's sources, opens on hover, and is rarely long, so a field inside a hover list would cost more than it saves.
+**Not for:** navigation menus, row-action menus, editorial or prose lists, lists bounded at 6 or fewer by construction, and the Sources list under a chat answer (`ChatSourceList` in `ChatFootHover`): it holds one answer's sources, opens on hover, and is rarely long, so a field inside a hover list would cost more than it saves. The same holds for the found-documents block under a chat answer (`DocumentResults`): it holds one search's top hits, and asking Agnes a narrower question is the filter.
 
 **Why:** PR #3700 added a quick filter to one picker as a one-off while about 20 of 33 index pages had no search and the 12 that did each wrote their own matching. https://github.com/keboola/agnes-the-ai-analyst/pull/3700
 

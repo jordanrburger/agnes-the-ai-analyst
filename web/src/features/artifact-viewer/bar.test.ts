@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { editHref, editLabel, viewerGuestsEnabled, viewerMenu, type MenuHandlers } from './bar'
+import {
+  editHref,
+  editLabel,
+  editToolShown,
+  viewerGuestsEnabled,
+  viewerMenu,
+  type MenuHandlers,
+} from './bar'
 import type { ArtifactView } from './api'
 
 const artifact = {
@@ -61,6 +68,49 @@ describe('space menu item', () => {
     }
     const off = labels(viewerMenu(artifact, { level: 'manage' } as never, handlers()))
     expect(off.filter((l) => spaceLabels.includes(l))).toEqual([])
+  })
+})
+
+describe('offer ownership menu item', () => {
+  it('opens the offer dialog for the owner', () => {
+    const open = vi.fn()
+    const items = viewerMenu(
+      artifact,
+      { level: 'owner' } as never,
+      handlers({ offer: { open, review: vi.fn(), waiting: false } }),
+    )
+    const item = items.find((i) => i.label === 'Make owner…')
+    item?.onSelect?.()
+    expect(open).toHaveBeenCalled()
+  })
+
+  it('opens Settings › Ownership while an offer waits', () => {
+    const open = vi.fn()
+    const review = vi.fn()
+    const items = viewerMenu(
+      artifact,
+      { level: 'owner' } as never,
+      handlers({ offer: { open, review, waiting: true } }),
+    )
+    expect(labels(items)).not.toContain('Make owner…')
+    const item = items.find((i) => i.label === 'Ownership offer waiting…')
+    expect(item?.disabled).toBeFalsy()
+    item?.onSelect?.()
+    expect(review).toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('stays out of the menu without a handler or in the trash', () => {
+    const none = labels(viewerMenu(artifact, { level: 'owner' } as never, handlers()))
+    expect(none).not.toContain('Make owner…')
+    const trashed = labels(
+      viewerMenu(
+        { ...artifact, status: 'trashed' } as ArtifactView,
+        { level: 'owner' } as never,
+        handlers({ offer: { open: vi.fn(), review: vi.fn(), waiting: false } }),
+      ),
+    )
+    expect(trashed).not.toContain('Make owner…')
   })
 })
 
@@ -128,6 +178,36 @@ describe('reader menu parity', () => {
   })
 })
 
+describe('copying the artifact link', () => {
+  const readable = {
+    ...artifact,
+    title: 'Q2 report',
+    share_url: 'https://agnes.example.com/a/brisk-otter-lunar-plaza',
+  } as ArtifactView
+
+  it('copies the readable link with the title as one Copy link', () => {
+    const menu = handlers({ shownUrl: `${artifact.url}/` })
+    const items = viewerMenu(readable, { level: 'read' } as never, menu)
+    items.find((i) => i.label === 'Copy link')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(readable.share_url, 'Link', 'Q2 report')
+  })
+
+  it('keeps the reader link of a Page or version, without a title', () => {
+    const shown = `${artifact.url}/v/2`
+    const menu = handlers({ shownUrl: shown })
+    const items = viewerMenu(readable, { level: 'read' } as never, menu)
+    items.find((i) => i.label === 'Copy link')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(shown, 'Link')
+  })
+
+  it('falls back to the reader link before the first published version', () => {
+    const menu = handlers()
+    const items = viewerMenu({ ...artifact, title: 'Draft' } as ArtifactView, null, menu)
+    items.find((i) => i.label === 'Copy link')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(artifact.url, 'Link', 'Draft')
+  })
+})
+
 describe('guests in the Share dialog', () => {
   it('offers guests only to an Editor or above while guests are on and the artifact is not in the trash', () => {
     const on = { guests_enabled: true }
@@ -138,5 +218,19 @@ describe('guests in the Share dialog', () => {
     expect(viewerGuestsEnabled(on, 'manage', true)).toBe(false)
     expect(viewerGuestsEnabled({ guests_enabled: false }, 'manage', false)).toBe(false)
     expect(viewerGuestsEnabled(undefined, 'manage', false)).toBe(false)
+  })
+})
+
+describe('edit entry beside the Agnes panel', () => {
+  const edit = (route: 'agnes' | 'editor' | 'sheet') => ({ state: 'edit', route }) as never
+
+  it('hides Edit when it would only open the Agnes panel a second time', () => {
+    expect(editToolShown(edit('agnes'), true)).toBe(false)
+    expect(editToolShown(edit('agnes'), false)).toBe(true)
+  })
+
+  it('keeps Edit for the editor and the sheet', () => {
+    expect(editToolShown(edit('editor'), true)).toBe(true)
+    expect(editToolShown(edit('sheet'), true)).toBe(true)
   })
 })

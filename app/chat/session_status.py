@@ -96,10 +96,10 @@ def derive_state(live: Any) -> str:
 _CAP_EXEMPT_STATES = frozenset({"idle", "awaiting_answer"})
 
 
-def counts_toward_cap(state: str) -> bool:
+def counts_toward_cap(state: str | None) -> bool:
     """Whether a conversation in `derive_state()` state `state` should hold a
     concurrency-cap slot. See `_CAP_EXEMPT_STATES` for which states do not."""
-    return state not in _CAP_EXEMPT_STATES
+    return state is None or state not in _CAP_EXEMPT_STATES
 
 
 def session_counts_toward_cap(chat_id: str, live: Any | None) -> bool:
@@ -134,15 +134,29 @@ def session_counts_toward_cap(chat_id: str, live: Any | None) -> bool:
     one — treating "no snapshot" as "does not count" silently broke that for
     every never-turned session, not just a rare coordination hiccup.
     """
+    return counts_toward_cap(session_cap_state(chat_id, live))
+
+
+def waits_only_on_parked_cards(live: Any) -> bool:
+    approvals = getattr(live, "pending_approvals", None) or {}
+    return (
+        bool(approvals)
+        and not live.pending_questions
+        and not live.turn_in_flight
+        and all(isinstance(card, dict) and card.get("parked") for card in approvals.values())
+    )
+
+
+def session_cap_state(chat_id: str, live: Any | None) -> str | None:
     if live is not None:
         if live.turn_id is None:
-            return True
-        return counts_toward_cap(derive_state(live))
+            return None
+        return "idle" if waits_only_on_parked_cards(live) else derive_state(live)
     status = read_session_status(chat_id)
-    if not status:
-        return True
-    state = status.get("state")
-    return counts_toward_cap(state) if isinstance(state, str) else True
+    state = status.get("state") if status else None
+    if status and status.get("parked") is True:
+        return "idle"
+    return state if isinstance(state, str) else None
 
 
 def build_status(live: Any, *, outcome: str | None, state: str | None = None) -> dict:
@@ -167,6 +181,7 @@ def build_status(live: Any, *, outcome: str | None, state: str | None = None) ->
         "state": state,
         "outcome": outcome if state == "idle" else None,
         "turn_id": live.turn_id,
+        "parked": waits_only_on_parked_cards(live),
         "at": datetime.now(UTC).isoformat(),
     }
 

@@ -35,13 +35,15 @@ if config.config_file_name is not None and config.attributes.get("configure_logg
 # so each table is attached to Base.metadata before autogenerate runs).
 try:
     import src.models  # noqa: F401 — side-effect import to register models
-    from src.db_pg import Base, compare_column_type, create_pg_engine
+    from src.db_pg import Base, compare_column_type, create_pg_engine, include_schema_object
 
     target_metadata = Base.metadata
     compare_type = compare_column_type
+    include_object = include_schema_object
 except ImportError:
     target_metadata = None
     compare_type = True
+    include_object = None
     create_pg_engine = sa.create_engine
 
 
@@ -69,6 +71,7 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         compare_type=compare_type,
         compare_server_default=True,
+        include_object=include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -84,6 +87,7 @@ def run_migrations_online() -> None:
             target_metadata=target_metadata,
             compare_type=compare_type,
             compare_server_default=True,
+            include_object=include_object,
         )
         with context.begin_transaction():
             context.run_migrations()

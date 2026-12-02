@@ -9,9 +9,7 @@ the web client rebuilt the interleaving from the live frame order and could
 not rebuild it at all after a reload, so a refreshed turn showed every tool
 block appended under the whole answer (issue #1504).
 
-``parts`` is the fix, and the shape is not invented here — it is the one
-``apps/kai-agent`` persists and ``apps/kbc-ui`` renders in Keboola's frontend
-monorepo: one ordered array per message, where a tool's result MUTATES the
+``parts`` is the fix: one ordered array per message, where a tool's result MUTATES the
 already-positioned entry rather than appending a new one, so position is
 preserved by construction and ordering is array index end to end, never a
 timestamp and never a client-side reconstruction.
@@ -114,6 +112,9 @@ def build_message_parts(frames: list[dict]) -> list[dict] | None:
                 # on the part is what lets a reloaded tool row still say
                 # "approved by you" (issue #2161).
                 part["approval"] = approval
+            action = frame.get("approval_action")
+            if isinstance(action, str) and action:
+                part["approval_action"] = action
             if tool_use_id:
                 tool_positions[tool_use_id] = len(parts)
             parts.append(part)
@@ -136,10 +137,6 @@ def build_message_parts(frames: list[dict]) -> list[dict] | None:
             part["is_error"] = is_error
             continue
 
-    # Trim the text parts LAST, so a run split across frames is stripped once
-    # as a whole. `_TurnState.text()` in the engine provider does the same
-    # (`"\n\n".join(part.strip() …)`), which keeps `content` and `parts`
-    # describing the same answer instead of differing at the seams.
     cleaned: list[dict] = []
     for part in parts:
         if part.get("type") == "text":
@@ -260,6 +257,10 @@ def _at_or_before(cursor_id: str, recent_messages: list[Any]) -> list[Any]:
         for m in recent_messages
         if m.created_at < cursor.created_at or (m.created_at == cursor.created_at and m.id <= cursor.id)
     ]
+
+
+def messages_at_or_before(cursor_id: str, recent_messages: list[Any]) -> list[Any]:
+    return sorted(_at_or_before(cursor_id, recent_messages), key=lambda m: (m.created_at, m.id))
 
 
 def artifact_read_uses_at_or_before(cursor_id: str, recent_messages: list[Any]) -> list[Any]:

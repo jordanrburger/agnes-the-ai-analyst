@@ -332,8 +332,8 @@ async def create_recipe(
             status=payload.status or "prod",
             created_by=user.get("email") or user["id"],
         )
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        raise HTTPException(status_code=409, detail="slug_exists")
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        raise HTTPException(status_code=409, detail="slug_exists") from exc
     _audit(conn, user["id"], "recipe.create", f"recipe:{recipe_id}", {"slug": payload.slug, "title": payload.title})
     return {"id": recipe_id}
 

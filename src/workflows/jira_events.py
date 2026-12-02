@@ -263,5 +263,12 @@ def matches(declared: Mapping[str, Any], event: IssueFacts) -> bool:
     )
 
 
+KEY_PREFIX = "jira:"
+
+
 def identity(declared: Mapping[str, Any], event: IssueFacts) -> str:
-    return f"jira:{declared['site']}:{event.issue_id}"
+    return f"{KEY_PREFIX}{declared['site']}:{event.issue_id}"
+
+
+def started_by_jira(trigger_kind: Any, trigger_key: Any) -> bool:
+    return trigger_kind == "webhook" and isinstance(trigger_key, str) and trigger_key.startswith(KEY_PREFIX)

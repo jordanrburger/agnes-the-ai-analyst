@@ -185,7 +185,7 @@ class JiraCreateIssue(_Base):
             except ActionBlocked:
                 raise
             except NotSent as exc:
-                return SendResult("rejected", error=str(exc))
+                return SendResult(exc.outcome, error=str(exc))
             except Exception:  # noqa: BLE001
                 return SendResult("rejected", error="could not check whether the issue type requires a description")
             if needed is None:
@@ -203,7 +203,7 @@ class JiraCreateIssue(_Base):
         try:
             reply = call_connected_tool(source, JIRA_CREATE_ISSUE, arguments, subject_user_id=subject, recheck=recheck)
         except NotSent as exc:
-            return SendResult("rejected", error=str(exc))
+            return SendResult(exc.outcome, error=str(exc))
         if reply.is_error:
             return SendResult("rejected", error=_reply_error(reply), response_digest=reply.digest)
         outcome, key, error = jira_envelope(reply.data)

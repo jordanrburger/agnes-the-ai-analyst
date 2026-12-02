@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from '../../../patterns/toast'
-import { ConfirmAction, IndexPage, SectionTabs } from '../../../patterns'
+import { ConfirmAction, IndexPage, Note, SectionTabs } from '../../../patterns'
 import { semanticOverviewApi } from '../../../features/semantic-model-overview/api'
 import {
   modelActions,
@@ -27,6 +27,7 @@ import {
 import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { useKnowledgeBack } from '../../../features/knowledge/tabs'
 import { humanError } from '../../../api/errorMessages'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 function validateSearch(raw: Record<string, unknown>): OverviewSearch {
   const tab = OVERVIEW_TABS.find((t) => t === raw.tab)
@@ -47,9 +48,9 @@ export const Route = createFileRoute('/semantic-layer/$slug/')({
 })
 
 function SemanticModelOverviewRoute() {
-  const definitionsBack = useKnowledgeBack('models', '/semantic-layer', 'Definitions')
+  const definitionsBack = useKnowledgeBack('models', '/semantic-layer', 'Semantic layer')
   const { slug } = Route.useParams()
-  const search = validateSearch(Route.useSearch())
+  const search = validateSearch(useValidatedSearch(Route))
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => semanticOverviewApi(api), [api])
@@ -71,7 +72,7 @@ function SemanticModelOverviewRoute() {
 
   useEffect(() => {
     if (data) {
-      document.title = `${data.model_name} — Definitions — ${bootstrap.instance.name}`
+      document.title = `${data.model_name} — Semantic layer — ${bootstrap.instance.name}`
     }
   }, [data, bootstrap.instance.name])
 
@@ -200,14 +201,28 @@ function SemanticModelOverviewRoute() {
           nothingFound: emptyMessage,
           failed: overview.error ? `Failed to load: ${overview.error.message}` : undefined,
         },
-        footer:
-          shown === 'constraints' && rows && rows.length > 0 ? (
-            <p className="tw:mt-3 tw:text-xs tw:text-muted-foreground">
-              Only <code>required_filter</code> constraints are statically checkable today — an
-              error-severity constraint of any other type is advisory only, exactly like a warning,
-              until <code>validate-query</code> gains a checker for it.
-            </p>
-          ) : undefined,
+        footer: (
+          <>
+            {shown === 'constraints' && rows && rows.length > 0 && (
+              <p className="tw:mt-3 tw:text-xs tw:text-muted-foreground">
+                Only <code>required_filter</code> constraints are statically checkable today — an
+                error-severity constraint of any other type is advisory only, exactly like a
+                warning, until <code>validate-query</code> gains a checker for it.
+              </p>
+            )}
+            {shown === 'relationships' && (data?.import_notes?.length ?? 0) > 0 && (
+              <div className="tw:mt-3">
+                <Note tone="neutral">
+                  <ul>
+                    {data?.import_notes.map((note, i) => (
+                      <li key={i}>{note}</li>
+                    ))}
+                  </ul>
+                </Note>
+              </div>
+            )}
+          </>
+        ),
       }}
     >
       <ConfirmAction

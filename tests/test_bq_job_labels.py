@@ -52,7 +52,6 @@ def test_totality_guard_still_returns_empty_on_internal_error():
     assert build_bq_job_labels(Explodes(), "query", "dev") == {}
 
 
-
 # ---------------------------------------------------------------------------
 # Restricted principals (V1d). A frozen principal has no `.get`; reaching for
 # one inside `_user_id_label` hit `build_bq_job_labels`' totality guard and
@@ -78,15 +77,3 @@ def test_agent_principal_labels_the_owner():
     assert labels["agent_name"] == "scan"
     assert labels["environment"] == "dev"
 
-
-def test_session_principal_keeps_every_label_but_user_id():
-    """A co-session has several live participants, so it reports no single
-    identity — but the job must still carry workload/agent/environment."""
-    from app.auth.session_principal import SessionPrincipal
-
-    p = SessionPrincipal("chat_ab12", ["ua", "ub"], ["a@example.com", "b@example.com"], {})
-    labels = build_bq_job_labels(p, "scan", "dev")
-    assert "user_id" not in labels
-    assert labels["workload_type"] == "agnes"
-    assert labels["agent_name"] == "scan"
-    assert labels["environment"] == "dev"

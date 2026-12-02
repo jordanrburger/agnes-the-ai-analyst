@@ -1,0 +1,20 @@
+<script>
+  (() => {
+    if (window.top !== window || location.pathname !== '/artifacts' || location.search) return;
+    try {
+      const display = JSON.parse(localStorage.getItem('agnes.artifacts-filters.display') || 'null');
+      if (display?.group && display.group !== 'none') return;
+      const { path, identity, csrf_token } = {{ spa_artifacts_first_page }};
+      const url = new URL(path, location.origin);
+      if (url.origin !== location.origin) return;
+      const response = fetch(url, {
+        credentials: 'include',
+        cache: 'no-store',
+        redirect: 'error',
+        headers: { Accept: 'application/json', 'X-CSRF-Token': csrf_token },
+      }).catch(() => null);
+      window.__agnesArtifactsFirstPage = { url: url.href, identity, response };
+      window.addEventListener('pagehide', () => { delete window.__agnesArtifactsFirstPage; }, { once: true });
+    } catch (_) {}
+  })();
+</script>

@@ -1,42 +1,16 @@
-import { clock } from '../../patterns'
-
-export type CadenceKind = 'daily' | 'weekdays' | 'days' | 'monthly' | 'hourly' | 'custom'
-
-export interface Cadence {
-  kind: CadenceKind
-  n: number
-  time: string
-  days: number[]
-  dom: number
-}
-
-export const CADENCE_KINDS: readonly { value: CadenceKind; label: string }[] = [
-  { value: 'daily', label: 'Every day' },
-  { value: 'weekdays', label: 'Weekdays' },
-  { value: 'days', label: 'Selected days' },
-  { value: 'monthly', label: 'Monthly' },
-  { value: 'hourly', label: 'Every few hours' },
-  { value: 'custom', label: 'Custom (cron)' },
-]
-
-export const isCadenceKind = (value: string): value is CadenceKind =>
-  CADENCE_KINDS.some((kind) => kind.value === value)
-
-export const DAY_NAMES = [
-  'Sunday',
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-] as const
-
-export const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0] as const
-
-const DEFAULT: Cadence = { kind: 'daily', n: 1, time: '09:00', days: [1], dom: 1 }
-
-const pad2 = (n: number): string => String(n).padStart(2, '0')
+import {
+  cadenceDays,
+  cadenceWords,
+  clockWords,
+  isWeekdays,
+  makeCadence as cadence,
+  pad2,
+  parseDow,
+  splitClock,
+  zoneHasDst,
+  zoneWords,
+  type Cadence,
+} from '../../patterns/cadence'
 
 interface Clock {
   h: number
@@ -46,11 +20,6 @@ interface Clock {
 
 const dayNumber = (year: number, month: number, day: number): number =>
   Date.UTC(year, month, day) / 86_400_000
-
-function splitClock(hhmm: string): { h: number; m: number } {
-  const [h, m] = hhmm.split(':').map(Number)
-  return { h: h || 0, m: m || 0 }
-}
 
 export function toUtcClock(hhmm: string, now: Date): Clock {
   const { h, m } = splitClock(hhmm)
@@ -75,28 +44,8 @@ export function toLocalClock(h: number, m: number, now: Date): { time: string; s
   }
 }
 
-export function cadenceDays(days: readonly number[]): number[] {
-  const out: number[] = []
-  for (const day of days) if (day >= 0 && day <= 6 && !out.includes(day)) out.push(day)
-  return out.sort((a, b) => a - b)
-}
-
 const shiftDays = (days: readonly number[], by: number): number[] =>
   cadenceDays(days.map((day) => (day + by + 7) % 7))
-
-const isWeekdays = (days: readonly number[]): boolean => days.join(',') === '1,2,3,4,5'
-
-function parseDow(spec: string): number[] | null {
-  if (spec === '1-5') return [1, 2, 3, 4, 5]
-  if (!/^[0-6](,[0-6])*$/.test(spec)) return null
-  return cadenceDays(spec.split(',').map(Number))
-}
-
-const cadence = (fields: Partial<Cadence>): Cadence => ({
-  ...DEFAULT,
-  days: [...DEFAULT.days],
-  ...fields,
-})
 
 export function parseCadence(expr: string, asWritten: boolean, now: Date): Cadence {
   const read = asWritten
@@ -133,7 +82,7 @@ export function parseCadence(expr: string, asWritten: boolean, now: Date): Caden
 
 export function composeCadence(c: Cadence, zoned: boolean, now: Date): string | null {
   if (c.kind === 'hourly') return `every ${Math.max(1, Math.min(23, Math.round(c.n) || 1))}h`
-  if (c.kind === 'custom') return null
+  if (c.kind === 'custom' || c.kind === 'after') return null
   const at = zoned ? { ...splitClock(c.time), shift: 0 } : toUtcClock(c.time, now)
   const daily = `daily ${pad2(at.h)}:${pad2(at.m)}`
   if (c.kind === 'daily') return daily
@@ -157,42 +106,6 @@ export function cadenceProblem(c: Cadence): string {
     if (dom < 1 || dom > 28) return 'Pick a day from 1 to 28, so it runs every month.'
     return 'At this time the run falls on another day of the month in UTC, where schedules run. Pick a different time, or use Custom.'
   }
-  return ''
-}
-
-export function clockWords(hhmm: string): string {
-  const { h, m } = splitClock(hhmm)
-  return clock(new Date(2000, 0, 1, h, m))
-}
-
-const ORDINAL_SUFFIX: Readonly<Record<number, string>> = { 1: 'st', 2: 'nd', 3: 'rd' }
-
-function ordinal(n: number): string {
-  if (n % 100 >= 10 && n % 100 <= 20) return `${n}th`
-  return `${n}${ORDINAL_SUFFIX[n % 10] ?? 'th'}`
-}
-
-export const andList = (parts: readonly string[]): string =>
-  parts.length < 2
-    ? parts.join('')
-    : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
-
-export function cadenceWords(c: Cadence): string {
-  if (c.kind === 'hourly') {
-    const n = Math.max(1, Math.min(23, Math.round(c.n) || 1))
-    return n === 1 ? 'Every hour' : `Every ${n} hours`
-  }
-  const at = ` at ${clockWords(c.time)}`
-  if (c.kind === 'daily') return `Every day${at}`
-  if (c.kind === 'weekdays') return `Weekdays${at}`
-  if (c.kind === 'days') {
-    const days = cadenceDays(c.days)
-    if (days.length === 7) return `Every day${at}`
-    if (isWeekdays(days)) return `Weekdays${at}`
-    const names = WEEK_ORDER.filter((day) => days.includes(day)).map((day) => `${DAY_NAMES[day]}s`)
-    return names.length ? `${andList(names)}${at}` : ''
-  }
-  if (c.kind === 'monthly') return `Monthly on the ${ordinal(Math.round(c.dom) || 1)}${at}`
   return ''
 }
 
@@ -225,13 +138,6 @@ export function scheduleCadenceText(s: CadenceSource, now: Date): string {
       : cadenceWords(parsed)
   if (s.schedule_label && s.schedule_label !== s.schedule) return localLabel(s.schedule_label, now)
   return ''
-}
-
-export const zoneWords = (zone: string): string => (zone ? `(${zone})` : '(your time)')
-
-export function zoneHasDst(now: Date): boolean {
-  const year = now.getFullYear()
-  return new Date(year, 0, 1).getTimezoneOffset() !== new Date(year, 6, 1).getTimezoneOffset()
 }
 
 export const DST_WARNING =

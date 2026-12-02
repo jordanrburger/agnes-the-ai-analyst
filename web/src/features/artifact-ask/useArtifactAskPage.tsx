@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import { unwrap } from '../../api/errors'
 import { AppLink, StateView, type DetailPageProps } from '../../patterns'
+import { CUT_LINK_HINT } from '../artifact-access/cutLink'
 
 export type ArtifactAskContext = components['schemas']['ArtifactAskContext']
 
@@ -34,7 +35,7 @@ export function useArtifactAskPage(
   return {
     query,
     loading: 'Loading artifact',
-    notFound: 'This artifact does not exist, or you cannot open it.',
+    notFound: `This artifact does not exist, or you cannot open it. ${CUT_LINK_HINT}`,
     failed: (
       <StateView
         state="failed"

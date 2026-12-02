@@ -80,7 +80,7 @@ export const SORTS: readonly DisplayChoice[] = [
 export const DEFAULT_SORT = 'name'
 
 function syncedAt(t: TableRow): number {
-  const at = t.row.last_sync ? Date.parse(t.row.last_sync) : NaN
+  const at = t.row.last_sync && t.row.query_mode !== 'remote' ? Date.parse(t.row.last_sync) : NaN
   return Number.isNaN(at) ? 0 : at
 }
 
@@ -151,4 +151,17 @@ export function refreshNudgeRows(rows: TableRow[]): TableRow[] {
 
 export function policyEligible(row: RegistryRow): boolean {
   return row.query_mode === 'remote' || row.server_only === true
+}
+
+export const UNKNOWN_GROUP_FIX =
+  "Nobody is in a group that does not exist, so that audience gets no rows. Use the group's key, not its display name: for a group from Okta, okta: plus its Okta group ID."
+
+export function unknownGroupPolicies(
+  rows: TableRow[],
+): { id: string; table: string; groups: string[] }[] {
+  return rows.flatMap((t) =>
+    t.row.policy_unknown_groups && t.row.policy_unknown_groups.length > 0
+      ? [{ id: t.row.id, table: t.name, groups: t.row.policy_unknown_groups }]
+      : [],
+  )
 }

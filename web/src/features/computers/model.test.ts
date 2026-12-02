@@ -37,14 +37,15 @@ describe('a computer whose host cannot be reached', () => {
 })
 
 describe('capacityLine', () => {
-  it('says new starts wait when every slot is taken', () => {
+  it('says new starts wait when the server cap is reached', () => {
     expect(capacityLine({ running: 5, max: 5 })).toBe(
-      '5 of 5 running · new starts wait for an idle one',
+      '5 of 5 running on this host · new starts wait for an idle one',
     )
   })
 
-  it('is plain while a slot is free', () => {
-    expect(capacityLine({ running: 2, max: 5 })).toBe('2 of 5 running')
+  it('is plain while a slot is free or no cap is set', () => {
+    expect(capacityLine({ running: 2, max: 5 })).toBe('2 of 5 running on this host')
+    expect(capacityLine({ running: 7, max: 0 })).toBe('7 running')
   })
 })
 
@@ -77,7 +78,7 @@ describe('screenSrc with the path already present', () => {
     const params = new URL(src, 'http://x.invalid').searchParams
     expect(params.getAll('path')).toEqual(['computers/c1/view/websockify'])
     expect(params.get('embedded')).toBe('1')
-    expect(params.has('view_only')).toBe(false)
+    expect(params.get('view_only')).toBe('0')
   })
 })
 

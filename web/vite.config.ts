@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
-import { pageSkeletonHtml } from './src/build-plugins/page-skeleton'
+import { pageSkeletonHtml, routeSkeletonKinds } from './src/build-plugins/page-skeleton'
 import { dropRemoteFontFacesPostcss } from './src/build-plugins/drop-remote-font-faces'
 import { scopeDesignTokensPostcss } from './src/build-plugins/scope-design-tokens'
 
@@ -12,10 +12,13 @@ const domTestsInTs = [
   'src/artifact-view-bridge.test.ts',
   'src/features/notifications/railBadges.test.ts',
   'src/features/wallet/overview/spend.test.ts',
-  'src/islands/agent-avatar/main.test.ts',
+  'src/chrome/agentAvatars.test.ts',
   'src/features/library/library.test.ts',
   'src/patterns/savedViews.test.ts',
   'src/patterns/askHandoff.test.ts',
+  'src/features/data-app-view/askHistory.test.ts',
+  'src/features/data-app-view/SplitHandle.test.ts',
+  'src/features/data-app-view/model.test.ts',
 ]
 
 export default defineConfig({
@@ -26,6 +29,7 @@ export default defineConfig({
     }),
     react(),
     pageSkeletonHtml(),
+    routeSkeletonKinds(),
   ],
   base: '/static/spa/',
   css: { postcss: { plugins: [scopeDesignTokensPostcss(), dropRemoteFontFacesPostcss()] } },
@@ -36,18 +40,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: 'src/main.tsx',
-        // Widget islands (ADR-FE-7) — each also listed in app/web/spa.py::ISLAND_ENTRIES.
-        'deck-preview': 'src/islands/deck-preview/main.tsx',
-        'share-request-review': 'src/islands/share-request-review/main.tsx',
-        'share-dialog': 'src/islands/share-dialog/main.tsx',
-        'decision-panel': 'src/islands/decision-panel/main.tsx',
-        'transcript-items': 'src/islands/transcript-items/main.tsx',
-        'agent-avatar': 'src/islands/agent-avatar/main.ts',
-        'thinking-orb': 'src/islands/thinking-orb/main.tsx',
-        'ask-anywhere': 'src/islands/ask-anywhere/main.ts',
-        'run-cards': 'src/islands/run-cards/main.tsx',
-        'space-map': 'src/islands/space-map/main.tsx',
-        'page-map': 'src/islands/page-map/main.tsx',
+        'space-map': 'src/reader/space-map/main.tsx',
+        'page-map': 'src/reader/page-map/main.tsx',
       },
     },
   },

@@ -121,7 +121,7 @@ def test_session_counts_toward_cap_foreign_session_reads_the_status_snapshot():
 def test_build_status_shape_and_outcome_only_when_idle():
     live = _Live(in_flight=True, turn_id="t-1", chat_id="chat-a")
     payload = build_status(live, outcome="completed")
-    assert set(payload) == {"chat_id", "state", "outcome", "turn_id", "at"}
+    assert set(payload) == {"chat_id", "state", "outcome", "turn_id", "parked", "at"}
     assert payload["chat_id"] == "chat-a"
     assert payload["state"] == "running"
     # Outcome is meaningless while a turn is live — dropped, never echoed.
@@ -931,14 +931,9 @@ def test_status_stream_does_not_leak_another_users_frames(status_client):
 
 def test_status_ticket_403s_a_restricted_principal(status_client):
     from app.api.chat import require_chat_access
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
-    principal = SessionPrincipal(
-        session_id="chat_1",
-        participant_user_ids=["user1"],
-        participant_emails=["alice@test.com"],
-        intersection={},
-    )
+    principal = AgentPrincipal(session_id="chat_1", agent_id="agent-restricted", owner_user_id="user1", owner_email="alice@test.com", intersection={})
     status_client.app.dependency_overrides[require_chat_access] = lambda: principal
     try:
         r = status_client.post("/api/chat/status/ticket")

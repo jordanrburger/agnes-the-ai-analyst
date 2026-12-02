@@ -58,7 +58,7 @@ def _note_subjects(session: Any) -> list[str]:
 def _push_not_tracked(session: Any) -> bool:
     from src.corporate_memory.check_sessions import is_check_runner
 
-    return bool(getattr(session, "is_co_session", False)) or is_check_runner(getattr(session, "user_email", None))
+    return is_check_runner(getattr(session, "user_email", None))
 
 
 def pushed_content(session: Any) -> PushedContent:
@@ -121,9 +121,7 @@ def _linked_session_ids(user_email: str) -> list[str]:
     repo = chat_session_repo()
     since = datetime.now(UTC) - timedelta(seconds=TURN_TTL_SECONDS + 3600)
     linked = []
-    for session_id, agent_id, is_co_session in repo.recently_active_session_ids(user_email, since):
-        if is_co_session:
-            continue
+    for session_id, agent_id in repo.recently_active_session_ids(user_email, since):
         try:
             if turn_marks.open_turn_id(str(session_id)) is None:
                 continue
@@ -249,11 +247,9 @@ def _fold(parent_turn_id: str, child_session_id: str) -> None:
 
 
 async def fold_child(parent_turn_id: str | None, child_session_id: str) -> None:
-    from src.sharepoint_access.scope import sp_enforced_now
-
     if not _postgres():
         return
-    enforced = await asyncio.to_thread(sp_enforced_now)
+    enforced = await asyncio.to_thread(dependencies.protected_documents_enabled)
     try:
         if not parent_turn_id:
             raise turn_marks.TurnMarksUnavailable(child_session_id)

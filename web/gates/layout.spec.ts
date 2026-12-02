@@ -52,6 +52,35 @@ test.describe('layout: detection', () => {
     expect(defects.map((d) => d.kind)).toEqual(['stacked-padding'])
   })
 
+  test('heading-typography: a subtitle whose margin class an inline margin overrides is reported', async ({
+    page,
+  }) => {
+    await page.setContent(
+      `<style>.mt-2{margin-top:8px}</style><div id="agnes-spa"><div style="width:420px"><h1 style="font-size:28px;line-height:1.2;margin:0">Sign in to Agnes</h1><p class="mt-2" style="font-size:15px;line-height:1.5;margin:0">Use your work account.</p></div></div>`,
+    )
+    const defects = await findLayoutDefects(page)
+    expect(defects.map((d) => d.kind)).toEqual(['heading-gap'])
+  })
+
+  test('heading-typography: a search field or an image glued under a heading is reported', async ({
+    page,
+  }) => {
+    await page.setContent(
+      `<div id="agnes-spa"><div style="width:420px"><h2 style="font-size:16px;line-height:1.3;margin:0">Configure your AI tool</h2><input placeholder="Search tools" style="margin:2px 0 0;border:1px solid #ccc;width:300px"><h2 style="font-size:16px;line-height:1.3;margin:24px 0 0">Preview</h2><img alt="" width="200" height="80" style="display:block;margin:0;background:#ddd" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div></div>`,
+    )
+    const defects = await findLayoutDefects(page)
+    expect(defects.map((d) => d.kind)).toEqual(['heading-gap', 'heading-gap'])
+  })
+
+  test('heading-typography: a heading set apart from its text, with actions beside it, is clean', async ({
+    page,
+  }) => {
+    await page.setContent(
+      `<div id="agnes-spa"><div style="width:600px;position:relative"><div style="display:flex;justify-content:space-between;align-items:center"><h1 style="font-size:28px;line-height:1.2;margin:0">Sign in to Agnes</h1><button style="margin:0">Help</button></div><p style="font-size:15px;line-height:1.5;margin:12px 0 0">Use your work account.</p><h2 style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);margin:0">Options</h2><p style="margin:0">Pick one.</p></div></div>`,
+    )
+    expect(await findLayoutDefects(page)).toEqual([])
+  })
+
   test('a card with one layer of padding, a styled link and a borderless table is clean', async ({
     page,
   }) => {
@@ -62,6 +91,31 @@ test.describe('layout: detection', () => {
     )
     expect(await findLayoutDefects(page)).toEqual([])
   })
+})
+
+test('layout: a very long Documentation query does not widen the page', async ({ page }) => {
+  const term = 'x'.repeat(200)
+  await installReturningReader(page)
+  await page.goto('/documentation')
+  const search = page.getByRole('search').getByRole('searchbox')
+  await search.fill('x'.repeat(10_000))
+  await search.press('Enter')
+
+  const assertSearchFits = async () => {
+    await expect(page).toHaveURL((url) => url.searchParams.get('q') === term)
+    await page.getByRole('heading', { name: new RegExp(term) }).waitFor()
+    await page.locator('[data-state-kind="nothing_found"]').waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    const overflow = await page.evaluate(() => {
+      const root = document.documentElement
+      return root.scrollWidth - root.clientWidth
+    })
+    expect(overflow, 'horizontal document overflow in pixels').toBe(0)
+  }
+
+  await assertSearchFits()
+  await page.reload()
+  await assertSearchFits()
 })
 
 test.describe('layout: React pages have no stacked frames, padding or unstyled links', () => {

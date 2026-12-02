@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -68,13 +69,15 @@ def _semantic_members(user: dict[str, Any], conn: Any, started_at: Any) -> dict[
 def _data_overview_members(session: Any, conn: Any = None, owner: dict[str, Any] | None = None) -> dict[str, bytes]:
     if not _data_overview_enabled():
         return {}
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return {}
     user_email = getattr(session, "user_email", None)
     started_at = getattr(session, "started_at", None)
     if not user_email or started_at is None:
         return {}
-    if getattr(session, "agent_id", None):
+    from src.source_access.channel_reach import is_channel_session
+
+    if getattr(session, "agent_id", None) or is_channel_session(session):
         if owner is None:
             return {}
         from app.chat.session_identity import content_principal, narrows_the_caller
@@ -156,14 +159,81 @@ def _materialize_prompt_links(session_dir: Path, workspace: Path | None) -> None
             temporary.unlink(missing_ok=True)
 
 
-def _copy_context_directory(directory: int, destination: int, budget: list[int], depth: int = 0) -> None:
+DEFAULT_MARKETPLACE_MAX_FILE_BYTES = 16 * 1024 * 1024
+DEFAULT_MARKETPLACE_MAX_TOTAL_BYTES = 128 * 1024 * 1024
+DEFAULT_MARKETPLACE_MAX_ENTRIES = 10000
+_COPY_CHUNK_BYTES = 1024 * 1024
+
+
+@dataclass
+class _CopyBudget:
+    max_file_bytes: int
+    max_total_bytes: int
+    max_entries: int
+    entries: int = 0
+    total_bytes: int = 0
+
+
+def _replace_file(path: Path, text: str) -> None:
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def _positive_int(value: Any, default: int) -> int:
+    if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return number if number > 0 else default
+
+
+def _marketplace_copy_budget() -> _CopyBudget:
+    from app.instance_config import get_value
+
+    def setting(key: str, default: int) -> int:
+        return _positive_int(get_value("chat", "marketplace_delivery", key, default=None), default)
+
+    return _CopyBudget(
+        max_file_bytes=setting("max_file_bytes", DEFAULT_MARKETPLACE_MAX_FILE_BYTES),
+        max_total_bytes=setting("max_total_bytes", DEFAULT_MARKETPLACE_MAX_TOTAL_BYTES),
+        max_entries=setting("max_entries", DEFAULT_MARKETPLACE_MAX_ENTRIES),
+    )
+
+
+def _copy_regular_file(source: int, destination: int, name: str, mode: int, budget: _CopyBudget) -> None:
+    output = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode & 0o777, dir_fd=destination)
+    copied = 0
+    with os.fdopen(source, "rb", closefd=False) as reader, os.fdopen(output, "wb") as writer:
+        while chunk := reader.read(_COPY_CHUNK_BYTES):
+            copied += len(chunk)
+            budget.total_bytes += len(chunk)
+            if copied > budget.max_file_bytes or budget.total_bytes > budget.max_total_bytes:
+                raise ValueError(
+                    f"Marketplace content size limit exceeded: {name} "
+                    f"(chat.marketplace_delivery max_file_bytes={budget.max_file_bytes}, "
+                    f"max_total_bytes={budget.max_total_bytes})"
+                )
+            writer.write(chunk)
+
+
+def _copy_context_directory(directory: int, destination: int, budget: _CopyBudget, depth: int = 0) -> None:
     if depth > 32:
         raise ValueError("Marketplace directory depth limit exceeded")
     with os.scandir(directory) as entries:
         for entry in entries:
-            budget[0] += 1
-            if budget[0] > 10000:
-                raise ValueError("Marketplace file count limit exceeded")
+            budget.entries += 1
+            if budget.entries > budget.max_entries:
+                raise ValueError(
+                    f"Marketplace file count limit exceeded (chat.marketplace_delivery max_entries={budget.max_entries})"
+                )
             descriptor = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
             try:
                 mode = os.fstat(descriptor).st_mode
@@ -175,19 +245,7 @@ def _copy_context_directory(directory: int, destination: int, budget: list[int],
                     finally:
                         os.close(child)
                 elif stat.S_ISREG(mode):
-                    with os.fdopen(descriptor, "rb", closefd=False) as stream:
-                        content = stream.read(16 * 1024 * 1024 + 1)
-                    budget[1] += len(content)
-                    if len(content) > 16 * 1024 * 1024 or budget[1] > 128 * 1024 * 1024:
-                        raise ValueError("Marketplace content size limit exceeded")
-                    output = os.open(
-                        entry.name,
-                        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                        mode & 0o777,
-                        dir_fd=destination,
-                    )
-                    with os.fdopen(output, "wb") as stream:
-                        stream.write(content)
+                    _copy_regular_file(descriptor, destination, entry.name, mode, budget)
                 else:
                     raise ValueError("Marketplace entries must be regular files or directories")
             finally:
@@ -242,7 +300,7 @@ def refresh_session_marketplace(session_dir: Path, workspace: Path) -> None:
             target_mode = None
         if target_mode is not None and not stat.S_ISDIR(target_mode):
             raise ValueError("Session marketplace must not be a symbolic link")
-        budget = [0, 0]
+        budget = _marketplace_copy_budget()
 
         staging_name = f".marketplace-{uuid4().hex}"
         os.mkdir(staging_name, mode=0o700, dir_fd=descriptors[1])
@@ -277,96 +335,25 @@ def refresh_session_marketplace(session_dir: Path, workspace: Path) -> None:
             shutil.rmtree(staging_name, dir_fd=descriptors[1])
 
 
-def refresh_ephemeral_session_context(session_dir: Path, template: Path, allowed: frozenset[str]) -> None:
-    from contextlib import ExitStack, contextmanager
-    from uuid import uuid4
+CHIEF_OF_STAFF_RULES_FILE = "agnes_chief_of_staff.md"
 
-    from app.chat.agent_profile import PERIOD_BOUND_RAILS
 
-    @contextmanager
-    def directory(parent: int, parts: tuple[str, ...], *, create: bool = False):
-        with ExitStack() as paths:
-            current = parent
-            for part in parts:
-                if create:
-                    try:
-                        os.mkdir(part, dir_fd=current)
-                    except FileExistsError:
-                        pass
-                current = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current)
-                paths.callback(os.close, current)
-            yield current
+def _chief_of_staff_craft(session: Any) -> str:
+    agent_id = getattr(session, "agent_id", None)
+    if not agent_id:
+        return ""
+    try:
+        from src.chief_of_staff.provisioning import default_craft
+        from src.repositories import agents_repo, users_repo
 
-    with ExitStack() as stack:
-        root = os.open(session_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        stack.callback(os.close, root)
-        claude = os.open(".claude", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
-        stack.callback(os.close, claude)
-        skills = os.open("skills", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=claude)
-        stack.callback(os.close, skills)
-        try:
-            source = os.open(template / ".claude" / "skills", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except FileNotFoundError:
-            source = None
-        names = []
-        if source is not None:
-            stack.callback(os.close, source)
-            with os.scandir(source) as entries:
-                first = sorted(entry.name for entry in entries if entry.is_dir(follow_symlinks=False))
-            for name in first:
-                with directory(source, (name,)) as parent:
-                    try:
-                        mode = os.stat("SKILL.md", dir_fd=parent, follow_symlinks=False).st_mode
-                    except FileNotFoundError:
-                        mode = None
-                    if mode is not None and stat.S_ISREG(mode):
-                        names.append((name,))
-                    else:
-                        with os.scandir(parent) as entries:
-                            names.extend((name, entry.name) for entry in entries if entry.is_dir(follow_symlinks=False))
-                if len(names) > 10000:
-                    raise ValueError("Co-session template skill count limit exceeded")
-        names.sort()
-        for parts in names:
-            try:
-                with directory(skills, parts[:-1]) as parent:
-                    mode = os.stat(parts[-1], dir_fd=parent, follow_symlinks=False).st_mode
-            except FileNotFoundError:
-                continue
-            if not stat.S_ISDIR(mode):
-                raise ValueError("Co-session template skills must be directories")
-        staging_name = f".context-{uuid4().hex}"
-        os.mkdir(staging_name, mode=0o700, dir_fd=root)
-        staging = os.open(staging_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
-        try:
-            budget = [0, 0]
-            for index, parts in enumerate(names):
-                if "/".join(parts) not in allowed:
-                    continue
-                with directory(source, parts) as incoming:
-                    os.mkdir(str(index), dir_fd=staging)
-                    with directory(staging, (str(index),)) as destination:
-                        _copy_context_directory(incoming, destination, budget)
-            output = os.open("CLAUDE.md", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=staging)
-            with os.fdopen(output, "w", encoding="utf-8") as stream:
-                stream.write("# Co-drive session\n" + PERIOD_BOUND_RAILS)
-            for index, parts in enumerate(names):
-                selected = "/".join(parts) in allowed
-                try:
-                    with directory(skills, parts[:-1], create=selected) as parent:
-                        try:
-                            shutil.rmtree(parts[-1], dir_fd=parent)
-                        except FileNotFoundError:
-                            pass
-                        if selected:
-                            os.replace(str(index), parts[-1], src_dir_fd=staging, dst_dir_fd=parent)
-                except FileNotFoundError:
-                    if selected:
-                        raise
-            os.replace("CLAUDE.md", "CLAUDE.md", src_dir_fd=staging, dst_dir_fd=root)
-        finally:
-            os.close(staging)
-            shutil.rmtree(staging_name, dir_fd=root)
+        agent = agents_repo().get_by_id(str(agent_id))
+        owner = users_repo().get_by_id(str(agent["owner_user_id"])) if agent else None
+        if owner is None or str(owner.get("email") or "").lower() != str(session.user_email or "").lower():
+            return ""
+        return default_craft(agent)
+    except Exception:
+        logger.warning("session context: chief of staff craft unavailable", exc_info=True)
+        return ""
 
 
 def materialize_session_context(
@@ -379,7 +366,7 @@ def materialize_session_context(
 ) -> None:
     _materialize_prompt_links(session_dir, workspace)
     members: dict[str, bytes] = {}
-    if not getattr(session, "is_co_session", False) and not getattr(session, "profile", None):
+    if not getattr(session, "profile", None):
         try:
             owner = _overview_user(session.user_email, conn)
         except Exception:
@@ -404,6 +391,19 @@ def materialize_session_context(
     if rules_dir.is_symlink():
         rules_dir.unlink()
     rules_dir.mkdir(exist_ok=True)
+    from src.source_access.channel_reach import CHANNEL_RULES_FILE, CHANNEL_RULES_TEXT, is_channel_session
+
+    channel_rules = rules_dir / CHANNEL_RULES_FILE
+    if is_channel_session(session):
+        _replace_file(channel_rules, CHANNEL_RULES_TEXT)
+    else:
+        channel_rules.unlink(missing_ok=True)
+    craft_rules = rules_dir / CHIEF_OF_STAFF_RULES_FILE
+    craft = "" if getattr(session, "profile", None) or is_channel_session(session) else _chief_of_staff_craft(session)
+    if craft:
+        _replace_file(craft_rules, craft)
+    else:
+        craft_rules.unlink(missing_ok=True)
     if not getattr(session, "profile", None):
         from src.memory_rules import write_rule_files
 
@@ -437,7 +437,7 @@ def materialize_session_context(
 
 
 def _memory_rule_members(session: Any, conn: Any = None, owner: dict[str, Any] | None = None) -> dict[str, bytes]:
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return {}
     user_email = getattr(session, "user_email", None)
     if not user_email:

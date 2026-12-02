@@ -13,12 +13,6 @@ _SCRATCH_LEAD_IN = re.compile(
 )
 
 
-def scratch_filter_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("channel_answer_scratch_filter"))
-
-
 def is_scratch_note(text: str) -> bool:
     return (
         bool(text)
@@ -56,7 +50,7 @@ class ChannelBufferSink:
             return
         if kind == "tool_call":
             note = self._segment.strip()
-            if is_scratch_note(note) and scratch_filter_enabled():
+            if is_scratch_note(note):
                 self._scratch.append(note)
             self._segment = ""
             return

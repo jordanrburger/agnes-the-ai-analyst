@@ -272,20 +272,7 @@ export function startSessionStatus(api: ApiClient, hydrate: () => Promise<Sessio
   publish()
   document.addEventListener('visibilitychange', catchUpOnCurrent)
   window.addEventListener('focus', catchUpOnCurrent)
-  if (!painted) {
-    window.addEventListener('message', (e: MessageEvent) => {
-      const data: unknown = e.data
-      if (
-        e.origin === window.location.origin &&
-        typeof data === 'object' &&
-        data !== null &&
-        'type' in data &&
-        data.type === 'agnes:history-painted'
-      )
-        releasePaint()
-    })
-    window.setTimeout(releasePaint, PAINT_GATE_MS)
-  }
+  if (!painted) window.setTimeout(releasePaint, PAINT_GATE_MS)
 
   let sock: WebSocket | null = null
   let backoff = BACKOFF_MIN_MS

@@ -189,7 +189,6 @@ def test_admin_target_who_is_admin_sees_unfiltered_count(policied_workspace):
 
 
 def test_me_effective_access_shows_a_paused_admin_their_filtered_slice(policied_workspace, monkeypatch):
-    from app import switches
     from src.db import get_system_db
     from tests.conftest import grant_table_via_package
 
@@ -198,10 +197,6 @@ def test_me_effective_access_shows_a_paused_admin_their_filtered_slice(policied_
         grant_table_via_package(conn, "tbl_orders", "admin1", group_name="Ops")
     finally:
         conn.close()
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
-    )
     c = policied_workspace["client"]
     c.cookies.set("agnes_elevation", "paused")
     try:
@@ -234,3 +229,114 @@ def test_empty_mapping_table_reports_mapping_empty_reason(policied_workspace):
     assert entry["policy"]["rows_visible"] is None
     assert entry["policy"]["reason"] == "mapping_empty"
     assert "user_access" in (entry["policy"].get("note") or "")
+
+
+def test_an_admin_read_past_a_row_policy_is_marked_in_its_audit_row(policied_workspace):
+    import json
+
+    from src.repositories import audit_repo
+
+    c = policied_workspace["client"]
+    r = c.post(
+        "/api/query",
+        json={"sql": "SELECT count(*) AS n FROM orders"},
+        headers=_auth(policied_workspace["admin_token"]),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["rows"][0][0] == 3
+    rows, _ = audit_repo().query(action="query.local", limit=5)
+    marked = [json.loads(row["params"]).get("admin_bypass") for row in rows if row["params"]]
+    assert {"tables": ["tbl_orders"]} in marked
+
+    c.post(
+        "/api/query",
+        json={"sql": "SELECT count(*) AS n FROM products"},
+        headers=_auth(policied_workspace["team_a_token"]),
+    )
+    r = c.post(
+        "/api/query",
+        json={"sql": "SELECT count(*) AS n FROM orders"},
+        headers=_auth(policied_workspace["team_a_token"]),
+    )
+    assert r.status_code == 200, r.text
+    rows, _ = audit_repo().query(action="query.local", limit=1)
+    assert "admin_bypass" not in json.loads(rows[0]["params"])
+
+
+def _orders_count(c, token):
+    r = c.post("/api/query", json={"sql": "SELECT count(*) AS n FROM orders"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    return r.json()["rows"][0][0]
+
+
+def _grant_full_data_access(group_name: str, user_id: str) -> None:
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name=group_name, description="test", created_by="test")
+    user_group_members_repo().add_member(user_id=user_id, group_id=group["id"], source="admin", added_by="test")
+    right = ResourceType.FULL_DATA_ACCESS.value
+    resource_grants_repo().create(group_id=group["id"], resource_type=right, resource_id=right, assigned_by="test")
+
+
+def test_with_super_admin_mode_on_the_row_policy_bypass_needs_full_data_access(policied_workspace, super_admin_on):
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    users_repo().create(id="root1", email="root@test.com", name="Root")
+    root_token = create_access_token("root1", "root@test.com")
+    c = policied_workspace["client"]
+    admin_token = policied_workspace["admin_token"]
+    hybrid = {"sql": "SELECT 1 AS n", "register_bq": {}}
+    assert _orders_count(c, admin_token) == 3
+
+    super_admin_on(["root@test.com"])
+
+    assert _orders_count(c, admin_token) == 0
+    assert _orders_count(c, root_token) == 0
+    assert c.get("/api/me/effective-access", headers=_auth(admin_token)).status_code == 200
+    refused = c.post("/api/query/hybrid", json=hybrid, headers=_auth(admin_token))
+    assert refused.status_code == 403 and refused.json()["detail"] == "full_data_access_required", refused.text
+    preview = c.get("/api/admin/registry/tbl_orders/policy/columns", headers=_auth(admin_token))
+    assert preview.status_code == 403 and preview.json()["detail"] == "full_data_access_required", preview.text
+
+    _grant_full_data_access("Row readers", "admin1")
+
+    assert _orders_count(c, admin_token) == 3
+    assert _orders_count(c, root_token) == 0
+    assert c.get("/api/admin/registry/tbl_orders/policy/columns", headers=_auth(admin_token)).status_code == 200
+    assert c.post("/api/query/hybrid", json=hybrid, headers=_auth(admin_token)).status_code != 403
+
+
+def test_full_data_access_counts_only_memberships_an_admin_added(policied_workspace, super_admin_on):
+    from app.auth.jwt import create_access_token
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo, users_repo
+
+    users_repo().create(id="root1", email="root@test.com", name="Root")
+    root_token = create_access_token("root1", "root@test.com")
+    c = policied_workspace["client"]
+    admin_token = policied_workspace["admin_token"]
+    synced = user_groups_repo().create(name="Synced readers", description="test", created_by="test")
+    user_group_members_repo().add_member(user_id="admin1", group_id=synced["id"], source="google_sync", added_by="test")
+    right = ResourceType.FULL_DATA_ACCESS.value
+    resource_grants_repo().create(group_id=synced["id"], resource_type=right, resource_id=right, assigned_by="test")
+
+    super_admin_on(["root@test.com"])
+
+    assert _orders_count(c, admin_token) == 0
+    refused = c.post(
+        "/api/admin/grants",
+        json={"group_id": synced["id"], "resource_type": right, "resource_id": right},
+        headers=_auth(root_token),
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["error"] == "unit_group_protected_right"
+
+    empty_okta = user_groups_repo().create(name="okta:00gE", description="grp_finance", created_by="system:okta-sync")
+    refused = c.post(
+        "/api/admin/grants",
+        json={"group_id": empty_okta["id"], "resource_type": right, "resource_id": right},
+        headers=_auth(root_token),
+    )
+    assert refused.status_code == 409, refused.text

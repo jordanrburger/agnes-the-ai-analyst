@@ -41,7 +41,7 @@ unchanged upload ledger; `tests/test_cli_global_scope.py` does the same for
 Codex CLI, scripted model) checks that init, global enable, update and every
 Codex session start upload nothing. Uploading happens only in the SessionEnd
 push, governed by the workspace policy `.claude/agnes/content-export.json`.
-With `features.telemetry_honours_content_export` on, the session-start hook also
+The session-start hook also
 marks a session private when that policy is off, for live telemetry. Checked by hand
 on Claude Code 2.1.278 (headless and interactive) and Codex 0.166.0 (exec and TUI,
 hooks trusted through the real prompt), with a scripted model: `docs/session-analysis.md`.

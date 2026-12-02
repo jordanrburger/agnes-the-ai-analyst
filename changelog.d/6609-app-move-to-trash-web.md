@@ -1,2 +1,0 @@
-### Added
-- **The web app can move an app to trash and restore it.** Where the `data_app_trash` rollout switch is on, an app's page offers **Move to trash…** with a dialog that explains **Move to trash** and **Delete permanently** before you choose; permanent delete asks for the slug and keeps the data the app collected unless you tick the separate box. An app in trash shows a banner and **Restore from trash**, the Trash in Artifacts lists apps with **Restore**, and Admin → Apps marks them "In trash" with the same actions.

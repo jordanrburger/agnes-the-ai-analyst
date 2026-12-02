@@ -36,7 +36,7 @@ def test_without_knowledge_the_review_item_keeps_improvement():
 def test_a_new_curator_is_pointed_at_knowledge():
     payload = curator_notify._role_payload("md_data", "Data", "g1", in_knowledge=True)
     assert payload["url"] == "/knowledge/memory"
-    assert "Brain → Learned" in payload["body"]
+    assert "Brain → Company memory" in payload["body"]
 
 
 def test_metric_owners_and_switch_off_stay_in_improvement(monkeypatch):

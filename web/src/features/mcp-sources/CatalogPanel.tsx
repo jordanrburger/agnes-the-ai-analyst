@@ -7,19 +7,16 @@ import { CatalogBrowse, CUSTOM_MCP_HREF, INITIAL_BROWSE, type BrowseState } from
 import {
   CONNECT_FORM_ID,
   ConnectForm,
-  GrantStep,
+  EnableStep,
   LeavingNotice,
   OAUTH_MANUAL_FORM_ID,
-  OAuthDone,
   OAuthManual,
   ResultStep,
   StepError,
-  ToolCuration,
 } from './ConnectSteps'
 import type { McpSourcesApi } from './api'
 import { useConnectFlow, type ConnectPhase, type Notify } from './useConnectFlow'
 import type { MCPSource } from './types'
-import { pluralize } from '../../patterns/pluralize'
 
 export const CATALOG_QUERY_KEY = ['mcp-catalog'] as const
 export const GROUPS_QUERY_KEY = ['mcp-connect-groups'] as const
@@ -34,13 +31,11 @@ export interface CatalogPanelProps {
   onChanged: () => Promise<unknown> | void
 }
 
-const SERVER_STEPS = ['Connect', 'Choose tools', 'Who can use it', 'Done'] as const
-const OAUTH_STEPS = ['Connect', 'Client details', 'Sign-in ready'] as const
+const STEPS = ['Connect', 'Enable', 'Done'] as const
 
 interface Progress {
   steps: readonly string[]
   current: number
-  skipped?: number[]
 }
 
 function progressOf(phase: ConnectPhase): Progress | null {
@@ -48,21 +43,12 @@ function progressOf(phase: ConnectPhase): Progress | null {
     case 'browse':
       return null
     case 'form':
-      return { steps: phase.entry.auth_type === 'oauth' ? OAUTH_STEPS : SERVER_STEPS, current: 0 }
-    case 'curation':
-      return { steps: SERVER_STEPS, current: 1 }
-    case 'grant':
-      return { steps: SERVER_STEPS, current: 2 }
-    case 'result':
-      return {
-        steps: SERVER_STEPS,
-        current: SERVER_STEPS.length - 1,
-        skipped: [...(phase.toolsRegistered ? [] : [1]), ...(phase.accessGranted ? [] : [2])],
-      }
     case 'oauth-manual':
-      return { steps: OAUTH_STEPS, current: 1 }
-    case 'oauth-done':
-      return { steps: OAUTH_STEPS, current: OAUTH_STEPS.length - 1 }
+      return { steps: STEPS, current: 0 }
+    case 'enable':
+      return { steps: STEPS, current: 1 }
+    case 'result':
+      return { steps: STEPS, current: STEPS.length - 1 }
   }
 }
 
@@ -100,8 +86,14 @@ export function CatalogPanel({
   const groups = useQuery({
     queryKey: GROUPS_QUERY_KEY,
     queryFn: client.groups,
-    enabled: open && phase.kind === 'grant',
+    enabled: open && phase.kind === 'enable',
   })
+
+  const everyoneId = groups.data?.find((group) => group.is_system && group.name === 'Everyone')?.id
+  const { defaultGroups } = flow
+  useEffect(() => {
+    if (phase.kind === 'enable' && everyoneId) defaultGroups(new Set([everyoneId]))
+  }, [phase.kind, everyoneId, defaultGroups])
 
   const { settle } = flow
   useEffect(() => {
@@ -177,14 +169,22 @@ export function CatalogPanel({
         </Button>
       </Actions>
     )
-  } else if (phase.kind === 'curation') {
-    title = `${phase.entry.name}: choose tools`
-    subtitle = `${pluralize(phase.tools.length, 'tool')} discovered. Turn on the ones agents and analysts should be able to call. Anything left off is never registered.`
+  } else if (phase.kind === 'enable') {
+    title = `Enable ${phase.entry.name}`
+    subtitle =
+      phase.entry.auth_type === 'oauth'
+        ? `Pick who gets ${phase.entry.name}. Each person then connects from My connections.`
+        : `Pick who gets ${phase.entry.name}. They can use it right away.`
     body = (
-      <ToolCuration
-        tools={phase.tools}
-        selected={flow.selectedTools}
-        onChange={flow.setSelectedTools}
+      <EnableStep
+        entry={phase.entry}
+        groups={groups.data}
+        isPending={groups.isPending}
+        failed={groups.isError ? groups : undefined}
+        selected={flow.selectedGroups}
+        onChange={flow.setSelectedGroups}
+        allowWrites={flow.allowWrites}
+        onAllowWritesChange={flow.setAllowWrites}
       />
     )
     footer = (
@@ -196,46 +196,9 @@ export function CatalogPanel({
           type="button"
           isLoading={flow.busy}
           disabled={flow.busy}
-          onClick={flow.registerTools}
+          onClick={() => flow.enable(groups.data ?? [])}
         >
-          {flow.busy ? (flow.progress ?? 'Registering…') : 'Continue'}
-        </Button>
-      </Actions>
-    )
-  } else if (phase.kind === 'grant') {
-    title = `${phase.entry.name}: who can use it?`
-    subtitle = `${pluralize(phase.registered, 'tool')} registered. Pick the groups that may call ${phase.entry.name}.`
-    body = (
-      <GrantStep
-        entry={phase.entry}
-        groups={groups.data}
-        isPending={groups.isPending}
-        failed={groups.isError}
-        selected={flow.selectedGroups}
-        onChange={flow.setSelectedGroups}
-      />
-    )
-    footer = (
-      <Actions>
-        <Button type="button" variant="secondary" disabled={flow.busy} onClick={flow.skipGrant}>
-          Skip for now
-        </Button>
-        <Button type="button" isLoading={flow.busy} disabled={flow.busy} onClick={flow.grant}>
-          {flow.busy ? 'Granting…' : 'Grant access'}
-        </Button>
-      </Actions>
-    )
-  } else if (phase.kind === 'oauth-done') {
-    title = `${phase.entry.name} is set up`
-    subtitle = undefined
-    body = <OAuthDone entry={phase.entry} signInRedirectUri={phase.signInRedirectUri} />
-    footer = (
-      <Actions>
-        <Button type="button" variant="secondary" onClick={flow.doneForNow}>
-          Done for now
-        </Button>
-        <Button type="button" onClick={flow.connectOwnAccount}>
-          Connect your account
+          {flow.busy ? 'Enabling…' : 'Enable'}
         </Button>
       </Actions>
     )
@@ -269,6 +232,11 @@ export function CatalogPanel({
             Open {phase.entry.name}
           </AppLink>
         </Button>
+        {phase.oauth && (
+          <Button type="button" variant="secondary" onClick={flow.connectOwnAccount}>
+            Connect your account
+          </Button>
+        )}
         <Button type="button" onClick={flow.dismiss}>
           Done
         </Button>
@@ -301,7 +269,6 @@ export function CatalogPanel({
             label="Setup progress"
             steps={progress.steps}
             current={progress.current}
-            skipped={progress.skipped}
           />
         )}
         {flow.leaving && flow.abandonable && phase.kind !== 'browse' && (

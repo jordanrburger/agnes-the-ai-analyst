@@ -11,12 +11,9 @@ from src.issue_triage import (
     load_rubric,
     resolve_responder,
     triage_on,
-    withdraw_on,
 )
 from src.models.issue_triage import DEFAULT_RESPONDER_ID
 
-SWITCH = "issue_responders"
-REPLY_ITEMS_SWITCH = "issue_responder_reply_items"
 MAX_REASSIGN_REASON_CHARS = 2000
 
 
@@ -35,20 +32,8 @@ class ResponderScope:
         return self.takes_unknown and responder_id not in self.rubric_ids
 
 
-def responders_switch_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
-
-
-def reply_items_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(REPLY_ITEMS_SWITCH))
-
-
 def active_rubric() -> Rubric | None:
-    if not (responders_switch_on() and triage_on()):
+    if not triage_on():
         return None
     rubric = load_rubric()
     return rubric if rubric.enabled else None
@@ -59,9 +44,9 @@ def _group_ids(user: Any) -> frozenset[str]:
 
     if not isinstance(user, dict) or not user.get("id") or not is_person(user):
         return frozenset()
-    from src.repositories import user_group_members_repo
+    from app.auth.access import _user_group_ids
 
-    return frozenset(str(g) for g in user_group_members_repo().list_groups_for_user(str(user["id"])))
+    return frozenset(str(g) for g in _user_group_ids(str(user["id"])))
 
 
 def scope_for(user: Any, rubric: Rubric) -> ResponderScope | None:
@@ -82,7 +67,7 @@ def scope_for(user: Any, rubric: Rubric) -> ResponderScope | None:
         responder_ids=frozenset(ids),
         takes_unknown=takes_unknown,
         rubric_ids=frozenset(r.id for r in rubric.responders) | {DEFAULT_RESPONDER_ID},
-        takes_tracker=takes_unknown and withdraw_on(),
+        takes_tracker=takes_unknown,
     )
 
 

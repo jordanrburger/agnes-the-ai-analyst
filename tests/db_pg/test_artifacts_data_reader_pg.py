@@ -11,14 +11,17 @@ person asking and is never stored.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
+from app.coordination.memory import MemoryCoordinationBackend
 from tests.artifacts.fakes import FakeObjectStore
 
 HOST = "hub.agnes.example.com"
@@ -53,8 +56,9 @@ class FakeRunner:
         return FakeResult()
 
 
-class FakeCache:
+class FakeCache(MemoryCoordinationBackend):
     def __init__(self) -> None:
+        super().__init__()
         self.values: dict[str, str] = {}
 
     def kv_set(self, key: str, value: str, ttl_s: int | None = None) -> None:
@@ -62,6 +66,9 @@ class FakeCache:
 
     def kv_get(self, key: str) -> str | None:
         return self.values.get(key)
+
+    def kv_delete(self, key: str) -> str | None:
+        return self.values.pop(key, None)
 
 
 class FakeCatalog:
@@ -207,7 +214,7 @@ def client(shared_app, stack) -> TestClient:
         shared_app.dependency_overrides.pop(artifacts_reader.live_data_dependency, None)
 
 
-def _auth(stack, user_id: str = READER) -> dict:
+def _auth(stack, user_id: str = READER, binding: dict | None = None) -> dict:
     """A data token as the reader page would mint it — bound to the HEAD
     version's query hash, which the routes now verify."""
     from app.artifacts.reader_auth import mint_data_token
@@ -222,7 +229,7 @@ def _auth(stack, user_id: str = READER) -> dict:
         user_id=user_id,
         version_number=(head or {}).get("number"),
         queries_hash=(head or {}).get("queries_hash"),
-        binding={"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": user_id, "rsid": "rs-test"},
+        binding=binding or {"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": user_id, "rsid": "rs-test"},
     )
     return {"Authorization": f"Bearer {token}"}
 
@@ -274,6 +281,68 @@ def test_a_data_read_loads_the_registry_and_the_manifest_once(client, stack, mon
     assert response.status_code == 200, response.text
     assert stack["catalog"].reads == 1
     assert reads.count(queries_key) == 1
+
+
+def test_a_data_read_without_rows_reads_no_snapshot_object_and_is_refused_alike(client, stack, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    artifact = stack["artifact"]
+    stack["live"].refresh_shared(artifact, actor_user_id=READER)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+    object_key = stack["data_repo"].get(artifact["id"], "revenue")["object_key"]
+    api = TestClient(client.app)
+    headers = {"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"}
+    full = api.get(f"/api/artifacts/{artifact['id']}/data", headers=headers).json()
+    reads: list[str] = []
+    real_get_bytes = stack["store"].get_bytes
+    monkeypatch.setattr(stack["store"], "get_bytes", lambda key: reads.append(key) or real_get_bytes(key))
+
+    response = api.get(f"/api/artifacts/{artifact['id']}/data?rows=false", headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert object_key not in reads
+    body = response.json()
+    rowless, snapshot = body["snapshots"]["revenue"], full["snapshots"]["revenue"]
+    assert "rows" not in rowless and snapshot["rows"] == [[1]]
+    for key in ("columns", "row_count", "refreshed_at", "generation", "last_error"):
+        assert rowless[key] == snapshot[key]
+    assert rowless["verification"]["status"] == snapshot["verification"]["status"]
+
+    users_repo().set_artifact_audience(SERVICE, [SHARE_GROUP])
+    for path in ("data", "data?rows=false"):
+        refused = api.get(f"/api/artifacts/{artifact['id']}/{path}", headers=headers)
+        assert refused.status_code == 409
+        assert refused.json()["detail"]["error"] == "audience_exceeded"
+
+
+def test_a_result_stored_truncated_is_refused_by_name_and_listed_as_a_query_error(client, stack, monkeypatch):
+    from app.auth.jwt import create_access_token
+
+    artifact = stack["artifact"]
+    stack["live"].refresh_shared(artifact, actor_user_id=READER)
+    with stack["data_repo"].engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_data_snapshots SET truncated = true WHERE artifact_id = :pid"),
+            {"pid": artifact["id"]},
+        )
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+
+    reader = client.get(f"/p/{artifact['share_id']}/data/revenue", headers=_auth(stack))
+    assert reader.status_code == 422, reader.text
+    assert reader.json()["error"] == "row_cap_exceeded" and "[[1]]" not in reader.text
+    manifest = client.get(f"/p/{artifact['share_id']}/data", headers=_auth(stack)).json()
+    assert manifest["queries"][0]["error_code"] == "row_cap_exceeded"
+
+    api = TestClient(client.app)
+    headers = {"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"}
+    named = api.get(f"/api/artifacts/{artifact['id']}/data/revenue", headers=headers)
+    assert named.status_code == 422 and named.json()["detail"]["error"] == "row_cap_exceeded"
+    listing = api.get(f"/api/artifacts/{artifact['id']}/data", headers=headers)
+    assert listing.status_code == 200
+    snapshot = listing.json()["snapshots"]["revenue"]
+    assert snapshot["rows"] == [] and snapshot["error_code"] == "row_cap_exceeded"
+    assert "row limit" in snapshot["last_error"]
 
 
 def test_a_stored_snapshot_the_manifest_does_not_name_is_a_404(client, stack):
@@ -382,7 +451,7 @@ def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack, 
 
     refreshed = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))
     assert refreshed.status_code == 200, refreshed.text
-    assert refreshed.json()["results"]["revenue"]["rows"] == [[1]]
+    assert refreshed.json()["snapshots"]["revenue"]["rows"] == [[1]]
     # As the reader, never as the owner or a service account.
     assert stack["runner"].calls[-1]["user"]["id"] == READER
     # Cached for that reader alone: nothing reached the object store or the
@@ -405,7 +474,7 @@ def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack, 
         headers={"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"},
     )
     assert api.status_code == 200, api.text
-    assert api.json()["error"] == "credential_missing"
+    assert api.json()["error"] and "credential_missing" not in api.json()["error"]
     assert api.json()["error_connection"] == {"key": "bigquery", "label": "Google (BigQuery)"}
 
 
@@ -422,6 +491,131 @@ def test_a_viewer_version_by_an_unapproved_author_is_held_even_when_reviewed(cli
     response = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))
     assert response.status_code == 409 and response.json()["error"] == "viewer_data_author_not_approved"
     assert stack["runner"].calls == []
+
+
+def test_with_retention_off_an_earlier_day_result_asks_for_a_refresh(client, stack, monkeypatch):
+    share = stack["artifact"]["share_id"]
+    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
+    from src.artifacts import code_review as cr
+
+    cr.admin_decide(
+        stack["artifact"], number=None, decision="approve", reason="checked by hand", admin_id=OWNER, repo=stack["repo"]
+    )
+    stack["live"].limits = {**stack["live"].limits, "viewer_result_retention_s": 0}
+    assert client.post(f"/p/{share}/data/refresh", headers=_auth(stack)).status_code == 200
+    assert client.get(f"/p/{share}/data/revenue", headers=_auth(stack)).json()["rows"] == [[1]]
+
+    yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+    cache = stack["live"].cache
+    for key, raw in list(cache.values.items()):
+        if key.startswith("artdata:"):
+            payload = json.loads(raw)
+            for entry in payload["results"].values():
+                entry["run_date"] = yesterday
+            cache.values[key] = json.dumps(payload)
+
+    response = client.get(f"/p/{share}/data/revenue", headers=_auth(stack))
+    assert response.status_code == 409 and response.json()["error"] == "refresh_required"
+    manifest = client.get(f"/p/{share}/data", headers=_auth(stack)).json()
+    assert manifest["can_refresh"] is True
+    assert {q["name"]: q["refreshed_at"] for q in manifest["queries"]}["revenue"] is None
+
+
+def _age_viewer_entries(cache, seconds: int) -> None:
+    for key, raw in list(cache.values.items()):
+        if not key.startswith("artdata:"):
+            continue
+        payload = json.loads(raw)
+        for entry in payload["results"].values():
+            for field_name in ("refreshed_at", "last_attempt_at", "expires_at"):
+                if entry.get(field_name):
+                    stamp = datetime.fromisoformat(entry[field_name]) - timedelta(seconds=seconds)
+                    entry[field_name] = stamp.isoformat()
+        payload["refreshed_at"] = (
+            datetime.fromisoformat(payload["refreshed_at"]) - timedelta(seconds=seconds)
+        ).isoformat()
+        cache.values[key] = json.dumps(payload)
+
+
+def test_a_per_reader_result_past_its_time_bound_has_no_count_in_the_status_and_zero_in_the_manifest(
+    client, stack, monkeypatch
+):
+    from app.api.artifact_viewer_state import _live
+    from app.auth.jwt import create_access_token
+    from src.artifacts import code_review as cr
+
+    share = stack["artifact"]["share_id"]
+    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
+    cr.admin_decide(
+        stack["artifact"], number=None, decision="approve", reason="checked by hand", admin_id=OWNER, repo=stack["repo"]
+    )
+    assert client.post(f"/p/{share}/data/refresh", headers=_auth(stack)).status_code == 200
+
+    bound = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    rule = f"SELECT * FROM orders WHERE CURRENT_TIMESTAMP < TIMESTAMPTZ '{bound}'"
+    tables = [{"id": "orders", "query_mode": "local", "access_policy_sql": rule}]
+    monkeypatch.setattr(stack["catalog"], "list_all", lambda: tables)
+    _age_viewer_entries(stack["live"].cache, 900)
+
+    manifest = client.get(f"/p/{share}/data", headers=_auth(stack)).json()
+    assert next(q for q in manifest["queries"] if q["name"] == "revenue")["row_count"] == 0
+
+    client.app.dependency_overrides[_live] = lambda: stack["live"]
+    try:
+        status = TestClient(client.app).get(
+            f"/api/artifacts/{stack['artifact']['id']}/live-data-status",
+            headers={"Authorization": f"Bearer {create_access_token(READER, 'r@example.com')}"},
+        )
+    finally:
+        client.app.dependency_overrides.pop(_live, None)
+    assert status.status_code == 200, status.text
+    body = status.json()
+    revenue = next(q for q in body["queries"] if q["name"] == "revenue")
+    assert (body["scope"], revenue["state"], revenue["row_count"]) == ("personal", "withheld", None)
+    assert body["withheld"] == ["revenue"]
+
+
+def test_an_expired_row_policy_result_next_to_a_kept_one_is_recomputed_not_refused(client, stack, monkeypatch):
+    from app.auth.jwt import create_access_token
+
+    tables = [{"id": "orders", "query_mode": "local"}, {"id": "regions", "query_mode": "local"}]
+    monkeypatch.setattr(stack["catalog"], "list_all", lambda: tables)
+    stack["live"]._policy_fingerprint = lambda table_id, viewer: "rev-1" if table_id == "regions" else None
+    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
+    _publish(
+        stack,
+        [
+            {"name": "revenue", "sql": "SELECT 1 AS n FROM orders"},
+            {"name": "regional", "sql": "SELECT 2 AS n FROM regions"},
+        ],
+    )
+    stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
+    _decide(stack, int(stack["artifact"]["head_version"]), "approve")
+    share = stack["artifact"]["share_id"]
+    assert client.post(f"/p/{share}/data/refresh", headers=_auth(stack)).status_code == 200
+
+    _age_viewer_entries(stack["live"].cache, 3 * 3600)
+    expired = client.get(f"/p/{share}/data/regional", headers=_auth(stack))
+    assert expired.status_code == 409 and expired.json()["error"] == "refresh_required"
+    kept = client.get(f"/p/{share}/data/revenue", headers=_auth(stack))
+    assert kept.status_code == 200 and kept.json()["rows"] == [[1]] and kept.json()["due"] is True
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+    runs_before = len(stack["runner"].calls)
+    api = TestClient(client.app).get(
+        f"/api/artifacts/{stack['artifact']['id']}/data/regional",
+        headers={"Authorization": f"Bearer {create_access_token(READER, 'r@example.com')}"},
+    )
+    assert api.status_code == 200, api.text
+    body = api.json()
+    assert body["rows"] == [[1]] and not body.get("error") and body["due"] is False and body["as_of"]
+    assert "SELECT 2 AS n FROM regions" in [c["sql"] for c in stack["runner"].calls[runs_before:]]
+    assert client.get(f"/p/{share}/data/regional", headers=_auth(stack)).status_code == 200
 
 
 EDITOR = "artdata-editor"
@@ -539,7 +733,7 @@ def test_readers_stay_on_the_approved_version_while_the_current_one_is_held(clie
     assert cr.as_seen_at(pub, "manage")["head_version"] == 2
     token = _page_token(stack, 1)
     refreshed = client.post(f"/p/{share}/data/refresh", headers=token)
-    assert refreshed.status_code == 200 and refreshed.json()["results"]["revenue"]["rows"] == [[1]]
+    assert refreshed.status_code == 200 and refreshed.json()["snapshots"]["revenue"]["rows"] == [[1]]
     status = cr.status(pub, repo=stack["repo"])
     assert status["reader_version"] == 1
     assert status["readers_message"] == "Readers see version 1 until this version passes the security check."
@@ -668,7 +862,9 @@ def _rows_reaching(client, share: str, frame) -> list:
     rows: list = []
     refreshed = client.post(f"/p/{share}/data/refresh", headers=auth)
     if refreshed.status_code == 200:
-        rows += refreshed.json()["results"]["revenue"]["rows"]
+        body = refreshed.json()
+        rows += (body.get("results") or {}).get("revenue", {}).get("rows") or []
+        rows += (body.get("snapshots") or {}).get("revenue", {}).get("rows") or []
     served = client.get(f"/p/{share}/data/revenue", headers=auth)
     if served.status_code == 200:
         rows += served.json()["rows"]
@@ -757,3 +953,280 @@ def test_a_view_frame_of_a_held_version_keeps_its_form_responses(client, stack, 
     assert 'data-form-responses="1"' in frame.text
     assert _rows_reaching(client, share, frame) == []
     assert stack["runner"].calls == []
+
+
+def test_markdown_download_gives_a_reader_the_version_readers_see(client, stack, monkeypatch):
+    from app.auth.jwt import create_access_token
+
+    _viewer_with_approved_v1(stack, monkeypatch)
+    number = _publish(stack, NEW_QUERIES)
+    api = TestClient(client.app)
+    route = f"/api/artifacts/{stack['artifact']['id']}/markdown"
+    reader = {"Authorization": f"Bearer {create_access_token(READER, 'r@example.com')}"}
+    owner = {"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"}
+
+    held = api.get(route, headers=reader)
+    assert held.status_code == 200, held.text
+    assert "SELECT 2" not in held.text
+    assert api.get(route, params={"version": number}, headers=reader).status_code == 404
+    assert "SELECT 2" in api.get(route, headers=owner).text
+
+
+class _Tokens:
+    def __init__(self, surface: str) -> None:
+        self.surface = surface
+        self.reads_left: int | None = None
+
+    def get_by_id(self, token_id: str):
+        if self.reads_left is not None:
+            if self.reads_left <= 0:
+                raise RuntimeError("token row unreadable")
+            self.reads_left -= 1
+        return {
+            "id": token_id,
+            "user_id": READER,
+            "revoked_at": None,
+            "expires_at": None,
+            "scopes": None,
+            "surface": self.surface,
+        }
+
+
+@pytest.mark.parametrize("origin", ["session", "pat", "code", "cookie", "view_as"])
+@pytest.mark.parametrize("surface", ["all", "stack", "unreadable"])
+def test_an_admins_rows_follow_the_credential_that_opened_the_page(client, stack, monkeypatch, origin, surface):
+    import time
+
+    from app.auth.elevation import admin_reach
+
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    monkeypatch.setattr("app.auth.access.is_user_admin", lambda user_id, conn=None: user_id == READER)
+    stack["live"]._table_access = lambda user, table_id: admin_reach(user)
+    tokens = _Tokens("stack" if surface == "stack" else "all")
+    monkeypatch.setattr("src.repositories.access_token_repo", lambda: tokens)
+    now_ms = int(time.time() * 1000) - 1
+    pat = {"k": "pat", "jti": "tok-1"}
+    cookie = {"sb": "cookie", "sms": now_ms, "sadm": READER, "rsid": "rs-test"}
+    binding = {
+        "session": cookie,
+        "pat": {"sb": "pat", "pjti": "tok-1"},
+        "code": {"sb": "code", "cms": now_ms, "cadm": READER, "org": pat},
+        "cookie": {**cookie, "org": pat},
+        "view_as": {**cookie, "sadm": OWNER},
+    }[origin]
+
+    renewed = client.post(f"/p/{share}/data/token", headers=_auth(stack, binding=binding))
+    assert renewed.status_code == 200, renewed.text
+    if surface == "unreadable":
+        tokens.reads_left = 1
+    refreshed = client.post(f"/p/{share}/data/refresh", headers={"Authorization": f"Bearer {renewed.json()['token']}"})
+    assert refreshed.status_code == 200, refreshed.text
+    full = origin == "session" or (origin != "view_as" and surface == "all")
+    body = refreshed.json()
+    shown = (body.get("snapshots") or {}).get("revenue") or body["results"]["revenue"]
+    assert bool(shown.get("rows")) is full
+
+
+def test_usage_rows_cached_at_full_reach_are_not_current_for_a_narrower_credential(stack, monkeypatch):
+    from app.auth import view_as
+    from src.source_access.principal import with_read_actor
+
+    monkeypatch.setattr("app.auth.access.is_user_admin", lambda user_id, conn=None: True)
+    monkeypatch.setattr("app.api.query.can_read_transcripts", lambda user_id, conn=None: False)
+    monkeypatch.setattr("app.api.query.reads_transcript_derived", lambda user, conn=None: False)
+    wide = stack["live"]._policy_revision("agnes_sessions", {"id": READER})
+    narrow = stack["live"]._policy_revision("agnes_sessions", {"id": READER, "credential_surface": "stack"})
+    viewed = stack["live"]._policy_revision(
+        "agnes_sessions", with_read_actor({"id": READER}, actor_user_id=OWNER, via="test")
+    )
+    viewed_narrow = stack["live"]._policy_revision(
+        "agnes_sessions",
+        with_read_actor({"id": READER, "credential_surface": "stack"}, actor_user_id=None, via="reader_host_view_as"),
+    )
+    assert None not in (wide, narrow, viewed, viewed_narrow)
+    assert len({wide, narrow, viewed, viewed_narrow}) == 4
+    token = view_as.set_active_for_request(view_as.ViewAsTicket(OWNER, "o@example.com", OWNER, "o@example.com"))
+    try:
+        assert stack["live"]._policy_revision("agnes_sessions", {"id": READER}) == wide
+    finally:
+        view_as.reset_for_request(token)
+
+
+def test_a_view_as_page_and_its_data_token_read_usage_tables_under_one_scope(stack):
+    from starlette.requests import Request
+
+    from app.artifacts import reader_auth
+    from src.artifacts.secrets import mint_viewer_cookie
+    from src.repositories import artifacts_repo
+
+    pub = artifacts_repo().get(stack["artifact"]["id"])
+    version = artifacts_repo().get_version(pub["id"], int(pub["head_version"]))
+
+    def request(name: str, value: str) -> Request:
+        return Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "scheme": "https",
+                "path": f"/p/{pub['share_id']}",
+                "query_string": b"",
+                "server": (HOST, 443),
+                "headers": [(b"host", HOST.encode()), (name.encode(), value.encode())],
+            }
+        )
+
+    cookie = mint_viewer_cookie(READER, HOST, view_as=True, viewer_user_id=OWNER)
+    page = reader_auth.resolve_reader_context(
+        request("cookie", f"__Host-{reader_auth.VIEWER_COOKIE}={cookie}"), pub["share_id"]
+    )
+    token = reader_auth.mint_data_token(
+        pub,
+        user_id=READER,
+        queries_hash=version["queries_hash"],
+        read_only=page.read_only,
+        binding=page.binding,
+    )
+    data = reader_auth.verify_data_token(request("authorization", f"Bearer {token}"), pub["share_id"])
+    revision = stack["live"]._policy_revision
+    assert "view_as" in revision("agnes_sessions", page.user)
+    assert revision("agnes_sessions", page.user) == revision("agnes_sessions", data.user)
+
+
+def test_a_refused_viewer_filtered_result_stays_for_the_credential_that_ran_it(stack, monkeypatch):
+    import json
+
+    from src.artifacts.filtered_runs import FilteredRuns, _entry_key
+
+    _viewer_with_approved_v1(stack, monkeypatch)
+    pub = stack["repo"].get(stack["artifact"]["id"])
+    live = stack["live"]
+    entry = {
+        "status": "ready",
+        "kind": "params",
+        "query": "revenue",
+        "manifest_hash": live.manifest(pub).hash,
+        "data_generation": int(pub.get("data_generation") or 0),
+        "tables": ["orders"],
+        "policies": {"orders": "another-scope"},
+        "expires_at": "2999-01-01T00:00:00+00:00",
+        "rows": [[1]],
+    }
+    live.cache.kv_set(_entry_key("run-1"), json.dumps(entry))
+    refused = FilteredRuns(live)._body(pub, "run-1", entry, {"id": READER}, {"id": READER})
+    assert refused["status"] == "failed" and "rows" not in refused
+    assert "access policy" in refused["error"]
+    assert live.cache.kv_get(_entry_key("run-1")) is not None
+
+
+def _progressive(client, stack, monkeypatch, *, warm: bool = False) -> dict:
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from app.artifacts import viewer_refresh_runs as runs
+
+    monkeypatch.setattr(runs, "_ACTIVE", {})
+    monkeypatch.setattr(runs, "_RUNS", runs.OrderedDict())
+    monkeypatch.setattr(runs, "_EXECUTING", {})
+    now = [1000.0]
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr("src.artifacts.live_data._viewer_query_concurrency", lambda: (1, 8))
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    queries = [{"name": f"q{n}", "sql": f"SELECT {n} AS n FROM orders"} for n in range(4)]
+    number = _publish(stack, queries)
+    _decide(stack, number, "approve")
+    second = threading.Event()
+    called: list[tuple[str, int]] = []
+    blocks = {"at": 2}
+
+    def run(sql: str, *, user: dict, max_rows: int, timeout_s: int, shared_identity: bool = False, http_request=None):
+        called.append((next(q["name"] for q in queries if q["sql"].split(" AS")[0] in sql), threading.get_ident()))
+        if len(called) == blocks["at"]:
+            second.wait(10)
+        return FakeResult(rows=[[len(called)]])
+
+    monkeypatch.setattr(stack["runner"], "run", run)
+    token = _page_token(stack, number)
+    if warm:
+        blocks["at"] = 6
+        assert client.post(f"/p/{share}/data/refresh", headers=token).status_code == 200
+        monkeypatch.setattr(stack["live"], "next_allowed_at", lambda artifact, viewer=None: None)
+    first = len(called) + 1
+    started = client.post(f"/p/{share}/data/refresh?progressive=1", headers=token)
+    assert started.status_code == 202, started.text
+    poll = f"/p/{share}/data/refresh/{started.json()['run_id']}"
+    deadline = time.monotonic() + 10
+    body = client.get(poll, headers=token).json()
+    while body["completed"] != ["q0"] and time.monotonic() < deadline:
+        body = client.get(poll, headers=token).json()
+    assert body["status"] == "running" and body["snapshots"]["q0"]["rows"] == [[first]]
+    assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[first]]
+    now[0] += runs.LEASE_S + 1
+    return {
+        "runs": runs,
+        "share": share,
+        "token": token,
+        "run_id": started.json()["run_id"],
+        "poll": poll,
+        "deadline": deadline,
+        "second": second,
+        "called": called,
+    }
+
+
+def _until_ended(client, world: dict, poll: str) -> dict:
+    import time
+
+    ended = client.get(f"{poll}?after=9", headers=world["token"]).json()
+    while ended["status"] == "running" and time.monotonic() < world["deadline"]:
+        ended = client.get(f"{poll}?after=9", headers=world["token"]).json()
+    return ended
+
+
+def test_a_progressive_refresh_publishes_each_entry_and_calls_nothing_once_its_reader_is_gone(
+    client, stack, monkeypatch
+):
+    world = _progressive(client, stack, monkeypatch)
+    share, token = world["share"], world["token"]
+    world["second"].set()
+    assert _until_ended(client, world, world["poll"])["status"] == "stopped"
+    assert [name for name, _ in world["called"]] == ["q0", "q1"]
+    assert client.get(f"/p/{share}/data/q1", headers=token).json()["rows"] == [[2]]
+    assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[1]]
+    skipped = client.get(f"/p/{share}/data/q2", headers=token)
+    assert (skipped.status_code, skipped.json()["error"]) == (409, "refresh_required")
+
+
+def test_a_stopped_refresh_of_a_warm_report_keeps_the_numbers_it_did_not_reach(client, stack, monkeypatch):
+    world = _progressive(client, stack, monkeypatch, warm=True)
+    share, token = world["share"], world["token"]
+    world["second"].set()
+    assert _until_ended(client, world, world["poll"])["status"] == "stopped"
+    names = ("q0", "q1", "q2", "q3")
+    rows = {name: client.get(f"/p/{share}/data/{name}", headers=token).json()["rows"] for name in names}
+    assert rows == {"q0": [[5]], "q1": [[6]], "q2": [[3]], "q3": [[4]]}
+    stamps = {q["name"]: q["refreshed_at"] for q in client.get(f"/p/{share}/data", headers=token).json()["queries"]}
+    assert stamps["q2"] < stamps["q0"]
+
+
+def test_a_reopened_report_runs_the_queries_an_abandoned_refresh_left_out(client, stack, monkeypatch):
+    import time
+
+    world = _progressive(client, stack, monkeypatch)
+    runs, share, token = world["runs"], world["share"], world["token"]
+    returned = client.post(f"/p/{share}/data/refresh?progressive=1", headers=token)
+    assert returned.status_code == 202 and returned.json()["run_id"] != world["run_id"]
+    assert set(runs._EXECUTING) == {world["run_id"], returned.json()["run_id"]}
+    world["second"].set()
+    assert _until_ended(client, world, world["poll"])["status"] == "stopped"
+    replacement = f"/p/{share}/data/refresh/{returned.json()['run_id']}"
+    assert _until_ended(client, world, replacement)["status"] == "done"
+    while runs._EXECUTING and time.monotonic() < world["deadline"]:
+        client.get(f"{replacement}?after=9", headers=token)
+    assert runs._EXECUTING == {}
+    first_thread = world["called"][0][1]
+    assert [name for name, thread in world["called"] if thread == first_thread] == ["q0", "q1"]
+    assert [name for name, thread in world["called"] if thread != first_thread] == ["q0", "q1", "q2", "q3"]
+    assert client.get(f"/p/{share}/data/q3", headers=token).status_code == 200

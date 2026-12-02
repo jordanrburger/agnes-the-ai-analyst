@@ -9,10 +9,13 @@ import { standingApi } from '../../features/personal-agent/standing'
 import { DetailPage } from '../../patterns'
 import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/me/personal-agent')({
-  validateSearch: (raw: Record<string, unknown>): { digest?: string } =>
-    typeof raw.digest === 'string' && raw.digest ? { digest: raw.digest } : {},
+  validateSearch: (raw: Record<string, unknown>): { digest?: string; from?: string } => ({
+    ...(typeof raw.digest === 'string' && raw.digest ? { digest: raw.digest } : {}),
+    ...(typeof raw.from === 'string' && raw.from ? { from: raw.from } : {}),
+  }),
   component: PersonalAgentRoute,
 })
 
@@ -21,7 +24,7 @@ function PersonalAgentRoute() {
   const api = useMemo(() => personalAgentApi(client), [client])
   const standing = useMemo(() => standingApi(client), [client])
   const queryClient = useQueryClient()
-  const { digest: digestId } = Route.useSearch()
+  const { digest: digestId, from } = useValidatedSearch(Route)
   const form = useFormSections()
   const status = useQuery({ queryKey: agentKeys.status, queryFn: api.status })
   const settings = useQuery({ queryKey: agentKeys.settings, queryFn: api.settings })
@@ -39,6 +42,7 @@ function PersonalAgentRoute() {
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: agentKeys.status })
   const pause = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (paused: boolean) => api.update({ paused }),
     onSuccess: refresh,
     onError: (e) => toast.error(failureText(e)),
@@ -85,6 +89,9 @@ function PersonalAgentRoute() {
           pause.isPending,
           () => pause.mutate(data.pause_reason !== 'user'),
           bootstrap.agent_conversations && data.provisioned ? (data.agent_id ?? null) : null,
+          from
+            ? { href: `/agents?open=${encodeURIComponent(from)}`, label: 'Back to the chat' }
+            : undefined,
         )
       }
       notes={agentNotes}

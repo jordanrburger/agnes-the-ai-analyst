@@ -1,18 +1,18 @@
 import { Button, ButtonInline, Collapsible } from '@keboola/design'
 import { useId, useState, type ReactNode } from 'react'
-import { errorDetail } from '../../api/errors'
-import { CodeBlock, ConfirmAction, CopyValue, DialogShell, Note, StateView } from '../../patterns'
+import { CodeBlock, ConfirmAction, CopyValue, DialogShell, Note } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { copyText } from '../../patterns/useCopy'
 import type { HomeApi } from './api'
 import { ClaudeCodeInstall } from './ClaudeCodeInstall'
 import { Callout, Code, Keys, OsCommand, OsTabs, StepMarker, useOs } from './parts'
+import { loadFailureReason } from '../../api/errorMessages'
 
-const MASK = '••••••••••••••••••••'
+export const MASK = '••••••••••••••••••••'
 const AUTO_FLAGS =
   'claude --permission-mode auto --allowedTools "Bash(agnes:*)" "Bash(agnes *)" "Bash(uv tool install:*)"'
 
-function tokenCommand(os: 'unix' | 'windows', token: string, launch: boolean) {
+export function tokenCommand(os: 'unix' | 'windows', token: string, launch: boolean) {
   if (os === 'unix') {
     const save = `umask 077 && mkdir -p ~/.agnes && printf '%s' '${token}' > ~/.agnes/token`
     return launch ? `${save} && ${AUTO_FLAGS}` : save
@@ -21,7 +21,7 @@ function tokenCommand(os: 'unix' | 'windows', token: string, launch: boolean) {
   return launch ? `${save}; if ($?) { ${AUTO_FLAGS} }` : save
 }
 
-function tokenName() {
+export function tokenName() {
   const now = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
   return `Claude Code — ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
@@ -58,8 +58,9 @@ export function CliSetup({
     try {
       await onMarkOnboarded()
     } catch (err) {
-      setMarkError(`Couldn't mark you as onboarded: ${errorDetail(err)}. Try again.`)
+      setMarkError(`Couldn't mark you as onboarded. ${loadFailureReason(err)}`)
       setMarking(false)
+      setConfirmClose(false)
     }
   }
 
@@ -113,7 +114,16 @@ export function CliSetup({
               <Code>agnes onboard</Code> finishes.
             </Note>
           </div>
-          {markError ? <StateView state="failed" message={markError} /> : null}
+          {markError ? (
+            <Note
+              tone="neutral"
+              icon="danger"
+              role="alert"
+              action={{ label: 'Try again', onClick: () => void mark() }}
+            >
+              {markError}
+            </Note>
+          ) : null}
           <ConfirmAction
             open={confirmClose}
             title="Mark yourself as onboarded?"
@@ -144,86 +154,105 @@ function ClaudeCodePrerequisite({
         <ButtonInline>Don't have Claude Code yet? Set it up first (adds ~5 min)</ButtonInline>
       </Collapsible.Trigger>
       <Collapsible.Content>
-        <div className="tw:mt-4 tw:flex tw:flex-col tw:gap-4 tw:text-sm">
-          <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">
-            Install Claude Code
-          </h3>
-          <p className="tw:m-0">
-            Claude Code is the app that runs Claude in your terminal — that is what {brandShort}{' '}
-            plugs into. <strong>~3 min.</strong>
-          </p>
-          <ClaudeCodeInstall />
-          <Callout title="No terminal open yet?">
-            On macOS, press <Keys keys={['⌘', 'Space']} />, type <em>Terminal</em>, hit Enter. On
-            Windows, press the <Keys keys={['⊞']} /> key, type <em>PowerShell</em>, hit Enter.
-          </Callout>
-          <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">Pick a folder</h3>
-          <p className="tw:m-0">
-            This is where {brandShort} — and all your AI projects — will live. Keep it in your home
-            folder: Desktop and Documents are often cloud-synced, and this workspace holds company
-            data. <strong>~1 min.</strong>
-          </p>
-          <OsCommand
-            unix={`mkdir -p ~/${workspaceDir} && cd ~/${workspaceDir}`}
-            windows={`New-Item -ItemType Directory -Force -Path "$HOME\\${workspaceDir}" | Out-Null; Set-Location "$HOME\\${workspaceDir}"`}
-          />
-          <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">
-            Open a terminal in that folder
-          </h3>
-          <p className="tw:m-0">
-            The <Code>cd</Code> above already put you there. Later, get back with the command below,
-            or type <Code>cd</Code> and a space and drag the <Code>{workspaceDir}</Code> folder onto
-            the terminal window.
-          </p>
-          <OsCommand
-            unix={`cd ~/${workspaceDir}`}
-            windows={`Set-Location "$HOME\\${workspaceDir}"`}
-          />
-          <Callout title="Claude Code is ready.">
-            Leave this terminal open and carry on with step 1 below.
-          </Callout>
+        <div className="tw:mt-4">
+          <ClaudeCodeInstallGuide brandShort={brandShort} workspaceDir={workspaceDir} />
         </div>
       </Collapsible.Content>
     </Collapsible>
   )
 }
 
+export function ClaudeCodeInstallGuide({
+  brandShort,
+  workspaceDir,
+}: {
+  brandShort: string
+  workspaceDir: string
+}) {
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-4 tw:text-sm">
+      <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">
+        Install Claude Code
+      </h3>
+      <p className="tw:m-0">
+        Claude Code is the app that runs Claude in your terminal — that is what {brandShort} plugs
+        into. <strong>~3 min.</strong>
+      </p>
+      <ClaudeCodeInstall />
+      <Callout title="No terminal open yet?">
+        On macOS, press <Keys keys={['⌘', 'Space']} />, type <em>Terminal</em>, hit Enter. On
+        Windows, press the <Keys keys={['⊞']} /> key, type <em>PowerShell</em>, hit Enter.
+      </Callout>
+      <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">Pick a folder</h3>
+      <p className="tw:m-0">
+        This is where {brandShort} — and all your AI projects — will live. Keep it in your home
+        folder: Desktop and Documents are often cloud-synced, and this workspace holds company data.{' '}
+        <strong>~1 min.</strong>
+      </p>
+      <OsCommand
+        unix={`mkdir -p ~/${workspaceDir} && cd ~/${workspaceDir}`}
+        windows={`New-Item -ItemType Directory -Force -Path "$HOME\\${workspaceDir}" | Out-Null; Set-Location "$HOME\\${workspaceDir}"`}
+      />
+      <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">
+        Open a terminal in that folder
+      </h3>
+      <p className="tw:m-0">
+        The <Code>cd</Code> above already put you there. Later, get back with the command below, or
+        type <Code>cd</Code> and a space and drag the <Code>{workspaceDir}</Code> folder onto the
+        terminal window.
+      </p>
+      <OsCommand unix={`cd ~/${workspaceDir}`} windows={`Set-Location "$HOME\\${workspaceDir}"`} />
+      <Callout title="Claude Code is ready.">
+        Leave this terminal open and carry on with step 1 below.
+      </Callout>
+    </div>
+  )
+}
+
 function RestrictedInstall({ cliProfileName }: { cliProfileName: string }) {
-  const { os } = useOs()
-  const origin = window.location.origin
   return (
     <Collapsible>
       <Collapsible.Trigger asChild>
         <ButtonInline>Or install the CLI by hand on a restricted machine</ButtonInline>
       </Collapsible.Trigger>
       <Collapsible.Content>
-        <div className="tw:mt-3 tw:flex tw:flex-col tw:gap-3 tw:text-sm">
-          {os === 'unix' ? (
-            <>
-              <CopyValue label="Command" value={`curl -fsSL ${origin}/cli/install.sh | bash`} />
-              <p className="tw:m-0">
-                Already use the CLI for another instance? Install into a separate CLI profile, so
-                both keep working, and run its commands as{' '}
-                <Code>agnes --profile {cliProfileName} &lt;command&gt;</Code>:
-              </p>
-              <CopyValue
-                label="Command"
-                value={`curl -fsSL ${origin}/cli/install.sh | AGNES_PROFILE=${cliProfileName} bash`}
-              />
-            </>
-          ) : (
-            <p className="tw:m-0">
-              There is no one-line installer for Windows. Install <Code>uv</Code> first (
-              <Code>winget install --id=astral-sh.uv</Code>), then use step 2 — the script downloads
-              and installs the tools for you.
-            </p>
-          )}
-          <Callout title="agnes not found in a new shell?">
-            Add <Code>~/.local/bin</Code> to your <Code>PATH</Code>.
-          </Callout>
+        <div className="tw:mt-3">
+          <RestrictedInstallGuide cliProfileName={cliProfileName} />
         </div>
       </Collapsible.Content>
     </Collapsible>
+  )
+}
+
+export function RestrictedInstallGuide({ cliProfileName }: { cliProfileName: string }) {
+  const { os } = useOs()
+  const origin = window.location.origin
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3 tw:text-sm">
+      {os === 'unix' ? (
+        <>
+          <CopyValue label="Command" value={`curl -fsSL ${origin}/cli/install.sh | bash`} />
+          <p className="tw:m-0">
+            Already use the CLI for another instance? Install into a separate CLI profile, so both
+            keep working, and run its commands as{' '}
+            <Code>agnes --profile {cliProfileName} &lt;command&gt;</Code>:
+          </p>
+          <CopyValue
+            label="Command"
+            value={`curl -fsSL ${origin}/cli/install.sh | AGNES_PROFILE=${cliProfileName} bash`}
+          />
+        </>
+      ) : (
+        <p className="tw:m-0">
+          There is no one-line installer for Windows. Install <Code>uv</Code> first (
+          <Code>winget install --id=astral-sh.uv</Code>), then use step 2 — the script downloads and
+          installs the tools for you.
+        </p>
+      )}
+      <Callout title="agnes not found in a new shell?">
+        Add <Code>~/.local/bin</Code> to your <Code>PATH</Code>.
+      </Callout>
+    </div>
   )
 }
 
@@ -449,7 +478,7 @@ function ScriptStep({
   )
 }
 
-function RevealDialog({
+export function RevealDialog({
   text,
   pasteTarget,
   onClose,

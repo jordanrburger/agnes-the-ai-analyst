@@ -15,6 +15,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Engine
 
 from src.repositories.usage_turns_pg import delete_turns_in
+from src.session_telemetry.account import merge_organization_id
+from src.session_telemetry.clients import STORED_CLIENTS
 from src.session_telemetry.events import SessionEvent
 from src.sql_ident import quote_ident
 
@@ -53,11 +55,18 @@ _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
 _PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_%m_%d"}
 _DROP_LOCK_TIMEOUT = "5s"
 _IDENTITY_SEEN_REFRESH = timedelta(minutes=5)
+_CLAIM_SESSIONS = 100
+_NEWER_HINT = (
+    "case when excluded.hint_seen_at is not null and (client_identities.hint_seen_at is null "
+    "or excluded.hint_seen_at >= client_identities.hint_seen_at) then "
+)
 _PURGE_LOCK_TIMEOUT_SECONDS = 5
 _PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
 _PURGE_DELETE_CHUNK = 500
-_ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
+_MERGE_CHUNK = 1000
+_HASHED_MATCH_WINDOW = timedelta(hours=1)
+_UNTIMED = datetime(1970, 1, 2, tzinfo=UTC)
 _ANALYSIS_PENDING = (
     "from client_sessions s left join session_processor_state p "
     "on p.processor_name = :ledger and p.session_file = s.legacy_key "
@@ -113,6 +122,13 @@ class Owner:
 
 
 @dataclass(frozen=True)
+class IdentityHint:
+    user_email: str | None
+    agnes_user: str | None
+    seen_at: datetime
+
+
+@dataclass(frozen=True)
 class AppendResult:
     session_id: str
     inserted: int
@@ -150,6 +166,7 @@ class GroupEntry:
     os_type: str | None
     folder: str | None
     received_at: datetime
+    organization_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -172,6 +189,7 @@ class _GroupSession:
     folder: str | None
     awaiting_creation: bool
     os_type: str | None = None
+    organization_id: str | None = None
     received_at: datetime | None = None
     owner_changed: bool = False
     appended: bool = False
@@ -195,7 +213,9 @@ def _partition_name(table: str, lower: date) -> str:
 
 def _partition_lower(table: str, name: str) -> date | None:
     try:
-        lower = datetime.strptime(name.removeprefix(f"{table}_"), _PARTITION_FORMAT[table]).date()
+        lower = (
+            datetime.strptime(name.removeprefix(f"{table}_"), _PARTITION_FORMAT[table]).replace(tzinfo=UTC).date()
+        )
     except ValueError:
         return None
     return lower if _partition_name(table, lower) == name else None
@@ -235,6 +255,12 @@ def _delete_projection(
         conn.execute(sa.text(f"delete from {quote_ident(table)} where session_file = any(:keys)"), {"keys": keys})
 
 
+_UNASSIGNED_SESSIONS = (
+    "select identity_id, count(*) as n from client_sessions "
+    "where owner_user_id is null and identity_id is not null group by identity_id"
+)
+
+
 def identity_of(owner_source: str | None, owner_user_id: str | None) -> str:
     if owner_user_id is None:
         return "unassigned"
@@ -245,6 +271,15 @@ def identity_of(owner_source: str | None, owner_user_id: str | None) -> str:
     if owner_source in ASSIGNED_SOURCES:
         return "assigned"
     return "unassigned"
+
+
+def _hint_is_news(known: Any, hint: IdentityHint) -> bool:
+    if known.hint_seen_at is not None and hint.seen_at < known.hint_seen_at:
+        return False
+    if not (hint.user_email or hint.agnes_user):
+        return bool(known.hint_user_email or known.hint_agnes_user)
+    changed = (hint.user_email, hint.agnes_user) != (known.hint_user_email, known.hint_agnes_user)
+    return changed or known.hint_seen_at is None or known.hint_seen_at < hint.seen_at - _IDENTITY_SEEN_REFRESH
 
 
 def _lock_identities(conn: Connection, identity_ids: Sequence[str]) -> None:
@@ -360,6 +395,13 @@ def _private_payload(kind: str, tool_name: str | None, content: str | None, attr
     return (_tool_identity(tool_name, content) if kind == "tool_call" else None), kept_attrs
 
 
+def _private_telemetry_row(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    content, attrs = _private_payload(row["kind"], row.get("tool_name"), row.get("content"), row.get("attrs"))
+    return {**row, "content": content, "attrs": attrs}
+
+
 def _private_event(event: SessionEvent) -> SessionEvent:
     content, attrs = _private_payload(event.kind, event.tool_name, event.content, event.attrs)
     return replace(event, content=content, attrs=attrs)
@@ -381,35 +423,30 @@ _EXISTING_EVENT_KEYS = sa.text(
     "select event_key from client_session_events "
     "where part = :part and session_id = :session_id and event_key = any(cast(:keys as text[]))"
 )
-_RECEPTION_SELECT = (
+_RECEPTION_SQL = (
     "with tokens as (select t.user_id, min(t.created_at) as token_minted_at from personal_access_tokens t "
     "where t.scopes = :scope and t.revoked_at is null and t.agent_id is null "
-    "and (t.expires_at is null or t.expires_at > :now) group by t.user_id) "
-    "select u.id as user_id, u.email, u.name, k.token_minted_at, "
-    "(select max(s.last_telemetry_at) from client_sessions s where s.owner_user_id = u.id) as last_received_at, "
-    "(select max(a.timestamp) from audit_log a where a.user_id = u.id and a.action = 'session.upload' "
-    "and a.timestamp >= :since) as last_upload_at "
-    "from users u left join tokens k on k.user_id = u.id "
+    "and (t.expires_at is null or t.expires_at > :now) group by t.user_id), "
+    "received as (select s.owner_user_id as user_id, max(s.last_telemetry_at) as last_received_at "
+    "from client_sessions s where s.owner_user_id is not null {sessions_of} group by s.owner_user_id), "
+    "uploads as (select a.user_id, max(a.timestamp) as last_upload_at from audit_log a "
+    "where a.action = 'session.upload' and a.timestamp >= :since {uploads_of} group by a.user_id) "
+    "select u.id as user_id, u.email, u.name, k.token_minted_at, r.last_received_at, p.last_upload_at "
+    "from users u left join tokens k on k.user_id = u.id left join received r on r.user_id = u.id "
+    "left join uploads p on p.user_id = u.id where {people} order by u.email"
 )
 _RECEPTION_OF_HOLDERS = sa.text(
-    _RECEPTION_SELECT + "where k.user_id is not null and u.active and u.kind = 'human' order by u.email"
-)
-_RECEPTION_OF_USERS = sa.text(_RECEPTION_SELECT + "where u.id = any(cast(:ids as text[])) order by u.email")
-_LOCK_EVENT_SOURCE = sa.text(f"select source from client_session_events where {_ROW_KEY} for update")
-_REPLACE_EVENT = _with_attrs(
-    sa.text(
-        "update client_session_events set "
-        + ", ".join(f"{c} = :{c}" for c in (*_EVENT_COLUMNS, "source", "received_at"))
-        + f" where {_ROW_KEY}"
+    _RECEPTION_SQL.format(
+        sessions_of="and s.owner_user_id in (select user_id from tokens)",
+        uploads_of="",
+        people="k.user_id is not null and u.active and u.kind = 'human'",
     )
 )
-_FILL_EVENT = _with_attrs(
-    sa.text(
-        "update client_session_events set "
-        + ", ".join(f"{c} = coalesce({c}, :{c})" for c in _FILLABLE)
-        + f", attrs = :attrs || attrs where {_ROW_KEY} and ("
-        + " or ".join(f"coalesce({c}, :{c}) is distinct from {c}" for c in _FILLABLE)
-        + " or (:attrs || attrs) is distinct from attrs) returning 1"
+_RECEPTION_OF_USERS = sa.text(
+    _RECEPTION_SQL.format(
+        sessions_of="and s.owner_user_id = any(cast(:ids as text[]))",
+        uploads_of="and a.user_id = any(cast(:ids as text[]))",
+        people="u.id = any(cast(:ids as text[]))",
     )
 )
 _ROW_TYPES = {
@@ -435,6 +472,69 @@ _ROW_TYPES = {
     "content": "text",
 }
 _EVENT_RECORD = ", ".join(f"{c} {_ROW_TYPES[c]}" for c in _ROW_COLUMNS)
+_SCRUB_EVENT = _with_attrs(
+    sa.text(
+        "update client_session_events set content = :content, attrs = :attrs, telemetry_row = :telemetry_row "
+        "where part = :part and session_id = :session_id and event_key = :event_key"
+    )
+).bindparams(sa.bindparam("telemetry_row", type_=JSONB(none_as_null=True)))
+_RESTORE_TELEMETRY_ROWS = sa.text(
+    f"insert into client_session_events ({', '.join(_ROW_COLUMNS)}) "
+    f"select {', '.join(_ROW_COLUMNS)} "
+    "from jsonb_populate_recordset(null::client_session_events, cast(:rows as jsonb)) "
+    "on conflict (part, session_id, event_key) do nothing"
+)
+_MERGE_ROWS = f"from jsonb_to_recordset(cast(:rows as jsonb)) as v({_EVENT_RECORD}) "
+_MERGE_KEY = "e.part = cast(:part as date) and e.session_id = :session_id and e.event_key = v.event_key"
+_REPLACE_EVENTS = sa.text(
+    "update client_session_events e set "
+    + ", ".join(f"{c} = v.{c}" for c in (*_EVENT_COLUMNS, "source", "received_at"))
+    + ", telemetry_row = to_jsonb(e) - 'telemetry_row'"
+    + f" {_MERGE_ROWS}where {_MERGE_KEY} and e.source = 'telemetry' returning e.event_key"
+)
+_KEPT_TELEMETRY = (
+    "jsonb_set(to_jsonb(v) || jsonb_strip_nulls(coalesce(e.telemetry_row, '{}')), '{attrs}', "
+    "v.attrs || coalesce(e.telemetry_row -> 'attrs', '{}'))"
+)
+_KEEPS_TELEMETRY = f"e.source = 'file' and {_KEPT_TELEMETRY} is distinct from e.telemetry_row"
+_KEEP_TELEMETRY_ROW = sa.text(
+    f"update client_session_events e set telemetry_row = {_KEPT_TELEMETRY} {_MERGE_ROWS}"
+    f"where {_MERGE_KEY} and {_KEEPS_TELEMETRY}"
+)
+_MAIN_HASHED_USAGE = sa.text(
+    "select event_key, input_tokens, cache_read_tokens, cache_write_tokens, occurred_at "
+    "from client_session_events where part = :part and session_id = :session_id and source = 'telemetry' "
+    "and kind = 'usage' and starts_with(event_key, 'u:h:') and (agent is null or agent = '')"
+)
+_KEYS_HOLDING_TELEMETRY = sa.text(
+    _EXISTING_EVENT_KEYS.text + " and (source = 'telemetry' or telemetry_row is not null)"
+)
+_TAKE_TELEMETRY_ROWS = sa.text(
+    "delete from client_session_events where part = :part and session_id = :session_id "
+    "and source = 'telemetry' and event_key = any(cast(:keys as text[])) "
+    "returning event_key, to_jsonb(client_session_events) - 'telemetry_row' as telemetry_row"
+)
+_KEPT_HASHED_KEYS = sa.text(
+    "select telemetry_row ->> 'event_key' from client_session_events "
+    "where part = :part and session_id = :session_id and source = 'file' "
+    "and starts_with(telemetry_row ->> 'event_key', 'u:h:')"
+)
+_ATTACH_TELEMETRY_ROWS = sa.text(
+    "update client_session_events e set telemetry_row = v.telemetry_row "
+    "from jsonb_to_recordset(cast(:rows as jsonb)) as v(event_key text, telemetry_row jsonb) "
+    f"where {_MERGE_KEY} and e.source = 'file' and e.telemetry_row is null"
+)
+_DELETE_FILE_ROWS = sa.text(
+    "delete from client_session_events where part = :p and session_id = :sid and source = 'file' "
+    "returning telemetry_row"
+)
+_FILL_EVENTS = sa.text(
+    "update client_session_events e set "
+    + ", ".join(f"{c} = coalesce(e.{c}, v.{c})" for c in _FILLABLE)
+    + f", attrs = v.attrs || e.attrs {_MERGE_ROWS}where {_MERGE_KEY} and e.source <> :kept_source and ("
+    + " or ".join(f"coalesce(e.{c}, v.{c}) is distinct from e.{c}" for c in _FILLABLE)
+    + " or (v.attrs || e.attrs) is distinct from e.attrs) returning e.event_key"
+)
 _GROUP_UPSERT_EVENTS = sa.text(
     f"with v as materialized (select * from jsonb_to_recordset(cast(:rows as jsonb)) as x({_EVENT_RECORD})), "
     f"inserted as (insert into client_session_events ({', '.join(_ROW_COLUMNS)}) "
@@ -445,7 +545,10 @@ _GROUP_UPSERT_EVENTS = sa.text(
     + ", attrs = v.attrs || e.attrs from v where e.part = cast(:part as date) and e.session_id = v.session_id "
     "and e.event_key = v.event_key and e.source <> 'file' and ("
     + " or ".join(f"coalesce(e.{c}, v.{c}) is distinct from e.{c}" for c in _FILLABLE)
-    + " or (v.attrs || e.attrs) is distinct from e.attrs) returning e.session_id) "
+    + " or (v.attrs || e.attrs) is distinct from e.attrs) returning e.session_id), "
+    f"kept as (update client_session_events e set telemetry_row = {_KEPT_TELEMETRY} from v "
+    "where e.part = cast(:part as date) and e.session_id = v.session_id and e.event_key = v.event_key "
+    f"and {_KEEPS_TELEMETRY}) "
     "select 'inserted', session_id from inserted union all select 'filled', session_id from filled"
 )
 _GROUP_ANCHOR = sa.text(
@@ -458,10 +561,11 @@ _GROUP_ANCHOR = sa.text(
 )
 _GROUP_INSERT_SESSIONS = sa.text(
     "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
-    "identity_id, os_type, first_received_at, last_received_at) "
-    "select id, client, client_session_id, part, owner_user_id, owner_source, identity_id, os_type, now, now "
+    "identity_id, os_type, organization_id, first_received_at, last_received_at) "
+    "select id, client, client_session_id, part, owner_user_id, owner_source, identity_id, os_type, "
+    "organization_id, now, now "
     "from jsonb_to_recordset(cast(:rows as jsonb)) as x(id text, client text, client_session_id text, part date, "
-    "owner_user_id text, owner_source text, identity_id text, os_type text, now timestamptz) "
+    "owner_user_id text, owner_source text, identity_id text, os_type text, organization_id text, now timestamptz) "
     "order by client, client_session_id on conflict (client, client_session_id) do nothing "
     "returning client, client_session_id"
 )
@@ -481,9 +585,11 @@ _GROUP_UPDATE_SESSIONS = sa.text(
     "where e.part = s.part and e.session_id = s.id), "
     "has_telemetry = true, last_telemetry_at = greatest(s.last_telemetry_at, v.now), "
     "owner_user_id = v.owner_user_id, owner_source = v.owner_source, identity_id = v.identity_id, "
-    "os_type = coalesce(s.os_type, v.os_type), folder = v.folder, projection_full = s.projection_full or v.rebuild "
+    "os_type = coalesce(s.os_type, v.os_type), organization_id = coalesce(nullif(s.organization_id, ''), v.organization_id, s.organization_id), "
+    "folder = v.folder, projection_full = s.projection_full or v.rebuild "
     "from jsonb_to_recordset(cast(:rows as jsonb)) as v(id text, now timestamptz, bump int, delta int, "
-    "owner_user_id text, owner_source text, identity_id text, os_type text, folder text, rebuild boolean) "
+    "owner_user_id text, owner_source text, identity_id text, os_type text, organization_id text, "
+    "folder text, rebuild boolean) "
     "where s.id = v.id"
 )
 _INSERT_BATCH = sa.text(
@@ -550,6 +656,34 @@ def _event_row(event: SessionEvent, part: date, sid: str, source: str, now: date
     return row
 
 
+def _usage_signature(usage: Mapping[str, Any]) -> tuple[int, int, int]:
+    return (usage["input_tokens"] or 0, usage["cache_read_tokens"] or 0, usage["cache_write_tokens"] or 0)
+
+
+def _replaced_hashed_usage(
+    hashed: Sequence[Mapping[str, Any]], usage: Sequence[Mapping[str, Any]], latest: datetime | None
+) -> dict[str, str]:
+    pool: dict[tuple[int, int, int], list[Mapping[str, Any]]] = {}
+    for row in hashed:
+        pool.setdefault(_usage_signature(row), []).append(row)
+    replaced: dict[str, str] = {}
+    for event in sorted(usage, key=lambda e: e["occurred_at"]):
+        timed = event["occurred_at"] > _UNTIMED
+        anchor = event["occurred_at"] if timed else latest
+        rows = [
+            row
+            for row in pool.get(_usage_signature(event), [])
+            if anchor is None
+            or (abs(row["occurred_at"] - anchor) if timed else row["occurred_at"] - anchor) <= _HASHED_MATCH_WINDOW
+        ]
+        if not rows:
+            continue
+        row = min(rows, key=lambda r: abs(r["occurred_at"] - anchor)) if anchor else rows[0]
+        pool[_usage_signature(event)].remove(row)
+        replaced[row["event_key"]] = event["event_key"]
+    return replaced
+
+
 def _validate(events: Sequence[SessionEvent], source: str, replace_source: str | None) -> None:
     if source not in ("telemetry", "file"):
         raise ValueError(f"unknown source {source!r}")
@@ -604,6 +738,7 @@ class ClientSessionsPgRepository:
         replace_source: str | None = None,
         drop_hashed_usage: bool = False,
         os_type: str | None = None,
+        organization_id: str | None = None,
     ) -> list[AppendResult]:
         now = _utc(received_at)
         _validate(events, source, replace_source)
@@ -620,6 +755,7 @@ class ClientSessionsPgRepository:
                 replace_source=replace_source,
                 drop_hashed_usage=drop_hashed_usage,
                 os_type=os_type,
+                organization_id=organization_id,
             )
 
     def insert_batch_in(
@@ -705,40 +841,59 @@ class ClientSessionsPgRepository:
         return bool(markers & ({*user_ids, self.session_owner_in(conn, client, client_session_id)} - {None}))
 
     def upsert_identity_in(
-        self, conn: Connection, identity: Any, seen_at: datetime, later: Sequence[datetime] = ()
+        self,
+        conn: Connection,
+        identity: Any,
+        seen_at: datetime,
+        later: Sequence[datetime] = (),
+        hint: IdentityHint | None = None,
     ) -> tuple[str, str | None]:
         at = _utc(seen_at)
+        hinted = dict.fromkeys(("hu", "ha", "hat"))
+        if hint is not None:
+            hinted = {
+                "hu": hint.user_email,
+                "ha": hint.agnes_user,
+                "hat": _utc(hint.seen_at),
+            }
         known = conn.execute(
             sa.text(
-                "select id, user_id, last_seen_at from client_identities "
-                "where kind = :kind and value = :value for key share"
+                "select id, user_id, last_seen_at, hint_user_email, hint_agnes_user, hint_seen_at "
+                "from client_identities where kind = :kind and value = :value for key share"
             ),
             {"kind": identity.kind, "value": identity.value},
         ).first()
         if known is None:
             known = conn.execute(
                 sa.text(
-                    "insert into client_identities (id, kind, value, first_seen_at, last_seen_at) "
-                    "values (:id, :kind, :value, :at, :at) "
-                    "on conflict (kind, value) do update set last_seen_at = greatest(client_identities.last_seen_at, excluded.last_seen_at) "
+                    "insert into client_identities (id, kind, value, first_seen_at, last_seen_at, "
+                    "hint_user_email, hint_agnes_user, hint_seen_at) values (:id, :kind, :value, :at, :at, :hu, :ha, :hat) "
+                    "on conflict (kind, value) do update set "
+                    "last_seen_at = greatest(client_identities.last_seen_at, excluded.last_seen_at), "
+                    f"hint_user_email = {_NEWER_HINT}excluded.hint_user_email else client_identities.hint_user_email end, "
+                    f"hint_agnes_user = {_NEWER_HINT}excluded.hint_agnes_user else client_identities.hint_agnes_user end, "
+                    f"hint_seen_at = {_NEWER_HINT}excluded.hint_seen_at else client_identities.hint_seen_at end "
                     "returning id, user_id, last_seen_at"
                 ),
-                {"id": str(uuid.uuid4()), "kind": identity.kind, "value": identity.value, "at": at},
+                {"id": str(uuid.uuid4()), "kind": identity.kind, "value": identity.value, "at": at, **hinted},
             ).one()
             sightings = [_utc(when) for when in later]
+            news = False
         else:
             sightings = [at, *(_utc(when) for when in later)]
+            news = hint is not None and _hint_is_news(known, hint)
         seen = known.last_seen_at
         for when in sightings:
             if seen is None or seen < when - _IDENTITY_SEEN_REFRESH:
                 seen = when if seen is None else max(seen, when)
-        if seen != known.last_seen_at:
+        if seen != known.last_seen_at or news:
+            hint_sets = ", hint_user_email = :hu, hint_agnes_user = :ha, hint_seen_at = :hat" if news else ""
             conn.execute(
                 sa.text(
-                    "update client_identities set last_seen_at = greatest(last_seen_at, :at) "
+                    f"update client_identities set last_seen_at = greatest(last_seen_at, :at){hint_sets} "
                     "where id = (select id from client_identities where id = :id for no key update skip locked)"
                 ),
-                {"id": known.id, "at": seen},
+                {"id": known.id, "at": seen, **hinted},
             )
         return known.id, known.user_id
 
@@ -754,6 +909,7 @@ class ClientSessionsPgRepository:
         drop_hashed_usage: bool = False,
         os_type: str | None = None,
         folder: str | None = None,
+        organization_id: str | None = None,
     ) -> list[AppendResult]:
         _validate(events, source, replace_source)
         now = _utc(received_at)
@@ -774,6 +930,7 @@ class ClientSessionsPgRepository:
                 drop_hashed_usage,
                 os_type,
                 folder,
+                organization_id,
             )
             for (client, client_session_id), group in sorted(groups.items())
         ]
@@ -791,6 +948,7 @@ class ClientSessionsPgRepository:
         drop_hashed_usage: bool = False,
         os_type: str | None = None,
         folder: str | None = None,
+        organization_id: str | None = None,
     ) -> AppendResult:
         lower, _ = _month(now.date())
         _lock_private_mark(conn, client_session_id)
@@ -798,8 +956,8 @@ class ClientSessionsPgRepository:
         created_row = conn.execute(
             sa.text(
                 "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
-                "identity_id, os_type, first_received_at, last_received_at) "
-                "values (:id, :c, :s, :p, :u, :os, :i, :ot, :now, :now) "
+                "identity_id, os_type, organization_id, first_received_at, last_received_at) "
+                "values (:id, :c, :s, :p, :u, :os, :i, :ot, :org, :now, :now) "
                 "on conflict (client, client_session_id) do nothing returning id"
             ),
             {
@@ -812,12 +970,13 @@ class ClientSessionsPgRepository:
                 "os": owner.source if owner else None,
                 "i": owner.identity_id if owner else None,
                 "ot": os_type,
+                "org": organization_id,
             },
         ).first()
         session = (
             conn.execute(
                 sa.text(
-                    "select id, part, owner_user_id, owner_source, identity_id from client_sessions "
+                    "select id, part, owner_user_id, owner_source, identity_id, has_file from client_sessions "
                     "where client = :c and client_session_id = :s for update"
                 ),
                 {"c": client, "s": client_session_id},
@@ -845,38 +1004,34 @@ class ClientSessionsPgRepository:
                 sa.text("delete from client_session_events where part = :p and session_id = :sid and source = :src"),
                 {"p": part, "sid": sid, "src": replace_source},
             ).rowcount
-        if drop_hashed_usage and any(event.kind == "usage" for event in events):
-            removed += conn.execute(
-                sa.text(
-                    "delete from client_session_events where part = :p and session_id = :sid "
-                    "and source = 'telemetry' and kind = 'usage' and starts_with(event_key, 'u:h:') "
-                    "and (agent is null or agent = '')"
-                ),
-                {"p": part, "sid": sid},
-            ).rowcount
         inserted = replaced = filled = 0
-        rows = [_event_row(event, part, sid, source, now) for event in events]
+        rows: dict[str, dict[str, Any]] = {}
+        for event in events:
+            _fold_event(rows, _event_row(event, part, sid, source, now))
+        taken: list[dict[str, Any]] = []
+        if drop_hashed_usage:
+            dropped, taken = self._take_replaced_hashed_usage(conn, part, sid, rows)
+            removed += dropped + len(taken)
         existing = {
             key
             for (key,) in conn.execute(
-                _EXISTING_EVENT_KEYS,
-                {"part": part, "session_id": sid, "keys": [row["event_key"] for row in rows]},
+                _EXISTING_EVENT_KEYS, {"part": part, "session_id": sid, "keys": list(rows)}
             ).all()
         }
-        fresh: list[dict[str, Any]] = []
-        for row in rows:
-            if row["event_key"] not in existing:
-                existing.add(row["event_key"])
-                fresh.append(row)
+        fresh = [row for key, row in rows.items() if key not in existing]
         if fresh:
             inserted = self._insert_events(conn, fresh)
-        fresh_ids = {id(row) for row in fresh}
-        for row in rows:
-            if id(row) in fresh_ids:
-                continue
-            outcome = self._merge_event(conn, row, source)
-            replaced += outcome == "replaced"
-            filled += outcome == "filled"
+        known = [row for key, row in rows.items() if key in existing]
+        for start in range(0, len(known), _MERGE_CHUNK):
+            chunk = {"part": part, "session_id": sid, "rows": _jsonb(known[start : start + _MERGE_CHUNK])}
+            if source == "file":
+                replaced += len(conn.execute(_REPLACE_EVENTS, chunk).all())
+            kept_source = "file" if source == "telemetry" else "telemetry"
+            filled += len(conn.execute(_FILL_EVENTS, {**chunk, "kept_source": kept_source}).all())
+            if source == "telemetry" and session["has_file"]:
+                conn.execute(_KEEP_TELEMETRY_ROW, chunk)
+        if taken:
+            conn.execute(_ATTACH_TELEMETRY_ROWS, {"part": part, "session_id": sid, "rows": _jsonb(taken)})
         refs = sorted({e.ref for e in events if e.ref})
         anchored = self._anchor(conn, part, sid, refs) if refs else 0
         changed = bool(inserted + replaced + filled + removed + anchored) or resolved != current
@@ -893,6 +1048,7 @@ class ClientSessionsPgRepository:
                 "has_telemetry = has_telemetry or :tel, has_file = has_file or :file, "
                 "last_telemetry_at = greatest(last_telemetry_at, cast(:tel_now as timestamptz)), "
                 "owner_user_id = :u, owner_source = :os, identity_id = :i, os_type = coalesce(os_type, :ot), "
+                "organization_id = coalesce(nullif(organization_id, ''), :org, organization_id), "
                 "folder = case when :priv then null else coalesce(folder, :fd) end, "
                 "projection_full = projection_full or :rebuild "
                 "where id = :sid returning revision"
@@ -911,6 +1067,7 @@ class ClientSessionsPgRepository:
                 "os": resolved.source,
                 "i": resolved.identity_id,
                 "ot": os_type,
+                "org": organization_id,
                 "fd": folder,
                 "priv": private,
             },
@@ -925,18 +1082,32 @@ class ClientSessionsPgRepository:
             private=private,
         )
 
+    def _take_replaced_hashed_usage(
+        self, conn: Connection, part: date, sid: str, rows: Mapping[str, Mapping[str, Any]]
+    ) -> tuple[int, list[dict[str, Any]]]:
+        usage = {key: row for key, row in rows.items() if row["kind"] == "usage" and not row["agent"]}
+        if not usage:
+            return 0, []
+        where = {"part": part, "session_id": sid}
+        hashed = [dict(row) for row in conn.execute(_MAIN_HASHED_USAGE, where).mappings()]
+        if not hashed:
+            return 0, []
+        kept = set(conn.execute(_KEPT_HASHED_KEYS, where).scalars())
+        duplicates = [row["event_key"] for row in hashed if row["event_key"] in kept]
+        dropped = len(conn.execute(_TAKE_TELEMETRY_ROWS, {**where, "keys": duplicates}).all()) if duplicates else 0
+        hashed = [row for row in hashed if row["event_key"] not in kept]
+        if not hashed:
+            return dropped, []
+        held = set(conn.execute(_KEYS_HOLDING_TELEMETRY, {**where, "keys": list(usage)}).scalars())
+        latest = max((row["occurred_at"] for row in rows.values() if row["occurred_at"] > _UNTIMED), default=None)
+        replaced = _replaced_hashed_usage(hashed, [row for key, row in usage.items() if key not in held], latest)
+        if not replaced:
+            return dropped, []
+        gone = conn.execute(_TAKE_TELEMETRY_ROWS, {**where, "keys": list(replaced)}).all()
+        return dropped, [{"event_key": replaced[row.event_key], "telemetry_row": row.telemetry_row} for row in gone]
+
     def _insert_events(self, conn: Connection, rows: list[dict[str, Any]]) -> int:
         return conn.execute(_INSERT_EVENT, rows).rowcount
-
-    def _merge_event(self, conn: Connection, row: dict[str, Any], source: str) -> str:
-        existing = conn.execute(_LOCK_EVENT_SOURCE, row).scalar_one()
-        if source == "telemetry" and existing == "file":
-            return "kept"
-        if source == "file" and existing == "telemetry":
-            conn.execute(_REPLACE_EVENT, row)
-            return "replaced"
-        filled = conn.execute(_FILL_EVENT, row).first()
-        return "filled" if filled is not None else "kept"
 
     def _anchor(self, conn: Connection, part: date, sid: str, refs: list[str]) -> int:
         return conn.execute(
@@ -1003,6 +1174,7 @@ class ClientSessionsPgRepository:
                                 "owner_source": session.owner.source,
                                 "identity_id": session.owner.identity_id,
                                 "os_type": session.os_type,
+                                "organization_id": session.organization_id,
                                 "folder": session.folder,
                                 "rebuild": session.owner_changed,
                             }
@@ -1050,6 +1222,7 @@ class ClientSessionsPgRepository:
         session.owner = resolved
         session.folder = None if private else (session.folder if session.folder is not None else entry.folder)
         session.os_type = session.os_type if session.os_type is not None else entry.os_type
+        session.organization_id = merge_organization_id(session.organization_id, entry.organization_id)
         session.received_at = received_at if session.received_at is None else max(session.received_at, received_at)
         for event in events:
             _fold_event(session.rows, _event_row(event, session.part, session.id, "telemetry", received_at))
@@ -1084,6 +1257,7 @@ class ClientSessionsPgRepository:
                 "owner_source": entry.owner.source if entry.owner else None,
                 "identity_id": entry.owner.identity_id if entry.owner else None,
                 "os_type": entry.os_type,
+                "organization_id": entry.organization_id,
                 "now": _utc(entry.received_at),
             }
             for (client, client_session_id), entry in sorted(creators.items())
@@ -1178,7 +1352,7 @@ class ClientSessionsPgRepository:
                     "select client_session_id, owner_user_id from client_sessions "
                     "where client = any(:clients) and client_session_id = any(:ids)"
                 ),
-                {"clients": ["claude_code", "codex"], "ids": ids},
+                {"clients": list(STORED_CLIENTS), "ids": ids},
             ).all()
         owners: dict[str, set[str | None]] = {}
         for client_session_id, owner in rows:
@@ -1239,7 +1413,8 @@ class ClientSessionsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select * from client_session_events where part = :part and session_id = :id "
+                        f"select {', '.join(_ROW_COLUMNS)} from client_session_events "
+                        "where part = :part and session_id = :id "
                         + ("and occurred_at >= :since " if since is not None else "")
                         + "order by occurred_at, rank, seq, event_key"
                     ),
@@ -1376,12 +1551,10 @@ class ClientSessionsPgRepository:
                 {"keys": keys},
             ).all()
             for row in sessions:
-                conn.execute(
-                    sa.text(
-                        "delete from client_session_events where part = :p and session_id = :sid and source = 'file'"
-                    ),
-                    {"p": row.part, "sid": row.id},
-                )
+                gone = conn.execute(_DELETE_FILE_ROWS, {"p": row.part, "sid": row.id}).scalars()
+                restored = [kept for kept in gone if kept is not None]
+                if restored:
+                    conn.execute(_RESTORE_TELEMETRY_ROWS, {"rows": _jsonb(restored)})
                 remaining = conn.execute(
                     sa.text("select count(*) from client_session_events where part = :p and session_id = :sid"),
                     {"p": row.part, "sid": row.id},
@@ -1430,25 +1603,23 @@ class ClientSessionsPgRepository:
             for row in sessions:
                 events = conn.execute(
                     sa.text(
-                        "select event_key, kind, tool_name, content, attrs from client_session_events "
-                        "where part = :p and session_id = :sid and (content is not null or jsonb_exists_any(attrs, :attrs))"
+                        "select event_key, kind, tool_name, content, attrs, telemetry_row from client_session_events "
+                        "where part = :p and session_id = :sid and (content is not null "
+                        "or jsonb_exists_any(attrs, :attrs) or telemetry_row is not null)"
                     ),
                     {"p": row.part, "sid": row.id, "attrs": list(_CONTENT_ATTRS)},
                 ).all()
                 for event in events:
                     content, attrs = _private_payload(event.kind, event.tool_name, event.content, event.attrs)
-                    if content == event.content and attrs == dict(event.attrs or {}):
+                    telemetry_row = _private_telemetry_row(event.telemetry_row)
+                    if (content, attrs, telemetry_row) == (event.content, dict(event.attrs or {}), event.telemetry_row):
                         continue
                     conn.execute(
-                        _with_attrs(
-                            sa.text(
-                                "update client_session_events set content = :content, attrs = :attrs "
-                                "where part = :part and session_id = :session_id and event_key = :event_key"
-                            )
-                        ),
+                        _SCRUB_EVENT,
                         {
                             "content": content,
                             "attrs": attrs,
+                            "telemetry_row": telemetry_row,
                             "part": row.part,
                             "session_id": row.id,
                             "event_key": event.event_key,
@@ -1686,8 +1857,9 @@ class ClientSessionsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select legacy_key, client, owner_user_id, owner_source, os_type from client_sessions "
-                        "where legacy_key = any(:keys)"
+                        "select s.legacy_key, s.client, s.owner_user_id, s.owner_source, s.os_type, s.identity_id, "
+                        "i.kind as identity_kind from client_sessions s "
+                        "left join client_identities i on i.id = s.identity_id where s.legacy_key = any(:keys)"
                     ),
                     {"keys": keys},
                 )
@@ -1863,11 +2035,12 @@ class ClientSessionsPgRepository:
             identities = (
                 conn.execute(
                     sa.text(
-                        "select i.id, i.kind, i.value, i.last_seen_at, count(*) as sessions "
+                        "select i.id, i.kind, i.value, i.last_seen_at, i.hint_user_email, i.hint_agnes_user, "
+                        "count(*) as sessions "
                         "from client_identities i join client_sessions s on s.identity_id = i.id "
                         "where i.user_id is null and s.owner_user_id is null "
                         "and s.last_received_at >= :since and s.last_received_at < :until "
-                        "group by i.id, i.kind, i.value, i.last_seen_at order by sessions desc, i.last_seen_at desc "
+                        "group by i.id order by sessions desc, i.last_seen_at desc "
                         "limit :limit"
                     ),
                     {"since": since, "until": until, "limit": limit},
@@ -1882,29 +2055,124 @@ class ClientSessionsPgRepository:
             "identities": [dict(row) for row in identities],
         }
 
-    def list_identities(self, *, unassigned_only: bool, limit: int) -> list[dict]:
+    def hint_accounts(self, emails: list[str], *, named: bool) -> list[dict]:
+        if not emails and not named:
+            return []
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions "
-                        "from client_identities i where (:all or i.user_id is null) "
-                        "order by i.last_seen_at desc, i.id limit :limit"
+                        "select id, email, name from users where active and kind = 'human' "
+                        "and (lower(email) = any(cast(:emails as varchar[])) or (:named and name is not null))"
                     ),
-                    {"all": not unassigned_only, "limit": limit},
+                    {"emails": emails, "named": named},
                 )
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+        return [dict(row) for row in rows]
+
+    def identities_to_announce(self, since: datetime, threshold: int, *, hints: bool) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        "select i.id from client_identities i join (select identity_id, count(*) as sessions "
+                        "from client_sessions where owner_user_id is null and last_received_at >= :since "
+                        "and identity_id is not null group by identity_id) s on s.identity_id = i.id "
+                        "where i.user_id is null and i.admin_notified_at is null and (s.sessions >= :threshold "
+                        "or (:hints and (i.hint_user_email is not null or i.hint_agnes_user is not null))) "
+                        "order by i.id"
+                    ),
+                    {"since": since, "threshold": threshold, "hints": hints},
+                ).scalars()
+            )
+
+    def announced_identities_waiting(self, since: datetime) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "select count(*) from client_identities i where i.user_id is null "
+                        "and i.admin_notified_at is not null and exists (select 1 from client_sessions s "
+                        "where s.identity_id = i.id and s.owner_user_id is null and s.last_received_at >= :since)"
+                    ),
+                    {"since": since},
+                ).scalar_one()
+            )
+
+    def mark_identities_announced(self, identity_ids: list[str]) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "update client_identities set admin_notified_at = now() "
+                    "where id = any(cast(:ids as varchar[])) and admin_notified_at is null"
+                ),
+                {"ids": identity_ids},
+            )
+
+    def list_identities(
+        self,
+        *,
+        unassigned_only: bool,
+        unassigned_sessions_only: bool = False,
+        limit: int,
+        after: tuple | None = None,
+        paged: bool = False,
+    ) -> tuple[list[dict], int | None]:
+        params: dict[str, Any] = {"all": not unassigned_only, "limit": limit}
+        scope = "where (:all or i.user_id is null)"
+        sessions = "(select count(*) from client_sessions s where s.identity_id = i.id) as sessions"
+        if not paged:
+            with self._engine.connect() as conn:
+                rows = (
+                    conn.execute(
+                        sa.text(
+                            f"select i.*, {sessions} from client_identities i {scope} "
+                            "order by i.last_seen_at desc, i.id limit :limit"
+                        ),
+                        params,
+                    )
+                    .mappings()
+                    .all()
+                )
+            return [dict(r) for r in rows], None
+        later = "i.last_seen_at < :ts or (i.last_seen_at = :ts and i.id > :id)"
+        if unassigned_sessions_only:
+            join, order = "join", "w.n desc, i.last_seen_at desc, i.id"
+            keyset = f"w.n < :n or (w.n = :n and ({later}))"
+            keys: tuple[str, ...] = ("n", "ts", "id")
+        else:
+            join, order, keyset, keys = "left join", "i.last_seen_at desc, i.id", later, ("ts", "id")
+        page_filter = ""
+        if after:
+            params.update(zip(keys, after, strict=True))
+            page_filter = f" and ({keyset})"
+        source = f"from client_identities i {join} ({_UNASSIGNED_SESSIONS}) w on w.identity_id = i.id {scope}"
+        with self._engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"select i.*, {sessions}, coalesce(w.n, 0) as unassigned_sessions "
+                        f"{source}{page_filter} order by {order} limit :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+            counted = source if unassigned_sessions_only else f"from client_identities i {scope}"
+            total = conn.execute(sa.text(f"select count(*) {counted}"), {"all": not unassigned_only}).scalar_one()
+        return [dict(r) for r in rows], int(total)
 
     def get_identity(self, identity_id: str) -> dict | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
-                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions "
-                        "from client_identities i where i.id = :id"
+                        "select i.*, c.sessions, c.unassigned_sessions from client_identities i, "
+                        "(select count(*) as sessions, count(*) filter (where owner_user_id is null) "
+                        "as unassigned_sessions from client_sessions where identity_id = :id) c where i.id = :id"
                     ),
                     {"id": identity_id},
                 )
@@ -1912,6 +2180,50 @@ class ClientSessionsPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def identity_batches(self, identity_id: str, *, since: date, limit: int) -> tuple[set[str], list[dict]]:
+        with self._engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            refs = list(
+                conn.execute(
+                    sa.text(
+                        "select id from client_sessions where identity_id = :id "
+                        "order by last_received_at desc, id limit :sessions"
+                    ),
+                    {"id": identity_id, "sessions": _CLAIM_SESSIONS},
+                ).scalars()
+            )
+            if not refs:
+                return set(), []
+            rows: list[dict] = []
+            day = datetime.now(UTC).date()
+            days = "received_on >= :day"
+            while day >= since and len(rows) < limit:
+                rows.extend(
+                    dict(row)
+                    for row in conn.execute(
+                        sa.text(
+                            f"select received_at, signal, body, session_refs from telemetry_batches where {days} "
+                            "and session_refs && cast(:refs as varchar[]) order by received_at desc, id desc "
+                            "limit :limit"
+                        ),
+                        {"day": day, "refs": refs, "limit": limit - len(rows)},
+                    ).mappings()
+                )
+                day -= timedelta(days=1)
+                days = "received_on = :day"
+            if not rows:
+                return set(), []
+            in_batches = sorted({ref for row in rows for ref in row.pop("session_refs") or ()})
+            session_ids = set(
+                conn.execute(
+                    sa.text(
+                        "select client_session_id from client_sessions where identity_id = :id "
+                        "and id = any(cast(:refs as varchar[]))"
+                    ),
+                    {"id": identity_id, "refs": in_batches},
+                ).scalars()
+            )
+        return session_ids, rows
 
     def assign_identity(self, identity_id: str, user_id: str, by_user_id: str) -> int | None:
         moved = self.assign_identity_sessions(identity_id, user_id, by_user_id)
@@ -1952,8 +2264,8 @@ class ClientSessionsPgRepository:
             _lock_identities(conn, [identity_id])
             found = conn.execute(
                 sa.text(
-                    "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
-                    "where id = :id returning id"
+                    "update client_identities set user_id = null, assigned_by = null, assigned_at = null, "
+                    "admin_notified_at = null where id = :id returning id"
                 ),
                 {"id": identity_id},
             ).first()
@@ -1989,6 +2301,27 @@ class ClientSessionsPgRepository:
             conn.execute(
                 sa.text("update client_identities set assigned_by = null where assigned_by = :u"), {"u": user_id}
             )
+            if email:
+                hinted = (
+                    conn.execute(
+                        sa.text(
+                            "update client_identities set hint_user_email = null, hint_agnes_user = null, "
+                            "hint_seen_at = null where hint_user_email = lower(:e) or hint_agnes_user = lower(:e) "
+                            "returning id"
+                        ),
+                        {"e": email.strip()},
+                    )
+                    .scalars()
+                    .all()
+                )
+                if hinted:
+                    conn.execute(
+                        sa.text(
+                            "delete from telemetry_batches where owner_user_id is null and session_refs && "
+                            "array(select id::varchar from client_sessions where identity_id = any(:ids))"
+                        ),
+                        {"ids": hinted},
+                    )
             personal = _email_identities(conn, email) if email else []
             if personal:
                 conn.execute(
@@ -2019,6 +2352,14 @@ class ClientSessionsPgRepository:
         if retention_days <= 0:
             return 0
         cutoff = _utc(now) - timedelta(days=retention_days)
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "update client_identities set hint_user_email = null, hint_agnes_user = null, "
+                    "hint_seen_at = null where hint_seen_at < :cutoff"
+                ),
+                {"cutoff": cutoff},
+            )
         with self._engine.connect() as conn:
             months = conn.execute(
                 sa.text("select distinct part from client_sessions where last_received_at < :cutoff order by part"),

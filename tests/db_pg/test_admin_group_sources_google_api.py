@@ -6,6 +6,7 @@ import pytest
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from google.auth.exceptions import TransportError
 from googleapiclient.errors import HttpError
 
 from tests.db_pg._parity_sweep_util import build_seeded_client
@@ -42,6 +43,7 @@ class _Service:
         self.groups_list = groups or []
         self.status = status
         self.users = []
+        self.refusal = None
 
     def groups(self):
         return self
@@ -51,6 +53,8 @@ class _Service:
         return self
 
     def execute(self):
+        if self.refusal:
+            raise self.refusal
         if self.status:
             raise HttpError(_Resp(self.status), b"{}")
         return {"groups": [{"email": e} for e in self.groups_list]}
@@ -147,6 +151,13 @@ def test_probe_reports_prefix_match_and_error_codes(env):
         service.status = status
         assert client.post(f"{BASE}/test", json={}, headers=_h(admin_token)).json()["error_code"] == code
     service.status = None
+    service.refusal = TransportError(
+        "Error calling the IAM signBlob API: {}".format(json.dumps({"error": {"status": "PERMISSION_DENIED"}}).encode())
+    )
+    refused = client.post(f"{BASE}/test", json={}, headers=_h(admin_token)).json()
+    assert refused["error_code"] == "signing_not_granted"
+    assert SA_EMAIL in refused["hint"] and "Service Account Token Creator" in refused["hint"]
+    service.refusal = None
 
 
 def test_turn_on_needs_a_passing_probe_and_turn_off_purges_memberships(env):

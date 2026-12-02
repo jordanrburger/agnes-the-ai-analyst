@@ -35,11 +35,35 @@ is *for* (see ``migrations/versions/0084_fact_alias_sources.py``).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from threading import Lock
 from typing import Any, Dict, List
 from uuid import uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
+
+from src.repositories.document_reader_access_pg import document_reader_collection_lock_key
+
+_FOLD_SESSION = Lock()
+
+
+@contextmanager
+def _session_lock(conn: Connection, key: str, *, shared: bool = False) -> Iterator[bool]:
+    suffix = "_shared" if shared else ""
+    params = {"key": key}
+    acquired = bool(conn.scalar(sa.text(f"SELECT pg_try_advisory_lock{suffix}(hashtextextended(:key, 0))"), params))
+    conn.commit()
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            conn.execute(sa.text(f"SELECT pg_advisory_unlock{suffix}(hashtextextended(:key, 0))"), params)
+            conn.commit()
+
+from src.search import collection_mirror
+from src.search.index_mirror import mirror_safely
 
 
 class ConsolidationConflict(RuntimeError):
@@ -59,6 +83,28 @@ class SharePointCollectionConsolidationPgRepository:
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+
+    @contextmanager
+    def fold_lock(self) -> Iterator[Connection | None]:
+        from src.db_pg import create_pg_engine
+
+        if not _FOLD_SESSION.acquire(blocking=False):
+            yield None
+            return
+        try:
+            engine = create_pg_engine(self._engine.url, poolclass=sa.pool.NullPool, connect_args={"connect_timeout": 5})
+            try:
+                with engine.connect() as conn, _session_lock(conn, "sharepoint-collection-fold") as acquired:
+                    yield conn if acquired else None
+            finally:
+                engine.dispose()
+        finally:
+            _FOLD_SESSION.release()
+
+    @contextmanager
+    def destination_lock(self, conn: Connection, target_id: str) -> Iterator[bool]:
+        with _session_lock(conn, document_reader_collection_lock_key(target_id), shared=True) as acquired:
+            yield acquired
 
     def preview(self, collection_ids: List[str]) -> List[Dict[str, Any]]:
         """One row per LIVE collection in ``collection_ids``: ``{id, name,
@@ -95,7 +141,8 @@ class SharePointCollectionConsolidationPgRepository:
         soft-delete the emptied sources — all in ONE transaction.
 
         Raises :class:`ConsolidationConflict` (transaction rolled back in
-        full, nothing applied) when the merge would collide on
+        full, nothing applied) when a collection is reserved for a document
+        source, its reservation is being changed, or the merge would collide on
         ``corpus_files.path`` or ``corpus_file_sources.(corpus_id,
         source_stable_id)`` — checked BEFORE any row is touched.
 
@@ -103,8 +150,25 @@ class SharePointCollectionConsolidationPgRepository:
         only — the route's response, not a dry run; call :meth:`preview` for
         that).
         """
-        all_ids = [*source_ids, target_id]
+        all_ids = sorted({*source_ids, target_id})
         with self._engine.begin() as conn:
+            for collection_id in all_ids:
+                acquired = conn.scalar(
+                    sa.text("SELECT pg_try_advisory_xact_lock_shared(hashtextextended(:key, 0))"),
+                    {"key": document_reader_collection_lock_key(collection_id)},
+                )
+                if not acquired:
+                    raise ConsolidationConflict("document_source_collections.collection_id", [collection_id])
+            reserved_ids = conn.scalars(
+                sa.text(
+                    "SELECT collection_id FROM document_source_collections "
+                    "WHERE collection_id = ANY(:ids) ORDER BY collection_id LIMIT 20"
+                ),
+                {"ids": all_ids},
+            ).all()
+            if reserved_ids:
+                raise ConsolidationConflict("document_source_collections.collection_id", list(reserved_ids))
+
             live_ids = (
                 conn.execute(
                     sa.text(
@@ -163,6 +227,12 @@ class SharePointCollectionConsolidationPgRepository:
                     {"target": target_id, "sources": source_ids},
                 ).rowcount
                 or 0
+            )
+            mirror_safely(
+                conn,
+                "the collection chunks",
+                lambda: collection_mirror.move_corpora(conn, source_ids, target_id),
+                removal=True,
             )
             sources_moved = (
                 conn.execute(

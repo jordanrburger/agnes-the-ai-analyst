@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import OperationalError
 
@@ -16,6 +16,7 @@ from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
 from src.workflows import reconcile as reconcile_rules
 from src.workflows.engine import console
+from src.workflows.engine import rerun as engine_rerun
 from src.workflows.engine import runs as engine_runs
 from src.workflows.engine.runs import RunRefused
 
@@ -29,11 +30,29 @@ router = APIRouter(tags=["workflows"], dependencies=[Depends(require_artifacts)]
 _require_manage = require_artifact_level("manage")
 
 
+def _manage_or_deputy(request: Request, artifact_id: str = Path(), user: Any = Depends(get_current_user)):
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.repositories import artifacts_repo
+
+    try:
+        return _require_manage(request, artifact_id, user)
+    except HTTPException:
+        if isinstance(user, PRINCIPAL_TYPES) or not engine_runs.deputy_of(artifact_id, human_id(user)):
+            raise
+    artifact = artifacts_repo().get(artifact_id)
+    return user, artifact, pub_access.effective_level(user, artifact)
+
+
 class RunStart(BaseModel):
     idempotency_key: str | None = Field(
         default=None,
         max_length=200,
         description="Send the same key again to get the same run back instead of starting another.",
+    )
+    expected_activation_id: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Refuse with version_changed if the active activation is another one.",
     )
 
 
@@ -57,7 +76,14 @@ class TestRunStart(RunStart):
     expected_activation_id: str | None = Field(
         default=None,
         max_length=100,
-        description="With replay_run_id: refuse with version_changed if the active activation is another one.",
+        description="Refuse with version_changed if the active activation is another one. Not combined with "
+        "from_step, seed_run_id or version.",
+    )
+    version: int | None = Field(
+        default=None,
+        ge=1,
+        description="A saved version to test instead of the active one. Its readiness check must show no problem "
+        "except the data-sharing acknowledgements. Not combined with from_step, seed_run_id or replay_run_id.",
     )
 
 
@@ -74,27 +100,40 @@ class RunOut(BaseModel):
     parent_run_id: str | None = None
     replayed_from_run_id: str | None = None
     replay_context: dict[str, Any] | None = None
+    rerun_of_run_id: str | None = Field(
+        default=None, description="For a run started with Run again from the failed step: the failed run it continues."
+    )
     error: str | None = None
+    error_code: str | None = Field(
+        default=None, description="The code of the error that ended the run failed or blocked, for support."
+    )
     cancel_requested_at: datetime | None = None
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
     created: bool | None = None
+    started_from: Literal["jira"] | None = Field(
+        default=None, description="For a run a webhook started: jira when a new Jira issue started it."
+    )
 
 
-class RunBudgetOut(BaseModel):
-    accounted_usd: str
-    settled_usd: str
-    reserved_usd: str
-    includes_reserved: bool
+class RunCostOut(BaseModel):
+    usd: str = Field(description="What the run has cost so far: the settled cost of its steps and nested runs.")
+    final: bool = Field(
+        description="False while a step is still running or its cost is not known yet; the amount can still grow."
+    )
 
 
 class RunConsoleOut(RunOut):
     initiator_name: str | None = None
+    failure_reason: str | None = Field(
+        default=None,
+        description="For a failed run: why it failed in plain words, never the raw error.",
+    )
     definition_version: int | None = Field(
         default=None, description="The saved version of the workflow this run's activation ran."
     )
-    budget: RunBudgetOut | None = None
+    cost: RunCostOut | None = None
 
 
 class RunNextScheduleOut(BaseModel):
@@ -112,7 +151,7 @@ class RunsSummaryOut(BaseModel):
     steps_executed: int
     total_usd: str
     average_usd: str | None = None
-    includes_reserved: bool
+    cost_final: bool
     has_runs: bool
     since: datetime
     until: datetime
@@ -134,12 +173,43 @@ class ProgressOut(BaseModel):
     current: list[str]
 
 
+class RerunProblemOut(BaseModel):
+    code: str
+    message: str
+
+
+class RerunStateOut(BaseModel):
+    run_id: str | None = Field(default=None, description="The run that already ran this one again, if any.")
+    allowed: bool = Field(description="Whether you may run it again: the workflow's owner or an active deputy.")
+    problem: RerunProblemOut | None = Field(
+        default=None, description="Why it cannot be run again now; null when it can (or already was)."
+    )
+    takes_over: list[str] = Field(
+        default_factory=list,
+        description="Ids of this run's steps that succeeded: a rerun takes their outputs and does not run or "
+        "approve them again.",
+    )
+
+
+class JobRunRefOut(BaseModel):
+    app_slug: str
+    app_name: str
+    job_name: str
+    job_run_id: str
+    status: str | None = Field(
+        default=None, description="The job run's status now; null once the app no longer keeps the run."
+    )
+    summary: str | None = Field(default=None, description="The last line the job run printed.")
+    exit_code: int | None = None
+    href: str = Field(description="The app's page, opened on this job run while the app keeps it.")
+
+
 class RunConsoleDetailOut(BaseModel):
     initiator_name: str | None = None
     progress: ProgressOut
     activity: list[ActivityOut]
     activity_truncated: bool = False
-    budget: RunBudgetOut
+    cost: RunCostOut
     definition_version: int | None = None
     definition: dict[str, Any] | None = None
     blocked_checks: list[WorkflowCheckOut] = Field(
@@ -150,12 +220,34 @@ class RunConsoleDetailOut(BaseModel):
         default_factory=dict,
         description="Per call step of this run's own pinned definition: where the workflow takes each input from.",
     )
+    job_runs: dict[str, JobRunRefOut] = Field(
+        default_factory=dict,
+        description="Per step run id: the service app job a live app.run_job step started, and where to open it.",
+    )
+    version_test: bool = Field(
+        default=False, description="True for a test run of a saved version that was not active when it started."
+    )
+    disclosure_not_acknowledged: list[str] = Field(
+        default_factory=list,
+        description="For a test run of a version that was not active: the data-sharing sentences an activation "
+        "would ask the owner to acknowledge. Nothing was acknowledged; the run only simulated those writes.",
+    )
+    rerun: RerunStateOut | None = Field(
+        default=None, description="For a failed live run: whether it can be run again from its failed step."
+    )
 
 
 class RunDetailOut(BaseModel):
     run: RunOut
     runs: list[dict[str, Any]]
-    steps: list[dict[str, Any]]
+    steps: list[dict[str, Any]] = Field(
+        description="The run's steps. A step an approval stopped or decided carries `approval`: "
+        "`{outcome, decided_via, decided_by_name, agent_slug, reason, decided_at}`; outcome is approved, denied, "
+        "expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data "
+        "carries `data_reads`, every query, search and read its agent ran in order "
+        "(`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and "
+        "`data_limits` `{queries, rows, queries_used, rows_used}`."
+    )
     invocations: list[dict[str, Any]]
     paths: dict[str, Any]
     reduced: bool = Field(
@@ -164,8 +256,26 @@ class RunDetailOut(BaseModel):
     )
 
 
+class RunJobOut(BaseModel):
+    status: Literal["queued", "running"] = Field(
+        description="queued: it waits for its next wake; running: a tick runs now."
+    )
+    due_at: datetime | None = Field(
+        default=None, description="When a queued run is woken next; empty when it is due now or running."
+    )
+    attempts: int = Field(description="Ticks of this job that ended without handing the run back to the queue.")
+    max_attempts: int
+    last_error: str | None = None
+    queued_at: datetime
+
+
 class RunDetailConsoleOut(RunDetailOut):
     console: RunConsoleDetailOut | None = None
+    job: RunJobOut | None = Field(
+        default=None,
+        description="The queue job that drives this open run. Empty for a run that ended, or for one the next "
+        "workflow sweep queues again.",
+    )
 
 
 class ReconcileBody(BaseModel):
@@ -189,8 +299,25 @@ class CancelOut(BaseModel):
     already_finished: bool
 
 
+class RerunStepOut(BaseModel):
+    step_path: str
+    branch: str
+    iteration: int
+
+
+class RerunOut(RunOut):
+    takes_over: list[RerunStepOut] = Field(
+        default_factory=list,
+        description="The steps of the failed run that succeeded: the new run takes their outputs and does not run "
+        "or approve them again.",
+    )
+
+
 def _refused(exc: RunRefused) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message})
+    detail = {"error": exc.code, "message": exc.message}
+    if exc.run_id is not None:
+        detail["run_id"] = exc.run_id
+    return HTTPException(status_code=exc.status, detail=detail)
 
 
 @router.post("/api/workflows/{artifact_id}/runs", status_code=201, response_model=RunOut)
@@ -208,6 +335,7 @@ def start_run(
             artifact_id=pub["id"],
             idempotency_key=(body.idempotency_key if body else None),
             principal=user,
+            expected_activation_id=(body.expected_activation_id if body else None),
         )
     except RunRefused as exc:
         raise _refused(exc) from exc
@@ -226,7 +354,7 @@ def start_test_run(
     ctx: Any = Depends(_require_manage),
     _enabled: None = Depends(require_workflows_surface),
 ) -> dict:
-    """Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input."""
+    """Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input; with version it tests that saved version. A test reads with the owner's access, so an Editor tests only a version the owner saved or one that was activated (`403 owner_must_test` otherwise)."""
     user, pub, _level = ctx
     pub_access.require_person(user)
     request = body or TestRunStart()
@@ -241,6 +369,7 @@ def start_test_run(
             input_value=request.input,
             replay_run_id=request.replay_run_id,
             expected_activation_id=request.expected_activation_id,
+            version_number=request.version,
         )
     except RunRefused as exc:
         raise _refused(exc) from exc
@@ -253,6 +382,7 @@ def start_test_run(
             "from_step": request.from_step,
             "seed_run_id": request.seed_run_id,
             "replay_run_id": request.replay_run_id,
+            "version": request.version,
             "created": run["created"],
         },
     )
@@ -360,9 +490,9 @@ def list_runs(
         default=None, ge=1, le=2147483647, description="Only runs whose activation ran this saved version."
     ),
     flt: RunFilter = Depends(),
-    ctx: Any = Depends(_require_manage),
+    ctx: Any = Depends(_manage_or_deputy),
 ) -> dict:
-    """The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor sees them; stays available when workflows are turned off."""
+    """The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor or an active deputy sees them; stays available when workflows are turned off."""
     from app.instance_config import get_agent_workflows_works
 
     user, pub, _level = ctx
@@ -379,6 +509,7 @@ def list_runs(
         mode=flt.mode,
         definition_version=definition_version if versioned else None,
     )
+    rows = [row | {"failure_reason": failure_reason(row)} for row in rows]
     return {
         "data": rows if versioned else [row | {"definition_version": None} for row in rows],
         "next_schedule": console.next_schedule(pub["id"]),
@@ -399,7 +530,7 @@ def list_runs(
 def runs_summary(
     artifact_id: str,
     flt: RunFilter = Depends(),
-    ctx: Any = Depends(_require_manage),
+    ctx: Any = Depends(_manage_or_deputy),
     _enabled: None = Depends(require_workflows_surface),
 ) -> dict:
     """Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included."""
@@ -419,13 +550,132 @@ def runs_summary(
 
 @router.get("/api/workflow-runs/{run_id}", response_model=RunDetailConsoleOut)
 def show_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
-    """One run: its steps, nested runs, every attempt and receipt, and which paths it exercised."""
+    """One run: its steps, nested runs, every attempt and receipt, and which paths it exercised. An Editor, the person who started it or an active deputy may open it; a deputy who cannot read the workflow gets no definition."""
     try:
         result = engine_runs.inspect_run(user=user, caller_user_id=human_id(user), run_id=run_id)
     except RunRefused as exc:
         raise _refused(exc) from exc
     _add_blocked_checks(result, user)
+    _add_step_approvals(result)
+    _add_waits_for(result, human_id(user))
+    _add_data_reads(result)
+    _add_job(result)
     return result
+
+
+_FAILURE_BY_CODE = {
+    "run_time_limit": "It ran past its time limit.",
+    "authority_unavailable": "The owner's access it needs was not available.",
+    "not_authorized": "The owner no longer had the access it needs.",
+    "workflow_paused": "The workflow was paused.",
+    "feature_disabled": "Workflows were switched off.",
+    "job_link_irreconcilable": "Agnes lost track of the job it started.",
+    "job_stop_unconfirmed": "A job it started could not be confirmed stopped.",
+    "step_network_unavailable": "A network a step needs was not reachable.",
+    "ticks_lost": "Agnes stopped while working on it three times in a row.",
+    "blocked_too_long": "It stayed blocked for too long.",
+    "not_sent": "An email or an update to a connected tool did not go out after 4 tries.",
+    "nested_version_moved": "The nested workflow it runs now has another active version.",
+    "step_budget_reached": "It reached its budget.",
+    "step_data_empty": "An agent step found nothing in its data.",
+    "session_cap_wait": "No agent session was free in time: the owner's limit of sessions at once stayed full.",
+}
+
+
+def failure_reason(run: dict) -> str | None:
+    if run.get("state") != "failed":
+        return None
+    code = run.get("error_code")
+    if code in _FAILURE_BY_CODE:
+        return _FAILURE_BY_CODE[code]
+    error = run.get("error") or ""
+    if "approval denied" in error:
+        return "An approval was refused."
+    if "approval expired" in error:
+        return "An approval ran out."
+    if error.startswith("the engine could not process"):
+        return "Agnes could not process the run."
+    return "A step failed."
+
+
+def _approval_outcome(row: dict) -> str:
+    if row["state"] == "denied" and (
+        row.get("decision_code") == "approver_unavailable"
+        or (row.get("decision_reason") or "").startswith("the approver could not answer")
+    ):
+        return "unavailable"
+    return {"denied": "denied", "expired": "expired"}.get(row["state"], "approved")
+
+
+def _add_step_approvals(result: dict) -> None:
+    from src.repositories import workflow_approvals_repo
+
+    steps = result.get("steps") or []
+    if not steps or result.get("reduced"):
+        return
+    latest: dict[str, dict] = {}
+    for row in workflow_approvals_repo().decisions_for_root(result["run"]["id"]):
+        latest[row["step_run_id"]] = {
+            "outcome": _approval_outcome(row),
+            "decided_via": row["decided_via"],
+            "decided_by_name": row["decided_by_name"],
+            "agent_slug": row["agent_slug"],
+            "reason": row["decision_reason"],
+            "decided_at": row["decided_at"],
+        }
+    for step in steps:
+        step["approval"] = latest.get(step["id"])
+
+
+def _add_waits_for(result: dict, caller: str | None) -> None:
+    from src.workflows.step_waits import add_waits_for
+
+    steps = result.get("steps") or []
+    if steps and not result.get("reduced"):
+        add_waits_for(steps, caller)
+
+
+def _add_data_reads(result: dict) -> None:
+    from src.repositories import agent_runs_repo, workflow_engine_repo, workflow_runs_repo
+    from src.workflows import definition_view as view
+    from src.workflows import step_data
+
+    steps = [s for s in result.get("steps") or [] if s.get("agent_run_id")]
+    if not steps or result.get("reduced"):
+        return
+    definitions: dict[str, dict] = {}
+    for step in steps:
+        run_id = str(step.get("run_id") or "")
+        if run_id not in definitions:
+            run = workflow_runs_repo().get(run_id) or {}
+            row = workflow_engine_repo().definition_for(run["activation_id"]) if run.get("activation_id") else None
+            definitions[run_id] = (row or {}).get("definition") or {}
+        body = view.step_body(definitions[run_id], str(step.get("step_path") or "").rsplit("/", 1)[-1]) or {}
+        if step_data.declared(body) is None:
+            continue
+        agent_run = agent_runs_repo().get(str(step["agent_run_id"]))
+        shown = step_data.run_view((agent_run or {}).get("outcome_json"), step_data.limits(body))
+        if shown is not None:
+            step.update(shown)
+
+
+def _add_job(result: dict) -> None:
+    from src.repositories import workflow_engine_repo
+
+    run = result.get("run") or {}
+    if result.get("reduced") or run.get("parent_run_id") or not run.get("id"):
+        return
+    job = workflow_engine_repo().run_job(run["id"])
+    if job is None:
+        return
+    result["job"] = {
+        "status": job["status"],
+        "due_at": job["due_at"],
+        "attempts": int(job.get("attempts") or 0),
+        "max_attempts": int(job.get("max_attempts") or 0),
+        "last_error": (job.get("error") or "")[:200] or None,
+        "queued_at": job["created_at"],
+    }
 
 
 def _add_blocked_checks(result: dict, user: Any) -> None:
@@ -465,6 +715,31 @@ def cancel_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
     return result
 
 
+@router.post("/api/workflow-runs/{run_id}/rerun", status_code=201, response_model=RerunOut)
+def rerun_failed_run(
+    run_id: str,
+    user: Any = Depends(get_current_user),
+    _enabled: None = Depends(require_workflows_surface),
+) -> dict:
+    """Run a failed live run again from its failed step: a new live run takes over every step that succeeded, without approving it again, and runs the rest. The workflow's owner or an active deputy; once per run."""
+    pub_access.require_person(user)
+    try:
+        result = engine_rerun.start_rerun(user=user, caller_user_id=human_id(user), run_id=run_id)
+    except RunRefused as exc:
+        raise _refused(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="workflow.run.rerun",
+        resource=result["id"],
+        params={
+            "artifact_id": result["artifact_id"],
+            "rerun_of_run_id": run_id,
+            "taken_over": len(result["takes_over"]),
+        },
+    )
+    return result
+
+
 @router.post("/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile", response_model=ReconcileOut)
 def reconcile_invocation(
     run_id: str, invocation_id: str, body: ReconcileBody, user: Any = Depends(require_person_credential)
@@ -473,7 +748,12 @@ def reconcile_invocation(
     person = human_id(user)
     try:
         result = reconcile_rules.reconcile_invocation(
-            user_id=person, run_id=run_id, invocation_id=invocation_id, outcome=body.outcome, note=body.note
+            user_id=person,
+            run_id=run_id,
+            invocation_id=invocation_id,
+            outcome=body.outcome,
+            note=body.note,
+            principal=user,
         )
     except reconcile_rules.ReconcileRefused as exc:
         raise HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message}) from exc

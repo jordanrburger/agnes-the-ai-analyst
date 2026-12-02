@@ -67,6 +67,7 @@ def project_index(
                 "summary": str(member.get("summary") or "")[:2000] or None,
                 "cover_url": member.get("cover_url"),
                 "cover_source": member.get("cover_source"),
+                **({"thumb": member["thumb"]} if "thumb" in member else {}),
                 "updated_at": member.get("updated_at"),
                 "group_label": label,
             }

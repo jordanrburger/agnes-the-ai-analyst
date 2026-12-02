@@ -299,9 +299,7 @@ def run_llm_review(
         submitter_id = sub.get("submitter_id")
         claimed_at = sub.get("updated_at")
         earlier = (
-            subs_repo.recent_reviews(entity_id, exclude_id=submission_id, limit=_HINT_HISTORY)
-            if entity_id and llm_review.review_gates_enabled()
-            else []
+            subs_repo.recent_reviews(entity_id, exclude_id=submission_id, limit=_HINT_HISTORY) if entity_id else []
         )
 
         if precheck_verdict is not None and not precheck_verdict.get("error"):

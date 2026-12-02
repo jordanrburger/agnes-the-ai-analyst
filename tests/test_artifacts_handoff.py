@@ -435,7 +435,7 @@ def test_the_reader_session_never_outlives_the_main_session(hosts):
     cookie = verify_token(reader.cookies[VIEWER_COOKIE])
     main = verify_token(hosts["token"])
     assert cookie["exp"] <= main["exp"]
-    assert cookie["org"] == {"k": "session", "iat": main["iat"], "exp": main["exp"]}
+    assert cookie["org"] == {"k": "session", "iat": main["iat"], "exp": main["exp"], "person": True}
 
 
 # -- __Host- cookies: a sibling subdomain cannot plant a reader-host cookie ------
@@ -488,6 +488,13 @@ def test_bare_cookie_names_still_work_over_plain_http(
     assert any(h.startswith("pub_hs=") for h in _cookie_headers(first))
 
 
+def _ensure_chat_session(session_id: str, email: str) -> None:
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    chat_session_repo().create_session(user_email=email, surface=Surface.WEB, session_id=session_id)
+
+
 @pytest.mark.parametrize("scope", ["chat", "mcp-oauth"])
 def test_a_chat_session_credential_gets_no_reader_session(hosts, scope):
     from app.auth.jwt import create_access_token
@@ -495,6 +502,8 @@ def test_a_chat_session_credential_gets_no_reader_session(hosts, scope):
     reader = hosts["reader"]
     reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
     from tests.helpers.auth import mint_mcp_oauth_token
+
+    _ensure_chat_session("chat_x", "analyst@test.com")
 
     if scope == "mcp-oauth":
         sandbox_token = mint_mcp_oauth_token("analyst1", "analyst@test.com", chat_session_id="chat_x")

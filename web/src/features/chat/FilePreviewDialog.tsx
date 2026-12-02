@@ -1,15 +1,16 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { DialogShell } from '../../patterns/DialogShell'
-import { StateView } from '../../patterns'
+import { LoadFailed, StateView } from '../../patterns'
 import type { FilePreview } from './api'
 import { FilePreviewBody, previewNote } from './FilePreviewBody'
 import { followDownload, type PreviewTarget } from './sessionFiles'
 import { sessionFetch } from '../../api/sessionExpiry'
+import { ApiError } from '../../api/errors'
 
 export const loadPreview = async (url: string): Promise<FilePreview> => {
   const response = await sessionFetch(url, { credentials: 'same-origin' })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  if (!response.ok) throw new ApiError(`HTTP ${response.status}`, response.status)
   return response.json()
 }
 
@@ -57,9 +58,9 @@ export const FilePreviewDialog = ({
       }
     >
       {preview.isPending ? (
-        <StateView state="loading" message="Loading preview…" />
+        <StateView state="loading" message="Loading the preview…" />
       ) : preview.isError ? (
-        <StateView state="failed" message="The preview could not be loaded." />
+        <LoadFailed what="the preview" query={preview} />
       ) : (
         <FilePreviewBody data={preview.data} name={target.filename} />
       )}

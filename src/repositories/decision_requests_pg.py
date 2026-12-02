@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 from collections.abc import Callable, Iterable, Sequence
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -27,6 +28,7 @@ ORIGIN_DECISION_REVIEW = "decision_review"
 ORIGIN_MEMORY_CONFLICT = "memory_conflict"
 VIAS = ("web", "cli", "mcp", "chat")
 TEXT_FIELDS = frozenset({"context", "readings"})
+CONTEXT_MAX = 4000
 SCOPES = ("mine", "routed", "all")
 _FILE_RETRIES = 3
 
@@ -103,6 +105,27 @@ class DecisionRequestsPgRepository:
     def get(self, request_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return self._one(conn, request_id)
+
+    def memory_conflicts(
+        self,
+        *,
+        statuses: Sequence[str],
+        since: datetime | None,
+        limit: int,
+        until: datetime | None = None,
+        by_settled: bool = False,
+    ) -> list[dict[str, Any]]:
+        t = self._t
+        settled = sa.func.coalesce(t.c.decided_at, t.c.closed_at, t.c.updated_at)
+        moment = settled if by_settled else t.c.requested_at
+        stmt = sa.select(t).where(t.c.origin == ORIGIN_MEMORY_CONFLICT, t.c.status.in_(list(statuses)))
+        if since is not None:
+            stmt = stmt.where(settled >= since)
+        if until is not None:
+            stmt = stmt.where(moment <= until)
+        stmt = stmt.order_by(moment.desc(), t.c.id).limit(limit)
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
 
     def find_open_for_key(self, question_key: str) -> dict[str, Any] | None:
         stmt = sa.select(self._t).where(self._t.c.question_key == question_key, self._t.c.status == OPEN)
@@ -218,6 +241,7 @@ class DecisionRequestsPgRepository:
         reach_domain_ids: Iterable[str] | None = None,
         reach_domainless: bool = True,
         requester_unrestricted: bool = True,
+        passed_first: bool = False,
     ) -> list[dict[str, Any]]:
         t = self._t
         stmt = sa.select(t).where(t.c.status.in_(list(statuses)))
@@ -246,7 +270,10 @@ class DecisionRequestsPgRepository:
                 stmt = stmt.where(t.c.domain_id.in_(sorted(owned_domain_ids)))
             elif scope == "all" and owned_domain_ids is not None:
                 return []
-        stmt = stmt.order_by(t.c.requested_at.desc(), t.c.id).limit(limit).offset(offset)
+        order = [t.c.requested_at.desc(), t.c.id]
+        if scope == "routed" and passed_first:
+            order.insert(0, t.c.passed_at.is_(None))
+        stmt = stmt.order_by(*order).limit(limit).offset(offset)
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
@@ -262,6 +289,32 @@ class DecisionRequestsPgRepository:
         with self._engine.begin() as conn:
             row = self._require(conn, request_id, OPEN)
             return self._update(conn, request_id, **values) if values else row
+
+    def hand_off(self, request_id: str, *, domain_id: str, user_id: str, reason: str) -> tuple[dict[str, Any], bool]:
+        with self._engine.begin() as conn:
+            request = self._require(conn, request_id, OPEN)
+            values: dict[str, Any] = {}
+            moved = request["domain_id"] is None
+            if moved:
+                if request["pending_decision_id"] is not None:
+                    raise RequestStateError("decision_pending")
+                values["domain_id"] = domain_id
+            elif request["domain_id"] != domain_id:
+                raise RequestStateError("request_routed_elsewhere")
+            context = request["context"] or ""
+            if reason not in context:
+                values["context"] = (f"{context}\n\n{reason}" if context else reason)[:CONTEXT_MAX]
+            if request["passed_at"] is None:
+                values.update(passed_by=user_id, passed_at=sa.func.now())
+            return (self._update(conn, request_id, **values) if values else request), moved
+
+    def passed_question_keys(self) -> set[str]:
+        t = self._t
+        stmt = sa.select(t.c.question_key).where(
+            t.c.status == OPEN, t.c.origin == ORIGIN_OPEN_QUESTION, t.c.passed_at.is_not(None)
+        )
+        with self._engine.connect() as conn:
+            return {str(k) for k in conn.execute(stmt).scalars()}
 
     def move(self, request_id: str, domain_id: str | None) -> dict[str, Any]:
         with self._engine.begin() as conn:
@@ -370,6 +423,17 @@ class DecisionRequestsPgRepository:
             )
             .with_for_update()
         )
+
+    def memory_conflict_for(self, proposal_id: str) -> dict[str, Any] | None:
+        stmt = (
+            sa.select(self._t)
+            .where(self._t.c.origin == ORIGIN_MEMORY_CONFLICT, self._t.c.origin_ref == proposal_id)
+            .order_by(sa.case((self._t.c.status == OPEN, 0), else_=1), self._t.c.created_at.desc())
+            .limit(1)
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).mappings().first()
+            return dict(row) if row else None
 
     def close_memory_conflict(
         self, conn: Connection, proposal_id: str, *, actor_id: str | None, note: str

@@ -69,6 +69,11 @@ def classify_error_reason(
     return _TYPE_REASONS.get(error_type or "") or _STATUS_REASONS.get(http_status or 0) or "other"
 
 
+def exception_message(exc: BaseException) -> str:
+    message = getattr(exc, "message", None)
+    return message if isinstance(message, str) else str(exc)
+
+
 def describe_exception(exc: BaseException, *, error_type: str | None = None) -> tuple[int | None, str]:
     chain: list[BaseException] = []
     current: BaseException | None = exc
@@ -79,12 +84,7 @@ def describe_exception(exc: BaseException, *, error_type: str | None = None) -> 
         (status for link in chain if isinstance(status := getattr(link, "status_code", None), int)), None
     )
     reasons = (
-        classify_error_reason(
-            message if isinstance(message := getattr(link, "message", None), str) else str(link),
-            http_status=http_status,
-            error_type=error_type,
-        )
-        for link in chain
+        classify_error_reason(exception_message(link), http_status=http_status, error_type=error_type) for link in chain
     )
     return http_status, next((reason for reason in reasons if reason != "other"), "other")
 
@@ -96,4 +96,4 @@ def exception_reason(exc: BaseException, error_type: str | None) -> tuple[int | 
     return describe_exception(exc, error_type=error_type)
 
 
-__all__ = ["REASONS", "classify_error_reason", "describe_exception", "exception_reason"]
+__all__ = ["REASONS", "classify_error_reason", "describe_exception", "exception_message", "exception_reason"]

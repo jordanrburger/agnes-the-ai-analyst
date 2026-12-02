@@ -2,8 +2,10 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { IndexPage, ResourceName, type Column, type IndexGrouping } from '../../patterns'
 import type { FacetSelection } from '../../patterns/facets'
+import { autopilotOn } from '../../features/improvement/autopilot'
 import { knowledgeNav } from '../../features/knowledge/KnowledgeNav'
 import {
+  HELD_GROUP,
   REVIEW_GROUPS,
   useReviewItems,
   type ReviewGroup,
@@ -11,6 +13,7 @@ import {
 } from '../../features/knowledge/reviewItems'
 import { StackedStatus, statusColumn, type ColumnMark } from '../../features/knowledge/columns'
 import { knowledgeHeader } from '../../features/knowledge/tabs'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export const Route = createFileRoute('/knowledge/review')({
   component: ReviewRoute,
@@ -35,14 +38,19 @@ const LABEL = Object.fromEntries(REVIEW_GROUPS.map((g) => [g.id, g.label])) as R
   ReviewGroup,
   string
 >
-const HINT: Record<string, string> = Object.fromEntries(REVIEW_GROUPS.map((g) => [g.label, g.hint]))
-const ORDER = REVIEW_GROUPS.map((g) => g.label)
+const HINT: Record<string, string> = Object.fromEntries([
+  ...REVIEW_GROUPS.map((g) => [g.label, g.hint]),
+  [HELD_GROUP.label, HELD_GROUP.hint],
+])
+const ORDER = [...REVIEW_GROUPS.map((g) => g.label), HELD_GROUP.label]
+const groupLabel = (group: ReviewGroup) =>
+  group === 'learned' && autopilotOn() ? HELD_GROUP.label : LABEL[group]
 
 const GROUPINGS: readonly IndexGrouping<ReviewItem>[] = [
   {
     id: 'type',
     label: 'Type',
-    groupOf: (row) => LABEL[row.group],
+    groupOf: (row) => groupLabel(row.group),
     order: ORDER,
     head: (label) => ({ hint: HINT[label] }),
   },
@@ -72,7 +80,7 @@ function ReviewRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const navigate = Route.useNavigate()
   const { items, pending } = useReviewItems()
-  const [q, setQ] = useState('')
+  const { term: q, setTerm: setQ } = useUrlSearchTerm()
   const [selection, setSelection] = useState<FacetSelection>({})
   const [grouping, setGrouping] = useState(GROUPINGS[0]!.id)
 
@@ -89,7 +97,9 @@ function ReviewRoute() {
       }}
       facets={{
         label: 'Filter what needs you',
-        list: [{ key: 'type', label: 'Type', values: (row) => [LABEL[row.group]], order: ORDER }],
+        list: [
+          { key: 'type', label: 'Type', values: (row) => [groupLabel(row.group)], order: ORDER },
+        ],
         selection,
         noun: 'item',
         onChange: setSelection,

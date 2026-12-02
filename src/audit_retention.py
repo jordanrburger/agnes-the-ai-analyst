@@ -69,6 +69,20 @@ def prune_audit_log(*, retention_days: int, repo: Optional[Any] = None) -> Dict[
     return {"pruned": pruned, "skipped": False}
 
 
+def prune_card_facts(retention_days: int) -> int:
+    if retention_days <= 0:
+        return 0
+    from src.repositories import RequiresPostgresBackend, chat_card_facts_repo
+
+    try:
+        return int(chat_card_facts_repo().prune_older_than(retention_days))
+    except RequiresPostgresBackend:
+        return 0
+    except Exception:
+        logger.warning("audit-prune: chat card facts were not pruned", exc_info=True)
+        return 0
+
+
 # ---------------------------------------------------------------------------
 # Track E3 Slice 1 — generalized per-trail dispatch
 # ---------------------------------------------------------------------------
@@ -111,12 +125,14 @@ def _prune_chat_feedback(days: int, repo: Optional[Any] = None) -> int:
 
 def _prune_llm_calls(days: int, repo: Optional[Any] = None) -> int:
     if repo is None:
-        from src.repositories import RequiresPostgresBackend, llm_calls_repo
+        from src.repositories import RequiresPostgresBackend, chat_cap_refusals_repo, llm_calls_repo
 
         try:
             repo = llm_calls_repo()
+            refusals = chat_cap_refusals_repo().prune_older_than(days)
         except RequiresPostgresBackend:
             return 0  # the ledger is Postgres-only; nothing to prune on DuckDB
+        return repo.prune_older_than(days) + refusals
     return repo.prune_older_than(days)
 
 
@@ -190,6 +206,16 @@ def _prune_session_analysis_orphans(days: int, repo: Any | None = None) -> Any:
     return report.facets
 
 
+def _prune_session_not_saved(days: int, repo: Any | None = None) -> Any:
+    from src.session_sensitivity_purge import purge_not_saved, redecide_stored
+
+    redecide_stored()
+    outcome = purge_not_saved(days)
+    if outcome["failed"]:
+        return {"pruned": outcome["purged"], "failed": outcome["failed"]}
+    return outcome["purged"]
+
+
 TELEMETRY_BATCH_RETENTION_DAYS = 7
 
 
@@ -256,6 +282,7 @@ _TRAIL_PRUNERS: Dict[str, Callable[..., int]] = {
     "otlp_inbox": _prune_otlp_inbox,
     "client_sessions": _prune_client_sessions,
     "session_analysis_orphans": _prune_session_analysis_orphans,
+    "session_not_saved": _prune_session_not_saved,
     "notifications": _prune_notifications,
 }
 

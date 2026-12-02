@@ -1,14 +1,15 @@
 import { CollapsibleList, pluralize, Timestamp } from '../../patterns'
 import type { DataFetch, DataQuery } from './api'
+import { VersionLock, VersionLockBadge, type SaveVersionLock } from './VersionLock'
 
 export interface DataQueriesProps {
   mode: string
   queries: DataQuery[]
   fetches?: DataFetch[]
+  saveLock?: SaveVersionLock
 }
 
-const rowsText = (query: DataQuery) =>
-  query.row_count == null ? null : `${query.row_count}${query.truncated ? ' (capped)' : ''} rows`
+const rowsText = (query: DataQuery) => (query.row_count == null ? null : `${query.row_count} rows`)
 
 const pagingText = (item: DataFetch) => {
   const paging = item.paging ?? null
@@ -42,7 +43,10 @@ function DataFetches({ fetches }: { fetches: DataFetch[] }) {
         ),
         detail: (
           <ul className="tw:m-0 tw:pl-4 tw:text-xs">
-            <li>Rows from {item.rows_path}</li>
+            <li>
+              Rows from {item.rows_path}
+              {item.key_column ? `, one per key into ${item.key_column}` : ''}
+            </li>
             {item.columns.map((column) => (
               <li key={String(column.name)}>{columnText(column)}</li>
             ))}
@@ -53,7 +57,7 @@ function DataFetches({ fetches }: { fetches: DataFetch[] }) {
   )
 }
 
-export function DataQueries({ mode, queries, fetches = [] }: DataQueriesProps) {
+export function DataQueries({ mode, queries, fetches = [], saveLock }: DataQueriesProps) {
   if (mode === 'none')
     return (
       <p className="tw:m-0 tw:text-muted-foreground">
@@ -75,6 +79,7 @@ export function DataQueries({ mode, queries, fetches = [] }: DataQueriesProps) {
               {query.description && (
                 <span className="tw:text-muted-foreground">{query.description}</span>
               )}
+              <VersionLockBadge query={query} />
               {rowsText(query) && <span>{rowsText(query)}</span>}
               <span className="tw:text-muted-foreground">
                 {query.refreshed_at ? <Timestamp value={query.refreshed_at} /> : 'never'}
@@ -93,12 +98,11 @@ export function DataQueries({ mode, queries, fetches = [] }: DataQueriesProps) {
             </span>
           ),
           detail: query.sql ? (
-            <pre
-              className="tw:m-0 tw:overflow-x-auto tw:text-xs"
-              style={{ whiteSpace: 'pre-wrap' }}
-            >
+            <pre className="tw:m-0 tw:overflow-x-auto tw:text-xs tw:whitespace-pre-wrap">
               {query.sql}
             </pre>
+          ) : query.certified_query && saveLock ? (
+            <VersionLock query={query} save={saveLock} />
           ) : undefined,
         }))}
       />

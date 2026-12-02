@@ -1,33 +1,93 @@
+import { ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { OverflowMenu, StateView } from '../../patterns'
 import type { AgentReach, AgentsListApi } from '../agents-list/api'
 import { reachGroups } from '../agents-list/AgentDetail'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { ReachChips } from '../agent-conversation/ReachChips'
+import { agentReachQuery } from '../agents-list/agentQueries'
 import { CardFailed } from './CardFailed'
 import { reconnectCount } from './model'
 import { PanelCard } from './PanelCard'
+import type { ReactNode } from 'react'
 
-export function WorksWithCard({ agent, client }: { agent: AgentIndexRow; client: AgentsListApi }) {
+type ReachGroups = ReturnType<typeof reachGroups>
+
+function withoutCollectionTables(groups: ReachGroups): ReachGroups {
+  const collections = groups
+    .flatMap((g) => g.items)
+    .filter((item) => item.type === 'collection' && item.id)
+    .map((item) => `collection_${item.id}_`)
+  if (!collections.length) return groups
+  return groups.map((g) => ({
+    ...g,
+    items: g.items.filter(
+      (item) =>
+        item.type !== 'table' || !collections.some((prefix) => (item.id ?? '').startsWith(prefix)),
+    ),
+  }))
+}
+
+export function WorksWithCard({
+  agent,
+  client,
+  onAdd,
+  onAddData,
+  onAddSkill,
+  connectionMarks = false,
+  extra,
+}: {
+  extra?: ReactNode
+  agent: AgentIndexRow
+  client: AgentsListApi
+  onAdd?: () => void
+  onAddData?: () => void
+  onAddSkill?: () => void
+  connectionMarks?: boolean
+}) {
   const reach = useQuery<AgentReach>({
-    queryKey: ['agent-reach', agent.id],
-    queryFn: () => client.reach(agent.id),
+    ...agentReachQuery(agent.id, () => client.reach(agent.id)),
     retry: false,
   })
   const recipient = isRecipient(agent)
   const owner = agent.ownership.owner_name || 'its owner'
   const areas = reach.data?.areas ?? []
-  const groups = reachGroups(areas, areas.length > 0 && areas.every((a) => a.open_ended))
+  const everywhere = areas.length > 0 && areas.every((a) => a.open_ended)
+  const groups = withoutCollectionTables(reachGroups(areas, everywhere))
   const missing = reach.data?.missing ?? 0
+  const addItems = [
+    ...(onAddData ? [{ label: 'Data or files…', onSelect: onAddData }] : []),
+    ...(onAddSkill ? [{ label: 'Skill or plugin…', onSelect: onAddSkill }] : []),
+    ...(onAdd ? [{ label: 'Connection…', onSelect: onAdd }] : []),
+  ]
+  const only = addItems.length === 1 ? addItems[0] : undefined
+  const add =
+    addItems.length > 1 ? (
+      <OverflowMenu
+        label="Add to this agent"
+        trigger={
+          <ButtonInline color="link" type="button">
+            Add
+          </ButtonInline>
+        }
+        items={addItems}
+      />
+    ) : only ? (
+      <ButtonInline color="link" onClick={only.onSelect}>
+        Add
+      </ButtonInline>
+    ) : undefined
   if (reach.isError)
     return (
-      <PanelCard card="works" title="Works with">
+      <PanelCard card="works" title="Works with" actions={add}>
         <CardFailed
           message="What this agent works with could not be loaded."
           onRetry={() => void reach.refetch()}
         />
       </PanelCard>
     )
-  if (groups.length === 0 && missing === 0) return null
+  const empty = groups.length === 0 && missing === 0
+  if (empty && !extra && (!add || !reach.isSuccess)) return null
   const reconnect = reconnectCount(
     groups.flatMap((g) => g.items),
     recipient ? owner : null,
@@ -37,8 +97,21 @@ export function WorksWithCard({ agent, client }: { agent: AgentIndexRow; client:
       card="works"
       title="Works with"
       meta={reconnect > 0 ? `${reconnect} to reconnect` : undefined}
+      actions={add}
     >
-      <ReachChips groups={groups} missing={missing} recipient={recipient} owner={owner} />
+      {!reach.isSuccess ? null : empty ? (
+        <StateView state="empty" message="No connections yet." />
+      ) : (
+        <ReachChips
+          lead={everywhere && !recipient ? 'Everything you can reach, including:' : undefined}
+          groups={groups}
+          missing={missing}
+          recipient={recipient}
+          owner={owner}
+          connectionMarks={connectionMarks}
+        />
+      )}
+      {extra}
     </PanelCard>
   )
 }

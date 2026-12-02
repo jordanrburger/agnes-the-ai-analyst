@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../../../patterns/toast'
-import { ConfirmAction, DetailPage } from '../../../../patterns'
+import { ConfirmAction, DetailPage, LoadFailed } from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
 import { submissionDetailApi } from '../../../../features/store-submission-detail/api'
 import {
@@ -118,7 +118,7 @@ function StoreSubmissionDetailRoute() {
       sections={mainSections}
       aside={asideSections}
       loading="Loading submission…"
-      failed={<StateView state="failed" message="Failed to load this submission." />}
+      failed={<LoadFailed what="this submission" query={query} />}
       notFound={<StateView state="not_found" message="This submission no longer exists." />}
     >
       <ConfirmAction

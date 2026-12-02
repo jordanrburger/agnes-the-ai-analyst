@@ -1,11 +1,11 @@
-import { Button, FileUpload, FormGroup, Label, Textarea } from '@keboola/design'
-import { Upload } from '@keboola/design/icons'
+import { Button, FileUpload, FormGroup, Label, RadioGroup, Textarea } from '@keboola/design'
+import { FileText, Play, Upload } from '@keboola/design/icons'
 import { useEffect, useRef, useState } from 'react'
-import { GroupHeading, ListRow, ListSearch, Note, Segmented } from '../../patterns'
+import { GroupHeading, ListRow, ListSearch, Note } from '../../patterns'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns/quickFilter'
 import { DialogShell } from '../../patterns/DialogShell'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
-import { canEmbed } from '../artifact-embeds/embedUrl'
+import { parseEmbedUrl } from '../artifact-embeds/embedUrl'
 import { MEDIA_ACCEPT_TYPES } from './assets'
 import { IMAGE_TYPES } from './images'
 import { formulaProblem, normalizeFormula } from './math'
@@ -21,6 +21,50 @@ export function normalizeLink(raw: string): string | null {
   const withScheme =
     /^[a-z][a-z0-9+.-]*:/i.test(value) || /^[/#]/.test(value) ? value : `https://${value}`
   return SAFE_LINK.test(withScheme) ? withScheme : null
+}
+
+const EMBED_NAMES: Record<string, string> = {
+  youtube: 'YouTube',
+  vimeo: 'Vimeo',
+  loom: 'Loom',
+  figma: 'Figma',
+  google_docs: 'Google Docs',
+  google_sheets: 'Google Sheets',
+}
+const PLAYABLE = new Set(['youtube', 'vimeo', 'loom'])
+
+function CardPreview({ provider }: { provider: string }) {
+  const plays = PLAYABLE.has(provider)
+  const Icon = plays ? Play : FileText
+  return (
+    <span
+      aria-hidden
+      className="tw:mt-2 tw:flex tw:items-center tw:gap-2 tw:py-2 tw:rounded-md tw:bg-muted tw:px-2.5 tw:text-xs tw:text-muted-foreground"
+    >
+      <span className="tw:flex tw:h-7 tw:w-10 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-sm tw:bg-primary tw:text-primary-foreground">
+        <Icon className="tw:size-3.5" />
+      </span>
+      {`${EMBED_NAMES[provider] ?? 'Embed'} · ${plays ? 'Play' : 'Open'}`}
+    </span>
+  )
+}
+
+function shortAddress(href: string): string {
+  const bare = href.replace(/^https?:\/\//i, '').replace(/^www\./i, '')
+  return bare.length > 28 ? `${bare.slice(0, 27)}…` : bare
+}
+
+function LinkPreview({ href }: { href: string }) {
+  return (
+    <span
+      aria-hidden
+      className="tw:mt-2 tw:flex tw:min-w-0 tw:items-center tw:py-2 tw:rounded-md tw:bg-muted tw:px-2.5 tw:text-xs"
+    >
+      <span className="tw:truncate tw:text-primary tw:underline" title={href}>
+        {shortAddress(href)}
+      </span>
+    </span>
+  )
 }
 
 export function LinkDialog({
@@ -43,8 +87,8 @@ export function LinkDialog({
   const [embedsOn] = useState(() => artifactEmbedsOn())
   const [error, setError] = useState<string | undefined>()
   const typed = normalizeLink(value)
-  const embeddable = embedsOn && typed !== null && canEmbed(typed)
-  const embedFor = (href: string) => (embedsOn ? embed && canEmbed(href) : undefined)
+  const provider = embedsOn && typed !== null ? parseEmbedUrl(typed)?.provider : undefined
+  const embedFor = (href: string) => (embedsOn ? embed && parseEmbedUrl(href) !== null : undefined)
   const apply = () => {
     const href = normalizeLink(value)
     if (!href) {
@@ -97,24 +141,48 @@ export function LinkDialog({
             }
           }}
         />
+        {embedsOn && typed && !provider && (
+          <FormGroup.Help>
+            Shows as a link. Cards work for Loom, YouTube, Vimeo, Figma, Google Docs and Sheets.
+          </FormGroup.Help>
+        )}
       </FormGroup>
-      {embeddable && (
+      {provider && typed && (
         <FormGroup>
-          <Label id="editor-link-embed">Show link as</Label>
-          <Segmented
-            type="single"
-            size="small"
+          <Label id="editor-link-embed">Show it as</Label>
+          <RadioGroup<'embed' | 'link'>
+            variant="radio-block"
             aria-labelledby="editor-link-embed"
             value={embed ? 'embed' : 'link'}
-            onValueChange={(next) => {
-              if (next) setEmbed(next === 'embed')
-            }}
+            onValueChange={(next) => setEmbed(next === 'embed')}
           >
-            <Segmented.Item value="link">Keep as link</Segmented.Item>
-            <Segmented.Item value="embed">Show as embed</Segmented.Item>
-          </Segmented>
+            <RadioGroup.Item
+              value="embed"
+              description={
+                <>
+                  {PLAYABLE.has(provider)
+                    ? 'Readers play it from the page.'
+                    : 'Readers open it from the page.'}
+                  <CardPreview provider={provider} />
+                </>
+              }
+            >
+              Card
+            </RadioGroup.Item>
+            <RadioGroup.Item
+              value="link"
+              description={
+                <>
+                  Plain text link in the sentence.
+                  <LinkPreview href={typed} />
+                </>
+              }
+            >
+              Link
+            </RadioGroup.Item>
+          </RadioGroup>
           <FormGroup.Help>
-            An embed shows the video, design or file in the page; readers can still open the link.
+            Cards work for Loom, YouTube, Vimeo, Figma, Google Docs and Sheets.
           </FormGroup.Help>
         </FormGroup>
       )}

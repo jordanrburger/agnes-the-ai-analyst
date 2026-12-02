@@ -428,11 +428,11 @@ def test_an_admin_reads_the_everyone_table_only_through_its_column_list(gated, u
 )
 def test_usage_switch_does_not_reach_principals_or_service_identities(gated, usage_visible_to_everyone, caller):
     from app.api.query import internal_rows_shared
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
     from src.rbac import can_access_table
 
     if caller == "principal":
-        caller = SessionPrincipal("chat_1", [ANALYST_ID], ["analyst@example.com"], {"table": frozenset()})
+        caller = AgentPrincipal(session_id="chat_1", agent_id="agent-restricted", owner_user_id=ANALYST_ID, owner_email="analyst@example.com", intersection={"table": frozenset()})
         assert can_access_table(caller, "agnes_sessions_everyone") is False
 
     assert internal_rows_shared(caller, "agnes_sessions_everyone", None) is False
@@ -519,10 +519,10 @@ def test_principal_keeps_internal_table_access(gated):
     internal tables stay reachable — see spec §2 and the three pinning tests
     (test_agent_scope_seams / test_copresence_datapath /
     test_query_internal_session_principal)."""
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
     from src.rbac import can_access_table, get_accessible_tables
 
-    principal = SessionPrincipal("chat_1", ["u1"], ["u1@example.com"], {"table": frozenset()})
+    principal = AgentPrincipal(session_id="chat_1", agent_id="agent-restricted", owner_user_id="u1", owner_email="u1@example.com", intersection={"table": frozenset()})
     assert can_access_table(principal, "agnes_sessions") is True
     assert "agnes_sessions" in (get_accessible_tables(principal) or [])
     # No widening: a non-internal table outside the intersection stays denied.

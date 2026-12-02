@@ -15,6 +15,7 @@ from urllib.parse import unquote_to_bytes
 
 from config.loader import InstanceConfigNotFoundError
 from src.corporate_memory.allocation import RulesBudget
+from src.overlay_merge import REVIEWED_MANIFESTS_PATH
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.agent_findings import (
     MIN_TOPICS,
@@ -23,6 +24,13 @@ from src.session_analysis.agent_findings import (
     AgentFindingThresholds,
 )
 from src.session_analysis.naming import NamingPolicy
+from src.session_sensitivity.policy import ACTIONS as SENSITIVITY_ACTIONS
+from src.session_sensitivity.policy import AGGREGATES as SENSITIVITY_AGGREGATES
+from src.session_sensitivity.policy import DEFAULT_ACTIONS as SENSITIVITY_DEFAULT_ACTIONS
+from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES as SENSITIVITY_DEFAULT_CATEGORIES
+from src.session_sensitivity.policy import ERASE as SENSITIVITY_ERASE
+from src.session_sensitivity.policy import RESTRICT as SENSITIVITY_RESTRICT
+from src.session_sensitivity.policy import BuiltinCategory, SensitivityConfig
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 from src.session_analysis.topic_findings import FindingThresholds
 
@@ -54,16 +62,7 @@ _loaded_once: bool = False
 # `load_instance_config` returns early whenever it is not.
 _last_good_config: dict | None = None
 
-# ``(mtime_ns, size)`` of the writable overlay the last time this process
-# built `_instance_config` from it (or ``None`` when no overlay file existed
-# at that point). Compared against the file's CURRENT stat on every
-# `load_instance_config()` call so a save from a SIBLING process — this
-# deployment's `app`, `scheduler` and `extraction-worker` are separate
-# processes off the same image, each with its own copy of this module — is
-# observed within seconds, with no restart and no explicit `reset_cache()`
-# call from the process that didn't handle the save. See
-# `_overlay_fingerprint`.
-_overlay_cache_fingerprint: tuple[int, int] | None = None
+_overlay_cache_fingerprint: tuple[int, int, int, int] | None = None
 
 # ``id(_instance_config)`` at the moment this module itself last built and
 # cached it. The test suite widely relies on
@@ -138,20 +137,12 @@ def _overlay_file(state_dir):
     return state_dir / "instance.yaml"
 
 
-def _overlay_fingerprint(path) -> tuple[int, int] | None:
-    """``(mtime_ns, size)`` of ``path``, or ``None`` if it doesn't exist or
-    can't be stat'd. A plain ``stat()`` — no read — so it works even while
-    the file is unreadable to this process (0600 + uid mismatch): staleness
-    detection must not depend on the same permission the content read can
-    fail on. Two fields, not one: relying on mtime alone risks a same-tick
-    collision on filesystems with coarse timestamp resolution; a changed
-    size alone is still detected even then.
-    """
+def _overlay_fingerprint(path) -> tuple[int, int, int, int] | None:
     try:
         st = path.stat()
     except OSError:
         return None
-    return (st.st_mtime_ns, st.st_size)
+    return (st.st_mtime_ns, st.st_size, st.st_ctime_ns, st.st_mode)
 
 
 def _clear_derived_config_caches() -> None:
@@ -230,7 +221,7 @@ def reset_database_cache() -> None:
     reset_backend_state_cache()
 
 
-def _deep_merge(base: dict, patch: dict) -> dict:
+def _deep_merge(base: dict, patch: dict, *, path: tuple[str, ...] = ()) -> dict:
     """Deep-merge `patch` into `base`, returning a new dict.
 
     Dict-into-dict recurses; everything else (scalars, lists, None) is
@@ -240,11 +231,20 @@ def _deep_merge(base: dict, patch: dict) -> dict:
     """
     out = dict(base)
     for key, value in patch.items():
-        if isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key] = _deep_merge(out[key], value)
+        leaf = (*path, key)
+        if leaf != REVIEWED_MANIFESTS_PATH and isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value, path=leaf)
         else:
             out[key] = value
     return out
+
+
+def _without_reviewed_manifest_approvals(config: dict) -> dict:
+    section, setting = REVIEWED_MANIFESTS_PATH
+    sources = config.get(section)
+    if isinstance(sources, dict) and setting in sources:
+        return {**config, section: {**sources, setting: {}}}
+    return config
 
 
 def load_instance_config(*, strict: bool = False) -> dict:
@@ -310,7 +310,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     return config
 
 
-def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int] | None) -> dict | None:
+def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int, int, int] | None) -> dict | None:
     global _instance_config
     with _instance_config_lock:
         cached = _instance_config
@@ -332,7 +332,7 @@ def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int] | No
 
 
 def _publish_instance_config(
-    overlay_path: Any, fingerprint: tuple[int, int] | None, generation: int, config: dict, *, good: bool
+    overlay_path: Any, fingerprint: tuple[int, int, int, int] | None, generation: int, config: dict, *, good: bool
 ) -> bool:
     global _instance_config, _loaded_once, _last_good_config
     global _overlay_cache_fingerprint, _last_built_instance_config_id
@@ -473,7 +473,7 @@ def _build_instance_config(overlay_path: Any, *, strict: bool = False) -> tuple[
                     overlay_path,
                     exc,
                 )
-                return _last_good_config, False
+                return _without_reviewed_manifest_approvals(_last_good_config), False
             raise InstanceConfigUnreadable(
                 f"cannot read the instance.yaml overlay at {overlay_path}: {exc}. "
                 "The file exists but is not readable by this process — it is mode 0600, "
@@ -536,7 +536,7 @@ def _build_instance_config(overlay_path: Any, *, strict: bool = False) -> tuple[
             "until the file is repaired",
             overlay_path,
         )
-        return _last_good_config, False
+        return _without_reviewed_manifest_approvals(_last_good_config), False
 
     # LAST, over both layers: a deployment-pinned credential endpoint wins
     # over whatever instance.yaml (static or overlay) holds underneath it.
@@ -546,7 +546,7 @@ def _build_instance_config(overlay_path: Any, *, strict: bool = False) -> tuple[
     # already-pinned config.
     base = _apply_config_endpoint_locks(base)
 
-    return base, True
+    return (_without_reviewed_manifest_approvals(base) if overlay_degraded else base), True
 
 
 def _log_missing_static_config(error: Exception, overlay_path: Any, *, overlay_applied: bool) -> None:
@@ -877,6 +877,23 @@ def absolute_http_origin(raw: str | None) -> str:
         return ""
     if parts.scheme in ("http", "https") and parts.netloc:
         return value
+    return ""
+
+
+def get_public_link_base() -> str:
+    from urllib.parse import urlsplit, urlunsplit
+
+    sources = (
+        lambda: os.environ.get("PUBLIC_URL"),
+        lambda: get_value("server", "public_url", default=""),
+        lambda: os.environ.get("AGNES_BASE_URL"),
+        lambda: os.environ.get("SERVER_URL"),
+    )
+    for source in sources:
+        value = absolute_http_origin(str(source() or ""))
+        if value:
+            parts = urlsplit(value)
+            return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), "", ""))
     return ""
 
 
@@ -1319,18 +1336,6 @@ def get_semantic_source_vault_token_enabled() -> bool:
     return bool(switch_value("semantic_source_vault_token"))
 
 
-def get_data_app_labels_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_labels"))
-
-
-def get_data_app_trash_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_trash"))
-
-
 def get_data_app_alert_cooldown_minutes() -> int:
     raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60
@@ -1341,16 +1346,15 @@ def get_data_app_alert_tests_per_hour() -> int:
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 1000 else 10
 
 
-def get_data_app_owner_alerts_enabled() -> bool:
+def get_agent_data_app_access_enabled() -> bool:
     from app.switches import switch_value
+    from src.repositories import use_pg
 
-    return bool(switch_value("data_app_owner_alerts"))
-
-
-def get_data_app_discuss_chat_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_discuss_chat"))
+    return (
+        bool(switch_value("agent_data_app_access"))
+        and bool(use_pg())
+        and feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False)
+    )
 
 
 def get_unsaved_changes_guard_enabled() -> bool:
@@ -1371,34 +1375,24 @@ def get_admin_apps_status_marks_enabled() -> bool:
     return bool(switch_value("admin_apps_status_marks"))
 
 
-def get_mutation_success_toast_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("mutation_success_toast"))
-
-
 def get_agent_first_prompts_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("agent_first_prompts"))
 
 
-def get_compact_agent_panel_enabled() -> bool:
+def get_agent_builder_retired() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("compact_agent_panel"))
+    from src.agent_chat_setup.switch import available
+
+    return bool(switch_value("agent_builder_retired")) and available()
 
 
 def get_simple_agents_list_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("simple_agents_list"))
-
-
-def get_inline_agent_output_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("inline_agent_output"))
 
 
 def get_watch_channel_edit_enabled() -> bool:
@@ -1417,12 +1411,6 @@ def get_knowledge_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("knowledge"))
-
-
-def get_agents_inbox_next_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agents_inbox_next"))
 
 
 def graph_enabled() -> bool:
@@ -1535,12 +1523,6 @@ def get_agent_workflows_works() -> bool:
     from src.workflows import exposure
 
     return exposure.engine_on()
-
-
-def get_workflow_jira_actions_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("workflow_jira_actions"))
 
 
 def get_agnes_features_enabled() -> bool:
@@ -1854,7 +1836,7 @@ def _repair_empty_instance_id(path, tmp, value: str) -> str:
     token = _lock_owner_token()
     try:
         lock_fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
+    except FileExistsError as exc:
         # Another process is repairing right now — its value is the
         # instance's id.
         waited = _await_instance_id(path, time.monotonic() + _REPAIR_WAIT_SECONDS)
@@ -1867,7 +1849,7 @@ def _repair_empty_instance_id(path, tmp, value: str) -> str:
             if waited:
                 return waited
             if not _lock_is_abandoned(lock):
-                raise RuntimeError(f"instance id repair lock {lock} held by a live process for too long")
+                raise RuntimeError(f"instance id repair lock {lock} held by a live process for too long") from exc
         try:
             os.unlink(str(lock))
         except OSError:
@@ -1996,6 +1978,13 @@ def get_instance_name() -> str:
     return _GENERIC_INSTANCE_NAME
 
 
+def instance_name_is_generic() -> bool:
+    """True when :func:`get_instance_name` would answer the vendor placeholder,
+    because neither ``instance.name`` nor a customized brand is set. The
+    signed-out pages then name the product instead of a deployment nobody named."""
+    return get_instance_name() == _GENERIC_INSTANCE_NAME
+
+
 def _configured_instance_name() -> str:
     """``instance.name`` as a stripped string, or ``""`` when unset.
 
@@ -2069,6 +2058,18 @@ def get_instance_copyright() -> str:
     if raw is None:
         raw = get_value("instance", "copyright", default="")
     return (raw or "").strip()
+
+
+INSTANCE_SLUG_RE = re.compile(r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def is_valid_instance_slug(value: object) -> bool:
+    return isinstance(value, str) and INSTANCE_SLUG_RE.fullmatch(value) is not None
+
+
+def get_instance_slug() -> str | None:
+    value = get_value("instance", "slug", default="")
+    return value if is_valid_instance_slug(value) else None
 
 
 def get_instance_brand() -> str:
@@ -2333,41 +2334,6 @@ def get_instance_support() -> str:
     return (raw or "").strip()
 
 
-def get_hidden_login_features() -> frozenset[str]:
-    """Stable keys of the ``/login`` feature cards to hide on this instance.
-
-    The ``/login`` left panel renders a fixed set of feature-card tiles, each
-    tagged with a stable key (``data``, ``marketplace``, ``mcp``, ``memory``,
-    ``anywhere``). Listing a key here drops that card — a generic,
-    per-deployment way to trim the landing chrome without forking the
-    template.
-
-    Resolution: ``AGNES_INSTANCE_HIDE_LOGIN_FEATURES`` env (comma-separated,
-    e.g. ``"mcp,memory"``) > ``instance.hide_login_features`` in instance.yaml
-    (a YAML list *or* a comma-separated string) > empty. Values are split on
-    commas, stripped, lowercased, de-duplicated, and empties dropped, yielding
-    a ``frozenset`` the template membership-tests against.
-
-    The empty default hides nothing — the shipped OSS renders every card, so
-    the concrete choice of what to hide stays a deployment-level decision and
-    the public repo stays vendor-neutral. Mirrors :func:`get_instance_overview`
-    in the env-overrides-yaml shape.
-    """
-    raw = os.environ.get("AGNES_INSTANCE_HIDE_LOGIN_FEATURES")
-    if raw is None:
-        raw = get_value("instance", "hide_login_features", default="")
-    # Accept a YAML list (``["mcp", "memory"]``) or a comma-separated string
-    # (``"mcp, memory"``) interchangeably — split every piece on commas so
-    # either form normalizes the same way.
-    if isinstance(raw, (list, tuple)):
-        tokens: list[str] = []
-        for item in raw:
-            tokens.extend(str(item).split(","))
-    else:
-        tokens = str(raw or "").split(",")
-    return frozenset(token.strip().lower() for token in tokens if token.strip())
-
-
 def get_ssrf_allowed_hosts() -> frozenset[str]:
     """Deployer-trusted hostnames exempt from the private/reserved-network
     SSRF guard in ``app.api.admin._validate_url_not_private``.
@@ -2392,8 +2358,7 @@ def get_ssrf_allowed_hosts() -> frozenset[str]:
     Resolution: ``AGNES_SSRF_ALLOWED_HOSTS`` env (comma-separated) >
     ``security.ssrf_allowed_hosts`` in instance.yaml (a YAML list *or* a
     comma-separated string) > empty. Hostnames are split on commas, stripped,
-    and lowercased. Mirrors :func:`get_hidden_login_features` in accepting
-    either form.
+    and lowercased.
     """
     raw = os.environ.get("AGNES_SSRF_ALLOWED_HOSTS")
     if raw is None:
@@ -2644,6 +2609,36 @@ def get_allowed_domains() -> list:
     return []
 
 
+@dataclass(frozen=True)
+class ChatAdminTrust:
+    trusted_connectors: frozenset[str]
+    mail_connectors: frozenset[str]
+    trusted_email_domains: frozenset[str]
+    trusted_web_prefixes: tuple[str, ...]
+
+
+def _trust_list(value: Any, *, lower: bool = True) -> list[str]:
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        return []
+    items = [str(item).strip() for item in value if isinstance(item, str) and item.strip()]
+    return [item.lower() for item in items] if lower else items
+
+
+def chat_admin_trust() -> ChatAdminTrust:
+    section = get_value("chat_admin_trust", default={})
+    if not isinstance(section, dict):
+        section = {}
+    domains = section.get("trusted_email_domains")
+    return ChatAdminTrust(
+        trusted_connectors=frozenset(_trust_list(section.get("trusted_connectors"), lower=False)),
+        mail_connectors=frozenset(_trust_list(section.get("mail_connectors"), lower=False)),
+        trusted_email_domains=frozenset(_trust_list(domains) if domains is not None else get_allowed_domains()),
+        trusted_web_prefixes=tuple(_trust_list(section.get("trusted_web_prefixes"), lower=False)),
+    )
+
+
 def get_theme() -> dict:
     return get_value("theme", default={})
 
@@ -2861,6 +2856,8 @@ _DATA_APPS_ENV_DEFAULTS = {
     "default_mem_limit": "1g",
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
+    "max_idle_timeout_s": 172800,
+    "stop_paused_after_s": 14400,
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — read-only rootfs off
     # by default (its tmpfs list is unverified against the shipped runtime
     # image), fork-bomb ceiling on.
@@ -3046,32 +3043,15 @@ def get_guardrails_review_model() -> str:
     return resolve_model_tier(raw)
 
 
-GUARDRAILS_REVIEW_MAX_BYTES = 2_952_000
-GUARDRAILS_REVIEW_BOUNDS: dict[str, tuple[int, int, int]] = {
-    "review_max_bytes": (256 * 1024, 64 * 1024, GUARDRAILS_REVIEW_MAX_BYTES),
-    "review_per_file_max_bytes": (64 * 1024, 8 * 1024, GUARDRAILS_REVIEW_MAX_BYTES),
-    "review_max_file_bytes": (256 * 1024, 256 * 1024, GUARDRAILS_REVIEW_MAX_BYTES),
-}
-
-
-def _guardrails_review_bytes(key: str) -> int:
-    default, lo, hi = GUARDRAILS_REVIEW_BOUNDS[key]
-    raw = get_value("guardrails", key, default=default)
-    if not isinstance(raw, int) or isinstance(raw, bool):
-        return default
-    return max(lo, min(hi, raw))
+GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS = (256 * 1024, 64 * 1024, 2_952_000)
 
 
 def get_guardrails_review_max_bytes() -> int:
-    return _guardrails_review_bytes("review_max_bytes")
-
-
-def get_guardrails_review_per_file_max_bytes() -> int:
-    return _guardrails_review_bytes("review_per_file_max_bytes")
-
-
-def get_guardrails_review_max_file_bytes() -> int:
-    return _guardrails_review_bytes("review_max_file_bytes")
+    default, lo, hi = GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS
+    raw = get_value("guardrails", "review_max_bytes", default=default)
+    if not isinstance(raw, int) or isinstance(raw, bool):
+        return default
+    return max(lo, min(hi, raw))
 
 
 def get_mcp_source_url_strict() -> bool:
@@ -3093,20 +3073,24 @@ def get_mcp_source_url_strict() -> bool:
     return feature_enabled("mcp", "source_url_strict", env_var="AGNES_MCP_SOURCE_URL_STRICT", default=False)
 
 
-def get_mcp_connector_ui_enabled() -> bool:
-    """Whether the user-facing MCP connector surface is exposed: the
-    ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the
-    MCP tab of ``/home#connect``, and their nav / command-palette
-    entries.
+def get_connect_page_enabled() -> bool:
+    from app.switches import switch_value
 
-    On by default — upstream behavior is unchanged. An instance opts out
-    with ``AGNES_MCP_CONNECTOR_UI_ENABLED=0`` (or ``mcp.connector_ui_enabled:
+    return bool(switch_value("connect_page"))
+
+
+def get_mcp_connector_ui_enabled() -> bool:
+    """Whether setup is shown for MCP clients that reach the server from their
+    vendor's cloud: the Claude connector (claude.ai, Claude desktop) and
+    ChatGPT (agents with ``switch="mcp_connector_ui"`` in
+    ``app/web/agent_registry.py``).
+
+    On by default. An instance opts out with
+    ``AGNES_MCP_CONNECTOR_UI_ENABLED=0`` (or ``mcp.connector_ui_enabled:
     false`` in instance.yaml) when it is reachable only on a private network
-    (VPN, intranet hostname/address): in-network MCP clients keep working
-    either way, but a cloud-side connector client resolved from outside the
-    network can never reach the endpoint, so showing its install
-    instructions would show a setup path that cannot work. See
-    docs/DEPLOYMENT.md for the VPN/intranet-only posture this backs.
+    (VPN, intranet hostname/address), which those clients can never reach.
+    Setups that work in-network stay. See docs/DEPLOYMENT.md for the
+    VPN/intranet-only posture this backs.
 
     Gates UI ONLY — never the MCP protocol itself. ``/api/mcp/http`` and
     ``/api/mcp/sse`` keep serving any client that can reach them regardless
@@ -3155,15 +3139,6 @@ def get_memory_rules_budget() -> RulesBudget:
     return RulesBudget.from_settings(section if isinstance(section, dict) else {})
 
 
-def get_mcp_source_url_runtime_enforce() -> bool:
-    return feature_enabled(
-        "mcp",
-        "source_url_runtime_enforce",
-        env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
-        default=True,
-    )
-
-
 def get_guardrails_blocked_quota_per_day() -> int:
     """Per-submitter cap on `blocked_llm` + `review_error` rows in the
     trailing 24h.
@@ -3181,6 +3156,14 @@ def get_guardrails_blocked_quota_per_day() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 50
+
+
+def get_guardrails_dryrun_reviews_per_hour() -> int:
+    val = get_value("guardrails", "dryrun_reviews_per_hour", default=30)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 30
 
 
 def get_guardrails_blocked_bundle_ttl_days() -> int:
@@ -3308,23 +3291,18 @@ def get_llm_calls_retention_days() -> int:
         return 0
 
 
-def get_workflow_runs_retention_days() -> int | None:
-    """How many days to keep the detail of finished workflow runs before the daily
-    ``retention-prune`` sweep deletes them.
+WORKFLOW_RUNS_MIN_DAYS = 7
 
-    Reads ``retention.workflow_runs_days``. Unset (the default): runs of instance
-    workflows are kept 30 days and people's workflows forever. A set value applies
-    to every workflow; ``0`` keeps every run forever. Open runs, a workflow's newest
-    50 runs and runs something unresolved still points at are never pruned; the
-    ``workflow.run.finish`` audit record stays. Postgres-only.
-    """
+
+def get_workflow_runs_retention_days() -> int | None:
     val = get_value("retention", "workflow_runs_days", default=None)
     if val is None or val == "":
         return None
     try:
-        return max(int(val), 0)
+        days = int(val)
     except (TypeError, ValueError):
         return None
+    return 0 if days <= 0 else max(days, WORKFLOW_RUNS_MIN_DAYS)
 
 
 def get_artifact_visits_retention_days() -> int:
@@ -3392,6 +3370,14 @@ def get_jobs_retention_days() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 30
+
+
+def get_extraction_runs_retention_days() -> int:
+    val = get_value("retention", "extraction_runs_days", default=90)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 90
 
 
 def get_collections_search_max_chunks() -> int:
@@ -3754,9 +3740,13 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_comment_image_bytes": 10485760,
     "max_concurrent_asset_uploads": 8,
     "asset_delete_grace_days": 7,
+    "draft_retention_days": 30,
+    "response_receipt_retention_days": 90,
     "max_sections_per_revision": 2000,
     "max_media_conversions_per_call": 200,
     "max_concurrent_media_conversions": 2,
+    "max_composed_part_bytes": 5242880,
+    "max_composed_total_bytes": 31457280,
     "max_sheet_cells": 100000,
     "max_sheet_tabs": 50,
     "max_sheet_import_bytes": 10485760,
@@ -3770,13 +3760,17 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     # default a query's own `max_rows` is clamped to; the hard ceiling no
     # setting can raise lives in `src/artifacts/queries.py`.
     "max_rows_per_query": 5000,
+    "publish_row_check_s": 20,
+    "max_parameters_per_query": 20,
     "query_timeout_s": 60,
     "max_result_bytes": 5242880,
     "max_refreshes_per_day": 500,
     "max_filtered_runs_per_hour": 60,
     "max_filtered_runs_per_identity_per_hour": 300,
     "max_filtered_cache_bytes_per_artifact": 33554432,
+    "max_viewer_cache_bytes_per_reader": 33554432,
     "viewer_results_per_query": 5,
+    "viewer_result_retention_s": 259200,
     "viewer_query_concurrency_per_reader": 4,
     "viewer_query_concurrency_total": 8,
     "max_fetches_per_artifact": 10,
@@ -3815,8 +3809,6 @@ _ARTIFACTS_DS_LIMIT_DEFAULTS: dict = {
     "max_guidance_bytes": 262144,
     "max_palette": 12,
     "max_description_chars": 500,
-    "max_font_links": 4,
-    "font_hosts": ["fonts.googleapis.com"],
 }
 
 
@@ -4200,14 +4192,25 @@ def _set_or_default(raw: dict, key: str, default: Any) -> Any:
     return default if value is None else value
 
 
+ARTIFACTS_PUBLISH_ROW_CHECK_RANGE: tuple[int, int] = (1, 20)
+
+
+def _publish_row_check_s(value: Any) -> int:
+    default = int(_ARTIFACTS_LIMIT_DEFAULTS["publish_row_check_s"])
+    low, high = ARTIFACTS_PUBLISH_ROW_CHECK_RANGE
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        return default
+    return value
+
+
 def artifacts_limits() -> dict:
     raw = dict(_artifacts_section("limits", default={}) or {})
-    out: dict = {k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
-    ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
-    out["design_systems"] = {
-        k: (list if isinstance(d, list) else int)(_set_or_default(ds_raw, k, d))
-        for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()
+    out: dict = {
+        k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items() if k != "publish_row_check_s"
     }
+    out["publish_row_check_s"] = _publish_row_check_s(raw.get("publish_row_check_s"))
+    ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
+    out["design_systems"] = {k: int(_set_or_default(ds_raw, k, d)) for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()}
     return out
 
 
@@ -4494,6 +4497,137 @@ def get_session_analysis_config() -> dict | None:
     }
 
 
+_SENSITIVITY_LEGACY_ACTIONS = {"restricted": SENSITIVITY_RESTRICT, "not_saved": SENSITIVITY_ERASE}
+_SENSITIVITY_DEFAULTS = SensitivityConfig()
+SESSION_SENSITIVITY_INT_BOUNDS: dict[tuple[str, ...], tuple[int, int, int]] = {
+    ("http", "retries"): (_SENSITIVITY_DEFAULTS.http_retries, 0, 10),
+    ("erase_hold_days",): (_SENSITIVITY_DEFAULTS.erase_hold_days, 1, 3650),
+    ("triggers", "seal_chars"): (_SENSITIVITY_DEFAULTS.seal_chars, 1000, 200_000),
+    ("triggers", "tail_after_minutes"): (_SENSITIVITY_DEFAULTS.tail_after_minutes, 1, 10_080),
+    ("triggers", "quiet_minutes"): (_SENSITIVITY_DEFAULTS.quiet_minutes, 1, 10_080),
+    ("triggers", "min_tail_chars"): (_SENSITIVITY_DEFAULTS.min_tail_chars, 0, 200_000),
+    ("error_after_attempts",): (_SENSITIVITY_DEFAULTS.error_after_attempts, 1, 1000),
+    ("concurrency",): (_SENSITIVITY_DEFAULTS.concurrency, 1, 64),
+    ("builtin", "questions_version"): (_SENSITIVITY_DEFAULTS.builtin_questions_version, 1, 1_000_000),
+}
+SESSION_SENSITIVITY_FLOAT_BOUNDS: dict[tuple[str, ...], tuple[float, float, float]] = {
+    ("http", "timeout_s"): (_SENSITIVITY_DEFAULTS.http_timeout_s, 1.0, 600.0),
+}
+SESSION_SENSITIVITY_THRESHOLD_BOUNDS = (0.0, 100.0)
+
+
+def _sensitivity_int(*keys: str) -> int:
+    default, lo, hi = SESSION_SENSITIVITY_INT_BOUNDS[keys]
+    return clamped_int(
+        get_value("session_analysis", "sensitivity", *keys, default=default), default=default, lo=lo, hi=hi
+    )
+
+
+def _sensitivity_action(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    action = _SENSITIVITY_LEGACY_ACTIONS.get(raw.strip(), raw.strip())
+    return action if action in SENSITIVITY_ACTIONS else None
+
+
+def _sensitivity_actions() -> dict[str, str]:
+    actions: dict[str, str] = dict(SENSITIVITY_DEFAULT_ACTIONS)
+    legacy = get_value("session_analysis", "sensitivity", "categories", default=None)
+    if isinstance(legacy, dict):
+        for name, entry in legacy.items():
+            action = _sensitivity_action(entry.get("action")) if isinstance(entry, dict) else None
+            if isinstance(name, str) and name.strip() and action:
+                actions[name.strip()] = action
+    raw = get_value("session_analysis", "sensitivity", "actions", default=None)
+    if isinstance(raw, dict):
+        for name, value in raw.items():
+            action = _sensitivity_action(value)
+            if isinstance(name, str) and name.strip() and action:
+                actions[name.strip()] = action
+    return actions
+
+
+def _sensitivity_builtin_categories() -> dict[str, BuiltinCategory]:
+    categories: dict[str, BuiltinCategory] = dict(SENSITIVITY_DEFAULT_CATEGORIES)
+    raw = get_value("session_analysis", "sensitivity", "builtin", "categories", default=None)
+    if not isinstance(raw, dict):
+        return categories
+    lo, hi = SESSION_SENSITIVITY_THRESHOLD_BOUNDS
+    for name, entry in raw.items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(entry, dict):
+            continue
+        key = name.strip()
+        base = categories.get(key)
+        question = entry.get("question")
+        question = question.strip() if isinstance(question, str) and question.strip() else None
+        if question is None and base is None:
+            continue
+        aggregate = entry.get("aggregate")
+        categories[key] = BuiltinCategory(
+            question=question or (base.question if base else ""),
+            threshold=_clamped_float(entry.get("threshold"), default=base.threshold if base else 50.0, lo=lo, hi=hi),
+            aggregate=aggregate if aggregate in SENSITIVITY_AGGREGATES else (base.aggregate if base else "max"),
+        )
+    return categories
+
+
+def get_session_sensitivity_config() -> SensitivityConfig | None:
+    """Resolved ``session_analysis.sensitivity`` block, or ``None`` when rating is off.
+
+    Off means the switch is off or session analysis itself is. A malformed
+    value keeps its shipped default, because a bad edit must not switch the
+    gate off. The retired ``categories.<name>.action`` and
+    ``not_saved_hold_days`` keys are still read where ``actions`` and
+    ``erase_hold_days`` are unset.
+    """
+    from app.switches import switch_value
+
+    if get_session_analysis_config() is None or not switch_value("session_sensitivity"):
+        return None
+    provider = str(get_value("session_analysis", "sensitivity", "provider", default="") or "").strip().lower()
+    url = str(get_value("session_analysis", "sensitivity", "http", "url", default="") or "").strip()
+    timeout_default, timeout_lo, timeout_hi = SESSION_SENSITIVITY_FLOAT_BOUNDS[("http", "timeout_s")]
+    return SensitivityConfig(
+        provider="http" if provider == "http" else "builtin",
+        http_url=url or None,
+        http_timeout_s=_clamped_float(
+            get_value("session_analysis", "sensitivity", "http", "timeout_s", default=timeout_default),
+            default=timeout_default,
+            lo=timeout_lo,
+            hi=timeout_hi,
+        ),
+        http_retries=_sensitivity_int("http", "retries"),
+        http_gzip=bool(switch_value("session_sensitivity_http_gzip")),
+        actions=_sensitivity_actions(),
+        erase_hold_days=get_session_sensitivity_hold_days(),
+        owner_reads_restricted=coerce_flag_value(
+            get_value(
+                "session_analysis",
+                "sensitivity",
+                "owner_reads_restricted",
+                default=_SENSITIVITY_DEFAULTS.owner_reads_restricted,
+            ),
+            _SENSITIVITY_DEFAULTS.owner_reads_restricted,
+        ),
+        seal_chars=_sensitivity_int("triggers", "seal_chars"),
+        tail_after_minutes=_sensitivity_int("triggers", "tail_after_minutes"),
+        quiet_minutes=_sensitivity_int("triggers", "quiet_minutes"),
+        min_tail_chars=_sensitivity_int("triggers", "min_tail_chars"),
+        error_after_attempts=_sensitivity_int("error_after_attempts"),
+        concurrency=_sensitivity_int("concurrency"),
+        builtin_categories=_sensitivity_builtin_categories(),
+        builtin_questions_version=_sensitivity_int("builtin", "questions_version"),
+    )
+
+
+def get_session_sensitivity_hold_days() -> int:
+    default, lo, hi = SESSION_SENSITIVITY_INT_BOUNDS[("erase_hold_days",)]
+    raw = get_value("session_analysis", "sensitivity", "erase_hold_days", default=None)
+    if raw is None:
+        raw = get_value("session_analysis", "sensitivity", "not_saved_hold_days", default=default)
+    return clamped_int(raw, default=default, lo=lo, hi=hi)
+
+
 APPROVAL_POLICIES = ("review", "auto")
 MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
 MEMORY_CHECK_BUDGET_BOUNDS = (5.0, 0.0, 1000.0)
@@ -4502,6 +4636,8 @@ MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
 MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
 MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
+MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS = (20, 1, 500)
+MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS = (0.9, 0.5, 0.99)
 MEMORY_AUTO_AUDIENCE_HINTS = ("org-wide", "team")
 MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT = ("org-wide",)
 
@@ -4514,6 +4650,57 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
     if math.isnan(value) or math.isinf(value):
         return default
     return min(max(value, lo), hi)
+
+
+BRAIN_SCORE_BUDGET_BOUNDS = (15.0, 0.0, 1000.0)
+BRAIN_SCORE_PARALLEL_BOUNDS = (2, 1, 4)
+BRAIN_SCORE_TIMEOUT_BOUNDS = (600, 60, 3600)
+BRAIN_SCORE_WEIGHT_DEFAULTS: dict[str, float] = {"trusted": 1.0, "sourced": 0.75, "improvised": 0.5, "wrong": 0.0}
+
+
+@dataclass(frozen=True)
+class BrainScoreSettings:
+    weights: dict[str, float]
+    default_budget_usd: float
+    parallel_attempts: int
+    attempt_timeout_s: int
+
+
+def get_brain_score_settings() -> BrainScoreSettings:
+    raw_weights = get_value("brain_score", "weights", default=None)
+    source = raw_weights if isinstance(raw_weights, dict) else {}
+    weights = {
+        key: _clamped_float(source.get(key, default), default=default, lo=0.0, hi=1.0)
+        for key, default in BRAIN_SCORE_WEIGHT_DEFAULTS.items()
+    }
+    budget, budget_lo, budget_hi = BRAIN_SCORE_BUDGET_BOUNDS
+    parallel, parallel_lo, parallel_hi = BRAIN_SCORE_PARALLEL_BOUNDS
+    timeout, timeout_lo, timeout_hi = BRAIN_SCORE_TIMEOUT_BOUNDS
+    return BrainScoreSettings(
+        weights=weights,
+        default_budget_usd=_clamped_float(
+            get_value("brain_score", "default_budget_usd", default=budget), default=budget, lo=budget_lo, hi=budget_hi
+        ),
+        parallel_attempts=clamped_int(
+            get_value("brain_score", "parallel_attempts", default=parallel),
+            default=parallel,
+            lo=parallel_lo,
+            hi=parallel_hi,
+        ),
+        attempt_timeout_s=clamped_int(
+            get_value("brain_score", "attempt_timeout_s", default=timeout),
+            default=timeout,
+            lo=timeout_lo,
+            hi=timeout_hi,
+        ),
+    )
+
+
+def memory_fast_path_catch_target() -> float:
+    default, lo, hi = MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS
+    return _clamped_float(
+        get_value("corporate_memory_v2", "fast_path_catch_target", default=default), default=default, lo=lo, hi=hi
+    )
 
 
 def session_analysis_quiet_minutes() -> int:
@@ -4569,6 +4756,13 @@ def _memory_auto_audience_hints() -> tuple[str, ...]:
     return hints or MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
 
 
+def memory_keep_quoted_min_chars() -> int:
+    default, lo, hi = MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS
+    return clamped_int(
+        get_value("corporate_memory_v2", "keep_quoted_min_chars", default=default), default=default, lo=lo, hi=hi
+    )
+
+
 def get_memory_config() -> dict | None:
     from app.switches import switch_value
 
@@ -4590,7 +4784,6 @@ def get_memory_config() -> dict | None:
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
         "settle_unproven": bool(switch_value("memory_settle_unproven")),
-        "check_fair_scoring": bool(switch_value("memory_check_fair_scoring")),
     }
 
 
@@ -4750,10 +4943,6 @@ SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
 
 def get_session_analysis_failure_issues_config() -> dict | None:
     if get_session_analysis_config() is None:
-        return None
-    from app.switches import switch_value
-
-    if not switch_value("session_analysis_failure_issues"):
         return None
     return {
         key: clamped_int(

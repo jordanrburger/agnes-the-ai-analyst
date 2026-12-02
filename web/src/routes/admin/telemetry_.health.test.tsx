@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -8,6 +8,8 @@ import { createAppRouter } from '../../router'
 
 const PAGE = '/admin/telemetry/health'
 let requested: string[] = []
+let assigned: unknown[] = []
+let assignable = false
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -136,8 +138,20 @@ function report(state: 'ok' | 'refusing') {
             value: 'bot@example.com',
             last_seen_at: '2026-10-27T09:50:00Z',
             sessions: 120,
+            hint_user_email: assignable && assigned.length === 0 ? 'c_dana@example.com' : null,
+            suggestion:
+              assignable && assigned.length === 0
+                ? {
+                    user_id: 'u1',
+                    email: 'dana@example.com',
+                    name: 'Dana Scully',
+                    reason: 'contractor',
+                    confidence: 'high',
+                  }
+                : null,
           },
-        ],
+        ].filter(() => assigned.length === 0),
+        assign: assignable ? 'allowed' : null,
       },
       rejected: {
         tokens: [
@@ -174,12 +188,30 @@ let state: 'ok' | 'refusing' = 'ok'
 
 beforeEach(() => {
   requested = []
+  assigned = []
+  assignable = false
   state = 'ok'
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
     requested.push(url.pathname + url.search)
     if (url.pathname === '/api/admin/telemetry/health') return json(report(state))
+    if (req.method === 'PUT' && url.pathname === '/api/admin/telemetry/identities/i1') {
+      assigned.push(await req.json())
+      return json({
+        id: 'i1',
+        kind: 'user_email',
+        value: 'bot@example.com',
+        user_id: 'u1',
+        user_email: 'dana@example.com',
+        assigned_by: '1',
+        assigned_at: '2026-10-27T10:01:00Z',
+        first_seen_at: '2026-10-20T10:00:00Z',
+        last_seen_at: '2026-10-27T09:50:00Z',
+        sessions: 120,
+        reowned_sessions: 118,
+      })
+    }
     return json({ detail: 'unhandled' }, 500)
   })
 })
@@ -230,6 +262,7 @@ it('shows every section and never says nothing was lost', async () => {
   expect(screen.getAllByText(/The token has expired/)).toHaveLength(2)
   expect(screen.getByText('bot@example.com')).toBeTruthy()
   expect(screen.queryByText(/nothing (was )?lost/i)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Assign bot@example.com' })).toBeNull()
   expect(requested).toEqual(['/api/admin/telemetry/health?window=24h'])
 })
 
@@ -241,4 +274,19 @@ it('asks for the period in the address and names a refusal', async () => {
     screen.getByText('The receiver refused 12 requests of 3,000 (0.4 %) in the last 24 hours.'),
   ).toBeTruthy()
   expect(requested).toEqual(['/api/admin/telemetry/health?window=7d'])
+})
+
+it('assigns an identity to its suggested account from the page', async () => {
+  assignable = true
+  mount()
+  expect(await screen.findByText('Dana Scully')).toBeTruthy()
+  expect(screen.getByText('Contractor address')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Assign bot@example.com' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText(/Suggested\. The identity hint is this email/)).toBeTruthy()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Assign' }))
+  await waitFor(() => expect(assigned).toEqual([{ user: 'u1' }]))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(screen.queryByText('bot@example.com')).toBeNull())
+  expect(requested.filter((path) => path.startsWith('/api/admin/telemetry/health'))).toHaveLength(2)
 })

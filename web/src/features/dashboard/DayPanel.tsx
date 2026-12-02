@@ -1,4 +1,4 @@
-import { Button, ButtonInline, Skeleton } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { RefreshCw, Sparkles } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useState, type ReactNode } from 'react'
@@ -8,6 +8,7 @@ import { FactList, type Fact } from '../../patterns/FactList'
 import { ReadMore } from '../../patterns/ReadMore'
 import { ResourceChip, type ResourceChipLogo } from '../../patterns/ResourceChip'
 import { SectionFailed } from '../../patterns/SectionEmpty'
+import { StateView } from '../../patterns/StateView'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
 import { toast } from '../../patterns/toast'
 import { askInChat, type ChatAbout } from '../../patterns/askHandoff'
@@ -20,9 +21,11 @@ import { IssueSections } from './IssueDetails'
 import { useLivePins } from './livePins'
 import { meetingFact, taskFact } from './rowFacts'
 import { tileLabel, tileView } from './tileView'
-import { dayStamp } from './urgent'
 
 type Client = ReturnType<typeof homeDashboardApi>
+const dayStamp = (now: Date) =>
+  `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+
 export type PanelItem = Extract<DayItem, { kind: 'meeting' }> | Extract<DayItem, { kind: 'task' }>
 type Meeting = Extract<DayItem, { kind: 'meeting' }>
 
@@ -166,14 +169,10 @@ function BriefBody({
 }) {
   if (pending)
     return (
-      <div className="tw:flex tw:flex-col tw:gap-2" aria-busy="true">
-        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          Reading your {item.kind === 'meeting' ? 'calendar, Linear' : 'Linear, calendar'} and Home
-          numbers…
-        </p>
-        <Skeleton className="tw:h-4 tw:w-full" />
-        <Skeleton className="tw:h-4 tw:w-4/5" />
-      </div>
+      <StateView
+        state="loading"
+        message={`Reading your ${item.kind === 'meeting' ? 'calendar, Linear' : 'Linear, calendar'} and Home numbers…`}
+      />
     )
   if (error)
     return (

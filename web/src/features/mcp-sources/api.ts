@@ -8,6 +8,7 @@ import type {
   Group,
   MCPSource,
   MCPSourceGrantResult,
+  MemberAccessResult,
   MCPOAuthClient,
   MCPSourceIntrospection,
   OAuthClientConfigRequest,
@@ -37,6 +38,7 @@ interface ErrorDetail {
   error?: string
   message?: string
   manual_client?: boolean
+  agent_client?: boolean
   authorization_endpoint?: string
   token_endpoint?: string
   issuer?: string
@@ -54,7 +56,7 @@ export function isPublicUrlMissing(error: unknown): boolean {
   return errorDetail(error).error === 'public_url_not_configured'
 }
 
-const DISCOVERY_PREFIX = /^oauth_discovery_failed:\s*(OAuthDiscoveryError:\s*)?/
+const DISCOVERY_PREFIX = /^oauth_discovery_failed:\s*(\w+(?:Error|Required):\s*)?/
 
 const API_HINT = /[;,.]?\s*\b(configure|use)\b[^;]*?\bPUT\b.*$/is
 
@@ -87,6 +89,7 @@ export function oauthDiscoveryDetail(error: unknown): OAuthDiscoveryDetail | nul
     issuer: detail.issuer ?? '',
     redirectUri: detail.redirect_uri ?? '',
     scopes: detail.scopes ?? '',
+    agentClient: detail.agent_client === true,
   }
 }
 
@@ -131,7 +134,6 @@ export function mcpSourcesApi(api: ApiClient) {
             tool_id: `${source_id}__${tool.name}`,
             source_id,
             original_name: tool.name,
-            exposed_name: tool.name,
             mode: 'passthrough',
             description: tool.description,
             input_schema: tool.inputSchema,
@@ -172,6 +174,17 @@ export function mcpSourcesApi(api: ApiClient) {
             body: { group_id },
           }),
         ),
+      ),
+    enable: (
+      source_id: string,
+      group_ids: string[],
+      allow_writes: boolean,
+    ): Promise<MemberAccessResult> =>
+      unwrap(
+        api.PUT('/api/admin/mcp-sources/{source_id}/member-access', {
+          params: { path: { source_id } },
+          body: { group_ids, allow_writes },
+        }),
       ),
     registerOAuthClient: (source_id: string): Promise<MCPOAuthClient> =>
       unwrap(

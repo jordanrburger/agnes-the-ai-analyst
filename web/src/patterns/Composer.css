@@ -26,6 +26,19 @@
     box-shadow 0.2s ease;
 }
 
+.composer:not([data-footer]) .composer__box:not([data-disabled], [data-dragging]):hover {
+  border-color: var(--ds-border-strong);
+  box-shadow: var(--ds-shadow-lg);
+}
+
+:root:not([data-look='next'])
+  .composer:not([data-footer])
+  .composer__box:not([data-disabled]):focus-within,
+:root:not([data-look='next']) .composer[data-footer] > .ai-beam:focus-within {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
 .composer__box[data-dragging] {
   border-color: var(--ds-accent);
 }
@@ -125,10 +138,11 @@
 }
 
 .composer__menu {
-  min-width: 300px;
+  min-width: 240px;
 }
 
 .composer__menu-item {
+  min-width: 280px;
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -169,6 +183,12 @@
   box-shadow:
     0 0 0 1px var(--ds-border),
     var(--ds-shadow-lg, var(--ds-shadow-md));
+}
+
+.composer[data-footer] > .ai-beam:not(:has([data-disabled])):hover {
+  box-shadow:
+    0 0 0 1px var(--ds-border-strong),
+    var(--ds-shadow-lg);
 }
 
 .composer[data-footer] .composer__box {
@@ -302,6 +322,13 @@
   transition:
     border-color 0.2s ease,
     box-shadow 0.2s ease;
+}
+
+.composer-shell > form:hover {
+  box-shadow:
+    0 0 0 1px var(--ds-border-strong),
+    var(--ds-shadow-lg),
+    var(--tw-ring-shadow, 0 0 transparent);
 }
 
 .composer-shell > form textarea {

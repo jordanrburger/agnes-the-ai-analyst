@@ -722,25 +722,25 @@ def trigger_sync(
     """
     try:
         result = sync_one(marketplace_id)
-    except MarketplaceNotFound:
-        raise HTTPException(status_code=404, detail="marketplace not found")
+    except MarketplaceNotFound as exc:
+        raise HTTPException(status_code=404, detail="marketplace not found") from exc
     except MarketplaceNotSyncable as e:
         # 409, not 500: the row exists and is healthy — the action simply does
         # not apply to it. Nothing was touched, so no sync_failed audit row and
         # no `last_error` stamp (which the nightly sync would never clear,
         # leaving the built-in row permanently red in the admin table and
         # "error" in the marketplace-health report).
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except ValueError as e:
         # 400, not 500: a ValueError here is bad-input-shaped (e.g. a
         # malformed config value), not a sync-time failure.
         _audit(conn, user["id"], "marketplace.sync_failed", marketplace_id, {"error": str(e)})
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except RuntimeError as e:
         _audit(conn, user["id"], "marketplace.sync_failed", marketplace_id, {"error": str(e)})
         row = marketplace_registry_repo().get(marketplace_id)
         repo_url = _strip_userinfo(row["url"]) if row else marketplace_id
-        raise HTTPException(status_code=502, detail=f"marketplace repository {repo_url} could not be synced")
+        raise HTTPException(status_code=502, detail=f"marketplace repository {repo_url} could not be synced") from e
     _audit(
         conn,
         user["id"],

@@ -37,6 +37,7 @@ import httpx
 import jwt as pyjwt
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from connectors.sharepoint.drive_paths import (
@@ -156,7 +157,7 @@ def build_client_assertion(tenant_id: str, client_id: str, private_key_pem: str)
     return pyjwt.encode(claims, private_key, algorithm="RS256", headers={"x5t": thumbprint})
 
 
-def validate_certificate_material(pem_text: str) -> Optional[str]:
+def validate_certificate_material(pem_text: str, valid_at: Optional[datetime] = None) -> Optional[str]:
     """Why ``pem_text`` cannot serve as SharePoint certificate material, or
     ``None`` when it can — a parseable ``CERTIFICATE`` block plus a parseable
     ``PRIVATE KEY`` block, :func:`build_client_assertion`'s exact needs,
@@ -184,13 +185,31 @@ def validate_certificate_material(pem_text: str) -> Optional[str]:
             "and the certificate belong together, concatenated in one PEM"
         )
     try:
-        x509.load_pem_x509_certificate(cert_pem.encode())
+        cert = x509.load_pem_x509_certificate(cert_pem.encode())
     except Exception as exc:  # noqa: BLE001 — malformed PEM; message names no secret material
         return f"CERTIFICATE block could not be parsed: {exc}"
     try:
-        load_pem_private_key(key_pem.encode(), password=None)
+        private_key = load_pem_private_key(key_pem.encode(), password=None)
     except Exception:  # noqa: BLE001 — never echo parser detail about key material
         return "PRIVATE KEY block could not be parsed — an unencrypted PKCS#8 or PKCS#1 key is expected"
+    if not isinstance(private_key, rsa.RSAPrivateKey):
+        return "the private key is not an RSA key — Entra's certificate credential is signed with RS256"
+    try:
+        cert_key = cert.public_key()
+    except Exception:  # noqa: BLE001
+        return "the certificate's public key is not supported — an RSA certificate is expected"
+    if (
+        not isinstance(cert_key, rsa.RSAPublicKey)
+        or cert_key.public_numbers() != private_key.public_key().public_numbers()
+    ):
+        return "the private key does not belong to the certificate — pair the certificate with its own key"
+    if valid_at is not None:
+        try:
+            in_window = cert.not_valid_before_utc <= valid_at <= cert.not_valid_after_utc
+        except Exception:  # noqa: BLE001
+            return "the certificate's validity dates could not be read"
+        if not in_window:
+            return "the certificate is outside its validity period"
     return None
 
 

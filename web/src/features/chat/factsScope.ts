@@ -54,7 +54,7 @@ export interface FactClaimsView {
 const FENCED_TEXT =
   /^<<<UNTRUSTED_ARTIFACT_CONTENT (\w+)>>>\n([\s\S]*)\n<<<END_UNTRUSTED_ARTIFACT_CONTENT \1>>>$/
 
-const withoutFence = (text: string): string => FENCED_TEXT.exec(text)?.[2] ?? text
+export const withoutFence = (text: string): string => FENCED_TEXT.exec(text)?.[2] ?? text
 
 export const factClaimsViewOf = (result: JsonValue | undefined): FactClaimsView | null => {
   if (result === undefined || result === null) return null

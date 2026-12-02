@@ -1,9 +1,16 @@
 import { FormGroup, Checkbox, Label, PasswordInput } from '@keboola/design'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ConfirmAction, CopyValue, Note, ResultDialog, StateView } from '../../patterns'
+import {
+  ConfirmAction,
+  CopyValue,
+  LoadFailed,
+  Note,
+  ResultDialog,
+  StateView,
+  type FailedQuery,
+} from '../../patterns'
+import { MIN_PASSWORD_LENGTH, passwordTooShort } from '../password/policy'
 import type { AdminGroup, AdminUser, LinkResult, ServiceAccount } from './types'
-
-export const MIN_PASSWORD_LENGTH = 8
 
 interface FormDialogProps {
   open: boolean
@@ -40,7 +47,7 @@ export function FormDialog({
 }
 
 export function ErrorLine({ message }: { message: string | null }) {
-  return message ? <StateView state="failed" message={message} /> : null
+  return message ? <Note tone="danger">{message}</Note> : null
 }
 
 export function SetPasswordDialog({
@@ -62,8 +69,10 @@ export function SetPasswordDialog({
   }, [user])
   const submit = () => {
     if (!user) return
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      onInvalid(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
+    if (passwordTooShort(password)) {
+      onInvalid(
+        `Password must be at least ${MIN_PASSWORD_LENGTH} characters, not counting spaces at the start or end`,
+      )
       return
     }
     onSubmit(user, password)
@@ -82,13 +91,15 @@ export function SetPasswordDialog({
       onSubmit={submit}
     >
       <FormGroup>
-        <Label htmlFor="set-password-input">{`New password (min ${MIN_PASSWORD_LENGTH} chars)`}</Label>
+        <Label htmlFor="set-password-input">New password</Label>
         <PasswordInput
           id="set-password-input"
           value={password}
           onValueChange={setPassword}
           autoComplete="new-password"
+          aria-describedby="set-password-help"
         />
+        <FormGroup.Help id="set-password-help">{`At least ${MIN_PASSWORD_LENGTH} characters, not counting spaces at the start or end.`}</FormGroup.Help>
       </FormGroup>
     </FormDialog>
   )
@@ -131,7 +142,7 @@ export function AudienceDialog({
   onSubmit,
 }: {
   account: ServiceAccount | null
-  groups: AdminGroup[] | undefined
+  groups: FailedQuery & { data: AdminGroup[] | undefined; isError: boolean }
   initial: string[] | undefined
   busy: boolean
   error: string | null
@@ -169,22 +180,24 @@ export function AudienceDialog({
       submitLabel="Save"
       busyLabel="Saving…"
       onCancel={onCancel}
-      disabled={groups === undefined || initial === undefined}
+      disabled={groups.data === undefined || initial === undefined}
       onSubmit={() => onSubmit(checked.length > 0 ? checked : null)}
     >
-      {groups === undefined ? (
+      {groups.isError ? (
+        <LoadFailed what="the groups" query={groups} />
+      ) : groups.data === undefined ? (
         <StateView state="loading" message="Loading groups…" />
-      ) : groups.length === 0 ? (
+      ) : groups.data.length === 0 ? (
         <StateView state="empty" message="No groups yet." />
       ) : (
         <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
-          {groups.map((group) => (
+          {groups.data.map((group) => (
             <li key={group.id}>
               <Checkbox
                 checked={checked.includes(group.id)}
                 onCheckedChange={(on) => toggle(group.id, on === true)}
               >
-                {group.name}
+                {group.display_name || group.name}
               </Checkbox>
             </li>
           ))}

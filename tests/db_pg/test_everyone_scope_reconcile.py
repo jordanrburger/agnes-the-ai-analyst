@@ -31,7 +31,7 @@ pytestmark = pytest.mark.pg_only
 
 MIGRATION = Path("migrations/versions/0098_everyone_becomes_a_scope.py")
 EVERYONE = "Everyone"
-WITHHELD_SINCE_0098 = {"memory_domain_curation", "decision_domain", "teams_channel"}
+WITHHELD_SINCE_0098 = {"memory_domain_curation", "decision_domain", "teams_channel", "data_package_access_decision"}
 
 
 # ── fixtures: the smallest schema the reconciler reads ───────────────────────

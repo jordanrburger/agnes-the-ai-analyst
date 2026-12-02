@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from src.knowledge_repository import lease, sandbox_route
 from src.knowledge_repository.service import RepositoryRefusal
 from src.repositories import chat_session_repo
+from src.source_access.outside_text import session_id_is_outside_text
 from src.source_access.refusals import SourceAccessRefusal
 
 _UPLOAD_PACK = "git-upload-pack"
@@ -113,6 +114,8 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
         response: Response, row: dict[str, Any] = Depends(require_ticket)
     ) -> SandboxLeaseState | Response:
         """Take the writer lease for this run (`agnes:<run id>`) or conversation (`201`), or renew it (`200`); the server keeps it."""
+        if await asyncio.to_thread(session_id_is_outside_text, row.get("session_id")):
+            return _refused(403, "outside_text_run")
         owner = await _resolve(row)
         if isinstance(owner, JSONResponse):
             return owner
@@ -146,6 +149,10 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
             service = path
         else:
             return _refused(404, "git_path_not_supported")
+        if service == _RECEIVE_PACK and await asyncio.to_thread(session_id_is_outside_text, row.get("session_id")):
+            refusal = _refused(403, "outside_text_run")
+            await asyncio.to_thread(_audit_refusal, row, service, refusal)
+            return refusal
         owner = await _resolve(row)
         if isinstance(owner, JSONResponse):
             await asyncio.to_thread(_audit_refusal, row, service, owner)

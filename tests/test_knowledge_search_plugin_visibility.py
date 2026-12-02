@@ -108,15 +108,9 @@ def test_the_ungranted_plugin_is_findable_for_someone(seeded_app, monkeypatch, t
     )
 
 
-def test_a_paused_admin_sees_only_granted_plugins_once_the_switch_is_on(seeded_app, monkeypatch, tmp_path):
-    from app import switches
-
+def test_a_paused_admin_sees_only_granted_plugins(seeded_app, monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     _seed_two_plugins_grant_one()
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
-    )
     c = seeded_app["client"]
     c.cookies.set("agnes_elevation", "paused")
     try:

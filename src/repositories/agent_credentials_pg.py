@@ -27,7 +27,7 @@ import uuid
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from app.secrets_vault import decrypt_optional, encrypt_secret
 from src.agent_credentials import BINDING_KINDS
@@ -44,6 +44,37 @@ def _envelope(agent_id: str, kind: str, ref: str, value: str) -> str:
         {"v": _ENVELOPE_VERSION, "agent": agent_id, "kind": kind, "ref": ref, "secret": value},
         separators=(",", ":"),
     )
+
+
+def _open_envelope(token: object, agent_id: str, kind: str, ref: str) -> str | None:
+    plaintext = decrypt_optional(
+        token,
+        context=f"agent_credentials.secret_value_enc[{agent_id}/{kind}/{ref}]",
+        hint="Treating as no agent credential.",
+    )
+    if plaintext is None:
+        return None
+    try:
+        env = json.loads(plaintext)
+    except (TypeError, ValueError):
+        env = None
+    if (
+        not isinstance(env, dict)
+        or env.get("v") != _ENVELOPE_VERSION
+        or env.get("agent") != agent_id
+        or env.get("kind") != kind
+        or env.get("ref") != ref
+        or not isinstance(env.get("secret"), str)
+    ):
+        logger.error(
+            "agent_credentials row %s/%s/%s holds a ciphertext bound to a different row "
+            "(copied between rows?) — treating as no credential",
+            agent_id,
+            kind,
+            ref,
+        )
+        return None
+    return env["secret"] or None
 
 
 def _row_to_meta(row: Any) -> dict[str, Any]:
@@ -134,35 +165,36 @@ class AgentCredentialsPgRepository:
             ).fetchone()
         if row is None:
             return None
-        plaintext = decrypt_optional(
-            row[0],
-            context=f"agent_credentials.secret_value_enc[{agent_id}/{kind}/{ref}]",
-            hint="Treating as no agent credential.",
-        )
-        if plaintext is None:
-            return None
-        try:
-            env = json.loads(plaintext)
-        except (TypeError, ValueError):
-            env = None
-        if (
-            not isinstance(env, dict)
-            or env.get("v") != _ENVELOPE_VERSION
-            or env.get("agent") != agent_id
-            or env.get("kind") != kind
-            or env.get("ref") != ref
-            or not isinstance(env.get("secret"), str)
-        ):
-            # Never log the envelope or the value — only which row refused.
-            logger.error(
-                "agent_credentials row %s/%s/%s holds a ciphertext bound to a different row "
-                "(copied between rows?) — treating as no credential",
-                agent_id,
-                kind,
-                ref,
+        return _open_envelope(row[0], agent_id, kind, ref)
+
+    def move_agent_on(self, conn: Connection, *, from_agent_id: str, into_agent_id: str) -> int:
+        rows = conn.execute(
+            sa.text(
+                "SELECT t.id, t.binding_kind, t.binding_ref, t.secret_value_enc FROM agent_credentials AS t "
+                "WHERE t.agent_id = :from AND NOT EXISTS (SELECT 1 FROM agent_credentials o "
+                "WHERE o.agent_id = :into AND o.binding_kind = t.binding_kind AND o.binding_ref = t.binding_ref) "
+                "ORDER BY t.id FOR UPDATE OF t"
+            ),
+            {"from": from_agent_id, "into": into_agent_id},
+        ).all()
+        moved = 0
+        for row_id, kind, ref, token in rows:
+            secret = _open_envelope(token, from_agent_id, str(kind), str(ref))
+            if secret is None:
+                continue
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_credentials SET agent_id = :into, secret_value_enc = :token, "
+                    "updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                ),
+                {
+                    "into": into_agent_id,
+                    "token": encrypt_secret(_envelope(into_agent_id, kind, ref, secret)),
+                    "id": row_id,
+                },
             )
-            return None
-        return env["secret"] or None
+            moved += 1
+        return moved
 
     def get(self, agent_id: str, kind: str, ref: str) -> dict[str, Any] | None:
         """Metadata + config for one binding — never the value."""

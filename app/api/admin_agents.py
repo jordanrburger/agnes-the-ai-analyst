@@ -33,6 +33,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.api.people_models import AgentRefOut
 from app.auth.access import can_access, require_admin
 from app.auth.pat_resolver import pat_is_expired
 from app.auth.super_admin import guard_protected_account, require_super_admin_not_agent_token
@@ -71,6 +72,14 @@ class AdminAgentTransferred(BaseModel):
     previous_owner_id: str
     revoked_tokens: int
     shared_groups: int
+    detached_agents: list[AgentRefOut] = Field(
+        default_factory=list,
+        description="The agents that sat under this one; they stay with their owner and no longer sit under it.",
+    )
+    detached_from: AgentRefOut | None = Field(
+        default=None,
+        description="The agent this one sat under before the transfer; it no longer sits under it and now sits in the new owner's unit.",
+    )
 
 
 @router.get("", response_model=AdminAgentsInventory)
@@ -115,7 +124,9 @@ def admin_agent_share_preview(
         group = user_groups_repo().get(group_id)
         if not group:
             raise HTTPException(status_code=404, detail="group_not_found")
-        group_name = group.get("name") or group_id
+        from app.auth.group_sources import group_labels
+
+        group_name = group_labels.group_label(group) or group_id
     return build_share_preview(agent, group_id, group_name, is_everyone, show_all)
 
 
@@ -228,7 +239,10 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
     """The owner's delete, performed by an admin — same cascade, own audit action."""
     # The cascade helper is the owner route's own, imported so the two deletes
     # can never drift apart in what they clean up.
-    from app.api.agents_admin import _cascade_delete_agent_resources
+    import anyio
+
+    from app.api.agents_admin import _cascade_delete_agent_resources, agent_delete_fence, end_runners
+    from src.repositories import chat_session_repo
 
     row = _load_agent_for_delete(agent_id)
     if row.get("is_default"):
@@ -259,10 +273,12 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
     # of this agent authenticates whatever happens below. On a retry of a
     # half-finished delete the row is already a tombstone and this is a no-op.
     if row.get("deleted_at") is None:
-        agents_repo().soft_delete(agent_id)
+        with agent_delete_fence(agent_id):
+            agents_repo().soft_delete(agent_id)
     from app.services.agent_share_notify import sync_owner_declines
 
     sync_owner_declines(agent_id)
+    anyio.from_thread.run(end_runners, agent_id, chat_session_repo())
     # The cleanup steps are independent writes and each is idempotent (revoke
     # of already-revoked rows, deletes of already-deleted rows). If one fails,
     # the audit row says so and the caller gets a retryable 500 — and because
@@ -322,6 +338,15 @@ def _notify_new_owner(agent: dict[str, Any], new_owner_id: str, admin_id: str) -
         logger.warning("admin agents: new-owner notice failed for %s", agent.get("id"), exc_info=True)
 
 
+def _transfer(agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> dict[str, Any] | None:
+    from src.repositories import agent_place_repo, use_pg
+
+    if not use_pg():
+        moved = agents_repo().transfer_owner(agent_id, from_user_id=from_user_id, to_user_id=to_user_id, slug=slug)
+        return {"parent": None, "children": []} if moved else None
+    return agent_place_repo().transfer_owner(agent_id, from_user_id=from_user_id, to_user_id=to_user_id, slug=slug)
+
+
 @router.post("/{agent_id}/transfer-ownership", response_model=AdminAgentTransferred)
 def admin_transfer_agent(
     agent_id: str, body: AdminAgentTransferRequest, user: dict = Depends(require_super_admin_not_agent_token)
@@ -337,7 +362,15 @@ def admin_transfer_agent(
     live agent PATs are revoked, since they were issued by the old owner. The
     new owner gets an Inbox notice. Audited as ``agent.admin_transfer``.
     Refuses the seeded default agent, platform agents, an unknown or
-    deactivated person, and the current owner.
+    deactivated person, and the current owner. The agents that sat under it
+    stay with their owner and no longer sit under it, and each stays in the
+    unit it was in: a unit it followed from this agent becomes its own, and
+    one that sat in an agent-led unit, which it leaves, keeps the unit that
+    agent-led unit sits in; they are listed in ``detached_agents``. The agent itself no longer
+    sits under the agent it sat under, named in ``detached_from``, and takes
+    its place from the new owner: it sits in the new owner's unit, leads no
+    agent-led unit and has no backup until the new owner names one. The
+    transfer is all or nothing: a refused one leaves every link as it was.
     """
     from app.api.agents_builder_shared import _DEFAULT_AGENT_SLUG, _looks_like_agent_id, _unique_slug
 
@@ -378,11 +411,12 @@ def admin_transfer_agent(
         t for t in access_token_repo().list_for_agent(agent_id, include_revoked=False) or [] if not pat_is_expired(t)
     ]
     try:
-        moved = agents_repo().transfer_owner(agent_id, from_user_id=old_owner_id, to_user_id=new_owner_id, slug=slug)
+        place = _transfer(agent_id, from_user_id=old_owner_id, to_user_id=new_owner_id, slug=slug)
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        moved = False
-    if not moved:
+        place = None
+    if place is None:
         raise _transfer_refusal(409, "agent_changed", "the agent changed while it was being transferred — try again")
+    detached = place["children"]
     shared_groups = {
         str(g["group_id"])
         for g in resource_grants_repo().list_all(resource_type=ResourceType.AGENT.value)
@@ -404,6 +438,8 @@ def admin_transfer_agent(
             "slug": slug,
             "revoked_tokens": len(live),
             "shared_groups": len(shared_groups),
+            "detached": len(detached),
+            "detached_from": (place["parent"] or {}).get("id"),
         },
     )
     return {
@@ -414,4 +450,6 @@ def admin_transfer_agent(
         "previous_owner_id": old_owner_id,
         "revoked_tokens": len(live),
         "shared_groups": len(shared_groups),
+        "detached_agents": detached,
+        "detached_from": place["parent"],
     }

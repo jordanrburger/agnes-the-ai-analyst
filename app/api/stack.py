@@ -88,11 +88,11 @@ def _validate_type(value: str) -> ResourceType:
     (design D1 — they keep their own resolver)."""
     try:
         rt = ResourceType(value)
-    except ValueError:
+    except ValueError as exc:
         raise HTTPException(
             status_code=400,
             detail=f"unknown_resource_type:{value}",
-        )
+        ) from exc
     if rt not in (ResourceType.DATA_PACKAGE, ResourceType.MEMORY_DOMAIN):
         raise HTTPException(
             status_code=400,
@@ -101,15 +101,15 @@ def _validate_type(value: str) -> ResourceType:
     return rt
 
 
-def _reject_co_session(user: object) -> None:
+def _reject_principal(user: object) -> None:
     """Stack management is per-user — a restricted principal has no identity
-    to subscribe with (a co-session has no single one; an agent-session must
+    to subscribe with (an agent-session must
     not mutate its owner's stack), and ``user["id"]`` would blow up on the
     frozen dataclass anyway. Every /api/stack endpoint must call this first."""
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(403, "co_session cannot manage stack")
+        raise HTTPException(403, "restricted principal cannot manage stack")
 
 
 def _emit_event(
@@ -138,7 +138,7 @@ def _emit_event(
 
 
 @router.get("", response_model=StackItemsResponse)
-async def list_stack(
+def list_stack(
     type: str,
     user: dict = Depends(get_current_user),
 ):
@@ -152,7 +152,7 @@ async def list_stack(
     grants plus the ``available`` grants the caller subscribed to; every
     member is ``materialized`` (downloaded by `agnes pull`).
     """
-    _reject_co_session(user)
+    _reject_principal(user)
     rt = _validate_type(type)
     resolver = StackResolver()
     items = [
@@ -172,7 +172,7 @@ async def list_stack(
 
 
 @router.get("/browse", response_model=StackItemsResponse)
-async def browse_stack(
+def browse_stack(
     type: str,
     user: dict = Depends(get_current_user),
 ):
@@ -190,7 +190,7 @@ async def browse_stack(
     Scoped per-user by ``StackResolver.browse`` (group grants only), so the
     only authorization gate is authentication — no extra RBAC dependency.
     """
-    _reject_co_session(user)
+    _reject_principal(user)
     rt = _validate_type(type)
     resolver = StackResolver()
     items = [
@@ -249,7 +249,7 @@ def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
     ``agnes library add``) can call the SAME service function in-process,
     never re-implementing the RBAC check (``can_access``) or the resolver
     write. The route below is now a thin HTTP wrapper over this."""
-    _reject_co_session(user)
+    _reject_principal(user)
     visible = _visible_ids(user, rt)
     resolved = _resolve_resource_id(rt, resource_id, visible)
     if resolved is None:
@@ -274,7 +274,7 @@ def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
 def unsubscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
     """The mutation body of ``DELETE /api/stack/subscription/{type}/{id}``
     — see :func:`subscribe_resource`'s docstring for why this is extracted."""
-    _reject_co_session(user)
+    _reject_principal(user)
     visible = _visible_ids(user, rt)
     resolved = _resolve_resource_id(rt, resource_id, visible)
     if resolved is None:
@@ -360,13 +360,14 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
     membership dispatch (spec §5.2, ``agnes library add``) can call the
     SAME service function in-process for the `files` kind, never
     re-implementing the ``can_access_collection`` RBAC check."""
-    _reject_co_session(user)
+    _reject_principal(user)
     from app.auth.access import can_user_access_collection
     from app.services.artefact_access import (
         build_artefact_access_context,
         collection_visibility,
         owner_label_for,
     )
+    from src.collection_kinds import collection_is_file
     from src.repositories import corpus_files_repo, file_corpora_repo, user_stack_subscriptions_repo
 
     uid = user["id"]
@@ -392,7 +393,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
         files = []
     file_count = len(files)
     first_file = None
-    if file_count == 1:
+    if collection_is_file(col, file_count):
         f0 = files[0]
         turn_marks.note_files([f0.get("id")])
         first_file = {
@@ -415,7 +416,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
 def remove_artefact(user: dict, corpus_id: str) -> None:
     """The mutation body of ``DELETE /artefacts/{corpus_id}`` — see
     :func:`add_artefact`'s docstring for why this is extracted."""
-    _reject_co_session(user)
+    _reject_principal(user)
     from src.repositories import user_stack_subscriptions_repo
 
     user_stack_subscriptions_repo().unsubscribe(user["id"], ResourceType.COLLECTION.value, corpus_id)
@@ -470,7 +471,7 @@ async def stack_artefact_candidates(
     also fetches everything server-side) — the caller's search/visibility
     filter runs client-side over this list, no server-side ``q`` param.
     """
-    _reject_co_session(user)
+    _reject_principal(user)
     from app.services.artefact_access import list_candidate_collections
 
     items, total_accessible = list_candidate_collections(user["id"])

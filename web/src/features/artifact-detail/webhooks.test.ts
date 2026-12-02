@@ -19,6 +19,7 @@ describe('webhookBody', () => {
       expiry: false,
       final: false,
       engagement: false,
+      certification: false,
     }
     expect(() => webhookBody({ ...emptyWebhookForm(), url: 'https://x', events: none })).toThrow()
     expect(() =>

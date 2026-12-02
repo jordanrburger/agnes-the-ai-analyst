@@ -41,7 +41,9 @@ README_NAME = "README.md"
 COMMENTS_NAME = "Comments.md"
 DECISIONS_NAME = "Decisions.md"
 SCOPES = ("history", "current")
-KNOWN_CAPABILITIES: frozenset[str] = frozenset({"properties", "assets", "page_tree", "original_dates", "origin"})
+KNOWN_CAPABILITIES: frozenset[str] = frozenset(
+    {"properties", "assets", "page_tree", "original_dates", "origin", "next_version", "open_as"}
+)
 ASSET_ROOT = "assets"
 ASSET_EXTENSIONS = {
     "image/png": "png",
@@ -204,6 +206,7 @@ class RevisionFiles(_Model):
     source: FileRef | None = None
     queries: FileRef | None = None
     cover: FileRef | None = None
+    parts: dict[str, FileRef] | None = None
 
 
 class RevisionEntry(_Model):
@@ -228,6 +231,7 @@ class RevisionEntry(_Model):
             return validate_properties(value) or {}
         except InvalidContent as exc:
             raise ValueError(str(exc)) from exc
+
     cover_sha256: str | None = None
     design_system_ref: str | None = None
     design_system_ref_state: str | None = None
@@ -362,6 +366,7 @@ class ArtifactEntry(_Model):
     summary: str | None = None
     keywords: list[str] | None = None
     presentation: str
+    open_as: str = "viewer"
     comments_open: bool
     comments_visible: bool
     reader_menu: bool
@@ -380,12 +385,15 @@ class ArtifactEntry(_Model):
     original_updated_at: AwareDatetime | None = None
     last_edited_at: AwareDatetime | None = None
     origin: str = Field(default="person", pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    next_version: int | None = Field(default=None, ge=2)
 
     @model_serializer(mode="wrap")
     def _omit_empty_dates(self, handler: Any) -> Any:
-        data = _drop_none(handler(self), DATE_FIELDS)
+        data = _drop_none(handler(self), (*DATE_FIELDS, "next_version"))
         if isinstance(data, dict) and data.get("origin") == "person":
             data.pop("origin", None)
+        if isinstance(data, dict) and data.get("open_as") == "viewer":
+            data.pop("open_as", None)
         return data
 
 
@@ -422,6 +430,8 @@ class Manifest(_Model):
             ):
                 if ref is not None:
                     yield role, ref
+            for ref in (revision.files.parts or {}).values():
+                yield "part", ref
         for asset in self.assets:
             yield "asset", FileRef(path=asset.path, sha256=asset.id, size=asset.size)
         for projection in self.projections:
@@ -927,6 +937,9 @@ def _unique(kind: str, values: list[Any]) -> set[Any]:
     return seen
 
 
+_PART_LABEL = re.compile(r"manifest|design|behaviour|content|data-[a-z][a-z0-9_-]{0,63}")
+
+
 def _canonical(ref: FileRef | None, path: str) -> None:
     if ref is not None and ref.path != path:
         raise ArchiveInvalid(f"{ref.path} is not at its canonical path", reason="bad_path", member=ref.path)
@@ -1010,8 +1023,15 @@ def _check_original_dates(manifest: Manifest) -> None:
 
 
 def _check_origin(manifest: Manifest) -> None:
+    if manifest.artifact.origin == "brain":
+        raise ArtifactError("origin_not_allowed", 403, "An archive cannot create a Brain page.")
     if (manifest.artifact.origin != "person") != ("origin" in manifest.required_capabilities):
         raise _inconsistent("the archive's origin does not match its declared origin capability")
+
+
+def _check_open_as(manifest: Manifest) -> None:
+    if (manifest.artifact.open_as != "viewer") != ("open_as" in manifest.required_capabilities):
+        raise _inconsistent("the archive's open_as does not match its declared open_as capability")
 
 
 def check_consistency(manifest: Manifest) -> None:
@@ -1044,6 +1064,7 @@ def check_consistency(manifest: Manifest) -> None:
     _check_page_tree(manifest, pages, numbers)
     _check_original_dates(manifest)
     _check_origin(manifest)
+    _check_open_as(manifest)
     for revision in manifest.revisions:
         base = f"{HISTORY_ROOT}/{revision.page_id}/v{revision.number:06d}"
         files = revision.files
@@ -1051,6 +1072,10 @@ def check_consistency(manifest: Manifest) -> None:
         _canonical(files.source, f"{base}/source.md")
         _canonical(files.queries, f"{base}/queries.json")
         _canonical_cover(files.cover, f"{base}/")
+        for label, ref in (files.parts or {}).items():
+            if not _PART_LABEL.fullmatch(label):
+                raise ArchiveInvalid(f"{ref.path} names an unknown part", reason="bad_path", member=ref.path)
+            _canonical(ref, f"{base}/parts/{label}")
         if revision.base_revision is not None and revision.base_revision not in numbers[revision.page_id]:
             raise _inconsistent(
                 f"revision {revision.page_id}:{revision.number} is based on a revision the archive does not hold"

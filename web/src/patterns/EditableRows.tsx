@@ -1,4 +1,13 @@
-import { Alert, Button, Checkbox, Combobox, SearchInput, Table, TextInput } from '@keboola/design'
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Combobox,
+  MultiCombobox,
+  SearchInput,
+  Table,
+  TextInput,
+} from '@keboola/design'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from './quickFilter'
 import './patterns.css'
@@ -12,6 +21,27 @@ export type RowValues = Readonly<Record<string, string>>
 export interface EditableChoice {
   value: string
   label: string
+  detail?: string
+  group?: string
+  groupIcon?: ReactNode
+}
+
+export interface PickerGroup {
+  label: string
+  icon?: ReactNode
+  items: string[]
+}
+
+function pickerItems(options: readonly EditableChoice[]): (string | PickerGroup)[] {
+  if (!options.some((option) => option.group)) return options.map((option) => option.value)
+  const groups = new Map<string, PickerGroup>()
+  for (const option of options) {
+    const label = option.group ?? 'Other'
+    const group = groups.get(label) ?? { label, icon: option.groupIcon, items: [] }
+    group.items.push(option.value)
+    groups.set(label, group)
+  }
+  return [...groups.values()]
 }
 
 type Validate = (value: string, values: RowValues, all: readonly RowValues[]) => string | undefined
@@ -30,8 +60,75 @@ export type EditableColumn =
       placeholder?: string
       validate?: Validate
     })
+  | (EditableColumnBase & {
+      kind: 'multi'
+      options: readonly EditableChoice[]
+      loading?: boolean
+      placeholder?: string
+      allowCreate?: boolean
+      validate?: Validate
+    })
   | (EditableColumnBase & { kind: 'toggle' })
   | (EditableColumnBase & { kind: 'text'; placeholder?: string; validate?: Validate })
+
+const MULTI_SEPARATOR = '\n'
+
+export function multiValues(value: string): string[] {
+  return value
+    .split(MULTI_SEPARATOR)
+    .map((part) => part.trim())
+    .filter(Boolean)
+}
+
+export function multiPicker(
+  options: readonly EditableChoice[],
+  { accepts }: { accepts?: (value: string) => boolean } = {},
+) {
+  const byValue = new Map(options.map((option) => [option.value, option]))
+  const taken = new Set(
+    options
+      .flatMap((option) => [option.value, option.label, option.detail ?? ''])
+      .filter(Boolean)
+      .map((name) => name.toLowerCase()),
+  )
+  const label = (item: string) => byValue.get(item)?.label ?? item
+  return {
+    items: pickerItems(options),
+    filter: (item: string, query: string) => {
+      const option = byValue.get(item)
+      return matchesAllTerms(
+        option ? [option.label, option.detail ?? '', option.value] : item,
+        query,
+      )
+    },
+    canCreate: (query: string) =>
+      !taken.has(query.trim().toLowerCase()) && (!accepts || accepts(query.trim())),
+    queryToCreateValue: (query: string) => query.trim(),
+    createSeparator: null,
+    itemToStringLabel: label,
+    itemToChipLabel: label,
+    groupToLabel: (group: { items: readonly string[]; label?: string; icon?: ReactNode }) =>
+      group.icon ? (
+        <span className="tw:inline-flex tw:items-center tw:gap-1.5">
+          {group.icon}
+          {group.label}
+        </span>
+      ) : (
+        group.label
+      ),
+    itemToLabel: (item: string) => {
+      const option = byValue.get(item)
+      return option?.detail ? (
+        <span className="tw:flex tw:flex-col">
+          <span>{option.label}</span>
+          <span className="tw:text-xs tw:text-muted-foreground">{option.detail}</span>
+        </span>
+      ) : (
+        label(item)
+      )
+    },
+  }
+}
 
 const TOGGLE_ON = 'true'
 const TOGGLE_OFF = 'false'
@@ -404,6 +501,28 @@ export function EditableRows<R>({
                             {error}
                           </span>
                         )
+                        if (column.kind === 'multi') {
+                          return (
+                            <Table.Cell key={column.id}>
+                              <MultiCombobox<string>
+                                {...multiPicker(column.options)}
+                                aria-label={cellLabel}
+                                aria-invalid={error ? true : undefined}
+                                aria-describedby={error ? errorId : undefined}
+                                state={error ? 'error' : 'default'}
+                                placeholder={column.placeholder}
+                                value={enabled ? multiValues(value) : []}
+                                disabled={cellDisabled}
+                                isLoading={column.loading}
+                                allowCreate={column.allowCreate && !column.loading}
+                                onValueChange={(next) =>
+                                  setCell(row, values, column.id, next.join(MULTI_SEPARATOR))
+                                }
+                              />
+                              {errorText}
+                            </Table.Cell>
+                          )
+                        }
                         if (column.kind === 'select') {
                           const options = optionsOf(column, cells.values)
                           return (

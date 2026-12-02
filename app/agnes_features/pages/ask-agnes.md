@@ -57,22 +57,15 @@ slide deck, and save it to your **Library** or publish it.
 new chat; the whole conversation runs as that agent. See
 [Agents that work for you](/features/agents).
 
-**Share a conversation (co-drive)** · Admin turns on [chat] — Invite a colleague into
-a new shared conversation you both drive. Everyone in it is limited to what
-all current participants can access together. It appears in **Chats** as
-**Shared** or **Shared with you**. **Requires:** the invited person has chat
-access; the invitation is sent through the API for now (no Invite button in
-the web chat yet); no file uploads in a shared conversation.
-
 **Approve risky actions** · Available — Some actions pause and ask: **Allow
 once**, **Allow for session** or **Deny**. Denying is always safe.
 
 **Keep conversations in order** · Admin turns on [chat] — **Chats** lets you search,
 pin, rename, archive and delete them.
 
-**Let the chat remember your preferences** · Admin turns on [chat_user_memory] — The chat may
-propose a note such as "answer in Czech"; nothing is kept until you press
-**Save**, and **Settings › Memory** lists every note.
+**Let the chat remember your preferences** · Available [chat_user_memory] — The chat saves
+a note such as "answer in Czech" and shows it under the answer, where you can undo or edit
+it. **Settings › My memory** lists every note and lets you choose to be asked first.
 
 **Ask from Slack** · Admin turns on — Once the Agnes app is installed in Slack,
 link your account and ask in a direct message, with `/agnes` or by mentioning
@@ -154,17 +147,6 @@ principal, rebuilt on every request:
 - an agent session uses an `AgentPrincipal` (owner-derived authority ∩ agent
   scope, plus items an admin granted to the agent directly), with row-level
   policies bound to the caller;
-- a co-drive session uses a `SessionPrincipal`: the intersection of the grants
-  of all live participants (`left_at IS NULL`), never an admin short-circuit
-  (`app/auth/session_principal.py`).
-
-Co-drive is created by forking the owner's personal session
-(`POST /api/chat/{session_id}/invite`). The invitee then asks for a one-time
-ticket with `POST /api/chat/{session_id}/join-ticket` and opens the returned
-WebSocket, `/api/chat/sessions/{id}/join?ticket=<ticket>`, which re-checks
-participation before attaching. On the embedded `kai-agent` chat provider a
-co-drive turn reaches no Agnes tools (`403 mcp_not_available_to_co_session`)
-rather than running with wider access.
 
 The **Sources** row is built from what the answer declares, then each
 declared source is checked against what the turn actually ran. It is not an
@@ -222,10 +204,6 @@ Reference:
 - One-shot answer without a session: `POST /api/v1/agents/{slug}/responses`
   with `{"input": "..."}`; see [Agents that work for you](/features/agents).
 - Your conversation count and limit: `GET /api/me`, or `agnes status`.
-- Co-drive: `POST /api/chat/{session_id}/invite` with
-  `{"invitee_email": "..."}` (owner only; the invitee needs chat access),
-  then, as the invitee, `POST /api/chat/{session_id}/join-ticket` and the
-  WebSocket URL in its `ws` field.
 - MCP: `chat_skills` lists the skills and commands available in chat;
   `chat_upload_file` puts a file into a chat workspace.
 - Voice settings for an agent you own:
@@ -242,12 +220,6 @@ Reference:
   before each conversation. See [Company knowledge](/features/company-knowledge).
 - **MCP sources** an admin registers add outside tools to the chat, gated by
   grants. See [Skills and plugins](/features/skills-and-plugins).
-
-## What's next {#next}
-
-- **Invite from the web chat.** Co-drive works end to end through the API,
-  but the web chat does not yet draw an Invite control or the participant
-  roster. Not available yet.
 
 ## Learn more {#more}
 

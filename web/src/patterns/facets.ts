@@ -25,6 +25,7 @@ export interface Facet<T> {
   onMatchChange?: (match: FacetMatch) => void
   matchLabel?: string
   display?: (value: string) => string
+  valueInTitle?: boolean
 }
 
 export type FacetMatch = 'any' | 'all'
@@ -63,6 +64,7 @@ export function facetDisplay<T>(
 ): (value: string) => string {
   const text = facet.display
   if (!text) return (v) => v
+  if (facet.valueInTitle) return text
   const uses = new Map<string, number>()
   for (const v of new Set(among)) uses.set(text(v), (uses.get(text(v)) ?? 0) + 1)
   return (v) => {
@@ -112,7 +114,7 @@ export function relaxSuggestion<T>(
       delete rest[f.key]
       return {
         facetKey: f.key,
-        label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
+        label: `“${f.label}: ${(selection[f.key] ?? []).map(f.display ?? ((v) => v)).join(', ')}”`,
         selection: rest,
         total: applyFacets(rows, facets, rest).length,
       }
@@ -138,9 +140,9 @@ export function chipValues(values: readonly string[]): string {
   return `${values.slice(0, CHIP_MAX_VALUES).join(', ')} +${values.length - CHIP_MAX_VALUES}`
 }
 
-export function countText(visible: number, total: number, noun: string): string {
-  const plural = pluralWord(total, noun)
-  return visible === total ? `${total} ${plural}` : `${visible} of ${total} ${plural}`
+export function countText(visible: number, total: number, noun: string, plural?: string): string {
+  const word = pluralWord(total, noun, plural)
+  return visible === total ? `${total} ${word}` : `${visible} of ${total} ${word}`
 }
 
 /** One option of an `ExclusiveFacet`. */

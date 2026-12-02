@@ -1,8 +1,8 @@
-caddy = container "Caddy" "TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/*, /api/notifications/ws, /api/slack/* and /api/teams/messages to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads." "Caddy" {
+caddy = container "Caddy" "TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes the surfaces that need a chat manager or one process (chat, notifications, Slack, Teams, the agent session API, the legacy MCP SSE transport) to the gateway and everything else to the api, choosing among several api replicas the one with the fewest requests in flight; forward_auth to /check-access guards parquet downloads." "Caddy" {
     tags "Infrastructure"
 }
 
-spa = container "Web SPA" "React app running in the browser for every path web/pages marks spa: true, plus widget islands mounted in Jinja pages; built into the image and served by the api's SPA shell." "React, TypeScript, Vite" {
+spa = container "Web SPA" "React app running in the browser for every path web/pages marks spa: true, plus the Space map entry the Artifacts reader host links; built into the image and served by the api's SPA shell." "React, TypeScript, Vite" {
     !include ../l3/spa/components.dsl
 }
 
@@ -16,6 +16,10 @@ gateway = container "role: gateway" "Live chat and agent sessions: per-conversat
 
 worker = container "role: worker" "Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, distribution mirror), the document path and content and analytics jobs. Runs inside the app service and, with only the extraction lane, as the extraction-worker service. Some api requests also rebuild a single source." "Python, FastAPI, Uvicorn" {
     !include ../l3/worker/components.dsl
+}
+
+documentOcrRunner = container "Optional document OCR runner" "Isolated Docling CPU service for instance-local OCR requests. The same offline runner can process an operator-staged PDF batch with CUDA when provisioned on a GPU host. It receives PDF bytes and requested pages, and has no source credentials or publication authority." "Python, Docling.rs, ONNX Runtime" {
+    tags "Infrastructure"
 }
 
 scheduler = container "Scheduler" "No database of its own: calls /api/admin/run-* and other REST endpoints on offset cadences with a bearer token over the compose network, reads its rows from the instance.yaml overlay and keeps only its last-run timestamps on the data disk." "Python" {
@@ -46,7 +50,7 @@ oneShotExtract = container "One-shot extract" "Operator-run container behind the
     tags "Infrastructure"
 }
 
-appsRunner = container "apps-runner" "The only container with the Docker socket mounted (host-side tooling such as the state applier drives Docker from the host): creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist, and serves the E2B-compatible sandbox gateway for kai-agent. An optional shared host memory reserve serializes admissions across native sandboxes, local engine sandboxes and data apps, counting paused allocations and refusing unbounded or over-budget work. Data-app containers get fixed mounts (their config directory and a cache volume); chat-sandbox mounts are chosen by the gateway per spawn and limited only by a deny-prefix list and a mount cap. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b." "Python" {
+appsRunner = container "apps-runner" "The only container with the Docker socket mounted (host-side tooling such as the state applier drives Docker from the host): creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist, with a workflow agent step's own network and egress proxy. An optional shared host memory reserve serializes admissions across native sandboxes and data apps, counting paused allocations and refusing unbounded or over-budget work. Data-app containers get fixed mounts (their config directory and a cache volume); chat-sandbox mounts are chosen by the gateway per spawn and limited only by a deny-prefix list and a mount cap. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes." "Python" {
     tags "Infrastructure"
 }
 
@@ -58,6 +62,26 @@ dataAppsEgressProxy = container "dataapps-egress-proxy" "A second instance of th
     tags "Infrastructure"
 }
 
+renderBrowser = container "Render browser" "One disposable container per render job from the Agnes image, which carries Chromium and Playwright, so nothing is built or pulled at render time. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, CPU, memory, PID and tmpfs limits from render.browser_* and a hard lifetime; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings and exits." "Docker, Chromium" {
+    tags "Ephemeral"
+}
+
+renderEgressProxy = container "Render egress proxy" "One disposable instance of the egress-proxy code (the apps-runner's own image) per render job, on the job's internal network and Docker's default bridge. A URL job gets the instance's sandbox egress allowlist with private, loopback and metadata addresses refused; an artifact job gets the reader host and the reader origin's port only. Metadata endpoints are always refused. Killed after the job's timeout plus a minute at the latest." "Python" {
+    tags "Ephemeral"
+}
+
+previewBrowser = container "Preview browser" "One long-lived container per apps-runner from the Agnes image that photographs artifact versions without a picture of their own, one after another. Its main process only sleeps; each screenshot runs the render driver as a new process with its own Chromium (docker exec under a hard timeout), with the render browser's read-only root, dropped capabilities, tmpfs and CPU, memory and PID limits, on its own internal network. Thrown away after any problem, after render.previews.recycle_after_renders screenshots or recycle_after_minutes, and started again on the next screenshot." "Docker, Chromium" {
+    tags "Infrastructure"
+}
+
+previewEgressProxy = container "Preview egress proxy" "A long-lived instance of the egress-proxy code (the apps-runner's own image) for the preview browser, on its internal network and Docker's default bridge, allowing only the reader host and the reader origin's port. Created and thrown away together with the preview browser." "Python" {
+    tags "Infrastructure"
+}
+
+stepEgressProxy = container "Workflow step egress proxy" "One disposable instance of the egress-proxy code (the apps-runner's own image) per workflow agent step, created before the step's sandbox starts. The sandbox sits alone on the step's own internal network and every connection it makes, Agnes API and MCP calls included, goes through this proxy, which also joins the sandbox owner network. It answers only clients from the step's network and lets through only the hosts the step's profile lists (at most 20, the same limit the workflow validator enforces) on ports 80 and 443, with private, loopback and metadata addresses refused, plus the Agnes server's own host and port. Each tunnel must open with a TLS server name equal to the host it was opened for (plain bytes only to the Agnes address), and each plain request's Host header must name its host, so an allowed name cannot front another site. When its lease ends (the step's max_run_minutes from the step session's start, two hours by default, never more than 24 hours) it refuses everything and closes open connections. Removed with the sandbox; one of the same instance whose sandbox is gone is swept when the next step network is created." "Python" {
+    tags "Ephemeral"
+}
+
 computersRunner = container "computers-runner" "The only container that talks to the host's Incus socket, in the computers compose profile: creates, starts, hibernates, resets and removes the owner Computers (a virtual machine or system container per owner, each with a home volume and the owner's shared directory), runs agent sessions inside them detached from itself, so they outlive a sidecar restart, with a frame stream and stdin, lists and writes files under /work and /home/agent, and relays the computer's screen (noVNC) and agent API. Reports readiness from the guest agent, strips the runner token from relayed requests, and confines shares to the data directory's users folder. No RBAC of its own: it trusts the shared X-Runner-Token." "Python" {
     tags "Infrastructure"
 }
@@ -66,7 +90,7 @@ computersHost = container "Computers host setup" "scripts/ops/agnes-computers-ho
     tags "Infrastructure"
 }
 
-computer = container "Computer" "Owned by a person, one per agent by default plus the owner's own (up to computers.max_per_owner): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker." "Incus" {
+computer = container "Computer" "Owned by a person and shared by their agents by default, with more only up to computers.max_per_owner (default 1): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker." "Incus" {
     tags "Ephemeral"
 }
 
@@ -74,7 +98,7 @@ telegramBot = container "Telegram bot" "Long-poll bot under one telegram-poll le
     tags "Infrastructure"
 }
 
-sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider its runner selects the Claude Code or Copilot SDK engine, keeps executor state on the session mount, and applies the same approval and question gates. An enabled unpinned Copilot turn can request a different Model Tier for its next call without replaying business tools; the broker chooses the permitted actual model. An optional fixed lightweight conversation contract uses a separate model ticket, retains native adaptive history and asks the broker for disabled physical thinking without inline tier changes. Fast conversations open scoped HTTP MCP on demand and register concrete discovered tools through the existing approval gate. The runner and relay use an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode, never to the cloud metadata server. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress." "Docker" {
+sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider its runner selects the Claude Code or Copilot SDK engine, keeps executor state on the session mount, and applies the same approval and question gates. An enabled unpinned Copilot turn can request a different Model Tier for its next call without replaying business tools; the broker chooses the permitted actual model. The runner and relay use an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode, never to the cloud metadata server. A workflow agent step's sandbox instead sits alone on an internal network of its own and reaches everything, Agnes included, through its step egress proxy." "Docker" {
     tags "Ephemeral"
 }
 
@@ -90,8 +114,12 @@ sheetEngineWorker = container "Sheet engine worker" "Short-lived Python child pr
     tags "Ephemeral"
 }
 
-kaiAgent = container "kai-agent engine" "External turn engine deployed next to Agnes and the default chat provider: its own agent loop and conversation store, calling back into Agnes with scoped tickets. services/kai_engine_stub is a development stand-in." "Node.js, external image" {
-    tags "Infrastructure"
+xlsxParser = container "Excel ingest parser" "Short-lived Python child process for each large worksheet read. Inspects the worksheet cells, keeps compatible column types, and hands typed parquet and the names of mixed columns back to the caller. Excel archive expansion and DuckDB memory are bounded, the parser uses a disposable working directory, each caller process runs at most two of these children at once, and the process group is killed at the deadline." "Python, openpyxl, DuckDB" {
+    tags "Ephemeral"
+}
+
+httpErrorWorker = container "HTTP error JSON worker" "Reusable Python child processes that annotate Agnes-generated JSON server errors above 1 MiB. The web process passes response bytes and the resolved request ID over pipes. AnyIO starts workers on demand and terminates an active worker when its call is cancelled." "Python, AnyIO" {
+    tags "Ephemeral"
 }
 
 dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its jobs run as one-off containers of the same image and isolation, on a schedule or by hand, with no ports. Its only route out is its egress proxy." "Docker" {
@@ -102,7 +130,7 @@ coordination = container "Coordination backend" "Leases, pub/sub, streams, TTL k
     tags "Infrastructure"
 }
 
-appState = container "App state" "Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts and audit_log. Postgres is required for any role split; the DuckDB backend is frozen." "PostgreSQL | DuckDB" {
+appState = container "App state" "Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts (with receipts of text edits and media conversions, composed version parts and look locks) and audit_log. Postgres is required for any role split; the DuckDB backend is frozen." "PostgreSQL | DuckDB" {
     tags "Datastore"
 }
 
@@ -118,6 +146,3 @@ stateDisk = container "Instance data disk" "DATA_DIR outside the extracts tree: 
     tags "Datastore"
 }
 
-nativeRuntimeHost = container "Native runtime host operations" "Operator-invoked portable migration with quiescence, verified backups, complete workspace import and controlled provider reconciliation. An explicitly migrated dedicated host restores its pinned topology through a boot service and root-controlled records; ordinary instances retain their existing startup and upgrade path." "Python, systemd, Docker CLI" {
-    tags "Infrastructure"
-}

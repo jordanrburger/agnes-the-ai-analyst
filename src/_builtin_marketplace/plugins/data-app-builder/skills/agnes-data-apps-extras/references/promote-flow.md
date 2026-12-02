@@ -7,32 +7,35 @@ explicit choice.
 1. **Close the preview pane first** — `agnes_data_app_close(<draft_slug>)`.
    Do this before anything else so the pane never ends up pointing at an
    app that's mid-teardown or already deleted.
-2. **Merge the draft branch into `main`**, in the app's managed repo:
+2. **Bring `main` into the draft branch and push**, in the app's managed
+   repo, so the draft is not behind live:
 
    ```bash
-   git checkout main
-   git merge <draft_branch>
+   git checkout <draft_branch>
+   git merge main
    git push
    ```
 
-3. **Redeploy prod** — `data_app_deploy(<prod_slug>)` (no `mode` argument;
-   this fast-forwards the live ref from `main` and redeploys the prod app).
-4. **Delete the draft** — `data_app_delete_draft(<prod_slug>, <draft_slug>)`.
-   This removes the draft's registry row, its container, and its branch.
-5. **Ask who should see it** — SKILL.md §3b: `data_app_share_get(<prod_slug>)`,
+   Resolve any conflicts in the draft, never on `main`.
+3. **Publish** — `data_app_publish_draft(<prod_slug>, <draft_slug>)`. It moves
+   live to the draft's head (fast-forward only), deploys the prod app and
+   removes the draft with its container and branch. `draft_behind` means
+   `main` moved again: repeat step 2. `draft_moved` means the draft changed
+   under you: re-read it and call again. A failed deploy keeps the draft;
+   read the error, fix it and call again.
+4. **Ask who should see it** — SKILL.md §3b: `data_app_share_get(<prod_slug>)`,
    then `data_app_share(...)` once the user answers. Never skip this step
    silently and never decide it yourself.
-6. **Data identity, only if asked** — if the user wants each viewer to see
+5. **Data identity, only if asked** — if the user wants each viewer to see
    only their own data rather than the owner's, `data_app_set_data_identity(
    <prod_slug>, "viewer")`. This redeploys the app and requires a
    Postgres-backed Agnes instance (`501 requires_postgres_backend`
    otherwise) — tell the user plainly if it's unavailable rather than
    retrying.
 
-Do not reorder steps 1 and 4: closing the preview before touching anything
-else, and deleting the draft only after prod is confirmed redeployed from
-`main`, avoids a window where the user-visible pane or the draft registry
-row point at nothing. Steps 5 and 6 come after, once prod is stable.
+Do not reorder steps 1 and 3: closing the preview before touching anything
+else avoids a window where the user-visible pane points at a draft that is
+mid-removal. Steps 4 and 5 come after, once prod is stable.
 
 After promote, update the managed repo's root `CLAUDE.md` `# App context
 (maintained by Agnes)` section (SKILL.md section 6) with anything a future

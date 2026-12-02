@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { rowStatus } from '../agents-list/model'
-import { panelConversationOf, statusLine } from './model'
+import { TASK_WAITING_END } from '../../patterns/statusWords'
+import { statusLine, waitingOnHandoff } from './model'
 
 const agent = (over: Partial<AgentIndexRow> = {}): AgentIndexRow =>
   ({
@@ -49,29 +50,19 @@ describe('conversation header status line', () => {
     expect(statusLine(agent({ failed: true, attention: 2, asking: 1 }), [])).toBe('Needs you')
   })
 
+  it('waits on a handoff only when no run is active, even for a paused routine, and never for a draft', () => {
+    const waiting = { enabled: false, last_run: { end_reason: TASK_WAITING_END } } as ScheduleRow
+    expect(waitingOnHandoff(agent({}), [waiting])).toBe(true)
+    expect(waitingOnHandoff(agent({ running: true }), [waiting])).toBe(false)
+    expect(rowStatus(agent({ running: true }))?.tone).toBe('running')
+    expect(waitingOnHandoff(agent({ status: 'draft' }), [waiting])).toBe(false)
+  })
+
   it('says who shared it with you', () => {
     const shared = agent({
       mine: false,
       ownership: { kind: 'shared', owner_name: 'Finn Okafor', owner_active: true } as never,
     })
     expect(statusLine(shared, [])).toBe('Shared by Finn Okafor · works when you ask')
-  })
-})
-
-describe('panelConversationOf', () => {
-  it('drops malformed artifact rows from the chat frame', () => {
-    const got = panelConversationOf({
-      sessionId: 's1',
-      beside: true,
-      artifacts: [{ artifact_id: 'a', roles: [] }, { artifact_id: 3 }, null, 'x'],
-      saves: [
-        { path: 'p', stamp: 's', state: { status: 'saving' } },
-        { path: 'p', stamp: 's', state: { status: 'saved' } },
-      ],
-    })
-    expect(got.saves).toHaveLength(1)
-    expect(got.sessionId).toBe('s1')
-    expect(got.beside).toBe(true)
-    expect(got.artifacts).toHaveLength(1)
   })
 })

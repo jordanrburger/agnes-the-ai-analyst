@@ -72,6 +72,7 @@ def capture_code_via_browser(
     *,
     open_browser: bool = True,
     timeout: float = DEFAULT_LOGIN_TIMEOUT,
+    extra_params: dict | None = None,
 ) -> CapturedLogin:
     state = secrets.token_urlsafe(24)
     verifier = new_code_verifier()
@@ -133,6 +134,7 @@ def capture_code_via_browser(
             "state": state,
             "code_challenge": code_challenge_for(verifier),
             "code_challenge_method": "S256",
+            **(extra_params or {}),
         }
     )
     start_url = server_url.rstrip("/") + "/cli/auth/start?" + query

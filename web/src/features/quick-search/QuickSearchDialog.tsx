@@ -2,12 +2,15 @@ import { Button, SearchInput } from '@keboola/design'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useNavigate, useRouteContext } from '@tanstack/react-router'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { askInChat } from '../../patterns/askHandoff'
 import { DialogShell } from '../../patterns/DialogShell'
 import { KeyHints, listKeyHints, StateView } from '../../patterns/StateView'
 import { leavesShell } from '../../routePattern'
 import { messageSearchRefusal, quickSearchApi, quickSearchKeys } from './api'
 import {
   agentItems,
+  pageItems,
+  askItem,
   conversationItems,
   flatItems,
   MESSAGE_DELAY_MS,
@@ -23,17 +26,21 @@ import { QuickSearchRow } from './QuickSearchRow'
 export const QUICK_SEARCH_INPUT_ID = 'quick-search-input'
 
 const PLACEHOLDER = 'Search agents, conversations and messages'
+const ASK_PLACEHOLDER = 'Ask a question or search agents, conversations and messages'
 
 export const QuickSearchDialog = ({ open, onClose }: { open: boolean; onClose: () => void }) => {
   const { api, bootstrap, embedded } = useRouteContext({ from: '__root__' })
   const navigate = useNavigate()
+  const canAsk = bootstrap.nav?.can?.can_chat === true
+  const brand = bootstrap.instance.brand_short ?? bootstrap.instance.brand
+  const placeholder = canAsk ? ASK_PLACEHOLDER : PLACEHOLDER
   const client = useMemo(() => quickSearchApi(api), [api])
   const listId = useId()
   const input = useRef<HTMLInputElement | null>(null)
   const [query, setQuery] = useState('')
   const [messageQuery, setMessageQuery] = useState('')
   const [highlight, setHighlight] = useState({ query: '', index: 0 })
-  const [target, setTarget] = useState<string | null>(null)
+  const [target, setTarget] = useState<QuickItem | null>(null)
 
   useEffect(() => {
     const next = query.trim()
@@ -64,8 +71,9 @@ export const QuickSearchDialog = ({ open, onClose }: { open: boolean; onClose: (
         ? {
             agents: agentItems(sources.data),
             conversations: conversationItems(sources.data, now),
+            pages: pageItems(sources.data),
           }
-        : { agents: [], conversations: [] },
+        : { agents: [], conversations: [], pages: [] },
     [sources.data, now],
   )
   const showMessages = searchesMessages(query)
@@ -76,9 +84,11 @@ export const QuickSearchDialog = ({ open, onClose }: { open: boolean; onClose: (
         : [],
     [showMessages, wantsMessages, messages.data, messageQuery, sources.data, now],
   )
-  const groups = quickGroups(query, local, messageRows)
-  const localGroups = groups.filter((group) => group.kind !== 'message')
+  const ask = canAsk && query.trim() ? askItem(query, brand) : null
+  const groups = quickGroups(query, local, messageRows, ask)
+  const localGroups = groups.filter((group) => group.kind !== 'message' && group.kind !== 'ask')
   const messageGroup = groups.find((group) => group.kind === 'message')
+  const askGroup = groups.find((group) => group.kind === 'ask')
   const items = flatItems(groups)
   const settling = showMessages && (query.trim() !== messageQuery || messages.isFetching)
   const refused = showMessages && wantsMessages && messages.isError
@@ -96,8 +106,13 @@ export const QuickSearchDialog = ({ open, onClose }: { open: boolean; onClose: (
   }
 
   const choose = (item: QuickItem) => {
-    setTarget(item.href)
+    setTarget(item)
     onClose()
+  }
+
+  const handOff = (item: QuickItem) => {
+    if (item.kind === 'ask') void askInChat(query)
+    else go(item.href)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -140,27 +155,46 @@ export const QuickSearchDialog = ({ open, onClose }: { open: boolean; onClose: (
       return (
         <StateView
           state="empty"
-          message="Type an agent's name or words from a conversation to find it."
-        />
-      )
-    if (sources.isPending)
-      return <StateView state="loading" message="Searching agents and conversations" />
-    if (sources.isError)
-      return (
-        <StateView
-          state="failed"
-          message="Couldn't load your agents and conversations."
-          action={
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              onClick={() => void sources.refetch()}
-            >
-              Try again
-            </Button>
+          message={
+            canAsk
+              ? `Ask ${brand} a question, or type an agent's name or words from a conversation to find it.`
+              : "Type an agent's name or words from a conversation to find it."
           }
         />
+      )
+    const askList = askGroup ? (
+      <div id={listId} role="listbox" aria-label="Search results">
+        <QuickSearchGroup listId={listId} kind="ask">
+          {rows(askGroup.items)}
+        </QuickSearchGroup>
+      </div>
+    ) : null
+    if (sources.isPending)
+      return (
+        <>
+          <StateView state="loading" message="Searching agents and conversations" />
+          {askList}
+        </>
+      )
+    if (sources.isError)
+      return (
+        <>
+          <StateView
+            state="failed"
+            message="Couldn't load your agents and conversations."
+            action={
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => void sources.refetch()}
+              >
+                Try again
+              </Button>
+            }
+          />
+          {askList}
+        </>
       )
     if (items.length === 0 && !settling && !refused)
       return (
@@ -201,6 +235,11 @@ export const QuickSearchDialog = ({ open, onClose }: { open: boolean; onClose: (
             <StateView state="blocked" message={messageSearchRefusal(messages.error)} />
           </QuickSearchGroup>
         ) : null}
+        {askGroup ? (
+          <QuickSearchGroup listId={listId} kind="ask">
+            {rows(askGroup.items)}
+          </QuickSearchGroup>
+        ) : null}
       </div>
     )
   }
@@ -208,23 +247,23 @@ export const QuickSearchDialog = ({ open, onClose }: { open: boolean; onClose: (
   return (
     <DialogShell
       open={open}
-      title="Search"
+      title={canAsk ? 'Ask or search' : 'Search'}
       size="large"
       onDismiss={onClose}
       initialFocusId={QUICK_SEARCH_INPUT_ID}
-      handOff={target ? () => go(target) : null}
+      handOff={target ? () => handOff(target) : null}
       actions={<KeyHints hints={listKeyHints} />}
     >
       <SearchInput
         ref={input}
         id={QUICK_SEARCH_INPUT_ID}
         role="combobox"
-        aria-label={PLACEHOLDER}
+        aria-label={placeholder}
         aria-expanded={items.length > 0}
         aria-controls={listId}
         aria-activedescendant={activeItem ? optionId(activeItem) : undefined}
         aria-autocomplete="list"
-        placeholder={PLACEHOLDER}
+        placeholder={placeholder}
         autoComplete="off"
         value={query}
         disableDebounce

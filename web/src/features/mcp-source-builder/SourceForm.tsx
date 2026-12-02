@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Badge, Button, Checkbox, FormGroup, Label, TextInput, Textarea } from '@keboola/design'
 import { ListSearch, LongList, Note, StateView, matchesAllTerms } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
@@ -14,6 +13,7 @@ import {
 } from './draft'
 import { Segmented } from '../../patterns/Segmented'
 import { pluralize } from '../../patterns/pluralize'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const GROUPS = { one: 'group', other: 'groups' }
 const TOOLS = { one: 'tool', other: 'tools' }
@@ -272,7 +272,7 @@ function ToolsSection({
   SourceFormProps,
   'draft' | 'tools' | 'onToolsChange' | 'checking' | 'checkError' | 'onCheck' | 'pending'
 >) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('tools_q')
   const enabled = tools.filter((tool) => tool.enabled).length
   const summary = draft.introspected
     ? `${enabled} of ${tools.length} enabled`
@@ -311,7 +311,7 @@ function ToolsSection({
       {!checking && !draft.introspected && !checkError && (
         <Note tone="neutral">
           {signsInPerUser(draft)
-            ? 'With OAuth the tool list is read after you sign in.'
+            ? 'Nothing to check with OAuth: the tools are found when the first person signs in.'
             : 'Check the connection to read the tools the server offers. Read-only tools arrive on; tools that write or are not marked arrive off.'}
         </Note>
       )}
@@ -377,14 +377,17 @@ function AccessSection({
   | 'accessUnsaved'
   | 'pending'
 >) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('groups_q')
   const toggle = (id: string) =>
     onGroupIdsChange(
       groupIds.includes(id) ? groupIds.filter((current) => current !== id) : [...groupIds, id],
     )
   const partial = partialGroupIds
     .filter((id) => !groupIds.includes(id))
-    .map((id) => groups?.find((group) => group.id === id)?.name ?? id)
+    .map((id) => {
+      const group = groups?.find((candidate) => candidate.id === id)
+      return group ? group.display_name || group.name : id
+    })
   const summary = groupIds.length
     ? accessUnsaved
       ? `${pluralize(groupIds.length, 'group')}, Member Access off`
@@ -423,7 +426,12 @@ function AccessSection({
             rows={groups}
             term={term}
             noun={GROUPS}
-            matches={(group, t) => matchesAllTerms(`${group.name} ${group.description ?? ''}`, t)}
+            matches={(group, t) =>
+              matchesAllTerms(
+                `${group.display_name || group.name} ${group.name} ${group.description ?? ''}`,
+                t,
+              )
+            }
           >
             {(visible, state) =>
               state === 'nothing_found' ? (
@@ -434,7 +442,7 @@ function AccessSection({
                   return (
                     <BuilderItem
                       key={group.id}
-                      title={group.name}
+                      title={group.display_name || group.name}
                       actions={
                         <Button
                           variant={added ? 'primary' : 'secondary'}

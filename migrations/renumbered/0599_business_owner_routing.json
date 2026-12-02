@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0599_oauth_refresh_rotated_at"
+  ],
+  "stamp": "0600_business_owner_routing"
+}

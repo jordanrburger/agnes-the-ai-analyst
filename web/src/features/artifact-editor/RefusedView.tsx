@@ -4,6 +4,7 @@ import { useRouteContext } from '@tanstack/react-router'
 import { StateView } from '../../patterns'
 import type { WorkingCopy } from './api'
 import { downloadMarkdown } from './download'
+import { brandNames } from '../../brand'
 
 const MAX_PROMPT_TITLE = 120
 
@@ -31,7 +32,7 @@ export function editChatPath(
 
 export function RefusedView({ copy, reason }: { copy: WorkingCopy; reason: string }) {
   const { bootstrap } = useRouteContext({ from: '__root__' })
-  const brand = bootstrap.instance.brand_short || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const template = bootstrap.artifacts?.edit_prompt
   const ask =
     copy.artifact_id && template
@@ -43,7 +44,7 @@ export function RefusedView({ copy, reason }: { copy: WorkingCopy; reason: strin
         state="blocked"
         message={`${reason} Edit it with ${brand} instead, so nothing in it is lost.`}
         action={
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="tw:flex tw:gap-2 tw:flex-wrap">
             {ask && (
               <Button type="button" variant="primary" onClick={() => window.location.assign(ask)}>
                 Edit with {brand}

@@ -19,6 +19,7 @@ import {
   ResourceName,
   SidePanel,
   SidePanelSection,
+  LoadFailed,
   StateView,
   TitleCell,
   Timestamp,
@@ -43,7 +44,8 @@ import type {
   TaxonomyTree,
   TopicsOverview,
 } from './api'
-import { EVENTS_LIMIT } from './api'
+import { EVENTS_LIMIT, type TrendRange } from './api'
+import { trendHeader } from './history'
 import { OutcomeChip } from './conversations'
 import { MIN_RATE_COUNT, fmtN, humanize, pct, rateText } from './format'
 import { SuccessCell } from './overview'
@@ -83,10 +85,15 @@ export function nodeName(node: TaxonomyNode): string {
   return node.name ?? `Unnamed ${LEVEL_WORD[node.level].toLowerCase()}`
 }
 
-export function useTaxonomy(client: SessionAnalysisApi, days: number, enabled: boolean) {
+export function useTaxonomy(
+  client: SessionAnalysisApi,
+  days: number,
+  trendRange: TrendRange,
+  enabled: boolean,
+) {
   return useQuery({
-    queryKey: [...TAXONOMY_KEY, days],
-    queryFn: () => client.taxonomy(days),
+    queryKey: [...TAXONOMY_KEY, days, trendRange],
+    queryFn: () => client.taxonomy(days, trendRange),
     placeholderData: keepPreviousData,
     enabled,
   })
@@ -174,7 +181,7 @@ function trendWeek(week: NonNullable<TaxonomyNode['trend']>[number]): string {
 export function trendText(node: TaxonomyNode): string {
   const weeks = node.trend ?? []
   if (!weeks.some((week) => week.conversations > 0)) return '—'
-  const counted = weeks.filter((week) => week.conversations >= MIN_RATE_COUNT)
+  const counted = weeks.filter((week) => !week.small_sample)
   if (counted.length < 2) return 'Too few'
   return `${trendWeek(counted[0]!)} → ${trendWeek(counted[counted.length - 1]!)}`
 }
@@ -264,6 +271,7 @@ function taxonomyColumns(
   placed: number,
   shown: Shown,
   onToggle: (id: string) => void,
+  trendRange: TrendRange,
 ): Column<TaxonomyNode>[] {
   return [
     {
@@ -309,7 +317,13 @@ function taxonomyColumns(
       cell: (node) => (windowCount(node) ? `${pct(windowCount(node), placed)}%` : '—'),
     },
     { id: 'success', header: 'Success', cell: (node) => <NodeSuccess node={node} /> },
-    { id: 'trend', header: '4-week trend', cell: trendText, compact: 'hide', hideBelow: 900 },
+    {
+      id: 'trend',
+      header: trendHeader(trendRange),
+      cell: trendText,
+      compact: 'hide',
+      hideBelow: 900,
+    },
     {
       id: 'behavioral',
       header: 'Behavioral failures',
@@ -331,12 +345,14 @@ function taxonomyColumns(
 
 export function TaxonomyTable({
   index,
+  trendRange,
   term,
   selectedId,
   onOpen,
   onClear,
 }: {
   index: TaxonomyIndex
+  trendRange: TrendRange
   term: string
   selectedId: string | null
   onOpen: (node: TaxonomyNode) => void
@@ -354,7 +370,7 @@ export function TaxonomyTable({
   const total = index.tree.nodes.length
   return (
     <IndexBody<TaxonomyNode>
-      columns={taxonomyColumns(sumWindow(index.level('category')), shown, toggle)}
+      columns={taxonomyColumns(sumWindow(index.level('category')), shown, toggle, trendRange)}
       rows={shown.groups.flatMap((group) => group.rows)}
       groups={shown.groups}
       rowKey={(node) => node.id}
@@ -682,7 +698,7 @@ export function ChangesList({
   onOpen: (nodeId: string) => void
 }) {
   if (query.isPending) return <StateView state="loading" message="Loading what changed…" />
-  if (query.isError) return <StateView state="failed" message="Could not load what changed." />
+  if (query.isError) return <LoadFailed what="what changed" query={query} />
   const names = eventNames(query.data)
   const items = foldCreations(query.data).filter((event) =>
     matchesAllTerms([eventTitle(index, event, names), actorText(event)].join(' '), term),
@@ -961,7 +977,7 @@ function healthFacts(node: TaxonomyNode): Fact[] {
     { label: 'Success', value: <NodeSuccess node={node} /> },
     { label: 'Behavioral failures', value: behavioralFailures(node) },
     { label: 'Memory signals per conversation', value: signalsPerConversation(node) },
-    { label: '4-week trend', value: trendText(node) },
+    { label: 'Weekly trend', value: trendText(node) },
     { label: 'Conversations, all time', value: fmtN(node.conversations) },
   ]
 }
@@ -1181,7 +1197,7 @@ function NodeHistory({
       {query.isPending ? (
         <StateView state="loading" message="Loading the history…" />
       ) : query.isError ? (
-        <StateView state="failed" message="Could not load the history." />
+        <LoadFailed what="the history" query={query} />
       ) : query.data.length === 0 || !index ? (
         <StateView state="empty" message="No changes recorded yet." />
       ) : (
@@ -1279,10 +1295,7 @@ export function NodePanel({
       {detail.isPending && !node ? (
         <StateView state="loading" message="Loading the detail…" />
       ) : detail.isError && !node ? (
-        <StateView
-          state="failed"
-          message="Could not load the detail. Close it and select the row again."
-        />
+        <LoadFailed what="the detail" query={detail} />
       ) : node ? (
         <>
           <SidePanelSection
@@ -1323,10 +1336,7 @@ export function NodePanel({
           ) : (
             <SidePanelSection title="Conversations">
               {detail.isError ? (
-                <StateView
-                  state="failed"
-                  message="Could not load the conversations. Close the panel and select the row again."
-                />
+                <LoadFailed what="the conversations" query={detail} />
               ) : (
                 <StateView state="loading" message="Loading the conversations…" />
               )}

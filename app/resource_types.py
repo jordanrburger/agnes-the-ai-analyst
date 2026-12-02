@@ -49,6 +49,7 @@ class ResourceType(StrEnum):
     MARKETPLACE_PLUGIN = "marketplace_plugin"
     TABLE = "table"
     DATA_PACKAGE = "data_package"
+    DATA_PACKAGE_ACCESS_DECISION = "data_package_access_decision"
     SEMANTIC_MODEL = "semantic_model"
     MEMORY_DOMAIN = "memory_domain"
     MEMORY_ITEM = "memory_item"
@@ -71,6 +72,7 @@ class ResourceType(StrEnum):
     DESIGN_SYSTEM = "design_system"
     TRANSCRIPT_ACCESS = "transcript_access"
     AUDIT_LOG_ACCESS = "audit_log_access"
+    FULL_DATA_ACCESS = "full_data_access"
 
 
 class ResourceFamily(StrEnum):
@@ -313,6 +315,31 @@ def _table_blocks() -> list[Block]:
 # ---------------------------------------------------------------------------
 # Data package projection
 # ---------------------------------------------------------------------------
+
+
+def _data_package_access_decision_blocks() -> list[Block]:
+    from src.repositories import RequiresPostgresBackend, package_access_requests_repo
+
+    try:
+        package_access_requests_repo()
+    except RequiresPostgresBackend:
+        return []
+    return [
+        {
+            "id": "data_package_access_decision",
+            "name": "Data package access decisions",
+            "items": [
+                {
+                    "resource_id": "data_package_access_decision",
+                    "name": "Report access request decisions",
+                    "description": (
+                        "Report the decision on a data package access request. It only closes the request "
+                        "and never grants access."
+                    ),
+                }
+            ],
+        }
+    ]
 
 
 def _data_package_blocks() -> list[Block]:
@@ -721,6 +748,26 @@ def _audit_log_access_blocks() -> list[Block]:
     ]
 
 
+def _full_data_access_blocks() -> list[Block]:
+    return [
+        {
+            "id": "full_data_access",
+            "name": "Full data access",
+            "items": [
+                {
+                    "resource_id": "full_data_access",
+                    "name": "Full data access",
+                    "description": (
+                        "Read every row of a table with a row policy and every document, whatever the policy "
+                        "or the SharePoint permission says, while super admin mode is on. Granted only by a "
+                        "super admin, and never held without a grant."
+                    ),
+                }
+            ],
+        }
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Slack channel allowlist projection
 # ---------------------------------------------------------------------------
@@ -844,6 +891,10 @@ def _corpus_file_blocks(scope: ReadScope | None = None) -> list[Block]:
     """
     from src.repositories import corpus_files_repo, file_corpora_repo, resource_grants_repo
 
+    if scope is not None and scope.managing:
+        import dataclasses
+
+        scope = dataclasses.replace(scope, managing=False)
     cf_repo = corpus_files_repo()
     cols = file_corpora_repo().list(limit=_GRANT_PROJECTION_LIMIT)
     if scope is not None and not scope.reads_all_collections:
@@ -862,25 +913,19 @@ def _corpus_file_blocks(scope: ReadScope | None = None) -> list[Block]:
         logger.exception("corpus-file count projection failed; listing collections without counts")
         counts = {}
 
-    # Files that already carry a grant, grouped by their parent collection —
-    # see the "always included" note above. One bulk grants read plus one
-    # `get()` per granted file (bounded by how many per-file grants exist on
-    # the instance, not by how many files it has).
     granted_by_corpus: dict[str, list[dict]] = {}
     try:
         granted_ids = {
             g["resource_id"] for g in resource_grants_repo().list_all(resource_type=ResourceType.CORPUS_FILE.value)
         }
+        granted_files = cf_repo.get_many(list(granted_ids))
     except Exception:
         logger.exception("corpus-file grant lookup failed; previewing without the always-included set")
-        granted_ids = set()
-    for fid in granted_ids:
-        try:
-            f = cf_repo.get(fid)
-        except Exception:
-            f = None
-        if f and (scope is None or scope.sp_allows_file(f["id"])):
-            granted_by_corpus.setdefault(f["corpus_id"], []).append(f)
+    else:
+        for fid in granted_ids:
+            f = granted_files.get(fid)
+            if f and (scope is None or scope.sp_allows_file(f["id"])):
+                granted_by_corpus.setdefault(f["corpus_id"], []).append(f)
 
     blocks: list[Block] = []
     for col in cols:
@@ -1074,6 +1119,11 @@ def _collection_blocks(scope: ReadScope | None = None) -> list[Block]:
     rows = file_corpora_repo().list(limit=_GRANT_PROJECTION_LIMIT)
     if not rows:
         return []
+    withheld = frozenset()
+    if scope is not None and scope.managing:
+        from app.auth.super_admin import withheld_collection_ids
+
+        withheld = withheld_collection_ids(scope.principal)
     grant_counts: dict[str, int] = {}
     for g in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value):
         grant_counts[g["resource_id"]] = grant_counts.get(g["resource_id"], 0) + 1
@@ -1097,7 +1147,7 @@ def _collection_blocks(scope: ReadScope | None = None) -> list[Block]:
                     "resource_id": r["id"],
                     "name": r["name"],
                     "slug": r.get("slug"),
-                    "description": r.get("description"),
+                    "description": None if r["id"] in withheld else r.get("description"),
                     "grant_count": grant_counts.get(r["id"], 0),
                     # WHOSE collection this is. Every collection on the
                     # instance is listed here — including the one-file
@@ -1359,6 +1409,19 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         list_blocks=_data_package_blocks,
         service_account_allowed=True,
     ),
+    ResourceType.DATA_PACKAGE_ACCESS_DECISION: ResourceTypeSpec(
+        key=ResourceType.DATA_PACKAGE_ACCESS_DECISION,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Data package access decisions",
+        description=(
+            "Report the decision on a data package access request, and nothing else. Lets a service account "
+            "close a request from the operator's own approval process without admin rights; it never "
+            "grants access to anything."
+        ),
+        id_format="data_package_access_decision",
+        list_blocks=_data_package_access_decision_blocks,
+        service_account_allowed=True,
+    ),
     ResourceType.SEMANTIC_MODEL: ResourceTypeSpec(
         key=ResourceType.SEMANTIC_MODEL,
         family=ResourceFamily.KNOWLEDGE,
@@ -1493,6 +1556,20 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         list_blocks=_audit_log_access_blocks,
         offered_on_access=False,
     ),
+    ResourceType.FULL_DATA_ACCESS: ResourceTypeSpec(
+        key=ResourceType.FULL_DATA_ACCESS,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Full data access",
+        description=(
+            "Who may read rows past a table's row policy and documents past their SharePoint permission "
+            "while super admin mode is on. Only a super admin grants it, to a group whose members an admin "
+            "chose (not a directory or synced group), and no one holds it without a grant. It adds nothing "
+            "for someone who is not an admin; with the mode off admins read past both as before."
+        ),
+        id_format="full_data_access",
+        list_blocks=_full_data_access_blocks,
+        offered_on_access=False,
+    ),
     ResourceType.SLACK_CHANNEL: ResourceTypeSpec(
         key=ResourceType.SLACK_CHANNEL,
         family=ResourceFamily.SURFACE,
@@ -1568,7 +1645,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         family=ResourceFamily.CAPABILITY,
         display_name="Agents",
         description=(
-            "An assistant composed in the Agent builder. Grant a group access "
+            "An assistant a person set up. Grant a group access "
             "so its members can use the agent with their own access, limited to "
             "the agent's. Owners "
             "share their own agents from the Agents page; each new group waits "
@@ -1672,6 +1749,10 @@ def list_resource_types() -> list[dict[str, str]]:
 
 def list_blocks_for(spec: ResourceTypeSpec, scope: ReadScope | None) -> list[Block]:
     scoped = {ResourceType.CORPUS_FILE: _corpus_file_blocks, ResourceType.COLLECTION: _collection_blocks}.get(spec.key)
-    if scoped is None or scope is None or scope.reads_all_collections:
+    if spec.key == ResourceType.CORPUS_FILE and scope is not None and scope.managing:
+        import dataclasses
+
+        scope = dataclasses.replace(scope, managing=False)
+    if scoped is None or scope is None:
         return spec.list_blocks()
-    return scoped(scope)
+    return scoped(scope.without_managed_files())

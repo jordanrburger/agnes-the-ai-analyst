@@ -285,6 +285,48 @@ def test_migrate_corpus_chunks_populates_the_stored_tsvector(tmp_path, pg_with_s
     duck_conn.close()
 
 
+def test_migrate_tool_registry_renames_passthrough_names_chat_cannot_call(tmp_path, pg_with_schema):
+    import sqlalchemy as sa
+
+    from scripts.migrate_duckdb_to_pg import TASKS, run_task, validate_task
+    from src.db import _ensure_schema
+    from src.repositories.tool_registry import ToolRegistryRepository
+
+    duck_conn = duckdb.connect(str(tmp_path / "src.duckdb"))
+    _ensure_schema(duck_conn)
+    with pg_with_schema.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO mcp_sources (id, name, transport, command) VALUES ('src_coa', 'coa', 'stdio', 'x')")
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode) "
+                "VALUES ('pg_only', 'src_coa', 'x', 'pg.only', 'passthrough')"
+            )
+        )
+    tools = ToolRegistryRepository(duck_conn)
+    tools.upsert(
+        tool_id="dotted", source_id="src_coa", original_name="chart", exposed_name="coa.chart", mode="passthrough"
+    )
+    tools.upsert(
+        tool_id="table",
+        source_id="src_coa",
+        original_name="t",
+        exposed_name="coa.t",
+        mode="materialize",
+        schedule="every 6h",
+    )
+    task = next(t for t in TASKS if t.target_table == "tool_registry")
+
+    run_task(task, duck_conn, pg_with_schema)
+
+    assert validate_task(task, duck_conn, pg_with_schema)["checksum_match"] is True
+    with pg_with_schema.connect() as conn:
+        names = dict(conn.execute(sa.text("SELECT tool_id, exposed_name FROM tool_registry")).all())
+    assert names == {"dotted": "coa_chart", "table": "coa.t", "pg_only": "pg.only"}
+    duck_conn.close()
+
+
 def test_non_id_pk_tables_are_in_pk_columns_map():
     """Tables whose primary key isn't a single column named 'id' must be
     registered in _PK_COLUMNS so the generic copy loop knows what to
@@ -393,12 +435,12 @@ def test_audit_log_timestamp_preserved_when_present(tmp_path, pg_with_schema):
     actually carried a value. Audit trail integrity => never rewrite.
     """
     import datetime as _dt
-    import duckdb
     from sqlalchemy import text as sa_text
     from src.db import _ensure_schema
+    from src.duckdb_conn import _open_duckdb
     from scripts.migrate_duckdb_to_pg import run_task, TASKS
 
-    duck = duckdb.connect(str(tmp_path / "src.duckdb"))
+    duck = _open_duckdb(str(tmp_path / "src.duckdb"))
     _ensure_schema(duck)
     original = _dt.datetime(2025, 1, 15, 9, 30, 0, tzinfo=_dt.timezone.utc)
     duck.execute(
@@ -551,13 +593,13 @@ def test_substitute_default_materialises_timestamp_forms(default_expr):
 )
 def test_substitute_default_materialises_date_forms(default_expr):
     """D.1 — CURRENT_DATE defaults must materialise to a date object."""
-    from datetime import date
+    from datetime import UTC, date, datetime
 
     from scripts.migrate_duckdb_to_pg.tasks import _substitute_default
 
     result = _substitute_default(None, default_expr, column_name="d")
     assert isinstance(result, date), result
-    assert result == date.today()
+    assert result == datetime.now(UTC).date()
 
 
 def test_substitute_default_preserves_operator_supplied_value():
@@ -927,4 +969,31 @@ def test_a_duckdb_cutover_moves_notebook_notes_into_memory_items(tmp_path, pg_wi
 
     again = run_all(duck_conn, pg_with_schema, only=["agents", "agent_memories"])
     assert next(r for r in again if r["table"] == "agent_memories")["notes_moved"] == 0
+    duck_conn.close()
+
+
+def test_migrate_chat_sessions_skips_the_retired_co_session_column(tmp_path, pg_with_schema):
+    from scripts.migrate_duckdb_to_pg import TASKS, run_task, validate_task
+    from src.db import _ensure_schema
+
+    duck_conn = duckdb.connect(str(tmp_path / "src.duckdb"))
+    _ensure_schema(duck_conn)
+    duck_conn.execute("INSERT INTO users (id, email, name) VALUES ('u1', 'alice@example.com', 'Alice')")
+    duck_conn.execute(
+        "INSERT INTO chat_sessions (id, user_email, surface, is_co_session) VALUES "
+        "('chat_solo', 'alice@example.com', 'web', FALSE), ('chat_codrive', 'alice@example.com', 'web', TRUE)"
+    )
+    duck_conn.execute(
+        "INSERT INTO chat_session_participants (id, session_id, user_email, user_id, role) "
+        "VALUES ('p1', 'chat_codrive', 'alice@example.com', 'u1', 'owner')"
+    )
+
+    for table in ("users", "chat_sessions"):
+        task = next(t for t in TASKS if t.target_table == table)
+        run_task(task, duck_conn, pg_with_schema)
+        report = validate_task(task, duck_conn, pg_with_schema)
+        assert report["missing_count"] == 0, (table, report)
+    with pg_with_schema.connect() as conn:
+        ids = sorted(r[0] for r in conn.exec_driver_sql("SELECT id FROM chat_sessions"))
+    assert ids == ["chat_codrive", "chat_solo"]
     duck_conn.close()

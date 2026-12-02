@@ -8,7 +8,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'The cover of a Space in a list: the covers of its first documents stacked like a deck, so a space reads as a container at a glance. An empty space shows the layers mark.',
+          'The cover of a Space in a list: a folder holding its first artifacts as paper sheets, so a space reads as a container and an artifact as a loose sheet. Hovering the card tilts the flap open and lifts the sheets. An empty space is an empty folder.',
       },
     },
   },

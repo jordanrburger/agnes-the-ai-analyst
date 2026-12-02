@@ -16,15 +16,19 @@ that factory call raises ``RequiresPostgresBackend`` (translated to a
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+from sqlalchemy.pool import NullPool
+
+from src.sharepoint_access.collection_fence import ensure_collection_accepts_writes
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
+    from src.search.scope import RetrievalScope
 
 
 class CorpusFileSourcesPgRepository:
@@ -49,6 +53,24 @@ class CorpusFileSourcesPgRepository:
             )
         return row["corpus_file_id"] if row else None
 
+    def stable_ids(self, corpus_id: str, prefix: str, *, indexed_only: bool = False) -> set[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """
+                    SELECT sources.source_stable_id FROM corpus_file_sources sources
+                    WHERE sources.corpus_id = :corpus_id AND starts_with(sources.source_stable_id, :prefix)
+                      AND (NOT :indexed_only OR EXISTS (
+                          SELECT 1 FROM corpus_files files
+                          WHERE files.id = sources.corpus_file_id AND files.corpus_id = sources.corpus_id
+                            AND files.processing_status = 'indexed'
+                      ))
+                    """
+                ),
+                {"corpus_id": corpus_id, "prefix": prefix, "indexed_only": indexed_only},
+            )
+            return {row[0] for row in rows}
+
     def get(self, corpus_file_id: str) -> dict[str, Any] | None:
         """Fetch the mapping row for a given ``corpus_files.id``, or None."""
         with self._engine.connect() as conn:
@@ -62,7 +84,7 @@ class CorpusFileSourcesPgRepository:
             )
         return dict(row) if row else None
 
-    def source_urls_for_ids(self, scope: ReadScope, corpus_file_ids: list[str]) -> dict[str, str]:
+    def source_urls_for_ids(self, scope: RetrievalScope, corpus_file_ids: list[str]) -> dict[str, str]:
         if not corpus_file_ids:
             return {}
         readable = scope.readable_file_sources("cfs")
@@ -75,6 +97,33 @@ class CorpusFileSourcesPgRepository:
                 {**readable.params, "ids": list(corpus_file_ids)},
             ).all()
         return {row[0]: row[1] for row in rows}
+
+    def source_details_for_ids(self, scope: RetrievalScope, corpus_file_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not corpus_file_ids:
+            return {}
+        readable = scope.readable_file_sources("cfs")
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT cfs.corpus_file_id, cfs.source_url, cfs.source_modified_at, cfs.source_modified_by "
+                        f"FROM {readable.text} "
+                        "WHERE cfs.corpus_file_id = ANY(:ids) AND (cfs.source_url IS NOT NULL "
+                        "OR cfs.source_modified_at IS NOT NULL OR cfs.source_modified_by IS NOT NULL)"
+                    ),
+                    {**readable.params, "ids": list(corpus_file_ids)},
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            str(row["corpus_file_id"]): {
+                "source_url": row["source_url"],
+                "source_modified_at": row["source_modified_at"],
+                "source_modified_by": row["source_modified_by"],
+            }
+            for row in rows
+        }
 
     def source_modified_at_for(self, corpus_file_ids: list[str]) -> dict[str, Any]:
         if not corpus_file_ids:
@@ -89,11 +138,45 @@ class CorpusFileSourcesPgRepository:
             ).all()
         return {str(row[0]): row[1] for row in rows}
 
+    @contextmanager
+    def document_write_lock(
+        self, corpus_id: str, source_stable_id: str, *, fenced: bool = True
+    ) -> Iterator[datetime | None]:
+        lock_engine = sa.create_engine(self._engine.url, poolclass=NullPool)
+        key = {"k": f"corpus_file_sources:{corpus_id}:{source_stable_id}"}
+        try:
+            with lock_engine.connect() as conn:
+                conn.execute(sa.text("SET lock_timeout = '60s'"))
+                conn.execute(sa.text("SELECT pg_advisory_lock(hashtextextended(:k, 0))"), key)
+                if fenced:
+                    ensure_collection_accepts_writes(corpus_id)
+                with self._engine.connect() as read_conn:
+                    stored = read_conn.execute(
+                        sa.text(
+                            "SELECT source_modified_at FROM corpus_file_sources "
+                            "WHERE corpus_id = :c AND source_stable_id = :s"
+                        ),
+                        {"c": corpus_id, "s": source_stable_id},
+                    ).scalar()
+                yield stored
+        finally:
+            lock_engine.dispose()
+
     def set_source_modified_at(self, corpus_file_id: str, modified_at: datetime | None) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE corpus_file_sources SET source_modified_at = :at WHERE corpus_file_id = :id"),
                 {"at": modified_at, "id": corpus_file_id},
+            )
+
+    def set_source_revision(self, corpus_file_id: str, modified_at: datetime, modified_by: str | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE corpus_file_sources SET source_modified_at = :at, source_modified_by = :by "
+                    "WHERE corpus_file_id = :id AND (source_modified_at IS NULL OR source_modified_at <= :at)"
+                ),
+                {"at": modified_at, "by": modified_by, "id": corpus_file_id},
             )
 
     def set_source_url(self, corpus_file_id: str, source_url: str | None) -> None:
@@ -202,7 +285,7 @@ class CorpusFileSourcesPgRepository:
         return [r[0] for r in rows]
 
     def pending_extraction_candidates(
-        self, corpus_ids: list[str], *, excluded_path_likes: Sequence[str] = ()
+        self, corpus_ids: list[str], *, excluded_path_likes: Sequence[str] = (), source_anchored: bool = True
     ) -> list[dict[str, Any]]:
         """Every indexed, source-anchored file across ``corpus_ids``,
         projected to ``{file_id, sha256}`` — ONE query, regardless of how
@@ -227,10 +310,16 @@ class CorpusFileSourcesPgRepository:
                         "SELECT cf.id AS file_id, cf.sha256 AS sha256, cf.path AS path, cf.filename AS filename, "
                         "cfs.source_modified_at AS source_modified_at, cfs.source_doc_id AS source_doc_id "
                         "FROM corpus_files cf "
-                        "JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
+                        + ("JOIN" if source_anchored else "LEFT JOIN")
+                        + " corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
                         "WHERE cf.corpus_id = ANY(:corpus_ids) "
                         "AND cf.processing_status = 'indexed' "
-                        "AND cfs.source_doc_id IS NOT NULL"
+                        "AND NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = cf.corpus_id)"
+                        + (
+                            " AND cfs.source_doc_id IS NOT NULL"
+                            if source_anchored
+                            else " AND cf.parent_file_id IS NULL"
+                        )
                         + (" AND (cf.path IS NULL OR NOT cf.path ILIKE ANY(:likes))" if excluded_path_likes else "")
                     ),
                     {"corpus_ids": list(corpus_ids), "likes": list(excluded_path_likes)},
@@ -239,6 +328,34 @@ class CorpusFileSourcesPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def anchor_documents(self, corpus_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_file_sources "
+                    "(corpus_file_id, corpus_id, source_stable_id, source_doc_id, source_sha256) "
+                    "SELECT cf.id, cf.corpus_id, 'upload:' || cf.id, cf.id, cf.sha256 "
+                    "FROM corpus_files cf "
+                    "LEFT JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
+                    "WHERE cf.corpus_id = :corpus_id AND cf.processing_status = 'indexed' "
+                    "AND cf.parent_file_id IS NULL AND cfs.corpus_file_id IS NULL AND cf.sha256 <> '' "
+                    "AND NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = cf.corpus_id) "
+                    "ON CONFLICT (corpus_file_id) DO NOTHING"
+                ),
+                {"corpus_id": corpus_id},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE corpus_file_sources cfs SET source_doc_id = cf.id "
+                    "FROM corpus_files cf "
+                    "WHERE cf.id = cfs.corpus_file_id AND cf.corpus_id = :corpus_id "
+                    "AND cf.processing_status = 'indexed' AND cf.parent_file_id IS NULL "
+                    "AND cfs.source_doc_id IS NULL AND cf.sha256 <> '' "
+                    "AND NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = cf.corpus_id)"
+                ),
+                {"corpus_id": corpus_id},
+            )
 
     def db_now(self) -> datetime:
         with self._engine.connect() as conn:

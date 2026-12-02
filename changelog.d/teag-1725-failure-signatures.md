@@ -1,2 +1,0 @@
-### Internal
-- **Session analysis records Agnes's own error codes per conversation.** A new `failure_signatures` facet maps the fixed text of Agnes's denials and errors in tool output (an approval nobody could answer, an unpaired Copilot call, a missing upload, a rejected source sign-in and more) and links to hosts a browser cannot open to codes, with the tools that returned them. No LLM call, no prompt change, and nothing but codes and tool names is stored. Nothing reads it yet; failure reports start keying on it in a later change.

@@ -26,12 +26,17 @@ from collections.abc import Collection, Sequence
 from typing import Any
 
 from src.semantic.dialect import (
+    definition_only_dialect,
+    definition_only_enabled,
+    definition_only_note,
+    is_placeholder_expression,
     is_unknown_dialect_metric,
     model_metrics,
     resolve_local_expression,
     unknown_dialect_view,
 )
 from src.semantic.effective import caveats_of, model_metric_caveats, resolved_table_of
+from src.semantic.powerbi_context import annotate_full, is_hidden
 
 # Public API type name -> the document key that type's objects live under in
 # a semantic_model document (src/semantic_validation.py's documented shape).
@@ -105,9 +110,28 @@ def _with_local_expression(metric: dict[str, Any]) -> dict[str, Any]:
         return unknown_dialect_view(metric)
     expression = metric.get("expression")
     resolved = resolve_local_expression(expression if isinstance(expression, dict) else {})
+    if resolved.sql is not None and definition_only_enabled() and is_placeholder_expression(resolved.sql):
+        return {
+            **metric,
+            "local_expression": {
+                "dialect": None,
+                "expression": None,
+                "reason": definition_only_note(resolved.dialect),
+            },
+        }
     if resolved.sql is None or (resolved.locally_runnable and resolved.translated_from is None):
         return metric
     local: dict[str, str | None]
+    definition_dialect = definition_only_dialect(expression)
+    if definition_dialect:
+        return {
+            **metric,
+            "local_expression": {
+                "dialect": None,
+                "expression": None,
+                "reason": definition_only_note(definition_dialect),
+            },
+        }
     if resolved.translated_from:
         local = {"dialect": "DUCKDB", "expression": resolved.sql, "translated_from": resolved.translated_from}
     else:
@@ -119,8 +143,9 @@ def _with_local_expression(metric: dict[str, Any]) -> dict[str, Any]:
     return {**metric, "local_expression": local}
 
 
-def _full(obj: dict[str, Any], semantic_type: str | None) -> dict[str, Any]:
-    return _with_local_expression(dict(obj)) if semantic_type == "metric" else dict(obj)
+def _full(obj: dict[str, Any], semantic_type: str | None, document: dict[str, Any]) -> dict[str, Any]:
+    annotated = annotate_full(obj, semantic_type, document)
+    return _with_local_expression(annotated) if semantic_type == "metric" else annotated
 
 
 def get_semantic_context(
@@ -182,6 +207,7 @@ def get_semantic_context(
         mode = "full" if wanted is not None else "compact"
 
         objects: list[dict[str, Any]] = []
+        hidden_omitted = 0
         for document, document_annotation_ids in pairs:
             model_name = document.get("name")
             objects_of_type = model_metrics(document) if semantic_type == "metric" else document.get(doc_key) or []
@@ -190,15 +216,21 @@ def get_semantic_context(
                     continue
                 if wanted is not None and str(obj["name"]).casefold() not in wanted:
                     continue
+                if wanted is None and semantic_type in ("dataset", "metric") and is_hidden(obj):
+                    hidden_omitted += 1
+                    continue
                 entry: dict[str, Any] = (
-                    _full(obj, semantic_type)
+                    _full(obj, semantic_type, document)
                     if mode == "full"
                     else _compact(obj, semantic_type, document_annotation_ids, document)
                 )
                 entry["model"] = model_name
                 objects.append(entry)
 
-        results.append({"semantic_type": semantic_type, "mode": mode, "objects": objects})
+        result_entry: dict[str, Any] = {"semantic_type": semantic_type, "mode": mode, "objects": objects}
+        if hidden_omitted:
+            result_entry["hidden_omitted"] = hidden_omitted
+        results.append(result_entry)
 
     return {"results": results, "unknown_types": unknown_types}
 
@@ -248,7 +280,7 @@ def get_semantic_schema(semantic_types: list[str]) -> dict[str, Any]:
     valid, self-contained JSON Schema document. A requested type this module
     does not recognize is reported in ``unknown_types`` rather than raising.
     """
-    from src.semantic.document_validation import get_schema_defs
+    from src.semantic.document_validation import accepted_versions, current_spec_version, get_schema_defs
 
     defs = get_schema_defs()
     types: dict[str, Any] = {}
@@ -261,7 +293,13 @@ def get_semantic_schema(semantic_types: list[str]) -> dict[str, Any]:
             continue
         types[semantic_type] = {"$ref": f"#/$defs/{def_name}"}
 
-    return {"$defs": defs, "types": types, "unknown_types": unknown_types}
+    return {
+        "$defs": defs,
+        "types": types,
+        "unknown_types": unknown_types,
+        "spec_version": current_spec_version(),
+        "accepted_versions": list(accepted_versions()),
+    }
 
 
 __all__ = [

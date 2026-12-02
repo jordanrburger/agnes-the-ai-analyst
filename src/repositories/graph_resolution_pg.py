@@ -4,7 +4,7 @@ import json
 import secrets
 import time
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
@@ -25,9 +25,11 @@ from src.facts.match_keys import (
     RULE_QUALIFIER,
     RULE_STRICT,
     RULE_TYPE_WORD,
+    RULE_WORD_ORDER,
     MatchKey,
     TypeIdentity,
-    identifier_values,
+    held_identifier_values,
+    identifiers_clash,
     identity_from_models,
     match_keys,
 )
@@ -35,16 +37,23 @@ from src.sharepoint_access.scope import merges_cross_collections
 
 WRITE_TIME_SWITCH = "graph_write_time_resolution"
 RECONCILE_SWITCH = "graph_auto_reconcile"
+WORD_ORDER_SWITCH = "graph_word_order_key"
 RESOLVER_ACTOR = "system:graph-resolver"
 MAX_AUTO_MERGES_PER_BATCH = 50
 _IDENTITY_TTL_S = 60.0
+_NODE_TYPE_SOURCE = "ontology_node_type:"
 _LOOKUP_KINDS_SKIPPED = frozenset({INITIAL_FORM, INITIAL_INDEX})
 
-_SOURCED = (
-    "EXISTS (SELECT 1 FROM node_match_key_sources s WHERE s.type = k.type AND s.natural_key = k.natural_key)"
-)
+_SOURCED = "EXISTS (SELECT 1 FROM node_match_key_sources s WHERE s.type = k.type AND s.natural_key = k.natural_key)"
 
 _identity_cache: dict[str, Any] = {"at": 0.0, "value": None}
+_vocabulary_cache: dict[str, Any] = {"at": 0.0, "value": None}
+
+
+@dataclass(frozen=True)
+class OntologyVocabulary:
+    node_types: tuple[str, ...] = ()
+    person_types: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -65,6 +74,12 @@ def reconcile_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(RECONCILE_SWITCH))
+
+
+def word_order_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(WORD_ORDER_SWITCH))
 
 
 def ontology_models_from_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -99,8 +114,33 @@ def identity_config() -> dict[str, TypeIdentity]:
     return value
 
 
+def vocabulary_from_models(models: Sequence[Mapping[str, Any]]) -> OntologyVocabulary:
+    names: list[str] = []
+    for entry in models:
+        model = entry.get("model") if isinstance(entry.get("model"), Mapping) else entry
+        for dataset in (model or {}).get("datasets") or []:
+            if not isinstance(dataset, Mapping) or not str(dataset.get("source") or "").startswith(_NODE_TYPE_SOURCE):
+                continue
+            name = str(dataset.get("name") or "")
+            if name and name not in names:
+                names.append(name)
+    person = frozenset(t for t, identity in identity_from_models(models).items() if identity.person_names)
+    return OntologyVocabulary(tuple(names), person)
+
+
+def ontology_vocabulary() -> OntologyVocabulary:
+    now = time.monotonic()
+    cached = _vocabulary_cache["value"]
+    if cached is not None and now - _vocabulary_cache["at"] < _IDENTITY_TTL_S:
+        return cached
+    value = vocabulary_from_models(_load_ontology_models())
+    _vocabulary_cache.update(at=now, value=value)
+    return value
+
+
 def clear_identity_cache() -> None:
     _identity_cache.update(at=0.0, value=None)
+    _vocabulary_cache.update(at=0.0, value=None)
 
 
 def add_sources(conn: Connection, type_: str, natural_key: str, file_ids: Iterable[str]) -> None:
@@ -158,6 +198,50 @@ def write_keys(
         if inserted:
             added.append(key)
     return added
+
+
+def rebuild_keys(conn: Connection, type_: str, natural_key: str, keys: Sequence[MatchKey]) -> list[MatchKey]:
+    conn.execute(
+        sa.text("DELETE FROM node_match_keys WHERE type = :type AND natural_key = :nk AND key_kind <> :merge"),
+        {"type": type_, "nk": natural_key, "merge": MERGE},
+    )
+    return write_keys(conn, type_, natural_key, keys)
+
+
+def stored_key_names(conn: Connection) -> set[tuple[str, str]]:
+    rows = conn.execute(
+        sa.text("SELECT DISTINCT type, natural_key FROM node_match_keys WHERE key_kind <> :merge"), {"merge": MERGE}
+    )
+    return {(type_, natural_key) for type_, natural_key in rows}
+
+
+def count_keys(conn: Connection, kind: str) -> int:
+    return conn.execute(
+        sa.text("SELECT count(*) FROM node_match_keys WHERE key_kind = :kind"), {"kind": kind}
+    ).scalar_one()
+
+
+def source_claim_attrs(conn: Connection, type_: str, natural_key: str) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        sa.text(
+            "SELECT c.attrs FROM claims c "
+            "JOIN node_aliases a ON a.fact_id = c.fact_id "
+            "JOIN node_match_key_sources s ON s.type = a.type AND s.natural_key = a.natural_key "
+            "AND s.corpus_file_id = c.corpus_file_id "
+            "WHERE a.type = :type AND a.natural_key = :nk AND c.attrs IS NOT NULL ORDER BY c.id"
+        ),
+        {"type": type_, "nk": natural_key},
+    )
+    out: list[dict[str, Any]] = []
+    for (attrs,) in rows:
+        if isinstance(attrs, str):
+            try:
+                attrs = json.loads(attrs)
+            except ValueError:
+                continue
+        if isinstance(attrs, dict):
+            out.append(attrs)
+    return out
 
 
 def _has_source(conn: Connection, type_: str, natural_key: str) -> bool:
@@ -264,19 +348,26 @@ def candidate_facts(
     return found
 
 
-def _held_identifiers(conn: Connection, fact_id: str, attrs: Iterable[str]) -> dict[str, frozenset[str]]:
+def held_identifiers(
+    conn: Connection, fact_ids: Iterable[str], attrs: Iterable[str]
+) -> dict[str, dict[str, frozenset[str]]]:
     names = sorted(set(attrs))
-    held: dict[str, set[str]] = defaultdict(set)
-    if not names:
+    ids = sorted(set(fact_ids))
+    if not names or not ids:
         return {}
-    for (claim_attrs,) in conn.execute(
-        sa.text("SELECT attrs FROM claims WHERE fact_id = :fid AND attrs ?| CAST(:names AS TEXT[])"),
-        {"fid": fact_id, "names": names},
+    held: dict[str, dict[str, frozenset[str]]] = defaultdict(dict)
+    for fact_id, claim_attrs in conn.execute(
+        sa.text("SELECT fact_id, attrs FROM claims WHERE fact_id = ANY(:ids) AND attrs ?| CAST(:names AS TEXT[])"),
+        {"ids": ids, "names": names},
     ).all():
         decoded = json.loads(claim_attrs) if isinstance(claim_attrs, str) else claim_attrs or {}
-        for name in names:
-            held[name] |= identifier_values(decoded, name)
-    return {name: frozenset(values) for name, values in held.items() if values}
+        for name, values in held_identifier_values(decoded, names).items():
+            held[fact_id][name] = held[fact_id].get(name, frozenset()) | values
+    return dict(held)
+
+
+def _held_identifiers(conn: Connection, fact_id: str, attrs: Iterable[str]) -> dict[str, frozenset[str]]:
+    return held_identifiers(conn, [fact_id], attrs).get(fact_id, {})
 
 
 def identifiers_conflict(
@@ -284,12 +375,10 @@ def identifiers_conflict(
 ) -> bool:
     if identity is None or not identity.identifiers or not attrs:
         return False
-    incoming = {name: identifier_values(attrs, name) for name in identity.identifiers}
-    incoming = {name: values for name, values in incoming.items() if values}
+    incoming = held_identifier_values(attrs, identity.identifiers)
     if not incoming:
         return False
-    held = _held_identifiers(conn, fact_id, incoming)
-    return any(name in held and not (values & held[name]) for name, values in incoming.items())
+    return identifiers_clash(incoming, _held_identifiers(conn, fact_id, incoming))
 
 
 def _lock_fact(conn: Connection, fact_id: str) -> bool:
@@ -474,6 +563,7 @@ def backfill_merge_groups(conn: Connection) -> int:
 class ResolutionBatch:
     identity: dict[str, TypeIdentity]
     attach: bool = True
+    word_order: bool = False
     added: dict[str, list[MatchKey]] = field(default_factory=lambda: defaultdict(list))
     touched: dict[str, set[MatchKey]] = field(default_factory=lambda: defaultdict(set))
     proposals: list[dict[str, str]] = field(default_factory=list)
@@ -484,7 +574,7 @@ class ResolutionBatch:
     refused: Counter = field(default_factory=Counter)
 
     def keys_for(self, type_: str, natural_key: str, attrs: dict[str, Any] | None) -> list[MatchKey]:
-        return match_keys(natural_key, type_, attrs, self.identity.get(type_))
+        return match_keys(natural_key, type_, attrs, self.identity.get(type_), word_order=self.word_order)
 
     def record_keys(
         self,
@@ -574,7 +664,7 @@ def batch_for_ingest() -> ResolutionBatch | None:
     attach = write_time_enabled()
     if not attach and not reconcile_enabled():
         return None
-    return ResolutionBatch(identity=identity_config(), attach=attach)
+    return ResolutionBatch(identity=identity_config(), attach=attach, word_order=word_order_enabled())
 
 
 def attach_alias(conn: Connection, found: Resolution, type_: str, natural_key: str) -> dict[str, Any]:
@@ -641,6 +731,7 @@ _NAME_RULES = frozenset(
         RULE_IDENTIFIER_SUFFIX,
         RULE_ALIAS,
         RULE_QUALIFIER,
+        RULE_WORD_ORDER,
         RULE_PERSON_ORDER,
         RULE_PERSON_INITIAL,
         RULE_MERGE,
@@ -664,23 +755,68 @@ def _first_name(aliases: dict[str, list[str]], item: tuple[str, Sequence[str]]) 
     return min(n for f in item[1] for n in aliases.get(f) or [f])
 
 
+def _components_clash(
+    left: Sequence[str], right: Sequence[str], identifiers: Mapping[str, Mapping[str, frozenset[str]]]
+) -> bool:
+    return any(identifiers_clash(identifiers.get(a, {}), identifiers.get(b, {})) for a in left for b in right)
+
+
 def _merge_components(
-    members: Sequence[str], apart: set[frozenset[str]], collections: dict[str, frozenset[str]], crosses: bool
+    members: Sequence[str],
+    apart: set[frozenset[str]],
+    collections: dict[str, frozenset[str]],
+    crosses: bool,
+    identifiers: Mapping[str, Mapping[str, frozenset[str]]] | None = None,
 ) -> list[list[str]]:
+    held = identifiers or {}
+
     def compatible(a: str, b: str) -> bool:
-        if frozenset((a, b)) in apart:
+        if frozenset((a, b)) in apart or identifiers_clash(held.get(a, {}), held.get(b, {})):
             return False
         return crosses or _nested(collections.get(a, frozenset()), collections.get(b, frozenset()))
 
+    rank = {member: i for i, member in enumerate(members)}
     components: list[list[str]] = []
-    for member in members:
-        for component in components:
-            if all(compatible(member, other) for other in component):
-                component.append(member)
-                break
+    for member in sorted(members, key=lambda m: (not held.get(m), rank[m])):
+        fits = [c for c in components if all(compatible(member, other) for other in c)]
+        if len(fits) > 1 and any(_components_clash(a, b, held) for i, a in enumerate(fits) for b in fits[i + 1 :]):
+            components.append([member])
+        elif fits:
+            fits[0].append(member)
         else:
             components.append([member])
-    return components
+    return sorted((sorted(c, key=rank.__getitem__) for c in components), key=lambda c: rank[c[0]])
+
+
+def related_pairs(conn: Connection, fact_ids: Sequence[str]) -> set[frozenset[str]]:
+    from src.repositories.graph_merge_pg import PROPOSAL_EDGE_TYPE
+
+    if len(fact_ids) < 2:
+        return set()
+    rows = conn.execute(
+        sa.text("SELECT src, dst FROM edges WHERE src = ANY(:ids) AND dst = ANY(:ids) AND type <> :proposal"),
+        {"ids": list(fact_ids), "proposal": PROPOSAL_EDGE_TYPE},
+    ).all()
+    return {frozenset((src, dst)) for src, dst in rows if src != dst}
+
+
+def _split_reason(
+    left: Sequence[str],
+    right: Sequence[str],
+    apart: set[frozenset[str]],
+    identifiers: Mapping[str, Mapping[str, frozenset[str]]],
+    collections: dict[str, frozenset[str]],
+    crosses: bool,
+    related: set[frozenset[str]] | None = None,
+) -> str:
+    if any(frozenset((a, b)) in apart for a in left for b in right):
+        return "kept_apart"
+    if any(frozenset((a, b)) in (related or set()) for a in left for b in right):
+        return "related"
+    if _components_clash(left, right, identifiers):
+        return "identifier_conflict"
+    nested = all(_nested(collections.get(a, frozenset()), collections.get(b, frozenset())) for a in left for b in right)
+    return "several_candidates" if crosses or nested else "different_collection"
 
 
 def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict[str, str]]) -> list[dict[str, Any]]:
@@ -695,6 +831,8 @@ def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict
             facts = [f for _, group in groups for f in group]
             aliases = aliases_of(conn, facts)
             collections = evidence_collections(conn, facts)
+            identity = batch.identity.get(type_)
+            held = held_identifiers(conn, facts, identity.identifiers) if identity else {}
             for rule, group in sorted(groups, key=partial(_first_name, aliases)):
                 members = sorted(group, key=partial(_rank, aliases))
                 apart = {
@@ -703,7 +841,8 @@ def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict
                     for b in members[i + 1 :]
                     if kept_apart(conn, type_, aliases.get(a, []), aliases.get(b, []))
                 }
-                components = _merge_components(members, apart, collections, crosses)
+                related = related_pairs(conn, members)
+                components = _merge_components(members, apart | related, collections, crosses, held)
                 keep = _name_attrs(type_, rule)
                 for component in components:
                     for other in component[1:]:
@@ -720,8 +859,7 @@ def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict
                         )
                 for i, left in enumerate(components):
                     for right in components[i + 1 :]:
-                        clash = any(frozenset((a, b)) in apart for a in left for b in right)
-                        reason = "kept_apart" if clash else "different_collection"
+                        reason = _split_reason(left, right, apart, held, collections, crosses, related)
                         proposals.append({"src": right[0], "dst": left[0], "reason": f"{rule}:{reason}"})
     return entries
 

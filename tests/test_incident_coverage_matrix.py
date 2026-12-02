@@ -40,9 +40,6 @@ REQUIRED: dict[str, str] = {
     # dependency, not a path prefix — a require_admin route off /api/admin/
     # (e.g. /api/sync/trigger) is rejected even for an admin identity.
     "AC-G-admin": "tests/test_broker_routes.py::test_admin_route_off_admin_prefix_rejected",
-    # §11: a co-session's broker replay mints a co_session JWT (live
-    # grant-intersection), never the single stored owner's identity.
-    "AC-G-cosession": "tests/test_broker_routes.py::test_cosession_ticket_mints_cosession_jwt",
     # §11 / RBAC review #849: absolute-URL, protocol-relative, backslash and
     # %2f-encoded path smuggling cannot make the ASGI replay dispatch to an
     # admin route past the gate — the gate and dispatch share one normalized path.

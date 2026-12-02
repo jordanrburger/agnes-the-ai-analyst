@@ -26,7 +26,6 @@ class AdminTablesOverview(BaseModel):
     semantic_draft_pending_overflow: bool
     sync_cycle_minutes: int
     table_retirement_enabled: bool = False
-    table_connection_edit_enabled: bool = False
 
 
 def build_admin_tables_overview() -> AdminTablesOverview:
@@ -39,7 +38,6 @@ def build_admin_tables_overview() -> AdminTablesOverview:
         sync_cycle_minutes_for_display,
         table_delivery,
     )
-    from app.switches import switch_value
     from src.table_retirement import retirement_available
 
     draft_count, draft_overflow = pending_semantic_draft_count()
@@ -57,5 +55,4 @@ def build_admin_tables_overview() -> AdminTablesOverview:
         semantic_draft_pending_overflow=draft_overflow,
         sync_cycle_minutes=sync_cycle_minutes_for_display(),
         table_retirement_enabled=retirement_available(),
-        table_connection_edit_enabled=bool(switch_value("table_connection_edit")),
     )

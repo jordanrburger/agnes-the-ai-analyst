@@ -35,7 +35,7 @@ choose the right group.
 ## An answer looks wrong
 
 1. **Check the definition.** Many "wrong" numbers come from a different idea
-   of what the metric means. Open [Definitions](/semantic-layer) to see your
+   of what the metric means. Open [Semantic layer](/semantic-layer) to see your
    organization's official metrics and glossary terms. Then ask {{ brand }}
    which definition it used, for example "Which metric definition and which
    tables did you use for that?"
@@ -44,8 +44,8 @@ choose the right group.
    paid orders" or "Use the order date, not the ship date."
 3. **Check the data is fresh.** If the numbers look out of date, see
    [Data looks stale](#data-looks-stale-or-the-cli-won-t-sync) below.
-4. **Flag it.** Where you see thumbs up/down under an answer in chat, click
-   the thumbs-down (**Bad answer**) and add a short comment. From the CLI you
+4. **Flag it.** In chat, react to the answer with 👎 (hover the message or
+   right-click it), and add a short comment if a **What was wrong?** card opens. From the CLI you
    can flag an answer with:
 
    ```bash
@@ -80,9 +80,8 @@ enable it. Graph tools are not offered to connected AI tools while it is off.
 ## The CLI says my token expired, was revoked, or I'm not logged in
 
 CLI login tokens last 90 days. When one expires, or the CLI says your token
-was revoked, your session was revoked, your credential is invalid or expired,
-the server does not recognize your token, or the server refused your
-credential:
+was revoked, your session was revoked, your credential is invalid, or the server does not recognize your token, sign
+in again:
 
 ```bash
 agnes auth login        # sign in again in your browser
@@ -92,6 +91,14 @@ agnes auth status       # check who you are and when the token expires
 You can also repeat step 1 of **Set up your tools** on [Home](/home#cli). In a
 Claude Code workspace, {{ brand }} warns you at the start of a session when
 your token is about to expire.
+
+If the CLI says your account is deactivated, contact an administrator. If it
+refuses the credential type, use a personal access token for the CLI. For an
+inactive MCP connection, reconnect from your MCP client.
+
+If your personal access token expires during `agnes init`, the CLI points you
+to `/setup` on your instance. The setup guide directs you to **Set up your tools**
+on [Home](/home#cli) to get a fresh token.
 
 Your tokens are listed under **Personal access tokens** on your
 [Settings](/settings/api), where you can create new ones and revoke old
@@ -284,6 +291,14 @@ beside it or used its close button. Choose **Keep editing** to go back to what y
 typed, or **Discard** to close it without saving. Cancel and Save never ask. If you
 close or reload the browser tab while such a dialog holds what you typed, the
 browser asks the same question. Your admin turns this on for the whole instance.
+
+## A message says {{ brand }} has been updated
+
+{{ brand }} was upgraded while your browser tab was open, and the tab is still
+running the previous version. Choose **Reload** to switch to the new one. Until
+you do, parts of the page can misbehave, for example a message you send in a chat
+can show twice. If a dialog still holds something you typed, the browser asks
+before it reloads. Your admin turns this message on for the whole instance.
 
 ## Asking an admin
 

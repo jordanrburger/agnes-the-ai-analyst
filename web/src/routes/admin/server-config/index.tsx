@@ -11,9 +11,10 @@ import {
   navFor,
   searchIndex,
   setupSteps,
+  storedIssueAttention,
 } from '../../../features/admin-server-config/model'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
-import { StateView } from '../../../patterns'
+import { LoadFailed } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
 import { ServerConfigPending } from '../../../features/admin-server-config/ServerConfigPending'
 
@@ -44,8 +45,12 @@ function ServerConfigOverviewRoute() {
         subtitle: 'How this Agnes instance is set up. Start with anything that needs attention.',
       })}
       nav={(data) => navFor(data, overview.data, 'overview')}
-      attention={() => attentionItems(overview.data)}
-      setup={() => setupSteps(overview.data)}
+      attention={(data) => {
+        const issues = attentionItems(overview.isSuccess ? overview.data : undefined)
+        const stored = storedIssueAttention(data)
+        return stored ? [stored, ...issues] : issues
+      }}
+      setup={() => setupSteps(overview.isSuccess ? overview.data : undefined)}
       restart={restart}
       history={(data) => historyEntries(data, history.data)}
       loadState={{
@@ -55,7 +60,7 @@ function ServerConfigOverviewRoute() {
       historyHref={HISTORY_HREF}
       search={{ index: (d) => searchIndex(d, overview.data), synonyms: SYNONYMS, answers }}
       loading="Loading settings…"
-      failed={<StateView state="failed" message="Failed to load settings" />}
+      failed={<LoadFailed what="the settings" query={settings} />}
     />
   )
 }

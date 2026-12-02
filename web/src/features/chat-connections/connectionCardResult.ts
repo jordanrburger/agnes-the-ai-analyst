@@ -10,6 +10,7 @@ const KINDS: ReadonlySet<string> = new Set([
   'not_in_agent',
   'request_access',
   'requested',
+  'setup_needed',
   'not_registered',
 ])
 
@@ -39,8 +40,10 @@ export const connectionCardOf = (part: ToolPart): ConnectionCard | null => {
     agent_id: text(card.agent_id),
     agent_name: text(card.agent_name),
     href: text(card.href),
+    logo: text(card.logo),
     attach: card.attach === true,
     redirect: card.redirect === true,
+    oauth_setup_href: text(card.oauth_setup_href),
     admin: card.admin === true,
     owner: card.owner === true,
   }

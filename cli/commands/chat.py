@@ -72,9 +72,11 @@ from cli.error_render import (
     render_response_error,
     validation_errors_text,
 )
+from cli.lib.numbers import FiniteFloat
 from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
+from cli.view_text import view_markdown
 from cli.v2_client import (
     V2ClientError,
     api_delete,
@@ -155,6 +157,11 @@ class _ChatGroup(TyperGroup):
 _CHIEF_OF_STAFF_OPTIONS = frozenset({"--once", "--json", "--jsonl", "--protocol", "--new"})
 
 
+_SECTION_WORKSPACE = "Skills & files"
+_SECTION_ANSWERS = "Running answers"
+_SECTION_CONVERSATIONS = "Conversations"
+_SECTION_ADMIN_CHANGES = "Admin changes"
+
 chat_app = typer.Typer(
     cls=_ChatGroup,
     help="Streaming terminal chat with a composed agent, plus the skills/commands catalog.",
@@ -195,7 +202,7 @@ def _fail(resp) -> None:
     raise typer.Exit(1)
 
 
-@chat_app.command("skills")
+@chat_app.command("skills", rich_help_panel=_SECTION_WORKSPACE)
 def chat_skills(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
@@ -237,7 +244,7 @@ def chat_skills(
             typer.echo(f"  {c.get('name', ''):<20}  {desc}")
 
 
-@chat_app.command("suggestions")
+@chat_app.command("suggestions", rich_help_panel=_SECTION_WORKSPACE)
 def chat_suggestions(
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
 ) -> None:
@@ -277,7 +284,7 @@ def _ms(value: object) -> str:
     return f"{value / 1000:.1f}s"
 
 
-@chat_app.command("cost")
+@chat_app.command("cost", rich_help_panel=_SECTION_ANSWERS)
 def chat_cost(
     chat_id: str = typer.Argument(..., help="Conversation id, e.g. from the /chats page URL."),
     window: str = typer.Option("all", "--window", help="1d|7d|30d|all — default is the whole conversation."),
@@ -364,7 +371,7 @@ _STOP_EXEC_STATES = ("reserved", "delivered", "ambiguous")
 _STOP_MAX_TURNS = 8
 
 
-@chat_app.command("stop")
+@chat_app.command("stop", rich_help_panel=_SECTION_ANSWERS)
 def chat_stop(
     chat_id: str = typer.Argument(..., help="Conversation id, e.g. from the /chats page URL."),
     turn: list[str] = typer.Option(
@@ -427,7 +434,7 @@ def chat_stop(
         typer.echo("Stop requested — not confirmed until the server has proof the answer has ended.")
 
 
-@chat_app.command("upload")
+@chat_app.command("upload", rich_help_panel=_SECTION_WORKSPACE)
 def chat_upload(
     file: Path = typer.Argument(..., help="Local file to upload into your chat workspace."),
     chat_id: str = typer.Option(
@@ -566,8 +573,15 @@ def _dim(text: str) -> str:
 # ``extractNextActions`` (the CLI ships standalone and never imports
 # ``app.*``): same tolerant opener, same linear ``find``-based close scan,
 # same "an unterminated opener is not a block" rule.
-_NEXT_ACTIONS_OPEN_RE = re.compile(r"```(?:next_actions|run_report)[ \t]*\r?\n", re.IGNORECASE)
+_NEXT_ACTIONS_OPEN_RE = re.compile(r"```(next_actions|run_report|agnes-view)[ \t]*\r?\n", re.IGNORECASE)
 _NEXT_ACTIONS_CLOSE = "```"
+_NEXT_ACTIONS_CLOSE_RE = re.compile(r"^```[ \t]*\r?$", re.MULTILINE)
+
+
+def _close_at(text: str, start: int) -> int:
+    found = _NEXT_ACTIONS_CLOSE_RE.search(text, start)
+    return found.start() if found else -1
+
 
 #: How much buffer tail is worth holding while it could still grow into the
 #: opener (see ``_possible_opener_start``): the opener itself plus slack for
@@ -582,17 +596,25 @@ _OPENER_HOLD_WINDOW = 64
 REPL_HISTORY_MAX = 20
 
 
+def _block_text(match: re.Match[str], body: str) -> str:
+    if match.group(1).lower() != "agnes-view":
+        return ""
+    return view_markdown(body.rstrip("\r\n"), charts=False)
+
+
 def _strip_next_actions(text: str) -> str:
-    """``text`` without its complete ```next_actions blocks (final content)."""
     out = text
+    start = 0
     while True:
-        m = _NEXT_ACTIONS_OPEN_RE.search(out)
+        m = _NEXT_ACTIONS_OPEN_RE.search(out, start)
         if not m:
             return out.rstrip()
-        close = out.find(_NEXT_ACTIONS_CLOSE, m.end())
+        close = _close_at(out, m.end())
         if close == -1:
             return out.rstrip()
-        out = out[: m.start()] + out[close + len(_NEXT_ACTIONS_CLOSE) :]
+        replacement = _block_text(m, out[m.end() : close])
+        out = out[: m.start()] + replacement + out[close + len(_NEXT_ACTIONS_CLOSE) :]
+        start = m.start() + len(replacement)
 
 
 def _is_opener_prefix(s: str) -> bool:
@@ -600,7 +622,7 @@ def _is_opener_prefix(s: str) -> bool:
     characters arrive? (``s`` begins at a backtick; a newline would already
     have completed the opener and matched the regex instead.)"""
     sl = s.lower()
-    for head in ("```next_actions", "```run_report"):
+    for head in ("```next_actions", "```run_report", "```agnes-view"):
         if len(sl) <= len(head):
             if head.startswith(sl):
                 return True
@@ -654,11 +676,12 @@ class _NextActionsStreamGate:
         while True:
             m = _NEXT_ACTIONS_OPEN_RE.search(buf)
             if m:
-                close = buf.find(_NEXT_ACTIONS_CLOSE, m.end())
+                close = _close_at(buf, m.end())
                 if close != -1:
                     # Complete trailer: release what precedes it, drop the
                     # block, keep scanning (another block may follow).
                     out.append(buf[: m.start()])
+                    out.append(_block_text(m, buf[m.end() : close]))
                     buf = buf[close + len(_NEXT_ACTIONS_CLOSE) :]
                     continue
                 if final:
@@ -1274,7 +1297,12 @@ def _post_card_answer(session_id: str, suffix: str, payload: dict) -> None:
     so it is percent-encoded into the path, never interpolated raw.
     """
     try:
-        resp = api_post(f"/api/v1/sessions/{session_id}/{suffix}", json=payload, timeout=_CARD_POST_TIMEOUT_S)
+        resp = api_post(
+            f"/api/v1/sessions/{session_id}/{suffix}",
+            json=payload,
+            timeout=_CARD_POST_TIMEOUT_S,
+            headers={"X-Agnes-Client": "cli"},
+        )
     except AgnesTransportError as exc:
         sys.stdout.write(f"\n{_dim(f'· answer not sent: {exc.user_message}')}\n")
         sys.stdout.flush()
@@ -2086,6 +2114,9 @@ def _print_resume_history(messages: list[dict]) -> None:
         if not content:
             continue
         prefix = "you" if role == "user" else "agnes" if role == "assistant" else str(role)
+        sender_agent = msg.get("sender_agent")
+        if role == "user" and isinstance(sender_agent, dict) and sender_agent.get("name"):
+            prefix = f"{sender_agent['name']} (agent)"
         typer.echo(f"{prefix}: {content}")
     typer.echo("")
 
@@ -2566,7 +2597,11 @@ def _conversation_summary(body: dict) -> str:
     return f"{line}\nsource: server"
 
 
-@chat_app.command("conversation-runs")
+def _conversation_run_state(run: dict) -> str:
+    return "waiting" if run.get("end_reason") == "task_waiting" else str(run.get("status", ""))
+
+
+@chat_app.command("conversation-runs", rich_help_panel=_SECTION_CONVERSATIONS)
 def chat_conversation_runs(
     agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
     session: str | None = typer.Option(
@@ -2582,7 +2617,7 @@ def chat_conversation_runs(
 
     def summary(body: dict) -> str:
         lines = [
-            f"{r.get('run_id', ''):22s} {r.get('report_kind') or '-':9s} {r.get('status', ''):16s} "
+            f"{r.get('run_id', ''):22s} {r.get('report_kind') or '-':9s} {_conversation_run_state(r):16s} "
             f"{r.get('headline') or ''}"
             for r in body.get("items") or []
         ]
@@ -2607,7 +2642,53 @@ sessions_app = typer.Typer(
         "server-side and says so (`source: server`)."
     ),
 )
-chat_app.add_typer(sessions_app, name="sessions")
+chat_app.add_typer(sessions_app, name="sessions", rich_help_panel=_SECTION_CONVERSATIONS)
+
+
+admin_change_app = typer.Typer(
+    help=(
+        "Admin changes your chat is waiting on.\n\n"
+        "Server-only: admin changes are server app-state and are never mirrored locally by "
+        "`agnes pull`, so there is no --scope to choose. Output ends with `source: server`."
+    ),
+)
+chat_app.add_typer(admin_change_app, name="admin-change", rich_help_panel=_SECTION_ADMIN_CHANGES)
+
+
+@admin_change_app.command("wait")
+def chat_admin_change_wait(
+    request_id: str = typer.Argument(..., help="Id of the held admin change"),
+    timeout: float = typer.Option(
+        50.0,
+        "--timeout",
+        parser=FiniteFloat(minimum=1),
+        help="Seconds to wait before giving up, at least 1; run it again while it is still waiting",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit the outcome as JSON"),
+) -> None:
+    """Wait for a held admin change to be run or declined."""
+    from cli import admin_change_wait
+
+    resp = admin_change_wait.wait_for(request_id, budget_s=timeout)
+    if resp is None:
+        if as_json:
+            typer.echo(json.dumps({"state": "pending", "request_id": request_id, "origin": "server"}))
+        else:
+            typer.echo(admin_change_wait.keep_waiting_hint(request_id))
+            typer.echo("source: server")
+        raise typer.Exit(2)
+    try:
+        body: Any = resp.json()
+    except ValueError:
+        body = resp.text
+    if as_json:
+        typer.echo(json.dumps({"status": resp.status_code, "body": body, "origin": "server"}, indent=2))
+    else:
+        typer.echo(f"HTTP {resp.status_code}")
+        typer.echo(body if isinstance(body, str) else json.dumps(body, indent=2))
+        typer.echo("source: server")
+    if resp.status_code >= 400:
+        raise typer.Exit(1)
 
 
 topic_app = typer.Typer(
@@ -2617,18 +2698,18 @@ topic_app = typer.Typer(
         "`agent_topics_disabled`."
     ),
 )
-chat_app.add_typer(topic_app, name="topic")
+chat_app.add_typer(topic_app, name="topic", rich_help_panel=_SECTION_CONVERSATIONS)
 
 
 def _thread_line(row: dict) -> str:
     kind = "main" if row.get("kind") == "main" else "topic"
     mark = "*" if row.get("unread") else " "
     state = " (closed)" if row.get("closed_at") else ""
-    title = row.get("title") or ("Main conversation" if kind == "main" else "Untitled topic")
+    title = row.get("title") or ("Main conversation" if kind == "main" else "New topic")
     return f"{mark} {row.get('session_id', '')}  {kind:<5}  {title}{state}"
 
 
-@chat_app.command("topics")
+@chat_app.command("topics", rich_help_panel=_SECTION_CONVERSATIONS)
 def chat_topics(
     slug: str = typer.Argument(..., help="Agent slug"),
     closed: bool = typer.Option(False, "--closed", help="List only your closed topics"),
@@ -2665,16 +2746,21 @@ def chat_topics(
 @topic_app.command("new")
 def chat_topic_new(
     slug: str = typer.Argument(..., help="Agent slug"),
-    title: str = typer.Argument(..., help="Topic title"),
+    title: str | None = typer.Argument(
+        None, help="Topic title; without one the topic is named from its first question"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Open a topic with an agent; continue it with `agnes chat <agent> --topic <id>`."""
     _mutate(
         as_json,
         lambda: _for_agent(
-            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/topics", {"title": title})
+            slug,
+            lambda ref: api_post_json(
+                f"/api/v1/agents/{encode_segment(ref)}/topics", {"title": title} if title else {}
+            ),
         ),
-        lambda body: f"Opened topic {body.get('session_id')}: {body.get('title')}",
+        lambda body: f"Opened topic {body.get('session_id')}: {body.get('title') or 'New topic'}",
     )
 
 
@@ -2715,6 +2801,48 @@ def chat_topic_reopen(
         as_json,
         lambda: api_patch_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}", {"closed": False}),
         lambda body: f"Reopened {topic_id}.",
+    )
+
+
+@topic_app.command("delete")
+def chat_topic_delete(
+    topic_id: str = typer.Argument(..., help="Topic id"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Delete without asking"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Delete a topic and its messages for good; to keep them, close it instead."""
+    if not as_json and not yes:
+        typer.confirm(f"Delete topic {topic_id} and its messages for good?", abort=True)
+    _mutate(
+        as_json,
+        lambda: (
+            api_delete(f"/api/v1/agent-threads/{encode_segment(topic_id)}") or {"session_id": topic_id, "deleted": True}
+        ),
+        lambda body: f"Deleted topic {topic_id}.",
+    )
+
+
+@topic_app.command("continue")
+def chat_topic_continue(
+    session_id: str = typer.Argument(..., help="The main conversation or topic to continue from"),
+    through_turn: str = typer.Option(
+        ...,
+        "--through-turn",
+        help="The turn whose answer the new topic continues from; list them with `agnes chat transcript <id> --turns`",
+    ),
+    title: str | None = typer.Option(
+        None, "--title", help="Topic title; without one it is named from its first question"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Start a topic holding the conversation up to and including that turn's answer."""
+    payload: dict = {"through_turn_id": through_turn}
+    if title:
+        payload["title"] = title
+    _mutate(
+        as_json,
+        lambda: api_post_json(f"/api/v1/agent-threads/{encode_segment(session_id)}/continue", payload),
+        lambda body: f"Opened topic {body.get('session_id')} with {body.get('copied', 0)} messages from {session_id}.",
     )
 
 
@@ -2762,7 +2890,7 @@ conversation_app = typer.Typer(
         "`agent_conversations_disabled`."
     ),
 )
-chat_app.add_typer(conversation_app, name="conversation")
+chat_app.add_typer(conversation_app, name="conversation", rich_help_panel=_SECTION_CONVERSATIONS)
 
 
 @conversation_app.command("show")
@@ -2866,7 +2994,7 @@ def _conversation_rows(body: object) -> list[dict]:
     return rows
 
 
-@chat_app.command("conversations")
+@chat_app.command("conversations", rich_help_panel=_SECTION_CONVERSATIONS)
 def chat_conversations(
     agent: str | None = typer.Argument(
         None, help="Agent slug or id: list your earlier conversations with that one agent instead"
@@ -2917,7 +3045,7 @@ def chat_conversations(
             typer.echo(f"    {link}")
         for topic in row["topics"]:
             topic_mark = "*" if topic.get("unread") else " "
-            typer.echo(f"    {topic_mark} {topic.get('session_id', '')}  {topic.get('title') or 'Untitled topic'}")
+            typer.echo(f"    {topic_mark} {topic.get('session_id', '')}  {topic.get('title') or 'New topic'}")
             topic_link = conversation_link(topic.get("url"), topic.get("session_id"))
             if topic_link:
                 typer.echo(f"        {topic_link}")
@@ -3353,7 +3481,7 @@ _TOOL_LABELS: dict[str, str] = {
     "fact_neighbors": "Walked related nodes",
     "fact_edges": "Listed relationships",
     "fact_claims": "Read the evidence",
-    "delegate_to_agent": "Delegating to another agent",
+    "message_agent": "Messaged another agent",
     "wallet_discover": "Search paid services (x402 catalog)",
     "wallet_paid_fetch": "Buy with company wallet",
     "paid_fetch": "Buy with company wallet",
@@ -3510,6 +3638,9 @@ def render_transcript(
     for msg in messages:
         role = msg.get("role", "")
         who = _TRANSCRIPT_ROLE_LABELS.get(role, role)
+        sender_agent = msg.get("sender_agent")
+        if role == "user" and isinstance(sender_agent, dict) and sender_agent.get("name"):
+            who = f"{sender_agent['name']} (agent)"
         content = _strip_next_actions((msg.get("content") or "").strip())
         out.append(f"## {who} · {msg.get('created_at', '')}")
         out.append("")
@@ -3546,10 +3677,27 @@ def render_transcript(
 _TRANSCRIPT_PAGE_SIZE = 200
 
 
-@chat_app.command("transcript")
+def _answered_turns(messages: list[dict]) -> list[tuple[str, str]]:
+    questions: dict[str, str] = {}
+    answered: list[str] = []
+    for message in messages:
+        turn_id = message.get("turn_id")
+        if not turn_id:
+            continue
+        if message.get("role") == "user" and turn_id not in questions:
+            questions[turn_id] = (str(message.get("content") or "").strip().splitlines() or [""])[0][:80]
+        elif message.get("role") == "assistant" and turn_id not in answered:
+            answered.append(turn_id)
+    return [(turn_id, questions.get(turn_id, "")) for turn_id in answered]
+
+
+@chat_app.command("transcript", rich_help_panel=_SECTION_CONVERSATIONS)
 def chat_transcript(
     chat_id: str = typer.Argument(..., help="Conversation id (see `agnes chat sessions`)"),
     as_json: bool = typer.Option(False, "--json", help="Emit the raw message list instead of markdown"),
+    turns: bool = typer.Option(
+        False, "--turns", help="List each finished answer's turn id and question, for `agnes chat topic continue`"
+    ),
 ) -> None:
     """The whole thread, in the web's Copy transcript markdown layout.
 
@@ -3572,7 +3720,7 @@ def chat_transcript(
     message, and is `null` from a server that does not report it.
     """
     title = UNTITLED_CHAT_LABEL
-    if not as_json:
+    if not as_json and not turns:
         try:
             session_row = _find_session_row(chat_id)
         except (V2ClientError, AuthError) as exc:
@@ -3604,6 +3752,10 @@ def chat_transcript(
             break
     if as_json:
         typer.echo(json.dumps({"messages": messages, "agent_post_seq": agent_post_seq}, indent=2, default=str))
+        return
+    if turns:
+        for turn_id, question in _answered_turns(messages):
+            typer.echo(f"{turn_id}  {question}")
         return
     exported_at = datetime.now(UTC).isoformat()
     typer.echo(render_transcript(messages, title=title, chat_id=chat_id, exported_at=exported_at), nl=False)

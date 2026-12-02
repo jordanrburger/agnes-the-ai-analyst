@@ -11,9 +11,18 @@ import { ViewerLeadPanel, ViewerPage } from './ViewerPage'
 const doc = { title: 'Q3 revenue review' }
 const ready = { isPending: false, isError: false, error: null, data: doc } as const
 
-function Demo({ startPanel = null }: { startPanel?: string | null }) {
+function Demo({
+  startPanel = null,
+  contents = false,
+  restarting = false,
+}: {
+  startPanel?: string | null
+  contents?: boolean
+  restarting?: boolean
+}) {
   const [panel, setPanel] = useState<string | null>(startPanel)
   const [presenting, setPresenting] = useState(false)
+  const [leadOpen, setLeadOpen] = useState(contents)
   return (
     <div style={{ height: 640, ['--viewer-page-height' as string]: '640px' }}>
       <ViewerPage
@@ -43,6 +52,40 @@ function Demo({ startPanel = null }: { startPanel?: string | null }) {
             v3 added EMEA at Q2 exchange rates.
           </Note>
         )}
+        status={() =>
+          restarting ? (
+            <Note tone="neutral" heading="Agnes is restarting.">
+              You can keep typing. Wait to send until this goes away.
+            </Note>
+          ) : null
+        }
+        leading={() =>
+          contents
+            ? {
+                label: 'Contents',
+                body: (
+                  <ContentsTree
+                    label="Contents"
+                    items={[
+                      {
+                        id: 'doc',
+                        label: 'Q3 revenue review for the board, with regional detail',
+                        current: true,
+                        onPath: true,
+                        children: [
+                          { id: 'p1', label: 'EMEA notes', href: '#' },
+                          { id: 'p2', label: 'Appendix', href: '#' },
+                        ],
+                      },
+                    ]}
+                    link={{ label: 'Open map', onSelect: () => undefined }}
+                  />
+                ),
+              }
+            : null
+        }
+        leadingOpen={leadOpen}
+        onLeadingChange={setLeadOpen}
         canvas={(d) => <ArtifactCover title={d.title} kind="page" seed={d.title} />}
         panels={() => [
           {
@@ -89,6 +132,12 @@ type Story = StoryObj<typeof meta>
 export const FullCanvas: Story = {}
 
 export const WithPanel: Story = { render: () => <Demo startPanel="comments" /> }
+
+export const ResizableContentsAndPanel: Story = {
+  render: () => <Demo contents startPanel="comments" />,
+}
+
+export const RestartingNotice: Story = { render: () => <Demo restarting /> }
 
 export const LeadPanelInAnEditor: Story = {
   render: () => (

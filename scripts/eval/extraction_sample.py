@@ -10,25 +10,36 @@ from typing import Any
 
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.eval.company_build import (
+    CANONICAL_ID_PREFIX_KEY,
     PROVIDER_SCRIPTED,
     PROVIDERS,
+    TABLE_REASK_KEY,
+    TABLE_RELATIONSHIPS_KEY,
+    TABLE_ROW_EDGES_KEY,
     BuildRefused,
     BuildRequest,
     Document,
     GuardedClient,
     build_client,
+    build_reask,
     build_settings,
+    document_call_bound,
     document_calls,
     document_estimate,
     document_work,
     import_ontology,
     load_fixture,
+    ontology_gate,
     pinned_build,
     reserve_calls,
     table_part_limits,
+    table_reask,
+    table_relationships,
+    table_row_edges,
 )
 from scripts.eval.extraction_score import score_extraction
 from scripts.eval.lock import load_lock, verify_lock
+from connectors.sharepoint.facts_table_reask import DEFAULT_MAX_PER_DOCUMENT, DEFAULT_MAX_PER_RUN
 from src.llm_pricing import call_cost_usd
 
 SAMPLE_FILE = "sample.jsonl"
@@ -50,7 +61,9 @@ class SampleRequest:
     vertex_region: str | None = None
     command: str = ""
     plan_only: bool = False
-    table_relationships: bool = False
+    table_relationships: bool | None = None
+    table_row_edges: bool | None = None
+    table_reask: bool | None = None
 
 
 class RecordingExtractor:
@@ -219,9 +232,10 @@ def sample_extraction(
     request: SampleRequest, *, client: Any | None = None, log: Callable[[str], None] = print
 ) -> dict[str, Any]:
     from connectors.sharepoint.facts_extraction import _Extractor, build_system_prompt, extract_one
-    from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology
+    from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
     from connectors.sharepoint.facts_prompt import (
         DEFAULT_EXTRACTION_PROMPT,
+        TABLE_ROW_EDGES_RULE,
         TABLE_ROW_RELATIONSHIPS_RULE,
         prompt_fingerprint,
         resolve_extraction_prompt,
@@ -241,6 +255,12 @@ def sample_extraction(
         raise BuildRefused(
             f"the pinned build used {build.manifest.get('extraction_model')}, the lock says {extraction_model}"
         )
+    relationships = table_relationships(lock) if request.table_relationships is None else request.table_relationships
+    row_edges = table_row_edges(lock) if request.table_row_edges is None else request.table_row_edges
+    reask = table_reask(lock) if request.table_reask is None else request.table_reask
+    built_with = bool(build.manifest.get(TABLE_RELATIONSHIPS_KEY, False))
+    built_row_edges = bool(build.manifest.get(TABLE_ROW_EDGES_KEY, False))
+    built_canonical_ids = bool(build.manifest.get(CANONICAL_ID_PREFIX_KEY, False))
     limits = table_part_limits(lock)
     parts = None if limits is None else {"max_rows": limits[0], "max_chars": limits[1]}
     if build.manifest.get("extraction_table_parts") != parts:
@@ -248,17 +268,18 @@ def sample_extraction(
             f"the pinned build split tables at {build.manifest.get('extraction_table_parts')}, the lock says {parts}"
         )
     longest = max(len(documents[doc_id].text) for doc_id in ids)
-    rules_chars = len(DEFAULT_EXTRACTION_PROMPT) + (
-        len(TABLE_ROW_RELATIONSHIPS_RULE) if request.table_relationships else 0
-    )
+    rule = TABLE_ROW_EDGES_RULE if row_edges else TABLE_ROW_RELATIONSHIPS_RULE if relationships else ""
+    rules_chars = len(DEFAULT_EXTRACTION_PROMPT) + len(rule)
     per_document = document_estimate(rules_chars * 2, longest, extraction_model, estimate)
-    total = round(per_document * document_calls([documents[doc_id] for doc_id in ids], limits), 2)
+    reasks = min(len(ids) * DEFAULT_MAX_PER_DOCUMENT, DEFAULT_MAX_PER_RUN) if reask else 0
+    total = round(per_document * (document_calls([documents[doc_id] for doc_id in ids], limits) + reasks), 2)
     key = f"${request.api_key_env}" if request.provider == "anthropic" else request.provider
     kinds = Counter(document_kind(doc_id) for doc_id in ids)
     log(
         f"sample-extraction: command=`{request.command}` documents={len(ids)} {dict(sorted(kinds.items()))} "
         f"provider={request.provider} key={key} model={extraction_model} est=${total:.2f} cap=${request.max_usd:.2f}"
-        f" table_relationships={'on' if request.table_relationships else 'off'}"
+        f" table_relationships={'on' if relationships else 'off'} table_row_edges={'on' if row_edges else 'off'}"
+        f" table_reask={'on' if reask else 'off'} reask_calls_bound={reasks}"
     )
     scripted = request.provider == PROVIDER_SCRIPTED
     if request.plan_only:
@@ -272,13 +293,17 @@ def sample_extraction(
     driver, _ = connect(request.base_url, request.instance_dir)
     models = import_ontology(driver, build.ontology_text)
     ontology_text = render_ontology(models)
-    built = build_system_prompt(prompt_text, ontology_text)
+    built = build_system_prompt(
+        prompt_text, ontology_text, table_relationships=built_with, table_row_edges=built_row_edges
+    )
     if prompt_fingerprint(built) != build.manifest.get("extraction_prompt_fingerprint"):
         raise BuildRefused(
             f"this stack's extraction prompt has fingerprint {prompt_fingerprint(built)}, the pinned build's is "
             f"{build.manifest.get('extraction_prompt_fingerprint')}; the sample would not repeat the build"
         )
-    system = build_system_prompt(prompt_text, ontology_text, table_relationships=request.table_relationships)
+    system = build_system_prompt(
+        prompt_text, ontology_text, table_relationships=relationships, table_row_edges=row_edges
+    )
     if client is None:
         build_request = BuildRequest(
             lock=request.lock,
@@ -297,6 +322,7 @@ def sample_extraction(
         estimates={"extract": 0.0 if scripted else per_document},
     )
     vocabulary = ontology_vocabulary(models)
+    sample_reask = build_reask(models, reask)
     extractor = _Extractor(system_prompt=system, model=call_model, client=GuardedClient(client, require_streams=True))
     facts_by_doc: dict[str, list[Mapping[str, Any]]] = {}
     for fact in fixture.facts:
@@ -310,8 +336,12 @@ def sample_extraction(
         "prompt_fingerprint": prompt_fingerprint(system),
         "table_parts": parts,
     }
-    if request.table_relationships:
+    if relationships:
         identity["table_relationships"] = True
+    if row_edges:
+        identity[TABLE_ROW_EDGES_KEY] = True
+    if reask:
+        identity[TABLE_REASK_KEY] = True
     run_file = request.out / RUN_FILE
     if run_file.exists() and json.loads(run_file.read_text(encoding="utf-8")) != identity:
         raise BuildRefused(f"{request.out} holds a sample of another lock, provider, model or prompt; use a new --out")
@@ -329,8 +359,8 @@ def sample_extraction(
             continue
         document = documents[doc_id]
         recorder = RecordingExtractor(extractor)
-        work = document_work(document, limits)
-        reserved = reserve_calls(budget, "extract", max(1, len(work.parts or ())))
+        work = document_work(document, limits, sample_reask)
+        reserved = reserve_calls(budget, "extract", document_call_bound(work, sample_reask))
         before = extractor.usage_snapshot()
         cost = reserved
         try:
@@ -345,9 +375,10 @@ def sample_extraction(
                 cache_creation_tokens=after["cache_creation_input_tokens"] - before["cache_creation_input_tokens"],
             )
             budget.settle("extract", reserved, cost)
-        off_ontology = drop_off_ontology(result, vocabulary)
+        canonicalised, off_ontology = ontology_gate(result, vocabulary, built_canonical_ids)
         kept = {
             "off_ontology_dropped": off_ontology,
+            **({"ids_canonicalised": canonicalised} if built_canonical_ids else {}),
             "nodes": result.nodes,
             "edges": result.edges,
             "dropped": result.dropped,

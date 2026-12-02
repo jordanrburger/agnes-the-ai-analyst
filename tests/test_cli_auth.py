@@ -117,6 +117,7 @@ class TestAuthLogin:
         assert mint_call[0][0] == "/auth/tokens"
         assert mint_call[1]["headers"] == {"Authorization": "Bearer sessionJWT"}
         assert mint_call[1]["json"]["expires_in_days"] == 30
+        assert mint_call[1]["json"]["surface"] == "stack"
 
     def test_login_password_mode_fails_when_no_personal_token_is_minted(self, monkeypatch):
         monkeypatch.setenv("AGNES_SERVER", "https://example.test")
@@ -954,3 +955,128 @@ def test_refresh_groups_shows_server_message_for_a_refusal(monkeypatch):
     assert result.exit_code == 1
     assert message in result.output
     assert "{'error'" not in result.output
+
+
+def test_elevate_asks_with_the_sign_in_and_falls_back_when_it_expires(monkeypatch):
+    from datetime import datetime, timedelta
+
+    from cli.config import elevation_token, get_token, save_elevation, save_token
+
+    monkeypatch.setenv("AGNES_SERVER", "https://example.test")
+    save_token("signed-in", email="a@example.com")
+    save_elevation("old-elevated", (datetime.now(UTC) + timedelta(minutes=10)).isoformat(), "old")
+    asked_with = []
+    replies = []
+
+    def fake_post(path, **kwargs):
+        asked_with.append((path, get_token(), kwargs.get("json")))
+        return replies.pop(0)
+
+    def minted(token, lifetime):
+        expires = (datetime.now(UTC) + lifetime).isoformat()
+        return _make_response(200, {"token": token, "expires_at": expires, "token_id": token, "surface": "all"})
+
+    with (
+        patch("cli.commands.auth.api_post", side_effect=fake_post),
+        patch("cli.client.revoke_token", return_value=True) as revoke,
+    ):
+        replies.append(_make_response(503, {"detail": "down"}))
+        failed = runner.invoke(app, ["auth", "elevate"])
+        assert failed.exit_code == 1
+        assert elevation_token() == "old-elevated"
+        revoke.assert_not_called()
+
+        replies.append(minted("ninety-days", timedelta(days=90)))
+        older_server = runner.invoke(app, ["auth", "elevate", "--json"])
+        assert older_server.exit_code == 1
+        assert json.loads(older_server.output)["error"] == "elevation_unsupported"
+        revoke.assert_called_once_with("ninety-days")
+        assert elevation_token() == "old-elevated"
+
+        revoke.reset_mock()
+
+        def sign_in_changes_while_waiting(path, **kwargs):
+            asked_with.append((path, get_token(), kwargs.get("json")))
+            save_token("someone-else", email="b@example.com")
+            return minted("crossed", timedelta(hours=1))
+
+        with patch("cli.commands.auth.api_post", side_effect=sign_in_changes_while_waiting):
+            crossed = runner.invoke(app, ["auth", "elevate", "--json"])
+        assert json.loads(crossed.output)["error"] == "sign_in_changed"
+        revoke.assert_any_call("crossed")
+        assert (get_token(), elevation_token()) == ("someone-else", None)
+        save_token("signed-in", email="a@example.com")
+        save_elevation("old-elevated", (datetime.now(UTC) + timedelta(minutes=10)).isoformat(), "old")
+
+        revoke.reset_mock()
+        replies.append(minted("elevated", timedelta(hours=1)))
+        result = runner.invoke(app, ["auth", "elevate"])
+        assert result.exit_code == 0, result.output
+        revoke.assert_called_once_with("old-elevated")
+
+    assert [call[1:] for call in asked_with] == [("signed-in", {"ttl_minutes": 60})] * 4
+    assert get_token() == "elevated"
+
+    save_elevation("elevated", (datetime.now(UTC) - timedelta(minutes=1)).isoformat(), "t1")
+    assert get_token() == "signed-in"
+
+
+def test_a_revoked_elevation_falls_back_to_the_sign_in_and_a_new_login_revokes_it(monkeypatch):
+    from datetime import datetime, timedelta
+
+    from cli import client
+    from cli.config import elevation_token, get_token, save_elevation, save_token
+
+    monkeypatch.setenv("AGNES_SERVER", "https://example.test")
+    save_token("signed-in", email="a@example.com")
+    save_elevation("elevated", (datetime.now(UTC) + timedelta(minutes=30)).isoformat(), "t1")
+    revoked = {"elevated"}
+    seen = []
+
+    def server(request):
+        bearer = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        seen.append((request.method, request.url.path, bearer))
+        if request.url.path == "/auth/token":
+            return httpx.Response(401, json={"detail": "Invalid email or password"})
+        if request.url.path == "/api/sheet" and bearer == "elevated":
+            save_token("someone-else", email="b@example.com")
+            return httpx.Response(401, json={"detail": "revoked"})
+        return httpx.Response(401 if bearer in revoked else 200, json={})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        client.httpx, "Client", lambda *a, **kw: real_client(*a, **{**kw, "transport": httpx.MockTransport(server)})
+    )
+
+    revoked.clear()
+    assert client.api_post("/auth/token", json={}).status_code == 401
+    assert elevation_token() == "elevated"
+
+    revoked.add("elevated")
+    seen.clear()
+    assert client.api_get("/api/me").status_code == 200
+    assert [bearer for _, _, bearer in seen] == ["elevated", "elevated", "signed-in"]
+    assert elevation_token() is None
+
+    save_elevation("elevated", (datetime.now(UTC) + timedelta(minutes=30)).isoformat(), "t1")
+    client._close_shared_client()
+    try:
+        pooled = client._get_shared_client()
+        assert pooled.get("/api/data/part").status_code == 401
+        assert pooled.get("/api/data/part").status_code == 200
+    finally:
+        client._close_shared_client()
+    assert elevation_token() is None
+
+    save_elevation("elevated", (datetime.now(UTC) + timedelta(minutes=30)).isoformat(), "t1")
+    seen.clear()
+    assert client.api_post("/api/sheet", json={}).status_code == 401
+    assert [(path, bearer) for _, path, bearer in seen if path == "/api/sheet"] == [("/api/sheet", "elevated")]
+    assert get_token() == "someone-else"
+
+    save_token("signed-in", email="a@example.com")
+    save_elevation("elevated-2", (datetime.now(UTC) + timedelta(minutes=30)).isoformat(), "t2")
+    with patch("cli.client.revoke_token", return_value=True) as revoke:
+        save_token("new-sign-in", email="a@example.com")
+    revoke.assert_called_once_with("elevated-2", server="https://example.test")
+    assert get_token() == "new-sign-in"

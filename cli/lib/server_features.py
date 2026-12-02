@@ -9,6 +9,7 @@ MCP_FAST_START_WINDOWS = "mcp-fast-start-windows"
 AGNES_PRIVATE_EVERYWHERE = "agnes-private-everywhere"
 GROK_BOT_SKILLS = "grok-bot-skills"
 TELEMETRY_HONOURS_CONTENT_EXPORT = "telemetry-honours-content-export"
+TELEMETRY_OPT_IN = "telemetry-opt-in"
 
 
 def _current_server() -> str:
@@ -20,6 +21,8 @@ def fetch_server_features() -> set[str] | None:
         resp = api_get("/api/health", timeout=10)
         raw = resp.headers.get("X-Agnes-Accepts", "")
     except Exception:  # noqa: BLE001
+        return None
+    if resp.status_code >= 400:
         return None
     return {token.strip() for token in raw.split(",") if token.strip()}
 

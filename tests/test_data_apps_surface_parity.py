@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 
 import pytest
@@ -55,10 +56,48 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "logs": ("GET /api/data-apps/{slug}/logs", "app logs", "data_app_logs"),
     "usage": ("GET /api/data-apps/{slug}/usage", "app usage", "data_app_usage"),
     "query_cost": ("GET /api/data-apps/{slug}/query-cost", "app query-cost", "data_app_query_cost"),
+    "views_list": ("GET /api/data-apps/{slug}/views", "app views list", "data_app_views_list"),
+    "views_read": ("POST /api/data-apps/{slug}/views/{view}/read", "app views read", "data_app_view_read"),
+    "action_call": ("POST /api/data-apps/{slug}/actions/{action}/call", "app actions call", "data_app_action_call"),
+    "ui_command": ("POST /api/data-apps/{slug}/ui-commands", "app ui run", "data_app_ui_command"),
+    "action_read": ("POST /api/data-apps/{slug}/actions/{action}/call", "app actions call", "data_app_action_read"),
+    "ui_step": ("POST /api/data-apps/{slug}/ui-commands", "app ui run", "data_app_ui_step"),
+    "ui_commands_poll": (
+        "GET /api/data-apps/{slug}/ui-commands",
+        "exempt: the open viewer page long-polls its own queue, a browser-only channel with no terminal use",
+        "exempt: the open viewer page long-polls its own queue, a browser-only channel with no tool use",
+    ),
+    "ui_command_result": (
+        "POST /api/data-apps/{slug}/ui-commands/{command_id}/result",
+        "exempt: the open viewer page reports what the app did, a browser-only channel with no terminal use",
+        "exempt: the open viewer page reports what the app did, a browser-only channel with no tool use",
+    ),
+    "agent_info": ("GET /api/data-apps/{slug}/agent-access", "app agent-info", "data_app_agent_info"),
+    "agent_access_set": ("PUT /api/data-apps/{slug}/agent-access", "app agent-access", "data_app_agent_access_set"),
+    "notify": (
+        "PUT /api/data-apps/{slug}/notifications/{key}",
+        "app notifications send",
+        "data_app_notify",
+    ),
+    "notification_close": (
+        "DELETE /api/data-apps/{slug}/notifications/{key}",
+        "app notifications close",
+        "data_app_notification_close",
+    ),
+    "agent_access_sync": (
+        "POST /api/data-apps/{slug}/agent-access/sync",
+        "app agent-access",
+        "data_app_agent_access_sync",
+    ),
     "set_usage_tracking": ("PATCH /api/data-apps/{slug}", "app set", "data_app_set_settings"),
     "readiness": ("GET /api/data-apps/{slug}/readiness", "app readiness", "data_app_readiness"),
     "draft_create": ("POST /api/data-apps/{slug}/drafts", "app draft create", "data_app_create_draft"),
     "draft_delete": ("DELETE /api/data-apps/{slug}/drafts/{draft_slug}", "app draft delete", "data_app_delete_draft"),
+    "draft_publish": (
+        "POST /api/data-apps/{slug}/drafts/{draft_slug}/publish",
+        "app draft publish",
+        "data_app_publish_draft",
+    ),
     "git_credential": ("POST /api/data-apps/{slug}/git-credential", "app git-credential", "data_app_git_credential"),
     "preview_grant": (
         "POST /api/data-apps/{slug}/preview-grant",
@@ -83,6 +122,19 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "tables_append": ("POST /api/data-apps/{slug}/tables/{table}/rows", "app tables append", "data_app_table_append"),
     "tables_delete": ("DELETE /api/data-apps/{slug}/tables/{table}", "app tables delete", "data_app_table_delete"),
     "files_list": ("GET /api/data-apps/{slug}/files", "app files ls", "data_app_files_list"),
+    "code_tree": ("GET /api/data-apps/{slug}/code/tree", "app code ls", "data_app_code_tree"),
+    "code_file": ("GET /api/data-apps/{slug}/code/file", "app code show", "data_app_code_read"),
+    "code_changes": ("GET /api/data-apps/{slug}/code/changes", "app code diff", "data_app_code_diff"),
+    "code_put": (
+        "POST /api/data-apps/{slug}/code/commit",
+        "app code put",
+        "exempt: agents write an app's code through git, never through a tool",
+    ),
+    "code_update": (
+        "POST /api/data-apps/{slug}/code/update",
+        "app code update",
+        "exempt: agents write an app's code through git, never through a tool",
+    ),
     "files_put": ("PUT /api/data-apps/{slug}/files/{path}", "app files put", "data_app_file_put"),
     "files_delete": ("DELETE /api/data-apps/{slug}/files/{path}", "app files rm", "data_app_file_delete"),
     "secrets_list": ("GET /api/data-apps/{slug}/secrets", "app secrets ls", "data_app_secrets_list"),
@@ -92,6 +144,11 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
         "exempt: a vault write is never MCP-exposed, an agent-invokable credential store is a privilege-escalation seam",
     ),
     "secrets_unset": ("DELETE /api/data-apps/{slug}/secrets/{name}", "app secrets unset", "data_app_secret_unset"),
+    "secrets_copy_from_live": (
+        "POST /api/data-apps/{slug}/secrets/copy-from-live",
+        "app secrets copy-from-live",
+        "exempt: a vault write is never MCP-exposed, an agent-invokable credential store is a privilege-escalation seam",
+    ),
     "secrets_replace_all": (
         "PUT /api/data-apps/{slug}/secrets",
         "exempt: superseded by the per-key set, kept for API compatibility only",
@@ -144,7 +201,10 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "set_settings": ("web/src/routes/apps/detail.$slug.tsx", "dda-settings-form"),
     "set_size": ("web/src/routes/apps/detail.$slug.tsx", "dda-size-select"),
     "label": ("web/src/features/data-app-detail/LabelsSection.tsx", "My labels section"),
-    "labels_list": ("", "exempt: the web app builds its label list from my_labels on each listed app, not from this route"),
+    "labels_list": (
+        "",
+        "exempt: the web app builds its label list from my_labels on each listed app, not from this route",
+    ),
     "alerts_read": ("web/src/features/data-app-detail/AlertsSection.tsx", "Alerts section"),
     "alerts_set": ("web/src/features/data-app-detail/AlertsSection.tsx", "Send to"),
     "alert_slack_add": ("web/src/features/data-app-detail/AlertsSection.tsx", "Slack channel"),
@@ -160,11 +220,31 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "restore": ("web/src/features/data-app-detail/headerActions.tsx", "Restore from trash"),
     "logs": ("web/src/routes/apps/detail.$slug.tsx", "dda-logs"),
     "usage": ("", "exempt: usage is shown in the Usage section of the React app page"),
+    "views_list": ("", "exempt: views are read by agents, the app page shows the same data to people"),
+    "views_read": ("", "exempt: views are read by agents, the app page shows the same data to people"),
+    "action_call": ("", "exempt: actions are called by agents, people use the app itself"),
+    "ui_command": ("", "exempt: UI commands are sent by agents, the person watches them run in the viewer"),
+    "action_read": ("", "exempt: an agent's read-only action call, the person sees nothing change"),
+    "ui_step": ("", "exempt: UI steps are sent by agents, the person watches them run in the viewer"),
+    "ui_commands_poll": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),
+    "ui_command_result": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),
+    "agent_info": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
+    "agent_access_set": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
+    "notify": (
+        "",
+        "exempt: an app sends its own notifications with its token or a job; there is nothing to do on its page",
+    ),
+    "notification_close": (
+        "",
+        "exempt: an app closes its own notifications with its token or a job; there is nothing to do on its page",
+    ),
+    "agent_access_sync": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
     "query_cost": ("", "exempt: query cost is shown in the Query cost section of the React app page"),
     "set_usage_tracking": ("", "exempt: the Usage tracking switch lives in the React app page settings"),
     "readiness": ("web/src/routes/apps/detail.$slug.tsx", "dda-readiness"),
     "draft_create": ("", "exempt: drafts are created from a coding session, never from the detail page"),
     "draft_delete": ("web/src/routes/apps/detail.$slug.tsx", "dda-delete-btn"),
+    "draft_publish": ("web/src/features/data-app-code/PublishDialog.tsx", "Publish this draft?"),
     "git_credential": ("", "exempt: mints a git credential for a terminal clone, no browser use"),
     "preview_grant": ("", "exempt: mints the in-chat preview iframe cookie, a browser-only artifact"),
     "collaborators_list": ("", "exempt: collaborators are shown and edited in the React share dialog of the app page"),
@@ -176,12 +256,18 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "tables_declare": ("", "exempt: declaring tables is an app or CLI action, the Data card is read-only"),
     "tables_append": ("", "exempt: appending rows is an app or CLI action, the Data card is read-only"),
     "tables_delete": ("", "exempt: dropping a table is an admin CLI action, the Data card is read-only"),
+    "code_tree": ("web/src/features/data-app-code/CodeSection.tsx", "Code or changes"),
+    "code_file": ("web/src/features/data-app-code/CodeSection.tsx", "Code or changes"),
+    "code_changes": ("web/src/features/data-app-code/CodeSection.tsx", "Code or changes"),
+    "code_put": ("web/src/features/data-app-code/FileEditor.tsx", "Save"),
+    "code_update": ("web/src/features/data-app-code/ConflictPanel.tsx", "Updating from live"),
     "files_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-files-list"),
     "files_put": ("web/src/routes/apps/detail.$slug.tsx", "dda-file-input"),
     "files_delete": ("web/src/routes/apps/detail.$slug.tsx", "dda-files-list"),
     "secrets_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-secrets-body"),
     "secrets_set": ("web/src/routes/apps/detail.$slug.tsx", "dda-secret-save"),
     "secrets_unset": ("web/src/routes/apps/detail.$slug.tsx", "dda-secrets-body"),
+    "secrets_copy_from_live": ("web/src/features/data-app-code/CopyFromLiveDialog.tsx", "Copy from live"),
     "secrets_replace_all": ("", "exempt: superseded by the per-key set, kept for API compatibility only"),
     "deployments_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-body"),
     "deployments_show": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployment-detail"),
@@ -201,6 +287,8 @@ EXEMPT_ROUTES: dict[str, str] = {
     "POST /api/data-apps/runner-events": "apps-runner sidecar report channel, authenticated by a shared runner token",
     "POST /api/data-apps/compact-tables": "scheduler-triggered app-owned-tables compaction sweep",
     "POST /api/data-apps/rotate-credentials": "scheduler-triggered credential renewal sweep",
+    "GET /api/data-apps/{slug}/screenshot": "image bytes for the app card; reached through cover_url, which the "
+    "REST list and detail, agnes app show and data_app_get already return",
 }
 
 HTTP_ONLY_TOOLS: frozenset[str] = frozenset({"data_app_link", "agnes_data_app_preview"})
@@ -218,12 +306,17 @@ def _routes() -> set[str]:
     return {f"{method.upper()} {path}" for path, ops in spec["paths"].items() for method in ops}
 
 
-def _cli_resolves(command: str) -> bool:
+@functools.cache
+def _cli_tree():
     from typer.main import get_command
 
     from cli.main import app
 
-    node = get_command(app)
+    return get_command(app)
+
+
+def _cli_resolves(command: str) -> bool:
+    node = _cli_tree()
     for token in command.split(" "):
         children = getattr(node, "commands", None)
         if not children or token not in children:

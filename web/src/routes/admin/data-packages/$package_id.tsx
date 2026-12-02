@@ -1,13 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { DetailPage } from '../../../patterns'
+import { DetailPage, LoadFailed } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { overviewApi } from '../../../features/data-package-detail/api'
 import { packageHeader } from '../../../features/data-package-detail/header'
 import { packageNotes } from '../../../features/data-package-detail/notes'
 import { asideSections, mainSections } from '../../../features/data-package-detail/sections'
 import type { OverviewSearch, PackageOverview } from '../../../features/data-package-detail/types'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 // The plan's own `validateSearch` sketch says `from?: 'simulate' | 'group'` —
 // a typo in the plan, not in the server: app/api/data_packages.py's
@@ -29,10 +30,7 @@ export const Route = createFileRoute('/admin/data-packages/$package_id')({
 
 function DataPackageDetailRoute() {
   const { package_id } = Route.useParams()
-  // Normalised again here: the root route validates nothing, so its raw
-  // search is merged into this route's and a stray `from=admin` would still
-  // reach the request.
-  const search = validateSearch(Route.useSearch())
+  const search = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const client = overviewApi(api)
 
@@ -59,10 +57,10 @@ function DataPackageDetailRoute() {
       query={query}
       header={packageHeader}
       notes={(overview) => packageNotes(overview)}
-      sections={mainSections}
+      sections={(overview) => mainSections(overview, api)}
       aside={asideSections}
       loading="Loading package…"
-      failed={<StateView state="failed" message="Failed to load this package." />}
+      failed={<LoadFailed what="this package" query={query} />}
       notFound={<StateView state="not_found" message="This package no longer exists." />}
     />
   )

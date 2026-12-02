@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 import threading
 
@@ -403,9 +404,14 @@ def test_offer_text_is_escaped_for_email_and_neutralised_for_chat_and_capped(env
     )
     message = "<script>alert(1)</script> @everyone https://evil.example/x"
     tid = _offer(env, pid=pid, message=message).json()["id"]
+    monkeypatch.setattr("app.instance_config.get_instance_name", lambda: "Acme <Analyst>")
+    monkeypatch.setenv("AGNES_BASE_URL", "https://acme.example.com:8443")
     env["real"]["target"](tid)
     ((recipient, subject, text, html_body),) = sent["email"]
     assert recipient == "bob1"
+    assert "Acme <Analyst> (acme.example.com:8443)" in text
+    assert html.escape("Acme <Analyst> (acme.example.com:8443)") in html_body
+    assert "agnes artifact transfer" not in text
     assert "<script>" not in html_body and "&lt;script&gt;" in html_body
     assert "<b>Boss</b>" not in html_body and "&lt;b&gt;Boss&lt;/b&gt;" in html_body
     ((chat_to, chat_text, slack_text),) = sent["chat"]

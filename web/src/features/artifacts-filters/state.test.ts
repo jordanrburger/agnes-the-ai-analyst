@@ -78,6 +78,14 @@ describe('validateSearch', () => {
     expect(validateSearch({ v: 'v123', view: 'mine' })).toEqual({ view: 'mine', v: 'v123' })
   })
 
+  it('keeps only a search on the recently opened view', () => {
+    expect(validateSearch({ view: 'recent', q: 'board', owner: 'You' })).toEqual({
+      view: 'recent',
+      q: 'board',
+    })
+    expect(validateSearch({ view: 'recent' })).toEqual({ view: 'recent' })
+  })
+
   it('treats systems as a place with only a search', () => {
     expect(validateSearch({ view: 'systems', q: 'memo', owner: 'You', live: '1' })).toEqual({
       view: 'systems',

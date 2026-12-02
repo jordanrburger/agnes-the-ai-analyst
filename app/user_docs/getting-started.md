@@ -34,9 +34,13 @@ A few things make it different from a general-purpose chatbot:
 
 Open your organization's {{ brand }} address and sign in with the method
 your organization set up — for example your work Google, Microsoft or Okta
-account, or a link sent to your email. If you are not sure which to use, ask
-whoever invited you. An emailed link opens a page that shows your address;
-choose **Sign In** there to finish.
+account, or a link sent to your email. The sign-in page shows the main ways
+in first and the others under **or**; when your organization signs people in
+only with email and password, or only with an email link, it opens that page
+straight away. If you are not sure which to use,
+ask whoever invited you, or the administrator the page names under **Need
+access?**. An emailed link opens a page that shows your address; choose
+**Sign In** there to finish.
 
 Depending on how your instance is configured, your first sign-in lands you
 either in the chat or on [Home](/home), which walks you through the setup. You
@@ -53,7 +57,7 @@ actually do the thing — you do not need to tick boxes by hand:
 |---|---|
 | Ask your first question | Start a conversation in [chat](/chat). |
 | Add knowledge to your agents | Add something from the [Library](/library) so {{ brand }} can use it. |
-| Take {{ brand }} to your tools | Connect an AI tool you already use — see **Set up your tools** on [Home](/home#connect). |
+| Take {{ brand }} to your tools | Connect an AI tool you already use — see [Use {{ brand }} in your AI tool](/connect). |
 
 The row disappears once every step is done, so many people never see it after
 their first days. **Hide getting started** inside the checklist puts it away
@@ -96,8 +100,8 @@ its address.
 
 | Place | What it is for |
 |---|---|
-| [New chat](/chat) | Start a conversation with {{ brand }}. |
-| [Home](/home) | Your start page: ask a question, pick up recent work and see what needs you today. |
+| [Home](/dashboard) | Ask a question, pick up recent work and see what needs you today. Available when your instance has Home turned on. |
+| [New chat](/chat) | Start a conversation with {{ brand }}. When Home is on, choose **Ask or search** to start a new chat from the navigation. |
 | [Inbox](/inbox) | Everything waiting for you: requests for your approval, finished agent runs and other notifications. |
 | [Agents](/agents) | Build named, focused assistants over the data and knowledge you have. Only shown when your instance has agents turned on. |
 | [Artifacts](/artifacts) | Pages, dashboards and documents published from {{ brand }} at a stable link you can share. Only shown when your instance has artifacts turned on. |
@@ -126,6 +130,9 @@ even while you are typing. When your instance has Home turned on, the shortcut
 opens **Ask or search** instead, with **New chat** at the top. **Keyboard shortcuts** in the Help menu lists every
 shortcut.
 
+When two side panels are open over the page, **Escape** closes the top panel
+even while its button tooltip is visible.
+
 ### Search
 
 Choose **Search** in the navigation, or press **Ctrl+K** (**Cmd+K** on a
@@ -138,8 +145,8 @@ type anything, it suggests a few questions to ask {{ brand }} about the page you
 are on, such as how agents work when you are on Agents. Choosing one starts a
 new chat with the question filled in, ready to send.
 
-When your instance has Home turned on, **Ask or search** at the top of the
-navigation replaces both **New chat** and **Search**, and opens the same box
+When your instance has Home turned on, **Ask or search** replaces both
+**New chat** and **Search**, and opens the same box
 with **Ctrl+K** or **Ctrl+Shift+O** (**Cmd+K** or **Shift+Cmd+O** on a Mac). It
 looks like the chat composer: type a question and press **Enter**, or choose
 the send button, and {{ brand }} starts a new chat and sends it straight away.
@@ -155,8 +162,10 @@ conversations with them by the agent (and by their last message where the
 agents list shows it), and, from two characters, words from your earlier plain
 chats with {{ brand }}; conversations with other agents are found by the agent,
 not by their words. Results come in three groups, **Agents**, **Conversations** and
-**Messages**; use the arrow keys to move through all of them and **Enter** to
-open one. An agent opens on the Agents page, and a conversation or a message
+**Messages**, followed by **Ask {{ brand }}: …** with what you typed; use the
+arrow keys to move through all of them and **Enter** to open one, or on the
+last row to start a new chat that asks your question. The dialog is called
+**Ask or search** when you can chat. An agent opens on the Agents page, and a conversation or a message
 opens the conversation it belongs to. Messages are not searched when you chose
 **Don't remember** in your memory settings or personal memory is off on your
 instance; quick search then says so under **Messages**.
@@ -189,9 +198,10 @@ are typing):
   reporting turned on — see
   [Reporting a problem](/documentation/reporting-a-problem).
 - **How {{ brand }} works** and [Documentation](/documentation) — this
-  getting-started guide and the rest of the user guide.
+  getting-started guide and the rest of the user guide. Type in its search box
+  to find a page; results appear as you type.
 - **Take {{ brand }} to your tools** — the steps for connecting an AI tool
-  you already use, in **Set up your tools** on [Home](/home#connect).
+  you already use, on [Use {{ brand }} in your AI tool](/connect).
 - **What's new** — what changed in the version your instance runs — and
   **News** if your instance has news turned on. When your instance has
   [Agnes features](/features) turned on, Help also
@@ -208,7 +218,8 @@ Your account menu (your name or picture) holds your personal pages:
 - [Settings](/settings/profile) — one place for everything personal: your
   profile (details and your display name, the name other people see next to
   your work, also editable from the terminal with `agnes auth set-name "Your
-  Name"`; your email address stays the same, and signing in again does not
+  Name"`; use plain text with at least one visible character and at most 120
+  characters. Your email address stays the same, and signing in again does not
   undo the change), notifications, connections (see
   [Connecting your accounts](/documentation/connect-your-accounts)), what
   {{ brand }} remembers,
@@ -223,7 +234,8 @@ Your account menu (your name or picture) holds your personal pages:
 - **Sign out**.
 
 Your password is changed from **Change password** on Settings › Profile,
-shown only for an account that signs in with a password. Your artifact
+shown only for an account that signs in with a password. A password needs
+at least 8 characters, not counting spaces at its start or end. Your artifact
 watches are on Settings › Notifications (**Manage watches**).
 [My reports](/me/issues), your issue reports and the ones shared with you, is
 in the Help menu.

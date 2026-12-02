@@ -400,3 +400,89 @@ def test_upsert_rolling_many_writes_every_user_at_once_and_rearms_a_handled_row(
     assert sorted(repo.upsert_rolling_many(user_ids=["u1", "u2"], **kw)) == ["u1", "u2"]
     [row] = [r for r in repo.list_for_user("u1") if r["target_id"] == "a"]
     assert row["resolved_at"] is None and row["read_at"] is None
+
+
+def _push(repo, key="k1"):
+    with repo.engine.connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT push_state, push_generation FROM notifications WHERE event_key = :k"), {"k": key}
+        ).one()
+    return tuple(row)
+
+
+def _settle_push(repo):
+    with repo.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE notifications SET push_state = 'done' WHERE push_state = 'pending'"))
+
+
+def test_every_writer_raises_a_push_only_for_a_new_or_returning_item(repo):
+    item = {"kind": "admin_queue", "title": "T", "event_key": "k1"}
+    _add(repo)
+    assert _push(repo) == ("pending", 1)
+    _settle_push(repo)
+    _add(repo)
+    assert _push(repo) == ("done", 1)
+
+    repo.upsert_rolling_many(user_ids=["u1"], **item)
+    repo.upsert_rolling(user_id="u1", rearm=True, **item)
+    assert _push(repo) == ("done", 1)
+
+    [row] = repo.list_for_user("u1")
+    repo.mark_read("u1", row["id"])
+    repo.upsert_rolling(user_id="u1", rearm=False, **item)
+    assert _push(repo) == ("done", 1)
+    repo.upsert_rolling(user_id="u1", rearm=True, **item)
+    assert _push(repo) == ("pending", 2)
+    _settle_push(repo)
+
+    repo.resolve("k1", "Done")
+    repo.upsert_rolling(user_id="u1", rearm=False, **item)
+    assert _push(repo) == ("pending", 3)
+    _settle_push(repo)
+
+    repo.resolve("k1", "Away")
+    assert repo.reopen("k1", "Away") == 1
+    assert _push(repo) == ("pending", 4)
+    _settle_push(repo)
+
+    repo.resolve("k1", "Done")
+    repo.upsert_rolling_many(user_ids=["u1"], **item)
+    assert _push(repo) == ("done", 4)
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO push_devices (id, user_id, token_jti, topic, environment, device_token, capabilities) "
+                "VALUES ('d1', 'u1', 'j', 't', 'sandbox', 'ab', ARRAY['structured_v1'])"
+            )
+        )
+    repo.resolve("k1", "Done")
+    repo.upsert_rolling_many(user_ids=["u1"], **item)
+    assert _push(repo) == ("pending", 5)
+
+
+def test_needs_you_counts_only_your_own_rows_once_each(repo, pg_engine_at_head):
+    """Step 1 of the attention model: the badge counts rows addressed to you, never shared admin upkeep."""
+    from app.notifications import NEEDS_YOU_KINDS, UPKEEP_KINDS
+
+    _add(repo, key="mine:1", kind="artifact_access_request")
+    _add(repo, key="mine:2", kind="app_notice_needs_you")
+    _add(repo, key="metric_owner:m1", kind="metric_owner")  # a repeating item counts as one row
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO rolling_notification_counts (user_id, event_key, last_count) "
+                "VALUES ('u1', 'metric_owner:m1', 5)"
+            )
+        )
+    _add(repo, key="admin_queue:source_gaps", kind="admin_queue", target_type="source_gaps", title="107 source gaps")
+    _add(repo, key="sub:1", kind="admin_queue", target_type="store_submissions")
+    _add(repo, key="sub:2", kind="admin_queue", target_type="store_submissions")
+    _add(repo, key="service_problem:x", kind="service_problem")
+
+    counts = repo.counts("u1", sorted(NEEDS_YOU_KINDS), sorted(UPKEEP_KINDS))
+    assert counts["needs_you"] == 3
+    assert counts["needs_you_new"] == 3 and counts["needs_you_badge"] == 3
+    assert counts["needs_fixing"] == 3, "one per queue plus the service problem"
+    assert counts["updates_unread"] == 0
+    listed = {row["kind"] for row in repo.list_for_user("u1")}
+    assert {"admin_queue", "service_problem"} <= listed, "upkeep stays listed, only the count leaves"

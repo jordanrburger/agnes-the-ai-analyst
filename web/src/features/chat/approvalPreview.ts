@@ -36,6 +36,8 @@ export interface ApprovalPreview {
   queriesNote?: string
   facts: { label: string; value: string }[]
   link?: { href: string; label: string }
+  message?: string
+  destructive?: boolean
 }
 
 interface Part {
@@ -49,6 +51,7 @@ interface Part {
 const DEFAULT_BRAND = 'Agnes'
 const UNREADABLE = 'an artifact you cannot open'
 const MAX_NAMES = 10
+const QUOTE_IN_TITLE_MAX = 60
 const KIND_NOUNS: Record<string, string> = {
   comment: 'comment',
   reply: 'reply',
@@ -78,6 +81,10 @@ const BUTTONS: Record<string, readonly [string, string, boolean?]> = {
   artifact_webhook_add: ['Connect', "Don't connect"],
   artifact_webhook_remove: ['Disconnect', 'Keep connected'],
   workflow_update: ['Save version', "Don't save"],
+}
+
+const CLEARING_BUTTONS: Record<string, readonly [string, string, boolean?]> = {
+  artifact_password: ['Remove password', 'Keep password'],
 }
 
 const rec = (value: unknown): Rec | null =>
@@ -423,8 +430,26 @@ const sentenceParts = (preview: Rec): Part[] => {
 const actionParts = (preview: Rec): Part[] =>
   (Array.isArray(preview.sentence) ? preview.sentence : []).flatMap((item) => {
     const p = rec(item)
-    return p && typeof p.text === 'string' ? [{ text: p.text }] : []
+    return p && typeof p.text === 'string' ? [{ text: p.text, quote: p.quote === true }] : []
   })
+
+const longQuote = (parts: Part[]) =>
+  parts.findIndex((p) => p.quote === true && p.text.length > QUOTE_IN_TITLE_MAX)
+
+const quotedTail = (parts: Part[]): { title: Part[]; message?: string } => {
+  const at = longQuote(parts)
+  if (at === -1) return { title: parts }
+  const lead = parts
+    .slice(0, at)
+    .map((p) => /:\s*$/.test(p.text))
+    .lastIndexOf(true)
+  if (lead === -1) return { title: parts }
+  const before = parts[lead]?.text.replace(/:\s*$/, '') ?? ''
+  return {
+    title: [...parts.slice(0, lead), ...(before ? [{ text: before }] : [])],
+    message: parts[at]?.text,
+  }
+}
 
 const question = (parts: Part[]): string => {
   const sentence = parts
@@ -443,12 +468,16 @@ export const plainToolName = (tool: string): string => {
 export const approvalButtons = (
   key: string,
   kind?: string,
+  args?: Rec,
 ): { allowLabel: string; denyLabel: string; danger: boolean } => {
-  const entry = Object.hasOwn(BUTTONS, key)
-    ? BUTTONS[key]
-    : kind && Object.hasOwn(BUTTONS, kind)
-      ? BUTTONS[kind]
-      : undefined
+  const clearing = args?.clear === true && Object.hasOwn(CLEARING_BUTTONS, key)
+  const entry = clearing
+    ? CLEARING_BUTTONS[key]
+    : Object.hasOwn(BUTTONS, key)
+      ? BUTTONS[key]
+      : kind && Object.hasOwn(BUTTONS, kind)
+        ? BUTTONS[kind]
+        : undefined
   return entry
     ? { allowLabel: entry[0], denyLabel: entry[1], danger: entry[2] === true }
     : { allowLabel: 'Allow', denyLabel: 'Deny', danger: false }
@@ -457,7 +486,7 @@ export const approvalButtons = (
 const compact = (notes: (string | null | undefined)[]): string[] =>
   notes.filter((n): n is string => typeof n === 'string' && n !== '')
 
-const describeAction = (preview: Rec, who: string): ApprovalPreview | null => {
+const describeAction = (preview: Rec, who: string, args?: Rec): ApprovalPreview | null => {
   if (!text(preview.headline)) return null
   const body = text(preview.body)
   const format =
@@ -470,20 +499,18 @@ const describeAction = (preview: Rec, who: string): ApprovalPreview | null => {
   const source = markdownSource(preview)
   const href = preview.readable ? httpUrl(preview.artifact_url) : null
   const tool = typeof preview.tool === 'string' ? plainToolName(preview.tool) : ''
+  const sentence = quotedTail(actionParts(preview))
   const out: ApprovalPreview = {
     kind: 'action',
-    question: question(actionParts(preview)),
-    ...approvalButtons(tool, 'action'),
+    question: question(sentence.title),
+    ...approvalButtons(tool, 'action', args),
     warnings: strings(preview.warnings),
     notes: strings(preview.notes),
     queries: queryList(preview.queries),
-    facts: (Array.isArray(preview.facts) ? preview.facts : []).flatMap((item) => {
-      const f = rec(item)
-      return f && typeof f.label === 'string' && typeof f.value === 'string'
-        ? [{ label: f.label, value: f.value }]
-        : []
-    }),
+    facts: factList(preview.facts),
   }
+  if (sentence.message) out.message = sentence.message
+  if (preview.destructive === true) out.destructive = true
   if (refusals.length) {
     out.refusal = `This request will fail even if you allow it: ${refusals.join('; ')}. Deny it and ask ${who} again.`
   }
@@ -504,6 +531,14 @@ const describeAction = (preview: Rec, who: string): ApprovalPreview | null => {
   if (href) out.link = { href, label: 'Open the artifact' }
   return out
 }
+
+const factList = (value: unknown) =>
+  (Array.isArray(value) ? value : []).flatMap((item) => {
+    const f = rec(item)
+    return f && typeof f.label === 'string' && typeof f.value === 'string'
+      ? [{ label: f.label, value: f.value }]
+      : []
+  })
 
 const describeWrite = (preview: Rec, kind: 'comment' | 'reply' | 'version'): ApprovalPreview => {
   const title = text(preview.title)
@@ -540,10 +575,10 @@ const describeWrite = (preview: Rec, kind: 'comment' | 'reply' | 'version'): App
     kind,
     question: question(sentenceParts(preview)),
     ...approvalButtons('', kind),
-    warnings: [],
+    warnings: strings(preview.warnings),
     notes,
     queries: queryList(liveData?.queries),
-    facts: [],
+    facts: factList(preview.facts),
   }
   const refusal = refusalText(preview)
   if (refusal) out.refusal = refusal
@@ -578,11 +613,15 @@ const describeWrite = (preview: Rec, kind: 'comment' | 'reply' | 'version'): App
   return out
 }
 
-export const describePreview = (preview: unknown, brand: string): ApprovalPreview | null => {
+export const describePreview = (
+  preview: unknown,
+  brand: string,
+  args?: Rec,
+): ApprovalPreview | null => {
   const p = rec(preview)
   if (!p) return null
   const who = brand.trim() || DEFAULT_BRAND
-  if (p.kind === 'action') return describeAction(p, who)
+  if (p.kind === 'action') return describeAction(p, who, args)
   if (p.kind === 'comment' || p.kind === 'reply' || p.kind === 'version') {
     return describeWrite(p, p.kind)
   }

@@ -1,8 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
-import { Button } from '@keboola/design'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
+import { ButtonInline } from '@keboola/design'
 import { AppLink, ReadMore, StateView } from '../../patterns'
-import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
+import { builderRetired, isRecipient, settingsHref, type AgentIndexRow } from '../agents-list/model'
 import type { CompactPanelApi } from './api'
 import { AsksBeforeField } from './AsksBeforeField'
 import { BoundInstructions } from './BoundInstructions'
@@ -15,16 +15,20 @@ export function AboutCard({
   agent,
   api,
   onEditingChange,
+  responsibilities,
 }: {
   agent: AgentIndexRow
   api: CompactPanelApi
   onEditingChange?: (editing: boolean) => void
+  responsibilities?: ReactNode
 }) {
+  const retired = builderRetired()
   const canEdit = !isRecipient(agent) && agent.editable && !agent.is_default
   const [revision, setRevision] = useState(0)
+  const queryClient = useQueryClient()
   const settings = useQuery({
     queryKey: settingsKey(agent.id),
-    queryFn: () => api.settings(agent.id),
+    queryFn: () => api.settings(agent.id, queryClient),
     retry: false,
   })
   const save = useSettingsSave(api, agent.id, () => setRevision((n) => n + 1))
@@ -50,16 +54,30 @@ export function AboutCard({
       <div className="agent-panel-compact__fields" key={revision}>
         {canEdit ? (
           <>
+            {builderRetired() ? (
+              <EditableText
+                id="agent-panel-name"
+                label="Name"
+                value={current.name}
+                placeholder="Name this agent"
+                lines={{ min: 1, max: 2 }}
+                tone="body"
+                singleLine
+                onEditingChange={onEditingChange}
+                onSave={(name) => save('name', { ...current, name })}
+              />
+            ) : null}
             <EditableText
               id="agent-panel-role"
-              label="What I do"
+              label={retired ? 'What it’s for' : 'What I do'}
               value={current.role}
               placeholder="Add one line on what this agent is for"
-              lines={{ min: 2, max: 6 }}
+              lines={{ min: 1, max: 6 }}
               tone="lead"
               onEditingChange={onEditingChange}
               onSave={(role) => save('role', { ...current, role })}
             />
+            {responsibilities}
             {current.boundPath ? (
               <BoundInstructions instructions={current.instructions} path={current.boundPath} />
             ) : (
@@ -68,7 +86,7 @@ export function AboutCard({
                 label="Instructions"
                 value={current.instructions}
                 placeholder="Add what this agent does and how"
-                lines={{ min: 4, max: 14 }}
+                lines={{ min: 1, max: 14 }}
                 tone="body"
                 onEditingChange={onEditingChange}
                 onSave={(instructions) => save('instructions', { ...current, instructions })}
@@ -78,12 +96,13 @@ export function AboutCard({
         ) : (
           <>
             {current.role ? (
-              <PanelField label="What I do">
+              <PanelField label={retired ? 'What it’s for' : 'What I do'}>
                 <p className="agent-panel-field__text" data-tone="lead">
                   {current.role}
                 </p>
               </PanelField>
             ) : null}
+            {responsibilities}
             {current.instructions ? (
               <PanelField label="Instructions">
                 <ReadMore lines={6}>
@@ -101,11 +120,11 @@ export function AboutCard({
             onSave={(asksBefore) => save('asksBefore', { ...current, asksBefore })}
           />
         ) : null}
-        {canEdit ? (
+        {canEdit && !retired ? (
           <div>
-            <Button variant="secondary" size="small" asChild>
-              <AppLink href={builderHref(agent)}>Edit agent</AppLink>
-            </Button>
+            <ButtonInline color="link" asChild>
+              <AppLink href={settingsHref(agent)}>Edit agent</AppLink>
+            </ButtonInline>
           </div>
         ) : null}
       </div>

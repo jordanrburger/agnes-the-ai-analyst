@@ -151,13 +151,12 @@ def new_thread_session_id() -> str:
     import secrets
 
     from app.chat.config import load_chat_config
-    from app.chat.manager import engine_session_id
     from app.secrets import _state_dir
 
     config = load_chat_config(_state_dir() / "instance.yaml")
     if not config.enabled:
         raise RuntimeError("chat.enabled is false")
-    return engine_session_id(config) or f"chat_{secrets.token_hex(6)}"
+    return f"chat_{secrets.token_hex(6)}"
 
 
 def ensure_main_for_run(user_email: str, agent_id: str) -> str | None:

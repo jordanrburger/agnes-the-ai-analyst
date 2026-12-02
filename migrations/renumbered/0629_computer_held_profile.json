@@ -1,0 +1,20 @@
+{
+  "apply": [
+    "0629_notification_visibility",
+    "0630_corpus_files_name_trgm",
+    "0631_data_app_agent_access",
+    "0632_nav_pins",
+    "0633_data_app_agent_list",
+    "0634_artifact_section_templates",
+    "0635_session_facets_rule_version",
+    "0636_outline_source_kind",
+    "0637_search_section_origin",
+    "0638_artifact_html_wcopies",
+    "0639_artifact_wc_md_edits",
+    "0640_drop_co_sessions",
+    "0641_chat_card_facts",
+    "0642_inbox_push",
+    "0643_pkg_quality_reports"
+  ],
+  "stamp": "0644_computer_held_profile"
+}

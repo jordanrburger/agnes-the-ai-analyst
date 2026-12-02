@@ -86,12 +86,21 @@ def encode_cursor(row: dict) -> str:
     return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
 
 
-def decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
+def encode_html_cursor(offset: int) -> str:
+    return base64.urlsafe_b64encode(json.dumps({"h": offset}).encode("utf-8")).decode("ascii")
+
+
+def decode_list_cursor(cursor: str | None) -> tuple[int, tuple[datetime, str] | None]:
     if not cursor:
-        return None
+        return 0, None
     try:
         data = json.loads(base64.urlsafe_b64decode(cursor.encode("ascii")))
-        return datetime.fromisoformat(data["u"]), str(data["i"])
+        if "h" in data:
+            offset = int(data["h"])
+            if offset < 0:
+                raise ValueError(offset)
+            return offset, None
+        return 0, (datetime.fromisoformat(data["u"]), str(data["i"]))
     except (ValueError, KeyError, TypeError):
         raise InvalidContent("the cursor is not valid", hint="use the next_cursor of the previous page") from None
 
@@ -274,7 +283,16 @@ class WorkingCopies:
     def list_mine(self, user: Any, user_id: str, *, limit: int, cursor: str | None) -> dict:
         from app.artifacts.access import effective_level
 
-        after = decode_cursor(cursor)
+        html_from, after = decode_list_cursor(cursor)
+        html: list[dict] = []
+        if after is None:
+            found = self._html_changes(user, user_id, html_from + limit + 1)
+            html = found[html_from : html_from + limit]
+            if len(found) > html_from + limit or (
+                len(html) == limit and self.repo.list_page(user_id, limit=1, after=None)
+            ):
+                return {"data": html, "has_more": True, "next_cursor": encode_html_cursor(html_from + len(html))}
+            limit -= len(html)
         page = limit + 1
 
         def rows() -> Iterator[dict]:
@@ -322,7 +340,21 @@ class WorkingCopies:
                 row = {**row, "artifact_title": None}
             data.append(row)
         next_cursor = encode_cursor(data[-1]) if has_more and data else None
-        return {"data": data, "has_more": has_more, "next_cursor": next_cursor}
+        return {"data": html + data, "has_more": has_more, "next_cursor": next_cursor}
+
+    def _html_changes(self, user: Any, user_id: str, limit: int) -> list[dict]:
+        from src.artifacts.html_working_copies import HtmlWorkingCopies
+        from src.repositories import RequiresPostgresBackend
+
+        if limit < 1:
+            return []
+        try:
+            return HtmlWorkingCopies(self.artifacts).changed_for(user, user_id, limit)
+        except RequiresPostgresBackend:
+            return []
+        except Exception:
+            log.warning("listing HTML unpublished changes for %s failed", user_id, exc_info=True)
+            return []
 
     def get(self, user: Any, user_id: str, working_copy_id: str) -> dict:
         return self.readable(user, user_id, working_copy_id, body=True)
@@ -455,7 +487,10 @@ class WorkingCopies:
         existing = self.repo.get_for_artifact(artifact["id"], user_id, page_id)
         if existing is not None:
             route, reason = self._route_for(str(existing.get("markdown") or ""))
-            return route, reason, self._unpublished_at(existing)
+            at = self._unpublished_at(existing)
+            if at is not None and page_id is None and self._matches_base(artifact["id"], existing):
+                at = None
+            return route, reason, at
         if page_id is not None:
             return (*self._page_edit_route(artifact["id"], page_id), None)
         try:
@@ -468,6 +503,24 @@ class WorkingCopies:
         if stored is None:
             return "agnes", None, None
         return (*self._route_for(stored[1]), None)
+
+    def _matches_base(self, artifact_id: str, row: dict) -> bool:
+        from src.artifacts import html_working_copies
+
+        base = row.get("base_version")
+        if base is None or not html_working_copies.enabled():
+            return False
+        try:
+            newest = self._newest_live(artifact_id)
+        except NotFound:
+            return False
+        if int(base) != int(newest["number"]):
+            return False
+        try:
+            stored = self.artifacts.read_source(artifact_id, int(base))
+        except (ArtifactError, OSError):
+            return False
+        return stored is not None and stored[1] == str(row.get("markdown") or "")
 
     @staticmethod
     def _unpublished_at(row: dict) -> Any:
@@ -1331,7 +1384,7 @@ class WorkingCopies:
                 actor={**actor, "level": level},
                 artifact_id=artifact["id"],
                 content={"markdown": markdown},
-                note=None,
+                note=self._version_note(row, stored_base[1] if stored_base else ""),
                 base_version=int(base_number),
                 title=page_title(markdown, title, artifact["title"]),
                 design_system_ref=None,
@@ -1340,6 +1393,7 @@ class WorkingCopies:
                 require_head=True,
                 publish_token=token,
                 snapshot_cover=snapshot,
+                check_row_cap=False,
             )
         except BaseNotHead:
             if self._reserved_ahead(artifact["id"]):
@@ -1357,6 +1411,19 @@ class WorkingCopies:
             except ArtifactError:
                 log.exception("working copy %s: presentation setting not updated after publish", row["id"])
         return written
+
+    def _version_note(self, row: dict, base_markdown: str) -> str | None:
+        from src.artifacts.version_notes import authored_by_agnes, edit_note
+        from src.artifacts.visual_diff import markdown_changes
+
+        try:
+            changed = markdown_changes(base_markdown, row["markdown"], merged=True)
+            kept = {int(edit["revision"]): edit for edit in self.repo.list_edits(row["id"])}
+            steps = [kept.get(number, {"revision": number}) for number in range(2, int(row["revision"]) + 1)]
+            return edit_note(changed["text"], changed["formatting"], agnes=authored_by_agnes(steps))
+        except Exception:
+            log.warning("version note for working copy %s failed", row.get("id"), exc_info=True)
+            return None
 
     def _publish_page(self, user: Any, user_id: str, row: dict, token: str, summary: Any, keywords: Any) -> dict:
         from src.artifacts.pages import ArtifactPagesService

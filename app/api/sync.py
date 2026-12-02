@@ -49,6 +49,7 @@ from src.scheduler import (
     filter_due_tables,
     is_table_due,
 )
+from src.table_profile_owner import profile_owner_ids_by_name
 from src.sync_state_key import (
     KEY_KIND_UNKNOWN,
     fetch_sync_state_row_for_registry_row,
@@ -344,12 +345,8 @@ def _waiting_keys_not_released(registry_rows: list, synced_table_names: set) -> 
 
 
 def _keboola_local_path(row: dict) -> str | None:
-    from app.switches import switch_value
-
     if (row.get("sync_strategy") or "full_refresh") != "full_refresh":
         return None
-    if switch_value("keboola_export_full_refresh"):
-        return disk_guard.PATH_STORAGE_EXPORT
     return disk_guard.PATH_LEGACY_DOWNLOAD if row.get("where_filters") else disk_guard.PATH_EXTENSION
 
 
@@ -584,7 +581,7 @@ def _run_materialized_pass(
     except (TypeError, ValueError):
         logger.warning(
             "data_source.databricks.statement_timeout_seconds is not numeric "
-            "(%r); using the 900s default. Set a number of seconds or 0 to disable.",
+            "(%r); using the 900s default. Set a positive number of seconds.",
             raw_dbx_timeout,
         )
         t = 900.0
@@ -929,11 +926,6 @@ def _run_materialized_pass(
                     max_bytes=sf_max_bytes,
                 )
             elif row_source_type == "claude_enterprise":
-                from app.switches import switch_value
-
-                if not switch_value("claude_enterprise_analytics"):
-                    summary["skipped"].append({"table": ref_name, "reason": "feature_disabled"})
-                    continue
                 from connectors.claude_enterprise.extractor import materialize_query as ce_materialize_query
                 from connectors.claude_enterprise.settings import resolve_claude_enterprise_settings
 
@@ -1137,12 +1129,8 @@ _KILL_GRACE_SEC = 5
 
 
 def _raise_if_cancelled(cancel_event: threading.Event | None) -> None:
-    if cancel_event is None or not cancel_event.is_set():
-        return
-    from app.switches import switch_value
-
-    if switch_value("data_sync_cancel"):
-        raise SyncCancelled("data sync cancelled by an admin")
+    if cancel_event is not None and cancel_event.is_set():
+        raise SyncCancelled("data sync stopped: its job was cancelled or its lease was lost")
 
 
 def _communicate_unless_cancelled(
@@ -1325,7 +1313,6 @@ data_dir = Path(os.environ.get("DATA_DIR", "./data"))
 # scratch, so this group's swap does not clobber the previous group's
 # tables. See app.api.sync._invoke_keboola_extractor_subprocess.
 merge = "--merge" in sys.argv
-export_full_refresh = "--export-full-refresh" in sys.argv
 
 def _leave(code):
     logging.shutdown()
@@ -1334,14 +1321,7 @@ def _leave(code):
     os._exit(code)
 
 try:
-    result = run(
-        str(data_dir / "extracts" / "keboola"),
-        configs,
-        url,
-        token,
-        merge=merge,
-        export_full_refresh=export_full_refresh,
-    )
+    result = run(str(data_dir / "extracts" / "keboola"), configs, url, token, merge=merge)
 except SystemExit as exc:
     _leave(exc.code if isinstance(exc.code, int) else 1)
 except Exception:
@@ -1355,10 +1335,6 @@ _leave(compute_exit_code(result, len(configs)))
     ]
     if merge:
         cmd.append("--merge")
-    from app.switches import switch_value
-
-    if switch_value("keboola_export_full_refresh"):
-        cmd.append("--export-full-refresh")
 
     _raise_if_cancelled(cancel_event)
     print(f"[SYNC] Starting extractor subprocess for {len(table_configs)} tables", file=_sys.stderr, flush=True)
@@ -1393,7 +1369,11 @@ _leave(compute_exit_code(result, len(configs)))
     except SyncCancelled:
         _terminate_process_group(proc)
         _discard_cancelled_extraction(env)
-        print("[SYNC] Extractor cancelled by an admin — process group killed", file=_sys.stderr, flush=True)
+        print(
+            "[SYNC] Extractor stopped (job cancelled or lease lost) — process group termination requested",
+            file=_sys.stderr,
+            flush=True,
+        )
         raise
     except subprocess.TimeoutExpired:
         _terminate_process_group(proc)
@@ -2587,6 +2567,7 @@ def _run_sync(
             extracts_dir = data_dir / "extracts"
 
             profiles = profile_repo()
+            profile_owner_by_name = profile_owner_ids_by_name()
             profiled = 0
             for source_name, table_names in views.items():
                 for table_name in table_names[:10]:  # Limit per sync
@@ -2594,9 +2575,17 @@ def _run_sync(
                     pq_path = extracts_dir / source_name / "data" / f"{table_name}.parquet"
                     if not pq_path.exists():
                         continue
+                    owner_id = profile_owner_by_name.get(table_name)
+                    if owner_id is None:
+                        print(
+                            f"[SYNC] Profile {table_name}: skipped, no single registered table has this name",
+                            file=_sys.stderr,
+                            flush=True,
+                        )
+                        continue
                     try:
-                        profile = run_profiler_worker(table_name, table_name, str(pq_path), timeout_sec=600)
-                        profiles.save(table_name, profile)
+                        profile = run_profiler_worker(table_name, owner_id, str(pq_path), timeout_sec=600)
+                        profiles.save(owner_id, profile)
                         profiled += 1
                     except SubprocessJobError as pe:
                         # Worker-side failure — log subprocess stderr tail
@@ -2681,7 +2670,7 @@ def _run_sync(
         return not transient_errors
 
     except SyncCancelled:
-        print("[SYNC] cancelled by an admin — remaining steps skipped", file=_sys.stderr, flush=True)
+        print("[SYNC] stopped (job cancelled or lease lost) — remaining steps skipped", file=_sys.stderr, flush=True)
         raise
     except subprocess.TimeoutExpired as e:
         _raise_if_cancelled(cancel_event)
@@ -2841,7 +2830,7 @@ def _compute_manifest_policy_fingerprint(reg: dict, principal) -> "str | None":
 
     Defensive: a manifest build must never fail FOR THE WHOLE CALLER
     because ONE table's fingerprint computation raised (an unresolvable
-    principal shape — a co-drive ``SessionPrincipal`` reaching this via
+    principal shape reaching this via
     some future caller — or a registry race). The direct caller here
     (``_build_data_packages_section``) is itself wrapped by a coarse
     ``try/except`` in ``_build_manifest_for_user`` that would otherwise
@@ -2983,7 +2972,7 @@ def _build_data_packages_section(
     from app.auth.elevation import admin_reach
     from src.table_retirement import retired_table_ids
 
-    retired = frozenset() if admin_reach(user, conn, rolling_out=True) else retired_table_ids()
+    retired = frozenset() if admin_reach(user, conn) else retired_table_ids()
     repo = data_packages_repo()
     packaged_table_ids: set = set()
     non_download_table_names: set = set()
@@ -3064,12 +3053,13 @@ def _chunk_artifact_entries(user) -> list:
     ``/api/collections``.
     """
     from app.api.collections import _accessible_corpus_ids
+    from src.ingest.document_source_access import reserved_collection_ids
     from src.knowledge_packaging import SHAREPOINT_EXCLUDED_KEY, artifact_path, load_state, servable
 
     state = load_state()
     if not state:
         return []
-    allowed = set(_accessible_corpus_ids(user))
+    allowed = set(_accessible_corpus_ids(user)) - reserved_collection_ids()
     names = {c["id"]: c.get("name") for c in file_corpora_repo().list_all()}
     out = []
     for cid in sorted(state):
@@ -3722,7 +3712,6 @@ class SyncStatusResponse(BaseModel):
     """Whether a sync is currently in flight on this app process."""
 
     locked: bool
-    cancel_enabled: bool = False
 
 
 @router.get("/status", response_model=SyncStatusResponse)
@@ -3748,9 +3737,7 @@ def sync_status():
     if not locked and _recent_trigger_at:
         # Monotonic deadline; clock skew / DST jumps don't matter.
         locked = (time.monotonic() - _recent_trigger_at) < _TRIGGER_HOLD_SEC
-    from app.switches import switch_value
-
-    return {"locked": locked, "cancel_enabled": bool(switch_value("data_sync_cancel"))}
+    return {"locked": locked}
 
 
 # ---- Trigger ----
@@ -4020,10 +4007,6 @@ def cancel_sync(
     body: CancelSyncRequest | None = Body(None),
     user: dict = Depends(require_admin),
 ):
-    from app.switches import switch_value
-
-    if not switch_value("data_sync_cancel"):
-        raise HTTPException(status_code=404, detail="Not Found")
     requested_job_id = body.job_id if body is not None else None
     if requested_job_id is not None:
         cancelled = _cancel_requested_sync_job(requested_job_id)
@@ -4092,7 +4075,7 @@ def update_sync_settings(
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(403, "co_session cannot mutate user settings")
+        raise HTTPException(403, "restricted principal cannot mutate user settings")
     from app.auth.access import can_access
     from app.resource_types import ResourceType
 
@@ -4148,7 +4131,7 @@ def update_table_subscriptions(
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(403, "co_session cannot mutate user settings")
+        raise HTTPException(403, "restricted principal cannot mutate user settings")
     from app.auth.access import can_access
     from app.resource_types import ResourceType
 

@@ -230,3 +230,51 @@ class ArtifactReadsPgRepository:
             }
             for r in rows
         ]
+
+    def capability_evidence(
+        self,
+        *,
+        since: Any,
+        limit: int,
+        owner_user_id: str | None = None,
+        agent_id: str | None = None,
+        receiver_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        from src.repositories.capability_evidence_pg import live_person_sql
+
+        clauses = [
+            "a.trashed_at IS NULL",
+            "r.user_id IS NOT NULL",
+            "r.named IS TRUE",
+            "r.anonymous IS NOT TRUE",
+            "r.read_at >= :since",
+            "r.user_id <> a.owner_user_id",
+            live_person_sql("r.user_id"),
+        ]
+        params: dict[str, Any] = {"since": since, "limit": max(1, int(limit))}
+        if owner_user_id is not None:
+            clauses.append("a.owner_user_id = :owner")
+            params["owner"] = owner_user_id
+        if agent_id is not None:
+            clauses.append("a.created_by_agent_id = :agent")
+            params["agent"] = agent_id
+        if receiver_id is not None:
+            clauses.append("r.user_id = :receiver")
+            params["receiver"] = receiver_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.artifact_id AS ref, a.owner_user_id, a.created_by_agent_id, "
+                        "r.user_id AS receiver_user_id, min(r.read_at) AS occurred_at "
+                        "FROM artifact_reads r JOIN artifacts a ON a.id = r.artifact_id "
+                        f"WHERE {' AND '.join(clauses)} "
+                        "GROUP BY r.artifact_id, a.owner_user_id, a.created_by_agent_id, r.user_id "
+                        "ORDER BY occurred_at DESC, r.artifact_id LIMIT :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]

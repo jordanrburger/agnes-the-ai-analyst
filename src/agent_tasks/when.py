@@ -255,20 +255,29 @@ def schedule_to_utc(schedule: str, zone: ZoneInfo, now: datetime) -> str:
     return _convert_schedule(schedule, zone, ZoneInfo("UTC"), now)
 
 
+def normalized_schedule(schedule: str, now: datetime) -> str:
+    return _convert_schedule(schedule, ZoneInfo("UTC"), ZoneInfo("UTC"), now)
+
+
 def schedule_to_local_exact(schedule: str, zone: ZoneInfo, now: datetime) -> str:
     return _convert_schedule(schedule, ZoneInfo("UTC"), zone, now)
 
 
-def schedule_to_local(schedule: str, zone: ZoneInfo, now: datetime) -> str:
+def schedule_between(schedule: str, source: ZoneInfo, target: ZoneInfo, now: datetime) -> str:
     try:
-        return _convert_schedule(schedule, ZoneInfo("UTC"), zone, now)
+        return _convert_schedule(schedule, source, target, now)
     except ScheduleNotConvertible:
         return " ".join(str(schedule or "").split())
+
+
+def schedule_to_local(schedule: str, zone: ZoneInfo, now: datetime) -> str:
+    return schedule_between(schedule, ZoneInfo("UTC"), zone, now)
 
 
 __all__ = [
     "ScheduleNotConvertible",
     "parse_until",
+    "schedule_between",
     "schedule_to_local",
     "schedule_to_local_exact",
     "schedule_to_utc",

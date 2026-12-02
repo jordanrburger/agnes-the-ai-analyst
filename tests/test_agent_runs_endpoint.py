@@ -174,14 +174,9 @@ class TestTheDuckDbSideFailsClean:
         _assert_typed_501(owner_client.post(f"{_ATTENTION}/acknowledge"))
         _assert_typed_501(owner_client.post(f"{_ATTENTION}/acknowledge", json={"schedule_id": "sch_1"}))
 
-    def test_the_recent_runs_digest(self, owner_client, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_agents_inbox_next_enabled", lambda: True)
+    def test_the_recent_runs(self, owner_client):
         _assert_typed_501(owner_client.get(_RECENT, params={"since": "2026-10-22T00:00:00Z"}))
 
-
-class TestRecentRunsDigest:
-    def test_answers_404_while_the_switch_is_off(self, owner_client):
-        assert owner_client.get(_RECENT, params={"since": "2026-10-22T00:00:00Z"}).status_code == 404
 
 class TestDismissAllIsAPersonsGesture:
     """`POST /agent-runs/attention/acknowledge` clears every notice the owner

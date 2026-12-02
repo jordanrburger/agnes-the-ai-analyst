@@ -113,3 +113,58 @@ def test_a_non_admin_is_refused(tmp_path, monkeypatch, pg_engine):
     client, _admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     analyst_token = create_access_token("analyst1", "analyst@test.com")
     assert client.get("/api/memory/signals", headers=_auth(analyst_token)).status_code == 403
+
+
+def test_signals_of_an_unscored_or_restricted_analyst_session_are_not_listed_while_scoring_is_on(
+    tmp_path, monkeypatch, pg_engine
+):
+    from datetime import UTC, datetime
+
+    from src.repositories import memory_signals_repo, session_classification_repo, session_taxonomy_pg
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    for thread in ("clean", "secret", "unscored"):
+        memory_signals_repo().replace_for_conversation(
+            source="analyst",
+            thread_id=thread,
+            conversation_end=datetime(2026, 10, 1, tzinfo=UTC),
+            prompt_version=SIGNALS_PROMPT_VERSION,
+            rows=[
+                {
+                    "signal_ordinal": 0,
+                    "user_id": "u1",
+                    "signal_kind": "user_taught",
+                    "subject": thread,
+                    "statement": "A fact.",
+                    "evidence_quote": "a fact",
+                    "evidence_turn_ids": [1],
+                    "audience_hint": "org-wide",
+                    "entities": [],
+                    "pii_findings": [],
+                    "model": "m",
+                }
+            ],
+        )
+    for thread, decision in (("clean", "normal"), ("secret", "restrict")):
+        session_classification_repo().save_rating(
+            "analyst",
+            thread,
+            user_id="u1",
+            provider="p",
+            status="ok",
+            error=None,
+            categories={},
+            extras={},
+            versions={},
+            checked=[],
+            checked_chars=0,
+            decision=decision,
+            last_event_at=None,
+            chunks=[],
+            content_seen_at=datetime(2026, 10, 1, tzinfo=UTC),
+        )
+    monkeypatch.setattr(session_taxonomy_pg, "_sensitivity_gate_active", lambda: True)
+    body = client.get("/api/memory/signals", headers=_auth(token)).json()
+    assert [s["subject"] for s in body["signals"]] == ["clean"]
+    assert body["counts"] == {"user_taught": 1}

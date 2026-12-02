@@ -29,10 +29,17 @@ asking, and **3** denies. It is not offered for a plan, for a shell command, for
 be undone, while you have chosen an approval level (how much an agent may do without asking), or in
 a conversation about an artifact.
 
+To deny an action and say what you want instead, write it in the **Something else** box under the
+card, for example "use the 2025 table instead", and press **Enter**. The number after the deny key
+(**3**, or **4** when the card offers **Allow for this chat**) puts you in the box, and **Esc** in
+the box takes you back to the card. The action is not done; the agent reads what you wrote and
+tries again your way, asking you again for anything that needs your OK.
+
 **A plan.** The card lists the plan's steps. Press **1** to start, **2** to change the plan or
 **3** or **Esc** to cancel it. **Change the plan** opens a box under the steps: write what should
 change and press **Enter**, and the agent revises the plan and shows it again. **Esc** in the box
-takes you back to the plan.
+takes you back to the plan. A cancelled plan is not carried out, and you can go on to ask the agent
+for something else.
 
 **A bad answer.** After you click the thumbs-down, a card asks what was wrong. Press **1** to **4**
 to tick a reason, write anything else in the box, and press **5** to also report the answer to

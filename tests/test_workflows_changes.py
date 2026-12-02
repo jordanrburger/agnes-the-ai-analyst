@@ -85,6 +85,11 @@ CASES = {
         [{"name": "gate", "change": "changed"}],
         ["do"],
     ),
+    "title_change": (
+        lambda d: d["do"][0]["a"].update(title="Draft"),
+        [{"name": "a", "change": "changed"}],
+        [],
+    ),
     "action_input_list_is_data": (
         lambda d: d["do"][0]["a"].update(items=[1, 2]),
         [{"name": "a", "change": "changed"}],

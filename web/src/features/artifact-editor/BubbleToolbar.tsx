@@ -66,6 +66,7 @@ export function BubbleToolbar({
   onFormula,
   extra,
   agnesRow,
+  tail,
 }: {
   editor: Editor
   mode: EditorMode
@@ -73,6 +74,7 @@ export function BubbleToolbar({
   onFormula?: (seed: string) => void
   extra?: (openAgnes: () => void) => ReactNode
   agnesRow?: (back: () => void) => ReactNode
+  tail?: ReactNode
 }) {
   const [row, setRow] = useState<Row>('marks')
   const bar = useRef<HTMLDivElement>(null)
@@ -149,9 +151,9 @@ export function BubbleToolbar({
           <div
             role="group"
             aria-label="Turn into"
-            style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 200 }}
+            className="tw:flex tw:flex-col tw:gap-0.5 tw:min-w-[200px]"
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <div className="tw:flex tw:items-center tw:gap-1">
               <IconButton
                 label="Back to formatting"
                 variant="invisible"
@@ -203,7 +205,7 @@ export function BubbleToolbar({
             </Button>
             {on.block !== 'codeBlock' && (
               <>
-                <Separator orientation="vertical" style={{ marginInline: 2, height: 18 }} />
+                <Separator orientation="vertical" className="tw:mx-0.5 tw:h-4" />
                 <Mark
                   label="Bold"
                   active={on.bold}
@@ -248,6 +250,12 @@ export function BubbleToolbar({
                   </Mark>
                 )}
                 {extra?.(() => switchTo('agnes'))}
+                {tail && (
+                  <>
+                    <Separator orientation="vertical" className="tw:mx-0.5 tw:h-4" />
+                    {tail}
+                  </>
+                )}
               </>
             )}
           </>

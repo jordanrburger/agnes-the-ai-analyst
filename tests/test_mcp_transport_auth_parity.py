@@ -379,14 +379,9 @@ class TestAuthFailureOutcomesAreDistinguishable:
         """A co-session / agent-session principal is refused BY DESIGN on this
         transport (its passthrough closures identify a caller by bare user id),
         which is a different statement from 'your token is bad'."""
-        from app.auth.session_principal import SessionPrincipal
+        from app.auth.session_principal import AgentPrincipal
 
-        principal = SessionPrincipal(
-            session_id="sess1",
-            participant_user_ids=["analyst1"],
-            participant_emails=["analyst@test.com"],
-            intersection={},
-        )
+        principal = AgentPrincipal(session_id="sess1", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={})
         with patch(
             "app.auth.pat_resolver.resolve_token_to_user",
             return_value=(principal, None),

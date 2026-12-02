@@ -38,9 +38,9 @@ def _bundled_api_reference() -> str:
     md_path = _api_reference_path()
     try:
         return md_path.read_text(encoding="utf-8")
-    except OSError:
+    except OSError as exc:
         typer.echo(f"docs/api-reference.md missing (looked at {md_path})", err=True)
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from exc
 
 
 @docs_app.command("api")

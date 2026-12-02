@@ -18,7 +18,7 @@ VIEW = CatalogView(
 )
 
 
-def _principal(*, admin=False, views=("orders", "passthrough_t"), internal=(), paths=None):
+def _principal(*, admin=False, views=("orders", "passthrough_t"), internal=(), paths=None, not_ready=None):
     paths = paths or {}
 
     def source(catalog, schema, name):
@@ -29,6 +29,7 @@ def _principal(*, admin=False, views=("orders", "passthrough_t"), internal=(), p
         readable_views=frozenset(views),
         internal_readable=lambda name: name in internal,
         source_path_refusal=source,
+        not_ready_message=not_ready,
     )
 
 
@@ -55,6 +56,17 @@ def test_unknown_looks_like_ungranted_for_non_admin():
     unknown = _check("SELECT * FROM does_not_exist")
     ungranted = _check("SELECT * FROM secret")
     assert unknown.code == ungranted.code == "sql_reference_not_allowed"
+
+
+@pytest.mark.parametrize(
+    ("sql", "admin"),
+    [("SELECT * FROM does_not_exist", False), ("SELECT * FROM secret", False), ("SELECT * FROM does_not_exist", True)],
+)
+def test_table_being_rebuilt_is_not_ready_rather_than_denied(sql, admin):
+    refusal = _check(sql, admin=admin, not_ready=lambda name: f"{name} is not ready to query yet")
+    assert (refusal.code, refusal.status) == ("sql_table_not_ready", 400)
+    assert refusal_to_http(refusal).detail == f"{refusal.subject} is not ready to query yet"
+    assert _check(sql, admin=admin, not_ready=lambda name: None).code != "sql_table_not_ready"
 
 
 def test_unknown_for_admin_is_not_found():
@@ -266,3 +278,19 @@ def test_unattached_engine_alias_goes_to_the_engine_decision():
     assert refusal.code == "kbc_path_not_registered"
     assert seen == [("kbc", "in.c-main", "orders")]
     assert refusal_to_http(refusal).detail == {"reason": "kbc_path_not_registered"}
+
+
+def test_an_input_resolves_only_as_a_bare_name_and_never_shadows_a_relation():
+    from dataclasses import replace
+
+    with_input = replace(VIEW, input_names=frozenset({"crm_mrr"}))
+    principal = _principal()
+    joined = check_sql(
+        "SELECT * FROM orders o JOIN crm_mrr c ON c.month = o.month", view=with_input, principal=principal
+    )
+    assert isinstance(joined, ParsedSql)
+    for sql in ("SELECT * FROM main.crm_mrr", "SELECT * FROM temp.main.crm_mrr", "SELECT * FROM server.main.crm_mrr"):
+        assert isinstance(check_sql(sql, view=with_input, principal=principal), Refusal)
+    assert check_sql("SELECT * FROM crm_mrr", view=VIEW, principal=principal).code == "sql_reference_not_allowed"
+    shadowing = check_sql("SELECT 1", view=replace(VIEW, input_names=frozenset({"orders"})), principal=principal)
+    assert (shadowing.code, shadowing.status, shadowing.subject) == ("input_name_collision", 422, "orders")

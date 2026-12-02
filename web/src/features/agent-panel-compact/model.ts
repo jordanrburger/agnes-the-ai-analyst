@@ -4,15 +4,18 @@ import { itemTrouble, type ReachItem } from '../agent-conversation/reachTrouble'
 export type CardKey =
   | 'works'
   | 'activity'
-  | 'progress'
   | 'outputs'
   | 'schedule'
   | 'budget'
+  | 'admin'
   | 'about'
+  | 'place'
+  | 'responsibilities'
+  | 'reach'
 
 const CARDS_KEY = 'agnes:agent-panel-cards'
 
-export const COMPACT_DOCK_QUERY = '(min-width: 1280px)'
+export const COMPACT_DOCK_QUERY = '(min-width: 1440px)'
 
 export const REFRESH_MS = 30_000
 
@@ -20,10 +23,13 @@ const CARD_KEYS: readonly CardKey[] = [
   'about',
   'works',
   'activity',
-  'progress',
   'outputs',
   'schedule',
   'budget',
+  'admin',
+  'place',
+  'responsibilities',
+  'reach',
 ]
 
 const readCards = (): Partial<Record<CardKey, boolean>> => {

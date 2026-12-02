@@ -148,6 +148,26 @@ shared by the edge count, node evidence and facets, kept facets at no more than 
 than 10.9 s for every reader shape, anchors on or off, at load 9.7 to 15.8 on synthetic data. Edges and nodes admitted matched
 the current gate exactly in 16 of 16 runs.
 
+**Update (18 Nov, ticket 14 slice 3, TEAG-2221).** Exact answers now run in document mode behind
+`graph_exact_answers_document_mode`, but only under `any_evidence`. Under `all_evidence` they still refuse, because
+`node_visible`'s `all_evidence` branch doesn't fit for a reader who can open most documents. It is the one read that broke:
+
+- **What it does.** A node passes only if every relevant claim is readable: its own claims and those of every incident
+  edge that isn't withheld. A reader who can open almost everything rarely fails early, so every relevant claim of every
+  endpoint is read, and each pays the per-file rule as two correlated probes, `corpus_files` and then `sp_file_bindings`
+  with `acl_set_id = ANY` over the reader's sets.
+- **Measured.** On the ticket 12 world with 1,940 sets, 10% non-SharePoint files, 2% unverified bindings, 14% mixed-ACL
+  nodes and 9% reader-dependent values, a reader holding every set timed out at 20 s on exact-answer questions 9, 10 and
+  15 at load 6 to 8. `EXPLAIN ANALYZE` of question 9 took 47.8 s, 44 s of it in `visible_endpoints`, about 300,000 file
+  probes over 23,422 endpoints. The same query in collection mode took 8.1 s.
+- **A plan choice adds to it.** Postgres planned the withheld-edge check inside the incident-edge claims as a hash anti
+  join that scans `corrections` once per endpoint, about 28 s of the 44. Hashing that list once (`e1.id NOT IN (...)`)
+  brought question 9 to 35.8 s, so it doesn't fix the read. It isn't shipped.
+- **`node_collection_acl_membership` doesn't fix it.** It covers a node's own claims, and `all_evidence` needs the
+  incident edges' claims too.
+- **What would fix it.** A read key per claim or per file that the rule compares in place, or an ACL membership table for
+  edges. Either is a migration, so it needs its own decision.
+
 **What's merged and what isn't:**
 - **#6703** (`graph.type_first_edges`, off by default) has merged.
 - **#6704** (`graph_source_anchors_document_mode`, off by default) has merged too. With it off, `src/source_anchors.py` still
@@ -160,6 +180,17 @@ reader on one collection. #6713, merged on 6 Nov, extends the type-first read to
 types. On synthetic data its answers matched main on all 2,955 reads, and that read fell to about 1 to 3 s. Readers who can
 open almost everything pay 2.3 to 4.7 s on some reads main answers in under 0.5 s, and one read that matches nothing stays at
 about 29 s. Choosing the plan by how selective the filter is would fix both, and that follow-up is recorded on #6500.
+
+**Update (19 Nov, [TEAG-2225](https://linear.app/keboola/issue/TEAG-2225)).** The read that matches nothing is fixed. When
+an endpoint type is given and no edge of the type has it, one check over `edges` finds that out first. The read then returns
+an empty page and skips the gate. When an edge matches, the check stops at the first one: at most 5 ms, or 155 ms on a cold
+first call. When none does, it reads the whole table: 0.2 to 1.3 s on 3.18M edges. `covers` and `worked_on` to a client
+went from 3 s to a timeout, to about 1 s, for every reader including admin. `uses` from a table went from 0.4 to 14 s to under
+0.6 s. Readers who see nothing pay for the check: those two reads went from 0.02 s to about 1 s for them.
+
+Choosing the plan by selectivity was tried as a 2 s probe of main's walk, and dropped. It won on `worked_on` (3.5 to 6.4 s
+down to about 1 s), but readers of half the collections or more paid the 2 s wherever the walk lost: `covers` contract to
+engagement went from 8.2 to 20.7 s. So near-wide readers keep the 2.3 to 4.7 s cost, and main's plan choice stands.
 
 ### How many permission sets a real reader holds
 

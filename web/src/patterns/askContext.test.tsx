@@ -11,6 +11,16 @@ afterEach(() => {
 })
 
 describe('readAskContext', () => {
+  it('prefers what the page declares over a stale tab in the address', () => {
+    document.body.innerHTML =
+      '<span hidden data-ask-context=\'{"kind":"data_app","id":"cfo","label":"Finance Overview"}\'></span>'
+    expect(readAskContext(document, at('/apps/view/cfo?tab=control-room'))).toEqual({
+      kind: 'data_app',
+      id: 'cfo',
+      label: 'Finance Overview',
+    })
+  })
+
   it('names the artifact a page is showing by its heading', () => {
     document.body.innerHTML = '<main><h1>Q3 revenue review</h1></main>'
     expect(readAskContext(document, at('/artifacts/TRqez3'))).toEqual({
@@ -40,6 +50,17 @@ describe('readAskContext', () => {
     expect(readAskContext(document, at('/agents?open=a1'))).toMatchObject({
       kind: 'agent',
       id: 'a1',
+    })
+  })
+
+  it('reads an app shown inside Agnes with the tab it is on', () => {
+    expect(readAskContext(document, at('/apps/view/sales'))).toMatchObject({
+      kind: 'data_app',
+      id: 'sales',
+    })
+    expect(readAskContext(document, at('/apps/view/sales?tab=pipeline'))).toMatchObject({
+      kind: 'data_app',
+      id: 'sales/pipeline',
     })
   })
 

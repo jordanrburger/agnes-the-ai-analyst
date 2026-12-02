@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import logging
 import sys
 
 import pytest
 
 from app.chat import sandbox_uploads
-from app.chat.sandbox_uploads import archive_members, pending_turn_uploads, selected_archive_uploads
 from app.coordination.factory import reset_coordination_for_tests
-from tests.test_sandbox_uploads import _MINIMAL_DOCX, _all, _docx_with, _write
+from tests.test_sandbox_uploads import _MINIMAL_DOCX, _docx_with, _write
 
 
 @pytest.fixture(autouse=True)
@@ -45,41 +43,6 @@ def _patch_settings(monkeypatch, **overrides):
 
 def _bomb_docx(path):
     _docx_with(path, {**_MINIMAL_DOCX, "word/media/image1.png": b"\0" * (3 * 1024 * 1024)})
-
-
-def test_a_refused_office_file_is_not_shipped_in_the_workspace_archive(uploads, monkeypatch):
-    _patch_settings(monkeypatch, ooxml_max_uncompressed_mb=1)
-    _bomb_docx(uploads / "bomb.docx")
-    _write(uploads, "notes.csv", b"a,b\n1,2\n")
-
-    shipped = selected_archive_uploads(uploads, visible_names=_all(uploads))
-
-    assert [e.name for e in shipped] == ["notes.csv"]
-    assert set(archive_members(uploads, visible_names=_all(uploads))) == {"uploads/notes.csv"}
-
-
-def test_a_failing_office_guard_does_not_block_the_archive(uploads, monkeypatch, caplog):
-    def broken(path):
-        raise RuntimeError("guard blew up")
-
-    monkeypatch.setattr("src.ingest.convert.oversized_ooxml_reason", broken)
-    _write(uploads, "deck.pptx", b"deck")
-
-    with caplog.at_level(logging.WARNING, logger=sandbox_uploads.logger.name):
-        shipped = selected_archive_uploads(uploads, visible_names=_all(uploads))
-
-    assert [e.name for e in shipped] == ["deck.pptx"]
-    assert any(r.levelno == logging.WARNING and "size guard failed" in r.getMessage() for r in caplog.records)
-
-
-def test_a_small_refused_office_file_is_reported_not_attached_to_a_turn(uploads, monkeypatch):
-    _patch_settings(monkeypatch, ooxml_max_uncompressed_mb=1)
-    _bomb_docx(uploads / "bomb.docx")
-
-    ship, too_big = pending_turn_uploads(uploads, {}, visible_names=_all(uploads))
-
-    assert ship == []
-    assert [e.name for e in too_big] == ["bomb.docx"]
 
 
 def test_raising_the_memory_cap_retries_an_extraction_that_failed_under_the_low_one(

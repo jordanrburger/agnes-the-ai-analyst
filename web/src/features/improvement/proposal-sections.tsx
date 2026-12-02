@@ -12,6 +12,8 @@ import { ProseBlock } from '../../patterns/ProseView'
 import { canOpenAccess } from './access'
 import type { ImprovementApi } from './api'
 import { checkState } from './check-state'
+import { agnesDecision, autopilotOn, HELD_FOR_PEOPLE } from './autopilot'
+import { heldFacts } from './held'
 import { CheckMark } from './CheckMark'
 import { ChecksList, evaluationFacts } from './checks'
 import { DomainCell } from './DomainCell'
@@ -33,7 +35,14 @@ import {
 import { StatementBody } from './StatementBody'
 import { FINDINGS_PATH, itemPath, proposalPath, SOURCE_GAPS_PATH } from './paths'
 import { proposalTitle } from './proposal-columns'
+import { reachNote } from './audience-hint'
 import { AudienceHintNote } from './AudienceHintNote'
+import {
+  type ConflictState,
+  isSettledConflict,
+  SettledConflictNote,
+  settledConflictSection,
+} from './conflict-sections'
 import { ReachCell } from './ReachCell'
 import { RetiredItems } from './RetiredItems'
 import { movedToMemory } from './effects'
@@ -49,7 +58,7 @@ export interface ProposalHandlers {
   skillApply?: boolean
   curatedDomainIds?: readonly string[]
   cosign?: (domainId: string) => void
-  readable?: boolean
+  passToOwners?: () => void
   approveLabel?: string
   holdApprove?: boolean
   approve: () => void
@@ -87,6 +96,16 @@ function cosignButton(proposal: Proposal, handlers: ProposalHandlers, domains: D
 
 const SKILL_DECIDABLE = ['unverified', 'verified']
 
+function headerActions(proposal: Proposal, handlers: ProposalHandlers): Set<'approve' | 'reject'> {
+  const shown = new Set<'approve' | 'reject'>()
+  if (!isOpen(proposal) || !proposal.can_decide) return shown
+  shown.add('reject')
+  if (proposal.target_kind === 'skill') {
+    if (handlers.skillApply && SKILL_DECIDABLE.includes(proposal.status)) shown.add('approve')
+  } else if (proposal.target_kind !== 'source_gap' && !handlers.holdApprove) shown.add('approve')
+  return shown
+}
+
 function primaryButton(proposal: Proposal, handlers: ProposalHandlers, domains: Domain[]) {
   if (proposal.target_kind === 'skill')
     return handlers.skillApply &&
@@ -118,12 +137,37 @@ export const proposalBack = (
   return { href: reviewHref, label: 'Review' }
 }
 
+const CONFLICT_EYEBROW = 'Contradiction in the Brain'
+
+function conflictHeader(
+  proposal: Proposal,
+  conflict: ConflictState,
+  handlers: ProposalHandlers,
+  reviewHref: string,
+): DetailHeader {
+  return {
+    eyebrow: CONFLICT_EYEBROW,
+    title: conflict.sides.question,
+    back: proposalBack(proposal, handlers.isAdmin, reviewHref),
+    status: conflict.canSettle ? { label: 'Needs you', tone: 'needs-you' } : undefined,
+  }
+}
+
 export function proposalHeader(
   proposal: Proposal,
   handlers: ProposalHandlers,
   domains: Domain[],
   reviewHref: string,
+  conflict: ConflictState | null = null,
 ): DetailHeader {
+  if (conflict) return conflictHeader(proposal, conflict, handlers, reviewHref)
+  if (isSettledConflict(proposal))
+    return {
+      eyebrow: CONFLICT_EYEBROW,
+      title: proposalTitle(proposal),
+      back: proposalBack(proposal, handlers.isAdmin, reviewHref),
+      status: { label: 'Decided', tone: 'ready' },
+    }
   const open = isOpen(proposal)
   const semantic = proposal.target_kind === 'semantic_model'
   const gap = proposal.target_kind === 'source_gap'
@@ -141,39 +185,48 @@ export function proposalHeader(
     (proposal.target_kind === 'memory' ||
       (proposal.target_kind === 'skill' && handlers.skillApply === true)) &&
     REEVALUABLE.includes(proposal.status) &&
+    !autopilotOn() &&
     !requeueIsRecommended
   )
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
     menu.push({ label: 'Move to memory', onSelect: handlers.retarget })
   if (proposal.can_merge) menu.push({ label: 'Merge into…', onSelect: handlers.merge })
+  if (
+    open &&
+    proposal.target_kind === 'memory' &&
+    proposal.can_decide &&
+    !proposal.passed_to_owners &&
+    handlers.passToOwners
+  )
+    menu.push({ label: 'Ask the Decision Owners…', onSelect: handlers.passToOwners })
   return {
     eyebrow: gap ? 'Source gap' : 'Improvement proposal',
-    title: proposalTitle(proposal, handlers.readable),
+    title: proposalTitle(proposal),
     subtitle: proposalChange(proposal, true),
     back: proposalBack(proposal, handlers.isAdmin, reviewHref),
     status: movedToMemory(proposal)
       ? { label: 'Moved to memory', tone: 'stopped' }
-      : { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
-    facts: [
-      ...((proposal.target_kind === 'memory' &&
-        !(proposal.effects && proposal.action === 'retire')) ||
-      (proposal.target_kind === 'skill' && handlers.skillApply)
-        ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
-        : []),
-      { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
-      { label: 'Created', value: <Timestamp value={proposal.created_at} /> },
-      ...(proposal.decided_at
-        ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
-        : []),
-    ],
+      : {
+          label: proposal.held_for_people ? HELD_FOR_PEOPLE : label(STATUS_LABELS, proposal.status),
+          tone: proposal.held_for_people ? 'needs-you' : statusTone(proposal.status),
+        },
     primaryAction: open ? primaryButton(proposal, handlers, domains) : undefined,
     secondaryAction: open && proposal.can_decide ? rejectButton(proposal, handlers) : undefined,
     menu: menu.length ? menu : undefined,
   }
 }
 
-export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: ProposalHandlers) {
+export function proposalNotes(
+  proposal: Proposal,
+  domains: Domain[],
+  handlers: ProposalHandlers,
+  conflict: ConflictState | null = null,
+) {
+  if (conflict) return null
+  if (isSettledConflict(proposal)) return <SettledConflictNote proposal={proposal} />
+  const agnes = agnesDecision(proposal)
+  const inHeader = headerActions(proposal, handlers)
   const step =
     proposal.target_kind === 'source_gap'
       ? null
@@ -184,15 +237,22 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
         canDecide: proposal.can_decide,
         canEdit: canEditStatement(proposal),
         holdApprove: handlers.holdApprove,
+        inHeader,
         approve: handlers.approve,
         reject: handlers.reject,
         edit: handlers.edit,
         requeue: handlers.requeue,
       })
     : []
+  const repeatsHeader =
+    step?.obvious === true &&
+    actions.length === 0 &&
+    step.action !== undefined &&
+    step.action.kind !== 'link' &&
+    inHeader.has(step.action.kind as 'approve' | 'reject')
   return (
     <>
-      {step && (
+      {step && !repeatsHeader && (
         <Note
           tone={step.href ? 'warn' : 'neutral'}
           heading={step.detail ? `Next step: ${step.label}` : undefined}
@@ -213,16 +273,22 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
             into memory or the semantic layer.
           </Note>
         ))}
+      {isOpen(proposal) && proposal.passed_to_owners && (
+        <Note tone="neutral" heading="Waiting for the Decision Owners">
+          A curator asked the people who decide for this area to decide it: “
+          {proposal.passed_to_owners.reason}”. It is not approved automatically while it waits.
+        </Note>
+      )}
       {proposal.retargeted_from && (
         <Note tone="neutral">
           Moved over from the semantic layer. Only admins see this proposal, because its evidence
-          may quote conversations about data a domain's curators cannot read.
+          may quote conversations about data a domain's owners cannot read.
         </Note>
       )}
       {proposal.promoted_from_source_gap && (
         <Note tone="neutral">
           Promoted from Source gaps. Only admins see this proposal, because its evidence may quote
-          conversations about data a domain's curators cannot read.
+          conversations about data a domain's owners cannot read.
         </Note>
       )}
       {proposal.status === 'merged' && proposal.merged_into && (
@@ -232,19 +298,22 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
         </Note>
       )}
       {movedToMemory(proposal) && (
-        <Note tone="neutral" heading="Moved to corporate memory">
-          {proposal.decided_by_name ?? 'An admin'} moved this to corporate memory; an admin decides
-          it there.{' '}
+        <Note tone="neutral" heading="Moved to company memory">
+          {proposal.decided_by_name ?? 'An admin'} moved this to company memory; an admin decides it
+          there.{' '}
           {proposal.effects?.moved_to && (
             <AppLink href={proposalPath(proposal.effects.moved_to)}>Open that proposal</AppLink>
           )}
         </Note>
       )}
-      {proposal.decision_note && proposal.status !== 'merged' && !movedToMemory(proposal) && (
-        <Note tone="neutral" heading="Decision note">
-          {proposal.decision_note}
-        </Note>
-      )}
+      {!agnes &&
+        proposal.decision_note &&
+        proposal.status !== 'merged' &&
+        !movedToMemory(proposal) && (
+          <Note tone="neutral" heading="Decision note">
+            {proposal.decision_note}
+          </Note>
+        )}
     </>
   )
 }
@@ -269,7 +338,7 @@ function retireSection(proposal: Proposal, current: Item | null): DetailSection 
         layout="columns"
         facts={[
           {
-            label: 'Removed from corporate memory',
+            label: 'Removed from company memory',
             value: <StatementBody statement={current?.statement ?? proposal.statement} />,
           },
         ]}
@@ -316,38 +385,19 @@ function statementSection(proposal: Proposal, current: Item | null): DetailSecti
   }
 }
 
-function semanticSection(proposal: Proposal, readable: boolean): DetailSection | null {
+function semanticSection(proposal: Proposal): DetailSection | null {
   const edit = proposal.semantic
   if (!edit) return null
-  if (readable)
-    return {
-      id: 'semantic',
-      title: 'Semantic layer edit',
-      body: <SemanticEditChange action={proposal.action} edit={edit} />,
-    }
   return {
     id: 'semantic',
     title: 'Semantic layer edit',
-    body: (
-      <FactList
-        facts={[
-          { label: 'Address', value: edit.address },
-          { label: 'Operation', value: edit.op },
-          { label: 'Source text', value: edit.base_text || '–' },
-          { label: 'Readers see now', value: edit.current_text || '–' },
-          { label: 'Proposed text', value: edit.new_text },
-          {
-            label: 'Data probe',
-            value: [edit.probe_verdict, edit.probe_reason].filter(Boolean).join(': '),
-          },
-        ]}
-      />
-    ),
+    body: <SemanticEditChange action={proposal.action} edit={edit} />,
   }
 }
 
 function checksSection(proposal: Proposal, client: ImprovementApi): DetailSection | null {
   if (proposal.target_kind !== 'memory' && proposal.target_kind !== 'skill') return null
+  if (autopilotOn()) return null
   if (proposal.effects && proposal.action === 'retire') return null
   const evaluation = proposal.verification
   return {
@@ -380,10 +430,13 @@ export function proposalSections(
     client: ImprovementApi
     current: Item | null
     isAdmin: boolean
-    readable?: boolean
     skillApply?: boolean
+    settle?: DetailSection | null
   },
 ): DetailSection[] {
+  if (ctx.settle) return [ctx.settle, evidenceSection(proposal, ctx.isAdmin)]
+  if (isSettledConflict(proposal))
+    return [settledConflictSection(proposal, ctx.current), evidenceSection(proposal, ctx.isAdmin)]
   if (proposal.skill)
     return [
       ...skillSections(proposal.skill),
@@ -391,7 +444,7 @@ export function proposalSections(
     ].filter((s): s is DetailSection => s !== null)
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
-    semanticSection(proposal, ctx.readable ?? false),
+    semanticSection(proposal),
     teachingSection(proposal),
     evidenceSection(proposal, ctx.isAdmin),
     checksSection(proposal, ctx.client),
@@ -607,11 +660,51 @@ function effectFacts(proposal: Proposal) {
   ]
 }
 
+function reachFacts(proposal: Proposal, domains: Domain[], showHint: boolean) {
+  if (proposal.skill) return [{ label: 'Reaches', value: 'Not applied yet' }]
+  return [
+    {
+      label: 'Reaches',
+      value:
+        showHint && reachNote(proposal) ? (
+          <span className="tw:flex tw:flex-col tw:items-end tw:gap-1">
+            <ReachCell shared={proposal.shared_with} domains={domains} />
+            <AudienceHintNote proposal={proposal} />
+          </span>
+        ) : (
+          <ReachCell shared={proposal.shared_with} domains={domains} />
+        ),
+    },
+    ...(autopilotOn()
+      ? []
+      : [
+          {
+            label: 'Domain',
+            value: (
+              <DomainCell
+                domainIds={proposal.domain_ids}
+                unsharedIds={proposal.shared_with.unshared_domains}
+                domains={domains}
+                emptyText="None (admins decide it)"
+              />
+            ),
+          },
+        ]),
+  ]
+}
+
+function showsCheck(proposal: Proposal, skillApply: boolean): boolean {
+  if (autopilotOn()) return false
+  if (proposal.target_kind === 'memory') return !(proposal.effects && proposal.action === 'retire')
+  return proposal.target_kind === 'skill' && skillApply
+}
+
 export function proposalAside(
   proposal: Proposal,
   domains: Domain[],
-  showHint = false,
+  { skillApply = false, showHint = false }: { skillApply?: boolean; showHint?: boolean } = {},
 ): DetailSection[] {
+  const agnes = agnesDecision(proposal)
   return [
     {
       id: 'facts',
@@ -619,28 +712,17 @@ export function proposalAside(
       body: (
         <FactList
           facts={[
-            ...(proposal.skill
-              ? [{ label: 'Reaches', value: 'Not applied yet' }]
-              : [
-                  {
-                    label: 'Reaches',
-                    value: <ReachCell shared={proposal.shared_with} domains={domains} />,
-                  },
-                  ...(showHint
-                    ? [{ label: 'Audience hint', value: <AudienceHintNote proposal={proposal} /> }]
-                    : []),
-                  {
-                    label: 'Domain',
-                    value: (
-                      <DomainCell
-                        domainIds={proposal.domain_ids}
-                        unsharedIds={proposal.shared_with.unshared_domains}
-                        domains={domains}
-                        emptyText="None (admins decide it)"
-                      />
-                    ),
-                  },
-                ]),
+            ...reachFacts(proposal, domains, showHint),
+            { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
+            ...heldFacts(proposal),
+            ...(agnes?.reason ? [{ label: "Agnes's reason", value: agnes.reason }] : []),
+            ...(showsCheck(proposal, skillApply)
+              ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
+              : []),
+            { label: 'Created', value: <Timestamp value={proposal.created_at} /> },
+            ...(proposal.decided_at
+              ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
+              : []),
             ...effectFacts(proposal),
             ...(proposal.topic
               ? [
@@ -650,10 +732,10 @@ export function proposalAside(
                   },
                 ]
               : []),
-            ...(proposal.who_decides
+            ...(proposal.who_decides && isOpen(proposal)
               ? [
                   {
-                    label: 'Decided by',
+                    label: 'Who decides',
                     value: decidedByText(proposal.who_decides, domains),
                   },
                 ]
@@ -662,12 +744,7 @@ export function proposalAside(
               ? [{ label: 'Co-signed', value: cosignText(proposal, domains) }]
               : []),
             ...(proposal.decided_by
-              ? [
-                  {
-                    label: 'Decided by',
-                    value: proposal.decided_by_name ?? 'Unknown person',
-                  },
-                ]
+              ? [{ label: 'Decided by', value: proposal.decided_by_name ?? 'Unknown person' }]
               : []),
           ]}
         />

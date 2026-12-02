@@ -1,15 +1,12 @@
 import { Button, Card, type QuestionAnswers, type QuestionStep } from '@keboola/design'
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useRef, type KeyboardEvent } from 'react'
 import { KeyHints } from '../../patterns'
 import { ClarifyOptions } from './ClarifyOptions'
-import { ClarifyOwnAnswer } from './ClarifyOwnAnswer'
-import { clarifyHints, clarifySubmitLabel } from './clarifyCopy'
+import { clarifyHints, clarifySubmitLabel, questionEyebrow } from './clarifyCopy'
 import { cardArmed, focusCard } from './quickFocus'
 import { clarifyAction, quickKey, startsOwnAnswer } from './quickKeys'
 import { useQuickCardFocus } from './useQuickCardFocus'
-
-type Selections = QuestionAnswers['selections']
-type Typed = QuestionAnswers['customAnswers']
+import { forgetQuestionDraft, useQuestionDraft } from './useQuestionDraft'
 
 const isActionButton = (target: EventTarget | null) =>
   target instanceof HTMLButtonElement && !target.hasAttribute('role')
@@ -21,18 +18,20 @@ export const QuickClarifyCard = ({
   title,
   steps,
   sending,
+  draftId,
   onSubmit,
 }: {
   title: string
   steps: readonly [QuestionStep, ...QuestionStep[]]
   sending: boolean
+  draftId?: string
   onSubmit: (answers: QuestionAnswers) => void
 }) => {
   const ref = useRef<HTMLDivElement | null>(null)
   const ownRef = useRef<HTMLInputElement | null>(null)
-  const [current, setCurrent] = useState(1)
-  const [selections, setSelections] = useState<Selections>({})
-  const [typed, setTyped] = useState<Typed>({})
+  const [draft, setDraft] = useQuestionDraft(draftId, steps.length)
+  const { current, selections, typed } = draft
+  const setCurrent = (step: number) => setDraft((was) => ({ ...was, current: step }))
   useQuickCardFocus(ref, current)
   const step = steps[current - 1] ?? steps[0]
   const multi = step.multiSelect === true
@@ -41,20 +40,29 @@ export const QuickClarifyCard = ({
   const own = typed[current] ?? ''
   const answered = chosen.length > 0 || own.trim() !== ''
 
-  const send = () => onSubmit({ selections, customAnswers: typed })
+  const send = () => {
+    forgetQuestionDraft(draftId)
+    onSubmit({ selections, customAnswers: typed })
+  }
   const advance = () => {
     if (!answered || sending) return
     if (last) send()
     else setCurrent(current + 1)
   }
-  const pick = (id: string) => {
-    setSelections({ ...selections, [current]: toggled(chosen, id, multi) })
-    if (!multi) setTyped({ ...typed, [current]: '' })
-  }
-  const write = (value: string) => {
-    setTyped({ ...typed, [current]: value })
-    if (!multi && value !== '') setSelections({ ...selections, [current]: [] })
-  }
+  const pick = (id: string) =>
+    setDraft((was) => ({
+      ...was,
+      selections: { ...was.selections, [current]: toggled(chosen, id, multi) },
+      typed: multi ? was.typed : { ...was.typed, [current]: '' },
+    }))
+  const clearPick = () =>
+    setDraft((was) => ({ ...was, selections: { ...was.selections, [current]: [] } }))
+  const write = (value: string) =>
+    setDraft((was) => ({
+      ...was,
+      typed: { ...was.typed, [current]: value },
+      selections: !multi && value !== '' ? { ...was.selections, [current]: [] } : was.selections,
+    }))
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
     if (sending) return
@@ -98,18 +106,13 @@ export const QuickClarifyCard = ({
         tabIndex={-1}
         role="group"
         aria-label={`${title}: ${step.question}`}
-        className="tw:rounded-xl tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+        className="chat-quick-focus tw:p-0.5 tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-inset tw:focus-visible:ring-ring"
       >
         <Card bordered padding="medium">
           <div className="tw:flex tw:flex-col tw:gap-4">
-            <div className="tw:flex tw:items-center tw:gap-2">
-              <p className="tw:m-0 tw:flex-1 tw:text-sm tw:font-medium">{title}</p>
-              {steps.length > 1 && (
-                <span className="tw:text-xs tw:text-muted-foreground">
-                  {current} of {steps.length}
-                </span>
-              )}
-            </div>
+            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+              {questionEyebrow(title, current, steps.length)}
+            </p>
             <div className="tw:flex tw:flex-col tw:gap-1">
               <p className="tw:m-0 tw:text-base tw:font-semibold">{step.question}</p>
               {step.header && (
@@ -123,18 +126,17 @@ export const QuickClarifyCard = ({
               multi={multi}
               chosen={chosen}
               disabled={sending}
+              own={{
+                inputRef: ownRef,
+                value: own,
+                onChange: write,
+                onConfirm: advance,
+                onActivate: clearPick,
+              }}
               onPick={pick}
             />
-            <ClarifyOwnAnswer
-              inputRef={ownRef}
-              digit={step.options.length + 1}
-              value={own}
-              disabled={sending}
-              onChange={write}
-              onConfirm={advance}
-            />
             <div className="tw:sticky tw:bottom-0 tw:z-10 tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:bg-card tw:pb-1 tw:pt-2">
-              <div className="tw:flex-1">
+              <div className="chat-decision-hints tw:flex-1">
                 <KeyHints align="start" hints={clarifyHints(step.options.length, last)} />
               </div>
               {current > 1 && (

@@ -69,3 +69,43 @@ export const AUTH_LABELS: Record<string, string> = {
 export function authLabel(authType: string): string {
   return AUTH_LABELS[authType] ?? authType
 }
+
+export function endpointParams(entry: CatalogEntry) {
+  return entry.endpoint_params ?? []
+}
+
+export function resolveEndpoint(entry: CatalogEntry, values: Record<string, string>): string {
+  return endpointParams(entry).reduce(
+    (url, param) => url.split(`{${param.key}}`).join((values[param.key] ?? '').trim()),
+    entry.endpoint,
+  )
+}
+
+export function paramErrors(
+  entry: CatalogEntry,
+  values: Record<string, string>,
+): Record<string, string> {
+  const errors: Record<string, string> = {}
+  const authority = entry.endpoint.split('://')[1]?.split('/')[0] ?? ''
+  for (const param of endpointParams(entry)) {
+    const value = (values[param.key] ?? '').trim()
+    if (!value) errors[param.key] = `Enter ${param.label.toLowerCase()}.`
+    else if (authority.includes(`{${param.key}}`) && !/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(value)) {
+      errors[param.key] =
+        `Enter ${param.label.toLowerCase()} using only letters, digits and hyphens: the first part of the address, without dots.`
+    } else if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) || value.includes('..')) {
+      errors[param.key] =
+        `${param.label} may contain only letters, digits, dots, hyphens and underscores.`
+    }
+  }
+  if (Object.keys(errors).length > 0) return errors
+  try {
+    const url = new URL(resolveEndpoint(entry, values))
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('scheme')
+  } catch {
+    const first = endpointParams(entry)[0]
+    if (first)
+      errors[first.key] = `That doesn't make a valid address. Check ${first.label.toLowerCase()}.`
+  }
+  return errors
+}

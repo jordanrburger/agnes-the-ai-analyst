@@ -149,8 +149,6 @@ def provision(
             )
         previous = settings.settings()
         store_token(token)
-        if product_events and settings.explicit_flag("include_product_events") is None:
-            values["include_product_events"] = True
         enabled_by_provision = _write_overlay_locked(values, enable_if_unset=True)
         events_enabled_by_provision = product_events and _enable_product_events(instance_slug)
         if any(previous[key] != str(values[key]) for key in ("endpoint", "bucket", "instance_slug", "project_id")):

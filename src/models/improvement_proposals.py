@@ -42,6 +42,12 @@ class ImprovementProposal(Base):
             postgresql_where=text("target_kind = 'memory' AND action = 'retire'"),
         ),
         Index(
+            "idx_improvement_proposals_conflict_items",
+            text("(payload -> 'conflict_item_ids')"),
+            postgresql_using="gin",
+            postgresql_where=text("target_kind = 'memory'"),
+        ),
+        Index(
             "uq_improvement_proposals_open_data_request",
             text("(payload ->> 'request_key')"),
             unique=True,
@@ -73,6 +79,8 @@ class ImprovementProposalEvidence(Base):
     approved_upstream: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    kept_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    kept_subject: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )

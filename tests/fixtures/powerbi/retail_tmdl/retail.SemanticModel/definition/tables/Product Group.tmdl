@@ -1,0 +1,11 @@
+table 'Product Group'
+
+	column 'Product Key'
+		dataType: int64
+		sourceColumn: PRODUCT_KEY
+
+	partition 'Product Group' = entity
+		mode: directQuery
+		source
+			entityName: DIM_PRODUCT_GROUP
+			schemaName: MART

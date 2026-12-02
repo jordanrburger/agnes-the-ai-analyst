@@ -12,25 +12,47 @@ import './LandingPage.css'
 
 export interface LandingPageProps {
   title: string
+  eyebrow?: ReactNode
+  titleTag?: 'h1' | 'h2'
+  narrow?: boolean
   lead?: ReactNode
   aside?: ReactNode
   hero?: ReactNode
   notice?: ReactNode
+  variant?: 'column'
+  still?: boolean
   children: ReactNode
 }
 
-export function LandingPage({ title, lead, aside, hero, notice, children }: LandingPageProps) {
+export function LandingPage({
+  title,
+  eyebrow,
+  titleTag: Title = 'h1',
+  narrow = false,
+  lead,
+  aside,
+  hero,
+  notice,
+  variant,
+  still = false,
+  children,
+}: LandingPageProps) {
   return (
-    <div className="landing-page">
+    <div
+      className={narrow ? 'landing-page landing-page--narrow' : 'landing-page'}
+      data-variant={variant}
+      data-still={still ? '' : undefined}
+    >
       <div className="landing-page__surface" aria-hidden="true">
         <Iridescence fade="none" follow={1.4} strength={1} detail={5} warp={1.4} sheen={0.22} />
       </div>
       <section className="landing-hero" aria-labelledby="landing-title">
         <div className="landing-hero__text">
+          {eyebrow && <p className="landing-hero__eyebrow">{eyebrow}</p>}
           <div className="landing-hero__head">
-            <h1 id="landing-title" className="landing-hero__title">
+            <Title id="landing-title" className="landing-hero__title">
               {title}
-            </h1>
+            </Title>
             {aside && <div className="landing-hero__aside">{aside}</div>}
           </div>
           {lead && <div className="landing-hero__lead">{lead}</div>}
@@ -46,13 +68,19 @@ export function LandingPage({ title, lead, aside, hero, notice, children }: Land
 export function LandingSection({
   id: anchor,
   title,
+  count,
   aside,
+  quiet,
+  quietPending = false,
   children,
 }: {
   id?: string
   title: string
+  count?: number
   aside?: ReactNode
-  children: ReactNode
+  quiet?: ReactNode
+  quietPending?: boolean
+  children?: ReactNode
 }) {
   const id = `landing-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
   return (
@@ -60,7 +88,18 @@ export function LandingSection({
       <div className="landing-section__head">
         <h2 id={id} className="landing-section__title">
           {title}
+          {!!count && (
+            <>
+              {' '}
+              <span className="landing-section__count">{count}</span>
+            </>
+          )}
         </h2>
+        {(quiet != null || quietPending) && (
+          <p className="landing-section__quiet" aria-busy={quietPending || undefined}>
+            {quietPending ? <Skeleton className="landing-section__quiet-skeleton" /> : quiet}
+          </p>
+        )}
         {aside && <div className="landing-section__aside">{aside}</div>}
       </div>
       {children}

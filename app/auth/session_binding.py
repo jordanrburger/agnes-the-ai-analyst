@@ -12,9 +12,9 @@ def _token_payload(request) -> dict:
 
 
 def request_chat_session_id(request, user) -> str | None:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal, DataAppViewerPrincipal
 
-    if isinstance(user, (AgentPrincipal, SessionPrincipal)):
+    if isinstance(user, (AgentPrincipal, ChannelAnswerPrincipal)):
         return user.session_id or None
     if isinstance(user, DataAppViewerPrincipal):
         return user.chat_session_id or None

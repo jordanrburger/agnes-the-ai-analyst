@@ -2,7 +2,7 @@ import { CollapsiblePanel, TooltipProvider } from '@keboola/design'
 import { ArrowLeftIcon, ArrowRightIcon } from '@keboola/design/icons'
 import { Link } from '@tanstack/react-router'
 import { useMemo, type ReactNode } from 'react'
-import { AppLink, Note, SPLIT_QUERY, useNarrow } from '../../patterns'
+import { AppLink, Note, useNarrow } from '../../patterns'
 import {
   docBlockNode,
   placeBlocks,
@@ -130,7 +130,7 @@ function Pager({ page }: { page: FeaturePage }) {
 
 function Body({ groups }: { groups: BlockGroup[] }) {
   return (
-    <div className="tw:flex tw:flex-col tw:gap-8" style={{ minWidth: 0 }}>
+    <div className="tw:flex tw:flex-col tw:gap-8 tw:min-w-0">
       {groups.map((group) => (
         <section key={group.key} className="tw:flex tw:flex-col tw:gap-4">
           {group.entries.map((entry, index) => (
@@ -173,7 +173,7 @@ function Frame({
 }
 
 export function Article({ page }: { page: FeaturePage }) {
-  const narrow = useNarrow(SPLIT_QUERY)
+  const narrow = useNarrow('(max-width: 1023px)')
   const { header } = page
   const { groups, anchor } = useMemo(() => {
     const { placed, outline } = placeBlocks(pageBlocks(page))

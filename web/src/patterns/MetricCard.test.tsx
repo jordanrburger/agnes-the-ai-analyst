@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import { DeltaChip } from './DeltaChip'
+import { MetricCard } from './MetricCard'
 import { Sparkline } from './Sparkline'
 
 describe('DeltaChip', () => {
@@ -30,5 +31,39 @@ describe('Sparkline', () => {
   it('draws nothing from fewer than two real points', () => {
     const { container } = render(<Sparkline values={[4, Number.NaN]} />)
     expect(container.querySelector('svg')).toBeNull()
+  })
+})
+
+describe('MetricCard', () => {
+  it('opens from anywhere on a whole card, but not from its own buttons', () => {
+    const onOpen = vi.fn()
+    const onMenu = vi.fn()
+    render(
+      <MetricCard
+        label="Monthly recurring revenue"
+        value="$1.74M"
+        onOpen={onOpen}
+        whole
+        figure={<div>chart</div>}
+        actions={
+          <button type="button" onClick={onMenu}>
+            More
+          </button>
+        }
+      />,
+    )
+    fireEvent.click(screen.getByText('chart'))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Monthly recurring revenue' })).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    expect(onMenu).toHaveBeenCalledTimes(1)
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the card body inert unless asked', () => {
+    const onOpen = vi.fn()
+    render(<MetricCard label="New trials" value="87" onOpen={onOpen} figure={<div>chart</div>} />)
+    fireEvent.click(screen.getByText('chart'))
+    expect(onOpen).not.toHaveBeenCalled()
   })
 })

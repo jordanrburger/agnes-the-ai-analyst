@@ -69,7 +69,19 @@ Once something is in your stack, it follows you:
   has — the built-in ones plus, where your instance delivers them to chat,
   the ones in your stack — and pick one directly.
   A plugin arrives there whole: a helper script or command-line tool it
-  ships beside its skills is available to the chat agent too.
+  ships beside its skills is available to the chat agent too. On an instance
+  whose chat runs on the Copilot engine, a plugin brings its skills, its
+  commands, its agents (the chat agent can hand a piece of work to one, in
+  your own private chat as well), its
+  MCP servers (each call to one of those servers' tools asks for your approval
+  first) and the hooks that run before or after a tool call, when you send a
+  message and when the chat session starts (`PreToolUse`, `PostToolUse`,
+  `PostToolUseFailure`, `UserPromptSubmit`, `SessionStart`). Pick a command in
+  the `/` menu, type its arguments after it, and it runs as it does elsewhere.
+  A hook can stop a tool call or add context, but it cannot approve one: a call
+  that needs your approval still shows the approval card. Its hooks for other
+  events are not loaded there.
+  A plugin you add or remove during a chat applies in a new conversation.
 - **Claude Code.** If you use {{ brand }} in Claude Code (see
   [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)),
   your stack is delivered there as a plugin marketplace and kept up to date
@@ -169,8 +181,9 @@ Changed your mind while an upload is still waiting for review? Open its page
 in Plugins and choose **Delete** from the page's menu. That withdraws the
 upload. Once a review has flagged the upload, Delete stays locked.
 
-Already have a packaged plugin (a `.zip`)? Upload it at
-[/store/new](/store/new), or attach it in the Builder's plugin flow.
+Already have a packaged plugin (a `.zip`)? Choose **Add > Upload a skill or
+plugin** on the Skills tab, upload it at [/store/new](/store/new),
+or attach it in the Builder's plugin flow.
 Claude Code installs a plugin only when `agents` in its `plugin.json` lists
 agent files (`"./agents/reviewer.md"`) and `hooks` names hooks files; a folder
 there is refused, so the upload is too. List the files, or drop the key:
@@ -229,6 +242,13 @@ agnes store upload skill ./my-skill.zip  # publish a skill folder with supportin
 agnes store status <id> --wait           # follow the review; a blocked one lists what to fix
 agnes store mine                         # download a copy of what you have published
 ```
+
+To back up Store items, use `agnes admin store pull --out backup.zip`.
+An admin can restore the ZIP with `agnes admin store push backup.zip`.
+A bundle can contain up to 10,000 ZIP members, including its manifest. Restore
+also requires the ZIP to be at most 200 MiB both compressed and unpacked.
+Use `--type`, `--category`, `--owner` or `--search` to back up smaller
+selections as separate ZIPs.
 
 ## Writing a good skill
 

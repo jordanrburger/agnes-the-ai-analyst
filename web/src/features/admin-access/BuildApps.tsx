@@ -1,9 +1,9 @@
 import { Switch } from '@keboola/design'
 import { useState } from 'react'
-import { AppLink, Note, TagChip, matchesAllTerms } from '../../patterns'
+import { AppLink, Note, TagChip } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { AccessApi, AccessOverview, OverviewGrant, OverviewGroup } from './api'
-import { isEveryoneScoped, orderedGroups } from './groups'
+import { isEveryoneScoped } from './groups'
 import { groupHref, groupName } from './model'
 
 export const BUILD_APPS = 'data_app_authoring'
@@ -101,38 +101,35 @@ export function BuildAppsSwitch({
 export function WhoBuildsApps({
   overview,
   client,
-  term,
-  withMember,
+  groups,
+  searching,
   refresh,
   onClose,
 }: {
   overview: AccessOverview
   client: AccessApi
-  term: string
-  withMember: ReadonlySet<string>
+  groups: OverviewGroup[]
+  searching: boolean
   refresh: () => Promise<unknown>
   onClose: () => void
 }) {
   const { busy, toggle, holds } = useBuildAppsToggle(overview, client, refresh)
-  const all = orderedGroups(overview.groups).filter((g) => !g.is_system && !g.is_everyone)
-  const groups = term.trim()
-    ? all.filter(
-        (g) =>
-          withMember.has(g.id) ||
-          matchesAllTerms(`${groupName(g)} ${g.description ?? ''}`, term.trim()),
-      )
-    : all
+  const canChoose = (group: OverviewGroup) => !group.is_system && !group.is_everyone
+  const candidates = groups.filter(canChoose)
+  const emptyMessage = !overview.groups.some(canChoose)
+    ? 'No groups yet. Create a group, then let it build apps.'
+    : searching
+      ? 'No matching groups are available to select. Try a different search.'
+      : 'No groups to choose from in this view. Switch group views.'
   return (
     <Note tone="neutral" heading="Who can build apps" onDismiss={onClose} dismissLabel="Close">
       {everyoneBuildsApps(overview) ? (
         <EveryoneBuilds overview={overview} />
-      ) : all.length === 0 ? (
-        'No groups yet. Create a group, then let it build apps.'
-      ) : groups.length === 0 ? (
-        'No group matches your search.'
+      ) : candidates.length === 0 ? (
+        emptyMessage
       ) : (
         <>
-          {groups.map((group) => {
+          {candidates.map((group) => {
             const on = holds(group.id)
             const name = groupName(group)
             return (

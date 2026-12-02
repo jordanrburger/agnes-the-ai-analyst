@@ -81,7 +81,7 @@ describe('appToRow', () => {
 
   it.each<[string, Partial<DataAppRow>, string | null, string]>([
     ['a published app', {}, appUrl, described],
-    ['an unpublished app', { state: 'created', reachable: false }, null, 'Not published yet'],
+    ['an unpublished app', { state: 'created', reachable: false }, null, described],
     [
       'a running app the server says does not answer',
       { state: 'running', reachable: false },
@@ -130,7 +130,7 @@ describe('visibleAsAdmin', () => {
 })
 
 describe('appInPlace', () => {
-  it('puts an app in My work for its owner and collaborators, and in Sent to me only when shared to you', () => {
+  it('puts an app in Mine for its owner and collaborators, and in Shared with me only when shared to you', () => {
     expect(appInPlace('mine', app(), 'dana')).toBe(true)
     expect(appInPlace('mine', app({ my_role: 'collaborator' }), 'olga')).toBe(true)
     expect(appInPlace('mine', app(), 'olga')).toBe(false)
@@ -145,6 +145,11 @@ describe('appMatches', () => {
   it('matches every word of a search across the name, description and owner', () => {
     expect(appMatches(app(), 'scorecard retention')).toBe(true)
     expect(appMatches(app(), 'scorecard churn')).toBe(false)
+  })
+
+  it('ignores accents on either side', () => {
+    expect(appMatches(app({ name: 'Přehled tržeb' }), 'prehled trzeb')).toBe(true)
+    expect(appMatches(app({ name: 'Prehled' }), 'přehled')).toBe(true)
   })
 })
 

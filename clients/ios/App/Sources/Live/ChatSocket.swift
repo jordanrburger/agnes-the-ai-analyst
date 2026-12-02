@@ -8,6 +8,7 @@ enum SocketEvent: Sendable {
 
 protocol WebSocketTransport: AnyObject, Sendable {
   var closeCode: Int { get }
+  var closeReason: String? { get }
   var httpStatus: Int? { get }
   func setCloseHandler(_ handler: @escaping @Sendable (Int, String?, Int?) -> Void)
   func resume()
@@ -19,7 +20,9 @@ protocol WebSocketTransport: AnyObject, Sendable {
 final class ChatSocket: @unchecked Sendable {
   static let ticketRejectedCode = 4401
   static let sessionNotFoundCode = 4404
+  static let sessionRefusedCode = 4409
   static let abnormalClosureCode = 1006
+  static let closeGraceNanoseconds: UInt64 = 300_000_000
 
   let events: AsyncStream<SocketEvent>
   private let continuation: AsyncStream<SocketEvent>.Continuation
@@ -61,10 +64,13 @@ final class ChatSocket: @unchecked Sendable {
       do {
         message = try await transport.receive()
       } catch {
+        if transport.closeCode <= 0 || transport.closeReason == nil {
+          try? await Task.sleep(nanoseconds: Self.closeGraceNanoseconds)
+        }
         let code = transport.closeCode
         finish(
-          code: code > 0 ? code : Self.abnormalClosureCode, reason: error.localizedDescription,
-          httpStatus: transport.httpStatus)
+          code: code > 0 ? code : Self.abnormalClosureCode,
+          reason: transport.closeReason ?? error.localizedDescription, httpStatus: transport.httpStatus)
         return
       }
       let data: Data
@@ -110,6 +116,13 @@ final class URLSessionSocketTransport: NSObject, WebSocketTransport, URLSessionW
 
   var closeCode: Int { task?.closeCode.rawValue ?? 0 }
 
+  var closeReason: String? { Self.text(task?.closeReason) }
+
+  static func text(_ data: Data?) -> String? {
+    guard let data, !data.isEmpty else { return nil }
+    return String(decoding: data, as: UTF8.self)
+  }
+
   var httpStatus: Int? { (task?.response as? HTTPURLResponse)?.statusCode }
 
   func setCloseHandler(_ handler: @escaping @Sendable (Int, String?, Int?) -> Void) {
@@ -147,15 +160,15 @@ final class URLSessionSocketTransport: NSObject, WebSocketTransport, URLSessionW
     _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?
   ) {
-    notifyClose(
-      code: closeCode.rawValue, reason: reason.map { String(decoding: $0, as: UTF8.self) }, status: nil)
+    notifyClose(code: closeCode.rawValue, reason: Self.text(reason), status: nil)
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     let status = (task.response as? HTTPURLResponse)?.statusCode
-    let code = (task as? URLSessionWebSocketTask)?.closeCode.rawValue ?? 0
+    let socketTask = task as? URLSessionWebSocketTask
+    let code = socketTask?.closeCode.rawValue ?? 0
     notifyClose(
-      code: code > 0 ? code : ChatSocket.abnormalClosureCode, reason: error?.localizedDescription,
-      status: status)
+      code: code > 0 ? code : ChatSocket.abnormalClosureCode,
+      reason: Self.text(socketTask?.closeReason) ?? error?.localizedDescription, status: status)
   }
 }

@@ -11,6 +11,7 @@ fire RED on three common, dangerous mistakes:
 Per the parent plan, this is the discipline that retires the
 ``system.duckdb.pre-migrate`` snapshot dance.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -65,8 +66,7 @@ def test_full_chain_roundtrip(pg_engine):
     # (the version tracker itself). Snapshot excludes it.
     inspector = sa.inspect(pg_engine)
     leftover = [
-        t for t in inspector.get_table_names(schema="public")
-        if t != "alembic_version" and not t.startswith("pg_")
+        t for t in inspector.get_table_names(schema="public") if t != "alembic_version" and not t.startswith("pg_")
     ]
     assert leftover == [], f"downgrade base left tables: {leftover}"
 
@@ -96,13 +96,26 @@ def _roundtrip_pairs() -> dict[str, str]:
     return pairs
 
 
+def _load_revisions_once(monkeypatch, cfg) -> None:
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(cfg)
+    original = ScriptDirectory.from_config
+    monkeypatch.setattr(
+        ScriptDirectory,
+        "from_config",
+        classmethod(lambda cls, config: script if config is cfg else original(config)),
+    )
+
+
 @pytest.mark.timeout(600)
-def test_pairwise_roundtrip(pg_engine):
+def test_pairwise_roundtrip(pg_engine, monkeypatch):
     from alembic import command
 
     pairs = _roundtrip_pairs()
     assert pairs, "no revision pairs found; the walk would check nothing"
     cfg = _alembic_config(str(pg_engine.url))
+    _load_revisions_once(monkeypatch, cfg)
 
     covered: list[tuple[str, str]] = []
     failures: list[str] = []
@@ -141,12 +154,8 @@ def test_pairwise_roundtrip(pg_engine):
             )
 
     if aborted_at is not None:
-        failures.append(
-            f"walk aborted at {aborted_at}; later pairs were not checked"
-        )
-    assert not failures, "pairwise round-trip failures:\n" + "\n".join(
-        f"  - {f}" for f in failures
-    )
+        failures.append(f"walk aborted at {aborted_at}; later pairs were not checked")
+    assert not failures, "pairwise round-trip failures:\n" + "\n".join(f"  - {f}" for f in failures)
     assert sorted(covered) == sorted(pairs.items()), (
         "the linear walk did not cover exactly the pairs the pairing rule defines"
     )
@@ -163,6 +172,83 @@ def test_bulk_snapshot_equals_per_table_snapshot_at_head(pg_engine):
     reference = {t: _table_snapshot(inspector, t) for t in tables}
 
     assert snapshot_schema(pg_engine) == reference
+
+
+def test_upload_description_backfill_is_selective_and_idempotent(pg_engine_at_head):
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+
+    cfg = _alembic_config(str(pg_engine_at_head.url))
+    revision = ScriptDirectory.from_config(cfg).get_revision("0699_upload_collection_labels")
+    collection_id = "col_1111111111111111"
+    orphan_id = "col_2222222222222222"
+    archive_id = "col_3333333333333333"
+    archive_name = f"Archive in collection {archive_id}"
+    legacy = f"Uploaded file sales in collection {collection_id}"
+    orphan = f"Uploaded file sales in collection {orphan_id}"
+    current = "Uploaded file sales in collection Q4 Sales"
+    oldest = f"Uploaded file in collection {collection_id}"
+    cases = [
+        ("legacy", "collection", collection_id, legacy, current),
+        (
+            "legacy_renamed",
+            "collection",
+            collection_id,
+            f"Uploaded file Sales-2024 in collection {collection_id}",
+            "Uploaded file Sales-2024 in collection Q4 Sales",
+        ),
+        (
+            "legacy_multiword",
+            "collection",
+            collection_id,
+            f"Uploaded file Sales 2024 in collection {collection_id}",
+            "Uploaded file Sales 2024 in collection Q4 Sales",
+        ),
+        (
+            "archive_legacy",
+            "collection",
+            archive_id,
+            f"Uploaded file sales in collection {archive_id}",
+            f"Uploaded file sales in collection {archive_name}",
+        ),
+        (
+            "archive_current",
+            "collection",
+            archive_id,
+            f"Uploaded file inventory in collection {archive_name}",
+            f"Uploaded file inventory in collection {archive_name}",
+        ),
+        ("oldest", "collection", collection_id, oldest, oldest),
+        ("current", "collection", collection_id, current, current),
+        ("custom", "collection", collection_id, f"{legacy} (audited)", f"{legacy} (audited)"),
+        ("other_source", "manual", collection_id, legacy, legacy),
+        ("other_collection", "collection", collection_id, orphan, orphan),
+        ("orphan", "collection", orphan_id, orphan, orphan),
+    ]
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, 'tester')"),
+            [
+                {"id": collection_id, "slug": "sales", "name": "Q4\t Sales"},
+                {"id": archive_id, "slug": "archive", "name": archive_name},
+            ],
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO table_registry (id, name, source_type, bucket, description) "
+                "VALUES (:id, :id, :source, :bucket, :description)"
+            ),
+            [
+                {"id": table_id, "source": source, "bucket": bucket, "description": description}
+                for table_id, source, bucket, description, _ in cases
+            ],
+        )
+        with Operations.context(MigrationContext.configure(conn)):
+            for _ in range(2):
+                revision.module.upgrade()
+                descriptions = dict(conn.execute(sa.text("SELECT id, description FROM table_registry")).all())
+                assert descriptions == {table_id: expected for table_id, _, _, _, expected in cases}
 
 
 def test_no_model_migration_drift(pg_engine):
@@ -187,7 +273,7 @@ def test_no_model_migration_drift(pg_engine):
     command.upgrade(cfg, "head")
 
     try:
-        from src.db_pg import Base, compare_column_type
+        from src.db_pg import Base, compare_column_type, include_schema_object
     except ImportError:
         pytest.skip("src.db_pg not present yet; drift test waits for Phase D")
         return
@@ -199,6 +285,7 @@ def test_no_model_migration_drift(pg_engine):
                 "compare_type": compare_column_type,
                 "compare_server_default": True,
                 "include_schemas": False,
+                "include_object": include_schema_object,
             },
         )
         diff = compare_metadata(mc, Base.metadata)
@@ -210,7 +297,7 @@ def test_no_model_migration_drift(pg_engine):
         "model vs migration drift detected:\n"
         + "\n".join(f"  - {d}" for d in diff_real)
         + "\nFix: either run `alembic revision --autogenerate -m '...'` or "
-          "update src/db_pg.py to match the migration."
+        "update src/db_pg.py to match the migration."
     )
 
 
@@ -225,24 +312,36 @@ def _is_alembic_table_diff(diff_entry) -> bool:
     return False
 
 
-def _section_migration():
+_SECTION_TABLE_FOLLOW_UPS = ("0634_artifact_section_templates.py", "0637_search_section_origin.py")
+
+
+def _migration_module(filename: str, name: str):
     import importlib.util
 
-    path = REPO_ROOT / "migrations" / "versions" / "0481_artifact_search_sections.py"
-    spec = importlib.util.spec_from_file_location("_section_migration_0470", path)
+    path = REPO_ROOT / "migrations" / "versions" / filename
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _section_migration():
+    return _migration_module("0481_artifact_search_sections.py", "_section_migration_0470")
 
 
 def _rebuild_section_table(engine, module) -> None:
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
+    follow_ups = [
+        _migration_module(name, f"_section_follow_up_{n}") for n, name in enumerate(_SECTION_TABLE_FOLLOW_UPS)
+    ]
     with engine.begin() as conn:
         conn.execute(sa.text("DROP TABLE artifact_search_sections"))
         with Operations.context(MigrationContext.configure(conn)):
             module.upgrade()
+            for follow_up in follow_ups:
+                follow_up.upgrade()
 
 
 def _embedding_type(engine) -> str | None:
@@ -279,11 +378,54 @@ def test_section_embedding_without_pgvector_is_real_array_and_converts_once_it_a
     assert repo.vector_enabled() is False
 
     _skip_without_pgvector(pg_engine_at_head)
+    assert repo.ensure_inline_vectors() is True
     assert repo.enable_vector() is True
     assert str(_embedding_type(pg_engine_at_head)).startswith("vector")
     assert repo.vector_enabled() is True
     with pg_engine_at_head.connect() as conn:
         assert conn.execute(sa.text("SELECT CAST('[1,2,3]' AS vector)::text")).scalar() == "[1,2,3]"
+        stored = "SELECT attstorage FROM pg_attribute WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
+        assert conn.execute(sa.text(stored)).scalar() == "m"
+
+
+@pytest.mark.parametrize(
+    ("filename", "table", "columns"),
+    [
+        ("0634_artifact_section_templates.py", "artifact_search_sections", ("template",)),
+        ("0636_outline_source_kind.py", "artifact_revision_outlines", ("source_kind", "parser_settings")),
+        (
+            "0637_search_section_origin.py",
+            "artifact_search_sections",
+            ("origin", "section_id", "section_sha256", "parser_version"),
+        ),
+    ],
+)
+def test_a_column_migration_ported_from_rnd_can_run_again_and_back_twice(pg_engine_at_head, filename, table, columns):
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    module = _migration_module(filename, f"_ported_{filename[:4]}")
+
+    def present() -> set[str]:
+        with pg_engine_at_head.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT column_name FROM information_schema.columns WHERE table_name = :t"), {"t": table}
+            )
+            return {row[0] for row in rows} & set(columns)
+
+    def run(step) -> None:
+        with pg_engine_at_head.begin() as conn:
+            with Operations.context(MigrationContext.configure(conn)):
+                step()
+
+    assert present() == set(columns)
+    run(module.upgrade)
+    assert present() == set(columns)
+    run(module.downgrade)
+    run(module.downgrade)
+    assert present() == set()
+    run(module.upgrade)
+    assert present() == set(columns)
 
 
 def test_section_embedding_is_vector_when_pgvector_is_installable(pg_engine_at_head):

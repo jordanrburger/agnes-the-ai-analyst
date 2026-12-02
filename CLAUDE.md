@@ -14,9 +14,8 @@ workspace prompt and `cli/skills/agnes-data-querying.md`, not from here.
 
 **How to use it.** Before editing an area, read the file the map below links
 for it and the rows of the [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map)
-sync-map your change touches. They are plain Markdown and apply with any
-agent; the Claude Code hook and skills are conveniences, and the checks below
-run without them. Where a rule can be enforced it lives in code or a test;
+sync-map your change touches. They apply with any agent; the Claude Code
+hook and skills are conveniences, and the checks below run without them. Where a rule can be enforced it lives in code or a test;
 prose covers only what is not enforced yet.
 
 ## Rules every code change follows
@@ -102,19 +101,18 @@ structure (a type, a guard in CI) before it becomes another rule —
     name — review · [`agnes-domain-language`](.claude/skills/agnes-domain-language/SKILL.md).
 18. **AI attribution** is the `Co-Authored-By` trailer and the Claude Code PR
     footer, nothing else — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#commits-and-attribution).
-19. **New features ship behind a rollout switch.** A change a user, admin or agent can newly
-    see or use, or that changes an existing capability, is gated by a `Switch` with
-    `purpose="rollout"`, `default=False`, an `issue` and an `introduced` date, decided before
-    the first line is written, so it reaches every instance only once it has proven itself —
-    `tests/test_switches.py` (registry fields), backlog lint F5, review (whether the feature
-    is gated) · [`CONTRIBUTING.md`](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch),
-    [`docs/feature-flags.md`](docs/feature-flags.md#lifecycle-of-a-feature-switch).
+19. **A verified feature ships enabled unless it needs a switch:** a rollout switch for staged
+    enablement, which starts off with its issue and introduction date, or a default-on kill
+    switch for rapid shutdown. One switch covers the capability's surfaces —
+    `tests/test_switches.py` (registry fields), review (operational reason and coverage) ·
+    [rollout decisions](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch),
+    [switch lifecycle](docs/feature-flags.md#lifecycle-of-a-feature-switch).
 20. **Images come only from private registries** — review ·
     [`container-images.md`](docs/container-images.md).
+21. **Nothing blocking or CPU-heavy on the event loop:** it stalls that loop; offload it —
+    partly `tests/test_event_loop_offload_guard.py`, review · [details](CONTRIBUTING.md#keep-the-event-loop-free).
 
 ## Where the rules for each area live
-
-Read the linked file before changing the area.
 
 | You are changing | Read |
 |---|---|
@@ -136,10 +134,11 @@ Read the linked file before changing the area.
 | `cli/**` | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md), [`docs/cli-library.md`](docs/cli-library.md) |
 | `tests/**` | [`CONTRIBUTING.md`](CONTRIBUTING.md#testing-conventions) |
 | `src/semantic/**`, semantic models and metrics | [`docs/semantic-layer.md`](docs/semantic-layer.md), [`semantic-layer.md`](.claude/rules/semantic-layer.md), [`semantic-layer-building`](.claude/skills/semantic-layer-building/SKILL.md) |
-| `src/session_analysis/**` | [`docs/session-analysis.md`](docs/session-analysis.md), [`session-facet-analysis.md`](.claude/rules/session-facet-analysis.md) |
+| The Brain: memory, `src/session_analysis/**`, session telemetry, what a session gets at start | [`brain.md`](.claude/rules/brain.md) |
 | `src/data_apps/**`, `services/apps_runner/**` | [`docs/architecture.md`](docs/architecture.md#hosted-data-apps), [`hosted-data-apps.md`](.claude/rules/hosted-data-apps.md) |
 | Marketplace ingestion and serving, the Library | [`docs/marketplace.md`](docs/marketplace.md), [`docs/cli-library.md`](docs/cli-library.md) |
 | LLM pricing, budgets, telemetry (`src/llm_pricing.py`, `src/observability/**`) | [`docs/observability.md`](docs/observability.md), [`llm-cost-accounting.md`](.claude/rules/llm-cost-accounting.md) |
+| A Prometheus metric, its Datadog scrape label (`app/observability/metrics.py`, `com.datadoghq.ad.checks`) | [`docs/observability.md`](docs/observability.md#publishing-a-new-metric) |
 | The analyst prompt (`config/claude_md_template.txt`, `app/initial_workspace_default/CLAUDE.md`, `cli/skills/**`) | [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map) (the template rows); analyst query rails live in `cli/skills/agnes-data-querying.md` |
 | `infra/**`, the VM startup script, release channels | [`docs/ecosystem-map.md`](docs/ecosystem-map.md) |
 | Setting up an instance for a person | [`docs/QUICKSTART.md`](docs/QUICKSTART.md#what-to-decide-first), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/ONBOARDING.md`](docs/ONBOARDING.md) |
@@ -184,31 +183,28 @@ python3 scripts/verify_syncmap.py  # seconds; the sync-map checks no test covers
 pnpm --dir web install && pnpm --dir web check  # only when web/ changed
 ```
 
-A documentation-only diff needs no lane. CI runs the smoke set and the
-impacted lane (or a stratified sample) on a PR and the full suite in the merge
-queue; a broad local run stops unless `--broad-local`, which is only for
-reproducing a CI failure. Details and what CI treats as documentation-only:
+A documentation-only diff needs no lane; a broad local run stops unless
+`--broad-local`, which is only for reproducing a CI failure. What CI runs and
+what is documentation-only:
 [`CONTRIBUTING.md`](CONTRIBUTING.md#test-lanes--what-to-run-locally-and-what-ci-runs).
 Parallel sessions: [`CONTRIBUTING.md`](CONTRIBUTING.md#parallel-worktrees).
 Running the app locally: [`docs/local-development.md`](docs/local-development.md).
 
 ## Landing a PR
 
-1. Open it ready, not draft, once the change, its changelog fragment and your
-   lane are done and the person you work for wants it shipped (unsure: leave
-   it in draft and ask); ready is what starts the automated review.
-2. Arm autofix and auto-merge (`gh pr merge <N> --merge --auto`); after every
-   push run `pr-next-step`. A push dismisses Devin's approval until Devin passes
-   the new head.
-3. Address the review comments; a clean verdict approves an organization
-   member's PR, and an outside collaborator's needs a human approval.
-4. The merge queue tests `main` + the PR and merges it; never merge `main`
-   into a PR because `main` moved.
-5. Before any PR, [resolve its ticket](CONTRIBUTING.md#pr-ticket-requirement); ask the user and wait if unknown.
-6. After merge, watch the `release.yml` run: success is `smoke-test` green and
-   `rollback-on-smoke-fail` skipped; if the rollback fired, investigate its
-   tracking issue before any further push.
+Deliver one task in one PR per repository. Combine parallel work before verifying
+the requested scenario through its real entry point: locally if that is faithful,
+else on an authorized test deployment. Fix failures in the same PR. Split delivery
+only when the next step requires deploying and verifying the prior one (name it),
+or when [Devin cannot review the diff](CONTRIBUTING.md#keep-a-pr-small-enough-for-devin).
+See the [development workflow](CONTRIBUTING.md#dev-workflow).
 
-Detail: [`CONTRIBUTING.md`](CONTRIBUTING.md#landing-a-pr--the-merge-queue-is-the-gate-not-the-review-badge),
-[`docs/RELEASING.md`](docs/RELEASING.md#landing-prs-through-the-merge-queue),
-[post-merge smoke and rollback](docs/RELEASING.md#releaseyml--auto-build-on-every-push).
+Ready, not draft, once the change, its changelog fragment and your lane are
+done and the person you work for wants it shipped (unsure: draft, and ask);
+before it, [resolve its ticket](CONTRIBUTING.md#pr-ticket-requirement). Then
+arm autofix, run `pr-next-step` per push, arm auto-merge once it
+says (after Devin), never merge `main` in just because it moved, and after
+merge watch `release.yml` until `smoke-test` is green; a fired rollback: read
+its tracking issue before any push. Every step and Devin's approval:
+[`CONTRIBUTING.md`](CONTRIBUTING.md#landing-a-pr--the-merge-queue-is-the-gate-not-the-review-badge),
+[`docs/RELEASING.md`](docs/RELEASING.md#landing-prs-through-the-merge-queue).

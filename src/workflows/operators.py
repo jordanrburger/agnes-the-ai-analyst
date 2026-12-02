@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+from urllib.parse import quote
 
 from src.workflows import rights
 from src.workflows.errors import NotEligible, WorkflowError
@@ -27,6 +28,9 @@ INSTANCE_ADMIN_OPERATIONS = (
     "start_run",
     "test_run",
     "save_version",
+    "rerun_failed",
+    "grant_job",
+    "resolve_outcome_unknown",
 )
 STOP_OPERATIONS = ("pause", "deactivate")
 DEPUTY_RESUMABLE_PAUSES = ("owner_request", "failure_threshold")
@@ -53,6 +57,16 @@ class Operator:
         return self.role in ("owner", "instance_admin")
 
 
+def instance_operations_for(principal: Any) -> list[str]:
+    from src.workflows import exposure
+
+    if exposure.is_instance_admin(principal):
+        return [operation for operation in INSTANCE_ADMIN_OPERATIONS if operation != "view"]
+    if exposure.is_instance_admin(principal, stopping=True):
+        return list(STOP_OPERATIONS)
+    return []
+
+
 def resolve_operator(
     user_id: str, artifact_id: str, operation: str, now: datetime | None = None, *, principal: Any = None
 ) -> Operator:
@@ -67,7 +81,7 @@ def resolve_operator(
         stopping = operation in STOP_OPERATIONS
         if operation in INSTANCE_ADMIN_OPERATIONS and exposure.is_instance_admin(principal, stopping=stopping):
             return Operator(user_id, artifact_id, owner, "instance_admin")
-        raise NotEligible("only an admin operates an instance workflow")
+        raise NotEligible("only an admin operates a service workflow")
     if owner is not None and user_id == owner:
         return Operator(user_id, artifact_id, owner, "owner")
     if operation not in DEPUTY_OPERATIONS:
@@ -82,16 +96,18 @@ def notify_deputy_action(operator: Operator, event_id: str | None, action: str) 
     if not operator.acting_as_deputy or event_id is None:
         return False
     from src.repositories import workflow_authority_repo
-    from src.workflows.notify import deliver
+    from src.workflows.notify import deliver, workflow_title
+    from src.workflows.readiness import person_name
 
+    title = workflow_title(operator.artifact_id)
     delivered = deliver(
         operator.owner_user_id,
         {
             "kind": "workflow_deputy_action",
-            "title": "A deputy acted on your workflow",
-            "body": action,
+            "title": f"A deputy acted on {title}" if title else "A deputy acted on your workflow",
+            "body": f"{person_name(operator.user_id)} {action}.",
             "event_key": f"workflow-deputy:{event_id}",
-            "url": f"/artifacts/{operator.artifact_id}",
+            "url": f"/workflows/{quote(operator.artifact_id, safe='')}",
             "target_type": "artifact",
             "target_id": operator.artifact_id,
         },
@@ -110,6 +126,7 @@ def pause(*, user_id: str, artifact_id: str, principal: Any = None) -> dict[str,
     result = workflow_authority_repo().pause_workflow(
         artifact_id, "owner_request", actor_user_id=user_id, instance_admin=operator.role == "instance_admin"
     )
+    _wake_runs(artifact_id)
     notify_deputy_action(
         Operator(user_id, artifact_id, operator.owner_user_id, result["role"]),
         result["event_id"],
@@ -135,12 +152,31 @@ def resume(*, user_id: str, artifact_id: str, principal: Any = None) -> dict[str
         owner_reasons=tuple(PAUSE_REASONS),
         deputy_reasons=DEPUTY_RESUMABLE_PAUSES,
     )
+    _wake_runs(artifact_id)
     notify_deputy_action(
         Operator(user_id, artifact_id, operator.owner_user_id, result["role"]),
         result["event_id"],
         "resumed the workflow",
     )
     return {"paused": False, "changed": result["changed"], "by": result["role"]}
+
+
+def _wake_runs(artifact_id: str) -> None:
+    from src.workflows.engine.jobs import wake_open_runs
+
+    try:
+        wake_open_runs(artifact_id)
+    except Exception:
+        logger.warning("workflow %s: its open runs were not woken; they notice at their next check", artifact_id)
+
+
+def pausing_deputy(artifact_id: str, paused_at: datetime) -> str | None:
+    from src.repositories import workflow_authority_repo
+
+    for event in workflow_authority_repo().deputy_events(artifact_id, 20):
+        if event["action"] == "pause" and (event.get("detail") or {}).get("changed") and event["at"] == paused_at:
+            return str(event["deputy_user_id"])
+    return None
 
 
 def set_deputy(
@@ -165,7 +201,7 @@ def set_deputy(
     if deputy_user_id == owner_user_id:
         raise InvalidDeputy("the owner does not need to be their own deputy")
     if not rights.user_is_active(deputy_user_id):
-        raise InvalidDeputy("the deputy has to be an active person")
+        raise InvalidDeputy("the deputy has to be an active person, named by email or user id")
     row = workflow_authority_repo().set_deputy(artifact_id, deputy_user_id, owner_user_id, ends_at)
     _tell_deputy(
         deputy_user_id,
@@ -209,7 +245,7 @@ def _tell_deputy(user_id: str, artifact_id: str, body: str, granted_at: str) -> 
             "title": "You were named a deputy",
             "body": body,
             "event_key": f"workflow-deputy-named:{artifact_id}:{user_id}:{granted_at}",
-            "url": f"/artifacts/{artifact_id}",
+            "url": f"/workflows/{quote(artifact_id, safe='')}",
             "target_type": "artifact",
             "target_id": artifact_id,
         },

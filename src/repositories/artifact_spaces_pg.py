@@ -181,15 +181,15 @@ class ArtifactSpacesPgRepository:
                 memberships.setdefault(member, []).append(space)
         return {"spaces": spaces, "counts": counts, "memberships": memberships}
 
-    def list_spaces(self, member_artifact_id: str) -> list[dict[str, Any]]:
+    def list_spaces(self, member_artifact_id: str, *, limit: int | None = None) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         "SELECT * FROM artifact_space_members WHERE member_artifact_id = :id "
-                        "ORDER BY created_at, space_artifact_id"
+                        "ORDER BY created_at, space_artifact_id LIMIT :limit"
                     ),
-                    {"id": member_artifact_id},
+                    {"id": member_artifact_id, "limit": limit},
                 )
                 .mappings()
                 .all()

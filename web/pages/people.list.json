@@ -1,0 +1,17 @@
+{
+  "path": "/people/list",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "People",
+    "chrome": "app",
+    "admin": false,
+    "guard": "people",
+    "sheet": true
+  },
+  "gate": {
+    "skip": "Retired: the route only redirects to /people?view=list, keeping the search. /people is gated directly."
+  }
+}

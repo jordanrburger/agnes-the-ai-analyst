@@ -36,7 +36,6 @@ _FROZEN_DUCKDB_REGISTRY_KEYS: frozenset[str] = frozenset(
         "bq_metadata_cache",
         "chat_message",
         "chat_session",
-        "chat_session_participants",
         "claude_md_template",
         "column_metadata",
         "connection_secrets",

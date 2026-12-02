@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import { detailBackFor } from '../../../bootstrap'
 import { humanError } from '../../../api/errorMessages'
-import { DetailPage } from '../../../patterns'
+import { DetailPage, LoadFailed } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { toast } from '../../../patterns/toast'
 import { memoryDomainApi } from '../../../features/memory-domain/api'
@@ -11,6 +11,8 @@ import { headerActions } from '../../../features/memory-domain/headerActions'
 import { asideSections, mainSections } from '../../../features/memory-domain/sections'
 import type { MemoryDomain } from '../../../features/memory-domain/types'
 import { itemsCount, LIBRARY_BACK } from '../../../features/memory-domain/words'
+import { brandNames } from '../../../brand'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const FALLBACK_BACK = { href: '/library?section=memory_domain', label: 'All memory' }
 
@@ -24,11 +26,11 @@ export const Route = createFileRoute('/memory/d/$slug')({
 
 function MemoryDomainRoute() {
   const { slug } = Route.useParams()
-  const { source } = Route.useSearch()
+  const { source } = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => memoryDomainApi(api), [api])
   const queryClient = useQueryClient()
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const queryKey = ['memory-domain', slug]
   const query = useQuery({ queryKey, queryFn: () => client.get(slug, source ?? 'direct') })
 
@@ -87,7 +89,7 @@ function MemoryDomainRoute() {
       aside={asideSections}
       stickyAside
       loading="Loading memory…"
-      failed={<StateView state="failed" message="Failed to load this memory domain." />}
+      failed={<LoadFailed what="this memory domain" query={query} />}
       notFound={<StateView state="not_found" message="This memory domain no longer exists." />}
     />
   )

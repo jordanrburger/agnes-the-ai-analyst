@@ -1,6 +1,9 @@
 import type { components } from '../../api/schema'
+import type { AdminAppRow } from '../admin-apps/api'
 
 export type DataAppRow = components['schemas']['DataAppOut']
+
+export type AppListApp = DataAppRow & { admin?: AdminAppRow }
 
 export interface AppOpens {
   total: number

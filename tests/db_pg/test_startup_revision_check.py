@@ -444,6 +444,173 @@ def test_ensure_repairs_a_database_stranded_by_the_0077_renumbering(pg_under_app
     assert stamped == head, "must fall through to the real chain head, not stop at the repair's stamp id"
 
 
+@pytest.mark.parametrize(
+    ("old_id", "applied"),
+    [
+        ("0635_outline_source_kind", ("0636_outline_source_kind",)),
+        ("0636_search_section_origin", ("0636_outline_source_kind", "0637_search_section_origin")),
+    ],
+)
+def test_ensure_repairs_a_database_that_applied_a_renumbered_section_revision(pg_under_app, old_id, applied):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, "0634_artifact_section_templates")
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            for revision in applied:
+                script.get_revision(revision).module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": old_id})
+
+    ensure_pg_at_head()
+
+    columns = {column["name"] for column in sa.inspect(pg_under_app).get_columns("session_facets")}
+    assert {"reconcile_version", "agnes_release"} <= columns
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
+
+
+@pytest.mark.parametrize(
+    ("old_id", "base", "skipped_tables"),
+    [
+        ("0668_search_index", "0667_facet_embeddings_per_model", ("decision_offers", "brain_conflict_comments")),
+        ("0677_search_index", "0676_brain_pages_brains", ("brain_conflict_comments",)),
+    ],
+)
+def test_ensure_boots_a_database_stamped_with_an_earlier_search_index_id(pg_under_app, old_id, base, skipped_tables):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, base)
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            script.get_revision("0678_search_index").module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": old_id})
+
+    ensure_pg_at_head()
+
+    inspector = sa.inspect(pg_under_app)
+    assert inspector.has_table("search_documents") and inspector.has_table("search_vectors")
+    assert all(inspector.has_table(table) for table in skipped_tables)
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
+
+
+@pytest.mark.parametrize(
+    ("old_id", "base", "replayed_tables"),
+    [
+        (
+            "0710_personal_agent_merged",
+            "0709_artifact_prepared_numbers",
+            ("document_source_collections", "document_reader_workbooks", "memory_signal_placements"),
+        ),
+        ("0716_personal_agent_merged", "0715_ontology_type_undo", ("memory_signal_placements",)),
+        (
+            "0717_personal_agent_merged",
+            "0716_memory_signal_placements",
+            ("account_email_changes", "account_merges"),
+        ),
+    ],
+)
+def test_ensure_boots_a_database_stamped_with_an_earlier_personal_agent_merged_id(
+    pg_under_app, old_id, base, replayed_tables
+):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, base)
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            script.get_revision("0720_personal_agent_merged").module.upgrade()
+        conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO personal_agents (user_id, agent_id, merged_agent_id) VALUES ('u1', 'ag-default', 'ag-cos')"
+            )
+        )
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": old_id})
+
+    ensure_pg_at_head()
+
+    inspector = sa.inspect(pg_under_app)
+    assert all(inspector.has_table(table) for table in replayed_tables)
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
+        binding = conn.execute(sa.text("SELECT agent_id, merged_agent_id FROM personal_agents")).one()
+    assert tuple(binding) == ("ag-default", "ag-cos")
+
+
+@pytest.mark.parametrize(
+    ("old_id", "base"),
+    [
+        ("0718_personal_agent_merged", "0717_account_merges"),
+        ("0719_personal_agent_merged", "0718_session_event_telemetry_row"),
+    ],
+)
+def test_ensure_repair_keeps_section_vectors_in_row_before_advancing_the_stamp(pg_under_app, old_id, base):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    with pg_under_app.connect() as conn:
+        if conn.execute(sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).first() is None:
+            pytest.skip("pgvector is not installed on the test Postgres server, so the storage change cannot run")
+
+    storage_sql = sa.text(
+        "SELECT attstorage FROM pg_attribute "
+        "WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
+    )
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, base)
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
+        conn.execute(
+            sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding TYPE vector USING NULL::vector")
+        )
+        conn.execute(sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding SET STORAGE EXTERNAL"))
+        with Operations.context(MigrationContext.configure(conn)):
+            script.get_revision("0720_personal_agent_merged").module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": old_id})
+    with pg_under_app.connect() as conn:
+        assert conn.execute(storage_sql).scalar() == "e"
+
+    ensure_pg_at_head()
+
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        assert conn.execute(storage_sql).scalar() == "m"
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
+
+
 def test_ensure_repair_is_idempotent_against_a_half_applied_prior_attempt(pg_under_app):
     """A crash between the repair's DDL and its re-stamp (or a manual
     operator fix applying the same DDL by hand) leaves ``ontology_drafts``
@@ -501,9 +668,7 @@ def test_repair_finishes_a_revision_with_an_existing_column_and_refuses_a_schema
     head, _prev = _head_and_prev()
     inspector = sa.inspect(pg_under_app)
     assert _current_revision(pg_under_app) == head
-    assert "arrived_note" in {c["name"] for c in inspector.get_columns("agent_tasks")}
-    assert "approval" in {c["name"] for c in inspector.get_columns("agent_exchanges")}
-    assert "ix_agent_handoffs_working" in {i["name"] for i in inspector.get_indexes("agent_handoffs")}
+    assert "approval" in {c["name"] for c in inspector.get_columns("agent_exchange_policies")}
 
     stranded = "0468_guard_stops_at_the_table"
     monkeypatch.setitem(
@@ -544,6 +709,83 @@ def test_repair_finishes_a_revision_with_an_existing_column_and_refuses_a_schema
 
     db_pg.ensure_pg_at_head()
     assert _current_revision(pg_under_app) == head
+
+
+@pytest.mark.parametrize("between", ["nothing", "pruned_before_the_check", "a_notification_before_each_count"])
+def test_repair_accepts_the_indexes_a_replayed_revision_deferred_on_a_large_table(pg_under_app, monkeypatch, between):
+    import alembic.util.pyfiles
+    import sqlalchemy as sa
+    from alembic import command
+
+    from src import db_pg
+
+    load_module_py = alembic.util.pyfiles.load_module_py
+    arrivals = iter(range(1, 100))
+
+    def load_with_a_low_inbox_push_threshold(module_id, path):
+        module = load_module_py(module_id, path)
+        if getattr(module, "revision", None) != "0642_inbox_push":
+            return module
+        if between != "a_notification_before_each_count":
+            module._LARGE_TABLE_ROW_THRESHOLD = 0
+            return module
+        module._LARGE_TABLE_ROW_THRESHOLD = 1
+        count = module._is_large
+
+        def count_after_a_notification_arrives(bind, table):
+            if table == "notifications":
+                bind.execute(
+                    sa.text(
+                        "INSERT INTO notifications (id, user_id, kind, title, event_key) "
+                        "VALUES (:id, 'inbox-user', 'mention', 'Hello', :id)"
+                    ),
+                    {"id": f"arrival-{next(arrivals)}"},
+                )
+            return count(bind, table)
+
+        module._is_large = count_after_a_notification_arrives
+        return module
+
+    monkeypatch.setattr(alembic.util.pyfiles, "load_module_py", load_with_a_low_inbox_push_threshold)
+    stranded = "0642_inbox_push_old"
+    monkeypatch.setitem(
+        db_pg.RENUMBERED_REVISION_REPAIRS,
+        stranded,
+        db_pg._RenumberedRevisionRepair(apply=("0642_inbox_push",), stamp="0642_inbox_push"),
+    )
+    command.upgrade(_alembic_config(str(pg_under_app.url)), "0641_chat_card_facts")
+    with pg_under_app.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('inbox-user', 'inbox@example.com')"))
+        if between != "a_notification_before_each_count":
+            conn.execute(
+                sa.text(
+                    "INSERT INTO notifications (id, user_id, kind, title, event_key) "
+                    "VALUES ('inbox-note', 'inbox-user', 'mention', 'Hello', 'inbox-event')"
+                )
+            )
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+    if between == "pruned_before_the_check":
+        apply_repair = db_pg._apply_renumbered_revision_repair
+
+        def apply_repair_then_prune_notifications(engine, current):
+            apply_repair(engine, current)
+            with engine.begin() as conn:
+                conn.execute(sa.text("DELETE FROM notifications"))
+
+        monkeypatch.setattr(db_pg, "_apply_renumbered_revision_repair", apply_repair_then_prune_notifications)
+
+    db_pg.ensure_pg_at_head()
+
+    head, _prev = _head_and_prev()
+    assert _current_revision(pg_under_app) == head
+    with pg_under_app.connect() as conn:
+        assert db_pg._repairs_awaiting_schema_check(conn) == []
+    inspector = sa.inspect(pg_under_app)
+    notification_indexes = {i["name"] for i in inspector.get_indexes("notifications")}
+    assert ("ix_notifications_push_pending" in notification_indexes) is (between == "a_notification_before_each_count")
+    assert {"ix_push_deliveries_notification", "ix_push_deliveries_unsummarized"} <= {
+        i["name"] for i in inspector.get_indexes("push_deliveries")
+    }
 
 
 def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair_file(
@@ -837,7 +1079,22 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
             ),
             {"payload": json.dumps({"goal": "finish"})},
         )
-        preserved = ["users", "chat_sessions", "chat_messages", "chat_turns", "jobs"]
+        preserved = {
+            "users": ["id", "email"],
+            "chat_sessions": ["id", "user_email", "surface"],
+            "chat_messages": ["id", "session_id", "role", "content"],
+            "chat_turns": [
+                "chat_id",
+                "turn_id",
+                "seq",
+                "generation",
+                "user_email",
+                "exec_state",
+                "user_message_id",
+                "admission_payload",
+            ],
+            "jobs": ["id", "kind", "payload_json", "created_at"],
+        }
         if "0498_copilot_background_runs" in branch_revisions:
             conn.execute(
                 sa.text(
@@ -861,7 +1118,32 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
                     "'background_topic', 'repair-chat', '{}', now())"
                 )
             )
-            preserved.extend(["copilot_background_runs", "agent_job_deliveries"])
+            preserved["copilot_background_runs"] = [
+                "job_id",
+                "run_id",
+                "parent_session_id",
+                "parent_turn_id",
+                "actor_user_id",
+                "agent_id",
+                "invocation_id",
+                "goal_digest",
+                "owner_gateway",
+                "owner_generation",
+                "sandbox_id",
+                "runner_pid",
+                "limits",
+                "session_ids",
+                "updates",
+            ]
+            preserved["agent_job_deliveries"] = [
+                "id",
+                "job_id",
+                "event_id",
+                "destination_type",
+                "destination_id",
+                "payload_json",
+                "next_attempt_at",
+            ]
         if "0500_llm_call_intents" in branch_revisions:
             conn.execute(
                 sa.text(
@@ -869,34 +1151,211 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
                     "VALUES ('repair-call', 'repair-chat', 'repair-parent-turn', 'auto')"
                 )
             )
-            preserved.append("llm_call_intents")
-        before = {
-            table: conn.execute(sa.text(f"SELECT to_jsonb(t) FROM {table} t")).scalars().all() for table in preserved
-        }
-        for row in before["chat_sessions"]:
-            row.update(shared_reads=None, model=None)
-        for row in before["users"]:
-            row.update(owner_group_id=None, purpose=None, own_group_id=None, job_scopes=[])
-        for row in before.get("copilot_background_runs", []):
-            row["parent_executor_kind"] = "native"
+            preserved["llm_call_intents"] = ["call_id", "session_id", "turn_id", "policy_source"]
+        before = _preserved_values(conn, preserved)
 
     ensure_pg_at_head()
     ensure_pg_at_head()
 
     with pg_under_app.connect() as conn:
-        after = {
-            table: conn.execute(sa.text(f"SELECT to_jsonb(t) FROM {table} t")).scalars().all() for table in preserved
-        }
+        after = _preserved_values(conn, preserved)
     assert after == before
     inspector = sa.inspect(pg_under_app)
     assert inspector.has_table("copilot_background_runs")
     assert inspector.has_table("artifact_spaces")
     assert not inspector.has_table("artifact_collections")
     assert inspector.has_table("data_app_user_tags")
-    assert "approval" in {c["name"] for c in inspector.get_columns("agent_exchanges")}
+    assert "approval" in {c["name"] for c in inspector.get_columns("agent_exchange_policies")}
     assert "kind" in {c["name"] for c in inspector.get_columns("home_pins")}
     assert "route_hop" in {c["name"] for c in inspector.get_columns("llm_calls")}
     assert {"user_id", "reader_binding"} <= {c["name"] for c in inspector.get_columns("artifact_visits")}
     assert _current_revision(pg_under_app) == script.get_current_head()
     assert "looks already applied" not in caplog.text
     assert "skips what already exists" not in caplog.text
+
+
+def _preserved_values(conn, columns_by_table: dict[str, list[str]]) -> dict[str, list[tuple]]:
+    import sqlalchemy as sa
+
+    return {
+        table: [tuple(row) for row in conn.execute(sa.text(f"SELECT {', '.join(columns)} FROM {table} ORDER BY 1"))]
+        for table, columns in columns_by_table.items()
+    }
+
+
+SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP = {
+    "0635_settings_change_withdrawn": "0634_artifact_section_templates",
+    "0636_settings_change_withdrawn": "0635_session_facets_rule_version",
+    "0638_settings_change_withdrawn": "0637_search_section_origin",
+    "0640_settings_change_withdrawn": "0639_artifact_wc_md_edits",
+    "0641_settings_change_withdrawn": "0640_drop_co_sessions",
+    "0642_settings_change_withdrawn": "0641_chat_card_facts",
+    "0643_settings_change_withdrawn": "0642_inbox_push",
+    "0644_settings_change_withdrawn": "0643_pkg_quality_reports",
+    "0645_settings_change_withdrawn": "0644_computer_held_profile",
+    "0646_settings_change_withdrawn": "0645_session_facets_brain_use",
+    "0647_settings_change_withdrawn": "0646_artifact_data_approvals",
+    "0648_settings_change_withdrawn": "0647_cq_recertified_notices",
+    "0650_settings_change_withdrawn": "0649_ops_llm_user_daily_filter",
+    "0651_settings_change_withdrawn": "0650_artifact_certified_locks",
+    "0658_settings_change_withdrawn": "0657_claims_file_corpus_index",
+    "0659_settings_change_withdrawn": "0658_user_agent_listings",
+    "0660_settings_change_withdrawn": "0659_mcp_oauth_rejected_at",
+    "0661_settings_change_withdrawn": "0660_query_input_fingerprints",
+    "0662_settings_change_withdrawn": "0661_agent_task_outside_origin",
+    "0663_settings_change_withdrawn": "0662_artifact_vectors",
+    "0664_settings_change_withdrawn": "0663_chat_admin_changes",
+    "0665_settings_change_withdrawn": "0664_revoke_orphan_credentials",
+}
+
+
+def _settings_change_withdrawn_old_stamps() -> list[str]:
+    on_disk = {path.stem for path in (REPO_ROOT / "migrations" / "renumbered").glob("*_settings_change_withdrawn.json")}
+    return sorted(on_disk | set(SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP))
+
+
+@pytest.mark.parametrize("old_stamp", _settings_change_withdrawn_old_stamps())
+def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_renumbered(pg_under_app, old_stamp):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
+    from tests.db_pg._schema_replay import drop_public
+
+    assert old_stamp in RENUMBERED_REVISION_REPAIRS, f"{old_stamp} was published; keep its repair map"
+    assert old_stamp in SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP, f"pin the revision {old_stamp} was built on"
+    base_revision = SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP[old_stamp]
+    stamp = RENUMBERED_REVISION_REPAIRS[old_stamp]["stamp"]
+    cfg = _alembic_config(str(pg_under_app.url))
+    script = ScriptDirectory.from_config(cfg)
+    command.upgrade(cfg, base_revision)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            script.get_revision(stamp).module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :old"), {"old": old_stamp})
+    withdrawal_objects_before = _settings_change_withdrawal_objects(pg_under_app)
+    assert _missing_withdrawal_objects(withdrawal_objects_before) == []
+
+    ensure_pg_at_head()
+
+    repaired_schema = _public_schema(pg_under_app)
+    assert _settings_change_withdrawal_objects(pg_under_app) == withdrawal_objects_before
+    head = script.get_current_head()
+    assert stamp in {r.revision for r in script.iterate_revisions(head, base_revision)}
+    assert _current_revision(pg_under_app) == head
+    drop_public(pg_under_app)
+    command.upgrade(cfg, "head")
+    assert _schema_drift(repaired_schema, _public_schema(pg_under_app)) == {}
+
+
+SETTINGS_CHANGE_WITHDRAWAL_OBJECTS = {
+    "ck_agent_settings_changes_status": ("pg_constraint", "conname", "pg_get_constraintdef(oid)", "'withdrawn'"),
+    "ix_agent_settings_changes_session": ("pg_class", "relname", "pg_get_indexdef(oid)", "(session_id, created_at)"),
+}
+
+
+def _settings_change_withdrawal_objects(engine) -> dict[str, tuple]:
+    import sqlalchemy as sa
+
+    with engine.connect() as conn:
+        return {
+            name: tuple(
+                conn.execute(
+                    sa.text(f"SELECT oid, {definition} FROM {catalog} WHERE {name_column} = :name"), {"name": name}
+                ).one_or_none()
+                or (None, None)
+            )
+            for name, (catalog, name_column, definition, _) in SETTINGS_CHANGE_WITHDRAWAL_OBJECTS.items()
+        }
+
+
+def _missing_withdrawal_objects(objects: dict[str, tuple]) -> list[str]:
+    return [
+        name
+        for name, (oid, definition) in objects.items()
+        if oid is None or SETTINGS_CHANGE_WITHDRAWAL_OBJECTS[name][3] not in definition
+    ]
+
+
+_PUBLIC_SCHEMA_QUERIES = {
+    "extensions": "SELECT extname FROM pg_extension",
+    "tables": (
+        "SELECT c.relname, c.relkind, c.relpersistence, c.relrowsecurity, c.relforcerowsecurity,"
+        " pg_get_partkeydef(c.oid), pg_get_expr(c.relpartbound, c.oid) FROM pg_class c"
+        " JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'f')"
+    ),
+    "columns": (
+        "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,"
+        " pg_get_expr(d.adbin, d.adrelid), a.attidentity, a.attgenerated, co.collname"
+        " FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum"
+        " LEFT JOIN pg_collation co ON co.oid = a.attcollation"
+        " WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'f', 'v', 'm')"
+    ),
+    "constraints": (
+        "SELECT cl.relname, co.conname, pg_get_constraintdef(co.oid) FROM pg_constraint co"
+        " JOIN pg_class cl ON cl.oid = co.conrelid JOIN pg_namespace n ON n.oid = co.connamespace"
+        " WHERE n.nspname = 'public'"
+    ),
+    "indexes": (
+        "SELECT t.relname, i.relname, pg_get_indexdef(i.oid) FROM pg_index x"
+        " JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid"
+        " JOIN pg_namespace n ON n.oid = i.relnamespace WHERE n.nspname = 'public'"
+    ),
+    "views": (
+        "SELECT c.relname, c.relkind, pg_get_viewdef(c.oid, true) FROM pg_class c"
+        " JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('v', 'm')"
+    ),
+    "sequences": (
+        "SELECT sequencename, data_type::text, start_value, min_value, max_value, increment_by, cycle, cache_size"
+        " FROM pg_sequences WHERE schemaname = 'public'"
+    ),
+    "functions": (
+        "SELECT p.proname, pg_get_function_identity_arguments(p.oid), pg_get_functiondef(p.oid) FROM pg_proc p"
+        " JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.prokind IN ('f', 'p')"
+    ),
+    "aggregates": (
+        "SELECT p.proname, pg_get_function_identity_arguments(p.oid) FROM pg_proc p"
+        " JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.prokind = 'a'"
+    ),
+    "triggers": (
+        "SELECT c.relname, t.tgname, pg_get_triggerdef(t.oid, true), t.tgenabled FROM pg_trigger t"
+        " JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " WHERE n.nspname = 'public' AND NOT t.tgisinternal"
+    ),
+    "types": (
+        "SELECT t.typname, t.typtype, format_type(t.typbasetype, t.typtypmod), t.typnotnull, t.typdefault,"
+        " (SELECT array_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid)::text,"
+        " (SELECT array_agg(pg_get_constraintdef(k.oid) ORDER BY k.conname) FROM pg_constraint k"
+        " WHERE k.contypid = t.oid)::text"
+        " FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace"
+        " WHERE n.nspname = 'public' AND t.typtype IN ('e', 'd')"
+    ),
+    "policies": (
+        "SELECT tablename, policyname, permissive, roles::text, cmd, qual, with_check"
+        " FROM pg_policies WHERE schemaname = 'public'"
+    ),
+}
+
+
+def _public_schema(engine) -> dict[str, set[tuple]]:
+    import sqlalchemy as sa
+
+    with engine.connect() as conn:
+        return {
+            kind: {tuple(row) for row in conn.execute(sa.text(query))} for kind, query in _PUBLIC_SCHEMA_QUERIES.items()
+        }
+
+
+def _schema_drift(repaired: dict[str, set[tuple]], fresh: dict[str, set[tuple]]) -> dict[str, dict[str, list]]:
+    return {
+        kind: {
+            "missing_after_repair": sorted(fresh[kind] - repaired[kind], key=repr),
+            "only_after_repair": sorted(repaired[kind] - fresh[kind], key=repr),
+        }
+        for kind in fresh
+        if fresh[kind] != repaired[kind]
+    }

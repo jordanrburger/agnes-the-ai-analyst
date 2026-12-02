@@ -23,7 +23,7 @@ def chat(monkeypatch):
     state = SimpleNamespace(
         available=True,
         claims={"sub": "u1", "chat_session_id": "s1", "scope": "mcp-oauth", "typ": "session"},
-        session=SimpleNamespace(id="s1", agent_id="a1", is_co_session=False, memory_off=False, profile=None),
+        session=SimpleNamespace(id="s1", agent_id="a1", memory_off=False, profile=None),
         agent={
             "id": "a1",
             "owner_user_id": "u1",
@@ -135,6 +135,45 @@ def test_an_organization_call_with_a_line_writes_a_pending_note_and_no_signal(ch
     assert stored[0][1]["status"] == "pending"
 
 
+def test_under_brain_autopilot_a_fact_for_everyone_goes_to_the_brain_with_no_choice(chat, monkeypatch):
+    import app.api.agent_memory as am
+    import src.corporate_memory.explicit_capture as ec
+    import src.repositories as repos
+
+    erased: list[str] = []
+    handed: list[tuple] = []
+
+    class Notes:
+        def get(self, _id, *, reader):
+            return {"id": _id, "status": "pending"}
+
+        def erase(self, _id, *, reader):
+            erased.append(_id)
+
+    def suggest(**kw):
+        handed.append((kw["note"]["id"], kw["user_id"], kw["content"]))
+        if kw["note"]["id"] == "m-refused":
+            raise ec.SuggestRefused(429, "memory_rate_limited")
+        return {"id": "sig-1"}
+
+    written = {"id": "m-new", "status": "pending", "replaces": None, "scope": "organization"}
+    monkeypatch.setattr(um, "brain_decides_alone", lambda: True)
+    monkeypatch.setattr(um, "_write", lambda **kw: dict(written))
+    monkeypatch.setattr(um, "log_safe", lambda **kw: None)
+    monkeypatch.setattr(repos, "memory_notes_repo", lambda: Notes())
+    monkeypatch.setattr(ec, "suggest_memory_note", suggest)
+    monkeypatch.setattr(am, "current_memory_config", lambda: None)
+
+    out = um.remember_from_chat("Bearer t", content="Our fiscal year starts in July.", scope="organization")
+    assert (out["status"], out["signal_id"]) == ("suggested", "sig-1")
+    assert handed == [("m-new", "u1", None)]
+    assert out["message"] == um.AUTOPILOT_ORGANIZATION_MESSAGE
+
+    written["id"] = "m-refused"
+    refused = um.remember_from_chat("Bearer t", content="Our fiscal year starts in July.", scope="organization")
+    assert refused == {"ok": False, "code": "memory_rate_limited"} and erased == ["m-refused"]
+
+
 def test_a_personal_call_reports_whether_the_line_may_offer_suggest(chat, monkeypatch):
     _real_write(monkeypatch, capture_on=False)
     out = um.remember_from_chat("Bearer t", content="Report volumes in hectolitres.")
@@ -182,12 +221,10 @@ def test_the_organization_tool_call_never_takes_provenance_from_arguments():
         (lambda s: s.claims.pop("sub"), "not_a_chat_session"),
         (lambda s: s.claims.update(typ="agent_session"), "not_a_chat_session"),
         (lambda s: s.claims.update(chat_session_id="unknown"), "not_a_chat_session"),
-        (lambda s: setattr(s.session, "is_co_session", True), "not_a_chat_session"),
         (lambda s: setattr(s.session, "agent_id", None), "not_your_notebook"),
         (lambda s: s.agent.update(owner_user_id="someone-else"), "not_your_notebook"),
         (lambda s: s.agent.update(is_default=False), "not_your_notebook"),
         (lambda s: s.agent.update(deleted_at="2026-01-01"), "not_your_notebook"),
-        (lambda s: s.claims.update(typ="co_session"), "not_a_chat_session"),
         (lambda s: setattr(s.session, "profile", "agent-builder"), "not_your_notebook"),
         (lambda s: setattr(s, "may_chat", False), "chat_not_granted"),
         (lambda s: setattr(s.session, "memory_off", True), "memory_off_for_session"),
@@ -291,10 +328,16 @@ def test_real_claims_are_empty_when_the_user_is_not_resolved(real_claims):
 
 
 def test_real_claims_are_empty_for_a_restricted_principal(real_claims):
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
     real_claims.resolved = (
-        SessionPrincipal(session_id="s1", participant_user_ids=[], participant_emails=[], intersection={}),
+        AgentPrincipal(
+            session_id="s1",
+            agent_id="agent-restricted",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            intersection={},
+        ),
         None,
     )
     assert um._token_claims("Bearer t") == {}

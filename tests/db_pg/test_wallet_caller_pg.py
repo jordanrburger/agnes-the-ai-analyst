@@ -165,14 +165,7 @@ def test_resolver_identity_per_credential_kind(env):
 
 
 def test_unresolved_identities_are_refused(env):
-    import sqlalchemy as sa
-
-    from src.repositories import chat_session_repo
-
     no_agent = _session("uc", agent_id=None)
-    co = _session("uc")
-    with chat_session_repo()._engine.begin() as conn:
-        conn.execute(sa.text("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = :id"), {"id": co})
     other = _session("ua")
 
     def token(session_id):
@@ -184,7 +177,6 @@ def test_unresolved_identities_are_refused(env):
         r = _get(env, token(session_id))
         assert r.status_code == 403, (session_id, r.text)
         assert r.json()["detail"]["code"] == "caller_unresolved"
-    assert _get(env, token(co)).status_code == 401
     bridge = mint_mcp_oauth_token("uc", "uc@test.com", chat_session_id=other)
     r = _get(env, bridge)
     assert r.status_code == 403 and r.json()["detail"]["code"] == "caller_unresolved"

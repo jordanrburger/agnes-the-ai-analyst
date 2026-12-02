@@ -43,9 +43,29 @@ GENERIC_CAPABILITY_MODULES = (
 
 ALLOWED_FILES: dict[str, str] = {
     "tests/test_platform_genericity_guard.py": "this guard names the words it forbids",
+    "tests/brand_copy_ratchet_baseline.json": "generated list of file paths, some of them Power BI modules",
     "docs/power-bi-access-inventory.md": "Power BI access inventory, a Power BI feature by design",
     "scripts/pbi_access_inventory.py": "Power BI access inventory runbook script",
     "tests/test_pbi_access_inventory.py": "tests of the Power BI access inventory",
+    "src/semantic/powerbi_*.py": "native Power BI model import into the semantic layer (TEAG-1720)",
+    "src/semantic/adapters/powerbi_*.py": "adapters that read Power BI models (TEAG-1720)",
+    "src/semantic/adapters/__init__.py": "registers the Power BI model adapters",
+    "src/semantic_context.py": "names Power BI where a model's definition-only expressions are described",
+    "tests/test_powerbi_*.py": "tests of the Power BI model import",
+    "tests/db_pg/test_powerbi_source_sync.py": "admin API regression for Power BI model import",
+    "tests/test_semantic_ossie_0_3.py": "Ossie 0.3 tests use a Power BI model as the example",
+    "tests/test_semantic_adapters.py": "lists the Power BI adapters among the adapters",
+    "app/api/mcp/foundation_tools.py": "tool help names imported Power BI models",
+    "app/api/server_config_layout.py": "labels the semantic-layer switch that gates Power BI model import",
+    "app/switches.py": "describes the switch that gates Power BI model import",
+    "cli/commands/admin_semantic.py": "command help names the Power BI model formats",
+    "docs/feature-flags.md": "documents the switch that gates Power BI model import",
+    "docs/semantic-layer.md": "documents Power BI model import",
+    "app/user_docs/metrics-and-definitions.md": "user documentation of Power BI model import",
+    "web/src/features/semantic-sources/CreateSourcePanel.tsx": "the Power BI model formats of a new semantic source",
+    "web/src/routes/admin/semantic-sources.tsx": "shows the Power BI formats when the switch is on",
+    "changelog.d/*.md": "changelog fragments are transient: every release cut consumes them into CHANGELOG.md",
+    "tests/suite_cpu_exceptions/1720-test_powerbi_*.json": "cost exceptions naming the Power BI import tests",
     "tests/fixtures/*": "recorded API payloads, among them a Power BI scan for the inventory",
     "src/ingest/convert.py": "names .pbix among the formats document conversion skips",
     "connectors/sharepoint/crawler.py": "names .pbix among the file types the crawler meets",
@@ -77,6 +97,9 @@ ALLOWED_LINES: dict[tuple[str, str], str] = {
     ("app/auth/group_write_policy.py", '"microsoft_managed_readonly",'): "provider table of sync origins",
     ("app/auth/group_write_policy.py", '"Microsoft Entra ID group sync",'): "provider table of sync origins",
     ("app/auth/group_write_policy.py", '"the Entra admin center",'): "provider table of sync origins",
+    ("app/services/semantic_model_overview.py", "src.semantic.powerbi_context import import_notes"): (
+        "reads the import notes stored by the Power BI model import (TEAG-1720)"
+    ),
 }
 
 

@@ -31,7 +31,7 @@ SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$")
 # `${DATA_DIR}/apps/<slug>` — so for slug "git" those two are the same path, and
 # `_rmtree_config_dir` deleting "this app's config" would take every other
 # app's git history with it.
-RESERVED_SLUGS = frozenset({"detail", "git"})
+RESERVED_SLUGS = frozenset({"detail", "git", "view"})
 LIVE_BRANCH = "agnes-live"
 #: The bridge a hosted app's container joins. It is `internal: true`, so the
 #: container has NO default route: what it can reach is what is attached to
@@ -74,11 +74,53 @@ _DEFAULT_PIDS_LIMIT = 512
 #: image and extend this list from what actually fails.
 _READ_ONLY_TMPFS = {"/tmp": "", "/app": ""}
 
+_JOB_GIT_HELPER = r"""#!/usr/bin/env python3
+import json
+import sys
+from urllib.parse import unquote, urlsplit
+
+if len(sys.argv) != 2 or sys.argv[1] != "get":
+    raise SystemExit(0)
+config = json.load(open("/data/config.json"))["dataApp"]["git"]
+url = urlsplit(config["repository"])
+fields = dict(line.rstrip("\n").split("=", 1) for line in sys.stdin if "=" in line)
+if fields.get("protocol") != url.scheme or fields.get("host") != url.netloc.rsplit("@", 1)[-1]:
+    raise SystemExit(0)
+username = config.get("username") or unquote(url.username or "")
+password = config.get("#password") or unquote(url.password or "")
+print("username=" + username)
+print("password=" + password)
+"""
+
+_JOB_CLONE_SCRIPT = r"""import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+from urllib.parse import urlsplit, urlunsplit
+
+sha = os.environ["AGNES_JOB_SHA"]
+if not re.fullmatch(r"[0-9a-f]{40}", sha):
+    raise SystemExit("A job requires the deployed commit hash")
+config = json.load(open("/data/config.json"))["dataApp"]["git"]
+url = urlsplit(config["repository"])
+clean = urlunsplit(url._replace(netloc=url.netloc.rsplit("@", 1)[-1]))
+with tempfile.TemporaryDirectory(prefix="agnes-job-git-") as directory:
+    helper = Path(directory) / "credential.py"
+    helper.write_text(__CREDENTIAL_HELPER__)
+    helper.chmod(0o700)
+    git = ["git", "-c", "credential.helper=", "-c", "credential.helper=!" + str(helper)]
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    subprocess.run([*git, "clone", "--no-checkout", "--", clean, "/app"], env=env, check=True)
+    subprocess.run([*git, "-C", "/app", "checkout", "--detach", sha], env=env, check=True)
+""".replace("__CREDENTIAL_HELPER__", repr(_JOB_GIT_HELPER))
+
 JOB_BOOTSTRAP = (
     "set -Eeuo pipefail\n"
     "source /usr/local/keboola/functions.sh\n"
     "export_secrets /data/config.json\n"
-    "/usr/local/keboola/hooks/bootstrap-app.sh\n"
+    "python3 - <<'AGNES_JOB_CLONE'\n" + _JOB_CLONE_SCRIPT + "AGNES_JOB_CLONE\n"
     "if [ -f /app/keboola-config/setup.sh ]; then\n"
     "  chmod +x /app/keboola-config/setup.sh\n"
     "  (cd /app && /app/keboola-config/setup.sh)\n"
@@ -209,7 +251,17 @@ def job_config_dir(data_dir: str, run_id: str) -> str:
     return f"{data_dir}/apps/{JOBS_CONFIG_SUBDIR}/{run_id}"
 
 
-def build_job_spec(app_row: dict, job: Mapping[str, Any], *, run_id: str, defaults: dict, data_dir: str) -> dict:
+def build_job_spec(
+    app_row: dict,
+    job: Mapping[str, Any],
+    *,
+    run_id: str,
+    defaults: dict,
+    data_dir: str,
+    params: Mapping[str, Any] | None = None,
+) -> dict:
+    from src.workflows.param_schema import FILE_ENV, FILE_PATH, env_for
+
     web = build_container_spec(app_row, defaults=defaults, data_dir=data_dir)
     slug = app_row["slug"]
     shared = ("image", "network", "internal_network", "cache_volume", "mem_limit", "cpus", "pids_limit")
@@ -226,8 +278,11 @@ def build_job_spec(app_row: dict, job: Mapping[str, Any], *, run_id: str, defaul
         "env": {
             "PYTHONUNBUFFERED": "1",
             **web["env"],
+            **env_for(params or {}),
+            FILE_ENV: FILE_PATH,
             "AGNES_JOB_NAME": str(job["name"]),
             "AGNES_JOB_RUN_ID": run_id,
+            "AGNES_JOB_SHA": str(job["sha"]),
             "AGNES_JOB_COMMAND": str(job["command"]),
         },
         "entrypoint": [
@@ -260,6 +315,8 @@ def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dic
     # Which mode the app runs in — `viewer` means the proxy also sends
     # `X-Agnes-Viewer-Token` and the app should query with it.
     env["AGNES_DATA_IDENTITY"] = data_identity_of(app_row)
+    env["AGNES_RUN_MODE"] = "draft" if app_row.get("is_draft") else "live"
+    env.pop("KBC_APP_MODE", None)
     env.update(egress_env(defaults))
     image = defaults["runtime_image"]
     if app_row.get("runtime_tag"):

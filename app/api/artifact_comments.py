@@ -126,6 +126,26 @@ def _with_urls(row: dict, pub: dict, svc: Any) -> dict:
     return out
 
 
+def _stale_anchors(svc: Any, pub: dict, threads: list[dict]) -> dict[str, bool]:
+    groups: dict[str | None, list[dict]] = {}
+    for row in threads:
+        if row.get("selector"):
+            page = row.get("page_id")
+            groups.setdefault(None if page in (None, "home") else page, []).append(row)
+    stale: dict[str, bool] = {}
+    for page_id, rows in groups.items():
+        revision = (svc.repo.get(pub["id"]) or pub).get("head_version") if page_id is None else None
+        try:
+            found = svc.anchor_resolutions(pub["id"], page_id, revision, rows)
+        except ArtifactError:
+            continue
+        for row in rows:
+            seen = (found or {}).get(str(row["id"]))
+            if seen is not None:
+                stale[row["id"]] = seen["state"] != "found"
+    return stale
+
+
 @router.get("/by-share/{share_id}", response_model=ArtifactByShareResponse, response_model_exclude_unset=True)
 def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """``{id, share_id, title, status, head_version, url}`` for the artifact
@@ -140,6 +160,99 @@ def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: 
         "status": pub.get("status"),
         "head_version": pub.get("head_version"),
         "url": svc.reader_urls(pub).get("url"),
+        "share_url": svc.reader_urls(pub).get("share_url"),
+    }
+
+
+@router.get("/by-code/{words}", response_model=ArtifactByShareResponse, response_model_exclude_unset=True)
+async def resolve_link_words(
+    request: Request,
+    words: str,
+    origin: str | None = None,
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> Any:
+    """``{id, share_id, title, status, head_version, url, share_url}`` for the
+    artifact a readable link (``https://<main host>/a/<words>``) points at,
+    only when the caller may read it. Draws from the same slowdown as the
+    link itself; a slowed-down caller gets ``429`` with ``Retry-After``.
+
+    ``origin`` is the link's own ``scheme://host``. A link of another
+    instance answers ``404`` with ``other_instance_link`` rather than
+    resolving the same four words here; the caller cannot always tell,
+    because a chat sandbox reaches this server through a loopback relay."""
+    from starlette.concurrency import run_in_threadpool
+
+    from app.artifacts import link_throttle
+
+    own = await run_in_threadpool(_own_origin) if origin is not None else ""
+    if origin is not None and (not own or _safe_origin(origin) != own):
+        return JSONResponse(
+            {
+                "detail": {
+                    "error": "other_instance_link",
+                    "message": f"{origin} is not a readable link of this Agnes instance ({own or 'no public URL set'})",
+                }
+            },
+            status_code=404,
+        )
+    if not await link_throttle.admit(request, user):
+        return JSONResponse(
+            {"detail": {"error": "too_many_requests"}},
+            status_code=429,
+            headers={"Retry-After": str(link_throttle.RETRY_AFTER_S)},
+        )
+    body = await run_in_threadpool(_resolve_link_words, words, user, svc)
+    if origin is not None:
+        body["origin_checked"] = True
+    return body
+
+
+def _own_origin() -> str:
+    from app.auth.public_url import shareable_origin
+
+    return _safe_origin(shareable_origin() or "")
+
+
+def _safe_origin(value: str) -> str:
+    from src.artifacts.refs import link_origin
+
+    try:
+        return link_origin(value)
+    except ValueError:
+        return ""
+
+
+def _link_words_level(user: Any, pub: dict) -> str | None:
+    level = access.effective_level(user, pub)
+    if level is not None or pub.get("head_version") is None:
+        return level
+    return access.agent_read_level(user, pub, str(pub["share_id"]))
+
+
+def _resolve_link_words(words: str, user: Any, svc: Any) -> dict:
+    from src.artifacts.link_words import normalize
+
+    canonical = normalize(words)
+    pub = svc.repo.get_by_link_words(canonical) if canonical else None
+    readable = pub is not None and pub.get("status") != "trashed" and _link_words_level(user, pub) is not None
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.read",
+        resource=str(pub["id"]) if pub is not None and readable else "artifact_link",
+        params={"via": "readable_link_api", "found": readable},
+    )
+    if pub is None or not readable:
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    urls = svc.reader_urls(pub)
+    return {
+        "id": pub["id"],
+        "share_id": pub["share_id"],
+        "title": pub.get("title"),
+        "status": pub.get("status"),
+        "head_version": pub.get("head_version"),
+        "url": urls.get("url"),
+        "share_url": urls.get("share_url"),
     }
 
 
@@ -176,7 +289,14 @@ def list_comments(
     from app.artifacts.reader_auth import space_reader_enabled
 
     uid = human_id(user)
-    out["data"] = [_with_urls(_with_mine(row, uid), pub, svc) for row in out["data"]]
+    stale = _stale_anchors(svc, pub, out["data"])
+    out["data"] = [
+        {
+            **_with_urls(_with_mine(row, uid), pub, svc),
+            **({"anchor_stale": stale[row["id"]]} if row["id"] in stale else {}),
+        }
+        for row in out["data"]
+    ]
     out["page_passages"] = bool(knowledge_enabled() and space_reader_enabled())
     from src.artifacts.guests import guest_visibility
 

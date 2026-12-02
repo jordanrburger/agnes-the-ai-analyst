@@ -26,8 +26,42 @@ but no new run starts (runs already running still finish and are recorded).
   less than 5 minutes apart), or `manual` (only started by hand).
 - `timeout_s`: 30 to 21600, default 3600. The run is stopped when it is
   reached and recorded as `timed_out` (exit code 124).
+- `params` (optional): the params a run passes to the job, see below.
 - At most 20 jobs; any other key, or any invalid entry, refuses the whole
   file.
+
+## Params
+
+A job may declare `params`, a map of param name to type in the shorthand a
+workflow uses for form fields:
+
+```json
+{"name": "sync", "command": "python sync.py", "schedule": "manual",
+ "params": {
+   "dry_run?": {"type": "bool", "help": "Report the changes, write nothing."},
+   "mode": ["full", "delta"],
+   "since?": "date",
+   "tables?": ["string"]
+ }}
+```
+
+- Names are `[a-z][a-z0-9_]{0,31}`; a name ending in `?` is optional.
+- Types: `string`, `int`, `number`, `bool`, `date` (`YYYY-MM-DD`), a list of
+  words to choose one of (`["full", "delta"]`), a list (`["string"]`) or an
+  object (`{"rows": "int"}`). `any` is refused.
+- `{"type": ..., "help": "..."}` adds one line of help, shown in the run
+  form and in the workflow editor.
+- At most 20 params. A job with a schedule other than `manual` may only have
+  optional params (`job_params_required_on_schedule`), because a scheduled
+  run passes none. A bad declaration refuses the file (`job_params_invalid`).
+
+A run gets the params it was started with in `/data/params.json` (a JSON
+object, `{}` when there are none; the path is also in
+`AGNES_JOB_PARAMS_FILE`) and as `AGNES_JOB_PARAM_<NAME>` variables: text,
+words and dates as written, `true`/`false`, numbers, lists and objects as
+JSON. An optional param the run did not get has no variable, so read it
+with a default. Params are not secret: the run's history shows them; keep
+credentials in the app's secrets.
 
 Every prod deploy reads the file at the version it deploys and replaces the
 app's jobs with it; a rollback restores the jobs of the version it rolls back
@@ -64,9 +98,11 @@ The app still needs its web entrypoint (`keboola-config/nginx` and
 
 ## Running and reading
 
-- `data_app_job_run(slug, job)` / `agnes app jobs run <slug> <job> --wait`
-  starts one now (`409 data_app_job_running` while one runs, `409
-  data_app_not_running` while the app is stopped or failed).
+- `data_app_job_run(slug, job, params)` / `agnes app jobs run <slug> <job>
+  --param NAME=VALUE --wait` starts one now (`409 data_app_job_running` while
+  one runs, `409 data_app_not_running` while the app is stopped or failed,
+  `422 data_app_job_params_invalid` when the params do not fit the job's).
+  An instance workflow passes them in its `app.run_job` step under `params`.
 - `data_app_jobs_list(slug)` lists the jobs with their last run;
   `data_app_job_runs(slug, job)` lists the last runs, and with `run_id` it
   returns one run with `log_tail` (the last 64 KiB it printed).

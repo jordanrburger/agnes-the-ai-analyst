@@ -11,16 +11,18 @@ from urllib.parse import urlencode, urlsplit
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from app.api._plain_name import server_plain_name
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, require_person_credential, require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ANCESTOR_TOKEN_IDS_CLAIM, lineage_claims
 from app.coordination.factory import coordination, resolve_backend_name
 from app.instance_config import get_public_url, get_value
+from cli.elevation import MAX_ELEVATION_MINUTES, MIN_ELEVATION_MINUTES
 from src.audit_helpers import log_safe
-from src.repositories import access_token_repo, audit_repo
+from src.repositories import access_token_repo
 from src.repositories.cli_auth_codes import CliAuthCodeRepository
 
 router = APIRouter(prefix="/cli/auth", tags=["cli-auth"])
@@ -39,6 +41,9 @@ MAX_RESCOPE_ANCESTORS_CEILING = 32
 _CLI_AUTH_KV_PREFIX = "cli-auth:"
 
 _PKCE_KEY_PREFIX = "pkce-s256:"
+_ELEVATION_KEY_PREFIX = "elevate-s256:"
+ELEVATION_MODES = ("browser", "self", "off")
+DEFAULT_ELEVATION_MODE = "browser"
 _RAW_CODE_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 _CHALLENGE_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 _VERIFIER_RE = re.compile(r"[A-Za-z0-9._~-]{43,128}")
@@ -54,6 +59,48 @@ def _plain_code_key(code: str) -> str:
 
 def _pkce_code_key(challenge: str, code: str) -> str:
     return _PKCE_KEY_PREFIX + hashlib.sha256(f"{challenge}:{code}".encode()).hexdigest()
+
+
+def _elevation_code_key(challenge: str, code: str, minutes: int) -> str:
+    return _ELEVATION_KEY_PREFIX + hashlib.sha256(f"{challenge}:{code}:{minutes}".encode()).hexdigest()
+
+
+def elevation_mode() -> str:
+    raw = get_value("auth", "cli_elevation", default=DEFAULT_ELEVATION_MODE)
+    if raw is False:
+        return "off"
+    return raw if raw in ELEVATION_MODES else DEFAULT_ELEVATION_MODE
+
+
+def max_elevation_minutes() -> int:
+    raw = get_value("auth", "cli_elevation_max_minutes", default=MAX_ELEVATION_MINUTES)
+    if isinstance(raw, bool):
+        return MAX_ELEVATION_MINUTES
+    try:
+        limit = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return MAX_ELEVATION_MINUTES
+    return min(max(limit, MIN_ELEVATION_MINUTES), MAX_ELEVATION_MINUTES)
+
+
+def _elevation_refusal(code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=403, detail={"code": code, "message": message})
+
+
+def _check_elevation_allowed(minutes: int | None) -> str:
+    mode = elevation_mode()
+    if mode == "off":
+        raise _elevation_refusal(
+            "elevation_disabled",
+            "Admin elevation from the CLI is turned off on this server. Use a browser session for admin work.",
+        )
+    limit = max_elevation_minutes()
+    if minutes is not None and minutes > limit:
+        raise _elevation_refusal(
+            "elevation_too_long",
+            f"This server allows an elevation of at most {limit} minutes. Ask for {limit} or fewer.",
+        )
+    return mode
 
 
 def _challenge_for_verifier(verifier: str) -> str:
@@ -209,6 +256,7 @@ class AuthorizeLoopbackRequest(BaseModel):
     state: str
     code_challenge: str | None = None
     code_challenge_method: str | None = None
+    elevate_minutes: int | None = Field(default=None, ge=MIN_ELEVATION_MINUTES, le=MAX_ELEVATION_MINUTES)
 
 
 class AuthorizeLoopbackResponse(BaseModel):
@@ -233,12 +281,21 @@ def confirm(
         raise HTTPException(status_code=400, detail="a PKCE S256 code_challenge is required")
 
     raw_code = secrets.token_urlsafe(32)
-    _create_cli_auth_code(conn, _pkce_code_key(challenge, raw_code), user["id"], user["email"])
+    minutes = payload.elevate_minutes
+    if minutes is not None:
+        if payload.port is None:
+            raise HTTPException(status_code=400, detail="an elevation is confirmed only for the CLI")
+        require_admin(user=user, conn=conn)
+        _check_elevation_allowed(minutes)
+        code_key = _elevation_code_key(challenge, raw_code, minutes)
+    else:
+        code_key = _pkce_code_key(challenge, raw_code)
+    _create_cli_auth_code(conn, code_key, user["id"], user["email"])
     log_safe(
         user_id=user["id"],
         action="cli_auth.code_issued",
         resource="cli_auth",
-        params={"port": payload.port, "redirect": payload.redirect, "pkce": True},
+        params={"port": payload.port, "redirect": payload.redirect, "pkce": True, "elevate_minutes": minutes},
     )
     query = urlencode({"code": raw_code, "state": payload.state, "iss": _issuer(request)})
     return AuthorizeLoopbackResponse(redirect_url=f"{callback}?{query}")
@@ -290,7 +347,7 @@ async def exchange(
 
     user_id = claimed["user_id"]
     email = claimed["email"]
-    name = (payload.name or "Agnes CLI").strip()[:80] or "Agnes CLI"
+    name = server_plain_name(payload.name or "", 80) or "Agnes CLI"
 
     # Mint a PAT exactly as POST /auth/tokens does (typ=pat, jti=token_id,
     # token_hash for the defense-in-depth check in verify_token).
@@ -335,11 +392,31 @@ async def exchange(
     )
 
 
+class RescopeSurfaceRequest(BaseModel):
+    ttl_minutes: int | None = Field(default=None, ge=MIN_ELEVATION_MINUTES, le=MAX_ELEVATION_MINUTES)
+    code: str | None = None
+    code_verifier: str | None = None
+
+
+def _claim_elevation_code(conn, body: RescopeSurfaceRequest, user: dict) -> bool:
+    if body.code is None and body.code_verifier is None:
+        return False
+    invalid = HTTPException(status_code=400, detail="elevation confirmation invalid or expired")
+    code, verifier, minutes = body.code or "", body.code_verifier or "", body.ttl_minutes
+    if minutes is None or not _RAW_CODE_RE.fullmatch(code) or not _VERIFIER_RE.fullmatch(verifier):
+        raise invalid
+    claimed = _consume_cli_auth_code(conn, _elevation_code_key(_challenge_for_verifier(verifier), code, minutes))
+    if not claimed or claimed["user_id"] != user["id"]:
+        raise invalid
+    return True
+
+
 class RescopeSurfaceResponse(BaseModel):
     token: str
     email: str
     surface: str
     expires_at: str | None
+    token_id: str | None = None
 
 
 def max_rescope_ancestors() -> int:
@@ -358,8 +435,9 @@ def max_rescope_ancestors() -> int:
     response_model=RescopeSurfaceResponse,
     dependencies=[Depends(require_person_credential)],
 )
-async def rescope_surface(
+def rescope_surface(
     request: Request,
+    body: RescopeSurfaceRequest | None = None,
     user=Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -372,7 +450,7 @@ async def rescope_surface(
     token instead. Requirements, both re-checked server-side per request:
 
     - Admin-group membership NOW — ``Depends(require_admin)`` (which also
-      hard-denies agent/co-session principals before any admin lookup). A
+      hard-denies agent principals before any admin lookup). A
       later demotion doesn't matter: enforcement in ``src/rbac.py``
       requires admin AND surface=all at every read, so a demoted owner's
       'all' PAT reads as stack anyway.
@@ -384,6 +462,17 @@ async def rescope_surface(
     yank credentials out from under the very `agnes init` run that is
     still using it; both tokens are the same user, listed side by side in
     /auth/tokens with their surface).
+
+    ``ttl_minutes`` (5 to 1440) mints a short elevation instead of the
+    90-day token: ``agnes auth elevate`` asks for one hour and keeps the
+    caller's stack PAT for when it expires.
+
+    ``auth.cli_elevation`` decides who confirms. ``browser`` (default) needs
+    the ``code`` and ``code_verifier`` from a ``POST /cli/auth/start`` the
+    caller approved in a browser session for the same ``ttl_minutes``;
+    ``self`` mints without it; ``off`` refuses. A request without
+    ``ttl_minutes`` (``agnes init --as-admin``) needs ``self``.
+    ``auth.cli_elevation_max_minutes`` caps ``ttl_minutes``.
     """
     caller = getattr(request.state, "token_payload", None) or {}
     lineage = lineage_claims(caller)
@@ -397,9 +486,19 @@ async def rescope_surface(
             ),
         )
 
+    ttl_minutes = body.ttl_minutes if body is not None else None
+    mode = _check_elevation_allowed(ttl_minutes)
+    confirmed = body is not None and _claim_elevation_code(conn, body, user)
+    if mode == "browser" and not confirmed:
+        raise _elevation_refusal(
+            "elevation_needs_browser",
+            "This server confirms admin elevation in the browser. Run `agnes auth elevate` and approve it there.",
+        )
+
     token_id = str(uuid.uuid4())
     now = datetime.now(UTC)
-    expires_at = now + timedelta(days=_PAT_TTL_DAYS)
+    lifetime = timedelta(minutes=ttl_minutes) if ttl_minutes is not None else timedelta(days=_PAT_TTL_DAYS)
+    expires_at = now + lifetime
     if isinstance(caller.get("exp"), int):
         expires_at = min(expires_at, datetime.fromtimestamp(caller["exp"], UTC))
     jwt_token = create_access_token(
@@ -413,24 +512,22 @@ async def rescope_surface(
     access_token_repo().create(
         id=token_id,
         user_id=user["id"],
-        name="Agnes CLI (--as-admin)",
+        name=f"Agnes CLI (elevated, {ttl_minutes} min)" if ttl_minutes is not None else "Agnes CLI (--as-admin)",
         token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
         prefix=token_id.replace("-", "")[:8],
         expires_at=expires_at,
         surface="all",
     )
-    try:
-        audit_repo().log(
-            user_id=user["id"],
-            action="cli_auth.surface_rescoped",
-            resource=f"token:{token_id}",
-            params={"surface": "all"},
-        )
-    except Exception:
-        pass
+    log_safe(
+        user_id=user["id"],
+        action="cli_auth.surface_rescoped",
+        resource=f"token:{token_id}",
+        params={"surface": "all", "ttl_minutes": ttl_minutes, "confirmed": "browser" if confirmed else "self"},
+    )
     return RescopeSurfaceResponse(
         token=jwt_token,
         email=user.get("email", ""),
         surface="all",
         expires_at=str(expires_at),
+        token_id=token_id,
     )

@@ -94,12 +94,6 @@ Postgres and Caddy still come from their own public images.
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for full server setup instructions.
 
-Running the kai-agent chat engine beside the stack? Put
-`LLM_MODEL_NAME=claude-opus-5-5` (and `claude-haiku-5-5` for
-`TITLE_MODEL_NAME` / `SUGGESTIONS_MODEL_NAME`) in the engine's environment;
-unset, the engine falls back to an older model of its own. See
-[DEPLOYMENT.md](DEPLOYMENT.md) → *Cloud-chat host requirements*.
-
 ### Legacy fallback: single-file DuckDB (existing installs)
 
 Existing instances that predate the Postgres default keep running app-state

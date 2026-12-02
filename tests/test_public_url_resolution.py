@@ -98,3 +98,49 @@ def test_bind_prompt_is_absolute_when_public_url_set(fresh_env, monkeypatch):
 
     msg = bind_prompt(get_public_url(), "123456")
     assert "https://agnes.example.com/slack/bind?code=123456" in msg
+
+
+@pytest.mark.parametrize(
+    ("env", "yaml_url", "expected"),
+    [
+        (
+            {"PUBLIC_URL": "https://env.example.com/", "SERVER_URL": "https://pin.example.com"},
+            "https://yaml.example.com",
+            "https://env.example.com",
+        ),
+        ({"SERVER_URL": "https://pin.example.com"}, "https://yaml.example.com/", "https://yaml.example.com"),
+        (
+            {"AGNES_BASE_URL": "https://base.example.com/", "SERVER_URL": "https://pin.example.com"},
+            "",
+            "https://base.example.com",
+        ),
+        ({"SERVER_URL": "https://pin.example.com/"}, "", "https://pin.example.com"),
+        ({}, "", "http://proxy-host:8000"),
+        ({"PUBLIC_URL": "agnes.example.com"}, "", "http://proxy-host:8000"),
+        ({"PUBLIC_URL": "agnes.example.com"}, "https://yaml.example.com", "https://yaml.example.com"),
+        (
+            {"AGNES_BASE_URL": "agnes.example.com:8000", "SERVER_URL": "https://pin.example.com"},
+            "",
+            "https://pin.example.com",
+        ),
+        ({"PUBLIC_URL": "https://env.example.com/agnes/?x=1#top"}, "", "https://env.example.com/agnes"),
+    ],
+)
+def test_report_links_use_the_instance_public_url(fresh_env, monkeypatch, env, yaml_url, expected):
+    from pathlib import Path
+
+    from starlette.requests import Request
+
+    from app.api.issues import _public_base_url
+
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    if yaml_url:
+        state = Path(fresh_env) / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "instance.yaml").write_text(f"server:\n  public_url: {yaml_url}\n")
+    request = Request(
+        {"type": "http", "scheme": "http", "server": ("proxy-host", 8000), "path": "/", "headers": [], "root_path": ""}
+    )
+
+    assert _public_base_url(request) == expected

@@ -11,6 +11,7 @@ Cover:
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import patch
 
 import pytest
@@ -19,7 +20,7 @@ pytest.importorskip("mcp", reason="mcp SDK not installed")
 
 from mcp.server.mcpserver import MCPServer
 
-from cli.mcp._dynamic_passthrough import register_passthrough_tools
+from cli.mcp._dynamic_passthrough import register_passthrough_rows, register_passthrough_tools
 
 
 def _fresh_mcp() -> MCPServer:
@@ -117,10 +118,7 @@ def test_registered_kwargs_fallback_for_unsafe_prop_names():
     with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=_sample_tool_list()):
         with patch("cli.mcp._dynamic_passthrough.api_post_json", side_effect=_fake_post):
             register_passthrough_tools(mcp_inst)
-            tool = mcp_inst._tool_manager.get_tool("test-upstream.weird")
-            # Invoke with a non-identifier key — must go through the
-            # kwargs wrapper and forward as-is.
-            tool.fn(**{"some-thing": "x"})
+            asyncio.run(mcp_inst.call_tool("test-upstream.weird", {"some-thing": "x"}))
 
     assert posted == [
         (
@@ -128,6 +126,21 @@ def test_registered_kwargs_fallback_for_unsafe_prop_names():
             {"arguments": {"some-thing": "x"}, "for_model": True},
         )
     ]
+
+
+def test_a_tool_without_a_stored_schema_takes_and_forwards_any_argument():
+    mcp_inst = _fresh_mcp()
+    posted = []
+    row = {"tool_id": "s.bare", "source_name": "s", "exposed_name": "bare", "input_schema": None}
+
+    with patch(
+        "cli.mcp._dynamic_passthrough.api_post_json", side_effect=lambda path, payload: posted.append(payload) or {}
+    ):
+        register_passthrough_rows(mcp_inst, [row])
+        asyncio.run(mcp_inst.call_tool("s.bare", {"branch_id": "123", "limit": 5}))
+
+    assert mcp_inst._tool_manager.get_tool("s.bare").parameters == {"type": "object", "additionalProperties": True}
+    assert posted == [{"arguments": {"branch_id": "123", "limit": 5}, "for_model": True}]
 
 
 def _noarg_tool_list():

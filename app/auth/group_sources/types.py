@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from src.directory.sync import ListedUser, ListingError
+
 
 @dataclass(frozen=True)
 class ExternalGroup:
@@ -12,6 +14,9 @@ class ExternalGroup:
 @dataclass(frozen=True)
 class Groups:
     groups: tuple[ExternalGroup, ...]
+    person: ListedUser | None = None
+    person_error: ListingError | None = None
+    person_age: float = 0.0
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0664_revoke_orphan_credentials",
+    "0665_table_profile_owner"
+  ],
+  "stamp": "0666_settings_change_withdrawn"
+}

@@ -1,4 +1,4 @@
-import type { FlowEdgeSpec, FlowLane, FlowNodeSpec, FlowStatus } from '../flowLayout'
+import type { FlowEdgeSpec, FlowLane, FlowNodeSpec, FlowProblem, FlowStatus } from '../flowLayout'
 
 export const NODES: FlowNodeSpec[] = [
   {
@@ -65,6 +65,8 @@ export const NODES: FlowNodeSpec[] = [
     logo: 'Linear',
     title: 'Comment',
     detail: 'linear.create_comment',
+    note: 'Approved by: Reviewer agent',
+    noteTarget: 'right~approval',
     parent: 'fan',
     openable: true,
   },
@@ -111,10 +113,10 @@ export const RUN: Record<string, FlowStatus> = {
 }
 
 export const LANES: FlowLane[] = [
-  { id: 'people', label: 'People' },
-  { id: 'agents', label: 'Agents' },
-  { id: 'checks', label: 'Checks' },
-  { id: 'actions', label: 'Actions' },
+  { id: 'people', label: 'People', color: 'violet', glyph: 'person' },
+  { id: 'agents', label: 'Agents', color: 'navy', glyph: 'agent' },
+  { id: 'checks', label: 'Checks', color: 'amber', glyph: 'decision' },
+  { id: 'actions', label: 'Actions', color: 'slate', glyph: 'action' },
 ]
 
 const LANE_OF: Record<string, string> = {
@@ -132,153 +134,192 @@ export const LANED_NODES: FlowNodeSpec[] = NODES.map((node) => ({
   lane: LANE_OF[node.id],
 }))
 
-const step = (
-  id: string,
-  lane: string | undefined,
-  extra: Partial<FlowNodeSpec> = {},
-): FlowNodeSpec => ({
+const plus = (id: string, title: string): FlowNodeSpec => ({
   id,
-  shape: 'card',
-  tone: 'agent',
-  glyph: 'agent',
-  title: id,
-  lane,
+  shape: 'slot',
+  tone: 'flow',
+  glyph: 'add',
+  title,
+})
+
+const laned = (id: string, extra: Partial<FlowNodeSpec> = {}): FlowNodeSpec => ({
+  ...(LANED_NODES.find((node) => node.id === id) as FlowNodeSpec),
   ...extra,
 })
 
-export const SPLIT_NODES: FlowNodeSpec[] = [
-  step('start', 'people', { tone: 'trigger', glyph: 'start' }),
-  step('plan', 'agents'),
-  step('split', undefined, {
-    shape: 'group',
-    tone: 'flow',
-    glyph: 'fork',
-    detail: 'at the same time',
-  }),
-  step('ask-owner', 'people', { parent: 'split', tone: 'person', glyph: 'person' }),
-  step('check-risk', 'checks', { parent: 'split', shape: 'pill', tone: 'flow', glyph: 'decision' }),
-  step('notify-team', 'actions', { parent: 'split', tone: 'action', glyph: 'action' }),
-  step('retry', undefined, {
-    shape: 'group',
-    tone: 'flow',
-    glyph: 'repeat',
-    detail: 'repeat up to 3 times',
-  }),
-  step('draft', 'agents', { parent: 'retry' }),
-  step('publish', 'actions', { parent: 'retry', tone: 'action', glyph: 'action' }),
-  step('stop', undefined, { shape: 'end', tone: 'flow', glyph: 'end' }),
+export const EDIT_NODES: FlowNodeSpec[] = [
+  laned('start', { openable: true }),
+  laned('read'),
+  laned('decide'),
+  laned('ask'),
+  plus('add-ask', 'Add a step after “Ask”'),
+  laned('fan', { openable: true }),
+  laned('left'),
+  laned('right'),
+  laned('gate'),
+  laned('notify'),
+  plus('add-notify', 'Add a step after “Notify”'),
+  laned('end'),
 ]
 
-export const SPLIT_EDGES: FlowEdgeSpec[] = [
-  { from: 'start', to: 'plan' },
-  { from: 'plan', to: 'split' },
-  { from: 'split', to: 'retry' },
-  { from: 'draft', to: 'publish', label: 'approved' },
-  { from: 'retry', to: 'stop', label: 'when done' },
+const at = (id: string, label: string) => ({ insert: { id, label } })
+
+export const EDIT_EDGES: FlowEdgeSpec[] = [
+  { from: 'start', to: 'read', ...at('add-start', 'Add a step at the start') },
+  { from: 'read', to: 'decide', ...at('add-read', 'Add a step after “Read”') },
+  {
+    from: 'decide',
+    to: 'ask',
+    label: 'problem',
+    ...at('add-problem', 'Add a step at the start of “problem” in “Decide”'),
+  },
+  { from: 'decide', to: 'end', label: 'otherwise' },
+  { from: 'ask', to: 'add-ask' },
+  { from: 'add-ask', to: 'fan', ...at('add-decide', 'Add a step after “Decide”') },
+  { from: 'fan', to: 'gate', ...at('add-fan', 'Add a step after “Fan out”') },
+  { from: 'gate', to: 'notify' },
+  { from: 'notify', to: 'add-notify' },
 ]
 
-export const NESTED_NODES: FlowNodeSpec[] = [
-  step('start', 'people', { tone: 'trigger', glyph: 'start' }),
-  step('outer', undefined, {
-    shape: 'group',
-    tone: 'flow',
-    glyph: 'fork',
-    detail: 'at the same time',
-  }),
-  step('inner', undefined, {
-    shape: 'group',
-    tone: 'flow',
-    glyph: 'repeat',
-    detail: 'repeat up to 2 times',
-    parent: 'outer',
-  }),
-  step('work', 'agents', { parent: 'inner' }),
-  step('after', 'actions', { tone: 'action', glyph: 'action' }),
+export const EDIT_PROBLEMS: Record<string, FlowProblem> = {
+  notify: { count: 2, label: '2 problems' },
+}
+
+const LONG_STEPS: [string, string, Partial<FlowNodeSpec>][] = [
+  ['Skip repeats', 'checks', { tone: 'flow', glyph: 'check', kindLabel: 'Check' }],
+  ['Read the ticket', 'agents', { kindLabel: 'Agent' }],
+  ['Rate severity', 'agents', { kindLabel: 'Agent' }],
+  ['Confirm it is urgent', 'people', { tone: 'person', glyph: 'person', kindLabel: 'Person step' }],
+  ['Look up the account', 'agents', { kindLabel: 'Agent' }],
+  ['Find similar tickets', 'agents', { kindLabel: 'Agent' }],
+  ['Draft the reply', 'agents', { kindLabel: 'Agent' }],
+  [
+    'Approve the reply',
+    'people',
+    { shape: 'gate', tone: 'person', glyph: 'approval', kindLabel: 'Approval' },
+  ],
+  ['Post the reply', 'actions', { tone: 'action', glyph: 'action', kindLabel: 'Linear' }],
+  ['Tell the owners', 'actions', { tone: 'action', glyph: 'message', kindLabel: 'Slack' }],
 ]
 
-export const NESTED_EDGES: FlowEdgeSpec[] = [
-  { from: 'start', to: 'outer' },
-  { from: 'outer', to: 'after' },
+export const LONG_NODES: FlowNodeSpec[] = [
+  {
+    id: 'start',
+    shape: 'card',
+    tone: 'trigger',
+    glyph: 'schedule',
+    kindLabel: 'Starts',
+    title: 'Every hour',
+  },
+  ...LONG_STEPS.map(([title, lane, extra], index) => ({
+    id: `s${index}`,
+    shape: 'card' as const,
+    tone: 'agent' as const,
+    glyph: 'agent' as const,
+    title,
+    lane,
+    ...extra,
+  })),
 ]
 
-export const SIBLING_NODES: FlowNodeSpec[] = [
-  step('src', 'agents'),
-  step('g', undefined, { shape: 'group', tone: 'flow', glyph: 'fork' }),
-  step('a', 'agents', { parent: 'g' }),
-  step('b', 'agents', { parent: 'g' }),
-  step('h', undefined, { shape: 'group', tone: 'flow', glyph: 'fork' }),
-  step('c', 'agents', { parent: 'h' }),
-  step('out', 'actions', { tone: 'action', glyph: 'action' }),
-]
-
-export const SIBLING_EDGES: FlowEdgeSpec[] = [
-  { from: 'src', to: 'g' },
-  { from: 'src', to: 'h' },
-  { from: 'a', to: 'b' },
-  { from: 'g', to: 'out' },
-  { from: 'h', to: 'out' },
-]
-
-export const PARALLEL_NODES: FlowNodeSpec[] = [step('p', 'agents'), step('q', 'checks')]
-
-export const PARALLEL_EDGES: FlowEdgeSpec[] = [
-  { from: 'p', to: 'q', label: 'yes' },
-  { from: 'p', to: 'q', label: 'no' },
-]
-
-export const CYCLE_NODES: FlowNodeSpec[] = [
-  step('x', 'people'),
-  step('g', undefined, { shape: 'group', tone: 'flow', glyph: 'repeat' }),
-  step('a', 'agents', { parent: 'g' }),
-  step('b', 'actions', { parent: 'g', tone: 'action', glyph: 'action' }),
-  step('y', 'checks'),
-]
-
-export const CYCLE_EDGES: FlowEdgeSpec[] = [
-  { from: 'x', to: 'g' },
-  { from: 'g', to: 'y' },
-  { from: 'a', to: 'b' },
-  { from: 'b', to: 'a', label: 'again' },
-]
-
-const CASE_LANES = ['people', 'agents', 'checks', 'actions', 'agents', 'actions']
-
-export const SWITCH_NODES: FlowNodeSpec[] = [
-  step('sw', 'checks', { shape: 'pill', tone: 'flow', glyph: 'decision' }),
-  ...CASE_LANES.map((lane, i) => step(`case-${i + 1}`, lane)),
-]
-
-export const SWITCH_EDGES: FlowEdgeSpec[] = CASE_LANES.map((_, i) => ({
-  from: 'sw',
-  to: `case-${i + 1}`,
-  label: `When the priority is ${i + 1}`,
+export const LONG_EDGES: FlowEdgeSpec[] = LONG_NODES.slice(1).map((node, index) => ({
+  from: (LONG_NODES[index] as FlowNodeSpec).id,
+  to: node.id,
 }))
 
-export const FANOUT_NODES: FlowNodeSpec[] = [
-  step('g', undefined, { shape: 'group', tone: 'flow', glyph: 'fork' }),
-  step('a', 'agents', { parent: 'g' }),
-  step('b', 'actions', { tone: 'action', glyph: 'action' }),
-  step('c', 'people', { tone: 'person', glyph: 'person' }),
+export const LONG_RUN: Record<string, FlowStatus> = {
+  start: { tone: 'stopped', label: 'Finished', finished: true },
+  s0: { tone: 'stopped', label: 'Finished', finished: true },
+  s1: { tone: 'stopped', label: 'Finished', finished: true },
+  s2: { tone: 'stopped', label: 'Finished', finished: true },
+  s3: { tone: 'stopped', label: 'Finished', finished: true },
+  s4: { tone: 'stopped', label: 'Finished', finished: true },
+  s5: { tone: 'stopped', label: 'Finished', finished: true },
+  s6: { tone: 'running', label: 'Running' },
+}
+
+const query = (id: string, extra: Partial<FlowNodeSpec>): FlowNodeSpec => ({
+  id,
+  shape: 'card',
+  tone: 'action',
+  glyph: 'database',
+  kindLabel: 'Agnes data',
+  title: 'Compare cloud costs with last week',
+  detail: 'Run a fixed query',
+  lane: 'actions',
+  openable: true,
+  ...extra,
+})
+
+export const LONG_TEXT_NODES: FlowNodeSpec[] = [
+  query('fits', {}),
+  query('long-kind', {
+    glyph: 'app',
+    kindLabel: 'Agnes data app job',
+    title: 'Compare cloud costs with last week across every region and every team',
+    detail: 'Run a fixed query against the finance warehouse every Monday morning',
+  }),
+  query('one-word', { title: 'Comparecloudcostswithlastweekacrosseveryregionandteam' }),
 ]
 
-export const FANOUT_EDGES: FlowEdgeSpec[] = [
-  { from: 'g', to: 'b', label: 'yes' },
-  { from: 'g', to: 'c', label: 'no' },
+export const LONG_TEXT_EDGES: FlowEdgeSpec[] = [
+  { from: 'fits', to: 'long-kind' },
+  { from: 'long-kind', to: 'one-word' },
 ]
 
-export const TERMINAL_FORK_NODES: FlowNodeSpec[] = [
-  step('start', 'people', { shape: 'pill', tone: 'flow', glyph: 'decision' }),
-  step('ask', 'people', { tone: 'person', glyph: 'person' }),
-  step('route', 'checks', { shape: 'pill', tone: 'flow', glyph: 'decision' }),
-  step('both', undefined, { shape: 'group', tone: 'flow', glyph: 'fork' }),
-  step('invoices', 'actions', { parent: 'both', tone: 'action', glyph: 'action' }),
-  step('customers', 'actions', { parent: 'both', tone: 'action', glyph: 'action' }),
-  step('end', undefined, { shape: 'end', tone: 'flow', glyph: 'end' }),
+export const DECISION_NODES: FlowNodeSpec[] = [
+  {
+    id: 'start',
+    shape: 'card',
+    tone: 'trigger',
+    glyph: 'schedule',
+    kindLabel: 'Starts',
+    title: 'Every Monday',
+  },
+  query('read', { title: 'Read open invoices', lane: 'actions' }),
+  {
+    id: 'judge',
+    shape: 'card',
+    tone: 'agent',
+    glyph: 'agent',
+    kindLabel: 'Agent',
+    title: 'Rate each account',
+    lane: 'agents',
+  },
+  {
+    id: 'route',
+    shape: 'pill',
+    tone: 'flow',
+    glyph: 'decision',
+    title: 'How many open invoices?',
+    lane: 'checks',
+  },
+  {
+    id: 'many',
+    shape: 'card',
+    tone: 'person',
+    glyph: 'person',
+    kindLabel: 'Person step',
+    title: 'Call the account owner',
+    lane: 'people',
+  },
+  {
+    id: 'few',
+    shape: 'card',
+    tone: 'action',
+    glyph: 'message',
+    kindLabel: 'Slack',
+    title: 'Post a reminder',
+    lane: 'actions',
+  },
+  { id: 'end', shape: 'end', tone: 'flow', glyph: 'end', title: 'End' },
 ]
 
-export const TERMINAL_FORK_EDGES: FlowEdgeSpec[] = [
-  { from: 'start', to: 'ask' },
-  { from: 'ask', to: 'route' },
+export const DECISION_EDGES: FlowEdgeSpec[] = [
+  { from: 'start', to: 'read' },
+  { from: 'read', to: 'judge' },
+  { from: 'judge', to: 'route' },
+  { from: 'route', to: 'many', label: 'Account: open invoice count is more than 10' },
+  { from: 'route', to: 'few', label: 'Account: open invoice count is less than 10' },
   { from: 'route', to: 'end', label: 'otherwise' },
-  { from: 'route', to: 'both', label: 'Ask: verdict is yes' },
 ]

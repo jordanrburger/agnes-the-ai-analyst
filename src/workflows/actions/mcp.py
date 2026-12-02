@@ -8,13 +8,15 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from src.workflows.actions.errors import ActionBlocked
 
 CALL_TIMEOUT_SECONDS = 60
 TRANSPORT_GRACE_SECONDS = 5
 MAX_IN_FLIGHT_CALLS = 8
+MAX_REPLY_BYTES = 524_288
+NUL = "\x00"
 
 _pool_lock = threading.Lock()
 _pool: ThreadPoolExecutor | None = None
@@ -30,7 +32,11 @@ def _call_pool() -> ThreadPoolExecutor:
 
 
 class NotSent(Exception):
-    pass
+    outcome: Literal["rejected", "not_sent"] = "rejected"
+
+
+class ConnectorBusy(NotSent):
+    outcome: Literal["rejected", "not_sent"] = "not_sent"
 
 
 class UpstreamError(RuntimeError):
@@ -44,6 +50,18 @@ class McpReply:
     is_error: bool
     error_text: str | None
     digest: str
+    too_large: bool = False
+    response_bytes: int | None = None
+
+
+def without_nul(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.replace(NUL, "")
+    if isinstance(value, dict):
+        return {without_nul(key): without_nul(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [without_nul(item) for item in value]
+    return value
 
 
 def _call(
@@ -52,6 +70,7 @@ def _call(
     arguments: dict[str, Any],
     subject_user_id: str | None,
     recheck: Callable[[], None] | None = None,
+    max_reply_bytes: int | None = None,
 ) -> Any:
     from connectors.mcp.client import call_tool_async
 
@@ -64,7 +83,9 @@ def _call(
         extra["before_call"] = before_call
     return asyncio.run(
         asyncio.wait_for(
-            call_tool_async(source, tool, arguments, caller_user_id=subject_user_id, **extra),
+            call_tool_async(
+                source, tool, arguments, caller_user_id=subject_user_id, max_text_bytes=max_reply_bytes, **extra
+            ),
             timeout=CALL_TIMEOUT_SECONDS + TRANSPORT_GRACE_SECONDS,
         )
     )
@@ -90,13 +111,15 @@ def call_connected_tool(
     *,
     subject_user_id: str | None,
     recheck: Callable[[], None] | None = None,
+    max_reply_bytes: int | None = None,
 ) -> McpReply:
     from connectors.mcp.client import PerUserCredentialUnavailable, ReaderCredentialRequired
 
     call_args: tuple[Any, ...] = (source, tool, arguments, subject_user_id)
     if recheck is not None:
         call_args += (recheck,)
-    future = _call_pool().submit(_call, *call_args)
+    capped = {"max_reply_bytes": max_reply_bytes} if max_reply_bytes is not None else {}
+    future = _call_pool().submit(_call, *call_args, **capped)
     failure: str | None = None
     not_sent = False
     timed_out = False
@@ -117,22 +140,29 @@ def call_connected_tool(
     except Exception as exc:  # noqa: BLE001
         failure = _diagnosis(exc)
     if busy:
-        raise NotSent("the connector is busy, so the call was not sent")
+        raise ConnectorBusy("the connector is busy, so the call was not sent")
     if not_sent:
         raise NotSent(f"no usable credential for {source.get('name') or source.get('id')}")
     if timed_out:
         raise TimeoutError(f"{tool} did not answer within {CALL_TIMEOUT_SECONDS} seconds")
     if failure is not None:
         raise UpstreamError(f"the connected source failed: {failure}")
-    text = getattr(result, "text", "") or ""
-    data = getattr(result, "data", None)
+    text = without_nul(getattr(result, "text", "") or "")
+    data = without_nul(getattr(result, "data", None))
+    too_large = bool(getattr(result, "too_large", False))
+    size = getattr(result, "response_bytes", None)
     body = json.dumps(data, sort_keys=True, default=str) if data is not None else text
+    if too_large:
+        body = f"too_large:{size}"
+    error_text = getattr(result, "error_text", None)
     return McpReply(
         data=data,
         text=text,
         is_error=bool(getattr(result, "is_error", False)),
-        error_text=getattr(result, "error_text", None),
+        error_text=without_nul(error_text) if isinstance(error_text, str) else None,
         digest="sha256:" + hashlib.sha256(body.encode("utf-8")).hexdigest(),
+        too_large=too_large,
+        response_bytes=size if isinstance(size, int) else None,
     )
 
 

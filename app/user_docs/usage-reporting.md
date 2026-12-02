@@ -70,11 +70,26 @@ receiver can tell instances apart.
   made while {{ brand }} chat is answering carries the id of that answer, so a
   tool call can be matched to the answer it was part of.
 
+**Home**
+
+- You open Home, and which layout it shows. Opening it again within the same
+  quarter of an hour (for example 10:00 to 10:15) counts once.
+- You open a number or a Waiting on you item from Home, and its kind from a
+  fixed list (for example a metric, a check, an approval or a finding). Its
+  title and value are never recorded.
+- You pin a number to Home or unpin it, and which metric or artifact it is.
+
+Administrators see these counted on the [Adoption](/admin/adoption) page under
+**Home**: how many people opened Home, how many of them opened something from
+it, what they opened and how many numbers were pinned or unpinned, and for each
+person the days they opened Home and how many items they opened from it. The
+page names people the same way its other tables do. Opening an item counts;
+approving or answering it right on Home is not counted separately.
+
 **Data access**
 
-- When an administrator has turned on refusal reporting, a table refused to you
-  on a query, a catalog read, a snapshot or a data download is recorded: why
-  (the table is in no data package, its package is not granted to you, it is in
+- A table refused to you on a query, a catalog read, a snapshot or a data
+  download is recorded: why (the table is in no data package, its package is not granted to you, it is in
   a package you can add, it is an internal table, it was retired, an agent's
   scope does not include it, or the name matches no table), which next step was
   offered, how many packages
@@ -108,11 +123,10 @@ a service account or an agent acting on its own never makes anyone active.
   because they can compute the same one; it keeps the address itself out of the
   record.
 - **No reach beyond the receiver.** Events go only to the address your
-  administrators entered, over HTTPS, and nowhere else. Maintainer access is a
-  separate, optional feature that sends no events: the operator reads
-  operating numbers from the instance. The ops export is another one: it
-  writes those operating numbers, not events, to a Storage bucket once a day
-  (see [Ops export](/documentation/ops-export)). See
+  administrators entered, over HTTPS, and nowhere else. When no address is
+  entered and the ops export is on, they go to the table `agnes_event` in its
+  Storage bucket instead, unless administrators turned that off (see
+  [Ops export](/documentation/ops-export)). See
   [Privacy and your data](/documentation/privacy-and-your-data).
 
 Your administrators can go further. With `include_person` switched off, no

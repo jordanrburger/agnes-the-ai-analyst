@@ -397,7 +397,6 @@ class ChatChannelRailChannelOut(BaseModel):
     sealed: bool
     mentioned: bool = False
     kind: str | None = None
-    agent_channel: bool = False
 
 
 class ChatChannelRailAgentOut(BaseModel):
@@ -580,20 +579,6 @@ def _message_view(message: dict, names: dict[str, str | None], agent_names: dict
     }
 
 
-def _agent_channel_ids(channel_ids: list[str]) -> set[str]:
-    try:
-        from src.agent_exchanges.settings import enabled
-
-        if not enabled() or not channel_ids:
-            return set()
-        from src.repositories import agent_exchanges_repo
-
-        return agent_exchanges_repo().agent_channel_ids(channel_ids)
-    except Exception:
-        logger.warning("channel rail: agent channels unreadable", exc_info=True)
-        return set()
-
-
 def _agent_names(agent_ids: set[str]) -> dict[str, str]:
     out: dict[str, str] = {}
     for agent_id in agent_ids:
@@ -701,7 +686,6 @@ def channel_rail(user: dict = Depends(_person)) -> dict:
     agents = agents_repo().get_by_ids(sorted({c["agent_id"] for c in channels}))
     rules.prime_agents({agent_id: agents.get(agent_id) for agent_id in {c["agent_id"] for c in channels}})
     runnable_ids = runnable_agent_ids(user["id"], agents)
-    agent_channel_ids = _agent_channel_ids(channel_ids)
     groups: dict[str, dict] = {}
     reach = reach_resolver()
     for channel in channels:
@@ -735,7 +719,6 @@ def channel_rail(user: dict = Depends(_person)) -> dict:
                 "blocked": blocked,
                 "sealed": sealed,
                 "kind": channel.get("kind"),
-                "agent_channel": channel["id"] in agent_channel_ids,
             }
         )
     data = sorted(groups.values(), key=lambda g: (g["agent_name"].lower(), g["agent_id"]))
@@ -851,7 +834,7 @@ def get_channel(channel_id: str, user: dict = Depends(_person)) -> dict:
 
 @router.patch("/chat-channels/{channel_id}", response_model=ChatChannelOut)
 def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = Depends(_person)) -> dict:
-    """Rename a channel, change its description or archive it (owners and managers). Archiving is final: the channel becomes read-only and its running turn is cancelled."""
+    """Rename a channel, change its description or archive it (owners and managers). Archiving is final: the channel becomes read-only and its running turn is cancelled; a rename or a new description of an archived channel is `409 channel_archived`."""
     channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
     _require_role(member, pg.ROLE_OWNER, pg.ROLE_MANAGER)
     if body.archived is False:
@@ -859,10 +842,13 @@ def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = De
     if body.name is None and body.description is None and body.archived is None:
         raise _error(422, "nothing_to_update")
     repo = chat_channel_repo()
+    renames = body.name is not None or body.description is not None
+    if renames and channel["archived_at"] is not None:
+        raise _error(409, "channel_archived")
     if body.archived:
         _end_session_artifact_access(channel)
     try:
-        if body.name is not None or body.description is not None:
+        if renames:
             channel = repo.update_channel(channel_id, name=body.name, description=body.description)
             _audit(user, "chat_channel.update", f"chat_channel:{channel_id}", {})
         if body.archived:
@@ -871,6 +857,8 @@ def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = De
             channel_turns.schedule_revocation(cancelled)
     except pg.ChannelNotFound as exc:
         raise _error(404, "channel_not_found") from exc
+    except pg.ChannelArchived as exc:
+        raise _error(409, "channel_archived") from exc
     return _channel_view(channel, role=member["role"])
 
 
@@ -1540,13 +1528,6 @@ def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) ->
             _notify_mentioned(user, channel, thread, stored, list(stored["mentioned_user_ids"]))
         except Exception:
             logger.warning("channel mention notification failed for message %s", stored["id"], exc_info=True)
-    try:
-        from src.agent_exchanges.service import fire_watches, on_person_message
-
-        on_person_message(thread_id, stored, str(user["id"]))
-        fire_watches(thread_id, stored, writer_user_id=str(user["id"]))
-    except Exception:
-        logger.warning("agent thread watches failed for message %s", stored["id"], exc_info=True)
     return channel, _message_view(stored, names), mentions
 
 
@@ -1559,11 +1540,6 @@ def _admit_mention(manager: Any, thread_id: str, user: dict, channel: dict, mess
     engine = str(getattr(manager.config, "provider", "") or "")
     if engine not in CHANNEL_ENGINE_PROVIDERS:
         raise refuse(503, "channel_engine_unsupported", provider=engine)
-    if engine == "kai-agent":
-        from app.api.kai import _broker_mcp_enabled
-
-        if not _broker_mcp_enabled():
-            raise refuse(503, "channel_tools_unavailable", provider=engine)
     actor_cap = _actor_cap_inputs(manager, user)
 
     def validate(ch: dict, _thread_row: dict, members: list[dict]):

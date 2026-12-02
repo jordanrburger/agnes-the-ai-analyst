@@ -125,11 +125,6 @@
 /api/chat/sessions/{chat_id}
 /api/chat/sessions/{chat_id}/messages
 /api/chat/sessions/{chat_id}/ticket
-/api/chat/{session_id}/fork
-/api/chat/{session_id}/invite
-/api/chat/{session_id}/join-ticket
-/api/chat/{session_id}/leave
-/api/chat/{session_id}/messages
 /api/connectors/manifest
 /api/connectors/params
 /api/data-packages/{slug}

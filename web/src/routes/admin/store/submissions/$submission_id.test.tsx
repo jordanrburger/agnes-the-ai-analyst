@@ -309,6 +309,6 @@ describe('StoreSubmissionDetailPage', () => {
     mount({
       'GET /api/admin/store/submissions/sub1/detail': () => json({ detail: 'boom' }, 500),
     })
-    await screen.findByText('Failed to load this submission.')
+    await screen.findByText(/Couldn't load this submission\./)
   })
 })

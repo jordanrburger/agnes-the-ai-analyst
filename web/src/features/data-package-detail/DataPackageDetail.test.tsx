@@ -61,6 +61,7 @@ const BASE_OVERVIEW: PackageOverview = {
       age_minutes: 30,
       status: null,
       missing: false,
+      has_access_policy: false,
     },
     {
       id: 't2',
@@ -72,6 +73,7 @@ const BASE_OVERVIEW: PackageOverview = {
       age_minutes: null,
       status: null,
       missing: true,
+      has_access_policy: false,
     },
   ],
   source_types: ['keboola'],
@@ -153,7 +155,7 @@ describe('DataPackageDetail — loading and error states', () => {
 
   it('renders failed for any other error status', async () => {
     mount(PATH, failWith(500))
-    expect(await screen.findByText('Failed to load this package.')).toBeInTheDocument()
+    expect(await screen.findByText(/Couldn't load this package\./)).toBeInTheDocument()
   })
 })
 
@@ -399,7 +401,7 @@ describe('DataPackageDetail — Sharing section', () => {
   it('renders one share row per group, with its member count and tier', async () => {
     mount(PATH, ok(overview()))
     const row = (await screen.findByText('Finance')).closest('.apd-share-row') as HTMLElement
-    expect(within(row).getByText('4 members · gets it automatically')).toBeInTheDocument()
+    expect(within(row).getByText('4 members · Automatic')).toBeInTheDocument()
   })
 
   it('renders an Everyone grant as the whole company, not a member count', async () => {
@@ -421,7 +423,7 @@ describe('DataPackageDetail — Sharing section', () => {
       ),
     )
     const row = (await screen.findByText('Everyone')).closest('.apd-share-row') as HTMLElement
-    expect(row).toHaveTextContent('the whole company — every account · can add it themselves')
+    expect(row).toHaveTextContent('the whole company — every account · Optional')
     expect(row.querySelector('.apd-ava')).toHaveClass('is-everyone')
   })
 

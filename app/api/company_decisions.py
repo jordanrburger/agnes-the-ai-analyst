@@ -36,7 +36,14 @@ def require_company_decisions(user: Any = Depends(get_current_user)) -> None:
 router = APIRouter(prefix="/api/decisions", tags=["decisions"], dependencies=[Depends(require_company_decisions)])
 
 RefType = Literal[
-    "open_question", "decision_request", "memory_item", "memory_proposal", "artifact_decision", "conversation", "url"
+    "open_question",
+    "decision_request",
+    "decision_offer",
+    "memory_item",
+    "memory_proposal",
+    "artifact_decision",
+    "conversation",
+    "url",
 ]
 ListStatus = Literal["active", "pending", "superseded", "retired", "rejected", "all"]
 
@@ -371,7 +378,22 @@ def get_decision(decision_id: str, request: Request, user: Any = Depends(get_cur
 @router.post("", response_model=CompanyDecisionOut, status_code=201)
 def record_decision(body: CompanyDecisionIn, user: dict = Depends(require_person_credential)) -> CompanyDecisionOut:
     """Record a company decision. Naming another decider makes it pending until that person confirms it."""
-    row, _ = _run(service.record, user, body.model_dump())
+    try:
+        row, _ = service.record(user, body.model_dump())
+    except DecisionError as exc:
+        detail = {"code": exc.code}
+        if exc.code == "decision_rights_required":
+            if body.domain_id is None:
+                detail.update(
+                    message="Only admins can record organization-wide company decisions.",
+                    hint="Ask an admin to record this decision.",
+                )
+            else:
+                detail.update(
+                    message="Only admins and people with decision rights for the selected memory domain can record there.",
+                    hint="Ask an admin to grant you decision rights for that domain, or ask someone with those rights to record the decision.",
+                )
+        raise HTTPException(status_code=exc.status, detail=detail) from exc
     _audit(user, "decision.record", row)
     return _out(row, owned_domain_ids(user), user)
 

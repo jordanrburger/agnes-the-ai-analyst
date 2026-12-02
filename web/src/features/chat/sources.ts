@@ -1,4 +1,5 @@
 import type { SourceState } from '@keboola/design'
+import { readableName } from './stepLabels'
 import { formatAbsolute } from '../../patterns'
 import type { SourceClaim } from './model'
 
@@ -23,8 +24,7 @@ const KIND_WORD: Readonly<Record<string, string>> = {
 
 const RECORD_KINDS: ReadonlySet<string> = new Set(['memory', 'decision'])
 
-export const UNVERIFIED_TITLE =
-  'No tool call in this turn touched this — the answer named it, nothing ran on it.'
+export const UNVERIFIED_TITLE = 'The answer mentions this, but Agnes did not look at it.'
 
 export interface AssumptionOrigin {
   label: string
@@ -87,12 +87,17 @@ export const artifactName = (claim: SourceClaim): string =>
 
 const recordName = (claim: SourceClaim): string => claim.title?.trim() || claim.ref
 
+export const readableRef = (ref: string): string =>
+  readableName(ref.split(/[/.]/).filter(Boolean).at(-1) ?? ref)
+
 export const claimName = (claim: SourceClaim): string =>
   claim.kind === 'artifact'
     ? artifactName(claim)
     : RECORD_KINDS.has(claim.kind)
       ? recordName(claim)
-      : claim.ref
+      : claim.kind === 'table' || claim.kind === 'metric'
+        ? claim.title?.trim() || readableRef(claim.ref)
+        : claim.ref
 
 export const asOf = (iso: string): string =>
   Number.isNaN(new Date(iso).getTime()) ? iso : formatAbsolute(iso)
@@ -137,7 +142,7 @@ export const claimTitle = (claim: SourceClaim): string | undefined => {
   if (claim.verified !== true) return undefined
   if (claim.kind === 'artifact') return 'The agent read this artifact in this turn.'
   if (RECORD_KINDS.has(claim.kind)) return `${claim.ref}, available to this conversation.`
-  return 'A tool call in this turn used this.'
+  return 'Agnes looked at this to answer.'
 }
 
 export const escapeLinkText = (text: string) => text.replace(/([\\[\]])/g, '\\$1')

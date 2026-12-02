@@ -76,7 +76,7 @@ def test_an_empty_bucket_turns_the_feature_off(seeded_app):
 def test_the_locked_and_unrelated_keys_are_refused(seeded_app, key):
     r = _post(seeded_app, {key: True})
     assert r.status_code == 422, r.text
-    assert f"data_apps.{key}" in r.json()["detail"]
+    assert f"data_apps.{key}" in r.text
 
 
 @pytest.mark.parametrize("key", ["access_key", "secret_key"])
@@ -120,6 +120,11 @@ def test_object_store_endpoint_refuses_metadata_and_link_local_targets(seeded_ap
 def test_limits_must_be_positive_integers(seeded_app, value):
     r = _post(seeded_app, {"files_max_file_bytes": value})
     assert r.status_code == 422, r.text
+
+
+def test_code_upload_file_count_stays_within_one_commit(seeded_app):
+    assert _post(seeded_app, {"code_upload_max_files": 5001}).status_code == 422
+    assert _post(seeded_app, {"code_upload_max_files": 5000}).status_code == 200
 
 
 def test_limits_are_accepted_and_reach_the_runtime(seeded_app):

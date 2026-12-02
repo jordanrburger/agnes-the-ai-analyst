@@ -16,6 +16,7 @@ REASONS = (
     "decided",
     "stale",
     "audience_not_checkable",
+    "audience_group_unavailable",
     "domains_deleted",
     "no_domain",
     "directive_flagged",
@@ -112,7 +113,7 @@ def _pairs(results: Sequence[ArmResult]) -> dict[str, dict[str, ArmResult]]:
 
 
 def score_evaluation(
-    results: Sequence[ArmResult], *, margin: float, revised: Collection[str] = (), fair: bool = False
+    results: Sequence[ArmResult], *, margin: float, revised: Collection[str] = ()
 ) -> Verdict:
     proposal_ids = {r.check_id for r in results if r.role == ROLE_PROPOSAL}
     if not proposal_ids:
@@ -138,7 +139,7 @@ def score_evaluation(
     for check_id, arms in pairs.items():
         if check_id in proposal_ids:
             continue
-        if neighbour_worse(arms[ARM_BASELINE], arms[ARM_CANDIDATE], margin=margin, fair=fair):
+        if neighbour_worse(arms[ARM_BASELINE], arms[ARM_CANDIDATE], margin=margin):
             return _unverified("regression", baseline_rate, candidate_rate)
     if not clears_margin(candidate_rate - baseline_rate, margin):
         return _unverified("no_lift", baseline_rate, candidate_rate)
@@ -155,9 +156,7 @@ def _worst_rate(result: ArmResult) -> float:
     return result.passes / (result.attempts + open_positions)
 
 
-def neighbour_worse(baseline: ArmResult, candidate: ArmResult, *, margin: float, fair: bool) -> bool:
-    if not fair:
-        return got_worse(_rate(candidate), _rate(baseline))
+def neighbour_worse(baseline: ArmResult, candidate: ArmResult, *, margin: float) -> bool:
     return clears_margin(_worst_rate(baseline) - _best_rate(candidate), margin)
 
 

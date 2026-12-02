@@ -327,3 +327,54 @@ def test_the_client_s_operating_system_is_kept_from_the_first_batch_that_names_i
     )
     ingest("logs", renamed, token_user=PERSON, token_id="tok-1", received_at=T0)
     assert repo.find("claude_code", "os-1")["os_type"] == "windows"
+
+
+def test_the_claude_account_is_kept_from_the_first_batch_that_names_an_organization(repo, sessions_repo_bound):
+    from src.session_telemetry.account import account_kind
+    from tests.session_telemetry_fixtures import claude_prompt_batch
+
+    def send(prompt_id: str, **attrs) -> dict:
+        batch = claude_prompt_batch("org-1", "hi", attrs={"user.id": "install-9", "prompt.id": prompt_id, **attrs})
+        ingest("logs", batch, token_user=PERSON, token_id="tok-1", received_at=T0)
+        return repo.find("claude_code", "org-1")
+
+    assert send("p1")["organization_id"] == ""
+    assert send("p2", **{"organization.id": "org-ent"})["organization_id"] == "org-ent"
+    assert send("p3", **{"organization.id": "org-other"})["organization_id"] == "org-ent"
+    assert send("p4")["organization_id"] == "org-ent"
+    batch = claude_prompt_batch("org-2", "hi", attrs={"user.account_uuid": "acct-1", "prompt.id": "p5"})
+    ingest("logs", batch, token_user=PERSON, token_id="tok-1", received_at=T0)
+    assert repo.find("claude_code", "org-2")["organization_id"] is None
+    assert account_kind({"organization_id": ""}) == "no_account"
+    assert account_kind({"organization_id": None}) is None
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_cowork_export_is_a_cowork_session_only_while_the_switch_is_on(
+    repo, users, pg_engine_with_schema, sessions_repo_bound, monkeypatch, enabled
+):
+    from src.session_telemetry import cowork
+    from tests.session_telemetry_fixtures import cowork_batch
+
+    monkeypatch.setattr(cowork, "enabled", lambda: enabled)
+    users.create(id="u-jane", email="jane@example.com", name="Jane")
+    body = cowork_batch("cw-1", resource={"agnes.user": "jane@example.com"}, user={"user.email": "anna@example.com"})
+    result = ingest("logs", body, token_user=SHARED, token_id="tok-cowork", received_at=T0)
+    with pg_engine_with_schema.connect() as conn:
+        raw = conn.exec_driver_sql("select count(*) from telemetry_batches").scalar()
+    row = repo.find("cowork", "cw-1")
+    if not enabled:
+        assert result.stored == 0 and row is None and raw == 0
+        return
+    assert (row["owner_user_id"], row["owner_source"]) == ("u-jane", "management") and raw == 1
+    events = repo.events(row["id"])
+    by_kind = {}
+    for e in events:
+        by_kind.setdefault(e["kind"], []).append(e)
+    assert [e["content"] for e in by_kind["prompt"]] == ["Which table holds orders?"]
+    assert [e["content"] for e in by_kind["response"]] == ["Orders are in the orders table."]
+    assert [(e["input_tokens"], e["output_tokens"]) for e in by_kind["usage"]] == [(1200, 300)]
+    calls = {e["ref"]: e for e in by_kind["tool_call"]}
+    assert set(calls) == {"toolu_1", "toolu_2"} and calls["toolu_1"]["content"] == '{"sql": "select 1"}'
+    assert [e["ref"] for e in by_kind["tool_result"] if e["is_error"]] == ["toolu_2"]
+    assert repo.find("claude_code", "cw-1") is None

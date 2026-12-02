@@ -73,7 +73,9 @@ export const changesOf = (card: AnswerCardData): string[] =>
     .filter(Boolean)
 
 export const deltaOf = (change: string | undefined): DeltaChipProps | undefined =>
-  change ? { movement: movementOf(change), text: change } : undefined
+  change
+    ? { movement: movementOf(change), text: change.replace(/^[↑↓▲▼↗↘]\s*/, '') || change }
+    : undefined
 
 export const basedOnTags = (card: AnswerCardData, chooser: string): CardTag[] => [
   { text: card.period, chosen: false },

@@ -1,5 +1,5 @@
 import { Badge, Button, ButtonInline, Tooltip, TooltipProvider } from '@keboola/design'
-import { ArrowRightIcon, ChevronRightIcon } from '@keboola/design/icons'
+import { ArrowRightIcon, ChevronRightIcon, LockIcon } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import {
   AppLink,
@@ -7,6 +7,7 @@ import {
   FitGuide,
   ResourceChip,
   ResourceGroup,
+  StatusMark,
   IndexBody,
   KindTile,
   ListSearch,
@@ -17,6 +18,8 @@ import {
   ReadMore,
   SidePanel,
   type Column,
+  type CardContext,
+  type ViewState,
   type PageHeaderFact,
   type PageHeaderStatus,
   type StatusTone,
@@ -27,6 +30,8 @@ import {
   formatTimestamp,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
+import { RequestStateLine } from '../package-access/RequestStateLine'
+import { qualityFact, tableQuality, tableQualityMark } from './quality'
 import { StateView } from '../../patterns/StateView'
 import { formatBytes, formatRows } from '../catalog-common/format'
 import { TableDocs } from '../catalog-common/TableDocs'
@@ -68,6 +73,47 @@ function gotchaBadge(t: DataPackageDetailTable) {
   )
 }
 
+function restrictionMark(t: DataPackageDetailTable) {
+  if (t.access?.state !== 'no_access') return null
+  return (
+    <>
+      <LockIcon aria-hidden size={14} className="tw:text-muted-foreground" />
+      <StatusMark tone="unavailable" label="No access" />
+    </>
+  )
+}
+
+function AccessNotice({ access }: { access: NonNullable<DataPackageDetailTable['access']> }) {
+  return (
+    <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:text-sm tw:text-muted-foreground">
+      <span>{access.reason}</span>
+    </span>
+  )
+}
+
+function restrictedCount(tables: DataPackageDetailTable[]): number {
+  return tables.filter((t) => t.access?.state === 'no_access' || t.access?.state === 'partial')
+    .length
+}
+
+function tablesMeta(tables: DataPackageDetailTable[]): string | undefined {
+  if (tables.length === 0) return undefined
+  const restricted = restrictedCount(tables)
+  const base = pluralize(tables.length, 'table')
+  return restricted > 0 ? `${base} · ${formatNumber(restricted)} restricted for you` : base
+}
+
+export function canRequestAccess(table: DataPackageDetailTable): boolean {
+  return (
+    table.access != null &&
+    (table.access_request == null || table.access_request.status === 'declined')
+  )
+}
+
+function RequestPart({ table }: { table: DataPackageDetailTable }) {
+  return table.access_request ? <RequestStateLine request={table.access_request} /> : null
+}
+
 function TableName({ table }: { table: DataPackageDetailTable }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
@@ -80,7 +126,10 @@ function TableName({ table }: { table: DataPackageDetailTable }) {
         </AppLink>
         {modeBadge(table)}
         {gotchaBadge(table)}
+        {restrictionMark(table)}
       </span>
+      {table.access && <AccessNotice access={table.access} />}
+      <RequestPart table={table} />
       {table.description && (
         <span
           className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground"
@@ -103,13 +152,14 @@ function Updated({ table }: { table: DataPackageDetailTable }) {
   )
 }
 
-function cardMeta(table: DataPackageDetailTable): string {
-  if (!table.last_sync) return 'Not synced yet'
+function cardMeta(table: DataPackageDetailTable, quality: string | null): string {
+  if (!table.last_sync) return quality ? `Not synced yet · ${quality}` : 'Not synced yet'
   const rows = formatRows(table.rows)
   const parts = [
     rows && `${rows} rows`,
     formatBytes(table.size_bytes),
     `Updated ${formatTimestamp(table.last_sync)}`,
+    quality,
   ]
   return parts.filter(Boolean).join(' · ')
 }
@@ -128,16 +178,28 @@ function PackageTables({
   tables,
   canChat,
   term,
+  quality,
+  onRequest,
 }: {
   tables: DataPackageDetailTable[]
   canChat: boolean
   term: string
+  onRequest?: (tableId: string) => void
+  quality: {
+    label: string
+    of: (tableId: string) => string | null
+    mark: (tableId: string) => ReactNode
+  } | null
 }) {
   const narrow = useNarrow(CARDS_QUERY)
   const [openId, setOpenId] = useState<string | null>(null)
   const open = tables.find((t) => t.id === openId) ?? null
   const columns: Column<DataPackageDetailTable>[] = [
-    { id: 'name', header: 'Table', cell: (t) => <TableName table={t} /> },
+    {
+      id: 'name',
+      header: 'Table',
+      cell: (t) => <TableName table={t} />,
+    },
     {
       id: 'rows',
       header: 'Rows',
@@ -153,12 +215,52 @@ function PackageTables({
       cell: (t) => <span className="tw:whitespace-nowrap">{formatBytes(t.size_bytes) ?? '—'}</span>,
     },
     { id: 'updated', header: 'Updated', cell: (t) => <Updated table={t} /> },
+    ...(quality
+      ? [
+          {
+            id: 'quality',
+            header: quality.label,
+            cell: (t: DataPackageDetailTable) => (
+              <span className="tw:whitespace-nowrap">{quality.mark(t.id) ?? '—'}</span>
+            ),
+          },
+        ]
+      : []),
     {
       id: 'open',
       header: <span className="tw:sr-only">Details</span>,
       cell: (t) => <OpenDetails table={t} onOpen={() => setOpenId(t.id)} />,
     },
   ]
+  const bodyProps = (rows: DataPackageDetailTable[], state: ViewState | 'ready') => ({
+    columns,
+    rows,
+    rowKey: (t: DataPackageDetailTable) => t.id,
+    state,
+    tableClassName: 'ds-table' as const,
+    messages: {
+      loading: null,
+      empty: 'No tables in this package yet. They appear here once an admin adds them.',
+      nothingFound: 'No tables match your search.',
+    },
+    view: narrow ? ('cards' as const) : ('table' as const),
+    onRowActivate: (t: DataPackageDetailTable) => setOpenId(t.id),
+    card: (t: DataPackageDetailTable, { actions }: CardContext) => (
+      <div className="tw:flex tw:flex-col tw:gap-2">
+        <div className="tw:flex tw:items-start tw:justify-between tw:gap-2">
+          <TableName table={t} />
+          {actions}
+        </div>
+        <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
+          <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
+            {cardMeta(t, quality?.of(t.id) ?? null)}
+          </p>
+          <OpenDetails table={t} onOpen={() => setOpenId(t.id)} />
+        </div>
+      </div>
+    ),
+  })
+  const requestable = onRequest !== undefined && tables.some(canRequestAccess)
   if (tables.length === 0)
     return (
       <StateView
@@ -174,31 +276,22 @@ function PackageTables({
         noun={{ one: 'table', other: 'tables' }}
         matches={(t, term) => matchesAllTerms([tableLabel(t), t.name, t.description ?? ''], term)}
       >
-        {(visible, state) => (
-          <IndexBody<DataPackageDetailTable>
-            columns={columns}
-            rows={visible}
-            rowKey={(t) => t.id}
-            state={state}
-            tableClassName="ds-table"
-            messages={{
-              loading: null,
-              empty: 'No tables in this package yet. They appear here once an admin adds them.',
-              nothingFound: 'No tables match your search.',
-            }}
-            view={narrow ? 'cards' : 'table'}
-            onRowActivate={(t) => setOpenId(t.id)}
-            card={(t) => (
-              <div className="tw:flex tw:flex-col tw:gap-2">
-                <TableName table={t} />
-                <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-                  <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{cardMeta(t)}</p>
-                  <OpenDetails table={t} onOpen={() => setOpenId(t.id)} />
-                </div>
-              </div>
-            )}
-          />
-        )}
+        {(visible, state) =>
+          requestable ? (
+            <IndexBody<DataPackageDetailTable>
+              {...bodyProps(visible, state)}
+              rowActions={{
+                label: (t) => `Actions for ${tableLabel(t)}`,
+                menu: (t) =>
+                  canRequestAccess(t)
+                    ? [{ label: 'Request access', onSelect: () => onRequest?.(t.id) }]
+                    : [],
+              }}
+            />
+          ) : (
+            <IndexBody<DataPackageDetailTable> {...bodyProps(visible, state)} />
+          )
+        }
       </LongList>
       <SidePanel
         open={open !== null}
@@ -259,6 +352,7 @@ export function mainSections(
   pkg: DataPackageDetail,
   canChat: boolean,
   search: ListSearchState,
+  requestAccess?: (tableId?: string) => void,
 ): DetailSection[] {
   const sections: DetailSection[] = []
 
@@ -320,17 +414,42 @@ export function mainSections(
   sections.push({
     id: 'pkg-tables',
     title: 'Tables in this package',
-    meta: pkg.tables.length > 0 ? `${formatNumber(pkg.tables.length)} tables` : undefined,
+    meta: tablesMeta(pkg.tables),
     actions:
-      pkg.tables.length > 10 ? (
-        <ListSearch
-          count={pkg.tables.length}
-          noun={TABLES_NOUN}
-          value={search.term}
-          onChange={search.setTerm}
-        />
+      pkg.tables.length > 10 || (requestAccess && pkg.tables.some(canRequestAccess)) ? (
+        <>
+          {pkg.tables.length > 10 && (
+            <ListSearch
+              count={pkg.tables.length}
+              noun={TABLES_NOUN}
+              value={search.term}
+              onChange={search.setTerm}
+            />
+          )}
+          {requestAccess && pkg.tables.some(canRequestAccess) && (
+            <Button variant="secondary" size="small" onClick={() => requestAccess()}>
+              Request access
+            </Button>
+          )}
+        </>
       ) : undefined,
-    body: <PackageTables tables={pkg.tables} canChat={canChat} term={search.term} />,
+    body: (
+      <PackageTables
+        tables={pkg.tables}
+        canChat={canChat}
+        term={search.term}
+        onRequest={requestAccess}
+        quality={
+          pkg.quality_report && (pkg.quality_report.tables ?? []).length > 0
+            ? {
+                label: pkg.quality_report.source.name,
+                of: (id) => tableQuality(pkg, id),
+                mark: (id) => tableQualityMark(pkg, id),
+              }
+            : null
+        }
+      />
+    ),
   })
 
   if (pkg.example_questions.length > 0) {
@@ -405,7 +524,8 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
   const totalSize = formatBytes(pkg.total_size_bytes)
   const lastUpdated = latestSync(pkg.tables)
   const modes = queryModes(pkg.tables)
-  return [
+  const quality = qualityFact(pkg)
+  const facts: PageHeaderFact[] = [
     ...(pkg.tables.length > 0 ? [{ label: 'Tables', value: String(pkg.tables.length) }] : []),
     ...(totalSize ? [{ label: 'Size', value: totalSize }] : []),
     ...(lastUpdated
@@ -417,10 +537,15 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
           },
         ]
       : []),
+    ...(quality ? [quality] : []),
     ...(pkg.owner_name
       ? [{ label: 'Owner', value: pkg.owner_name, hint: pkg.owner_team ?? undefined }]
       : []),
     ...(pkg.category ? [{ label: 'Category', value: pkg.category }] : []),
     ...(modes.length > 0 ? [{ label: 'Query modes', value: modes.join(' · ') }] : []),
   ]
+  if (quality && facts.length === 1) {
+    return [{ label: 'Tables', value: formatNumber(pkg.tables.length) }, ...facts]
+  }
+  return facts
 }

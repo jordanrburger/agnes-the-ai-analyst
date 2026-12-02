@@ -233,7 +233,7 @@ def row(w, owner="alice", status="stopped", default=False):
     return w.repo.get(r["id"])
 
 
-def test_start_refuses_at_capacity(world):
+def test_start_refuses_at_the_servers_cap_only_when_one_is_set(world):
     row(world, "bob", "running")
     row(world, "carol", "starting")
     target = row(world, "alice")
@@ -241,9 +241,30 @@ def test_start_refuses_at_capacity(world):
         service.start(target)
     assert err.value.code == "computer_capacity"
     assert err.value.message == (
-        "All 2 computers are running; one starts again when another has been idle for 60 minutes."
+        "The host that runs computers is already running 2 of them, as many as it allows. One starts again when "
+        "another has been idle for 60 minutes, or an admin can raise the limit."
     )
     assert "up" not in world.client.names()
+    with pytest.raises(ComputerError) as err:
+        service.check_reset(target)
+    assert err.value.code == "computer_capacity"
+    world.cfg["settings"] = make_settings(max_running=0)
+    service.check_reset(target)
+    assert service.start(target)["status"] == "running"
+
+
+def test_a_default_created_by_a_racing_request_is_reused(world, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    winner = row(world, "alice", default=True)
+    reads = iter([None, winner])
+    monkeypatch.setattr(world.repo, "get_default", lambda owner: next(reads))
+
+    def lost(*args):
+        raise IntegrityError("INSERT", {}, Exception("duplicate default"))
+
+    monkeypatch.setattr(world.repo, "create", lost)
+    assert service.ensure_default("alice")["id"] == winner["id"]
 
 
 def test_start_builds_the_spec_and_sets_running_even_when_not_ready(world, tmp_path):
@@ -271,6 +292,10 @@ def test_start_runner_failures_map_to_errors(world):
         service.start(target)
     assert (err.value.status_code, err.value.code) == (502, "computers_runner_error")
     assert world.repo.rows[target["id"]]["status"] == "error"
+    raced = row(world)
+    world.client.status = lambda name: {"state": "running", "ipv4": None, "ready": False, "sessions": 0}
+    assert service.start(raced)["status"] == "running"
+    del world.client.status
     other = row(world)
     world.client.fail_up = ComputersRunnerUnavailable("down")
     with pytest.raises(ComputerError) as err:
@@ -286,7 +311,6 @@ def test_computer_for_run_never_returns_another_persons_computer(world):
     agent = {"id": "a1", "owner_user_id": "alice"}
     assert service.computer_for_run(agent, "alice")["id"] == alices["id"]
     assert service.computer_for_run(agent, "bob")["id"] == bobs["id"]
-    assert all(a["action"] != "computer.fallback" for a in world.audits)
     assert service.computer_for_run(agent, "carol") is None
     world.repo.assign("a1", bobs["id"], "alice")
     assert service.computer_for_run(agent, "alice")["id"] == alices["id"]
@@ -304,41 +328,35 @@ def test_computer_for_run_without_an_agent_or_when_disabled(world, monkeypatch):
 AGENT = {"id": "a1", "owner_user_id": "alice", "name": "Invoice Watch"}
 
 
-def test_an_agents_first_run_creates_its_own_computer_and_the_next_reuses_it(world):
+def test_agents_share_their_owners_computer_created_on_the_first_run(world):
     first = service.computer_for_run(AGENT, "alice")
-    assert (first["name"], first["is_default"]) == ("Invoice Watch", False)
-    assert world.repo.assignment("a1")["computer_id"] == first["id"]
+    assert (first["name"], first["is_default"]) == ("My computer", True)
+    assert world.repo.assignment("a1") is None
+    assert service.computer_for_run({**AGENT, "id": "a2"}, "alice")["id"] == first["id"]
     created = [a for a in world.audits if a["action"] == "computer.create"]
-    assert created[0]["details"]["agent_id"] == "a1" and created[0]["details"]["for_agent"] is True
-    assert service.computer_for_run(AGENT, "alice")["id"] == first["id"]
+    assert len(created) == 1 and created[0]["details"]["default"] is True
     assert len(world.repo.rows) == 1 and "up" not in world.client.names()
 
 
-def test_an_agent_without_room_works_on_its_owners_computer(world):
-    mine = row(world, "alice", default=True)
-    world.client.pool_free_gb = 1.0
-    assert service.computer_for_run(AGENT, "alice")["id"] == mine["id"]
-    world.client.pool_free_gb = 40.0
-    row(world, "alice")
-    assert service.computer_for_run(AGENT, "alice")["id"] == mine["id"]
-    assert world.repo.assignment("a1") is None
-    assert all(a["action"] != "computer.create" for a in world.audits)
-
-
-def test_a_computer_named_like_the_agent_is_never_taken_over(world):
-    world.cfg["settings"] = make_settings(max_per_owner=5)
-    by_hand = world.repo.create("alice", "Invoice Watch", "vm", "agnes-computer/1", 2, 4096, 20, False)
-    own = service.computer_for_run(AGENT, "alice")
-    assert own["id"] != by_hand["id"] and own["name"] == "Invoice Watch"
-    assert world.repo.assignment("a1")["computer_id"] == own["id"]
-    assert world.repo.assignments_for(by_hand["id"]) == []
-
-
-def test_the_fallback_keeps_a_slot_for_my_computer(world):
-    row(world, "alice")
-    used = service.computer_for_run(AGENT, "alice")
-    assert used["is_default"] and world.repo.assignment("a1") is None
-    assert len(world.repo.list_for_owner("alice")) == world.cfg["settings"].max_per_owner
+def test_a_second_computer_needs_room_under_the_persons_limit(world):
+    world.cfg["settings"] = make_settings(max_per_owner=1)
+    with pytest.raises(ComputerError) as err:
+        service.own_computer(AGENT, "alice")
+    assert (err.value.code, err.value.message) == (
+        "computer_limit_per_owner",
+        "You have reached your limit of 1 computer. An admin can raise it.",
+    )
+    mine = service.ensure_default("alice")
+    with pytest.raises(ComputerError) as err:
+        service.create("alice", "Second")
+    assert err.value.code == "computer_limit_per_owner"
+    world.cfg["settings"] = make_settings(max_per_owner=2)
+    own = service.own_computer(AGENT, "alice")
+    assert own["id"] != mine["id"] and (own["name"], own["is_default"]) == ("Invoice Watch", False)
+    assert service.computer_for_run(AGENT, "alice")["id"] == own["id"]
+    world.cfg["settings"] = make_settings(max_per_owner=1)
+    assert service.computer_for_run(AGENT, "alice")["id"] == own["id"]
+    assert service.computer_for_run({**AGENT, "id": "a2"}, "alice")["id"] == mine["id"]
 
 
 def test_a_runner_probe_failure_does_not_break_the_run(world, monkeypatch):

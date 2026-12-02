@@ -188,11 +188,11 @@ export function InstructionsArtifactSection({
       summary={instructionsSummary(current)}
     >
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        Let an artifact's current version be this agent's instructions, in chat and in calls.
+        Let an artifact's current version be this agent's instructions.
       </p>
       <Note tone="neutral">
         Anyone who can edit the artifact changes how this agent behaves. Its current version is read
-        at the start of every chat and call; the prompt in Identity is not used while an artifact is
+        at the start of every conversation; the prompt in Identity is not used while an artifact is
         set.
       </Note>
       {body()}

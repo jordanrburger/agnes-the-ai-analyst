@@ -15,22 +15,22 @@ import io
 import json
 import logging
 import os
-import tempfile
 import time
 from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from itertools import islice
 from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app.api.spooled_response import SpooledResponse, SpoolSink, discard_spool, new_spool, read_spool
+from app.api.v2_arrow import finalized
 from app.auth.access import require_admin
 from app.auth.super_admin import audit_viewer_id, can_read_transcripts, reads_transcript_derived
 from app.instance_config import get_usage_export_statement_timeout_ms
-from connectors.keboola.storage_api import get_temp_root
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
@@ -53,7 +53,6 @@ from connectors.llm.routing import (
     RESOLVER_PURPOSES,
     TIERS,
     call_site_defaults,
-    context_window,
     derived_route,
     fallback_targets,
     followed_route_key,
@@ -70,6 +69,7 @@ from connectors.llm.routing import (
 )
 from src.audit_helpers import log_safe
 from src.chat_cost import CHAT_COST_WINDOWS, build_payload, window_since
+from src.llm_context_windows import context_window
 from src.llm_pricing import aggregate_cost_usd, known_model, resolve_price, resolve_price_key
 from src.next_actions import extract_next_actions, normalize_suggestion
 from src.repositories import (
@@ -93,7 +93,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry"])
 
 _FORMATS = ("csv", "json", "parquet")
-_EXPORT_CHUNK_BYTES = 64 * 1024
+_PARQUET_ROW_GROUP_ROWS = 2_000
 
 
 @router.get("/export")
@@ -113,10 +113,10 @@ def export_usage(
 
     CSV: standard library `csv.writer`, one row per event with all columns.
     JSON: NDJSON (one JSON object per line) — easier to pipe + tail.
-    Both are written to an anonymous temporary file before the response starts,
-    so a failed read answers an error and never a short body. The Postgres
-    backend feeds that file from a server-side cursor.
-    Parquet: pyarrow table written to an in-memory buffer (engine-agnostic).
+    Parquet: pyarrow, one row group per chunk of rows (engine-agnostic).
+    Every format is written to an anonymous temporary file before the response
+    starts, so a failed database read answers an error, not a short body. The
+    Postgres backend feeds that file from a server-side cursor.
     """
     audit_params = {
         "format": format,
@@ -147,17 +147,24 @@ def export_usage(
     return response
 
 
-def _export_response(format, filters, user) -> tuple[StreamingResponse, int]:
+def _export_response(format, filters, user) -> tuple[SpooledResponse, int]:
     masked = not reads_transcript_derived(user)
     cols, source_rows = usage_repo().export_events(filters, timeout_ms=get_usage_export_statement_timeout_ms())
     try:
         rows = _without_transcript_columns(cols, source_rows, user.get("id")) if masked else source_rows
-        if format == "parquet":
-            materialized = list(rows)
-            return _stream_parquet(cols, materialized), len(materialized)
-        return _spooled_response(format, cols, rows)
-    finally:
+        result = _spooled_response(format, cols, rows)
+    except BaseException:
+        try:
+            source_rows.close()
+        except Exception:
+            logger.warning("closing the usage export cursor after a failed export raised", exc_info=True)
+        raise
+    try:
         source_rows.close()
+    except BaseException:
+        result[0].discard()
+        raise
+    return result
 
 
 def _without_transcript_columns(cols, rows, own_id):
@@ -194,80 +201,160 @@ def _spool_ndjson(cols, rows, sink) -> int:
     return row_count
 
 
-_SPOOLED_FORMATS = {
-    "csv": (_spool_csv, "text/csv", "usage_events.csv"),
-    "json": (_spool_ndjson, "application/x-ndjson", "usage_events.ndjson"),
-}
+def _spool_text(spool_rows):
+    def spool(cols, rows, sink) -> int:
+        text = io.TextIOWrapper(io.BufferedWriter(SpoolSink(sink)), encoding="utf-8", newline="")
+        row_count = spool_rows(cols, rows, text)
+        text.flush()
+        text.detach().flush()
+        return row_count
+
+    return spool
 
 
-class _SpooledResponse(StreamingResponse):
-    def __init__(self, spool, **kwargs) -> None:
-        self._spool = spool
-
-        def chunks():
-            while chunk := spool.read(_EXPORT_CHUNK_BYTES):
-                yield chunk
-
-        super().__init__(chunks(), **kwargs)
-
-    async def __call__(self, scope, receive, send) -> None:
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            self._spool.close()
+def _chunks(rows, size):
+    iterator = iter(rows)
+    while chunk := list(islice(iterator, size)):
+        yield chunk
 
 
-def _spooled_response(format, cols, rows) -> tuple[StreamingResponse, int]:
-    spool_rows, media_type, filename = _SPOOLED_FORMATS[format]
-    spool = tempfile.TemporaryFile(dir=get_temp_root(strict=True))
+def _merged_type(left, right):
+    import pyarrow as pa
+
+    if left.equals(right):
+        return left
+    if pa.types.is_null(left):
+        return right
+    if pa.types.is_null(right):
+        return left
+    numeric = (pa.types.is_boolean, pa.types.is_integer, pa.types.is_floating)
+    if any(check(left) for check in numeric) and any(check(right) for check in numeric):
+        return pa.int64() if pa.types.is_integer(left) and pa.types.is_integer(right) else pa.float64()
+    if pa.types.is_list(left) and pa.types.is_list(right):
+        return pa.list_(_merged_type(left.value_type, right.value_type))
+    if pa.types.is_struct(left) and pa.types.is_struct(right):
+        left_fields = {left.field(i).name: left.field(i).type for i in range(left.num_fields)}
+        right_fields = {right.field(i).name: right.field(i).type for i in range(right.num_fields)}
+        return pa.struct(
+            [
+                (name, _merged_type(left_fields.get(name, pa.null()), right_fields.get(name, pa.null())))
+                for name in sorted(left_fields.keys() | right_fields.keys())
+            ]
+        )
+    raise TypeError(f"usage_events export: incompatible column types {left} and {right}")
+
+
+def _inferred_table(records):
+    import pyarrow as pa
+
     try:
-        sink = io.TextIOWrapper(spool, encoding="utf-8", newline="")
-        row_count = spool_rows(cols, rows, sink)
-        sink.flush()
-        sink.detach()
-        size = spool.tell()
-        spool.seek(0)
-    except BaseException:
-        spool.close()
-        raise
-
-    response = _SpooledResponse(
-        spool,
-        media_type=media_type,
-        headers={"Content-Disposition": f"attachment; filename={filename}", "Content-Length": str(size)},
-    )
-    return response, row_count
+        return pa.Table.from_pylist(records)
+    except (pa.ArrowInvalid, pa.ArrowTypeError):
+        names = list(records[0])
+        types = {name: pa.null() for name in names}
+        for record in records:
+            for name in names:
+                types[name] = _merged_type(types[name], _value_type(record[name]))
+        return pa.Table.from_pylist(records, schema=pa.schema(list(types.items())))
 
 
-def _stream_parquet(cols, rows):
-    # Engine-agnostic: build the parquet in memory with pyarrow (a core
-    # dependency) instead of a DuckDB copy-to-file, so the same path serves
-    # both state backends and no temp file can be leaked.
+def _value_type(value):
+    import pyarrow as pa
+
+    if value is None:
+        return pa.null()
+    if isinstance(value, bool):
+        return pa.bool_()
+    if isinstance(value, int):
+        return pa.int64()
+    if isinstance(value, float):
+        return pa.float64()
+    if isinstance(value, str):
+        return pa.string()
+    if isinstance(value, dict):
+        return pa.struct([(str(key), _value_type(value[key])) for key in sorted(value)])
+    if isinstance(value, list):
+        element = pa.null()
+        for item in value:
+            element = _merged_type(element, _value_type(item))
+        return pa.list_(element)
+    return pa.infer_type([value])
+
+
+def _conformed(table, schema):
+    import pyarrow as pa
+
+    if table.schema.equals(schema):
+        return table
+    return pa.Table.from_pylist(table.to_pylist(), schema=schema)
+
+
+def _merged_schema(merged, schema):
+    import pyarrow as pa
+
+    return pa.schema([pa.field(f.name, _merged_type(f.type, schema.field(f.name).type)) for f in merged])
+
+
+def _stage_slices(cols, rows, staging_sink):
+    import pyarrow as pa
+
+    segments: list[tuple[int, int]] = []
+    schema = None
+    row_count = 0
+    for chunk in _chunks(rows, _PARQUET_ROW_GROUP_ROWS):
+        table = _inferred_table([dict(zip(cols, row)) for row in chunk])
+        start = staging_sink.tell()
+        with finalized(pa.ipc.new_stream(staging_sink, table.schema)) as writer:
+            writer.write_table(table)
+        segments.append((start, staging_sink.tell() - start))
+        schema = table.schema if schema is None else _merged_schema(schema, table.schema)
+        row_count += table.num_rows
+    return segments, schema, row_count
+
+
+def _spool_parquet(cols, rows, sink) -> int:
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    if rows:
-        table = pa.Table.from_pylist([dict(zip(cols, r)) for r in rows])
-    else:
-        # Zero-row export still needs a valid schema; string-type every column.
-        table = pa.table({c: pa.array([], type=pa.string()) for c in cols})
+    staging = new_spool()
+    try:
+        segments, schema, row_count = _stage_slices(cols, rows, SpoolSink(staging))
+        if schema is None:
+            empty = pa.table({c: pa.array([], type=pa.string()) for c in cols})
+            with finalized(pq.ParquetWriter(SpoolSink(sink), empty.schema)) as parquet:
+                parquet.write_table(empty)
+            return 0
+        with finalized(pq.ParquetWriter(SpoolSink(sink), schema)) as parquet:
+            for start, length in segments:
+                parquet.write_table(
+                    _conformed(pa.ipc.open_stream(read_spool(staging, start, length)).read_all(), schema)
+                )
+        return row_count
+    finally:
+        discard_spool(staging)
 
-    buf = io.BytesIO()
-    pq.write_table(table, buf)
-    buf.seek(0)
 
-    def gen():
-        while True:
-            chunk = buf.read(64 * 1024)
-            if not chunk:
-                break
-            yield chunk
+_SPOOLED_FORMATS = {
+    "csv": (_spool_text(_spool_csv), "text/csv", "usage_events.csv"),
+    "json": (_spool_text(_spool_ndjson), "application/x-ndjson", "usage_events.ndjson"),
+    "parquet": (_spool_parquet, "application/octet-stream", "usage_events.parquet"),
+}
 
-    return StreamingResponse(
-        gen(),
-        media_type="application/octet-stream",
-        headers={"Content-Disposition": "attachment; filename=usage_events.parquet"},
-    )
+
+def _spooled_response(format, cols, rows) -> tuple[SpooledResponse, int]:
+    spool_rows, media_type, filename = _SPOOLED_FORMATS[format]
+    spool = new_spool()
+    try:
+        row_count = spool_rows(cols, rows, spool)
+        response = SpooledResponse(
+            spool,
+            media_type=media_type,
+            headers={"Content-Disposition": f"attachment; filename={filename}"},
+        )
+    except BaseException:
+        discard_spool(spool)
+        raise
+    return response, row_count
 
 
 # ---------------------------------------------------------------------------
@@ -344,19 +431,19 @@ def ask_usage(
                 schema_name="usage_ask_response",
                 system=system_prompt(dialect),
             )
-    except LLMAuthError:
-        raise HTTPException(status_code=503, detail="ANTHROPIC_API_KEY is invalid")
-    except LLMRateLimitError:
-        raise HTTPException(status_code=503, detail="LLM rate limit — try again in a moment")
-    except LLMTimeoutError:
-        raise HTTPException(status_code=503, detail="LLM timeout — try again")
-    except LLMRefusalError:
-        raise HTTPException(status_code=400, detail="LLM refused the request (probably an unsafe question)")
-    except LLMFormatError:
-        raise HTTPException(status_code=502, detail="LLM returned non-JSON output — try rephrasing")
+    except LLMAuthError as exc:
+        raise HTTPException(status_code=503, detail="ANTHROPIC_API_KEY is invalid") from exc
+    except LLMRateLimitError as exc:
+        raise HTTPException(status_code=503, detail="LLM rate limit — try again in a moment") from exc
+    except LLMTimeoutError as exc:
+        raise HTTPException(status_code=503, detail="LLM timeout — try again") from exc
+    except LLMRefusalError as exc:
+        raise HTTPException(status_code=400, detail="LLM refused the request (probably an unsafe question)") from exc
+    except LLMFormatError as exc:
+        raise HTTPException(status_code=502, detail="LLM returned non-JSON output — try rephrasing") from exc
     except Exception as e:
         logger.exception("usage.ask LLM call failed")
-        raise HTTPException(status_code=502, detail=f"LLM call failed: {e}")
+        raise HTTPException(status_code=502, detail=f"LLM call failed: {e}") from e
     llm_ms = int((time.monotonic() - t0) * 1000)
 
     sql = llm_out.get("sql") or ""
@@ -423,7 +510,7 @@ def ask_usage(
             raise HTTPException(
                 status_code=400, detail=f"SQL execution timed out after {_ASK_TIMEOUT_MS // 1000} s"
             ) from None
-        raise HTTPException(status_code=400, detail=f"SQL execution failed: {e}")
+        raise HTTPException(status_code=400, detail=f"SQL execution failed: {e}") from e
     exec_ms = int((time.monotonic() - exec_t0) * 1000)
     truncated = len(rows) > _ASK_ROW_CAP
     row_dicts = [
@@ -499,7 +586,7 @@ def reprocess_usage(
         counts["marketplace_item_window"] = reset["marketplace_item_window"]
     except Exception as e:
         logger.exception("reprocess failed")
-        raise HTTPException(status_code=500, detail=f"reprocess failed: {e}")
+        raise HTTPException(status_code=500, detail=f"reprocess failed: {e}") from e
 
     # Full rebuild (since_day=None) immediately re-establishes a consistent
     # rollup state — #728. Right after reset_all, usage_events is empty (the
@@ -578,7 +665,7 @@ def prune_usage(
         after = usage_repo().count_events()
     except Exception as e:
         logger.exception("prune failed")
-        raise HTTPException(status_code=500, detail=f"prune failed: {e}")
+        raise HTTPException(status_code=500, detail=f"prune failed: {e}") from e
     # Stopped at the cap, so there may be more: the next run continues. Never true on Postgres, which has no cap.
     capped = limit is not None and deleted >= limit
     if capped:
@@ -760,7 +847,7 @@ def summarise_next_actions(
         "The memory chip always sits third, so its rate is not directly comparable to the first model chip's.",
         (
             "Units: offered.model counts every chip line persisted in a web answer (one per reader for a "
-            "single-reader session; a co-driven session under-counts); offered.memory counts one offer per "
+            "single-reader session); offered.memory counts one offer per "
             "reader, turn and item. Compare per chip, not across sources as a whole."
         ),
     ]
@@ -1477,8 +1564,8 @@ def llm_calls(
     if before:
         try:
             before_dt = datetime.fromisoformat(before.replace("Z", "+00:00"))
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"invalid before: {before}")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"invalid before: {before}") from exc
 
     viewer = audit_viewer_id(admin)
     rows = repo.list_calls(

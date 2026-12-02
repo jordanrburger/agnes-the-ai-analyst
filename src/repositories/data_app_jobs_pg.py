@@ -1,21 +1,24 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Collection
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
-_JOB_COLUMNS = "app_id, name, command, schedule, timeout_s, position, deployment_id, sha, defined_at, updated_at"
+_JOB_COLUMNS = (
+    "app_id, name, command, schedule, timeout_s, params, position, deployment_id, sha, defined_at, updated_at"
+)
 _RUN_COLUMNS = (
-    "id, app_id, app_slug, job_name, deployment_id, started_at, finished_at, status, exit_code, summary, "
-    "triggered_by, container_name, timeout_s, credential_ids"
+    "id, app_id, app_slug, job_name, deployment_id, created_at, started_at, finished_at, status, exit_code, summary, "
+    "triggered_by, container_name, timeout_s, credential_ids, params"
 )
 _RUN_DETAIL_COLUMNS = f"{_RUN_COLUMNS}, log_tail"
 _ONE_RUNNING = "uq_data_app_job_runs_one_running"
-_COMPARED = ("command", "schedule", "timeout_s")
+_COMPARED = ("command", "schedule", "timeout_s", "params")
 
 
 def _in(sql: str, name: str) -> sa.TextClause:
@@ -57,7 +60,7 @@ class DataAppJobsPgRepository:
                 before = current.get(job["name"])
                 if before is None:
                     added.append(job["name"])
-                elif all(before[key] == job[key] for key in _COMPARED):
+                elif all(before[key] == job.get(key) for key in _COMPARED):
                     unchanged.append(job["name"])
                 else:
                     changed.append(job["name"])
@@ -65,13 +68,15 @@ class DataAppJobsPgRepository:
                     sa.text(
                         """
                         INSERT INTO data_app_jobs
-                          (app_id, name, command, schedule, timeout_s, position, deployment_id, sha)
+                          (app_id, name, command, schedule, timeout_s, params, position, deployment_id, sha)
                         VALUES
-                          (:app_id, :name, :command, :schedule, :timeout_s, :position, :deployment_id, :sha)
+                          (:app_id, :name, :command, :schedule, :timeout_s, CAST(:params AS JSON), :position,
+                           :deployment_id, :sha)
                         ON CONFLICT (app_id, name) DO UPDATE SET
                           command = EXCLUDED.command,
                           schedule = EXCLUDED.schedule,
                           timeout_s = EXCLUDED.timeout_s,
+                          params = EXCLUDED.params,
                           position = EXCLUDED.position,
                           deployment_id = EXCLUDED.deployment_id,
                           sha = EXCLUDED.sha,
@@ -86,6 +91,7 @@ class DataAppJobsPgRepository:
                         "command": job["command"],
                         "schedule": job["schedule"],
                         "timeout_s": job["timeout_s"],
+                        "params": None if job.get("params") is None else json.dumps(job["params"]),
                         "position": position,
                         "deployment_id": deployment_id,
                         "sha": sha,
@@ -152,6 +158,39 @@ class DataAppJobsPgRepository:
             rows = conn.execute(statement, params).mappings()
             return {(row["app_id"], row["job_name"]): dict(row) for row in rows}
 
+    def runs_ended_since_app_change(
+        self, since: datetime, statuses: Collection[str], *, skip_trigger_prefix: str
+    ) -> list[dict[str, str]]:
+        if not statuses:
+            return []
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                _in(
+                    "SELECT r.id, r.app_id FROM data_app_job_runs r JOIN data_apps a ON a.id = r.app_id "
+                    "WHERE r.status IN :statuses AND r.finished_at >= :since "
+                    "AND NOT starts_with(r.triggered_by, :prefix) AND a.trashed_at IS NULL "
+                    "AND (a.updated_at IS NULL OR r.finished_at >= a.updated_at) ORDER BY r.app_id, r.id",
+                    "statuses",
+                ),
+                {"statuses": list(statuses), "since": since, "prefix": skip_trigger_prefix},
+            ).mappings()
+            return [{"id": str(row["id"]), "app_id": str(row["app_id"])} for row in rows]
+
+    def instance_job_run_ids(self, job_run_ids: list[str], owner_user_id: str) -> set[str]:
+        from src.data_apps.jobs import INSTANCE_WORKFLOW_TRIGGER_PREFIX
+
+        if not job_run_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id FROM data_app_job_runs "
+                    "WHERE id = ANY(CAST(:runs AS VARCHAR[])) AND starts_with(triggered_by, :prefix)"
+                ),
+                {"runs": job_run_ids, "prefix": f"{INSTANCE_WORKFLOW_TRIGGER_PREFIX}{owner_user_id}:"},
+            )
+            return {str(row[0]) for row in rows}
+
     def start_run(
         self,
         *,
@@ -164,6 +203,8 @@ class DataAppJobsPgRepository:
         container_name: str,
         timeout_s: int,
         keep: int,
+        sha: str | None = None,
+        params: dict[str, Any] | None = None,
         before_insert: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         try:
@@ -175,10 +216,11 @@ class DataAppJobsPgRepository:
                         sa.text(
                             f"""
                             INSERT INTO data_app_job_runs
-                              (id, app_id, app_slug, job_name, deployment_id, triggered_by, container_name, timeout_s)
+                              (id, app_id, app_slug, job_name, deployment_id, sha, triggered_by, container_name, timeout_s,
+                               params)
                             VALUES
-                              (:id, :app_id, :app_slug, :job_name, :deployment_id, :triggered_by, :container_name,
-                               :timeout_s)
+                              (:id, :app_id, :app_slug, :job_name, :deployment_id, :sha, :triggered_by, :container_name,
+                               :timeout_s, CAST(:params AS JSONB))
                             RETURNING {_RUN_COLUMNS}
                             """
                         ),
@@ -188,9 +230,11 @@ class DataAppJobsPgRepository:
                             "app_slug": app_slug,
                             "job_name": job_name,
                             "deployment_id": deployment_id,
+                            "sha": sha,
                             "triggered_by": triggered_by,
                             "container_name": container_name,
                             "timeout_s": timeout_s,
+                            "params": json.dumps(params or {}),
                         },
                     )
                     .mappings()
@@ -305,13 +349,27 @@ class DataAppJobsPgRepository:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text("SELECT id, app_id, app_slug, job_name, status FROM data_app_job_runs WHERE id = :id"),
+                    sa.text(
+                        "SELECT id, app_id, app_slug, job_name, status, created_at FROM data_app_job_runs WHERE id = :id"
+                    ),
                     {"id": run_id},
                 )
                 .mappings()
                 .first()
             )
         return dict(row) if row else None
+
+    def run_provenance(self, run_id: str) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT deployment_id, sha FROM data_app_job_runs WHERE id = :id"),
+                    {"id": run_id},
+                )
+                .mappings()
+                .first()
+            )
+        return {"deployment_id": row["deployment_id"], "sha": row["sha"]} if row else {}
 
     def delete_for_app(self, app_id: str) -> int:
         with self._engine.begin() as conn:

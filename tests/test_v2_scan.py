@@ -830,41 +830,10 @@ class TestScanAccessPolicyBqBranch:
         )
         repo.set_access_policy(table_id, sql=f"SELECT * FROM {table_id}", note="test", updated_by="admin")
 
-    def test_non_admin_fails_closed_instead_of_leaking_the_raw_bq_rows(self, db_at_tmp, monkeypatch):
-        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-        from app.api import v2_scan
-
-        leaked = pa.table({"secret_col": ["leaked-row"]})
-        monkeypatch.setattr(v2_scan, "_run_bq_scan", lambda bq, sql, **kw: (leaked, {}))
-        monkeypatch.setattr(v2_scan, "_resolve_schema", lambda *a, **kw: {"secret_col": "STRING"})
-        # can_access_table's real stack-gate needs a data-package grant this
-        # test has no reason to set up — the policy-guard behavior under
-        # test fires AFTER that check.
-        monkeypatch.setattr(v2_scan, "can_access_table", lambda user, tid, conn: True)
-
-        conn = db_at_tmp.get_system_db()
-        try:
-            _ensure_admin1(conn)
-            self._register_policied_bq_table(conn, "bq_scan_policied")
-            non_admin = {"id": "viewer1", "email": "viewer@x.com"}
-            req = {"table_id": "bq_scan_policied", "select": ["secret_col"], "limit": 10}
-            tracker = v2_scan._build_quota_tracker()
-            with pytest.raises(HTTPException) as exc_info:
-                v2_scan.run_scan(conn, non_admin, req, bq=_bq(data="proj"), quota=tracker)
-        finally:
-            conn.close()
-        assert exc_info.value.status_code == 500
-        assert exc_info.value.detail == {"reason": "policy_error", "table": "bq_scan_policied"}
-
     def test_switch_on_runs_the_built_select_through_the_remote_select_path(self, db_at_tmp, monkeypatch):
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-        from app import switches
         from app.api import v2_scan
 
-        real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: True if name == "access_policy_remote_surfaces" else real(name)
-        )
         monkeypatch.setattr(v2_scan, "_run_bq_scan", lambda bq, sql, **kw: pytest.fail("raw push-down ran"))
         monkeypatch.setattr(v2_scan, "_resolve_schema", lambda *a, **kw: {"secret_col": "STRING", "unit": "STRING"})
         monkeypatch.setattr(v2_scan, "can_access_table", lambda user, tid, conn: True)

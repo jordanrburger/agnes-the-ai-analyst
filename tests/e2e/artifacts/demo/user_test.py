@@ -485,14 +485,14 @@ def teardown(section: str):
 @check("0.1")
 def c0_1(r: Run) -> str:
     page = r.admin(f"{MAIN}/artifacts")
-    list_filter(page, "All I can see")
+    list_filter(page, "All")
     titles = list_titles(page)
     # Test 16 is Alice's and shared with Sales only: not "All I can see" for
     # the admin, who finds it under the admin-only "All on instance".
     expected = {T[k] for k in T if k not in ("14", "16")}
     extra = sorted(set(titles) - expected)
     missing = sorted(expected - set(titles))
-    need(not missing, f"missing from All I can see: {missing}")
+    need(not missing, f"missing from All: {missing}")
     need(not extra, f"unexpected rows: {extra}")
     list_filter(page, "All on instance")
     need(T["16"] in list_titles(page), "Test 16 is not in All on instance")
@@ -645,8 +645,8 @@ def c1_6(r: Run) -> str:
         page.get_by_role("radio", name=re.compile(r"^Same data for everyone")).is_checked(),
         "'Same data for everyone' not selected",
     )
-    account = norm(page.get_by_role("combobox", name="Technical account").locator("option:checked").inner_text())
-    need(account == "Artifacts demo", f"technical account: {account!r}")
+    account = norm(page.get_by_role("combobox", name="Service account").locator("option:checked").inner_text())
+    need(account == "Artifacts demo", f"service account: {account!r}")
     row = page.locator("#pd-data-queries-tbody tr").filter(
         has=page.locator("button.pd-sql-toggle", has_text="revenue_by_region")
     )
@@ -1023,16 +1023,16 @@ def s7(r: Run) -> None:
 @check("7.1")
 def c7_1(r: Run) -> str:
     page = r.admin(f"{MAIN}/artifacts")
-    list_filter(page, "All I can see")
+    list_filter(page, "All")
     list_facet(page, "Owner", "Alice Finance")
     titles = list_titles(page)
-    need(titles == [T["07"]], f"All I can see, owner Alice Finance: {titles}")
+    need(titles == [T["07"]], f"All, owner Alice Finance: {titles}")
     list_layout(page, "List")
     owner = list_cell(page, T["07"], "Made by")
     need(owner == "Alice Finance", f"owner shown as {owner!r}")
-    list_filter(page, "My work")
-    need(T["07"] not in list_titles(page), "Test 07 is under My work")
-    return "owner Alice Finance: only the travel policy; not under My work"
+    list_filter(page, "Mine")
+    need(T["07"] not in list_titles(page), "Test 07 is under Mine")
+    return "owner Alice Finance: only the travel policy; not under Mine"
 
 
 @check("7.2")
@@ -1185,9 +1185,9 @@ def c8_3(r: Run) -> str:
         guide.get_by_role("button", name="Close").click()
     page.locator("#pd-webhooks-tbody tr").filter(has_text=WEBHOOK_URL).wait_for(timeout=10_000)
     goto(page, f"{MAIN}/artifacts")
-    list_filter(page, "My work")
-    need(T["08"] in list_titles(page), "Test 08 is not under My work")
-    obs = f"listed; Test 08 under My work; Send test: '{test_result}'"
+    list_filter(page, "Mine")
+    need(T["08"] in list_titles(page), "Test 08 is not under Mine")
+    obs = f"listed; Test 08 under Mine; Send test: '{test_result}'"
     if not re.search(r"answered HTTP \d+|succeeded|delivered", test_result, re.IGNORECASE):
         raise Skip(obs + " (no answer from the receiver: egress)")
     return obs + " (the test POST reached example.com, which is not a webhook receiver)"
@@ -1242,7 +1242,7 @@ def _refused_change(r: Run, change: Callable[[Page], None]) -> str:
     err = page.locator("#pd-access-err")
     err.wait_for(state="visible", timeout=10_000)
     msg = norm(err.inner_text())
-    need("technical account" in msg.lower() or "audience" in msg.lower(), f"refusal: {msg!r}")
+    need("service account" in msg.lower() or "audience" in msg.lower(), f"refusal: {msg!r}")
     goto(page, r.detail_url("09"))
     open_section(page, "People & access")
     groups = sorted(_access_groups(page))
@@ -1769,7 +1769,7 @@ def cX_2(r: Run) -> str:
 @check("X.3")
 def cX_3(r: Run) -> str:
     page = r.admin(f"{MAIN}/artifacts")
-    list_filter(page, "All I can see")
+    list_filter(page, "All")
     box = page.get_by_role("searchbox", name="Search artifacts")
     box.fill("policy")
     box.press("Enter")
@@ -1817,9 +1817,9 @@ def cX_5(r: Run) -> str:
     everything = {T[k] for k in T if k != "16" and (k != "14" or r.state.get("restored_14"))}
     got = {}
     for tab, want in (
-        ("My work", everything - {T["07"]}),
-        ("Sent to me", set()),
-        ("All I can see", everything),
+        ("Mine", everything - {T["07"]}),
+        ("Shared with me", set()),
+        ("All", everything),
     ):
         list_filter(page, tab)
         titles = set(list_titles(page))
@@ -1834,7 +1834,7 @@ def cX_5(r: Run) -> str:
     need(page.get_by_role("button", name="Clear Tags filter").count() == 1, f"no tag chip; clear buttons: {chips}")
     need(page.get_by_role("button", name="Clear all", exact=True).count() == 1, "no 'Clear all'")
     _clear_all(page)
-    return f"My work {got['My work']} (all but Test 07, 16), Sent to me 0 (Test 07 is shared with everyone, not sent), All I can see {got['All I can see']} (all but Test 16); filters shown as chips"
+    return f"Mine {got['Mine']} (all but Test 07, 16), Shared with me 0 (Test 07 is shared with everyone, not sent), All {got['All']} (all but Test 16); filters shown as chips"
 
 
 # ---------------------------------------------------------------------------
@@ -1851,7 +1851,7 @@ def run(args: argparse.Namespace) -> int:
     if not plan_path.is_file():
         raise SystemExit("pass --plan <checklist.html> or set AGNES_DEMO_PLAN")
     plan = load_plan(plan_path)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     out = Path(args.out) if args.out else plan_path.parent / "auto-user-test" / stamp
     out.mkdir(parents=True, exist_ok=True)
     only = [s.strip() for s in args.only.split(",")] if args.only else None

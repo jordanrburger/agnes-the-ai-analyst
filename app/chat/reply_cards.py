@@ -9,7 +9,14 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import quote
 
-from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
+from app.chat.answer_views import has_view, views_to_markdown
+from app.chat.sources import (
+    extract_block,
+    parse_claims,
+    strip_block,
+    strip_next_actions_block,
+    strip_run_report_block,
+)
 from src.next_actions import extract_next_actions
 
 ChartKind = Literal["bar", "line", "area", "pie"]
@@ -118,7 +125,7 @@ FIELDS_MAX_VALUE_CHARS = 120
 
 
 def visible_reply(content: str) -> str:
-    return strip_run_report_block(strip_next_actions_block(strip_block(content or ""))).strip()
+    return views_to_markdown(strip_run_report_block(strip_next_actions_block(strip_block(content or "")))).strip()
 
 
 def streaming_safe(content: str) -> str:
@@ -141,7 +148,12 @@ def answer_after_tools(content: str, final_segment: str) -> str:
 
 def build_reply_card(content: str, *, with_prompts: bool = True) -> ReplyCard:
     prompts = tuple(PromptButton(label=p) for p in extract_next_actions(content or "")) if with_prompts else ()
-    return ReplyCard(elements=tuple(parse_elements(visible_reply(content))), prompts=prompts)
+    elements = parse_elements(visible_reply(content))
+    if has_view(content or ""):
+        assumed = [c.ref for c in parse_claims(extract_block(content) or "") if c.kind == "assumption"]
+        if assumed:
+            elements.append(Note(text="Assumptions: " + "; ".join(assumed)))
+    return ReplyCard(elements=tuple(elements), prompts=prompts)
 
 
 def parse_elements(markdown: str) -> list[Element]:
@@ -535,7 +547,12 @@ def _linked(element: Element, claims: list[Mapping[str, Any]], web_base: str) ->
 
 
 def with_answer_card(
-    card: ReplyCard, sources: Mapping[str, Any] | None, *, chooser: str = "Agnes", web_base: str = ""
+    card: ReplyCard,
+    sources: Mapping[str, Any] | None,
+    *,
+    chooser: str = "Agnes",
+    web_base: str = "",
+    with_metric: bool = True,
 ) -> ReplyCard:
     answer = sources.get("card") if isinstance(sources, Mapping) else None
     if not isinstance(answer, Mapping) or not answer.get("value") or not answer.get("label"):
@@ -555,4 +572,5 @@ def with_answer_card(
         headline, rest = split
         head = [Text(markdown=headline)]
         elements = ([Text(markdown=rest)] if rest else []) + elements[1:]
-    return replace(card, elements=(*head, metric, *elements, Note(text=based_on(answer, chooser))))
+    shown = (metric,) if with_metric else ()
+    return replace(card, elements=(*head, *shown, *elements, Note(text=based_on(answer, chooser))))

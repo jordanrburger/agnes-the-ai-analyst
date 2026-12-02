@@ -1,3 +1,4 @@
+import { isDocumentSource } from './documentSources'
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -9,6 +10,8 @@ import type { AdminDataSourcesClient } from './api'
 import { ENFORCEMENT_MODES, refusalText, type EnforcementMode } from './bigquery'
 import { testSharePoint } from './sharepoint'
 import { connectionRefusal, type Confirmations, type SfRefusal } from './snowflake'
+import { driveEditHref } from './googleDrive'
+import { confluenceEditHref } from './confluenceService'
 import { kindLabel } from './model'
 import type { DataSource, SourceConnection } from './types'
 import { humanError } from '../../api/errorMessages'
@@ -34,7 +37,7 @@ type Confirmable = (confirm: Partial<Confirmations>) => Promise<void>
 
 export interface SourceActions {
   connection: SourceConnection | undefined
-  connectionState: { isError: boolean; error: Error | null }
+  connectionState: { isError: boolean; error: Error | null; retry: () => void }
   mismatch: string | null
   busy: boolean
   menu: OverflowMenuItem[]
@@ -79,7 +82,13 @@ const DEFAULT_ONLY_WIZARDS = new Set(['bigquery', 'snowflake', 'databricks'])
 
 export function addTablesHref(source: DataSource): string | null {
   const base = `/admin/data-sources?source=${encodeURIComponent(source.id)}&add=`
-  if (source.source_type === 'sharepoint') return null
+  if (
+    source.source_type === 'sharepoint' ||
+    source.source_type === 'google_drive' ||
+    source.source_type === 'confluence_service' ||
+    isDocumentSource(source.source_type)
+  )
+    return null
   if (source.source_type === 'keboola' && !source.derived)
     return base + encodeURIComponent(`project:${source.id}`)
   if (!source.derived && !source.is_default && DEFAULT_ONLY_WIZARDS.has(source.source_type))
@@ -206,7 +215,12 @@ export function useSourceActions(
           return
         }
         const result = await client.testConnection(id)
-        if (result.ok) {
+        if (
+          result.ok &&
+          (source?.source_type === 'google_drive' || source?.source_type === 'confluence_service')
+        ) {
+          toast.success(result.detail || 'Connected')
+        } else if (result.ok) {
           const head = result.project_name ? `Connected — ${result.project_name}` : 'Connected'
           toast.success(head, result.wait && result.detail ? { description: result.detail } : {})
         } else {
@@ -360,7 +374,8 @@ export function useSourceActions(
       async () => {
         const lines: string[] = []
         for (const groupId of picked) {
-          const groupName = groups.data?.find((g) => g.id === groupId)?.name ?? groupId
+          const group = groups.data?.find((g) => g.id === groupId)
+          const groupName = group ? group.display_name || group.name : groupId
           const r = await client.grantChatTools(sourceId, groupId)
           const parts = [`${groupName}: granted ${r.granted} of ${r.total} tools`]
           if (r.already_granted) parts.push(`${r.already_granted} already granted`)
@@ -414,10 +429,17 @@ export function useSourceActions(
               setDialog({ kind: 'rename' })
             },
           },
-          { label: 'Test connection', onSelect: test, disabled: busy },
+          ...(isDocumentSource(source.source_type)
+            ? []
+            : [{ label: 'Test connection', onSelect: test, disabled: busy }]),
           ...(source.source_type === 'sharepoint'
             ? [{ label: 'Open fleet view', href: '/admin/extraction' }]
             : []),
+          ...(source.source_type === 'google_drive'
+            ? [{ label: 'Edit folder and key…', href: driveEditHref(source.id) }]
+            : source.source_type === 'confluence_service'
+              ? [{ label: 'Edit schedule and token…', href: confluenceEditHref(source.id) }]
+              : []),
           ...(isKeboola && !source.is_default
             ? [{ label: 'Make default project', onSelect: makeDefault, disabled: busy }]
             : []),
@@ -608,7 +630,11 @@ export function useSourceActions(
 
   return {
     connection,
-    connectionState: { isError: connectionQuery.isError, error: connectionQuery.error },
+    connectionState: {
+      isError: connectionQuery.isError,
+      error: connectionQuery.error,
+      retry: () => void connectionQuery.refetch(),
+    },
     mismatch,
     busy,
     menu,

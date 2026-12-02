@@ -36,6 +36,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from app.auth.session_sensitivity import chat_message_view
 from app.auth.super_admin import require_transcript_access
 from src.audit_helpers import log_safe
 from src.conversation_export import (
@@ -178,6 +179,7 @@ def export_conversations(
         users=repos["users"],
         content_mode=mode,
         anonymizer=anonymizer,
+        message_view=chat_message_view(admin, "conversations_export"),
     )
 
     try:

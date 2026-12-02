@@ -75,14 +75,49 @@ new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
 
 `agnes auth login --password` signs in with your email and password in the
 terminal instead. It saves a personal access token named after this machine
-that expires in 30 days and appears under **Personal access tokens** in [API & CLI](/settings/api); `agnes auth logout` revokes it. As after a browser
-sign-in, create further tokens on that page, not with `agnes auth token
+that expires in 30 days and appears under **Personal access tokens** in [API & CLI](/settings/api); `agnes auth logout` revokes it. Like the browser
+sign-in's token it is stack-surface. For an admin, tables are read through
+your own stack and artifacts follow their ordinary sharing, without the admin
+override. For everyone, actions that need a full-surface token, such as
+controlling spending or changing an agent's settings, refuse it: create a
+full-surface token in [API & CLI](/settings/api) and load it with `agnes auth
+import-token`. As after a browser sign-in, create further tokens on that page, not with `agnes auth token
 create`. A wrong address, a wrong password and an account without a password
 all fail with the same message; an account that signs in with Google, SSO or a
 magic link has no password, so use `agnes auth login` without `--password`. If
 an administrator set your password, it is refused until you choose your own:
 sign in once with that password in the browser, set a new one on the page it
 takes you to, then run the command again.
+
+An admin who needs their admin access from the CLI for a short task, such as
+exporting someone else's artifact, runs `agnes auth elevate`. It adds a token
+with full access that lasts one hour (`--minutes` sets 5 to 1440), the CLI uses
+it until it expires and then goes back to your normal sign-in on its own.
+Unless your admin changed it, you approve each elevation in the browser: the
+command opens a page that names the minutes, prints its link (`--no-browser`
+only prints it), and waits until you press **Allow**. An agent can start the
+command, but you decide on that page, so check what the agent is about to do
+before you allow it. `agnes auth status` shows until when, and
+`agnes auth elevate --drop` ends it early. Every elevation is recorded in the
+audit log. A chat or agent sandbox and a Claude connector cannot elevate.
+
+Admins choose this in the server settings under Sign-in: **Admin elevation from
+the CLI** is Browser (the default), Self (the CLI sign-in is enough) or Off, and
+**Longest admin elevation** caps the minutes. With Browser, `agnes init
+--as-admin` no longer mints its 90-day full-access token: the workspace keeps
+the analyst sign-in, and you elevate when a task needs it.
+
+`agnes auth token revoke <id|prefix|name>` revokes one of your tokens; `agnes
+auth token list` shows them. A name or prefix matches only tokens that are not
+revoked yet. Every sign-in on one machine names its token the same way, so
+when a name matches more than one token the command revokes nothing and lists
+them with their ids: run it again with the id of the one to revoke. If every
+token it matches is already revoked, it says so and exits with an error.
+
+`agnes auth token setup-bundle list` shows your Cowork setup bundles that can
+still be exchanged. Run `agnes auth token setup-bundle revoke <id>` with the
+full ID from the list to block future exchanges and revoke the access token
+included in that bundle. See [Keeping your access safe](/documentation/connect-your-tools#keeping-your-access-safe).
 
 `agnes onboard` never prompts in the terminal when it runs without one or with
 `--json`; `--yes` does the same in a terminal and takes the default answer to
@@ -251,11 +286,22 @@ mode*:
 is there and on the server when it isn't, and prints a note saying where it
 ran. `--local` or `--remote` forces one or the other.
 
+If `agnes query` rejects a SQL argument as not UTF-8 before sending it to the
+server, save the SQL as UTF-8 and try again. The error shows the first invalid
+byte.
+
 `agnes query` prints a table by default. `--format json` or `--format csv`
 prints the rows as JSON or CSV instead (`--json` is short for `--format
 json`), and `--limit` caps the rows returned (1,000 unless you set it). Any
 other format, or a limit below 1, stops the command with an error before the
 query runs.
+
+When a server answer is truncated, the CLI prints the limit and its value
+on stderr. Increase `--limit` if you reached the requested row count. If you
+reached the server row ceiling (`query.max_rows`) or answer size cap
+(`query.max_result_bytes`), narrow the query or ask an admin to raise the
+setting. If the server row ceiling increases, raise `--limit` too when it still caps the answer.
+The MCP `query` tool returns the reason and value, and repeats the guidance when it fits.
 
 **Use snapshots for big remote tables.** Rather than querying a huge remote
 table over and over, copy just the part you need to your computer:
@@ -404,7 +450,7 @@ automatically when a Claude Code session starts or ends in that folder:
 
 The hooks only run in your {{ brand }} workspace folder, not in your other
 projects. To keep a particular session from being uploaded, type
-`/agnes-private` in that session. When your administrator has turned it on for
+`/agnes-private` in that session. Unless your administrator has turned it off for
 every folder, the command also works outside the workspace folder, so you can
 mark a session in any of your projects. What is uploaded and why is explained in
 [Privacy and your data](/documentation/privacy-and-your-data).

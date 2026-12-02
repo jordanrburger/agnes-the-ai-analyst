@@ -68,6 +68,11 @@ def validate_input(
                 raise ActionRefused(f"{name!r} must be a whole number{bound}", code="invalid_input")
             out[name] = value
             continue
+        if spec.schema == "object":
+            if not isinstance(value, Mapping):
+                raise ActionRefused(f"{name!r} must be an object", code="invalid_input")
+            out[name] = dict(value)
+            continue
         if spec.schema == "string_list":
             cap = (limits or {}).get(name)
             if (
@@ -93,6 +98,22 @@ def validate_input(
     return out
 
 
+def data_recipient(ctx: StepContext, raw: Any, field: str, value: str) -> str | None:
+    if not isinstance(raw, str) or not raw.startswith("$"):
+        return None
+    from src.workflows.actions.recipients import approved_addresses
+
+    found = approved_addresses(ctx, raw, field)
+    if found is None:
+        return None
+    step, addresses = found
+    if value.strip().lower() not in {a.lower() for a in addresses}:
+        raise ActionRefused(
+            f"{value} is not on the recipient list a person approved in step {step}", code="recipient_not_approved"
+        )
+    return step
+
+
 def binding_value(bindings: Mapping[str, Mapping[str, str]], name: str, kinds: tuple[str, ...]) -> str | None:
     body = bindings.get(name)
     if not isinstance(body, Mapping) or body.get("kind") not in kinds:
@@ -107,6 +128,11 @@ class Destination:
     value: str
     binding: str | None
     kind: str
+    source_step: str | None = None
+
+    @property
+    def disclosed_as(self) -> str:
+        return f"data:{self.source_step}" if self.source_step else self.value
 
 
 def verify_destinations(
@@ -133,6 +159,10 @@ def verify_destinations(
             continue
         if isinstance(raw, str) and field.allow_literal and not raw.startswith("$") and raw == value:
             out.append(Destination(field.path, value, None, field.binding_kinds[0]))
+            continue
+        approved = data_recipient(ctx, raw, field.binding_kinds[0], value)
+        if approved is not None:
+            out.append(Destination(field.path, value, None, field.binding_kinds[0], source_step=approved))
             continue
         raise ActionRefused(
             f"the {field.path} must be fixed in the workflow or taken from a binding, never from a step's output",

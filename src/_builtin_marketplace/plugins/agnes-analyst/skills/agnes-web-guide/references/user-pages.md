@@ -7,7 +7,7 @@ user sees there, and when to send them.
 
 - `/chat` — a new conversation with you. The empty state is the landing
   dashboard: greeting, composer, task-starter suggestions. With Home on, the
-  way in is the "Ask or search" field at the top of the sidebar (⌘K or ⇧⌘O):
+  way in is the "Ask or search" field in the navigation (⌘K or ⇧⌘O):
   its first row starts a new chat, and typing a question asks it right away.
 - `/chats` — every conversation the user has had: tabs (Active, Pinned,
   Shared, Archived, All), search, filter, ordering under Display, rename,
@@ -41,7 +41,8 @@ user sees there, and when to send them.
   `/library/{slug}/f/{file_id}`, a table at `/catalog/t/{table_id}`
   (schema, sample rows, query mode), a data package at
   `/catalog/p/{slug}`, a recipe at `/catalog/r/{slug}`, a memory domain at
-  `/memory/d/{slug}`, a hosted data app at `/apps/detail/{slug}`.
+  `/memory/d/{slug}`, a hosted data app at `/apps/detail/{slug}` (opened inside Agnes at
+  `/apps/view/{slug}`).
   A collection's own page is also where its OWNER (or an admin) manages it:
   *Edit details* renames it and rewrites its description, *Delete* removes it,
   and each file row has its own delete. A collection fed by a source
@@ -53,6 +54,16 @@ user sees there, and when to send them.
   to date there, without an admin, while the background sync lags or is stuck.
   Pasting the folder's SharePoint link into that search box does the same for
   a brand-new folder the collection does not show yet.
+- `/apps/view/{slug}` — a hosted data app opened inside Agnes with the left
+  menu kept, from **Open in Agnes** in the app page's menu. An app with an app
+  address of its own opens there for anyone who can open it; an app on the
+  shared address opens inside Agnes only for its owner, and anyone else gets
+  **Open in a new tab**. An app that declares tabs shows them as tabs
+  (`?tab=`). The **...** menu pins the app or the tab to the left menu
+  (**Pinned** group, per person, at most 12). The **Ask** bar at the bottom
+  asks Agnes about the app and tab, and the answer opens in a side panel; it is
+  disabled, with the reason, until the app's agent access is on and synced.
+  Each part is behind its own switch and absent while it is off.
 - `/plugins` — what the agents can do, in three tabs: **Skills** (the
   default), **Plugins** (bundles of skills) and **Connections** (other tools;
   some need the user's own sign-in). Each row has one button: *Add* / *Added*
@@ -116,7 +127,7 @@ user sees there, and when to send them.
   message, an unread dot until it is opened, and a separate mark when it
   needs them; the ⋯ menu or a right-click holds Mark as unread, Rename and
   Delete, **+** asks only for a name, and a magnifier opens search.
-- `/agents/build` — the agent builder: create a named, scoped agent over the
+- `/agents/build` — the agent builder (where the instance still has it): create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
   (shown read-only); issuing a PAT for calling the agent as an API happens
@@ -126,9 +137,17 @@ user sees there, and when to send them.
   the phone number that reaches it, this month's usage) and *Instructions
   from artifact* (follow an artifact's latest version instead of the typed
   prompt; lists the artifact's Editors).
+- Where the instance retired the agent builder there is no builder or
+  settings page: `/agents/build` and `/agents/settings` open the agent's
+  chat (`/agents?open=<agent id>`). **+** on `/agents` creates a *New
+  agent* at once that asks for its job and names itself after it. The
+  agent's side panel sets it up (name, what it's for, instructions, what it
+  works with, schedules, where you reach it, Admin tools), and everything
+  else is changed by asking the agent in its chat. There is no *Save as
+  template*.
 - `/agents/schedules` — an old address that now opens `/agents`; there is
-  no separate schedules page. Editing and deleting schedules stays in the
-  builder.
+  no separate schedules page. Schedules are added and edited in the
+  agent's side panel (or in the builder where it still exists).
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown
@@ -204,6 +223,23 @@ user sees there, and when to send them.
 - `/me/artifact-watches` — the artifacts the user watches and the delivery
   channels (their URL or their agent) change digests go to: test, pause or
   remove a channel, add a new one, and stop watching an artifact.
+- `/people` — **People**, one page with two tabs picked by `?view=`: `chart`
+  (the default, and the last tab is remembered; a phone opens the list) is the
+  reporting lines, who reports to whom across the company as a tree of cards,
+  from the top or from one lead (`?from=`), with an agent under the person who
+  answers for it and units an agent leads drawn as a frame; `list` is who is who,
+  what they answer for and the agents they run — search finds a colleague by name,
+  title or a line of their Job Description ("Who handles payouts?" → here). Both
+  tabs share the views (Everyone, My unit, Leads, Agents) and a Unit filter that
+  also lists *Not in the directory* on the list. Opening a person or an agent
+  on either tab shows a side panel (`?person=` / `?agent=`); Back closes it. An
+  old `/people/list`, `/people/units` or units link lands in the right tab. Only
+  on an instance with the People section on.
+- `/people/{id}` — a person's page: their title, whom they report to, what
+  they answer for, their team, the agents of theirs the user may run, and
+  *Report a correction* when something is wrong. Opened from a row on People.
+- `/people/groups` — **Groups**, in the People menu: the access groups the user may see, each with its origin and how many people are in it; a click opens the group. Groups that are protected, belong to service accounts or are kept out of the listing by the People settings do not appear, and an admin with admin rights active sees an unlisted group marked Unlisted. Only on an instance with the People section on.
+- `/people/groups/{id}` — one group's page: its label, origin and description and the people in it, searchable by name, email, title or unit. Reached from a group chip on a person's panel, profile or card preview; the org chart's **Group** view lights up the same people.
 
 ## Data & semantics
 
@@ -250,7 +286,8 @@ user sees there, and when to send them.
   calls are on, *Phone numbers* — a phone call to an agent is accepted only
   from a registered one — plus *Recent phone calls* with *I did not make this
   call*), `/settings/connections`, `/settings/memory`, `/settings/access`
-  (group memberships, effective access, table rules and, for admins, the
+  (group memberships, effective access, table rules, *Agent approvals*
+  (how much agents may do without asking) and, for admins, the
   admin-mode switch) and `/settings/api` (personal access tokens and
   session troubleshooting).
 - `/auth/password/change` — self-serve password change (Settings › Profile →
@@ -264,10 +301,18 @@ user sees there, and when to send them.
   usage, Data access and Sync activity tabs. When the admin has turned on
   `activity_leaderboard`, a "friendly competition" section ranks people by
   tokens used (then prompts, then active days) with per-team
-  tokens and participation; it never shows anyone's prompt text. When the
-  admin has also turned on `activity_skills`, it adds a Skills section: the
+  tokens and participation; it never shows anyone's prompt text. Unless the
+  admin turned off `activity_skills`, it adds a Skills section: the
   most used skills with their author (only skills at least 3 people used in
   the period), and new and updated skills per week with the top contributors.
+  A person who can read the Claude Enterprise tables also gets "Claude
+  Enterprise (seat)": tokens and requests by product over the rows their row
+  rule allows (their own, or everyone's), with Claude Code shown for reference
+  and left out of the total, and a seat activity section when they can read the
+  engagement table. With the leaderboard on and more than their own row
+  readable, the leaderboard adds each person's seat tokens outside Claude Code
+  to their tokens, with a Claude Enterprise badge.
+- `/me/admin-changes` — Admin changes by your chats (Activity center ⋯ → *Admin changes by your chats*, the *details* link on a "Changed with your admin rights" row in a chat, and for admins the Audit log page's ⋯; only when admin changes from a chat are available): every admin change their own web chats made or asked for, newest first, with the time, the category and its policy (runs at once or asks first), the state (Ran, with the server's answer when it refused; Waiting for you; Not run; Expired; Did not complete), what it changed and the conversation. They decide a waiting change on its card in that chat, not here. "What did my chat change with my admin rights?" → here.
 - `/me/personal-agent` — Your artifact agent (Settings › Notifications → *Open artifact agent* opens its conversation, or this page; when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
 - `/me/knowledge-repository` — Your repository (when Personal Knowledge Repositories are on for them): the hosted copy of their Scout vault, its last push and how many Agnes commits wait to be pulled. With Shared Areas on, it lists what they share and with whom (folders and notes, people, groups and their members, note counts, private notes left out, stops), who was shown which shared note and when (read, or shown in a search, never what was searched), and **Stop sharing** for everyone or one person, in force from the next read. Agnes only stops a share; sharing more is `scoutctl kb share` in their vault.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
@@ -277,7 +322,22 @@ user sees there, and when to send them.
   the comment thread to follow up on. "Where did my bug report go?" → here.
   Same gate as the button itself — only on a Postgres-backed instance.
 - `/mcp-connect` — mint a token and connect an external AI client over MCP.
-- `/home` → **Set up your tools** — owns the "connect an AI client"
+- `/connect` — *Use <brand> in your AI tool*, when the admin has turned on
+  the `connect_page` switch: one short setup page with a tool picker at the
+  top (**Claude**, the recommended choice for claude.ai and the Claude
+  desktop app; **Claude Code**; **Other tools** for Codex, Cursor, VS Code and
+  ChatGPT; **Terminal** for the `agnes` CLI and login token), three numbered
+  steps per tool, a picture of where to click, example questions and a
+  *Having trouble?* section. While the `mcp_connector_ui` switch is off,
+  Claude and ChatGPT, which reach the server from their vendor's cloud, are
+  not offered there or on `/home`. `?tool=<id>` preselects a tool (`?tool=cli`
+  opens Terminal). With the switch on, the Help menu entry, the Getting
+  started step, a new person's first sign-in and old `/home#connect`,
+  `/home#cli`, `/home?tool=` and old connector links all lead here.
+  With it off, `/connect` sends people back to `/home#connect` and the
+  `/home` section below owns setup.
+- `/home` → **Set up your tools** (the setup place while `connect_page` is
+  off) — owns the "connect an AI client"
   walkthrough: the **Connect your AI tool** tab (`#connect`) has the connector
   URL and a guide per tool, and the **Terminal & data agent** tab (`#cli`) is
   where a user gets their login token onto a machine: step 1 mints one and

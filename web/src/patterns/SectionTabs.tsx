@@ -1,3 +1,4 @@
+import { formatNumber } from './numberFormat'
 import { Fragment, type MouseEvent } from 'react'
 
 export interface SectionTab {
@@ -63,7 +64,7 @@ export function SectionTabs({ items, onSelect }: SectionTabsProps) {
                 {t.count ? (
                   <>
                     {' '}
-                    <span className="tab-strip__count">{t.count}</span>
+                    <span className="tab-strip__count">{formatNumber(t.count)}</span>
                   </>
                 ) : null}
               </a>

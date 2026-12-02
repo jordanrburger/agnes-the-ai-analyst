@@ -121,3 +121,106 @@ def test_export_tables_empty_rows_and_named_mark_rows_are_not_flagged() -> None:
     rows = [text[f["start"] : f["end"]] for f in manifest["flags"] if f["kind"] == "table_row"]
     assert rows == ["| Ana Rivera | Bo Park | Lead |", "| Ana Rivera | x | 900 |"]
     assert not manifest["tabular_export"] and manifest["rows_skipped"] == 1
+
+
+LOCALE_CASES = {
+    "cs": (
+        "Smlouva č. SM-2024-17 byla podepsána 5. března 2024. Cena činí 1 234 567,50 Kč, tj. cca 2,5 mil. Kč ročně. "
+        "Novák J. potvrdil sazbu 12,5 %. Dne 12. 3. 2024 jsme platili 450 000 Kč.",
+        ["SM-2024-17", "1 234 567,50 Kč", "2,5 mil. Kč", "Novák J.", "12,5 %", "450 000 Kč"],
+    ),
+    "de": (
+        "Der Vertrag VT-2024-17 wurde am 5. März 2024 unterzeichnet. Der Preis beträgt 1.234.567,50 € bzw. "
+        "2,5 Mio. € pro Jahr. Müller J. bestätigte 12,5 %. Er zahlte CHF 450'000.",
+        ["VT-2024-17", "1.234.567,50 €", "2,5 Mio. €", "Müller J.", "12,5 %", "CHF 450'000"],
+    ),
+    "ru": (
+        "Договор ДГ-2024-17 подписан 5 марта 2024. Цена составляет 1 234 567,50 руб., около 2,5 млн руб. в год. "
+        "Петров И. подтвердил 12,5 %.",
+        ["ДГ-2024-17", "1 234 567,50 руб", "2,5 млн руб", "Петров И.", "12,5 %"],
+    ),
+    "en": (
+        "Contract AC-2024-17 was signed on March 5, 2024. The price is $1,234,567.50 or 2.5 million USD per year. "
+        "Lee A. confirmed 12.5%. J. Novak paid EUR 450,000. Zebra, Honeywell and Apple. In 2024 50 EUR was paid.",
+        ["AC-2024-17", "$1,234,567.50", "2.5 million USD", "Lee A.", "12.5%", "J. Novak", "EUR 450,000", "50 EUR"],
+    ),
+    "codes": (
+        "Quarter Q1 100% complete, SKU RC100B ships. USD100 paid.",
+        ["100%", "USD100"],
+    ),
+    "ja": ("売上が12.5%増加した。", ["12.5%"]),
+    "jp-label": ("店舗1 500 USD 2×100€", ["500 USD", "100€"]),
+    "ch": (
+        "Er zahlte 1\u2019234 CHF und 1.234,50 % Zinsen.",
+        ["1\u2019234 CHF", "1.234,50 %"],
+    ),
+}
+
+
+def test_flags_and_numbers_do_not_depend_on_the_language_or_number_format() -> None:
+    wrong = {
+        language: sorted(t for _, t in _kinds(text, []))
+        for language, (text, expected) in LOCALE_CASES.items()
+        if sorted(t for _, t in _kinds(text, [])) != sorted(expected)
+    }
+    assert not wrong
+
+    parsed = {
+        text: coverage.numbers_in(coverage.normalise_text(text))
+        for text in ["1 234 567,50 Kč", "1\u00a0234,5 Kč", "1.234.567,5", "1,234,567.5", "1,234", "0,500", "1.234"]
+        + [
+            "12,345",
+            "1,2345",
+            "1234,567",
+            "2,5 mil. Kč",
+            "450'000 CHF",
+            "1,234 450",
+            "12,50Kč",
+            "1\u2019234 CHF",
+            "SKU RC100B",
+            "100EUR",
+        ]
+    }
+    assert parsed == {
+        "1 234 567,50 Kč": [1234567.5],
+        "1\u00a0234,5 Kč": [1234.5],
+        "1.234.567,5": [1234567.5],
+        "1,234,567.5": [1234567.5],
+        "1,234": [1234.0],
+        "0,500": [0.5],
+        "1.234": [1.234],
+        "12,345": [12345.0],
+        "1,2345": [1.2345],
+        "1234,567": [1234.567],
+        "2,5 mil. Kč": [2_500_000.0],
+        "450'000 CHF": [450000.0],
+        "1,234 450": [1234.0, 450.0],
+        "12,50Kč": [12.5],
+        "SKU RC100B": [],
+        "100EUR": [100.0],
+        "1\u2019234 CHF": [1234.0],
+    }
+
+
+def test_sentences_ids_and_initials_keep_their_english_behaviour_and_gain_other_scripts() -> None:
+    def sentences(text: str) -> list[str]:
+        return [text[u.start : u.end] for u in coverage.segment(text) if u.kind == "sentence"]
+
+    assert sentences("It cost two million. The next year it fell. Ask Prof. Lee. Done.") == [
+        "It cost two million.",
+        "The next year it fell.",
+        "Ask Prof. Lee.",
+        "Done.",
+    ]
+    assert len(sentences("Take option a. Then go.")) == 2
+    assert len(sentences("Take option A. Then go.")) == 1
+    assert len(sentences("Cena je 2,5 mil. Kč ročně. Šimon souhlasí.")) == 2
+
+    text = "Ab-12 and X-123abc and 中文-123 and AB-123 met J. K. Rowling and Smith J. today."
+    assert sorted(t for _, t in _kinds(text, [])) == ["AB-123", "K. Rowling", "Smith J."]
+
+    nodes = [
+        {"id": "person:ivan-ivanov", "attrs": {"name": "Иван Иванов"}, "evidence": [{"quote": "подписал договор"}]}
+    ]
+    assert _kinds("Иванов, Иван подписал договор.", nodes) == [("person", "Иванов, Иван")]
+    assert coverage.slugify("供应商 Supplier Name") == "supplier-name"

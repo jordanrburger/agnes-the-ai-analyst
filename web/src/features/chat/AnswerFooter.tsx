@@ -1,72 +1,40 @@
-import { AnswerActions, type AnswerVote } from '@keboola/design'
-import { FilePlus, Info, Pin, Zap } from '@keboola/design/icons'
+import { AnswerActions, Button, type AnswerVote } from '@keboola/design'
+import { Copy, Ellipsis } from '@keboola/design/icons'
 import { useState } from 'react'
-import { ChatAnswerActions, formatExact, Timestamp, useLookNext } from '../../patterns'
+import { ChatAnswerActions, OverflowMenu, useLookNext, type OverflowMenuItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import { apiErrorCode } from '../../api/errorMessages'
-import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
+import { copyText as copyToClipboard } from '../../patterns/useCopy'
+import { useBubbleActions } from './bubbleActions'
 import type { BadAnswer, SendBadAnswer } from './badAnswer'
 import { QuickFeedbackCard } from './QuickFeedbackCard'
-import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
+import { plainAnswerText } from './plainCopy'
 
 export type SendFeedback = (turnId: string, vote: AnswerVote, comment?: string) => Promise<void>
 
-export interface AnswerPin {
-  candidate: PinCandidate
-  pin: PinToHome
-}
-
 export const AnswerFooter = ({
-  createdAt,
   copyText,
   question,
-  canMakeAgent = true,
   turnId,
   onFeedback,
-  onAskAgain,
-  pinToHome,
-  onRunDetails,
+  answerItems,
   onBadAnswer,
   canFix = false,
   focusComposer,
 }: {
-  createdAt?: string
   copyText: string
   question: string
-  canMakeAgent?: boolean
   turnId: string | undefined
   onFeedback: SendFeedback
-  onAskAgain: (() => void) | undefined
-  pinToHome: AnswerPin | undefined
-  onRunDetails?: () => void
+  answerItems: readonly OverflowMenuItem[]
   onBadAnswer?: SendBadAnswer
   canFix?: boolean
   focusComposer?: () => void
 }) => {
   const next = useLookNext()
+  const bubbles = useBubbleActions()
   const [vote, setVote] = useState<AnswerVote | null>(null)
   const [askingWhy, setAskingWhy] = useState(false)
   const [sendingWhy, setSendingWhy] = useState(false)
-  const [pinned, setPinned] = useState(false)
-  const [pinning, setPinning] = useState(false)
-  const pinNow = (target: AnswerPin) => {
-    if (pinned || pinning) return
-    setPinning(true)
-    target.pin(target.candidate).then(
-      ({ reused }) => {
-        setPinned(true)
-        setPinning(false)
-        toast.success(reused ? PIN_COPY.already : PIN_COPY.toast, {
-          timeout: 6000,
-          action: { label: PIN_COPY.open, onClick: () => window.location.assign('/dashboard') },
-        })
-      },
-      (error: unknown) => {
-        setPinning(false)
-        toast.warning(pinFailureCopy(apiErrorCode(error) ?? ''))
-      },
-    )
-  }
   const rate = (next: AnswerVote) => {
     if (!turnId) {
       toast.warning("Couldn't send feedback.")
@@ -80,86 +48,77 @@ export const AnswerFooter = ({
       () => undefined,
     )
   }
+  const reactedDown = bubbles !== null && turnId !== undefined && bubbles.downTurn === turnId
+  const stopAsking = () => {
+    setAskingWhy(false)
+    if (reactedDown) bubbles.clearDown()
+  }
   const sendWhy = (detail: BadAnswer) => {
     if (!turnId || !onBadAnswer) return
     setSendingWhy(true)
     onBadAnswer(turnId, question, detail).then(
       () => {
         setSendingWhy(false)
-        setAskingWhy(false)
+        stopAsking()
         focusComposer?.()
       },
       () => setSendingWhy(false),
     )
   }
-  const actions = (
-    <ChatAnswerActions time={!next && createdAt ? <Timestamp value={createdAt} /> : undefined}>
-      <AnswerActions
-        copyText={copyText}
-        groupDivider={next || undefined}
-        timestamp={next && createdAt ? formatExact(createdAt) : undefined}
-        voteStyle={next ? 'quiet' : undefined}
-        extraActions={[
-          ...(onRunDetails
-            ? [{ id: 'run-details', label: 'Run details', icon: <Info />, onSelect: onRunDetails }]
-            : []),
-          ...(pinToHome
-            ? [
-                {
-                  id: 'pin-home',
-                  label: pinned ? PIN_COPY.pinned : PIN_COPY.label,
-                  icon: <Pin />,
-                  onSelect: () => pinNow(pinToHome),
-                },
-              ]
-            : []),
-          ...(copyText
-            ? [
-                {
-                  id: 'artifact',
-                  label: 'Save as artifact',
-                  icon: <FilePlus />,
-                  onSelect: () => {
-                    if (!handAnswerToArtifact(copyText, question)) {
-                      toast.warning("Couldn't hand the answer to the new artifact form.")
-                    }
-                  },
-                },
-              ]
-            : []),
-          ...(copyText && canMakeAgent
-            ? [
-                {
-                  id: 'agent',
-                  label: 'Make it an agent',
-                  icon: <Zap />,
-                  onSelect: () => {
-                    if (!handQuestionToAgentBuilder(question)) {
-                      toast.warning("Couldn't hand the question to the agent builder.")
-                    }
-                  },
-                },
-              ]
-            : []),
-        ]}
-        onCopy={() => toast.success('Message copied')}
-        onCopyError={() => toast.warning("Couldn't copy to clipboard")}
-        vote={vote}
-        onVote={rate}
-        labels={{ up: 'Good answer', down: 'Bad answer' }}
-        onDownComment={
-          onBadAnswer
-            ? undefined
-            : (text) =>
-                turnId && text.trim() ? onFeedback(turnId, 'down', text.trim()) : undefined
-        }
-        commentPlaceholder="What was wrong? (optional)"
-        onRegenerate={onAskAgain}
-        regenerateLabel="Ask the same question again"
-      />
-    </ChatAnswerActions>
+  const plain = plainAnswerText(copyText)
+  const copyAction = plain
+    ? [
+        {
+          id: 'copy',
+          label: 'Copy answer',
+          icon: <Copy />,
+          onSelect: () => void copyToClipboard(plain, { copied: 'Answer copied' }),
+        },
+      ]
+    : []
+  const extras = answerItems.map((item) => ({
+    id: item.label,
+    label: item.label,
+    icon: item.icon,
+    onSelect: () => item.onSelect?.(),
+  }))
+  const menu = answerItems.length > 0 && (
+    <OverflowMenu
+      label="More actions"
+      tooltip="More"
+      items={answerItems.map(({ label, onSelect }) => ({ label, onSelect }))}
+      trigger={
+        <Button variant="invisible" size="icon-xs" aria-label="More actions">
+          <Ellipsis aria-hidden />
+        </Button>
+      }
+    />
   )
-  if (!askingWhy) return actions
+  const actions =
+    bubbles === null ? (
+      <ChatAnswerActions>
+        <AnswerActions
+          groupDivider={next || undefined}
+          voteStyle={next ? 'quiet' : undefined}
+          extraActions={next ? copyAction : [...copyAction, ...extras]}
+          vote={vote}
+          onVote={rate}
+          labels={{ up: 'Good answer', down: 'Bad answer' }}
+          onDownComment={
+            onBadAnswer
+              ? undefined
+              : (text) =>
+                  turnId && text.trim() ? onFeedback(turnId, 'down', text.trim()) : undefined
+          }
+          commentPlaceholder="What was wrong? (optional)"
+        />
+        {next && menu}
+      </ChatAnswerActions>
+    ) : (
+      menu && <ChatAnswerActions>{menu}</ChatAnswerActions>
+    )
+  const asking = askingWhy || (reactedDown && onBadAnswer !== undefined)
+  if (!asking) return actions || null
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       {actions}
@@ -168,7 +127,7 @@ export const AnswerFooter = ({
         canFix={canFix}
         onSend={sendWhy}
         onClose={() => {
-          setAskingWhy(false)
+          stopAsking()
           focusComposer?.()
         }}
       />

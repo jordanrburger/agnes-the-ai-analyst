@@ -235,3 +235,14 @@ def test_an_inbox_failure_does_not_stop_the_email(_wire, monkeypatch):
     monkeypatch.setattr("app.notifications.publish_notification", boom)
     notify_new_grantees(ARTIFACT, GrantDiff(added=[("bob1", "read")], raised=[], lowered=[], removed=[]), sharer=SHARER)
     assert [e[0] for e in sent["emails"]] == ["bob@test.com"]
+
+
+def test_email_opens_the_artifact_in_the_app_and_chat_keeps_the_reader_link(_wire, monkeypatch):
+    sent, *_ = _wire
+    monkeypatch.setattr("src.artifacts.access_request_notify.notify_base_url", lambda: "https://agnes.example.com")
+    notify_new_grantees(ARTIFACT, GrantDiff(added=[("bob1", "read")]), sharer=SHARER)
+    ((_, subject, text, body_html),) = sent["emails"]
+    app_link = f"https://agnes.example.com/artifacts/{ARTIFACT['id']}"
+    assert app_link in text and app_link in body_html
+    assert "/p/" not in text and "/p/" not in body_html
+    assert "reader.example.com/p/" in sent["telegram"][0][1]

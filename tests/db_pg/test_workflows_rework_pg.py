@@ -144,7 +144,6 @@ class Recording(Scripted):
 
 @pytest.fixture(autouse=True)
 def _switches(monkeypatch):
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
     monkeypatch.setattr("app.instance_config.get_agent_workflows_works", lambda: True)
 
 
@@ -240,6 +239,7 @@ def test_the_block_ends_the_run_rejected_when_it_has_used_its_repeats(svc):
     assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0, 1]
     assert scripted.delivered == []
     assert "used its 1 repeats" in _query("SELECT error FROM workflow_runs WHERE id = :r", r=root)[0]["error"]
+    assert [i["state"] for i in _invocations(root)] == ["cancelled", "cancelled"]
 
 
 def test_an_expired_approval_does_not_repeat_the_block(svc):
@@ -255,9 +255,10 @@ def test_an_expired_approval_does_not_repeat_the_block(svc):
     result = _tick(root, scripted, gate=gate)
     assert result.state == "rejected"
     assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0]
+    assert [i["state"] for i in _invocations(root)] == ["cancelled"]
 
 
-def test_an_approver_that_cannot_answer_ends_the_run_without_a_repeat(svc, monkeypatch):
+def test_an_approver_that_cannot_answer_holds_the_run_without_a_repeat(svc, monkeypatch):
     from src.repositories import agents_repo
 
     agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer", status="ready")
@@ -269,11 +270,11 @@ def test_an_approver_that_cannot_answer_ends_the_run_without_a_repeat(svc, monke
         raise RuntimeError("model down")
 
     gate = A.WorkflowApprovalGate(runner=broken)
-    result = _tick(root, scripted, gate=gate)
-    assert result.state == "rejected"
+    _tick(root, scripted, gate=gate)
+    assert _state(root) == "waiting_for_approval"
     assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0]
     (row,) = _approval_rows(root)
-    assert row["state"] == "denied" and row["decision_code"] == "approver_unavailable"
+    assert row["state"] == "pending" and row["decision_code"] == "approver_unavailable"
 
 
 def test_the_repeat_cleans_up_the_whole_previous_round(svc):
@@ -464,18 +465,6 @@ def test_a_scripted_denial_repeats_until_the_bound_and_each_round_has_its_own_st
     assert len(_step_rows(root, "post")) == 3
 
 
-def test_a_run_holding_a_block_waits_while_the_switch_is_off(svc, monkeypatch):
-    _, activation = _save(svc, SIMPLE)
-    root = _root(activation)
-    scripted = Recording(outputs={"draft": {"text": "note"}})
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
-    result = _tick(root, scripted, gate=A.WorkflowApprovalGate())
-    assert result.state == "blocked" and scripted.tasks == []
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
-    assert not _tick(root, scripted, gate=A.WorkflowApprovalGate()).done
-    assert len(scripted.tasks) == 1
-
-
 def test_a_test_run_cannot_start_inside_a_block(svc):
     from src.workflows.engine import runs as engine_runs
 
@@ -629,51 +618,6 @@ def test_a_round_that_is_retiring_refuses_claims_results_and_agent_requests(svc)
     assert workflow_engine_repo().finish_step(
         root, think["id"], "failed", {"retired": True}, None, fence=None, during_retirement=True
     )
-
-
-def test_a_switch_turned_off_after_the_approval_stops_the_send_and_the_next_round(svc, monkeypatch):
-    _, activation = _save(svc, SIMPLE)
-    root = _root(activation)
-    scripted = Recording(outputs={"draft": {"text": "note"}})
-
-    class FlipAfterReady(A.WorkflowApprovalGate):
-        def evaluate(self, ctx, invocation, plan):
-            state = super().evaluate(ctx, invocation, plan)
-            if state.status == "ready":
-                monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
-            return state
-
-    gate = FlipAfterReady()
-    _tick(root, scripted, gate=gate)
-    _decide(_pending(root)[0], True)
-    blocked = _tick(root, scripted, gate=gate)
-    assert blocked.state == "blocked" and scripted.delivered == []
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
-    assert _tick(root, scripted, gate=A.WorkflowApprovalGate()).state == "succeeded"
-    assert [name for name, _ in scripted.delivered] == ["post"]
-
-
-def test_a_switch_turned_off_after_a_denial_keeps_the_next_round_from_starting(svc, monkeypatch):
-    _, activation = _save(svc, SIMPLE)
-    root = _root(activation)
-    scripted = Recording(outputs={"draft": {"text": "note"}})
-    gate = A.WorkflowApprovalGate()
-    _tick(root, scripted, gate=gate)
-    _decide(_pending(root)[0], False, "no")
-
-    class FlipAfterDenied(A.WorkflowApprovalGate):
-        def evaluate(self, ctx, invocation, plan):
-            state = super().evaluate(ctx, invocation, plan)
-            if state.status == "denied":
-                monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
-            return state
-
-    result = _tick(root, scripted, gate=FlipAfterDenied())
-    assert result.state == "blocked"
-    assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0]
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
-    _tick(root, scripted, gate=A.WorkflowApprovalGate())
-    assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0, 1]
 
 
 def test_a_cancel_between_the_last_check_and_the_advance_does_not_start_the_round(svc, monkeypatch):
@@ -848,53 +792,7 @@ def test_a_seeded_test_run_after_a_block_restores_the_saved_feedback_and_switch_
     assert _step_rows(started["id"], "plain") == []
 
 
-def test_a_switch_turned_off_inside_the_claim_transaction_stops_the_send(svc, monkeypatch):
-    from src.repositories.workflow_dispatch_pg import WorkflowDispatchPgRepository
-
-    _, activation = _save(svc, SIMPLE)
-    root = _root(activation)
-    scripted = Recording(outputs={"draft": {"text": "note"}})
-    gate = A.WorkflowApprovalGate()
-    _tick(root, scripted, gate=gate)
-    _decide(_pending(root)[0], True)
-    original = WorkflowDispatchPgRepository.claim_attempt
-
-    def flip_then_claim(self, *args, **kwargs):
-        monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(WorkflowDispatchPgRepository, "claim_attempt", flip_then_claim)
-    result = _tick(root, scripted, gate=gate)
-    assert result.state == "blocked" and scripted.delivered == []
-    assert [i["state"] for i in _invocations(root)] == ["planned"]
-    monkeypatch.setattr(WorkflowDispatchPgRepository, "claim_attempt", original)
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
-    assert _tick(root, scripted, gate=gate).state == "succeeded"
-
-
-def test_a_switch_turned_off_inside_the_advance_does_not_start_the_next_round(svc, monkeypatch):
-    from src.repositories.workflow_engine_pg import WorkflowEnginePgRepository
-
-    _, activation = _save(svc, SIMPLE)
-    root = _root(activation)
-    scripted = Recording(outputs={"draft": {"text": "note"}})
-    gate = A.WorkflowApprovalGate()
-    _tick(root, scripted, gate=gate)
-    _decide(_pending(root)[0], False, "no")
-    original = WorkflowEnginePgRepository.advance_iteration
-
-    def flip_then_advance(self, *args, **kwargs):
-        monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(WorkflowEnginePgRepository, "advance_iteration", flip_then_advance)
-    result = _tick(root, scripted, gate=gate)
-    assert result.state == "blocked"
-    assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0]
-    assert _step_rows(root, "round")[0]["decision"]["iteration"] == 0
-
-
-def test_readiness_ignores_the_approver_agents_state_while_the_switch_is_off(svc, monkeypatch):
+def test_readiness_checks_the_approver_agents_state(svc, monkeypatch):
     from src.repositories import agents_repo
     from src.workflows import readiness as readiness_module
 
@@ -916,9 +814,6 @@ do:
         report = readiness_module.readiness(saved["artifact_id"], probe=False)
         return [c for c in report.checks if c.status == "red" and c.subject == "reviewer"]
 
-    monkeypatch.setattr("src.workflows.readiness.rework_enabled", lambda: False)
-    assert reviewer_reds() == []
-    monkeypatch.setattr("src.workflows.readiness.rework_enabled", lambda: True)
     assert [c.code for c in reviewer_reds()] == ["agent_not_ready"]
 
 
@@ -986,39 +881,6 @@ do:
       approval: agent($bindings.reviewer) or person($bindings.boss)
 """
 )
-
-
-def test_a_switch_turned_off_inside_the_claim_stops_an_allowed_conditional_approval_outside_a_block(svc, monkeypatch):
-    from decimal import Decimal
-
-    from src.repositories import agents_repo
-    from src.repositories.workflow_dispatch_pg import WorkflowDispatchPgRepository
-
-    agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer", status="ready")
-    _, activation = _save(svc, CONDITIONAL)
-    root = _root(activation)
-    scripted = Recording()
-    monkeypatch.setattr(
-        A.WorkflowApprovalGate,
-        "_precheck",
-        lambda self, ctx, row, action, agent, ai: (None, "model", Decimal(0), "res"),
-    )
-    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "fine"))
-    original = WorkflowDispatchPgRepository.claim_attempt
-
-    def flip_then_claim(self, *args, **kwargs):
-        monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(WorkflowDispatchPgRepository, "claim_attempt", flip_then_claim)
-    result = _tick(root, scripted, gate=gate)
-    assert result.state == "blocked" and scripted.delivered == []
-    assert [i["state"] for i in _invocations(root)] == ["planned"]
-    assert [a["state"] for a in _approval_rows(root)] == ["approved"]
-    monkeypatch.setattr(WorkflowDispatchPgRepository, "claim_attempt", original)
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
-    assert _tick(root, scripted, gate=gate).state == "succeeded"
-    assert [name for name, _ in scripted.delivered] == ["post"]
 
 
 def test_a_failed_human_cancellation_keeps_the_retirement_pending_until_the_task_is_closed(svc, monkeypatch):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import functools
 import hashlib
@@ -13,8 +14,18 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Context, Decimal
 from typing import Any, Awaitable, Callable, Iterable
 
+from src import mcp_call_timings, refresh_auth_cache
+from src.artifacts import run_dispatch
+from src.artifacts.queries import (
+    MAX_DECIMAL_PRECISION,
+    MAX_FETCH_COLUMNS,
+    NAME_RE,
+    decimal_type,
+    is_fetch_column_type,
+)
 from src.request_memo import without_request_memo
 from app.services.passthrough_call import (
     FORBIDDEN,
@@ -41,6 +52,9 @@ BUDGET_SCOPE = "mcp_fetch_calls"
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 _INTEGER_TEXT = re.compile(r"^[+-]?\d{1,19}$")
+_DECIMAL_TEXT = re.compile(r"^[+-]?\d+(\.\d+)?$")
+_DECIMAL_CONTEXT = Context(prec=MAX_DECIMAL_PRECISION + 2)
+FLOAT_EXACT_DIGITS = 15
 _MISSING = object()
 
 _LIMIT_DEFAULTS = {
@@ -121,6 +135,7 @@ class FetchResult:
     digest: str | None = None
     source_id: str | None = None
     retry_after: float | None = None
+    present_columns: frozenset[str] = frozenset()
 
     @property
     def ok(self) -> bool:
@@ -212,10 +227,9 @@ def effective_max_pages(fetch: dict[str, Any], limits: FetchLimits) -> Any:
     return min(declared, limits.max_pages)
 
 
-def fetch_digest(fetch: dict[str, Any], run_date: date, limits: FetchLimits | None = None) -> str:
+def _semantics(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> list[Any]:
     resolved = resolve_arguments(fetch.get("arguments") or {}, run_date)
     material = [
-        fetch.get("name"),
         fetch.get("source"),
         fetch.get("tool"),
         resolved,
@@ -223,12 +237,37 @@ def fetch_digest(fetch: dict[str, Any], run_date: date, limits: FetchLimits | No
         fetch.get("columns"),
         fetch.get("paging"),
         fetch.get("incomplete_path"),
-        effective_max_pages(fetch, limits or FetchLimits()),
+        effective_max_pages(fetch, limits),
         fetch.get("dedupe_on"),
     ]
     if fetch.get("missing_rows_are_empty") is True:
         material.append(["missing_rows_are_empty", True])
+    if fetch.get("key_column") is not None:
+        material.append(["key_column", fetch.get("key_column")])
+    return material
+
+
+def fetch_digest(fetch: dict[str, Any], run_date: date, limits: FetchLimits | None = None) -> str:
+    material = [fetch.get("name"), *_semantics(fetch, run_date, limits or FetchLimits())]
     return hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
+
+
+def _walk_key(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> str | None:
+    paging = fetch.get("paging")
+    if not isinstance(paging, dict) or "cursor_arg" not in paging:
+        return None
+    try:
+        return _canonical(_semantics(fetch, run_date, limits))
+    except (FetchSpecError, TypeError, ValueError):
+        return None
+
+
+def walk_keys(
+    fetches: Iterable[dict[str, Any]], run_date: date, limits: dict[str, Any] | FetchLimits | None = None
+) -> tuple[frozenset[str], bool]:
+    bounds = limits if isinstance(limits, FetchLimits) else fetch_limits(limits)
+    keys = [_walk_key(fetch, run_date, bounds) if isinstance(fetch, dict) else None for fetch in fetches]
+    return frozenset(key for key in keys if key is not None), bool(keys) and None not in keys
 
 
 def _set_digest(pairs: Iterable[tuple[str, str | None]]) -> str:
@@ -253,12 +292,12 @@ def _at(value: Any, path: str) -> Any:
 
 def _page_rows(spec: _Spec, data: Any) -> tuple[Any, bool]:
     rows = _at(data, spec.rows_path)
-    if not spec.missing_rows_are_empty or isinstance(rows, list):
+    if not spec.missing_rows_are_empty or isinstance(rows, spec.rows_shape):
         return rows, False
     head, _, leaf = spec.rows_path.rpartition(".")
     parent = _at(data, head) if head else data
     if isinstance(parent, dict) and parent.get(leaf) is None:
-        return [], True
+        return spec.rows_shape(), True
     return rows, False
 
 
@@ -287,6 +326,33 @@ def _parse_datetime(text: str) -> datetime:
     if parsed.tzinfo is not None:
         parsed = parsed.astimezone(UTC).replace(tzinfo=None)
     return parsed
+
+
+def _exact_decimal(value: Any, precision: int, scale: int) -> Decimal:
+    if isinstance(value, bool):
+        raise ValueError("a boolean is not a decimal")
+    if isinstance(value, int):
+        number = Decimal(value)
+    elif isinstance(value, float):
+        number = Decimal(repr(_finite(value)))
+        if len(number.normalize().as_tuple().digits) > FLOAT_EXACT_DIGITS:
+            raise ValueError(f"a number with more than {FLOAT_EXACT_DIGITS} significant digits must be sent as text")
+    elif isinstance(value, str) and _DECIMAL_TEXT.match(value.strip()):
+        number = Decimal(value.strip())
+    else:
+        raise ValueError("not a decimal string or number")
+    _, raw_digits, raw_exponent = number.as_tuple()
+    digits, exponent = list(raw_digits), int(raw_exponent)
+    while exponent < 0 and digits and digits[-1] == 0:
+        digits.pop()
+        exponent += 1
+    if not any(digits):
+        digits, exponent = [], 0
+    if exponent < -scale:
+        raise ValueError(f"more than {scale} decimals")
+    if len(digits) + exponent > precision - scale:
+        raise ValueError(f"more than {precision - scale} digits before the decimal point")
+    return number.quantize(Decimal(1).scaleb(-scale), context=_DECIMAL_CONTEXT)
 
 
 def _convert(value: Any, column_type: str) -> Any:
@@ -343,6 +409,9 @@ def _convert(value: Any, column_type: str) -> Any:
         if not isinstance(value, str):
             raise ValueError("not a timestamp string")
         return _parse_datetime(value)
+    shape = decimal_type(column_type)
+    if shape is not None:
+        return _exact_decimal(value, *shape)
     raise ValueError(f"unknown type {column_type}")
 
 
@@ -367,6 +436,31 @@ class _Spec:
     max_pages: int
     dedupe_index: int | None
     missing_rows_are_empty: bool = False
+    key_column: str | None = None
+
+    @property
+    def rows_shape(self) -> type[list[Any]] | type[dict[str, Any]]:
+        return list if self.key_column is None else dict
+
+    @property
+    def table_columns(self) -> tuple[tuple[str, str], ...]:
+        declared = tuple((c.name, c.type) for c in self.columns)
+        return declared if self.key_column is None else ((self.key_column, "VARCHAR"), *declared)
+
+
+def _key_column(fetch: dict[str, Any], names: list[str]) -> str | None:
+    key_column = fetch.get("key_column")
+    if key_column is None:
+        return None
+    if not isinstance(key_column, str) or not NAME_RE.fullmatch(key_column):
+        raise FetchSpecError("fetch_spec_invalid", "key_column must match ^[a-z][a-z0-9_]{0,63}$")
+    if key_column in names:
+        raise FetchSpecError("fetch_spec_invalid", f"key_column {key_column!r} is also a declared column")
+    if len(names) + 1 > MAX_FETCH_COLUMNS:
+        raise FetchSpecError(
+            "fetch_spec_invalid", f"the declared columns and key_column must be at most {MAX_FETCH_COLUMNS} columns"
+        )
+    return key_column
 
 
 def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
@@ -384,18 +478,21 @@ def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
         if not isinstance(raw, dict):
             raise FetchSpecError("fetch_spec_invalid", "each column is an object")
         name, path, column_type = raw.get("name"), raw.get("path"), raw.get("type")
-        if not isinstance(name, str) or not isinstance(path, str) or not path or column_type not in COLUMN_TYPES:
+        described = isinstance(name, str) and isinstance(path, str) and bool(path)
+        if not described or not isinstance(column_type, str) or not is_fetch_column_type(column_type):
             raise FetchSpecError("fetch_spec_invalid", f"column {name!r} needs a name, a path and a known type")
-        columns.append(_Column(name, path, column_type, raw.get("required") is True))
+        columns.append(_Column(str(name), str(path), column_type, raw.get("required") is True))
     names = [c.name for c in columns]
     if len(set(names)) != len(names):
         raise FetchSpecError("fetch_spec_invalid", "column names must be unique")
+    key_column = _key_column(fetch, names)
+    row_names = names if key_column is None else [key_column, *names]
     dedupe_on = fetch.get("dedupe_on")
     dedupe_index = None
     if dedupe_on is not None:
-        if dedupe_on not in names:
+        if dedupe_on not in row_names:
             raise FetchSpecError("fetch_spec_invalid", f"dedupe_on {dedupe_on!r} is not a declared column")
-        dedupe_index = names.index(dedupe_on)
+        dedupe_index = row_names.index(dedupe_on)
     arguments = resolve_arguments(fetch.get("arguments") or {}, run_date)
     if not isinstance(arguments, dict):
         raise FetchSpecError("fetch_arguments_invalid", "arguments must be an object")
@@ -436,15 +533,24 @@ def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
         max_pages=1 if paging is None else min(max_pages, limits.max_pages),
         dedupe_index=dedupe_index,
         missing_rows_are_empty=fetch.get("missing_rows_are_empty") is True,
+        key_column=key_column,
     )
 
 
-def _extract(spec: _Spec, rows: list[Any], offset: int) -> list[tuple[Any, ...]]:
+def _entries(rows: list[Any] | dict[str, Any]) -> Iterable[tuple[list[Any], Any]]:
+    if isinstance(rows, dict):
+        return (([key], value) for key, value in rows.items())
+    return (([], row) for row in rows)
+
+
+def _extract(
+    spec: _Spec, rows: list[Any] | dict[str, Any], offset: int
+) -> tuple[list[tuple[Any, ...]], frozenset[str]]:
     out: list[tuple[Any, ...]] = []
-    for position, row in enumerate(rows):
+    present: set[str] = set()
+    for position, (values, row) in enumerate(_entries(rows)):
         if not isinstance(row, dict):
             raise FetchSpecError("fetch_shape_changed", f"fetch {spec.name}: row {offset + position} is not an object")
-        values: list[Any] = []
         for column in spec.columns:
             raw = _at(row, column.path)
             if raw is _MISSING:
@@ -455,6 +561,7 @@ def _extract(spec: _Spec, rows: list[Any], offset: int) -> list[tuple[Any, ...]]
                     )
                 values.append(None)
                 continue
+            present.add(column.name)
             if raw is None:
                 values.append(None)
                 continue
@@ -466,7 +573,7 @@ def _extract(spec: _Spec, rows: list[Any], offset: int) -> list[tuple[Any, ...]]
                     f"fetch {spec.name}: column {column.name} in row {offset + position} is not {column.type} ({exc})",
                 ) from None
         out.append(tuple(values))
-    return out
+    return out, frozenset(present)
 
 
 class _Failure(Exception):
@@ -487,17 +594,21 @@ class _Failure(Exception):
         self.retry_after = retry_after
 
 
-def resolve_tool_id(source_slug: str, tool_name: str) -> str | None:
-    from src.repositories import mcp_sources_repo, tool_registry_repo
+def passthrough_tool(source: dict[str, Any] | None, tool_name: str) -> dict[str, Any] | None:
+    from src.repositories import tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
 
-    source = mcp_sources_repo().get_by_name(source_slug)
     if source is None:
         return None
-    for tool in tool_registry_repo().list_for_source(source["id"]):
-        if tool.get("mode") == PASSTHROUGH and tool.get("original_name") == tool_name:
-            return tool["tool_id"]
-    return None
+    rows = refresh_auth_cache.tools_named(tool_registry_repo(), source["id"], tool_name)
+    return next((tool for tool in rows if tool.get("mode") == PASSTHROUGH), None)
+
+
+def resolve_tool_id(source_slug: str, tool_name: str) -> str | None:
+    from src.repositories import mcp_sources_repo
+
+    tool = passthrough_tool(refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), source_slug), tool_name)
+    return tool["tool_id"] if tool is not None else None
 
 
 class _BudgetSpent(Exception):
@@ -515,7 +626,7 @@ def _bounded_statement(conn: Any, timeout_ms: int | None) -> None:
         conn.execute(sa.text("SELECT set_config('statement_timeout', :v, true)"), {"v": f"{max(1, timeout_ms)}ms"})
 
 
-def reserve_fetch_call(artifact_id: str, cap: int, *, repo: Any = None, timeout_ms: int | None = None) -> bool:
+def reserve_fetch_call(budget_key: str, cap: int, *, repo: Any = None, timeout_ms: int | None = None) -> bool:
     if cap <= 0:
         return True
     if repo is None:
@@ -525,7 +636,7 @@ def reserve_fetch_call(artifact_id: str, cap: int, *, repo: Any = None, timeout_
     try:
         with repo.engine.begin() as conn:
             _bounded_statement(conn, timeout_ms)
-            if repo.bump_counter(conn, BUDGET_SCOPE, artifact_id, _budget_day()) > cap:
+            if repo.bump_counter(conn, BUDGET_SCOPE, budget_key, _budget_day()) > cap:
                 raise _BudgetSpent
     except _BudgetSpent:
         return False
@@ -534,6 +645,7 @@ def reserve_fetch_call(artifact_id: str, cap: int, *, repo: Any = None, timeout_
 
 GLOBAL_FETCH_WORKERS = 32
 WORKER_SLOT_WAIT_S = 1.0
+MIN_RETRY_WAIT_S = 1.0
 _GLOBAL_SLOTS = threading.BoundedSemaphore(GLOBAL_FETCH_WORKERS)
 
 
@@ -603,25 +715,36 @@ class _RunState:
     run_bytes: int = 0
     page_slots: asyncio.Semaphore | None = None
     sessions: Any = None
+    honour_retry_after: bool = False
 
     def expired(self) -> bool:
         return self.clock() >= self.deadline
 
+    def retry_wait(self, outcome: Any) -> float | None:
+        if not self.honour_retry_after or outcome.kind != THROTTLED or outcome.retry_after is None:
+            return None
+        wait = max(MIN_RETRY_WAIT_S, float(outcome.retry_after))
+        return wait if self.clock() + wait < self.deadline else None
+
 
 async def _sync(state: _RunState, fn: Callable[..., Any], *args: Any) -> Any:
     context = contextvars.copy_context()
-    return await asyncio.wrap_future(state.pool.submit(functools.partial(context.run, fn, *args)))
+    return await asyncio.wrap_future(
+        state.pool.submit(functools.partial(context.run, mcp_call_timings.offloaded(fn), *args))
+    )
 
 
 def _remaining_ms(state: _RunState) -> int:
     return max(1, int((state.deadline - state.clock()) * 1000))
 
 
-async def reserve_before_dispatch(state: _RunState, budget: BudgetFn, artifact_id: str) -> PassthroughOutcome | None:
+async def reserve_before_dispatch(
+    state: _RunState, budget: BudgetFn, budget_key: str, subject: str
+) -> PassthroughOutcome | None:
     cap = state.limits.max_calls_per_day
-    if not await _sync(state, budget, artifact_id, cap):
+    if not await _sync(state, budget, budget_key, cap):
         return PassthroughOutcome(
-            BUDGET_EXHAUSTED, "budget_exhausted", f"this artifact reached its daily limit of {cap} tool calls"
+            BUDGET_EXHAUSTED, "budget_exhausted", f"{subject} reached its daily limit of {cap} tool calls"
         )
     if state.expired():
         return PassthroughOutcome(DEADLINE, "deadline", "the run reached its time limit")
@@ -635,9 +758,11 @@ async def _default_call(
     *,
     before_dispatch: Callable[[], Any] | None = None,
 ) -> Any:
-    from app.services.passthrough_call import call_passthrough
+    from app.services import passthrough_call
 
-    return await call_passthrough(tool_id, arguments, ctx, before_dispatch=before_dispatch)
+    sharing = run_dispatch.active()
+    forward = {"call": sharing.forwarding(passthrough_call.call_tool_async)} if sharing is not None else {}
+    return await passthrough_call.call_passthrough(tool_id, arguments, ctx, before_dispatch=before_dispatch, **forward)
 
 
 def _default_context(principal: Any, attribution: Any) -> Any:
@@ -649,6 +774,31 @@ def _default_context(principal: Any, attribution: Any) -> Any:
 def _check_deadline(state: _RunState) -> None:
     if state.expired():
         raise _Failure(DEADLINE, "deadline", "the run reached its time limit")
+
+
+class _WhileProceeding:
+    def __init__(self, admit: AdmitFn, proceed: Callable[[], bool]) -> None:
+        self.admit = admit
+        self.proceed = proceed
+
+    def __call__(self, fetch: dict[str, Any]) -> None:
+        if not self.proceed():
+            raise _refresh_stopped()
+        self.admit(fetch)
+
+
+def _refresh_stopped() -> AdmissionRefused:
+    return AdmissionRefused(UNAVAILABLE, "refresh_stopped", "this refresh stopped, so no further call was made")
+
+
+def call_gate(watch: Any) -> Callable[[], bool] | None:
+    if watch is None:
+        return None
+    return getattr(watch, "admits_call", None) or watch.proceed
+
+
+def while_proceeding(admit: AdmitFn, proceed: Callable[[], bool] | None) -> AdmitFn:
+    return admit if proceed is None else _WhileProceeding(admit, proceed)
 
 
 def _admission_failure(exc: BaseException) -> _Failure:
@@ -684,7 +834,7 @@ async def _page(
     state: _RunState,
     tally: _Tally,
     *,
-    artifact_id: str,
+    attribution: Any,
     call: CallFn,
     budget: BudgetFn,
     admit: AdmitFn,
@@ -694,23 +844,33 @@ async def _page(
     _check_deadline(state)
 
     def reserve() -> Awaitable[PassthroughOutcome | None]:
-        return reserve_before_dispatch(state, budget, artifact_id)
+        return reserve_before_dispatch(state, budget, _budget_key(attribution), _subject(attribution))
 
     slots = state.page_slots or asyncio.Semaphore(1)
-    async with slots:
+    while True:
+        slot_wait_started = time.monotonic()
+        async with slots:
+            slot_waited = time.monotonic() - slot_wait_started
+            _check_deadline(state)
+            page_cap = min(
+                state.limits.max_fetch_bytes,
+                max(0, state.limits.max_fetch_bytes - tally.bytes),
+                max(0, state.limits.max_run_bytes - state.run_bytes),
+            )
+            page_ctx = replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions)
+            await run_dispatch.admit_page(tool_id, arguments, page_ctx)
+            if isinstance(admit, _WhileProceeding) and not await _sync(state, admit.proceed):
+                raise _admission_failure(_refresh_stopped())
+            mcp_call_timings.carry("page_slot_ms", slot_waited)
+            with run_dispatch.unshared() if "cursor_arg" in (spec.paging or {}) else contextlib.nullcontext():
+                outcome = await call(tool_id, arguments, page_ctx, before_dispatch=reserve)
         _check_deadline(state)
-        page_cap = min(
-            state.limits.max_fetch_bytes,
-            max(0, state.limits.max_fetch_bytes - tally.bytes),
-            max(0, state.limits.max_run_bytes - state.run_bytes),
-        )
-        outcome = await call(
-            tool_id,
-            arguments,
-            replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions),
-            before_dispatch=reserve,
-        )
-    _check_deadline(state)
+        wait = state.retry_wait(outcome)
+        if wait is None:
+            break
+        await asyncio.sleep(wait)
+        _check_deadline(state)
+        await _admit(state, admit, fetch)
     if outcome.kind != OK:
         raise _Failure(
             outcome.kind,
@@ -773,6 +933,20 @@ def _flag(spec: _Spec, data: Any, path: str) -> bool:
 
 
 async def _fetch_one(
+    fetch: dict[str, Any], principal: Any, *, run_date: date, state: _RunState, **kwargs: Any
+) -> FetchResult:
+    sharing = run_dispatch.active()
+    key = _walk_key(fetch, run_date, state.limits) if sharing is not None else None
+
+    def walk() -> Awaitable[FetchResult]:
+        return _walk(fetch, principal, run_date=run_date, state=state, **kwargs)
+
+    if sharing is None or key is None:
+        return await walk()
+    return await sharing.walk(key, walk, lambda result: result.ok and result.complete)
+
+
+async def _walk(
     fetch: dict[str, Any],
     principal: Any,
     *,
@@ -795,7 +969,7 @@ async def _fetch_one(
         spec = _spec(fetch, run_date, state.limits)
     except (FetchSpecError, TypeError, ValueError) as exc:
         return FetchResult(name, INVALID, declared, reason=getattr(exc, "code", "fetch_spec_invalid"), message=str(exc))
-    columns = tuple((c.name, c.type) for c in spec.columns)
+    columns = spec.table_columns
     pages = 0
     tally = _Tally()
     ahead: dict[int, asyncio.Task] = {}
@@ -806,6 +980,7 @@ async def _fetch_one(
                 raise _Failure(UNAVAILABLE, "tool_not_found", f"tool {spec.source}/{spec.tool} is not registered")
             ctx = await _sync(state, context_factory, principal, attribution)
             rows: list[tuple[Any, ...]] = []
+            present_columns: frozenset[str] = frozenset()
             seen_keys: set[Any] = set()
             seen_cursors: set[Any] = set()
             complete = True
@@ -832,7 +1007,7 @@ async def _fetch_one(
                 ctx=ctx,
                 state=state,
                 tally=tally,
-                artifact_id=_artifact_id(attribution),
+                attribution=attribution,
                 call=call,
                 budget=budget,
                 admit=admit,
@@ -857,11 +1032,13 @@ async def _fetch_one(
                 pages += 1
                 report(pages, _expected_pages(spec, pages, first_page, last_hinted, last_allowed))
                 page_rows, empty_answer = _page_rows(spec, data)
-                if not isinstance(page_rows, list):
+                if not isinstance(page_rows, spec.rows_shape):
+                    shape = "a list" if spec.key_column is None else "an object"
                     raise FetchSpecError(
-                        "fetch_not_tabular", f"fetch {spec.name}: {spec.rows_path!r} is not a list in the answer"
+                        "fetch_not_tabular", f"fetch {spec.name}: {spec.rows_path!r} is not {shape} in the answer"
                     )
-                extracted = await _sync(state, _extract, spec, page_rows, raw_count)
+                extracted, page_present = await _sync(state, _extract, spec, page_rows, raw_count)
+                present_columns |= page_present
                 _check_deadline(state)
                 for row in extracted:
                     if spec.dedupe_index is not None:
@@ -900,6 +1077,9 @@ async def _fetch_one(
                         report(pages, _expected_pages(spec, pages, first_page, last_hinted, last_allowed))
                     page_number += 1
             _check_deadline(state)
+    except run_dispatch.WalkRestart:
+        state.run_bytes -= tally.bytes
+        raise
     except FetchSpecError as exc:
         return FetchResult(name, INVALID, columns, reason=exc.code, message=str(exc), pages=pages, digest=digest)
     except _Failure as exc:
@@ -950,6 +1130,7 @@ async def _fetch_one(
         pages=pages,
         bytes=tally.bytes,
         digest=digest,
+        present_columns=present_columns,
     )
 
 
@@ -957,7 +1138,7 @@ def _next_page(
     spec: _Spec,
     paging: dict[str, Any],
     data: Any,
-    page_rows: list[Any],
+    page_rows: list[Any] | dict[str, Any],
     arguments: dict[str, Any],
     seen_cursors: set[Any],
 ) -> tuple[bool, dict[str, Any]]:
@@ -985,13 +1166,19 @@ def _next_page(
 
 def _declared_columns(fetch: dict[str, Any]) -> tuple[tuple[str, str], ...]:
     raw = fetch.get("columns")
+    key_column = fetch.get("key_column")
+    key = ((key_column, "VARCHAR"),) if isinstance(key_column, str) and key_column else ()
     if not isinstance(raw, list):
-        return ()
-    return tuple((str(c.get("name")), str(c.get("type"))) for c in raw if isinstance(c, dict))
+        return key
+    return key + tuple((str(c.get("name")), str(c.get("type"))) for c in raw if isinstance(c, dict))
 
 
-def _artifact_id(attribution: Any) -> str:
-    return str(getattr(attribution, "artifact_id", None) or "")
+def _budget_key(attribution: Any) -> str:
+    return str(getattr(attribution, "budget_key", None) or "")
+
+
+def _subject(attribution: Any) -> str:
+    return str(getattr(attribution, "subject", None) or "this run")
 
 
 def _run_sessions() -> Any:
@@ -1036,6 +1223,7 @@ async def run_fetches(
     context_factory: Callable[[Any, Any], Any] | None = None,
     sessions: Any = None,
     progress: ProgressFn | None = None,
+    honour_retry_after: bool = False,
 ) -> FetchRun:
     if admit is None:
         raise AdmissionRequired("run_fetches needs an admission check; it never runs fetches unchecked")
@@ -1044,6 +1232,7 @@ async def run_fetches(
     if len(names) != len(fetches) or len(set(names)) != len(names):
         raise FetchSpecError("fetch_names_invalid", "every fetch needs its own non-empty name")
     bounds = limits if isinstance(limits, FetchLimits) else fetch_limits(limits)
+    run_started = time.monotonic()
     pool = _RunPool(bounds.concurrency, worker_slots or _GLOBAL_SLOTS, slot_wait_s)
     state = _RunState(
         limits=bounds,
@@ -1052,12 +1241,13 @@ async def run_fetches(
         clock=clock,
         page_slots=asyncio.Semaphore(bounds.page_concurrency),
         sessions=sessions if sessions is not None else _run_sessions(),
+        honour_retry_after=honour_retry_after,
     )
     semaphore = asyncio.Semaphore(bounds.concurrency)
     if budget is None:
 
-        def budget(artifact_id: str, cap: int) -> bool:
-            return reserve_fetch_call(artifact_id, cap, timeout_ms=_remaining_ms(state))
+        def budget(budget_key: str, cap: int) -> bool:
+            return reserve_fetch_call(budget_key, cap, timeout_ms=_remaining_ms(state))
 
     with without_request_memo():
         tasks = _spawn(
@@ -1087,10 +1277,20 @@ async def run_fetches(
             if unfinished:
                 await asyncio.gather(*unfinished, return_exceptions=True)
         finally:
+            closing = time.monotonic()
             try:
                 await state.sessions.aclose()
             finally:
                 pool.shutdown(wait=False, cancel_futures=True)
+                closed = time.monotonic()
+                logger.info(
+                    "mcp run sessions closed",
+                    extra={
+                        "sessions_opened": int(getattr(state.sessions, "opened", 0) or 0),
+                        "close_ms": int((closed - closing) * 1000),
+                        "run_ms": int((closed - run_started) * 1000),
+                    },
+                )
     results: dict[str, FetchResult] = {}
     for fetch, name, task in zip(fetches, names, tasks):
         if task.cancelled():

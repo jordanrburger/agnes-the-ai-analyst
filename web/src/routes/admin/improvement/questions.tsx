@@ -2,17 +2,20 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import { toast } from '../../../patterns/toast'
-import { BulkBar, ConfirmAction, IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
+import { BulkBar, ConfirmAction, IndexPage, ViewTabs } from '../../../patterns'
 import { ApiError } from '../../../api/errors'
 import { decisionsApi } from '../../../features/decisions/api'
 import { improvementApi } from '../../../features/improvement/api'
 import { NoteField } from '../../../features/improvement/NoteField'
 import { questionAside } from '../../../features/improvement/QuestionPanel'
+import { DecideDialog } from '../../../features/improvement/DecideDialog'
+import { ImprovementsDialog } from '../../../features/improvement/ImprovementsDialog'
 import {
-  improvementTabs,
   REVIEW_GUIDE_MENU,
   QUESTIONS_PATH,
   curatorRoutingOn,
+  metricNotesOn,
+  questionDecideOn,
   topicFindingsOn,
 } from '../../../features/improvement/paths'
 import {
@@ -32,16 +35,23 @@ import {
   viewHref,
   type ListSearch,
 } from '../../../patterns/listState'
-import type { OpenQuestion, OpenQuestionWording } from '../../../features/improvement/types'
+import type {
+  OpenQuestion,
+  OpenQuestionWording,
+  QuestionResolution,
+  QuestionResolutionBody,
+} from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { humanError } from '../../../api/errorMessages'
 import { pluralize } from '../../../patterns/pluralize'
+import { ImprovementTabs, WAITING_TABS_KEY } from '../../../features/improvement/ImprovementTabs'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const SUBTITLE =
   'What people needed the organisation to have decided or written down, gathered from the conversations that ran into it. An answer goes to Review as a proposal; a question that needs a decision can go to the people who decide.'
 
 const CURATOR_SUBTITLE =
-  'What people needed written down in the domains you curate, gathered from the conversations that ran into it. Admins answer or dismiss these questions; if you know an answer, send it to one of them.'
+  'What people needed written down in the domains you own, gathered from the conversations that ran into it. Admins answer or dismiss these questions; if you know an answer, send it to one of them.'
 
 type QuestionSearch = { view?: QuestionView; open?: string } & ListSearch
 
@@ -69,7 +79,7 @@ function QuestionsRoute() {
   const decisions = useMemo(() => decisionsApi(api), [api])
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const readOnly = !(bootstrap.user.is_admin && bootstrap.user.can_read_transcripts)
   const routing = curatorRoutingOn(bootstrap)
@@ -90,6 +100,9 @@ function QuestionsRoute() {
     () => questionColumns((id) => openHref(QUESTIONS_PATH, search, id), topicFindingsOn(bootstrap)),
     [search, bootstrap],
   )
+  const deciding = questionDecideOn(bootstrap) && !readOnly
+  const [decidingOn, setDecidingOn] = useState<OpenQuestion | null>(null)
+  const [improvementsOpen, setImprovementsOpen] = useState(false)
   const [answering, setAnswering] = useState<OpenQuestion | null>(null)
   const [dismissing, setDismissing] = useState<OpenQuestion | null>(null)
   const [note, setNote] = useState('')
@@ -116,7 +129,11 @@ function QuestionsRoute() {
     queryKey: ['improvement', 'domains'],
     queryFn: () => client.domains(),
   })
-  const refresh = () => queryClient.invalidateQueries({ queryKey })
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({ queryKey: WAITING_TABS_KEY }),
+    ])
   const openQuestion = (id: string | undefined) =>
     void navigate({ resetScroll: false, search: (prev) => ({ ...prev, open: id }) })
 
@@ -180,7 +197,7 @@ function QuestionsRoute() {
     onSuccess: (confirmed) => {
       setSelected(new Set())
       toast(
-        `Confirmed ${pluralize(confirmed, 'suggested domain')}. Their curators see these questions now.`,
+        `Confirmed ${pluralize(confirmed, 'suggested domain')}. Their domain owners see these questions now.`,
         'success',
       )
       return refresh()
@@ -196,11 +213,39 @@ function QuestionsRoute() {
     onError: (e: Error) => toast('Could not reopen it: ' + humanError(e), 'error'),
   })
 
+  const resolve = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: QuestionResolutionBody }) =>
+      client.resolveQuestion(id, body),
+    onSuccess: (result: QuestionResolution) => {
+      setDecidingOn(null)
+      const told =
+        result.notified > 0
+          ? ` ${pluralize(result.notified, 'person', 'people')} who asked will be told.`
+          : ''
+      const done =
+        result.target === 'decision'
+          ? 'Decision recorded and the question closed.'
+          : result.target === 'metric'
+            ? 'Proposed on the metric for review, and the question closed.'
+            : 'Sent to Review as a proposal after the next improvement run. The people who asked are told once it is approved.'
+      toast(done + told, 'success')
+      return Promise.all([
+        refresh(),
+        queryClient.invalidateQueries({ queryKey: ['improvement', 'question-detail'] }),
+      ])
+    },
+  })
+
   const all = questions.data
   const rows = all?.filter((row) => inQuestionView(row, view, routing))
   const opened = all?.find((row) => row.wordings.some((v) => v.question_id === search.open))
   const chosen = (rows ?? []).filter((row) => selected.has(row.question_id))
   const suggested = chosen.filter((row) => row.domain_suggested)
+  const detail = useQuery({
+    enabled: deciding && opened !== undefined,
+    queryKey: ['improvement', 'question-detail', opened?.question_id],
+    queryFn: () => client.questionDetail(opened?.question_id ?? ''),
+  })
 
   return (
     <IndexPage
@@ -209,7 +254,12 @@ function QuestionsRoute() {
         subtitle: <UnclampedSubtitle text={readOnly ? CURATOR_SUBTITLE : SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
-      tabs={<SectionTabs items={improvementTabs(bootstrap, QUESTIONS_PATH)} />}
+      secondaryAction={
+        deciding
+          ? { label: 'Improvement summary', onClick: () => setImprovementsOpen(true) }
+          : undefined
+      }
+      tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={QUESTIONS_PATH} />}
       views={
         readOnly ? undefined : (
           <ViewTabs
@@ -276,7 +326,7 @@ function QuestionsRoute() {
         messages: {
           loading: 'Loading open questions',
           empty: readOnly
-            ? 'No open question in the domains you curate. Questions appear here when conversations run into something undecided in these domains.'
+            ? 'No open question in the domains you own. Questions appear here when conversations run into something undecided in these domains.'
             : view === 'open'
               ? 'No open question right now.'
               : view === 'not_question'
@@ -304,6 +354,20 @@ function QuestionsRoute() {
           close: () => openQuestion(undefined),
         },
         readOnly,
+        deciding
+          ? {
+              askers: detail.isError
+                ? 'failed'
+                : detail.data
+                  ? (detail.data.askers ?? { named: [], others: 0 })
+                  : 'loading',
+              retryAskers: () => void detail.refetch(),
+              decide: (q) => {
+                resolve.reset()
+                setDecidingOn(q)
+              },
+            }
+          : undefined,
       )}
     >
       {chosen.length > 0 ? (
@@ -338,6 +402,25 @@ function QuestionsRoute() {
         onCancel={() => setAnswering(null)}
         onAnswer={(text) => answering && answer.mutate({ id: answering.question_id, text })}
       />
+      {deciding ? (
+        <>
+          <DecideDialog
+            question={decidingOn}
+            metricNotes={metricNotesOn(bootstrap)}
+            decisions={decisionsOn.data === true}
+            busy={resolve.isPending}
+            error={resolve.error ? 'Could not decide it: ' + humanError(resolve.error) : undefined}
+            onDraft={(q) => client.draftQuestionAnswer(q.question_id)}
+            onCancel={() => setDecidingOn(null)}
+            onDecide={(body) => decidingOn && resolve.mutate({ id: decidingOn.question_id, body })}
+          />
+          <ImprovementsDialog
+            open={improvementsOpen}
+            client={client}
+            onClose={() => setImprovementsOpen(false)}
+          />
+        </>
+      ) : null}
       <ConfirmAction
         open={dismissing !== null}
         title="Dismiss this question?"

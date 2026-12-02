@@ -333,7 +333,8 @@
 }
 
 .prose-view__diagram-scroll:focus-visible,
-.prose-view__diagram-full:focus-visible {
+.prose-view__diagram-full:focus-visible,
+.prose-view__diagram-viewport:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
@@ -382,6 +383,65 @@
   max-height: calc(100dvh - 9rem);
 }
 
+.prose-view__diagram-host [aria-label='Fullscreen'] {
+  display: none;
+}
+
+.prose-view__diagram-viewer {
+  width: calc(100vw - 32px);
+  max-width: none;
+  height: calc(100dvh - 32px);
+  max-height: none;
+}
+
+.prose-view__diagram-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.prose-view__diagram-scale {
+  min-width: 56px;
+  text-align: center;
+  font-size: var(--fs-12-5, 12.5px);
+  color: var(--ds-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.prose-view__diagram-viewer-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.prose-view__diagram-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface-dim);
+  cursor: grab;
+  touch-action: none;
+}
+
+.prose-view__diagram-viewport:active {
+  cursor: grabbing;
+}
+
+.prose-view__diagram-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.prose-view__diagram-stage svg {
+  display: block;
+  max-width: none;
+}
+
 .prose-view__divider {
   display: flex;
   align-items: center;
@@ -411,6 +471,10 @@
 
 .prose-view__inline-body > div > * {
   margin-block: 0 8px;
+}
+
+.prose-view__inline-body--fill > div {
+  max-width: none;
 }
 
 .prose-view__inline-body > div > :last-child {

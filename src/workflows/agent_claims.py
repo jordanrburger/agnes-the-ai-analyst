@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -16,6 +17,8 @@ CLAIM_KEY = "workflow_step"
 LIVE_RUN_STATES = ("running", "waiting_for_approval")
 RELAY_SCOPES = ("main", "mcp")
 NUMERIC_LIMITS = ("max_turns", "tool_timeout_s", "run_budget_usd")
+AGNES_TOOL_PREFIX = "mcp__agnes__"
+_CLIENT_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
 
 CLAIM_INVALID = "workflow_step_claim_invalid"
 CLAIM_UNAVAILABLE = "workflow_step_claim_unavailable"
@@ -75,6 +78,8 @@ class StepClaim:
     tool_constraints: dict[str, dict[str, Any]] = field(default_factory=dict)
     tool_forbidden: dict[str, list[str]] = field(default_factory=dict)
     loan: dict[str, Any] | None = None
+    network: tuple[str, ...] = ()
+    data: dict[str, Any] | None = None
 
     def to_context(self) -> dict[str, Any]:
         return {
@@ -97,6 +102,8 @@ class StepClaim:
                 "tool_constraints": self.tool_constraints,
                 "tool_forbidden": self.tool_forbidden,
                 "loan": self.loan,
+                "network": list(self.network),
+                "data": self.data,
             },
         }
 
@@ -122,6 +129,12 @@ class StepClaim:
             forbidden = body.get("tool_forbidden") or {}
             if not isinstance(forbidden, dict):
                 return None
+            network = body.get("network") or []
+            if not isinstance(network, list) or not all(isinstance(h, str) for h in network):
+                return None
+            data = body.get("data")
+            if data is not None and not isinstance(data, dict):
+                return None
             return cls(
                 agent_id=agent_id,
                 run_id=str(body["run_id"]),
@@ -141,6 +154,8 @@ class StepClaim:
                 tool_constraints=constraints,
                 tool_forbidden={str(k): [str(x) for x in v] for k, v in forbidden.items()},
                 loan=body.get("loan") if isinstance(body.get("loan"), dict) else None,
+                network=tuple(network),
+                data=data,
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -359,6 +374,29 @@ def step_policy(session_id: str | None, fresh: bool = False) -> tuple[dict[str, 
     return policy, claim
 
 
+def admitted_read_tool(session_id: str | None, tool_name: Any) -> str | None:
+    if not isinstance(tool_name, str) or not tool_name.startswith(AGNES_TOOL_PREFIX):
+        return None
+    requested = tool_name[len(AGNES_TOOL_PREFIX) :]
+    found = step_policy(session_id)
+    if found is None:
+        return None
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+
+    matches: list[str] = []
+    for tool_id in found[0]:
+        tool = tool_registry_repo().get(tool_id)
+        if tool is None or tool.get("enabled") is False or tool.get("mutating") is not False:
+            continue
+        source = mcp_sources_repo().get(tool["source_id"])
+        if not source:
+            continue
+        name = f"{source['name']}.{tool['exposed_name']}"
+        if requested in (name, _CLIENT_UNSAFE.sub("_", name)):
+            matches.append(tool_id)
+    return matches[0] if len(matches) == 1 else None
+
+
 def step_tool_policy(session_id: str | None) -> dict[str, dict[str, Any]] | None:
     found = step_policy(session_id)
     return None if found is None else found[0]
@@ -382,11 +420,11 @@ def step_budget_usd(session_id: str | None, session: Any = None) -> float | None
 def narrow_to_current(claim: StepClaim) -> StepClaim:
     from app.agent_execution_policy import get_execution_policy, load_effective_profile
 
+    from src.workflows import step_network
+
     policy = get_execution_policy()
     current = load_effective_profile(claim.agent_id, strict=True) or {}
     stored = dict(claim.profile or {})
-    if stored.get("egress_allow"):
-        raise StepClaimRevoked(CLAIM_RESTRICTED)
     template = stored.get("sandbox_template")
     if template and template not in policy.allowed_templates:
         raise StepClaimRevoked(CLAIM_RESTRICTED)
@@ -399,10 +437,12 @@ def narrow_to_current(claim: StepClaim) -> StepClaim:
     for name in NUMERIC_LIMITS:
         values = [v for v in (stored.get(name), current.get(name), ceilings[name]) if v is not None]
         profile[name] = min(values)
+    network = tuple(step_network.narrow_hosts(claim.network, current))
+    profile["egress_allow"] = list(network)
     bound = Decimal(str(profile["run_budget_usd"]))
     if claim.bound_usd is not None:
         bound = min(bound, Decimal(claim.bound_usd))
-    return replace(claim, profile=profile, bound_usd=str(bound))
+    return replace(claim, profile=profile, bound_usd=str(bound), network=network)
 
 
 __all__ = [

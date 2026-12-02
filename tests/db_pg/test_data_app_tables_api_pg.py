@@ -856,7 +856,6 @@ class TestLifecycleTablesOnPostgres:
         assert not (source_dir / "extract.duckdb").exists()
 
     def test_delete_keeps_the_tables_by_default(self, env, fake_runner, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
         client = env["client"]
         columns = {"columns": [{"name": "q1", "type": "VARCHAR"}]}
         declare = client.put(
@@ -871,23 +870,6 @@ class TestLifecycleTablesOnPostgres:
         from src.repositories import table_registry_repo
 
         assert table_registry_repo().get(view) is not None
-
-    def test_delete_removes_the_tables_by_default_while_trash_is_off(self, env, fake_runner, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: False)
-        client = env["client"]
-        columns = {"columns": [{"name": "q1", "type": "VARCHAR"}]}
-        declare = client.put(
-            f"/api/data-apps/{env['slug']}/tables/answers", json=columns, headers=_auth(env["owner_token"])
-        )
-        assert declare.status_code == 201, declare.text
-        view = declare.json()["view"]
-
-        resp = client.delete(f"/api/data-apps/{env['slug']}", headers=_auth(env["owner_token"]))
-        assert resp.status_code == 204, resp.text
-
-        from src.repositories import table_registry_repo
-
-        assert table_registry_repo().get(view) is None
 
     def test_delete_with_delete_tables_removes_them_so_the_slug_can_be_reused(self, env, fake_runner):
         client = env["client"]
@@ -1933,3 +1915,113 @@ class TestAppendRetrySafety:
         )
         assert resp.status_code == 422, resp.text
         assert resp.json()["detail"]["error"] == "invalid_idempotency_key"
+
+
+class TestAgentAppend:
+    def _agent(self, agent_id: str = "ag1", caller: str = "owner1"):
+        from app.auth.session_principal import AgentPrincipal
+
+        return AgentPrincipal(
+            session_id="s1",
+            agent_id=agent_id,
+            owner_user_id="owner1",
+            owner_email="owner@test.local",
+            intersection={},
+            caller_user_id=caller,
+            caller_email=f"{caller}@test.local",
+        )
+
+    def _switch(self, env, on: bool) -> None:
+        from app import instance_config
+
+        (env["data_dir"] / "state" / "instance.yaml").write_text(
+            yaml.dump({"data_apps": {"enabled": True}, "features": {"agent_data_app_access": on}})
+        )
+        instance_config._instance_config = None
+
+    def test_only_an_agent_on_the_write_list_appends_and_nothing_else(self, env):
+        from app.auth.dependencies import get_current_user
+        from src.repositories import audit_repo, data_app_agent_access_repo, data_apps_repo
+
+        client = env["client"]
+        base = f"/api/data-apps/{env['slug']}/tables/answers"
+        declared = client.put(
+            base, json={"columns": [{"name": "q1", "type": "VARCHAR"}]}, headers=_auth(env["owner_token"])
+        )
+        assert declared.status_code == 201, declared.text
+        view = declared.json()["view"]
+        env["run_owed_rebuilds"]()
+        access = data_app_agent_access_repo()
+        self._switch(env, True)
+
+        current = {"user": self._agent()}
+        client.app.dependency_overrides[get_current_user] = lambda: current["user"]
+        try:
+            access.set_access(env["app_id"], enabled=True, agent_ids=["ag1"], set_agents=True, updated_by="owner1")
+            assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
+
+            access.set_access(
+                env["app_id"],
+                enabled=None,
+                agent_ids=None,
+                set_agents=False,
+                updated_by="owner1",
+                append_agent_ids=["ag1"],
+                set_append=True,
+            )
+            assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
+
+            data_apps_repo().record_deploy(env["app_id"], "sha1")
+            access.set_access(env["app_id"], enabled=False, agent_ids=[], set_agents=True, updated_by="owner1")
+            ok = client.post(f"{base}/rows", json={"rows": [{"q1": "from agent"}]})
+            assert ok.status_code == 200, ok.text
+            assert ok.json()["rows_written"] == 1
+
+            assert client.put(base, json={"columns": [{"name": "q2", "type": "VARCHAR"}]}).status_code == 403
+            assert client.delete(base).status_code == 403
+            assert client.get(f"/api/data-apps/{env['slug']}/tables").status_code == 403
+
+            current["user"] = self._agent(agent_id="ag2")
+            assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
+
+            current["user"] = self._agent(caller="other1")
+            assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
+
+            current["user"] = self._agent()
+            stored = access.set_access(
+                env["app_id"],
+                enabled=None,
+                agent_ids=None,
+                set_agents=False,
+                updated_by="owner1",
+                append_agent_ids=[],
+                set_append=True,
+            )
+            assert stored["append_agent_ids"] == []
+            assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
+
+            access.set_access(
+                env["app_id"],
+                enabled=None,
+                agent_ids=None,
+                set_agents=False,
+                updated_by="owner1",
+                append_agent_ids=["ag1"],
+                set_append=True,
+            )
+            self._switch(env, False)
+            assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
+        finally:
+            client.app.dependency_overrides.pop(get_current_user, None)
+
+        rows, _ = audit_repo().query(action="data_app.table_rows_append", resource=f"data_app:{env['slug']}")
+        assert len(rows) == 1
+        assert rows[0]["user_id"] == "owner1"
+        assert rows[0]["params"]["agent_id"] == "ag1"
+        assert rows[0]["params"]["via"] == "agent"
+        env["run_owed_rebuilds"]()
+        q = client.post(
+            "/api/query", json={"sql": f"SELECT q1, _submitted_by FROM {view}"}, headers=_auth(env["admin_token"])
+        )
+        assert q.status_code == 200, q.text
+        assert q.json()["rows"] == [["from agent", "agent:ag1"]]

@@ -176,3 +176,46 @@ def test_a_long_table_is_split_into_calls_and_rows_left_unsent_are_recorded(llm_
     reasons = [u["reason"] for u in truncated["unsent"]]
     assert truncated["truncated"] and truncated["units_sent"] == 1
     assert reasons == ["truncated"] * 44
+
+
+def test_an_amount_in_any_currency_is_routed_by_the_attribute_type_not_its_language() -> None:
+    from connectors.sharepoint.facts_coverage import coverage_manifest
+    from connectors.sharepoint.facts_second_pass import attribute_holders, plan_units
+
+    def gaps(field: str, datatype: str) -> int:
+        models = [
+            {
+                "model": {
+                    "datasets": [
+                        {
+                            "name": "store",
+                            "source": "ontology_node_type:store",
+                            "fields": [{"name": field, "description": "", "datatype": datatype}],
+                        }
+                    ]
+                }
+            }
+        ]
+        text = "Obchod Praha má cenu 450 000 Kč."
+        nodes = [
+            {"id": "store:praha", "type": "store", "attrs": {"name": "Praha"}, "evidence": [{"quote": "Obchod Praha"}]}
+        ]
+        plan = plan_units(text, coverage_manifest(text, nodes, []), nodes, attribute_holders(models))
+        return len(plan.gaps)
+
+    assert gaps("poznamka", "CURRENCY") == 0
+    assert gaps("poznamka", "STRING") == 1
+    assert gaps("country", "STRING") == 1
+    assert gaps("totalEUR", "NUMBER") == 0
+    assert gaps("EURTotal", "NUMBER") == 0
+
+    relationship = {
+        "name": "sells",
+        "from": "store",
+        "to": "product",
+        "custom_extensions": [
+            {"vendor_name": "AGNES", "data": {"edge_attrs": {"cena": {"type": "currency", "description": ""}}}}
+        ],
+    }
+    holders = attribute_holders([{"model": {"relationships": [relationship]}}])
+    assert sorted(holders) == ["product", "store"] and "currency" in holders["store"][0]

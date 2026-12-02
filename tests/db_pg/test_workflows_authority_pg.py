@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -37,6 +38,7 @@ def _artifacts_env(monkeypatch):
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
     monkeypatch.setattr(readiness_mod, "_sandbox_config", lambda: SimpleNamespace(provider="docker", docker_images={}))
+    monkeypatch.setattr(readiness_mod, "_step_network_state", lambda: "ok")
 
 
 @pytest.fixture
@@ -121,6 +123,7 @@ class Prober:
 
 def _definition(*, consent: bool = False, usd: float | None = 5, sandbox: bool = False) -> dict:
     raw = parse_definition_text(FIXTURE.read_text(encoding="utf-8"))
+    raw["bindings"]["lead"] = {"person": f"{OWNER}@example.com"}
     if usd is not None:
         raw["budget"] = {"usd": usd}
     if not sandbox:
@@ -225,6 +228,9 @@ def test_readiness_names_each_seeded_fault(world):
         return {c.code for c in report.checks if c.status == "red"}
 
     assert red(_save(world, usd=None)) == {"budget_cap_missing"}
+    empty = {"workflow": "new", "goal": "g", "trigger": "manual", "budget": {"usd": 1}, "do": []}
+    draft = workflows.create_workflow(actor={"id": OWNER}, title="New", raw=empty, artifacts_service=world.svc)
+    assert red(draft["artifact_id"]) == {"no_steps"}
     with_consent = _save(world, consent=True)
     assert red(with_consent) == {"consent_missing"}
 
@@ -260,25 +266,28 @@ def test_step_profiles_that_cannot_be_enforced_are_rejected(monkeypatch):
     )
     run = readiness_mod._Run("a", datetime.now(UTC))
     readiness_mod._sandbox_checks(run, definition)
-    assert {c.code for c in run.checks if c.status == "red"} == {
-        "egress_not_enforced",
-        "template_unmapped",
-        "network_not_enforced",
-    }
+    assert {c.code for c in run.checks if c.status == "red"} == {"template_unmapped"}
     by_code = {c.code: c for c in run.checks if c.status == "red"}
     template = by_code["template_unmapped"]
     plain = template.public(admin=False)
     assert "'big'" not in plain["fix_text"] and plain["fix_link"] == "/workflows/a?designer=1"
     shown = template.public(admin=True)
     assert "'big'" in shown["fix_text"] and shown["fix_link"] == "/admin/server-config"
-    egress = by_code["egress_not_enforced"].public(admin=False)
-    assert egress["fix_actor"] == "owner" and egress["fix_link"] == "/workflows/a?designer=1"
-    assert by_code["network_not_enforced"].public(admin=True)["fix_actor"] == "operator"
 
-    definition["do"][0]["s"]["profile"] = {"egress_allow": []}
-    empty = readiness_mod._Run("a", datetime.now(UTC))
-    readiness_mod._sandbox_checks(empty, definition)
-    assert "egress_not_enforced" in {c.code for c in empty.checks}
+    monkeypatch.setattr(readiness_mod, "_step_network_state", lambda: "unsupported")
+    unconfined = readiness_mod._Run("a", datetime.now(UTC))
+    readiness_mod._sandbox_checks(unconfined, definition)
+    reds = {c.code: c for c in unconfined.checks if c.status == "red"}
+    assert set(reds) == {"template_unmapped", "step_network_unavailable"}
+    assert reds["step_network_unavailable"].public(admin=True)["fix_actor"] == "operator"
+
+    monkeypatch.setattr(readiness_mod, "_sandbox_config", lambda: SimpleNamespace(provider="local", docker_images={}))
+    local = readiness_mod._Run("a", datetime.now(UTC))
+    readiness_mod._sandbox_checks(local, definition)
+    reds = {c.code: c for c in local.checks if c.status == "red"}
+    assert set(reds) == {"template_unmapped", "provider_cannot_confine"}
+    assert reds["provider_cannot_confine"].path == "do.s.agent"
+    assert reds["provider_cannot_confine"].public(admin=True)["fix_actor"] == "operator"
 
 
 def test_probes_are_bounded_and_an_unknown_answer_blocks_activation(world, monkeypatch):
@@ -457,6 +466,8 @@ def test_a_consent_revoked_after_authorization_still_stops_the_claim(world):
     with pytest.raises(E.WorkflowError):
         workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
     assert authorize_operation(Operation(run["id"], **SLACK_OP)).allowed is False
+    with pytest.raises(E.WorkflowPaused, match="withdrew a consent"):
+        _run({"id": run["activation_id"]})
 
 
 def test_consent_rules_and_a_retry_after_a_lost_response(world):
@@ -489,10 +500,18 @@ def test_consent_rules_and_a_retry_after_a_lost_response(world):
     assert workflows_repo().get(aid)["authority_epoch"] == epoch + 2
 
 
-def test_deputy_operations_are_recorded_notified_and_bounded(world):
-    from src.repositories import workflow_authority_repo, workflows_repo
+def test_deputy_operations_are_recorded_notified_and_bounded(world, monkeypatch):
+    from src.repositories import users_repo, workflow_authority_repo, workflows_repo
+    from src.workflows import notify
 
     aid = _save(world)
+    users_repo().update(DEPUTY, name="Dana Deputy")
+    sent: list[tuple[str, dict]] = []
+    real_deliver = notify.deliver
+    monkeypatch.setattr(
+        "src.workflows.notify.deliver",
+        lambda user, payload: sent.append((user, payload)) or real_deliver(user, payload),
+    )
     soon = datetime.now(UTC) + timedelta(days=3)
     for bad in (None, datetime.now(UTC) - timedelta(days=1), datetime.now(UTC) + timedelta(days=400)):
         with pytest.raises(operators.InvalidDeputy):
@@ -509,6 +528,11 @@ def test_deputy_operations_are_recorded_notified_and_bounded(world):
     events = workflow_authority_repo().deputy_events(aid)
     assert [(e["deputy_user_id"], e["action"]) for e in events] == [(DEPUTY, "pause")]
     assert events[0]["owner_notified_at"] is not None
+    assert sent[-1][0] == OWNER
+    assert (sent[-1][1]["title"], sent[-1][1]["body"]) == (
+        "A deputy acted on linear-watch",
+        "Dana Deputy paused the workflow.",
+    )
     assert operators.resume(user_id=DEPUTY, artifact_id=aid)["changed"]
 
     with pytest.raises(E.NotEligible):
@@ -596,6 +620,8 @@ def test_handover_pauses_voids_approvals_lapses_consents_and_clears_deputies(wor
 
     with pytest.raises(E.NotEligible):
         handover.hand_over(user_id=STRANGER, artifact_id=aid, new_owner_user_id=LENDER)
+    with pytest.raises(E.NotEligible):
+        handover.hand_over(user_id=STRANGER, artifact_id=aid, new_owner_user_id=STRANGER)
     result = handover.hand_over(user_id=OWNER, artifact_id=aid, new_owner_user_id=DEPUTY)
     assert (result["approvals_voided"], result["consents_lapsed"], result["deputies_removed"]) == (1, 1, 1)
 
@@ -638,6 +664,7 @@ def test_every_authority_route_answers_404_while_the_switch_is_off(api, switch):
         ("post", "/api/workflows/x/resume", {}),
         ("get", "/api/workflows/x/consents", None),
         ("post", "/api/workflows/x/consents", {"connection": "c", "operations": ["o"]}),
+        ("post", "/api/workflows/x/consent-asks", {}),
         ("get", "/api/workflows/x/deputies", None),
         ("put", "/api/workflows/x/deputies/u", {"ends_at": "2030-01-01T00:00:00Z"}),
         ("delete", "/api/workflows/x/deputies/u", None),
@@ -666,7 +693,10 @@ def test_the_owner_activates_over_http_and_everyone_else_is_refused(api, switch,
     assert done.status_code == 200 and done.json()["state"] == "active", done.text
 
     until = (datetime.now(UTC) + timedelta(days=2)).isoformat()
-    assert c.put(f"{path}/deputies/{DEPUTY}", json={"ends_at": until}, headers=owner).status_code == 200
+    named = c.put(f"{path}/deputies/{DEPUTY}@example.com", json={"ends_at": until}, headers=owner)
+    assert (named.status_code, named.json()["deputy_user_id"]) == (200, DEPUTY), named.text
+    unknown = c.put(f"{path}/deputies/nobody@example.com", json={"ends_at": until}, headers=owner)
+    assert (unknown.status_code, unknown.json()["detail"]["error"]) == (422, "invalid_deputy")
     assert c.put(f"{path}/deputies/{DEPUTY}", json={"ends_at": until}, headers=api.tokens[DEPUTY]).status_code in (
         403,
         404,
@@ -679,6 +709,67 @@ def test_the_owner_activates_over_http_and_everyone_else_is_refused(api, switch,
     assert c.delete(f"{path}/deputies/{DEPUTY}", headers=owner).status_code == 204
     assert c.post(f"{path}/resume", headers=api.tokens[DEPUTY]).status_code in (403, 404)
     assert c.post(f"{path}/resume", headers=owner).json()["changed"] is True
+
+
+def test_reading_readiness_asks_nobody_and_only_the_owner_asks_lenders_once_per_epoch(api, switch, monkeypatch):
+    from src.repositories import notifications_inbox_repo
+
+    monkeypatch.setattr(readiness_mod, "default_prober", Prober())
+    c, owner = api.client, api.tokens[OWNER]
+    made = c.post("/api/workflows", json={"definition": _definition(consent=True)}, headers=owner)
+    assert made.status_code == 201, made.text
+    path = f"/api/workflows/{made.json()['artifact_id']}"
+    until = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    assert c.put(f"{path}/deputies/{DEPUTY}", json={"ends_at": until}, headers=owner).status_code == 200
+
+    def asks() -> list:
+        return [n for n in notifications_inbox_repo().list_for_user(LENDER) if n["kind"] == cons.ASK_KIND]
+
+    for reader in (owner, api.tokens[DEPUTY]):
+        report = c.get(f"{path}/readiness", headers=reader).json()
+        assert "consent_missing" in {check["code"] for check in report["checks"]}
+    assert asks() == []
+
+    assert c.post(f"{path}/consent-asks", json={}, headers=api.tokens[DEPUTY]).status_code in (403, 404)
+    assert c.post(f"{path}/consent-asks", json={}, headers=api.tokens[STRANGER]).status_code == 404
+    assert asks() == []
+    first = c.post(f"{path}/consent-asks", json={}, headers=owner)
+    assert (first.status_code, first.json()["asked"]) == (200, 1), first.text
+    assert c.post(f"{path}/consent-asks", json={"version": 1}, headers=owner).status_code == 200
+    assert len(asks()) == 1
+
+
+def test_a_deputy_sees_runs_but_cannot_cancel_them_and_a_deputy_pause_names_the_deputy(api, switch, monkeypatch):
+    monkeypatch.setattr(readiness_mod, "default_prober", Prober())
+    c, owner, deputy = api.client, api.tokens[OWNER], api.tokens[DEPUTY]
+    aid = c.post("/api/workflows", json={"definition": _definition()}, headers=owner).json()["artifact_id"]
+    path = f"/api/workflows/{aid}"
+    pair = c.get(f"{path}/readiness", headers=owner).json()["disclosure"]["acknowledgements_required"][0]["pair_id"]
+    activation = c.post(f"{path}/activation", json={"acknowledged": [pair]}, headers=owner).json()
+    run_id = _run(activation)["id"]
+    assert c.get(f"{path}/runs", headers=deputy).status_code == 404
+    until = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    assert c.put(f"{path}/deputies/{DEPUTY}", json={"ends_at": until}, headers=owner).status_code == 200
+
+    listed = c.get(f"{path}/runs", headers=deputy)
+    assert listed.status_code == 200 and [r["id"] for r in listed.json()["data"]] == [run_id]
+    assert c.get(f"{path}/runs/summary", headers=deputy).status_code == 200
+    deputy_row = next(r for r in c.get("/api/workflows", headers=deputy).json()["data"] if r["artifact_id"] == aid)
+    assert (deputy_row["preview"], deputy_row["steps"], deputy_row["step_count"]) == (None, [], 0)
+    owner_row = next(r for r in c.get("/api/workflows", headers=owner).json()["data"] if r["artifact_id"] == aid)
+    assert owner_row["preview"]["do"] and owner_row["steps"]
+    detail = c.get(f"/api/workflow-runs/{run_id}", headers=deputy)
+    assert detail.status_code == 200 and detail.json()["console"]["definition"] is None
+    assert c.get(f"/api/workflow-runs/{run_id}", headers=owner).json()["console"]["definition"]
+    refused = c.post(f"/api/workflow-runs/{run_id}/cancel", headers=deputy)
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (403, "insufficient_level")
+    assert c.get(f"{path}/runs", headers=api.tokens[STRANGER]).status_code == 404
+
+    assert c.post(f"{path}/pause", headers=deputy).status_code == 200
+    assert c.get(path, headers=owner).json()["paused"]["deputy_name"] == DEPUTY
+    assert c.post(f"{path}/resume", headers=owner).status_code == 200
+    assert c.post(f"{path}/pause", headers=owner).status_code == 200
+    assert c.get(path, headers=owner).json()["paused"]["deputy_name"] is None
 
 
 def test_activation_note_baseline_precondition_and_return_to_an_earlier_version(api, switch, monkeypatch):
@@ -935,6 +1026,25 @@ def test_the_claim_checks_the_pinned_connection_not_a_namesake(world):
         workflow_dispatch_repo().claim_attempt(
             _plan_slack(run, "a", credential_subject_user_id=OWNER)["id"], worker="w1"
         )
+
+
+def test_a_claim_on_a_per_person_connection_takes_the_persons_own_token(world, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from src.repositories import per_user_secrets_repo, workflow_dispatch_repo
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    aid = _save(world)
+    run = _run(_activate(aid))
+    _sql(world, "UPDATE mcp_sources SET scope = 'per_user' WHERE id = 'src-slack'")
+    with pytest.raises(E.AuthorityRevoked, match="connected"):
+        workflow_dispatch_repo().claim_attempt(
+            _plan_slack(run, "a", credential_subject_user_id=OWNER)["id"], worker="w1"
+        )
+    per_user_secrets_repo().upsert("src-slack", OWNER, "own-token")
+    assert workflow_dispatch_repo().claim_attempt(
+        _plan_slack(run, "b", credential_subject_user_id=OWNER)["id"], worker="w1"
+    )
 
 
 def _publisher(target: str) -> dict:
@@ -1296,7 +1406,7 @@ def test_readiness_filters_destinations_by_operation_and_checks_every_borrowed_o
 
 def test_a_lent_connection_needs_a_consent_for_every_operation_that_uses_it(world):
     raw = _definition(consent=True)
-    raw["do"][0]["read"]["tools"] = ["linear.read_comments", "linear.read_issues"]
+    raw["do"].insert(1, {"issues": {"call": "linear.read_issues", "input": {"project": "$bindings.project"}}})
     raw["consents"].append(
         {"person": "$bindings.lender", "connection": "linear", "operations": ["linear.read_comments"]}
     )
@@ -1308,6 +1418,61 @@ def test_a_lent_connection_needs_a_consent_for_every_operation_that_uses_it(worl
     report = readiness(aid, 1, acknowledged=_acks(aid, Prober()), prober=Prober())
     uncovered = [c for c in report.checks if c.code == "consent_operation_uncovered"]
     assert [c.subject for c in uncovered] == ["linear.read_issues"]
+
+
+def test_an_agent_steps_read_contract_on_a_lent_connection_uses_the_owners_own_access(world):
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    raw = _definition(consent=True)
+    raw["consents"].append(
+        {"person": "$bindings.lender", "connection": "linear", "operations": ["linear.read_comments"]}
+    )
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    _grant(aid)
+    _grant(aid, connection="linear", operations=["linear.read_comments"])
+    group = user_groups_repo().create("linear-users")
+    user_group_members_repo().add_member(LENDER, group["id"], source="system_seed")
+    resource_grants_repo().create(group["id"], "mcp_source", "src-linear")
+    prober = Prober()
+    report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+    assert [(c.code, c.path) for c in report.checks if c.status != "ok"] == [
+        ("connection_not_granted", "do.read.tools")
+    ]
+
+    user_group_members_repo().add_member(OWNER, group["id"], source="system_seed")
+    report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+    assert report.ready, [c.public() for c in report.checks if c.status != "ok"]
+
+
+def test_an_agent_bound_by_its_id_activates_and_runs_but_only_for_its_owner(world):
+    from src.repositories import agents_repo, workflow_dispatch_repo
+    from src.workflows import rights
+
+    raw = _definition()
+    raw["bindings"]["reviewer"] = {"agent": "wfa-agent"}
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    assert "agent_missing" not in {c.code for c in readiness(aid, 1, prober=Prober()).checks if c.status != "ok"}
+    run = _run(_activate(aid))
+    decision = authorize_operation(Operation(run["id"], "agent.start", step="read", agent_slug="wfa-agent"))
+    assert decision.allowed, decision.denials
+    assert workflow_dispatch_repo().claim_attempt(
+        _plan_slack(run, "agent", contract_name="agent.start")["id"], worker="w1"
+    )
+
+    agents_repo().create(id="wfa-stranger-agent", owner_user_id=STRANGER, name="S", slug="theirs", status="ready")
+    raw["bindings"]["reviewer"] = {"agent": "wfa-stranger-agent"}
+    other = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    assert "agent_missing" in {c.code for c in readiness(other, 1, prober=Prober()).checks if c.status != "ok"}
+    assert rights.agent_rights(OWNER, "wfa-stranger-agent")[0].code == "agent_missing"
+    agents_repo().create(id="wfa-gone-agent", owner_user_id=OWNER, name="G", slug="gone", status="ready")
+    agents_repo().soft_delete("wfa-gone-agent")
+    assert rights.agent_rights(OWNER, "wfa-gone-agent")[0].code == "agent_missing"
 
 
 def test_the_claim_rechecks_the_agent_owner_and_the_owner_account_in_its_transaction(world):
@@ -1424,7 +1589,11 @@ def test_a_deputy_who_cannot_open_the_workflow_sees_only_the_verdict(api, switch
     seen = c.get(f"/api/workflows/{aid}/readiness", headers=deputy)
     assert seen.status_code == 200
     body = seen.json()
-    assert body["digest"] is None and body["disclosure"] == {"acknowledgements_required": [], "blocked": []}
+    assert body["digest"] is None and body["disclosure"] == {
+        "acknowledgements_required": [],
+        "blocked": [],
+        "acknowledgements": [],
+    }
     assert all(check["message"] == "" and check["path"] == "" for check in body["checks"])
     assert all(
         check["fix_text"] is None and check["fix_link"] is None and check["fix_actor"] is None and check["steps"] == []
@@ -1504,7 +1673,16 @@ def test_a_deputy_sees_the_workflow_reduced_and_a_lender_only_their_own_consent(
     seen = c.get(path, headers=deputy).json()
     assert seen["deputy_view"] is True and seen["version"] is None and seen["versions"] == []
     assert c.get(f"{path}/readiness", headers=deputy).json()["changes"] is None
+    for suffix, body in (("/activation", {"version": 1}), ("/handover", {"new_owner_user_id": DEPUTY})):
+        refused = c.post(f"{path}{suffix}", json=body, headers=deputy)
+        assert refused.status_code == 403, (suffix, refused.json())
+        assert refused.json()["detail"].get("error") != "artifact_not_found", suffix
     assert c.get(path, headers=api.tokens[STRANGER]).status_code == 404
+    for method, suffix in (("get", "/readiness"), ("get", "/deputies"), ("post", "/pause")):
+        hidden = getattr(c, method)(f"{path}{suffix}", headers=api.tokens[STRANGER])
+        unknown = getattr(c, method)(f"/api/workflows/no-such-workflow{suffix}", headers=api.tokens[STRANGER])
+        assert (hidden.status_code, hidden.json()) == (unknown.status_code, unknown.json()), suffix
+        assert hidden.json()["detail"]["error"] == "artifact_not_found", suffix
 
     assert c.delete(f"/api/artifacts/{aid}", headers=owner).status_code in (200, 204)
     assert c.get(path, headers=deputy).status_code == 404
@@ -1772,3 +1950,135 @@ def test_an_unacknowledged_disclosure_is_counted_apart_from_blocking_checks(worl
     assert (report.blocking_count, report.to_confirm_count) == (1, 1)
     pending = _check(report, "disclosure_unacknowledged").public(admin=False)
     assert pending["fix_actor"] == "owner" and pending["fix_link"] is None
+
+
+CRM_SCHEMA = {"type": "object", "properties": {"limit": {"type": "integer"}}}
+
+
+def _crm_workflow(world, *, lent: bool = False, agent_read: bool = False) -> str:
+    from src.repositories import mcp_sources_repo
+
+    mcp_sources_repo().upsert(id="src-crm", name="CRM", transport="http", url="https://src-crm.example.com/mcp")
+    _sql(
+        world,
+        "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode, mutating, admin_read_only, "
+        "input_schema) VALUES ('t-accounts', 'src-crm', 'list_accounts', 'list_accounts', 'passthrough', FALSE, TRUE, "
+        "CAST(:s AS jsonb))",
+        s=json.dumps(CRM_SCHEMA),
+    )
+    raw: dict = {
+        "workflow": "crm-watch",
+        "goal": "List the accounts",
+        "trigger": "manual",
+        "bindings": {"crm": {"connection": "CRM"}},
+        "budget": {"usd": 1},
+        "do": [
+            {
+                "accounts": {
+                    "call": "tool.read",
+                    "input": {"connection": "$bindings.crm", "tool": "list_accounts", "arguments": {"limit": 5}},
+                }
+            }
+        ],
+    }
+    if lent:
+        raw["bindings"]["lender"] = {"person": f"{LENDER}@example.com"}
+        raw["consents"] = [{"person": "$bindings.lender", "connection": "crm", "operations": ["tool.read"]}]
+    if agent_read:
+        raw["bindings"]["reviewer"] = {"agent": "linear-reviewer"}
+        raw["do"].append(
+            {
+                "review": {
+                    "agent": "$bindings.reviewer",
+                    "task": "Name the accounts that look inactive",
+                    "tools": ["$bindings.crm.list_accounts"],
+                    "output_schema": {"summary": "string"},
+                    "budget": {"usd": 0.5},
+                }
+            }
+        )
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    if lent:
+        _grant(aid, connection="crm", operations=["tool.read"])
+    return aid
+
+
+def _grant_tool_to(world, group_id: str) -> None:
+    _sql(
+        world,
+        "INSERT INTO tool_grants (tool_id, group_id, allow_mutating) VALUES ('t-accounts', :g, FALSE)",
+        g=group_id,
+    )
+
+
+def _everyone_id() -> str:
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import user_groups_repo
+
+    return user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)["id"]
+
+
+def test_a_tool_changed_after_activation_is_reported_and_activating_again_pins_it(world):
+    aid = _crm_workflow(world)
+    _grant_tool_to(world, _everyone_id())
+    first = _activate(aid)
+    _sql(
+        world,
+        "UPDATE tool_registry SET input_schema = CAST(:s AS jsonb) WHERE tool_id = 't-accounts'",
+        s=json.dumps({**CRM_SCHEMA, "required": ["limit"]}),
+    )
+    prober = Prober()
+    report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+    assert report.ready, [c.public() for c in report.checks if c.status != "ok"]
+    assert report.readiness_state == "ready_to_activate"
+    assert _check(report, "tool_changed_since_activation").public(owner=True)["fix_link"]
+
+    second = _activate(aid)
+    assert second["id"] != first["id"]
+    assert second["pins"]["tools"] == report.pins["tools"] != first["pins"]["tools"]
+    again = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+    assert again.readiness_state == "active_ok"
+    assert "tool_changed_since_activation" not in {c.code for c in again.checks}
+
+
+def test_a_lent_connection_is_checked_against_the_lenders_tool_grant(world):
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    aid = _crm_workflow(world, lent=True)
+    group = user_groups_repo().create("crm-readers")
+    user_group_members_repo().add_member(LENDER, group["id"], source="system_seed")
+    _grant_tool_to(world, group["id"])
+    prober = Prober()
+    report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+    assert report.ready, [c.public() for c in report.checks if c.status != "ok"]
+
+    _sql(world, "DELETE FROM user_group_members WHERE user_id = :u AND group_id = :g", u=LENDER, g=group["id"])
+    report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+    assert _check(report, "tool_not_readable").status == "red"
+
+
+def test_an_agent_step_reads_a_lent_connection_with_the_owners_own_access(world):
+    from src.repositories import (
+        agent_action_policy_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
+
+    aid = _crm_workflow(world, lent=True, agent_read=True)
+    _grant_tool_to(world, _everyone_id())
+    agent_action_policy_repo().replace("wfa-agent", {"t-accounts": {}}, set_by=OWNER)
+    group = user_groups_repo().create("crm-users")
+    user_group_members_repo().add_member(LENDER, group["id"], source="system_seed")
+    resource_grants_repo().create(group["id"], "mcp_source", "src-crm")
+    prober = Prober()
+    report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+    assert [(c.code, c.path) for c in report.checks if c.status != "ok"] == [
+        ("connection_not_granted", "do.review.tools")
+    ]
+
+    user_group_members_repo().add_member(OWNER, group["id"], source="system_seed")
+    report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+    assert report.ready, [c.public() for c in report.checks if c.status != "ok"]

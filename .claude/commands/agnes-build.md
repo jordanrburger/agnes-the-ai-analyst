@@ -7,7 +7,12 @@ argument-hint: "<path to a writing-plans plan, or a task description>"
 # /agnes-build — parallel build team
 
 Orchestrate a parallel implementation. `$ARGUMENTS` is a plan path or a task
-description.
+description. Plan one PR per requested task in this repository. Builders return
+commits for the coordinator to integrate. Keep implementation waves, review fixes
+and acceptance on that PR. Split only when a later step requires the earlier
+change to be deployed and verified first. Name the deployment and the observation
+that unblocks the next step in the plan. The other reason to split is
+[a diff Devin cannot review](../../CONTRIBUTING.md#keep-a-pr-small-enough-for-devin).
 
 ## 1. Decompose
 
@@ -59,7 +64,9 @@ the decomposer under-coupled; do not force-merge.
 
 Run `/agnes-review` on the unified diff (the integrated result on the target
 branch), giving it the explicit base ref of this wave. Relay its advisory report.
-With several waves, review after every wave, not once at the end.
+With several waves, review after every wave. Before the PR is ready, verify the
+requested scenario on the integrated candidate as described in the verification
+skill linked from the root project instructions.
 
 ## 5. Clean up
 

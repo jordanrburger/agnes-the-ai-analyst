@@ -6,8 +6,7 @@ import json
 import logging
 import uuid
 from collections.abc import Generator, Sequence
-from datetime import UTC, date, datetime, timedelta
-from itertools import repeat
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import duckdb
@@ -37,12 +36,19 @@ _GROUP_BY_COLUMNS = {
 }
 
 
-def _activity_params(since: datetime, user_id: str | None = None) -> dict:
+def _until_end(until: date) -> datetime:
+    return datetime.combine(until + timedelta(days=1), time.min, UTC)
+
+
+def _activity_params(since: datetime, user_id: str | None = None, until: date | None = None) -> dict:
+    today = datetime.now(UTC).date()
     params: dict = {
         "since": since,
         "since_day": (since.astimezone(UTC) if since.tzinfo else since).date(),
-        "today": datetime.now(UTC).date(),
+        "until": today if until is None else min(until, today),
     }
+    if until is not None:
+        params["until_end"] = _until_end(until)
     if user_id is not None:
         params["user_id"] = user_id
     return params
@@ -92,7 +98,7 @@ _ACTIVITY_ROLLUP = """
 """
 
 _ACTIVITY_BY_DAY = """
-    SELECT day, COUNT(DISTINCT CASE WHEN counted THEN session END), COALESCE(SUM(prompts), 0)
+    SELECT day, COUNT(DISTINCT CASE WHEN counted THEN session END), COALESCE(SUM(prompts), 0), COALESCE(SUM(tokens), 0)
     FROM active
     GROUP BY day
     ORDER BY 1
@@ -115,7 +121,7 @@ def _activity_rows(rows: Sequence) -> list[dict]:
 
 
 def _activity_days(rows: Sequence) -> list[dict]:
-    return [{"day": d.isoformat(), "sessions": int(n), "prompts": int(p)} for d, n, p in rows]
+    return [{"day": d.isoformat(), "sessions": int(n), "prompts": int(p), "tokens": int(t)} for d, n, p, t in rows]
 
 
 _ACTIVE_FROM_TOKEN_GROUPS = """active AS (
@@ -152,6 +158,52 @@ _TOKEN_GROUPS = """
 """
 
 
+_HOME_SESSIONS = """
+    home_sessions AS (
+        SELECT
+            session,
+            BOOL_OR(basis <> 'prompt') AS counted,
+            SUM(prompts) AS prompts,
+            SUM(input_tokens) AS input_tokens,
+            SUM(output_tokens) AS output_tokens,
+            SUM(cache_read_tokens) AS cache_read_tokens,
+            SUM(cache_creation_tokens) AS cache_creation_tokens
+        FROM home_rows
+        GROUP BY session
+    )
+"""
+
+
+_HOME_TOTALS = ("prompts", "input_tokens", "output_tokens", "cache_read", "cache_creation")
+
+
+def _home_stats(rows: Sequence, cwds: Sequence) -> dict:
+    active = [(session, folder, True) for session, folder, counted, *_ in rows if counted]
+    projects, covered = folder_counts(active, cwds)
+    return {
+        "sessions": len(active),
+        **{key: sum(int(r[i] or 0) for r in rows) for i, key in enumerate(_HOME_TOTALS, start=3)},
+        "projects": projects,
+        "projects_covered": covered,
+    }
+
+
+def _sessions_series(rows: Sequence) -> dict[date, dict]:
+    return {
+        r[0]: {
+            "active_seconds": int(r[1] or 0),
+            "wall_seconds": int(r[2] or 0),
+            "sessions": int(r[3] or 0),
+            "prompts": int(r[4] or 0),
+            "tokens": int(r[5] or 0),
+            "tool_calls": int(r[6] or 0),
+            "unattributed_prompts": int(r[7] or 0),
+            "unattributed_tokens": int(r[8] or 0),
+        }
+        for r in rows
+    }
+
+
 def _token_group_rows(rows: Sequence) -> list[dict]:
     return [
         {
@@ -172,6 +224,23 @@ def _token_group_rows(rows: Sequence) -> list[dict]:
                 "cache_creation": int(r[13] or 0),
             },
             "prompts": int(r[14] or 0),
+        }
+        for r in rows
+    ]
+
+
+def _session_day_rows(rows: Sequence) -> list[dict]:
+    return [
+        {
+            "user_id": r[0],
+            "username": r[1],
+            "day": r[2].isoformat() if hasattr(r[2], "isoformat") else str(r[2]),
+            "sessions": int(r[3] or 0),
+            "prompts": int(r[4] or 0),
+            "input": int(r[5] or 0),
+            "output": int(r[6] or 0),
+            "cache_read": int(r[7] or 0),
+            "cache_creation": int(r[8] or 0),
         }
         for r in rows
     ]
@@ -252,6 +321,21 @@ class UsageRepository:
             for r in rows
         ]
 
+    def summary_mcp_clients(self, cutoff: datetime, limit: int = 20) -> list[dict]:
+        rows = self.conn.execute(
+            """SELECT json_extract_string(params, '$.client') AS client,
+                      COUNT(*) AS n,
+                      COUNT(DISTINCT user_id) AS users,
+                      SUM(CASE WHEN result LIKE 'error%' THEN 1 ELSE 0 END) AS failed
+               FROM audit_log
+               WHERE timestamp >= ? AND action = 'mcp.tool_call'
+               GROUP BY client ORDER BY n DESC, client LIMIT ?""",
+            [cutoff, limit],
+        ).fetchall()
+        return [
+            {"client": r[0] or None, "tool_calls": int(r[1]), "users": int(r[2]), "failed": int(r[3] or 0)} for r in rows
+        ]
+
     def summary_dau(self, start_date: date) -> dict[date, int]:
         """DAU map: day → distinct active users, for days >= start_date."""
         rows = self.conn.execute(
@@ -286,11 +370,11 @@ class UsageRepository:
                 CAST(started_at AS DATE) AS start_day,
                 GREATEST(
                     CAST(started_at AS DATE),
-                    LEAST(CAST(GREATEST(started_at, COALESCE(ended_at, started_at)) AS DATE), CAST($today AS DATE))
+                    LEAST(CAST(GREATEST(started_at, COALESCE(ended_at, started_at)) AS DATE), CAST($until AS DATE))
                 ) AS end_day,
                 started_at >= $since AS in_window
             FROM owned
-            WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= $since
+            WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= $since {until_filter}
         ),
         span_days AS (
             SELECT s.*, d.day, d.day = s.start_day AND s.in_window AS priced
@@ -328,20 +412,31 @@ class UsageRepository:
     """
 
     def _active_session_days(
-        self, since: datetime, user_id: str | None = None, *, user_ids: Sequence[str] | None = None
+        self,
+        since: datetime,
+        user_id: str | None = None,
+        *,
+        user_ids: Sequence[str] | None = None,
+        until: date | None = None,
     ) -> tuple[str, dict]:
-        params = _activity_params(since, user_id)
+        params = _activity_params(since, user_id, until)
         if user_ids is not None:
             params["user_ids"] = list(user_ids)
             user_filter = "AND list_contains($user_ids, user_id)"
         else:
             user_filter = "" if user_id is None else "AND user_id = $user_id"
-        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter, active=_ACTIVE_FROM_TOKEN_GROUPS), params
+        until_filter = "" if until is None else "AND started_at < $until_end"
+        ctes = self._ACTIVE_SESSION_DAYS.format(
+            user_filter=user_filter, until_filter=until_filter, active=_ACTIVE_FROM_TOKEN_GROUPS
+        )
+        return ctes, params
 
-    def activity_token_groups(self, since: datetime, user_ids: Sequence[str] | None = None) -> list[dict]:
+    def activity_token_groups(
+        self, since: datetime, user_ids: Sequence[str] | None = None, until: date | None = None
+    ) -> list[dict]:
         if user_ids is not None and not user_ids:
             return []
-        ctes, params = self._active_session_days(since, user_ids=user_ids)
+        ctes, params = self._active_session_days(since, user_ids=user_ids, until=until)
         return _token_group_rows(self.conn.execute(f"WITH {ctes} {_TOKEN_GROUPS}", params).fetchall())
 
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
@@ -795,33 +890,15 @@ class UsageRepository:
     # ------------------------------------------------------------------
 
     def home_stats(self, user_id: str, username: str, since: datetime) -> dict:
-        """Sessions / prompts / tokens / distinct-projects counters for the
-        /home status frame, over ``[since, now)``.
-
-        Matches on both ``user_id`` (stable, populated by the v45 pipeline)
-        and ``username`` (legacy rows before the v45 backfill) so stats stay
-        complete during the transition period. Mirrored in
-        ``UsagePgRepository.home_stats`` with identical aggregation semantics.
-        """
-        sess = self.conn.execute(
-            """
-            SELECT
-                COUNT(*) FILTER (WHERE counted)                          AS sessions,
-                COALESCE(SUM(user_messages) FILTER (WHERE counted), 0)   AS prompts,
-                COALESCE(SUM(input_tokens) FILTER (WHERE counted), 0)    AS input_tokens,
-                COALESCE(SUM(output_tokens) FILTER (WHERE counted), 0)   AS output_tokens,
-                COALESCE(SUM(cache_read_tokens) FILTER (WHERE counted), 0) AS cache_read,
-                COALESCE(SUM(cache_creation_tokens) FILTER (WHERE counted), 0) AS cache_creation,
-                LIST(session_file ORDER BY session_file)                 AS files,
-                LIST(counted ORDER BY session_file)                      AS counted
-            FROM (
-                SELECT *, started_at >= $since AS counted FROM usage_session_summary
-                WHERE (user_id = $uid OR username = $uname)
-                  AND (started_at >= $since OR ended_at >= $since)
-            )
+        ctes, params = self._active_session_days(since, user_id)
+        rows = self.conn.execute(
+            f"""
+            WITH {ctes}, home_rows AS (SELECT * FROM token_groups), {_HOME_SESSIONS}
+            SELECT session, NULL, counted, prompts, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens
+            FROM home_sessions
             """,
-            {"uid": user_id, "uname": username, "since": since},
-        ).fetchone() or (0, 0, 0, 0, 0, 0, None, None)
+            params,
+        ).fetchall()
         cwds = self.conn.execute(
             """
             SELECT DISTINCT session_file, cwd FROM usage_events
@@ -831,18 +908,7 @@ class UsageRepository:
             """,
             [user_id, username, since],
         ).fetchall()
-        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess[:6])
-        projects, covered = folder_counts(zip(sess[6] or [], repeat(None), sess[7] or []), cwds)
-        return {
-            "sessions": sessions,
-            "prompts": prompts,
-            "input_tokens": input_t,
-            "output_tokens": output_t,
-            "cache_read": cache_read,
-            "cache_creation": cache_creation,
-            "projects": projects,
-            "projects_covered": covered,
-        }
+        return _home_stats(rows, cwds)
 
     # ------------------------------------------------------------------
     # session summary aggregate reads (DuckDB).
@@ -904,6 +970,8 @@ class UsageRepository:
         # apply must not come back as an unfiltered list.
         if filters.get("tag") or filters.get("review") or filters.get("rating"):
             raise RequiresPostgresBackend("session annotation filters")
+        if filters.get("identity_id"):
+            raise RequiresPostgresBackend("session identity filter")
         source = filters.get("source")
         if source == "chat":
             where.append(f"({UsageRepository._CHAT_FILE_PREDICATE})")
@@ -1584,25 +1652,15 @@ class UsageRepository:
                        COALESCE(SUM(user_messages), 0),
                        COALESCE(SUM({self._TOKEN_SUM}), 0),
                        COALESCE(SUM({self._CALLS_SUM}), 0),
-                       COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0)
+                       COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0),
+                       COALESCE(SUM({self._TOKEN_SUM}) FILTER (WHERE user_id IS NULL), 0)
                   FROM usage_session_summary
                   WHERE CAST(started_at AS DATE) >= ?
                     AND {self.REAL_SESSION_PREDICATE}
                   GROUP BY day ORDER BY day""",
             [start_date],
         ).fetchall()
-        return {
-            r[0]: {
-                "active_seconds": int(r[1] or 0),
-                "wall_seconds": int(r[2] or 0),
-                "sessions": int(r[3] or 0),
-                "prompts": int(r[4] or 0),
-                "tokens": int(r[5] or 0),
-                "tool_calls": int(r[6] or 0),
-                "unattributed_prompts": int(r[7] or 0),
-            }
-            for r in rows
-        }
+        return _sessions_series(rows)
 
     def adoption_events_series(self, start_date: date) -> dict[date, dict]:
         rows = self.conn.execute(
@@ -1650,6 +1708,22 @@ class UsageRepository:
             for r in rows
         ]
 
+    def adoption_session_days(self, since: datetime, until: date) -> list[dict]:
+        rows = self.conn.execute(
+            f"""SELECT MAX(user_id), MAX(username), CAST(started_at AS DATE) AS day,
+                       COUNT(*),
+                       COALESCE(SUM(user_messages), 0),
+                       COALESCE(SUM(input_tokens), 0),
+                       COALESCE(SUM(output_tokens), 0),
+                       COALESCE(SUM(cache_read_tokens), 0),
+                       COALESCE(SUM(cache_creation_tokens), 0)
+                  FROM usage_session_summary
+                  WHERE started_at >= $since AND started_at < $until_end AND {self.REAL_SESSION_PREDICATE}
+                  GROUP BY COALESCE(user_id, username), day""",
+            {"since": since, "until_end": _until_end(until)},
+        ).fetchall()
+        return _session_day_rows(rows)
+
     def adoption_top_skills(self, since: datetime, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(
             """SELECT skill_name, COUNT(*) AS n,
@@ -1680,6 +1754,8 @@ class UsageRepository:
 
     # ── per-user variants (one user_id + legacy username) ──────────────
 
+    _ADOPTION_USER_MATCH = "(user_id = ? OR (user_id IS NULL AND username = NULLIF(?, '')))"
+
     def adoption_user_kpis(self, since: datetime, user_id: str, username: str) -> dict:
         s = self.conn.execute(
             f"""SELECT COALESCE(SUM(active_seconds), 0),
@@ -1691,16 +1767,16 @@ class UsageRepository:
                        COALESCE(SUM(tool_errors), 0),
                        MAX(ended_at)
                   FROM usage_session_summary
-                  WHERE started_at >= ? AND (user_id = ? OR username = ?)
+                  WHERE started_at >= ? AND {self._ADOPTION_USER_MATCH}
                     AND {self.REAL_SESSION_PREDICATE}""",
             [since, user_id, username],
         ).fetchone()
         e = self.conn.execute(
-            """SELECT COUNT(DISTINCT tool_name),
+            f"""SELECT COUNT(DISTINCT tool_name),
                       COUNT(DISTINCT skill_name),
                       COUNT(DISTINCT CAST(occurred_at AS DATE))
                  FROM usage_events
-                 WHERE occurred_at >= ? AND (user_id = ? OR username = ?)""",
+                 WHERE occurred_at >= ? AND {self._ADOPTION_USER_MATCH}""",
             [since, user_id, username],
         ).fetchone()
         # The per-user MODEL BREAKDOWN is deliberately NOT filtered: it answers
@@ -1708,9 +1784,9 @@ class UsageRepository:
         # showing up there is how you diagnose the artifact. Same rule as the
         # sessions browser — headline KPIs filter, diagnostic breakdowns do not.
         models = self.conn.execute(
-            """SELECT primary_model, COUNT(*) AS n
+            f"""SELECT primary_model, COUNT(*) AS n
                  FROM usage_session_summary
-                 WHERE started_at >= ? AND (user_id = ? OR username = ?)
+                 WHERE started_at >= ? AND {self._ADOPTION_USER_MATCH}
                    AND primary_model IS NOT NULL
                  GROUP BY primary_model ORDER BY n DESC""",
             [since, user_id, username],
@@ -1739,34 +1815,24 @@ class UsageRepository:
                        COALESCE(SUM(user_messages), 0),
                        COALESCE(SUM({self._TOKEN_SUM}), 0),
                        COALESCE(SUM({self._CALLS_SUM}), 0),
-                       COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0)
+                       COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0),
+                       COALESCE(SUM({self._TOKEN_SUM}) FILTER (WHERE user_id IS NULL), 0)
                   FROM usage_session_summary
                   WHERE CAST(started_at AS DATE) >= ?
-                    AND (user_id = ? OR username = ?)
+                    AND {self._ADOPTION_USER_MATCH}
                     AND {self.REAL_SESSION_PREDICATE}
                   GROUP BY day ORDER BY day""",
             [start_date, user_id, username],
         ).fetchall()
-        return {
-            r[0]: {
-                "active_seconds": int(r[1] or 0),
-                "wall_seconds": int(r[2] or 0),
-                "sessions": int(r[3] or 0),
-                "prompts": int(r[4] or 0),
-                "tokens": int(r[5] or 0),
-                "tool_calls": int(r[6] or 0),
-                "unattributed_prompts": int(r[7] or 0),
-            }
-            for r in rows
-        }
+        return _sessions_series(rows)
 
     def adoption_user_events_series(self, start_date: date, user_id: str, username: str) -> dict[date, dict]:
         rows = self.conn.execute(
-            """SELECT CAST(occurred_at AS DATE) AS day,
+            f"""SELECT CAST(occurred_at AS DATE) AS day,
                       SUM(CASE WHEN skill_name IS NOT NULL THEN 1 ELSE 0 END)
                  FROM usage_events
                  WHERE CAST(occurred_at AS DATE) >= ?
-                   AND (user_id = ? OR username = ?)
+                   AND {self._ADOPTION_USER_MATCH}
                  GROUP BY day ORDER BY day""",
             [start_date, user_id, username],
         ).fetchall()
@@ -1774,9 +1840,9 @@ class UsageRepository:
 
     def adoption_user_top_skills(self, since: datetime, user_id: str, username: str, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(
-            """SELECT skill_name, COUNT(*) AS n
+            f"""SELECT skill_name, COUNT(*) AS n
                  FROM usage_events
-                 WHERE occurred_at >= ? AND (user_id = ? OR username = ?)
+                 WHERE occurred_at >= ? AND {self._ADOPTION_USER_MATCH}
                    AND skill_name IS NOT NULL
                  GROUP BY skill_name ORDER BY n DESC LIMIT ?""",
             [since, user_id, username, limit],
@@ -1785,9 +1851,9 @@ class UsageRepository:
 
     def adoption_user_top_tools(self, since: datetime, user_id: str, username: str, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(
-            """SELECT tool_name, COUNT(*) AS n
+            f"""SELECT tool_name, COUNT(*) AS n
                  FROM usage_events
-                 WHERE occurred_at >= ? AND (user_id = ? OR username = ?)
+                 WHERE occurred_at >= ? AND {self._ADOPTION_USER_MATCH}
                    AND tool_name IS NOT NULL
                  GROUP BY tool_name ORDER BY n DESC LIMIT ?""",
             [since, user_id, username, limit],

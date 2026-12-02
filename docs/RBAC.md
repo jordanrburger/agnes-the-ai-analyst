@@ -24,7 +24,7 @@ The practical consequences:
 
 To limit what an *agent* can reach, use agent scopes (an agent's effective authority is owner grants ∩ agent scope, and additionally ∩ the caller's own grants when someone other than the owner runs it, enforced live at every brokered request) — but the same boundary applies underneath: the agent inherits whatever the connection's upstream principal can see.
 
-### Table grants: agent-scope and co-session ceilings
+### Table grants: the agent-scope ceiling
 
 A direct `resource_grants(group, 'table', id)` row does **not** grant an
 analyst visibility into that table. Ordinary analyst access goes through data
@@ -32,9 +32,8 @@ packages, plus the collection-derived and app-owned paths below
 (`src/rbac.py::can_access_table` / `get_accessible_tables`).
 What a direct `TABLE` grant still does is set the ceiling that **agent
 scoping** (`tables_mode='selected'`, `src/agent_scope_intersection.py::
-resolve_agent_authority`) and **co-session** grant intersection
-(`src/grant_intersection.py::compute_grant_intersection`) narrow against —
-both read `app.auth.access._allowed_ids_for_user(owner_id, 'table')`, a raw
+resolve_agent_authority`) narrows against —
+it reads `app.auth.access._allowed_ids_for_user(owner_id, 'table')`, a raw
 `resource_grants` lookup that never expands through a Data Package.
 
 **Corrected 2026-09-02.** This section used to say a scoped agent could
@@ -58,7 +57,7 @@ agent's owner, each `granted_by` granter, a non-owner caller
 (`src/grant_intersection.py::compute_viewer_intersection`), so no one reaches
 a table through an agent or an app that they could not read directly.
 A person on a stack-scoped credential (an `agnes init` token, an MCP connector,
-the kai-agent web chat) is held to the same god-mode-free rule for the tables on
+the web chat) is held to the same god-mode-free rule for the tables on
 these two paths, admins included: an admin there reads the tables derived from the
 collections they created or are granted, not every collection's. The collections
 and their files still follow admin god-mode on that credential.
@@ -76,7 +75,7 @@ owner holds is normally sufficient for a scoped agent to reach it. A direct
 `TABLE` grant is only needed to ADD a table beyond the owner's packages —
 and since analyst visibility is package-mediated too, such a grant reaches
 nobody except through this one union. If nobody in the instance uses agent
-scoping or co-sessions, a `TABLE` grant has no live effect at all.
+scoping, a `TABLE` grant has no live effect at all.
 
 ### Internal usage tables: the `agnes-usage` package
 
@@ -107,6 +106,21 @@ table for the visibility half, and forks in two for the row half:
   `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
   principals get 403 on it and service accounts and system identities read
   only their own sessions in it ([`feature-flags.md`](feature-flags.md)).
+- **Sensitive sessions.** While the `session_sensitivity` switch is on, a rated
+  session (analyst sessions and chats) is read by people other than its
+  participants only under its decision: `normal` up to its checked part, by
+  whoever could read it before; `restrict` and `erase` (until erased) and an
+  error-marked session only by a super admin with super admin mode on, in
+  full and audited; a session not rated yet by nobody else. Participants (the
+  person who ran an analyst session; a chat's owner, people who joined or wrote
+  in it, the owner and starter of an agent run in it and the owner of the agent
+  it is held with) read it unless `owner_reads_restricted` is off and it is
+  held. Under view-as these rights follow the viewing admin, never the person
+  viewed. With super admin mode off nobody but the participants reads a held
+  session, and nobody can change a decision, so a sensitive session never falls
+  back to every admin. Other admins see the row and its label, never the
+  scores. See
+  [`session-analysis.md`](session-analysis.md#session-sensitivity).
 - **Which rows, `agnes_audit`** = the whole table for a person on a
   full-surface credential who holds the audit log right, and their own rows
   for everyone else. With super admin mode off the right is the admin role,
@@ -128,7 +142,7 @@ table for the visibility half, and forks in two for the row half:
   make queryable — see
   [`observability.md`](observability.md#self-service-usage-data-the-agnes-usage-package).
 - **Full-surface admins** (a browser session, a regular PAT,
-  `agnes init --as-admin`) need no grant (god-mode short-circuit), so admin
+  `agnes init --as-admin`, the short-lived token `agnes auth elevate` adds) need no grant (god-mode short-circuit), so admin
   usage dashboards are unaffected.
 - **A narrowed admin credential** (`surface='stack'`: the PAT `agnes init` /
   `agnes login` mint by default, the web-chat sandbox, a Claude Desktop or
@@ -141,7 +155,7 @@ table for the visibility half, and forks in two for the row half:
   other admin bypass follows
   ([`table-access-policies.md`](table-access-policies.md#the-admin-bypass));
   to read everyone's rows, use a full-surface credential.
-- **Agents and co-sessions** (`SessionPrincipal` / `AgentPrincipal`) keep
+- **Agents** (`AgentPrincipal`) keep
   reaching the internal tables without the package — a deliberate carve-out:
   a principal has no personal stack, its authority is already owner grants ∩
   agent scope, and the row filter binds it to the rows it is entitled to
@@ -151,9 +165,6 @@ table for the visibility half, and forks in two for the row half:
 The tables are server-side only: `agnes pull` never downloads them, and the
 sync API refuses to sign their parquet URLs, so a package grant is a query
 grant and nothing more.
-
-The aggregate `agnes_ops_*` tables are deliberately **not** members of this
-package; see [Maintainer ops tables](#maintainer-ops-tables-the-agnes-ops-package).
 
 **Upgrade step (breaking change).** Before this change every authenticated
 user could read their own usage rows implicitly. After upgrading, an admin
@@ -170,10 +181,6 @@ group (mark it **Required** to land it in stacks without a subscribe step).
 Granting it to `Everyone` restores the previous behaviour exactly, since the
 row filter was — and remains — the thing that kept one user out of another's
 rows.
-
-### Maintainer ops tables: the `agnes-ops` package
-
-The aggregate tables `agnes_ops_*` (Postgres views over the last 90 UTC days, 30 for analysed conversations: daily totals, counts, sums, rates and percentiles, plus lists of the most recent calls, sessions and failures carrying opaque ids, with no account id, e-mail, prompt, message, title, body or query-text column; on an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients), carry instance-wide operating numbers for a seeded `Maintainer` group. They are a third row model, `filter_kind='aggregate'` in `connectors/internal/access.py`: no owner to filter on, so every caller the `agnes-ops` package grant admits reads the same rows. They are never members of `agnes-usage`, and chat and agent principals are refused them outright (the carve-out above does not cover an aggregate table). The `Maintainer` group is a system group created without members; membership is an admin action. All of it sits behind the `maintainer_ops` switch (`features.maintainer_ops`, off by default, Postgres only; turning it off blocks queries at once, admins included, and the tables are unregistered after the next restart; turning it on needs a restart). The ops export reads the same views server-side under its own `ops_export` switch, so turning `maintainer_ops` off does not stop it.
 
 ### A third layer: row and column access policies
 
@@ -431,6 +438,11 @@ everyone-scoped grant is always `read`. On the DuckDB app-state backend the
 column does not exist: every grant is `read`, owners and admins keep edit, and
 asking for `edit` answers the typed `501`.
 
+A grant on an individual Document makes it discoverable in the Library and
+in document search. Collection listings, folder browsing and collection Stack
+membership still require access to the collection. Document-mode SharePoint
+permissions and audience-class text gates also apply to search.
+
 ### Auto-share for admin uploads (opt-in)
 
 Collections are private to their creator by default — without a grant, only
@@ -442,15 +454,8 @@ once: the Library (both `/library`'s index and each collection's own
 `/library/{slug}` page — an admin-only-visible row on the index carries a
 "Not shared with you" note, so an admin can tell it apart from an ordinary
 grant at a glance), the chat agent's `collections_*`/`knowledge_search`
-tools, and the `agnes pull` knowledge artifacts. An instance whose expectation is
-"what an admin uploads is for the whole workspace" can opt into
-`library.auto_share_admin_uploads: true` (env
-`AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS`; default false): a collection an
-admin creates via the Library/API is then granted to `Everyone` at creation.
-The grant is an ordinary `resource_grants` row — visible in `/admin/access`
-and revocable per collection in the Share dialog. Scope is deliberately
-narrow: non-admin uploads stay private, and chat file drops (which create
-private one-file artifacts through a separate path) are never auto-shared.
+tools, and the `agnes pull` knowledge artifacts. A collection an admin
+creates is private to them like anyone else's until they share it.
 
 ---
 
@@ -583,7 +588,7 @@ The search index of a repository (`knowledge_repository_files`, `_chunks`,
 credential, or inside a chat session through `RepositoryReader.private_session`,
 which exists only after the session has been claimed private to the owner
 (`docs/source-permissions.md` → *Personal Knowledge Repository reads*). A
-session on someone else's agent, a shared or co-driven conversation, a channel,
+session on someone else's agent, a shared conversation, a channel,
 and an agent-to-agent origin are refused `403 session_not_private`; an admin,
 a paused admin and view-as reach only their own repository or `404`
 (`tests/db_pg/test_knowledge_repository_index_pg.py`). Admin transcript routes
@@ -641,25 +646,20 @@ reach there; `get_accessible_ids`, the plugin leg and decision rights pass
 the user id and consult membership alone, as before) and the pause. Memory delivery
 (`src/corporate_memory/delivery.py::audience_for`), `StackResolver.stack`
 and the memory overview ask it as is, so a paused admin receives, browses
-and counts only their groups' memory domains, as since #4720. The paths the
-`admin_pause_covers_reads` rollout switch
-(`features.admin_pause_covers_reads`, off by default) still gates ask it
-with `rolling_out=True`, where the pause applies only while the switch is
-on: the table access policy bypass (`src/access_policy.py::is_admin_bypass`,
+and counts only their groups' memory domains, as since #4720. So do the table access policy bypass (`src/access_policy.py::is_admin_bypass`,
 `app/auth/access.py::is_unrestricted_admin` and `app/api/query.py`'s
 `_caller_is_unrestricted_admin`), the SharePoint document read scope, table
 visibility (`src/rbac.py::can_access_table`, `get_accessible_tables`, which
 then returns the stack-resolved list instead of the admin sentinel, and
 `get_accessible_ids`), the marketplace plugins knowledge search searches,
 decision rights (`src/company_decisions/rights.py::user_holds_rights`) and
-the owner-or-admin checks on collections. A paused admin is then filtered by
-every [table access policy](table-access-policies.md#the-admin-bypass) like
+the owner-or-admin checks on collections all ask it, so a paused admin is
+filtered by every [table access policy](table-access-policies.md#the-admin-bypass) like
 an analyst, the same way a `surface='stack'` PAT already is, sees only the
 tables, plugins and collections their groups reach, reads the usage tables
 and hidden data packages only as their groups allow, and
 `GET /api/me/effective-access` shows them that stack-resolved, filtered
-view. With the switch off those paths follow Admin membership and the
-credential surface alone, as before. `tests/test_admin_elevation.py`
+view. `tests/test_admin_elevation.py`
 ratchets the direct `is_user_admin` and `is_admin_bypass` calls under
 `app/` and `src/` to the modules that hold them today (`require_admin`,
 curation, the pause toggle, admin pages and actions), so a new read path
@@ -721,8 +721,7 @@ In collection mode `GET /api/me/effective-access` still names a file shared
 with the caller on its own, outside any collection they can open. Complete grant management needs
 a full-surface credential: a browser session (the `/admin/access` page), a
 regular PAT or `agnes init --as-admin`. A full-surface admin whose collection
-reach is narrowed anyway (a paused admin while `admin_pause_covers_reads` is
-on, or an admin who is not a super admin while super-admin mode is on) gets
+reach is narrowed anyway (a paused admin, or an admin who is not a super admin while super-admin mode is on) gets
 the same partial lists.
 
 Sharing someone else's item follows too (`app/api/sharing.py::_admin_shares_for_others`,
@@ -747,11 +746,11 @@ who does not own the app, even if that admin is also a collaborator. The
 credential it issues carries the app owner's identity for 24 hours, so an agent
 token must not obtain it. `POST /api/data-apps/{slug}/drafts` still creates the
 draft on such a token but returns a URL with no credential. The app's owner and a
-collaborator who is not an admin keep both routes on their own connector and Kai
+collaborator who is not an admin keep both routes on their own connector and sandbox
 tokens, and a browser session and a stack PAT are unchanged.
 
 The pause belongs to the admin who set it. `can_access` is also asked about
-OTHER users (co-drive invites check the invitee), so the request also carries
+OTHER users (an admin page checks another user), so the request also carries
 whose pause it is — a paused admin's own checks fall through to their grants
 while a question about a colleague is answered from the colleague's own
 permissions.
@@ -768,6 +767,188 @@ elevated via the contextvar default. Each god-mode grant of a
 resource the admin holds no explicit grant for emits a deduplicated
 `god_mode_bypass` log line — the observability data for deciding where
 explicit grants should replace god-mode reliance.
+
+### Admin rights in a chat
+
+A chat sandbox's own credential (the replay identity the broker mints for the
+`agnes` CLI, and the token the `agnes-foundation` tools call the API with)
+carries the `admin_gate_closed` claim for a person's solo chat, so the chat
+acts without that person's admin rights: `require_admin` refuses it and the
+Admin god-mode on grants does not apply (ADR
+[0012](adr/0012-native-sandbox-foundation-mcp.md)). The one existing opening
+is a read-only admin route the broker replays under `chat_broker_admin_reads`.
+Co-sessions (participant intersection), agent sessions (`AgentPrincipal`) and
+channel threads never carry an admin identity at all.
+
+The person's admin status is reported separately from the chat's: `GET
+/api/me` (`whoami`) and `server_info` carry `person_is_admin` beside
+`is_admin`, and a refusal of a chat credential whose person is an admin says
+the chat acts without their admin rights (`require_admin`, and
+`access_denied_detail` for a grant check such as Build apps) instead of "not
+enabled for your account".
+
+With `chat_broker_admin_reads` on,
+`app.auth.admin_gate.chat_admin_reads_open` lifts the closure for one request
+when all hold: the method is GET or HEAD; the token is a plain identity token
+(`typ` `session`, `scope=chat`) carrying the claim and a `chat_session_id`; and
+that session is the person's own single-person web chat (surface `web`, not a
+co-session, no channel thread, not delegated, not an action-mode or workflow
+step, its user is the token's subject) and its agent has admin tools on for
+that person (`src/agent_admin_tools.py`): an agent the person owns that is not
+narrowed (every mode `all`), with **Admin tools** turned on in its agent panel
+(`PUT /api/me/preferences/admin-tools/agents/{agent_id}`, stored per person and
+agent in `user_agent_admin_tools`). A person's default agent starts with them
+on, every other agent with them off, and a session with no agent follows the
+default agent; a narrowed agent or someone else's agent never has them. The
+same predicate decides admin writes and the broker's replay of read-only admin
+routes for the sandbox CLI, so the switch takes effect on the next request; the
+conversation's tool list and the agent's instructions follow on the next
+message (the Copilot session's context fingerprint carries the effective state,
+and a turn note tells the agent: on, read only, off on this instance, off, or
+not available for this agent). The outside-content observer keeps classifying a
+conversation's tool results while admin tools are off, so turning them back on
+does not skip content it read in the meantime. `AdminGateClosedMiddleware` and the token resolver ask
+this one function, so the CLI's replays and the tools' calls agree, and the
+`agnes-foundation` listing shows the admin tools marked read-only. The data
+surface stays `stack`. Each tool call writes `mcp.tool_call` with
+`params.chat_session_id`; a brokered CLI read writes its rows with
+`client_kind` `broker` and `params.broker_session_id`.
+
+Any other method keeps the closure unless admin changes from a chat are
+available. The runner's approval card inside the sandbox is not a
+server-side guarantee, because a process the agent starts can reach the broker
+without it. So a write is decided on the server, as described next (ADR
+[0019](adr/0019-chat-admin-delegation.md)).
+
+#### Categories and defaults
+
+When admin changes from a chat are available (they need
+`chat_broker_admin_reads` on and are unavailable while
+`data_apps.allow_same_origin` is on), every admin write from an eligible chat
+falls into one category. Each category has a policy read live from
+`chat_admin_policy.<category>` in `instance.yaml` (one switch each,
+`chat_admin_policy_<category>`, see [`feature-flags.md`](feature-flags.md)):
+`allow` runs it at once, `ask` holds it for the person, `deny` refuses it. The
+classification is the exact route table in `src/chat_admin_categories.py`
+(`ROUTE_CATEGORIES`), with `POST /api/jobs` classified by the job kind, so a
+new admin route fails `tests/test_chat_admin_categories.py` until it has a
+category.
+
+| Category | Default | Covers |
+|---|---|---|
+| `data_apps` | allow | create, change, deploy, restart and configure data apps, including creating one when Build apps comes only from the Admin role |
+| `tables` | allow | register, edit and sync tables and their metadata |
+| `jobs_routine` | allow | job kinds that only add or refresh |
+| `knowledge` | allow | corporate memory items, reviews, triage |
+| `semantic` | allow | semantic sources, links, metrics, certified queries |
+| `other_peoples_content` | ask | admin authority over other people's content (a setting only; no route maps here yet) |
+| `ownership_transfers` | ask | moving an agent, artifact or data app to another person |
+| `authority_graph` | ask | grants, group membership, Admin designation, data packages |
+| `accounts` | ask | people, service accounts, token revocation |
+| `secrets_and_sign_in` | ask | vault, connection and source secrets, sign-in configuration |
+| `instance_config` | ask | server configuration and switches |
+| `audit_trail` | ask | audit retention and export settings |
+| `deletes_and_purges` | ask | deletes, purges, garbage collection, and a job enqueue whose payload asks for a reset (`brain-pages-sync` with `reset: true`, the same check the job runs) |
+| `other_admin` | ask | every other admin write, including running and deploying scripts |
+
+#### The fixed core
+
+No policy opens these; the middleware answers 403 with "This cannot be done
+from a chat. Make the change yourself in the web app." A category set to
+`deny` answers "Your administrator does not let a chat make `<category>`
+changes. Make the change yourself in the web app."
+
+1. Break-glass super-admin authority: routes behind `require_transcript_access`
+   or `require_audit_log_access`, and `require_super_admin` routes while
+   super-admin mode is on (read live, so the answer follows the mode).
+2. Durable credentials: routes behind `require_session_token`, plus
+   `reset-password`, `set-password` and an invite through `POST /api/users`.
+3. Person-only actions: routes behind `require_human_credential` or
+   `require_own_person_credential`, or that call `_refuse_sandbox(` or
+   `person_agent_credential(` inline, which includes this feature's own
+   decision and clearing routes.
+4. Routes behind `require_admin_all_surface`, which answer 403 on a chat's
+   `stack` surface anyway.
+5. No self-escalation: a write to `chat_admin_policy`, `chat_admin_trust`,
+   `features.approval_levels`, `chat.broker_admin_reads`,
+   `data_apps.allow_same_origin` or `auth.allowed_domain` through
+   `POST /api/admin/server-config` or `POST /api/admin/configure`. A patch
+   that touches one of them is refused whole.
+
+#### Evaluation
+
+Deny, then ask, then allow; the most restrictive answer wins. A change is
+`ask` even when its category is `allow` while any of these holds:
+
+- the conversation is tainted (below);
+- the request uses an outside value (below);
+- it widens the calling chat's own reach: a grant to a group the person is in,
+  adding the person to a group, an ownership transfer naming the person, any
+  `authority_graph` route without a specific rule, or a write to an MCP source
+  listed in `trusted_connectors`;
+- the body cannot be parsed, or one of the checks fails (it fails to `ask`).
+
+Eligibility is the person's own single-person web chat (the same session
+admin reads accept), a live session, an admin person, a Postgres
+backend and a vault key; anything else gets today's refusal and no record.
+
+#### Trusted sources, taint and the value check
+
+Everything the model reads is classified where it passes the broker's model
+leg (`app/chat/outside_observer.py`, `app/chat/outside_content.py`). Trusted:
+Agnes's own data and tools, the person's own messages and uploads, connectors
+in `chat_admin_trust.trusted_connectors`, mail whose senders are all in
+`chat_admin_trust.trusted_email_domains` (default: the sign-in domains) from a
+connector in `mail_connectors`, and web pages and repositories under
+`chat_admin_trust.trusted_web_prefixes`. Everything else is untrusted,
+including a tool nobody classified. Reading untrusted content taints the
+conversation for the rest of it, and every `allow` becomes `ask`. Only the
+person can lift that, with **I have checked the content** (`POST
+/api/chat/sessions/{id}/outside-content/clear`, browser-only); clearing the
+chat's context also clears it.
+
+The value check (`app/chat/outside_values.py`) records, per conversation, the
+emails, hosts, identifiers and UUIDs that first appeared in untrusted results,
+as 8-byte truncated SHA-256 hashes of the first 256 KiB, at most 20,000 per
+conversation (reaching the cap fails closed). A request that carries one of
+them in a path, query or non-free-text body field goes to the card, unless the
+person typed it. Clearing the taint does not clear the values. It does not stop
+a paraphrased or re-encoded value, or a value the model assembled; see the ADR
+for the residual risks.
+
+#### The card, the trace and the routes
+
+An `ask` answers the chat `202` with `X-Agnes-Admin-Change: <id>` and holds the
+exact request, encrypted, for `chat.approval_timeout_seconds` (default 300). The
+card is rendered on the server and decided only by the person's browser session
+(`POST /api/chat/admin-changes/{id}/decision` with the shown digest: **Run it**
+or **Don't run**). A decision on a stale digest is 409, a second **Run it** is
+409 and nothing runs twice. Limits: three pending per conversation, ten per
+person, 20 holds per conversation per hour, a declined digest refused for ten
+minutes, three declines pause `ask` in that conversation for 30 minutes, bodies
+up to 64 KiB of JSON or empty.
+
+The chat's clients answer the agent at once and do not hold the call while the
+card waits, so no engine's per-call limit (`chat.per_tool_call_seconds`, which
+the Copilot engine applies to every MCP call and the sandbox applies to every
+command) can cut a change the person has not decided yet. A foundation tool
+answers `409 admin_change_waiting_on_card` with the request id and tells the
+agent to follow it with `admin_change_wait` (one wait of up to 25 seconds per
+call); the `agnes` CLI exits `2` with the same id and `agnes chat admin-change
+wait <id>` waits up to 50 seconds. When the person decides after the agent
+stopped checking, its next message starts with what happened to each card it
+was waiting on (`app/chat/admin_change_outcomes.py`: ran, declined, expired or
+did not complete, the last five in 48 hours).
+
+Every `allow` writes an admin change record, `chat.admin_change.run` with
+`policy=allow` and the category, a row in the conversation, one notification
+per turn, and an entry in `GET /api/me/admin-changes`. The six routes are in
+`app/api/chat_admin_changes.py`: the decision, `GET /api/chat/admin-changes/{id}`
+(the chat's long poll for the result), the per-conversation and per-person
+lists, and the outside-content state and clear routes. While admin changes from a chat
+are unavailable, every one of them answers `404 chat_admin_writes_disabled`,
+and so do `agnes chat admin-change wait` and the `admin_change_wait` tool that
+read through them.
 
 ---
 
@@ -786,6 +967,9 @@ typed into it. Two things change, and nothing more:
    rights that only a super admin hands out. A content admin keeps seeing
    Agnes usage: sessions, turns, tokens, cost, tools, adoption, the
    leaderboard and issue reports.
+3. **Full data access** (reading past a table's row policy and a document's
+   SharePoint permission) is a third right a super admin hands out, and
+   nobody holds it without a grant. See [Full data access](#full-data-access).
 
 **Naming.** The stored group is still `Admin` (`SYSTEM_ADMIN_GROUP`), so
 existing grants, `is_user_admin`, token scopes and directory mappings
@@ -875,6 +1059,57 @@ token; an agent, a service account or a chat or MCP credential is refused. The
 `super_admin_required` refusals on the artifact routes carry a `hint` that
 points there.
 
+### Full data access
+
+`full_data_access` is a third `ResourceType` of the same kind as the two rights
+below (family *capability*, `offered_on_access=False`, a singleton), granted
+only by a super admin through `guard_right_grant`, and it makes its holders
+protected accounts like the other two. It differs in one way: **a super admin
+does not hold it implicitly**. A super admin can grant it, also to themselves;
+the grant row is the record, and granting is audited like the other rights.
+
+With super admin mode on, the row-policy and document bypass holds only for a
+person with the right (`app/auth/super_admin.py::holds_full_data_access`, read
+by `src/access_policy.py::is_admin_bypass`, which also decides the SharePoint
+document read scope). Every other admin is filtered by [table access
+policies](table-access-policies.md#the-admin-bypass) and by their own
+SharePoint permissions, like any user. The grant bypass is a separate decision
+and stays: through `admin_reach`, an admin still sees and manages every table
+and collection without a package grant, and still edits a policy. The paths
+that read rows past a policy need the right too: the five policy preview
+routes (`app/api/admin.py`), `POST /api/query/hybrid`, and the direct `bq.`,
+`sf.`, `kbc.` and `dbx.` paths of `/api/query`, where an admin without the
+right is refused a policied target with the `*_path_policied` reason, exactly
+like an analyst. The routes refuse with `403 full_data_access_required`
+(`app/auth/access.py::require_full_data_access`). With super admin mode off
+nothing changes: `Admin` keeps the bypass. Every audit row written while a
+request reads past a policy or a document permission carries
+`params.admin_bypass` naming the tables or collections
+(`src/audit_context.py::note_admin_bypass`), in either mode: the policied
+tables of a query, a direct `bq.`, `sf.`, `kbc.` or `dbx.` path, `POST
+/api/query/hybrid` and the five preview routes, and the collections a
+SharePoint document read, a tiered collection's audience classes or a file
+preview passed. A read with no request has no audit row to carry the mark: a
+workflow run owned by an admin reads past a policy unmarked, because
+`src/workflows/data_sources.py` runs the query outside a request. The catalog
+profile route (`GET /api/catalog/profile/{table}`) does not use the bypass: it
+withholds the statistics of a policied table from an admin as from anyone. The
+hard boundary needs super admin mode.
+
+`full_data_access` is held only through a group whose members an admin chose.
+`holds_full_data_access` counts a membership only when its `source` is `admin`,
+`super_admin` or `cli_break_glass`; a member a directory sync, a Keboola or
+Okta sync, an owned group's owner or provisioning wrote does not hold it, and a
+grant to a group that has an owner or such a member is refused with `409
+unit_group_protected_right` (`refuse_full_data_access_on_unchosen_group`). An
+everyone-scoped grant does not count. The two older rights are unchanged. A
+holder who is not an admin gets nothing from the right: the bypass needs
+`admin_reach` as well.
+
+An admin writes row policies, so an admin can widen their own slice; that is an
+explicit change with a revision and an audit row. For SharePoint in document
+mode the boundary is hard, since Agnes cannot change SharePoint permissions.
+
 ### The two rights
 
 `transcript_access` and `audit_log_access` are `ResourceType` values (family
@@ -892,7 +1127,7 @@ right)`, `can_read_transcripts` and `can_read_audit_log`, and the dependencies
 `require_transcript_access` and `require_audit_log_access` in
 `app/auth/super_admin.py`. Never gate on them with `require_resource_access` or
 `can_access`: the pass-through would let every admin in. With the mode off each
-dependency is `require_admin`. Agent, co-session and service-account principals
+dependency is `require_admin`. Agent and service-account principals
 never pass, and view-as narrows the subject to the person being viewed.
 
 A holder who is not an admin gets **read-only** access to exactly the surfaces
@@ -905,7 +1140,7 @@ does not close them for a super admin's implicit right.
 
 | Right | Opens |
 |---|---|
-| Transcript access | `/admin/sessions` (list, kpis, facets, search, transcript, download), per-user session lists and downloads, the conversation corpus export, every session-analysis route and page except `/audit`, the `/admin/chat` tail and debug routes, agent run transcripts, `GET /api/memory/signals`, Open Knowledge Questions (`/api/memory/open-questions*`), the transcript links in memory review, issues that session analysis files and reports filed from a transcript or audit log page, the prompt, input, result and metadata of job payloads (`/api/jobs`), the text of accepted suggested actions, `cwd` and `friction_tags` of other people's `agnes_telemetry` rows (query, sample, export, `agnes admin ask`), Conversation Topic, Category and Theme names in `/api/memory/impact`, reassigning unassigned telemetry sessions, view-as, and the CLI commands `agnes admin sessions` and `agnes admin memory signals` |
+| Transcript access | `/admin/sessions` (list, kpis, facets, search, transcript, download), per-user session lists and downloads, the conversation corpus export, every session-analysis route and page except `/audit`, the `/admin/chat` tail and debug routes, agent run transcripts, `GET /api/memory/signals`, Open Knowledge Questions (`/api/memory/open-questions*`), the transcript links in memory review, issues that session analysis files and reports filed from a transcript or audit log page, the prompt, input, result and metadata of job payloads (`/api/jobs`), the text of accepted suggested actions, `cwd` and `friction_tags` of other people's `agnes_telemetry` rows (query, sample, export, `agnes admin ask`), Conversation Topic, Category and Theme names in `/api/memory/impact`, the searched, cited and candidate-miss counts in `/api/memory/use-report`, reassigning unassigned telemetry sessions, view-as, and the CLI commands `agnes admin sessions` and `agnes admin memory signals` |
 | Audit log access | `/admin/activity` and `/api/admin/activity*`, `/api/admin/observability/*`, `GET /api/admin/users/{id}/activity`, `/api/admin/session-analysis/audit`, `agnes admin activity`, the MCP `activity` tool, and other people's rows of the internal table `agnes_audit` |
 
 ### What a content admin keeps and loses
@@ -918,6 +1153,7 @@ does not close them for a super admin's implicit right.
 | Starting or following an `agent_response` job (`POST /api/jobs`) for another person or another person's chat | refused | Super admin |
 | Suggested-action texts (`/api/admin/telemetry/next-actions`), `cwd` and `friction_tags` of other people's telemetry rows | withheld (`null`); `agnes admin ask` refuses SQL that reads them | Transcript access |
 | Open Knowledge Questions; Conversation Topic names in `/api/memory/impact` | refused; topic names read `null` | Transcript access |
+| Searched, cited and candidate-miss counts in `/api/memory/use-report` | withheld (`null`, `transcript_derived: false`) | Transcript access |
 | The transcript surfaces in the table above | refused (`403 transcript_access_required`) and hidden in navigation | Transcript access |
 | View-as: entering it at all, and never into a protected account | refused | Transcript access, and an admin; a super admin may view a protected account |
 | Reassigning unassigned telemetry sessions (`PUT /api/admin/telemetry/identities/{id}`) | refused | Transcript access |
@@ -985,7 +1221,7 @@ choice. It does not cover:
   on analysts' machines and can read their local transcripts. Admins keep
   managing marketplaces and the workspace template.
 - **Marketplace plugins and the workspace prompt delivered into server-side
-  chat sandboxes** (`chat_bootstrap_marketplace`, `app/chat/workspace_prompt.py`),
+  chat sandboxes** (`app/chat/skills_catalog.py`, `app/chat/workspace_prompt.py`),
   which can instruct an in-Agnes agent to copy a conversation somewhere an admin
   reads it. Prompt text held in server configuration (`instance.custom_preamble`
   and the like) is a super-admin setting.
@@ -1146,6 +1382,7 @@ Members are added to groups by the sources below, distinguished by the `source` 
 - **`microsoft_sync`** — same DELETE + INSERT mechanism, driven by Microsoft Graph `GET /me/transitiveMemberOf/microsoft.graph.group` instead of the Workspace Admin SDK. Groups are keyed `entra:<object-id>` — the SAME key the SharePoint ACL mirror uses for the same Entra group (`src.entra_identity.entra_group_name`) — and read-only through `/admin/access` (`409 microsoft_managed_readonly`). Config-gated and off by default; see [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md#entra-group-sync-off-by-default).
 - **`okta_sync`** — written by the Okta group source in the background, one wholesale replace per person. Groups are keyed `okta:<group id>` and are read-only through `/admin/access`. When an admin names an Okta admin group, its members also get a row in the system `Admin` group with this source (the Entra group source does the same under `microsoft_sync`), removed again when they leave the directory group or the source is turned off; `admin`, `google_sync` and `system_seed` rows in `Admin` are never touched. See [`auth-group-sources.md`](auth-group-sources.md#admin-from-a-directory-group).
 - **`admin`** — written by admin actions in the UI (`/admin/groups/{id}` → Members), CLI (`agnes admin group add-member …`), or REST (`POST /api/admin/groups/{id}/members`). Survives either sync. Admin can only delete admin-source rows. With super admin mode on, only a super admin changes the members of `Admin`, `Super Admin` and any group that holds Transcript access or Audit log access.
+- **`directory`** — written only by the unit-group recompute (`src/directory/unit_groups.py`), in the same transaction that changes a person in the directory, pairs an account or marks a departure. A unit group (`unit_groups` table, `unit_group` rows are `user_groups` with `group_id` FK) holds the accounts of the people whose directory unit lies in its `unit_path` (the unit and everything below it with `include_below`, otherwise that unit only); a `departed` person is not a member, and neither is a service account paired with a person. Membership is a function of each person's own effective record only: a person is a member when their own `unit_path` matches, and a record with only a bare `unit` (no path) is never a member, whatever other records say, so a recompute only ever touches the people whose rows changed and the import planner predicts exactly what an apply does. A unit group never holds a super-admin-only right (`transcript_access`, `audit_log_access`, `memory_domain_curation`, the rights `is_protected_group` looks for): its members are decided by whoever edits the directory, so such a right would reach people no super admin chose. `POST /api/admin/grants` and `grants:batch` refuse it for everyone, super admins included, with `409 unit_group_protected_right` (`refuse_protected_right_on_unit_group`), and `PATCH /api/admin/unit-groups/{id}` refuses to re-point a group that holds one anyway (`refuse_unit_group_holding_protected_right`), after the same `guard_membership_change` the member routes run. No path turns an existing group into a unit group. Nothing else writes this source, and `POST`/`DELETE …/members` on a unit group answer `409 unit_group_members_managed`. Behind the `unit_groups` rollout switch; see [`app/user_docs/admin-directory.md`](../app/user_docs/admin-directory.md#unit-groups).
 - **`system_seed`** — written at deploy time (the `SEED_ADMIN_EMAIL` → Admin-group binding) **and** at every new-user creation (the Everyone auto-grant, issue #748 — every creation path: OAuth first sign-in (any provider), `POST /auth/bootstrap`, admin `POST /api/users`, marketplace import stubs). Unconditional since `0098`: `AGNES_GROUP_EVERYONE_EMAIL` used to suppress it, and that mapping is now an ordinary group. The Everyone grant fires once, at creation time, and is never re-asserted afterward. Note that no admin path can undo it — `remove_member` takes `require_source='admin'`, so a `system_seed` row is not deletable through the UI/CLI/REST.
 
 Removing a user from a group via the admin path (UI/CLI/REST) only deletes admin-source rows. To revoke a synced membership, the operator must change the upstream directory group instead (Workspace or Entra ID) — Agnes will pick up the change on the user's next login.
@@ -1255,7 +1492,7 @@ The one editor rule has two deliberate exceptions, both *transposes* rather than
 ### CLI
 
 ```bash
-agnes admin add-user alice@example.com --name "Alice" --invite
+agnes admin add-user alice@example.com --name "Alice" --invite   # refused for an address outside auth.allowed_domain: confirm that account on People in the web UI
 agnes admin reset-password alice@example.com   # setup link for an existing account
 agnes admin set-name alice@example.com "Alice Novak"   # change the display name; `agnes auth set-name` renames yourself
 
@@ -1290,7 +1527,7 @@ All subcommands authenticate via PAT and exit non-zero on API errors.
 | `/api/admin/groups/{id}/members` | GET / POST | list / add member |
 | `/api/admin/groups/{id}/members/{user_id}` | DELETE | remove (admin-source rows only) |
 | `/api/admin/super-admins`, `/api/admin/super-admins/{user_id}` | GET / POST / DELETE | list / add / remove a super admin (super admin only, with [super admin mode](#super-admin-mode) on) |
-| `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create — `resource_type=artifact` is refused (`422 use_artifact_sharing`): artifacts are shared through `PUT /api/sharing/artifact/{id}` / `agnes artifact share` only ([artifacts.md](artifacts.md)); existing artifact rows still list and delete here |
+| `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create — `resource_type=artifact` is refused (`422 use_artifact_sharing`): artifacts are shared through `PUT /api/sharing/artifact/{id}` / `agnes artifact share` only ([artifacts.md](artifacts.md)); existing artifact rows still list and delete here. A `data_app` grant on a Service app is refused the same way (`422 use_service_app_sharing`): it goes through `PUT /api/sharing/data_app/{slug}`, which makes the admin confirm |
 | `/api/admin/grants/{id}` | DELETE | delete |
 | `/api/admin/grants:batch` | POST | create and delete several grants in one all-or-nothing request; a refused batch writes nothing and lists each refused item |
 | `/api/admin/resource-types` | GET | enumerate the StrEnum |
@@ -1464,10 +1701,13 @@ narrow: RBAC still runs on the account's own grants.
 | `write:own-groups` | `/api/own-groups` and below: a job creates owned groups and changes the ones its account owns (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`): the hand-mint path refuses it, and the route also requires the caller to be a service account carrying it |
 | `read:user-lookup` | `POST /api/users/lookup` only: a job finds the user ids of active people by exact id, email or linked identity. A job right, server-minted only, like `write:own-groups` |
 | `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`), like `write:own-groups` |
+| `write:access-policies` | `PUT /api/access-policies/{table_id}` only: a service app job replaces a table's access policy through the same checks as an admin's `PUT /api/admin/registry/{table_id}` (see `docs/api-reference.md`), on the tables an admin allowed the account to write. A job right, server-minted only, like `write:own-groups` |
+| `directory-import:<source>` | `PUT /api/directory/sources/<source>` only, for that exact source: a scheduled job refreshes one directory source, planned and applied in one step with the always-on import guards (see `docs/api-reference.md`). Value-scoped and admin-mintable (the source is 1-64 characters, not `admin` or starting `sync:`); the route also requires the caller to be a service account carrying it, so a person, an admin included, gets `403 token_scope_required` |
 | `write:issue-connector` | `/api/issue-connector/v1/` and below: an Issue Connector's token, minted only by `POST /api/admin/issue-connectors` and its token rotation (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be the service account of an enabled connector |
+| `write:sharepoint-sites:<connection-id>` | `GET`, `POST` and `DELETE` on `/api/sharepoint/connections/<connection-id>/sites` only, never another connection's: a Site registrar's token, minted only by `POST /api/admin/sharepoint/connections/{id}/site-registration/tokens` (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be a service account the connection names in `config.site_registration` |
 | `data-app:<slug>` | the hosted-app data surface (`/api/query`, the catalog, semantic models, metrics, glossary, v2 catalog, schema and sample, data downloads) and the tables and files routes of app `<slug>` only, never another app's. Only on a job run token; never minted by hand |
 
-Only `read:data` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,
+Only `read:data` and `directory-import:<source>` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,
 and `scopes` on `POST /auth/tokens` (a person's own token) is `422
 token_scopes_service_accounts_only`. Audit rows of a request made with a
 scoped token carry `token_scopes` in `params`. A service account's token
@@ -1481,7 +1721,7 @@ records it; revoking the token resolves the item).
 
 A service account's job rights are the list `users.job_scopes` (JSONB,
 default empty), only values of `SERVER_MINTED_SCOPES`: `write:own-groups`,
-`read:user-lookup` and `write:service-problems`. An admin sets them with `job_scopes` on `POST
+`read:user-lookup`, `write:service-problems` and `write:access-policies`. An admin sets them with `job_scopes` on `POST
 /api/admin/service-accounts` and `PATCH /api/admin/service-accounts/{id}`
 (CLI `--job-right`, `--no-job-rights`; the **Job rights** checkboxes of the
 create and edit dialogs). They need the `data_app_jobs` switch (`409
@@ -1579,7 +1819,7 @@ Schema v49 (unified Browse + My Stack for Data Packages and Memory):
 
 - `resource_grants` gains a `requirement VARCHAR DEFAULT 'available'` column. Enum: `'available'` | `'required'`. Applies to `data_package`, `memory_domain`, and `memory_item` grants. Per-group decision: same resource can be Required for Sales but Available for Engineering without duplicating the resource itself.
 - New resource types in `app.resource_types.ResourceType`:
-  - `DATA_PACKAGE` — admin-curated bundle of tables (`data_packages` table; M:N to `table_registry` via `data_package_tables`). At v49 the effective `TABLE` set for a user was `(direct TABLE grants) ∪ (tables in DATA_PACKAGE grants the user has)`. This was later hardened: analyst table visibility now flows through Data Packages **only** (`src/rbac.py::can_access_table` / `get_accessible_tables`) — a direct `TABLE` grant no longer contributes to it at all. See [Table grants: agent-scope and co-session ceilings](#table-grants-agent-scope-and-co-session-ceilings) for what a direct `TABLE` grant is still for.
+  - `DATA_PACKAGE` — admin-curated bundle of tables (`data_packages` table; M:N to `table_registry` via `data_package_tables`). At v49 the effective `TABLE` set for a user was `(direct TABLE grants) ∪ (tables in DATA_PACKAGE grants the user has)`. This was later hardened: analyst table visibility now flows through Data Packages **only** (`src/rbac.py::can_access_table` / `get_accessible_tables`) — a direct `TABLE` grant no longer contributes to it at all. See [Table grants: the agent-scope ceiling](#table-grants-the-agent-scope-ceiling) for what a direct `TABLE` grant is still for.
   - `MEMORY_ITEM` — a per-group grant on a single memory item (since M7 part B, #3838, it references `memory_items`; its picker lists the active items). It was introduced as the per-group override of the legacy `knowledge_items.is_required` flag; that flag and the store are gone, and corporate memory delivery (`src/corporate_memory/delivery.py`) does not read `MEMORY_ITEM` grants — an item reaches a person through its audience and its memory domains only.
 - `MEMORY_DOMAIN` grants migrated from slug strings to `memory_domains.id` references. Orphan grants (pointing at non-existent domains) preserved for admin cleanup.
 - Marketplace plugins: v49 originally left them out (`marketplace_plugins.is_system` was the only mandatory path), but the tier now applies to `marketplace_plugin` grants too — `resolve_user_marketplace` serves `granted ∩ (subscribed ∪ required)`, so a required grant puts the plugin in every group member's served set without a subscription row (unsubscribe/uninstall return 409). There is no longer a second mandatory path: `marketplace_plugins.is_system` was the *global* (all-users) flag beside this *group-scoped* tier, and since `0098` "all users" is the same tier at `scope='everyone'`. The column survives, dead and unread, until the contract half of the expand/contract pair drops it in a later release.
@@ -1609,3 +1849,15 @@ The v13→v14 migration adds DuckDB foreign-key constraints to `user_group_membe
 This prevents orphaned member/grant rows pointing at a deleted group. The migration uses RENAME → CREATE-with-FK → INSERT → DROP, wrapped in `BEGIN TRANSACTION` so a partial failure rolls back without leaving the DB at a half-applied schema.
 
 No semantic changes — v14 is backward compatible with v13 application code.
+
+
+### Access-policy writer allowances
+
+A service account's **Access policy tables** are a separate, Postgres-only
+administrative authority, not data-package or group grants. Each table has one
+allowed writer account; its jobs additionally need `write:access-policies`.
+The allowance must exist when the run is created. Revocation and policy writing
+share a per-table lock; removing and re-adding authority cannot revive an older
+run. Admins assign one writing job per table. The same job right admits only the
+narrow `/api/access-policies/context` metadata read in addition to policy writes;
+it adds no table data, schema or group-membership read authority.

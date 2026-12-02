@@ -2,12 +2,14 @@ import { agentDisplayName, agentProblem, type AgentIndexRow } from './model'
 
 export interface ConversationActivity {
   agent_id: string
+  agent_slug?: string
   session_id?: string
   last_inbound_at?: string | null
   last_message_preview?: string | null
   last_message_role?: 'user' | 'assistant' | null
   agent_post_seq?: number
   read_seq?: number
+  topics?: { session_id: string; title?: string | null; unread: boolean }[]
 }
 
 export interface FinishedRun {
@@ -97,12 +99,23 @@ export function byRecentActivity(
   )
 }
 
+const byName = (agents: readonly AgentIndexRow[], brand: string): AgentIndexRow[] =>
+  [...agents].sort((x, y) =>
+    agentDisplayName(x, brand).localeCompare(agentDisplayName(y, brand), undefined, {
+      sensitivity: 'base',
+    }),
+  )
+
 export const simpleListOrder = (
   agnes: AgentIndexRow | undefined,
   agents: readonly AgentIndexRow[],
   activity: ActivityByAgent,
   brand: string,
-): AgentIndexRow[] => [...(agnes ? [agnes] : []), ...byRecentActivity(agents, activity, brand)]
+  order: 'activity' | 'name' = 'activity',
+): AgentIndexRow[] => [
+  ...(agnes ? [agnes] : []),
+  ...(order === 'name' ? byName(agents, brand) : byRecentActivity(agents, activity, brand)),
+]
 
 export const needsYouMark = agentProblem
 

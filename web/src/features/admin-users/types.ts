@@ -11,7 +11,7 @@ export type ServiceAccount = Schemas['ServiceAccountResponse']
 export type CreatedToken = Schemas['CreateTokenResponse']
 export type ArtifactAudience = Schemas['ArtifactAudienceResponse']
 
-export type TokenKind = 'general' | 'telemetry'
+export type TokenKind = 'general' | 'telemetry' | 'sharepoint_sites' | 'directory_import'
 
 export interface UsersFilter {
   search: string

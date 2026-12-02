@@ -186,39 +186,16 @@ they explicitly asked for a comment on an existing issue.
 
 ## Step 1a - Feature switch decision
 
-Decide whether the request is a **feature** for the switch rule, and if so
-which rollout switch gates it.
-
-**Feature:** a change that a user, an admin or an agent can newly see or use,
-or that changes how an existing capability behaves for them: a new page or
-route, an API endpoint, a CLI command, an MCP tool, agent behaviour, an
-integration or new outbound destination, a background job with a user-visible
-effect, a changed behaviour of an existing feature.
-
-**Not a feature** (no switch): a bug fix that restores intended behaviour, a
-security fix, a copy or text change, a refactor, internal tooling, CI, tests,
-dev skills and agents, documentation, a performance change without a behaviour
-change, and an additive low-risk improvement to an existing capability (it adds
-a field, a link or a clearer message and removes or changes nothing a user,
-caller or test relies on). Such an improvement is filed as a Task, not a
-Feature, with `## Feature switch` set to `Not needed: additive, <reason>`.
-Otherwise, when in doubt, it is a feature.
-
-For a feature, pick the switch:
-
-- **Existing:** search `app/switches.py` by the area and the name of the
-  capability (`grep -n "<keyword>" app/switches.py`). A feature split across
-  several issues reuses one switch; a sub-issue of a feature names the parent
-  feature's switch.
-- **New:** propose a registry name (`Switch.name`, snake_case such as
-  `agent_topics`) and its config key per `docs/feature-flags.md`
-  (`<section>.enabled` or `features.<name>`). The issue records the registry
-  name, the one `switch_value(...)` reads.
-
-If the request does not make the decision clear, ask it once, together with
-the other Step 1 blocking questions. Record the decision (`New rollout
-switch: <name>`, `Existing switch: <name>` or `Not needed: <reason>`): it is
-the content of the `## Feature switch` section in Step 7.
+Verified features are available on deployment. Include a switch only when
+the feature needs staged enablement or rapid independent disablement. A new
+outbound destination, data export, paid external call or surface reachable
+without sign-in always needs an off control (`CONTRIBUTING.md` → *When a
+feature needs a rollout switch*). Look
+for an existing switch in `app/switches.py` that controls that same decision
+across all affected surfaces. When a new switch is justified, use a rollout
+switch for staged enablement or a default-on kill switch for emergency
+disablement. Describe the operational reason in the issue body. Record the
+switch's registry name in the optional section described in Step 7.
 
 ## Step 1b - Quick duplicate check (before any code work)
 
@@ -464,8 +441,9 @@ names files, compare them with the swept sites.
 | Backlog already has it (`same`) | **No new issue.** Link to it; draft a comment only with new evidence (Step 1b comment rule) |
 | Fixed on main, or an open PR removes the code | **No issue**, report the PR |
 
-A feature idea follows the same table: one capability is one issue; a
-capability that needs work in several surfaces is a parent plus sub-issues.
+Keep one capability in one issue across its implementation surfaces. Plan one
+PR per task per repository. Split delivery only when a later step depends on
+deploying and verifying the previous step, and state that dependency.
 
 ## Step 7 - Draft the issues
 
@@ -497,11 +475,6 @@ Do not:
 ## Acceptance criteria
 - AC-1: WHEN <trigger> THE SYSTEM SHALL <behaviour>
 - AC-2: IF <error or edge condition> THEN THE SYSTEM SHALL <behaviour>
-
-## Feature switch
-<only when this bug adds or changes user-visible behaviour, i.e. is a feature
-in disguise; otherwise leave the section out>
-Existing switch: <name>
 
 ## Out of scope
 What must not change.
@@ -543,9 +516,6 @@ Who needs it (role), the problem today, evidence (report, metric, client ask).
 - AC-1: WHEN <trigger> THE SYSTEM SHALL <behaviour>
 - AC-2: IF <condition> THEN THE SYSTEM SHALL <behaviour>
 
-## Feature switch
-New rollout switch: <registry name, e.g. agent_topics>
-
 ## Out of scope
 ## Open questions
 - [ ] <decision needed, e.g. rendering engine>
@@ -569,12 +539,6 @@ needed, what happens if it is not done, and where it belongs>
 ## Goal
 ## Done when
 - [ ] <verifiable item>
-
-## Feature switch
-<only when this task adds or changes user-visible behaviour, i.e. is a
-feature in disguise, or is an additive improvement (`Not needed: additive,
-<reason>`); otherwise leave the section out>
-Existing switch: <name>
 
 ## Code pointers
 ## Related
@@ -643,17 +607,12 @@ test catching the quadratic regression it exists for, so it belongs under
 feature gets no suggested fix: rule F3 warns against locking in a solution
 before the open questions are decided. The parent keeps its `## Fix strategy`.
 
-**Feature switch.** Every new feature ships dark behind a rollout switch, so
-an admin can turn it on per instance and off again. The `## Feature switch`
-section is required on a Feature (lint rule F5) and holds exactly one line:
-`New rollout switch: <name>`, `Existing switch: <name>` or `Not needed:
-<reason from the not-a-feature list>`, decided in Step 1a. A Bug or Task
-that is in fact a feature gets the section too, and so does a Task that is an
-additive improvement (`Not needed: additive, <reason>`), so the exemption's
-reason is on record; any other leaves it out.
-A sub-issue of a feature names the parent feature's switch. The switch moves
-from New through Done to Removed as described in `docs/feature-flags.md` ->
-"Lifecycle of a feature switch".
+**Feature switch.** Only for a switch selected in Step 1a, add
+`## Feature switch` with one line naming it: `Existing switch: <name>`,
+`New rollout switch: <name>` or `New kill switch: <name>`. Use the registry
+name (for example, `agent_topics`). Related work controlled together shares
+that switch. For staged enablement follow the lifecycle in
+`docs/feature-flags.md`.
 
 **Ending.** Every body ends with `---` and then the bare footer line `Filed via
 agnes-backlog for @<person> · Pattern: \`<slug>\``, which must be the last
@@ -702,6 +661,11 @@ stands in for it and only says that a parent exists. A parent adds
 `--sub-issues <number of sub-issues>`. Every value is decided by Step 8, so
 none is left out as undecided.
 
+A web UI issue, one whose `**Where:**` line names a path under `web/` or
+`app/web/`, must carry at least one acceptance criterion: a list item under
+`## Acceptance criteria` (or `## Done when` on a task). Lint rule C14 is an
+error and keeps the issue at R0 until the criterion is added.
+
 Fix every `error` in the draft and lint again. **An `error` that cannot be
 fixed in the draft** (for example it needs a fact only the person has, or a
 label or type that does not exist) **stops the run before anything is
@@ -712,7 +676,7 @@ you cannot fix goes into the report with its rule id, so the person sees it.
 
 | Field | Where | How |
 |---|---|---|
-| Type | org issue type: `Bug`, `Feature`, `Task` | Bug = behaviour differs from intent; Feature = new capability; Task = everything else. The Feature type and a rollout switch go together: a Feature always has its Step 1a switch, and a Bug or Task that Step 1a found to be a feature in disguise carries one too |
+| Type | org issue type: `Bug`, `Feature`, `Task` | Bug = behaviour differs from intent; Feature = new capability; Task = everything else. |
 | Area | label `area:<slug>` | from `.github/backlog/labels.yml` |
 | Feature | label `feature:<slug>` | only if the work belongs to an active feature in `.github/backlog/features.yml`; otherwise none |
 | Priority | org issue field `Priority` (Urgent, High, Medium, Low) | rubric below |
@@ -772,7 +736,7 @@ Lint: <errors> errors, <warnings> warnings (lint_issue.py)
  ├─ [1] #<n> <title> <url>      Bug  area:<a>  Priority Medium  Effort Low  R2
  └─ [2] #<n> <title> <url>      Bug  area:<a>  Priority Low     Effort Low  R2
 [C] comment on #<n>: <first line>   (posted | not posted: command below)
-Switch: <per issue: New rollout switch: <name> | Existing switch: <name> | Not needed: <reason>>
+Switch: <only when selected in Step 1a: purpose and registry name>
 Labels skipped (not allowed or not in the repo): <list | none>
 Assigned: <@login to #<n> | nobody: gh issue edit <n> --repo keboola/agnes-the-ai-analyst --add-assignee @me>
 
@@ -1077,7 +1041,7 @@ The last line runs only for shape "parent with
 sub-issues" and must list every sub-issue.
 
 Report in the format of Step 9, with the real numbers and links: every
-created issue (parent first) with its `Switch:` line and its lint result (errors and warnings by rule
+created issue (parent first) with its switch if applicable and its lint result (errors and warnings by rule
 id, or "lint clean"), the sub-issue links, the comments posted, the labels
 skipped because they do not exist, the assignment (or, when nobody was
 assigned, the `gh issue edit <n> --repo keboola/agnes-the-ai-analyst

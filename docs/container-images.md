@@ -11,7 +11,7 @@ rule.
 
 | Registry | Holds | Filled by |
 |---|---|---|
-| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Agnes app builds: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds (`dev`, `dev-YYYY.MM.N`, `dev-<slug>`, `dev-<prefix>-latest`), `sha-*`, and the `image-rich.yml` variants. Tags published before their workflow started mirroring them are not backfilled | `release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml`, through Workload Identity Federation, while the five `AR_*` repository variables are set ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)) |
+| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Agnes app builds: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds (`dev`, `dev-YYYY.MM.N`, `dev-<slug>`, `dev-<prefix>-latest`), `sha-*`, and the `image-rich.yml` variants. Tags published before their workflow started mirroring them are not backfilled. Also the pgvector Postgres builds (`postgres:<version>-alpine-pgvector<version>`) a fleet platform names | `release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml`, through Workload Identity Federation, while the five `AR_*` repository variables are set ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)); the pgvector Postgres builds are pushed by hand by the keboola/agnes-fleet operator ([register of manual copies](#register-of-manual-copies)) |
 | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases/python` | The immutable multi-platform Python base used by the native chat sandbox | The fleet release owner publishes the distributed base; application `release.yml` verifies the exact index and Linux AMD64/ARM64 children read-only before publishing an app image that references it |
 | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases` | Everything a fleet release or platform runs (`agnes`, `kai-agent`, `kai-sandbox`, `data-app-python-js`, `caddy`, `postgres`) under immutable `<release id>` / `<platform id>` tags | The keboola/agnes-fleet release and platform manifests: the merge that adds a manifest copies, by digest, each image not yet published under its `<name>:<manifest id>` tag |
 | Keboola's own private Artifact Registry repositories (for example `keboola-prod-artifacts`) | Images other Keboola teams build (`kai-agent`, `kai-sandbox`, the data-app runtime `data-apps/data-app-python-js`) | Those teams' pipelines; the fleet cut reads them as sources and copies into `agnes-releases` |
@@ -24,8 +24,8 @@ keboola/agnes-fleet. A developer machine reads them after
 `gcloud auth configure-docker europe-west1-docker.pkg.dev`. A VM reads them with
 its service account through the same credential helper, which the
 customer-instance startup script configures for the hosts of `image_repo`,
-`caddy_image`, `postgres_image`, `redis_image`, `extraction_worker_image`, `kai_agent_image`,
-`kai_sandbox_image` and `data_apps_runtime_image` when they are
+`caddy_image`, `postgres_image`, `redis_image`, `extraction_worker_image` and
+`data_apps_runtime_image` when they are
 `*-docker.pkg.dev`. It does not for `dispatcher_image`: moving it to a private
 registry on another host also needs that host's credential helper configured.
 
@@ -111,14 +111,31 @@ description records the approval, and the copy follows this procedure:
    `crane digest <registry>/<name>:<tag>`.
 4. Reference the copy by tag and digest in code.
 5. Add a row to the register below. Every later bump of that reference repeats
-   steps 1-4 before its pull request merges and updates the row; the pull
-   request states the copied digest.
+   steps 1-4 before its pull request merges and updates the row, or adds a new
+   one while something still runs or names the earlier digest (a fleet
+   platform, or another row as its base); the pull request states the digest
+   of the published copy or build.
+
+   A pgvector Postgres build replaces steps 1-3. Build for the platform the
+   image runs on (`linux/amd64` for the fleet) with:
+   - the base passed by its private reference and digest, one a fleet manifest
+     or a row of this register names, of the target Postgres patch (a previous
+     platform's base only if the patch is unchanged; a public base is mirrored
+     privately by steps 1-3 and 5 first);
+   - the source commit of the target pgvector release.
+
+   Check that the built image is for that platform and reports the versions
+   its destination tag names, push that image under that tag, and verify the
+   tag resolves to the digest the push reported.
 
 ### Register of manual copies
 
 | Image | Source | Private copy | Approved by, date | Replaced by automation when |
 |---|---|---|---|---|
 | `data-app-python-js:1.6.2_python-3.13_node-24` | `us-central1-docker.pkg.dev/keboola-prod-artifacts/data-apps/data-app-python-js@sha256:79c81b548c9d02f0e29f2cf57df42a9ab1701003340ad2e96ef397aedf67377f` | `europe-west1-docker.pkg.dev/kids-ai-data-analysis/agnes-sidecars/data-app-python-js:1.6.2_python-3.13_node-24@sha256:79c81b548c9d02f0e29f2cf57df42a9ab1701003340ad2e96ef397aedf67377f` | Renat Magadiev, 2026-11-05 | The runtime publisher mirrors new versions into this registry |
+| `postgres:16.15-alpine-pgvector0.8.5` | Built from keboola/agnes-fleet `images/postgres-pgvector/Dockerfile` at `948c1219056b37ce16b9d7eca67ab674532a17ee` on `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases/postgres:plat-2026.10.26-1@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab` with pgvector `v0.8.5` (`159b79aaad5983fb7459c1e3df2897fbb2d11788`) | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/postgres:16.15-alpine-pgvector0.8.5@sha256:b5148c5195fd17a2d5ef32bf60e739458cf9cd8494102c8dc903d7c3a1212d02` | Ondřej Hlaváček, 2026-11-06 | A fleet workflow builds the pgvector Postgres image, pushes its versioned tag to `agnes-upstream` and verifies the published digest |
+| `postgres:16.15-alpine-pgvector0.8.7` | Built from keboola/agnes-fleet `images/postgres-pgvector/Dockerfile` at `948c1219056b37ce16b9d7eca67ab674532a17ee` on `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases/postgres:plat-2026.11.13-1@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139` with pgvector `v0.8.7` (`f37c13f68b57d2c3472b2214fbcff699d6d34876`) | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/postgres:16.15-alpine-pgvector0.8.7@sha256:cd15c2e085cc5fb40c6b373c144c43dd82f02c1a18aeda540d4e490aca655ff0` | Ondřej Hlaváček, 2026-11-23 | A fleet workflow builds the pgvector Postgres image, pushes its versioned tag to `agnes-upstream` and verifies the published digest |
+| `postgres:16.16-alpine-pgvector0.8.7` | Built from keboola/agnes-fleet `images/postgres-pgvector/Dockerfile` at `948c1219056b37ce16b9d7eca67ab674532a17ee` on `docker.io/library/postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d` (no earlier fleet platform carried Postgres 16.16, so this build used Docker Hub's image by digest directly) with pgvector `v0.8.7` (`f37c13f68b57d2c3472b2214fbcff699d6d34876`) | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/postgres:16.16-alpine-pgvector0.8.7@sha256:8bdd012de40b933c98b86e2c155008baefdd295fc9900976864b50fdf39dabf9` | Ondřej Hlaváček, 2026-11-24 | A fleet workflow builds the pgvector Postgres image, pushes its versioned tag to `agnes-upstream` and verifies the published digest |
 
 ## References that still break the rule
 
@@ -133,6 +150,7 @@ Existing code is not precedent: these are migrations, not patterns to copy.
 | Instance defaults | Data-app runtime `data-app-python-js:1.6.5_python-3.13_node-24` and `APPS_RUNNER_IMAGE_PREFIX` | `infra/modules/customer-instance/variables.tf`, `app/instance_config.py`, `app/api/data_apps.py`, `docker-compose.yml`, `config/instance.yaml.example` | `keboolapublic.azurecr.io` |
 | Build stages | `python:3.13-slim`, `node:22-alpine`, `ghcr.io/astral-sh/uv` | `Dockerfile`, `tests/e2e/Dockerfile.e2e` | Docker Hub, GHCR |
 | CI | Smoke and verification pulls of the built image | `.github/workflows/release.yml`, `.github/workflows/image-rich.yml` | GHCR |
+| CI | Moving `:daily` and `:standard` on GHCR, and reading the promoted image's build tag and commit for the daily regression's record | `.github/workflows/promote-daily.yml` | GHCR |
 | CI | Layer cache of the app image and of its `web` stage (`:stable`, `:web-cache`) imported by the `docker-build` job | `.github/workflows/ci.yml`, `.github/workflows/release.yml` | GHCR |
 | CI | `python:3.13-slim` pulled and run directly (wheel install, Docker tests) | `.github/workflows/ci.yml` | Docker Hub |
 | CI | Authenticated Docker Hub pre-pull of every `FROM` and compose image | `.github/workflows/release.yml`, `.github/workflows/ci.yml` | Docker Hub |
@@ -141,7 +159,7 @@ Existing code is not precedent: these are migrations, not patterns to copy.
 | Tests | Data-app runtime and `python:3.13-slim` in Docker tests | `tests/test_data_apps_e2e_docker.py`, `tests/test_chat_docker_provider_daemon.py` | `keboolapublic.azurecr.io`, Docker Hub |
 | Tests | `postgres:16-alpine` testcontainer for the Postgres test backend, plus the `testcontainers/ryuk` cleanup container it starts (override: `RYUK_CONTAINER_IMAGE`) | `tests/db_pg/conftest.py` | Docker Hub |
 | Tests | `postgres:16-alpine` for the UI end-to-end run | `tests/e2e/ui/test_agents_builder_autonomy_ui.py` | Docker Hub |
-| Dev tooling | `postgres:16`, `python:3.12-slim` and `node:24-trixie` benchmark containers (and `postgres:16` in `scripts/bench_memory/cbb/README.md`); `Dockerfile.demo` build example on GHCR | `scripts/bench_memory/stack.sh`, `Dockerfile.demo` | Docker Hub, GHCR |
+| Dev tooling | `postgres:16` in `scripts/bench_memory/cbb/README.md`; `Dockerfile.demo` build example on GHCR | `scripts/bench_memory/cbb/README.md`, `Dockerfile.demo` | Docker Hub, GHCR |
 | Dev tooling | `structurizr/structurizr:latest`, `plantuml/plantuml:latest` for the C4 render | `scripts/dev/render_c4.sh` | Docker Hub |
 | Overlay | `redis`, `caddy`, `prom/prometheus`, `gcr.io/cadvisor/cadvisor` | `docker-compose.mtier.yml` | Docker Hub, gcr.io |
 

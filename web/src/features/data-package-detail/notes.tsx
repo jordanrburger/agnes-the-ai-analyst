@@ -1,8 +1,25 @@
 import type { ReactElement, ReactNode } from 'react'
 import { Note } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
 import type { PackageOverview } from './types'
 
 const MAX_NOTES = 2
+
+function names(tables: PackageOverview['tables']): string {
+  return tables.map((t) => t.display_name || t.name).join(', ')
+}
+
+function sharingGives(tables: PackageOverview['tables']): string {
+  const policied = tables.filter((t) => t.has_access_policy)
+  const passthrough = tables.filter((t) => t.enforcement === 'passthrough')
+  const parts = [
+    `Sharing it gives every member of that group all ${pluralize(tables.length, 'table')}`,
+  ]
+  if (policied.length) parts.push(`an access policy filters ${names(policied)}`)
+  if (passthrough.length)
+    parts.push(`the source decides what each person sees in ${names(passthrough)}`)
+  return `${parts.join('; ')}.`
+}
 
 export function packageNotes(overview: PackageOverview): ReactNode {
   const { tables, sharing, preview, group } = overview
@@ -17,7 +34,7 @@ export function packageNotes(overview: PackageOverview): ReactNode {
             — their groups: <b>{preview.groups.join(', ')}</b>
           </>
         )}
-        . Share this package with one of them, then re-check the preview.
+        . Share this package with one of them, then re-check the preview. {sharingGives(tables)}
       </Note>,
     )
   } else if (group) {

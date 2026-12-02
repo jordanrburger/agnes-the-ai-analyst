@@ -78,12 +78,16 @@ def _collection_owner(resource_id: str) -> str | None:
 def _corpus_file_owner(resource_id: str) -> str | None:
     """A file's owner is its parent collection's creator — a file has no
     independent ``created_by``, and whoever owns the folder owns what's in it."""
+    from src.ingest.document_source_access import reserved_connection_id
     from src.repositories import corpus_files_repo, file_corpora_repo
 
     row = corpus_files_repo().get(resource_id)
     if not row:
         return None
-    parent = file_corpora_repo().get(row.get("corpus_id") or "")
+    corpus_id = row.get("corpus_id") or ""
+    if reserved_connection_id(corpus_id) is not None:
+        return None
+    parent = file_corpora_repo().get(corpus_id)
     return parent.get("created_by") if parent else None
 
 
@@ -189,9 +193,10 @@ class ShareTarget:
     id: str
     name: str
     is_everyone: bool
+    key: str = ""
 
     def as_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "name": self.name, "is_everyone": self.is_everyone}
+        return {"id": self.id, "name": self.name, "is_everyone": self.is_everyone, "key": self.key or self.name}
 
 
 def is_shareable(resource_type: str) -> bool:
@@ -224,6 +229,7 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
     offered "everyone" twice — once as the scope and once as a group that
     grants the same thing.
     """
+    from app.auth.group_sources import group_labels
     from app.auth.super_admin import is_super_admin_group
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import user_group_members_repo, user_groups_repo
@@ -242,7 +248,11 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
         gid = g.get("id") or g.get("group_id")
         if not gid or g.get("name") == SYSTEM_EVERYONE_GROUP or is_super_admin_group(g):
             continue
-        targets.append(ShareTarget(id=gid, name=g.get("name") or gid, is_everyone=False))
+        targets.append(
+            ShareTarget(
+                id=gid, name=group_labels.group_label(g) or gid, is_everyone=False, key=str(g.get("name") or gid)
+            )
+        )
     return targets
 
 
@@ -264,13 +274,18 @@ def share_group_ids_by_resource(resource_type: str) -> dict[str, set[str]]:
     100 identical full reads. Same sentinel collapse, same failure posture
     (an unreadable grants table means "nothing is shared", never a 500).
     """
+    return _grant_audiences(resource_type)
+
+
+def _grant_audiences(resource_type: str, resource_id: str | None = None) -> dict[str, set[str]]:
     from src.grant_scopes import carrier_group_id, reaches_everyone
     from src.repositories import resource_grants_repo
 
     try:
         carrier = carrier_group_id()
         out: dict[str, set[str]] = {}
-        for g in resource_grants_repo().list_all(resource_type=resource_type):
+        narrowed = {} if resource_id is None else {"resource_id": resource_id}
+        for g in resource_grants_repo().list_all(resource_type=resource_type, **narrowed):
             out.setdefault(g["resource_id"], set()).add(
                 EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"]
             )
@@ -288,7 +303,7 @@ def current_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
     never shows up in the dialog as a group that happens to grant
     everything.
     """
-    granted = set(share_group_ids_by_resource(resource_type).get(resource_id, set()))
+    granted = set(_grant_audiences(resource_type, resource_id).get(resource_id, set()))
     if store_template_is_public(resource_type, resource_id):
         granted.add(EVERYONE_TARGET_ID)
     return granted
@@ -322,6 +337,7 @@ def approval_gated(resource_type: str, resource_id: str) -> bool:
 
 
 def visible_share_group_names(granted: set[str], user_id: str, *, can_share: bool) -> list[str]:
+    from app.auth.group_sources import group_labels
     from src.repositories import user_group_members_repo, user_groups_repo
 
     if not can_share and EVERYONE_TARGET_ID in granted:
@@ -330,7 +346,9 @@ def visible_share_group_names(granted: set[str], user_id: str, *, can_share: boo
     try:
         if not can_share:
             named &= set(user_group_members_repo().list_groups_for_user(user_id))
-        return sorted(user_groups_repo().list_names_by_ids(named), key=str.casefold)
+        names = user_groups_repo().list_names_by_ids(named)
+        labels = group_labels.labels_for(names)
+        return sorted((labels[n] for n in names), key=str.casefold)
     except Exception:
         logger.warning("visible_share_group_names failed", exc_info=True)
         return []
@@ -586,6 +604,7 @@ def unseen_declines(resource_type: str, resource_id: str) -> list[dict[str, Any]
     deciders = users_repo().get_info_by_ids(
         sorted({str(r["decided_by"]) for r in by_group.values() if r.get("decided_by")})
     )
+    from app.auth.group_sources import group_labels
     from src.repositories import user_groups_repo
 
     groups = user_groups_repo()
@@ -595,7 +614,9 @@ def unseen_declines(resource_type: str, resource_id: str) -> list[dict[str, Any]
         out.append(
             {
                 "group_id": gid,
-                "group_name": "Everyone" if gid == EVERYONE_TARGET_ID else ((groups.get(gid) or {}).get("name") or gid),
+                "group_name": "Everyone"
+                if gid == EVERYONE_TARGET_ID
+                else (group_labels.group_label(groups.get(gid) or {}) or gid),
                 "decided_by_name": decider.get("name") or decider.get("email"),
                 "decided_at": row["decided_at"].isoformat() if row.get("decided_at") else None,
                 "note": row.get("note"),
@@ -1123,6 +1144,13 @@ def set_shares(
                 prior_group_ids=prior_grant_groups,
                 notified=notified_users,
             )
+
+    if resource_type == ResourceType.MEMORY_DOMAIN.value and (to_add or to_remove):
+        from src.brain_pages.access import close_tokens
+        from src.brain_pages.sync import request_sync
+
+        close_tokens(resource_id)
+        request_sync()
 
     if conn is not None:
         end_state = (existing - to_remove) | written

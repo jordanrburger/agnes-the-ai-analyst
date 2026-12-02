@@ -73,13 +73,16 @@ def test_owner_boundary_is_404_not_403(state_backend, seeded_app_both):
         body=None,
         kind="bug",
         created_by="other-user",
-        created_by_email=None,
+        created_by_email="deleted@example.test",
         source_surface="web",
         page_url=None,
         context=None,
     )
     assert c.get(f"/api/issues/{theirs['id']}", headers=_auth(seeded_app_both["analyst_token"])).status_code == 404
-    assert c.get(f"/api/issues/{theirs['id']}", headers=_auth(seeded_app_both["admin_token"])).status_code == 200
+    admin = c.get(f"/api/issues/{theirs['id']}", headers=_auth(seeded_app_both["admin_token"]))
+    assert admin.status_code == 200
+    assert admin.json()["created_by_deleted"] is True
+    assert admin.json()["created_by_email"] == "deleted@example.test"
     put = c.put(
         f"/api/issues/{theirs['id']}/screenshot",
         content=PNG,
@@ -136,6 +139,8 @@ def test_comments_and_resolve(state_backend, seeded_app_both):
     mine = c.post(f"/api/issues/{row['id']}/comments", json={"body": "more detail"}, headers=tok).json()
     theirs = c.post(f"/api/issues/{row['id']}/comments", json={"body": "on it"}, headers=adm).json()
     assert (mine["author_kind"], theirs["author_kind"]) == ("reporter", "admin")
+    assert (mine["author_display_name"], theirs["author_display_name"]) == ("Analyst", "Admin")
+    assert (mine["author_deleted"], theirs["author_deleted"]) == (False, False)
 
     assert c.get("/api/admin/issues", headers=adm).json()["count"] >= 1
 
@@ -145,10 +150,9 @@ def test_comments_and_resolve(state_backend, seeded_app_both):
     again = c.post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=adm)
     assert again.status_code == 409 and again.json()["detail"]["error"] == "already_resolved"
 
-    assert [x["body"] for x in c.get(f"/api/issues/{row['id']}", headers=tok).json()["comments"]] == [
-        "more detail",
-        "on it",
-    ]
+    assert [
+        (x["body"], x["author_display_name"]) for x in c.get(f"/api/issues/{row['id']}", headers=tok).json()["comments"]
+    ] == [("more detail", "Analyst"), ("on it", "Admin")]
 
 
 def test_resolve_of_an_unknown_issue_is_a_404(state_backend, seeded_app_both):
@@ -987,3 +991,45 @@ def test_a_chat_file_is_refused_outside_the_callers_own_conversation(state_backe
     assert forged.status_code == 400 and forged.json()["detail"]["error"] == "screenshot_not_image"
 
     assert c.get("/api/issues/mine", headers=_auth(seeded_app_both["analyst_token"])).json()["count"] == 0
+
+
+def test_search_narrows_mine_and_the_queue_never_widens_them(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from src.repositories import issue_reports_repo
+    from src.session_analysis.failure_issues import SOURCE_SURFACE
+
+    c = seeded_app_both["client"]
+    analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    own = c.post("/api/issues", json={"title": "Přehled tabulek padá", "body": "graf od Nguyễn"}, headers=analyst).json()
+    c.post("/api/issues", json={"title": "Unrelated", "body": "nothing"}, headers=analyst)
+
+    def report(title: str, surface: str) -> dict:
+        return issue_reports_repo().create(
+            title=title,
+            body=None,
+            kind="bug",
+            created_by="other-user",
+            created_by_email="other@example.com",
+            source_surface=surface,
+            page_url=None,
+            context=None,
+        )
+
+    theirs = report("Přehled jiný", "web")
+    withheld = report("Přehled skrytý", SOURCE_SURFACE)
+
+    def ids(path: str, headers: dict, q: str) -> set[str]:
+        r = c.get(path, headers=headers, params={"q": q, "status": "all"})
+        assert r.status_code == 200, r.text
+        return {row["id"] for row in r.json()["data"]}
+
+    assert ids("/api/issues/mine", analyst, "prehled TABULEK") == {own["id"]}
+    assert ids("/api/issues/mine", analyst, "graf NGUYEN") == {own["id"]}
+    assert ids("/api/issues/mine", analyst, f"#{own['number']}") == {own["id"]}
+    assert ids("/api/issues/mine", analyst, "jiny") == set()
+    assert ids("/api/issues/mine", analyst, f"#{theirs['number']}") == set()
+    assert ids("/api/admin/issues", admin, "přehled other@example") == {theirs["id"], withheld["id"]}
+    monkeypatch.setattr("app.api.issues._reads_session_analysis_issues", lambda _user: False)
+    assert ids("/api/admin/issues", admin, "prehled") == {own["id"], theirs["id"]}
+    assert c.get("/api/admin/issues", headers=analyst, params={"q": "prehled"}).status_code == 403

@@ -37,17 +37,18 @@ test('an owner adds two people with roles in the Share dialog and they stay list
   const section = page.locator('#pd-access')
   await section.getByRole('button', { name: 'Share', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Share' })
-  await expect(dialog.getByRole('combobox', { name: 'Add a person' })).toBeVisible()
+  await expect(dialog.getByRole('combobox', { name: 'Add people or groups' })).toBeVisible()
 
   for (const person of PEOPLE) {
-    await dialog.getByRole('combobox', { name: 'Add a person' }).fill(person.name.slice(0, 3))
-    await page.getByRole('option', { name: `${person.name} <${person.email}>` }).click()
+    await dialog
+      .getByRole('combobox', { name: 'Add people or groups' })
+      .fill(person.name.slice(0, 3))
+    await page.getByRole('option', { name: new RegExp(person.name) }).click()
     await dialog.getByRole('combobox', { name: `Role for ${person.name}` }).click()
     await page.getByRole('option', { name: person.role, exact: true }).click()
   }
-  await expect(dialog.getByText('Saving adds 2 people.')).toBeVisible()
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Done', exact: true })).toBeVisible()
   await dialog.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(dialog).toBeHidden()
 
@@ -69,5 +70,5 @@ test('an owner adds two people with roles in the Share dialog and they stay list
       person.role,
     )
   }
-  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Done', exact: true })).toBeVisible()
 })

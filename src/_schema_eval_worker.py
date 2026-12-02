@@ -136,10 +136,40 @@ def _disable_core_dumps() -> None:
         pass
 
 
-def evaluate(instance: Any, schema: Any) -> dict[str, str]:
+def _ignorable(error: Any, prefixes: list[tuple[Any, ...]]) -> bool:
+    path = tuple(error.absolute_path)
+    if any(path[: len(prefix)] == prefix for prefix in prefixes):
+        return True
+    if error.validator not in ("anyOf", "oneOf") or not error.context:
+        return False
+    branches: dict[Any, list[Any]] = {}
+    for sub in error.context:
+        branches.setdefault(sub.relative_schema_path[0], []).append(sub)
+    return any(all(_ignorable(sub, prefixes) for sub in subs) for subs in branches.values())
+
+
+def _first_kept_error(instance: Any, schema: Any, prefixes: list[tuple[Any, ...]]) -> Any:
+    validator_class = jsonschema.validators.validator_for(schema)
+    validator_class.check_schema(schema)
+    validator = validator_class(schema, registry=Registry())
+    errors = sorted(
+        (e for e in validator.iter_errors(instance) if not _ignorable(e, prefixes)),
+        key=lambda e: [str(p) for p in e.absolute_path],
+    )
+    return errors[0] if errors else None
+
+
+def evaluate(instance: Any, schema: Any, ignored_paths: Any = ()) -> dict[str, str]:
     """Never called in the API process: see the module docstring."""
+    prefixes = [tuple(path) for path in ignored_paths if isinstance(path, list)]
     try:
-        jsonschema.validate(instance, schema, registry=Registry())
+        if prefixes:
+            first = _first_kept_error(instance, schema, prefixes)
+            if first is not None:
+                where = ".".join(str(p) for p in first.absolute_path) or "arguments"
+                return {"verdict": "mismatch", "message": f"{where}: {first.message}"}
+        else:
+            jsonschema.validate(instance, schema, registry=Registry())
     except jsonschema.ValidationError as exc:
         return {"verdict": "mismatch", "message": exc.message}
     except jsonschema.SchemaError as exc:
@@ -157,7 +187,11 @@ def main() -> None:
     _cap_memory()
     args = json.load(sys.stdin)
     _cap_cpu(_cpu_seconds_asked(args.get("cpu_seconds")))
-    json.dump(evaluate(args["instance"], args["schema"]), sys.stdout)
+    ignored = args.get("ignored_paths")
+    verdict = (
+        evaluate(args["instance"], args["schema"], ignored) if ignored else evaluate(args["instance"], args["schema"])
+    )
+    json.dump(verdict, sys.stdout)
 
 
 if __name__ == "__main__":

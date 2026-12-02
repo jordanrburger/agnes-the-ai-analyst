@@ -4,6 +4,8 @@ import gzip
 import io
 import os
 
+import pytest
+
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
@@ -211,7 +213,7 @@ class TestFeatureCapabilities:
         caps = seeded_app["client"].get("/api/health").headers.get("X-Agnes-Accepts", "")
         return [t.strip() for t in caps.split(",")]
 
-    def test_feature_tokens_absent_by_default(self, seeded_app):
+    def test_feature_tokens_at_their_defaults(self, seeded_app):
         tokens = self._tokens(seeded_app)
         assert "claude-http-mcp" not in tokens
         assert "mcp-fast-start-windows" not in tokens
@@ -245,6 +247,22 @@ class TestSessionGzipUpload:
 
         stored = get_data_dir() / "user_sessions" / "admin1" / "sess_gz1.jsonl"
         assert stored.read_bytes() == content
+
+    @pytest.mark.parametrize("same_read", [True, False], ids=["same-read", "next-read"])
+    def test_multi_member_gzip_rejected_without_storing_session(self, seeded_app, monkeypatch, same_read):
+        from app.api import upload
+        from app.utils import get_data_dir
+
+        first = gzip.compress(b'{"type": "message", "text": "first"}\n')
+        second = gzip.compress(b'{"type": "message", "text": "second"}\n')
+        body = first + second
+        monkeypatch.setattr(upload, "_CHUNK_SIZE", len(body) if same_read else len(first))
+
+        resp = self._post(seeded_app, "sess_multi.jsonl.gz", body)
+
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "invalid_gzip"
+        assert not (get_data_dir() / "user_sessions" / "admin1" / "sess_multi.jsonl").exists()
 
     def test_corrupt_gzip_rejected_400(self, seeded_app):
         resp = self._post(seeded_app, "sess_gz2.jsonl.gz", b"not gzip at all")

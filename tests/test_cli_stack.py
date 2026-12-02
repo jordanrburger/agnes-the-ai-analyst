@@ -55,18 +55,32 @@ class TestStackList:
         assert "Sales" in result.output
         assert "optional" in result.output
 
-    def test_list_without_type_fetches_both(self):
+    def test_list_without_type_fetches_every_type(self):
         with patch(
             "cli.commands.stack.api_get",
-            return_value=_resp(200, {"items": []}),
+            return_value=_resp(200, {"items": [], "tabs": []}),
         ) as m:
             result = runner.invoke(app, ["stack", "list"])
         assert result.exit_code == 0
-        # Two calls — one per supported type.
         calls = m.call_args_list
-        types_called = sorted([c.kwargs["params"]["type"] for c in calls])
+        types_called = sorted(c.kwargs["params"]["type"] for c in calls if c.args[0] == "/api/stack")
         assert types_called == ["data_package", "memory_domain"]
+        assert [c.args[0] for c in calls].count("/api/library") == 1
         assert "empty" in result.output.lower()
+
+    def test_list_shows_collections_in_the_stack(self):
+        def fake_get(path, params=None):
+            if path == "/api/library":
+                rows = [{"kind": "files", "id": "col_q3", "name": "Q3 reports", "description": "Board decks"}]
+                return _resp(200, {"tabs": [{"sections": [{"key": "files", "rows": rows}]}], "next_cursor": None})
+            return _resp(200, {"items": []})
+
+        with patch("cli.commands.stack.api_get", side_effect=fake_get):
+            result = runner.invoke(app, ["stack", "list"])
+        assert result.exit_code == 0, result.output
+        assert "Q3 reports" in result.output
+        assert "collection" in result.output
+        assert "added" in result.output
 
     def test_list_json_output(self):
         body = {"items": [{"id": "pkg_a", "name": "A", "requirement": "required", "in_stack": True}]}
@@ -260,3 +274,4 @@ class TestStackRemove:
         assert result.exit_code == 1
         assert "required" in result.output.lower()
         assert "admin" in result.output.lower()
+

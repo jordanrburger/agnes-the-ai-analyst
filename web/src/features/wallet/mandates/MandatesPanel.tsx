@@ -3,6 +3,7 @@ import { Button } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import { IndexSection } from '../../../patterns'
+import { useUrlSearchTerm } from '../../../patterns/listState'
 import { exposureApi, exposureKeys } from '../api/exposure'
 import type { FundingUsersApi } from '../api/fundingUsers'
 import {
@@ -85,7 +86,7 @@ export function RevokeMandate({
     enabled: result === null,
   })
   const revoke = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: (reason: string) => client.revoke(mandate.id, reason),
     onSuccess: (r) => {
       setResult(r)
@@ -139,7 +140,9 @@ export function MandatesPanel({
     user: search.user,
     agent: search.agent,
     mandate: search.mandate,
+    q: search.q,
   }
+  const { term, setTerm } = useUrlSearchTerm('q', { search })
   const mandates = useInfiniteQuery({
     queryKey: mandatesKeys.list(query),
     queryFn: ({ pageParam }) => client.list(query, pageParam),
@@ -185,6 +188,13 @@ export function MandatesPanel({
       />
       <IndexSection
         title="Spending Mandates"
+        search={{
+          label: 'Search mandates',
+          placeholder: 'Task, agent or person…',
+          value: term,
+          onChange: setTerm,
+          server: true,
+        }}
         meta={
           first ? (
             <span className="tw:inline-flex tw:flex-wrap tw:gap-2">

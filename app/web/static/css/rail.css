@@ -309,6 +309,13 @@ html[data-ui-layout="rail"] .rail-logo-mono {
    collapsed). Persistently visible here, in the expanded row — the
    collapsed-strip overrides below (icon mode) are where it goes quiet
    until hover/focus/touch reveals it in the logo's place instead. */
+html[data-ui-layout="rail"] .rail-user,
+html[data-ui-layout="rail"] .rail-toggle {
+    font: inherit;
+    font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13, 1.2);
+}
+
 html[data-ui-layout="rail"] .rail-toggle {
     display: inline-flex;
     align-items: center;
@@ -1552,12 +1559,6 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-surface-badge {
     padding: 1px 5px;
 }
 
-/* Paused badge reports an infra state the user can't act on — noise in the
-   narrow rail; drop it (matches the retired history column's behavior). */
-html[data-ui-layout="rail"] .rail-history .cloud-chat-paused-badge {
-    display: none;
-}
-
 /* Pinned-state indicator — a static glyph, not a control (the pin ACTION lives
    in the row menu). Always visible and solid rather than outlined, so a pinned
    row stays identifiable once the "Pinned" header has scrolled away, by shape
@@ -2729,68 +2730,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         width: 26px;
     }
 
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-account > .rail-bell,
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account > .rail-bell {
-        order: 1;
-        position: relative;
-        flex: 0 0 26px;
-        width: 26px;
-        max-width: none;
-        height: 26px;
-        min-height: 26px;
-        padding: 0;
-        justify-content: center;
-        border-radius: var(--ds-radius-pill, 999px);
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell svg,
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell svg {
-        width: 17px;
-        height: 17px;
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-label,
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-label {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-attn,
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-attn {
-        position: absolute;
-        top: -5px;
-        right: -4px;
-        margin: 0;
-        min-width: 16px;
-        height: 16px;
-        padding: 0 4px;
-        font-size: var(--fs-10, 10px);
-        line-height: var(--lh-10, 16px);
-        box-shadow: 0 0 0 2px var(--ds-surface);
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-attn.is-wide,
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-attn.is-wide {
-        right: 4px;
-        padding: 0 3px;
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-dot,
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-dot {
-        position: absolute;
-        bottom: -2px;
-        right: -2px;
-        width: 8px;
-        height: 8px;
-        border-radius: var(--ds-radius-pill);
-        background: var(--ds-primary);
-        box-shadow: 0 0 0 2px var(--ds-surface);
-    }
-
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-help-trigger {
         max-width: none;
         width: 26px;
@@ -2838,7 +2777,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     }
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) #rail-search-trigger.rail-search-row--field {
         height: 38px;
-        margin: 2px 0 10px;
+        margin: 6px 0;
         padding-inline: 12px 8px;
         border: 1px solid var(--ds-border);
         border-radius: var(--ds-radius-pill, 999px);
@@ -2858,7 +2797,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) :is(.rail-toggle, .rail-help-trigger) {
         position: relative;
     }
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger, .rail-bell):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
         display: block;
         position: absolute;
         right: 0;
@@ -2878,7 +2817,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) .rail-toggle:is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
         top: calc(100% + 6px);
     }
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-help-trigger, .rail-bell):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-help-trigger):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
         bottom: calc(100% + 6px);
     }
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip[data-shortcut-text]::after {
@@ -3174,7 +3113,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         align-items: stretch;
         gap: 2px;
     }
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account > .rail-bell { order: 1; }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account > .rail-help { order: 2; }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account > .rail-user-menu { order: 3; }
     /* The account menu flies out the same way, at the same left edge. */
@@ -3779,7 +3717,6 @@ html[data-ui-layout="rail"] .rail-overflow {
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-chev {
         display: none;
     }
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-account > .rail-bell,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-help {
         order: -1;
         flex: 0 0 auto;
@@ -3885,12 +3822,13 @@ html[data-ui-layout="rail"] .rail-overflow {
            `max-width: 760px` escape hatch, leaving the docked toolbar inset
            240px from nothing across the whole 761–1024px band. */
         --rail-clearance: 0px;
-        --app-header-height: var(--rail-bar-bottom, 0px);
+        --app-header-height: var(--rail-bar-bottom, var(--rail-bar-rest-height));
     }
 
     html[data-ui-layout="rail"] .rail {
         position: static;
         width: auto;
+        min-height: var(--rail-bar-rest-height);
         flex-direction: row;
         flex-wrap: wrap;
         align-items: center;
@@ -4223,7 +4161,7 @@ html[data-ui-layout="rail"] .rail-overflow {
 
 
 @keyframes rail-drawer-in {
-    from { transform: translateX(-16px); opacity: 0; }
+    from { transform: translateX(16px); opacity: 0; }
     to { transform: none; opacity: 1; }
 }
 
@@ -4255,14 +4193,15 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
     html[data-ui-layout="rail"] .rail.is-nav-open {
         position: fixed;
         top: 0;
-        left: 0;
+        right: 0;
+        left: auto;
         bottom: 0;
         width: min(320px, calc(100vw - 48px));
         flex-direction: column;
         flex-wrap: nowrap;
         align-items: stretch;
         border-bottom: none;
-        border-right: 1px solid var(--ds-border);
+        border-left: 1px solid var(--ds-border);
         box-shadow: var(--ds-shadow-lg);
         overflow: hidden;
         z-index: var(--rail-z-popover);
@@ -4341,42 +4280,6 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         position: sticky;
         top: 0;
     }
-    html[data-ui-layout="rail"] .rail.is-nav-open .rail-account > .rail-bell {
-        order: 1;
-        position: relative;
-        flex: 0 0 36px;
-        width: 36px;
-        max-width: none;
-        height: 36px;
-        min-height: 36px;
-        padding: 0;
-        justify-content: center;
-        border-radius: var(--ds-radius-pill, 999px);
-    }
-    html[data-ui-layout="rail"] .rail.is-nav-open .rail-bell .rail-i-label {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-    }
-    html[data-ui-layout="rail"] .rail.is-nav-open .rail-bell .rail-i-attn.is-wide {
-        right: 4px;
-        padding: 0 3px;
-    }
-    html[data-ui-layout="rail"] .rail.is-nav-open .rail-bell .rail-i-attn {
-        position: absolute;
-        top: 0;
-        right: -2px;
-        margin: 0;
-        min-width: 16px;
-        height: 16px;
-        padding: 0 4px;
-        font-size: var(--fs-10, 10px);
-        line-height: var(--lh-10, 16px);
-        box-shadow: 0 0 0 2px var(--ds-surface);
-    }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread {
         position: relative;
     }
@@ -4439,8 +4342,8 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         position: fixed;
         top: auto;
         bottom: 60px;
-        left: 8px;
-        right: auto;
+        left: auto;
+        right: 8px;
         width: calc(min(320px, 100vw - 48px) - 16px);
         max-width: none;
         max-height: 70vh;
@@ -4747,23 +4650,6 @@ html[data-ui-layout="rail"] .rail-topic-row.is-active .rail-topic-icon {
     color: inherit;
 }
 
-html[data-ui-layout="rail"] .rail-topic-new-form {
-    padding: 2px var(--rail-row-pad-x) 2px 0;
-}
-
-html[data-ui-layout="rail"] .rail-topic-new-input {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 4px 8px;
-    font: inherit;
-    font-size: var(--fs-13, 13px);
-    line-height: var(--lhr-13);
-    color: var(--ds-text-primary);
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    border-radius: var(--ds-radius-btn);
-}
-
 html[data-ui-layout="rail"] .rail-topic-new-error {
     margin: 2px var(--rail-row-pad-x) 4px 0;
     font-size: var(--fs-12, 12px);
@@ -4982,28 +4868,61 @@ html[data-ui-layout="rail"] .rail-agent-topic-count {
     }
 }
 
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list li.rail-agent-channels,
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list li.rail-agent-channels:hover {
+html[data-ui-layout="rail"] .rail .rail-nav-pinned {
+    margin-top: 12px;
+}
+html[data-ui-layout="rail"] .rail-app-shortcuts {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+@media (min-width: 1025px) {
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode) .rail-app-shortcuts {
+        scroll-padding-top: 32px;
+        scroll-padding-bottom: 16px;
+    }
+    html[data-ui-layout="rail"] .rail-app-shortcuts .rail-pinned-hd {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        padding-top: 4px;
+        background: var(--shell-canvas, var(--ds-surface));
+    }
+    html[data-ui-layout="rail"] .rail-app-shortcuts.is-scrolled .rail-pinned-hd {
+        box-shadow: 0 1px 0 var(--ds-border);
+    }
+    html[data-ui-layout="rail"] .rail-app-shortcuts.has-more {
+        box-shadow: inset 0 -1px 0 var(--ds-border);
+    }
+}
+@media (max-width: 1024px) {
+    html[data-ui-layout="rail"] .rail-app-shortcuts {
+        flex: 0 0 auto;
+        overflow: visible;
+    }
+}
+html[data-ui-layout="rail"] .rail-app-menu-indent {
+    width: var(--rail-icon);
+    flex-shrink: 0;
+}
+html[data-ui-layout="rail"] .rail-chatsec.rail-app-menu.is-collapsed .rail-chatsec-body {
     display: block;
-    background: transparent;
-    border: none;
-    list-style: none;
 }
-
-html[data-ui-layout="rail"] .rail-agent-channels > .cloud-chat-list {
-    margin: 0;
-    padding: 0;
-    list-style: none;
+html[data-ui-layout="rail"] .rail .rail-app-menu-button {
+    margin-top: 12px;
 }
-
-html[data-ui-layout="rail"] .rail-agent-channels-label {
-    display: block;
-    padding: 8px var(--rail-row-pad-x) 2px calc(var(--rail-content-x) + 4px);
-    font-size: var(--fs-11, 11px);
-    line-height: var(--lhr-11);
-    color: var(--ds-text-muted);
+html[data-ui-layout="rail"] .rail .rail-pinned-hd {
+    padding: 0 8px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ds-text-secondary, inherit);
 }
-
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id].is-agent-channel:not(.is-active):not(:hover):not(:focus-within) {
-    color: var(--ds-text-muted);
+html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-pinned-hd {
+    display: none;
 }

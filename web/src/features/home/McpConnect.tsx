@@ -3,21 +3,24 @@ import { useState } from 'react'
 import { CopyValue, KindTile, ListSearch, matchesAllTerms, StateView } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import type { HomeAgent } from './api'
+import { hasClaudeConnector } from '../connect/tools'
 import { ConnectGuide } from './ConnectGuide'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export interface McpConnectProps {
   brand: string
+  brandShort?: string
   agents: HomeAgent[]
   initialTool: string | null
   onPick: () => void
 }
 
-export function McpConnect({ brand, agents, initialTool, onPick }: McpConnectProps) {
+export function McpConnect({ brand, brandShort, agents, initialTool, onPick }: McpConnectProps) {
   const url = `${window.location.origin}/api/mcp/http`
   const guided = agents.filter((agent) => agent.connect_guide)
   const guidedTool = (id: string | null) => guided.find((agent) => agent.id === id)?.id
   const [toolId, setToolId] = useState(() => guidedTool(initialTool) ?? guided[0]?.id)
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm('tools_q')
   const shown = guided.filter((agent) => matchesAllTerms(agent.label, filter))
   const tool = guided.find((agent) => agent.id === toolId)
 
@@ -88,7 +91,13 @@ export function McpConnect({ brand, agents, initialTool, onPick }: McpConnectPro
                 </>
               )}
             </p>
-            <ConnectGuide agentId={tool.id} brand={brand} url={url} />
+            <ConnectGuide
+              agentId={tool.id}
+              brand={brand}
+              brandShort={brandShort}
+              url={url}
+              claudeConnector={hasClaudeConnector(agents)}
+            />
           </>
         ) : null}
       </div>

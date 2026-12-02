@@ -65,6 +65,13 @@ struct AgentMarkdownView: View {
       AgentMarkdownTable(headers: headers, rows: rows)
     case .divider:
       Divider().overlay(AgnesTheme.border)
+    case .svg(let source):
+      AgentMarkdownCodeBlock(language: "svg", content: source)
+    case .image(let alt, let source, _):
+      AgentInlineMarkdownText(source: alt.isEmpty ? source : alt)
+    case .quoteBlocks(let inner):
+      AgentMarkdownView(blocks: inner)
+        .padding(.leading, 13)
     }
   }
 

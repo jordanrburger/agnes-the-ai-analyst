@@ -22,6 +22,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
+import { copiedLinkMessage } from '../share-dialog/copiedLink'
 import { byUrgency, type NoteItem } from '../../patterns/Note'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
@@ -47,6 +48,8 @@ import { PagesSection } from './PagesSection'
 import { SpaceSection } from './SpaceSection'
 import { SpaceContext } from './SpaceContext'
 import { KnowledgeSection } from './KnowledgeSection'
+import { NearbySection } from './NearbySection'
+import { NEARBY_LIMIT, isNearbyOff, nearbyOn } from '../nearby/nearby'
 import { LabelsSection } from './LabelsSection'
 import {
   accessMeta,
@@ -84,6 +87,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
 import { sheetEditorPath } from '../artifact-sheet/api'
 import { isSheetArtifact, sheetEditState } from '../artifact-sheet/sheetArtifact'
+import { CUT_LINK_HINT } from '../artifact-access/cutLink'
 
 export interface ArtifactPage {
   artifact: ArtifactDetail
@@ -104,6 +108,12 @@ export interface ArtifactDetailSearch {
   space_limit?: string
   space_q?: string
   q?: string
+  decisions_q?: string
+  pages_q?: string
+  space_items_q?: string
+  related_q?: string
+  references_q?: string
+  referenced_by_q?: string
 }
 
 type Prompt = 'rename' | 'password' | null
@@ -148,6 +158,7 @@ const CONNECTION_SECTIONS = new Set([
   'pd-space',
   'pd-pages',
   'pd-connections-section',
+  'pd-nearby',
   'pd-organization',
 ])
 const OVERVIEW_SECTIONS = new Set([
@@ -182,6 +193,8 @@ const sectionView = (id: string): ArtifactDetailSearch['view'] =>
       : SETTINGS_SECTIONS.has(id)
         ? 'settings'
         : undefined
+const NEARBY_SECTION = 'pd-nearby'
+
 const sectionContainer = (id: string) =>
   (
     {
@@ -341,7 +354,17 @@ export function useArtifactDetailPage(
   const [dataDirty, setDataDirty] = useState(false)
   const [personalOpen, setPersonalOpen] = useState(false)
   const [sectionOpen, setSectionOpen] = useState<Record<string, boolean>>({})
+  const nearbyEnabled = useMemo(() => nearbyOn(), [])
   const locationHash = useRouterState({ select: (state) => state.location.hash })
+  const nearbyOpen =
+    retainedSectionOpen(sectionOpen, NEARBY_SECTION, window.location.hash.slice(1)) === true
+  const nearby = useQuery({
+    queryKey: KEYS.nearby(artifactId),
+    queryFn: () => client.nearby(artifactId, NEARBY_LIMIT),
+    enabled: nearbyEnabled && nearbyOpen,
+    retry: (count, error) => !isNearbyOff(error) && count < 1,
+  })
+  const nearbyShown = nearbyEnabled && !isNearbyOff(nearby.error)
   const openSection = (anchor: string) => {
     setSectionOpen((current) => ({ ...current, [sectionContainer(anchor)]: true }))
     void navigate({
@@ -381,7 +404,7 @@ export function useArtifactDetailPage(
   }, [redesigned, artifactId, navigate, locationHash, manager])
   const quickShare = Boolean(page.data?.context.quick_share_enabled)
   useEffect(() => {
-    if (locationHash !== 'share' || !page.data) return
+    if ((locationHash !== 'share' && locationHash !== 'pd-share') || !page.data) return
     if (quickShare && owner && page.data.artifact.status !== 'trashed') {
       setShareOpen(true)
       void navigate({
@@ -416,7 +439,7 @@ export function useArtifactDetailPage(
   const copyArtifactLink = async (url: string) => {
     if (!inlineSharing) return copy(url)
     await copyText(url, {
-      copied: `Link copied. Current access: ${sharing.savedSummary}.${sharing.dirty ? ' Your sharing changes are not saved.' : ''}`,
+      copied: copiedLinkMessage(sharing.savedSummary, sharing.dirty),
       failed: 'Could not copy — select and copy manually',
     })
   }
@@ -466,6 +489,7 @@ export function useArtifactDetailPage(
   })
 
   const editor = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (pageId?: string) => client.openEditor(artifactId, pageId),
     onSuccess: (copy) => {
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
@@ -525,7 +549,7 @@ export function useArtifactDetailPage(
   return {
     query: page,
     loading: 'Loading artifact',
-    notFound: 'This artifact does not exist, or you cannot open it.',
+    notFound: `This artifact does not exist, or you cannot open it. ${CUT_LINK_HINT}`,
     failed: (
       <StateView
         state="failed"
@@ -553,10 +577,14 @@ export function useArtifactDetailPage(
         />
       ) : null
       if (artifact.status === 'trashed') return viewTabs
-      const offerBanner =
-        !context.is_owner && artifact.ownership_transfer?.status === 'pending' ? (
-          <OfferBanner api={api} artifactId={artifactId} offer={artifact.ownership_transfer} />
-        ) : null
+      const transfer = artifact.ownership_transfer
+      const offerBanner = (
+        <OfferBanner
+          api={api}
+          artifactId={artifactId}
+          offer={!context.is_owner && transfer?.status === 'pending' ? transfer : null}
+        />
+      )
       const expires = artifact.expires_at ? Date.parse(artifact.expires_at) : NaN
       const remaining = expires - Date.now()
       const reminder = (artifact.effective_expiry_reminder_days ?? 0) * 86400000
@@ -1144,6 +1172,7 @@ export function useArtifactDetailPage(
               inlineSharing={Boolean(inlineSharing)}
               editor={
                 <SharingEditor
+                  api={api}
                   sharing={sharing}
                   ownerLabel={context.owner_label}
                   brand={instanceName}
@@ -1159,6 +1188,7 @@ export function useArtifactDetailPage(
                   people={context.shared_people ?? []}
                   peopleCount={context.shared_people_count}
                   ownerLabel={context.owner_label}
+                  isOwner={context.is_owner}
                   brand={instanceName}
                   publicLinks={context.public_links}
                   canShare={can.owner && !can.trashed}
@@ -1234,7 +1264,7 @@ export function useArtifactDetailPage(
             <VersionsSection
               versions={versions.data?.data}
               loading={versions.isPending}
-              failed={versions.isError ? versions.error.message : null}
+              failed={versions.isError ? versions : null}
               head={head}
               readers={versions.data?.reader_version}
               canManage={can.manage && (!context.settings_redesign_enabled || !can.trashed)}
@@ -1327,6 +1357,29 @@ export function useArtifactDetailPage(
             />
           ),
         },
+        ...(nearbyShown && !can.trashed
+          ? [
+              {
+                id: NEARBY_SECTION,
+                title: 'Nearby artifacts',
+                meta: 'other artifacts that cover a similar topic',
+                collapsible: 'closed' as const,
+                open: nearbyOpen,
+                onOpenChange: (open: boolean) =>
+                  setSectionOpen((current) => ({ ...current, [NEARBY_SECTION]: open })),
+                body: (
+                  <NearbySection
+                    client={client}
+                    artifactId={artifactId}
+                    query={nearby}
+                    active={nearbyOpen}
+                    canEdit={can.manage && !can.trashed}
+                    pageLinks={context.space_reader_enabled === true}
+                  />
+                ),
+              },
+            ]
+          : []),
         ...(artifact.url
           ? [
               {
@@ -1529,7 +1582,7 @@ export function useArtifactDetailPage(
           'pd-decisions',
           'pd-analytics',
         ),
-        connections: select('pd-connections-section', 'pd-pages', 'pd-space'),
+        connections: select('pd-connections-section', NEARBY_SECTION, 'pd-pages', 'pd-space'),
         settings: [
           ...sharingSection,
           ...select('pd-readers').map((section) => ({ ...section, title: 'Reader experience' })),
@@ -1565,7 +1618,9 @@ export function useArtifactDetailPage(
           ...section,
           hidden: view !== activeView,
           collapsible: 'closed' as const,
-          open: retainedSectionOpen(sectionOpen, section.id, window.location.hash.slice(1)),
+          open:
+            section.open ??
+            retainedSectionOpen(sectionOpen, section.id, window.location.hash.slice(1)),
           onOpenChange: (open: boolean) =>
             setSectionOpen((current) => ({ ...current, [section.id]: open })),
         })),
@@ -1623,6 +1678,7 @@ export function useArtifactDetailPage(
         {page.data.context.quick_share_enabled && (
           <ArtifactShareDialog
             open={shareOpen}
+            api={api}
             client={client}
             artifact={page.data.artifact}
             context={page.data.context}

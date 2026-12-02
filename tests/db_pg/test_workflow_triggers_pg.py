@@ -275,6 +275,14 @@ def test_a_paused_workflow_records_the_delivery_as_ignored_and_nothing_runs_afte
     assert _webhook_runs(aid) == []
     assert _admit(aid, "sha256:q")["outcome"] == "accepted"
 
+    from src.repositories import users_repo
+
+    users_repo().update(id=OWNER, active=False)
+    assert _admit(aid, "sha256:r")["outcome"] == "ignored"
+    assert len(_webhook_runs(aid)) == 1
+    users_repo().update(id=OWNER, active=True)
+    assert _admit(aid, "sha256:s")["outcome"] == "accepted"
+
 
 def test_a_handover_removes_the_trigger_and_the_old_owner_can_no_longer_arm(svc, switch, pg_engine):
     from src.workflows import lifecycle
@@ -662,6 +670,17 @@ def test_jira_accepts_either_signature_header(svc, seeded_app_both, switch):
     modern = {"x-hub-signature-256": headers["x-hub-signature"], "content-type": "application/json"}
     assert _fire(client, aid, body, modern).json()["status"] == "accepted"
     assert _fire(client, aid, body, headers).json()["status"] == "duplicate"
+    from app.auth.jwt import create_access_token
+
+    owner = _auth(create_access_token(OWNER, f"{OWNER}@example.com"))
+    [run] = _webhook_runs(aid)
+    detail = client.get(f"/api/workflow-runs/{run['id']}", headers=owner)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["run"]["started_from"] == "jira"
+    assert "trigger_key" not in detail.json()["run"]
+    listed = client.get(f"/api/workflows/{aid}/runs", headers=owner)
+    assert listed.status_code == 200, listed.text
+    assert [row["started_from"] for row in listed.json()["data"]] == ["jira"]
 
 
 def test_a_delivery_verified_for_one_provider_starts_nothing_once_the_row_has_another(svc, switch):

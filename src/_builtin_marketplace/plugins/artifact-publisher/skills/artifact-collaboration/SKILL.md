@@ -51,19 +51,38 @@ public reader URLs for existing Artifact Pages. See the publisher's
 
 ## Side A — you are the reviewer (someone sent your user a link)
 
-1. **Read it.** `artifact_knowledge(<link>)` when your tool list has it:
-   one bounded map of status, Pages, space members, versions, outline,
-   decisions and comments. Inspect `omitted`, then read only the relevant
-   Home Page sections or `artifact_page_read` text, never every Page and
-   space member. Else
-   `artifact_get(<link>)` for `status` and `head_version`,
-   `artifact_comments(<link>)` so you do not repeat a point already made,
-   then relevant content from `https://<reader host>/p/<share_id>/export/markdown`
-   (`agnes artifact links <link>` prints that URL).
-   - `artifact_get` answers 404 on a **public** link your user has no grant
-     on: read `/meta`, `/export/markdown` and `/comments` on the reader host
-     with the user's token instead, and comment there (step 3, REST). If the
-     link is not public, your user cannot read it — ask the owner to share.
+1. **Read it through the Agnes tools or the CLI, never by fetching the
+   link.** The link names the artifact; it is not a page to download. In a
+   chat sandbox the reader host is not reachable at all, and a large
+   artifact does not fit in one download anyway.
+   - Start with `artifact_knowledge(<link>)` (load it with tool search if it
+     is deferred) or `agnes artifact knowledge <link> --json`: one bounded
+     map of status, Pages, space members, versions, outline, decisions and
+     comments. Inspect `omitted`. When it is not available (an instance
+     without knowledge spaces), start with `artifact_read` below.
+   - Then read only the sections you need: `artifact_read(<link>,
+     offset=N)` or `agnes artifact read <link> --offset N`, pages of text
+     that each tell you the next offset. A link to one version
+     (`/p/<share_id>/v/N`) needs `version=N` (`--version N`), or you read
+     the current text instead. For one Page of a multi-page artifact,
+     `artifact_page_read` with the Page id from the map; a link to a Page
+     (`/p/<share_id>/pages/<page_id>[/v/N]`) names both, so pass that
+     `page_id` and its `version`, never `artifact_read`, which reads the
+     Home Page. Never read every Page and space member.
+   - `artifact_comments(<link>)` or `agnes artifact comments <link>`, so you
+     do not repeat a point already made.
+   - A long document: say how much you read ("the outline and 2 of its 10
+     sections") and offer to read the rest. Never explain a part you chose
+     not to read with a network or access problem.
+   - A **public** link your user has no grant on: `artifact_get` and
+     `artifact_knowledge` answer 404, while `artifact_read(<link>)` and
+     `agnes artifact read <link>` can still open it by the link's share id,
+     unless the link is password-protected, expired or limited to other
+     people. Outside a chat sandbox you may also read `/meta`,
+     `/export/markdown` and `/comments` on the reader host with the user's
+     token, and comment there (step 3, REST). When none of these opens it,
+     say so: a password-protected link may still open in your user's
+     browser, so ask them to paste the text or ask the owner to share it.
    - `status: "final"`: the content is frozen, but comments stay open
      unless the author limited who can comment.
 2. **Discuss it with your user.** The comment is theirs; you draft it. Ask

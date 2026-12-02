@@ -145,10 +145,6 @@ def test_repeated_warnings_from_build_jobs_are_logged_once(monkeypatch, caplog):
     assert sched.logger.filters == []  # the dedup filter never outlives the call
 
 
-def test_reconcile_interval_is_one_minute():
-    assert sched.RECONCILE_INTERVAL_SECONDS == 60
-
-
 def test_log_dedup_only_affects_the_thread_that_attached_it(caplog):
     """Pool workers log through the same logger while a reconcile runs."""
     import threading

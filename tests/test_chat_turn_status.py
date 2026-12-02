@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.api import chat as chat_api
 from app.api.chat import _companion_turn_in_flight, turn_status
 from app.auth.dependencies import get_current_user
-from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 from app.chat.session_status import STATUS_KV_PREFIX
 from app.chat.types import Surface
 from app.coordination.factory import coordination, reset_coordination_for_tests
@@ -233,8 +233,7 @@ class TestHideRestrictedPrincipal:
     @pytest.mark.parametrize(
         "principal",
         [
-            SessionPrincipal(session_id="s", participant_user_ids=[], participant_emails=[], intersection={}),
-            AgentPrincipal(session_id="s", agent_id="a", owner_user_id="u", owner_email="o@x", intersection={}),
+                AgentPrincipal(session_id="s", agent_id="a", owner_user_id="u", owner_email="o@x", intersection={}),
             DataAppViewerPrincipal(
                 slug="x",
                 app_id="a",

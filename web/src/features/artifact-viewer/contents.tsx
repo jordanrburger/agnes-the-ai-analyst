@@ -1,11 +1,17 @@
-import { FileTextIcon, LayersIcon, StickyNoteIcon } from '@keboola/design/icons'
+import { FileTextIcon, FolderIcon, StickyNoteIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useRouter } from '@tanstack/react-router'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
-import { ContentsTree, StateView, type ContentsItem } from '../../patterns'
+import { ContentsTree, DialogShell, Note, StateView, type ContentsItem } from '../../patterns'
+import type { FlowEdgeSpec, FlowNodeSpec } from '../../patterns/flowLayout'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { spaceManageHref, spacePath } from '../artifact-detail/model'
+
+const FlowDiagram = lazy(() =>
+  import('../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
+)
 
 type MapNode = components['schemas']['SpaceMapNode']
 type SpaceMap = components['schemas']['SpaceMapResponse']
@@ -83,7 +89,7 @@ function hrefFor(node: MapNode): string {
 }
 
 function iconFor(kind: MapNode['kind']) {
-  if (kind === 'space') return <LayersIcon aria-hidden size={14} />
+  if (kind === 'space') return <FolderIcon aria-hidden size={14} />
   if (kind === 'page') return <StickyNoteIcon aria-hidden size={14} />
   return <FileTextIcon aria-hidden size={14} />
 }
@@ -168,6 +174,81 @@ export function treeFromMap(
   return build(null)
 }
 
+function kindLabel(kind: MapNode['kind']): string {
+  return kind === 'page' ? 'Page' : kind === 'space' ? 'Space' : 'Artifact'
+}
+
+function SpaceMapDialog({
+  map,
+  readerUrl,
+  onClose,
+}: {
+  map: SpaceMap
+  readerUrl: string | null | undefined
+  onClose: () => void
+}) {
+  const router = useRouter()
+  const nodes: FlowNodeSpec[] = map.nodes.map((node) => ({
+    id: node.id,
+    shape: 'card',
+    tone: 'flow',
+    glyph: node.locked ? 'locked' : node.kind,
+    title: node.title,
+    kindLabel: kindLabel(node.kind),
+    detail: node.locked
+      ? (node.action_label ?? 'Access required')
+      : [roleText(node.role), node.current ? 'You are here' : null].filter(Boolean).join(' · '),
+    openable: !node.locked || !!lockedAction(node, readerUrl),
+  }))
+  const edges: FlowEdgeSpec[] = map.edges.map((edge) => ({
+    from: edge.source,
+    to: edge.target,
+    ...(edge.kind === 'reference' || edge.kind === 'related'
+      ? { label: 'Link', reference: true }
+      : {}),
+  }))
+  const current = map.nodes.find((node) => node.current)?.id ?? null
+  const open = (id: string) => {
+    const node = map.nodes.find((n) => n.id === id)
+    if (!node) return
+    onClose()
+    if (!node.locked) {
+      router.history.push(hrefFor(node))
+      return
+    }
+    const action = lockedAction(node, readerUrl)
+    if (action) window.location.assign(action.href)
+  }
+  return (
+    <DialogShell
+      open
+      size="wide"
+      title={`Map of ${map.root.title}`}
+      onDismiss={onClose}
+      actions={null}
+    >
+      <>
+        {map.partial ? (
+          <Note tone="neutral">
+            This space is too large to show in full. It shows the part around this document.
+          </Note>
+        ) : null}
+        <Suspense fallback={<StateView state="loading" message="Drawing the map…" />}>
+          <FlowDiagram
+            label={`Map of ${map.root.title}`}
+            nodes={nodes}
+            edges={edges}
+            selectedId={current}
+            focusSelected="auto"
+            panOnDrag
+            onOpen={open}
+          />
+        </Suspense>
+      </>
+    </DialogShell>
+  )
+}
+
 export interface ContentsProps {
   api: ApiClient
   id: string
@@ -191,12 +272,11 @@ export interface ContentsEdit {
   footer?: ReactNode
 }
 
-function mapHref(url: string | null | undefined, path: string | null | undefined) {
-  if (!url || !path) return null
-  try {
-    return new URL(path, url).toString()
-  } catch {
-    return null
+export function pagesQuery(api: ApiClient, id: string) {
+  return {
+    queryKey: DETAIL_KEYS.contentsPages(id),
+    queryFn: () => artifactDetailApi(api).pages(id),
+    staleTime: 60_000,
   }
 }
 
@@ -214,6 +294,7 @@ export function Contents({
   spaces: spacesOn = true,
 }: ContentsProps) {
   const client = artifactDetailApi(api)
+  const [mapOpen, setMapOpen] = useState(false)
   const pageHref = (target?: string) => {
     const params = new URLSearchParams(window.location.search)
     for (const key of ['page', 'page_version', 'version', 'q', 'edit']) params.delete(key)
@@ -249,11 +330,7 @@ export function Contents({
     retry: false,
   })
   const useMap = !!root && !map.isError
-  const pages = useQuery({
-    queryKey: [...DETAIL_KEYS.detail(id), 'contents-pages'],
-    queryFn: () => client.pages(id),
-    enabled: !useMap,
-  })
+  const pages = useQuery({ ...pagesQuery(api, id), enabled: !useMap })
 
   const editable = (item: ContentsItem, page: string | null): ContentsItem =>
     edit
@@ -281,17 +358,19 @@ export function Contents({
 
   if (useMap) {
     if (map.isPending) return <StateView state="loading" message="Loading the space…" />
-    const full = mapHref(url, map.data.map_url)
     return (
       <>
         <ContentsTree
           label="Space contents"
           items={treeFromMap(map.data, url, decorate)}
           notice={map.data.partial ? 'This space is too large to show in full here.' : undefined}
-          link={full ? { label: 'Open full map', href: full, external: true } : undefined}
+          link={{ label: 'Open map', onSelect: () => setMapOpen(true) }}
           onNavigate={edit?.navigate}
           footer={edit?.footer}
         />
+        {mapOpen && (
+          <SpaceMapDialog map={map.data} readerUrl={url} onClose={() => setMapOpen(false)} />
+        )}
       </>
     )
   }

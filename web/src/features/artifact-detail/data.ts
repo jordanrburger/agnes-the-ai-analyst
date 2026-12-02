@@ -13,7 +13,7 @@ export const DATA_MODES: readonly { value: DataMode; title: string; description:
     value: 'shared',
     title: 'Same data for everyone',
     description:
-      'Runs under a technical account an admin set up. Everyone who can open the artifact sees the same numbers.',
+      'Runs under a service account an admin set up. Everyone who can open the artifact sees the same numbers.',
   },
   {
     value: 'viewer',
@@ -52,9 +52,9 @@ export function dataBody(form: DataForm, panel: DataPanel): DataSettingsUpdate {
   if (form.mode === 'shared') {
     if ((panel.backing_accounts ?? []).length === 0)
       throw new Error(
-        'No technical account is available yet — ask an admin to allow one for artifacts.',
+        'No service account is available yet — ask an admin to allow one for artifacts.',
       )
-    if (!form.account) throw new Error('Choose the technical account the numbers are fetched with.')
+    if (!form.account) throw new Error('Choose the service account the numbers are fetched with.')
     body.data_identity_user_id = form.account
   }
   return body

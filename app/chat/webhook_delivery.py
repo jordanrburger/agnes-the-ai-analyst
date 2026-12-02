@@ -300,6 +300,18 @@ def post_signed_once(
     return _post_status_to_pinned_ip(url, secret, pinned_ip, payload, extra_headers, timeout_s=timeout_s)
 
 
+def post_signed_for_answer(
+    url: str,
+    secret: str,
+    payload: dict,
+    timeout_s: float | None = None,
+) -> tuple[int, bytes]:
+    pinned_ip = validate_and_resolve(url)
+    answer = bytearray()
+    status = _post_status_to_pinned_ip(url, secret, pinned_ip, payload, None, timeout_s, answer)
+    return status, bytes(answer)
+
+
 def _post_status_to_pinned_ip(
     url: str,
     secret: str,
@@ -307,6 +319,7 @@ def _post_status_to_pinned_ip(
     payload: dict,
     extra_headers: dict[str, str] | None = None,
     timeout_s: float | None = None,
+    body_sink: bytearray | None = None,
 ) -> int:
     """Connect to ``pinned_ip`` directly (never the hostname — see the
     module docstring's C10) with the original ``Host`` header and TLS SNI,
@@ -353,6 +366,8 @@ def _post_status_to_pinned_ip(
             status = resp.status_code
             read = 0
             for chunk in resp.iter_bytes():
+                if body_sink is not None:
+                    body_sink.extend(chunk[: _MAX_RESPONSE_BYTES_READ - len(body_sink)])
                 read += len(chunk)
                 if read >= _MAX_RESPONSE_BYTES_READ:
                     break

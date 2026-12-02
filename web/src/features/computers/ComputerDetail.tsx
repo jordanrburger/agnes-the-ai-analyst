@@ -31,7 +31,7 @@ import {
   screenProbeKey,
   useTeach,
 } from './api'
-import { ComputerScreen } from './ComputerScreen'
+import { ComputerScreen, useScreenPick } from './ComputerScreen'
 import { FilesSection } from './FilesSection'
 import { HandRequestCard } from './HandRequestCard'
 import { LoginsSection } from './LoginsSection'
@@ -48,6 +48,7 @@ import {
   LEAD_OTHER,
   NO_BROWSER_HEADING,
   NO_BROWSER_NOTE,
+  OWNER_DISPLAY,
   computerStatus,
   handControl,
   hasNoBrowser,
@@ -64,12 +65,16 @@ export function ComputerDetail({
   computers,
   backHref,
   fromHref,
+  addSite,
+  onAddSiteDone,
   onRemoved,
 }: {
   id: string
   computers: Computer[]
   backHref: string | undefined
   fromHref?: string
+  addSite?: string
+  onAddSiteDone?: () => void
   onRemoved: () => void
 }) {
   const client = useQueryClient()
@@ -78,6 +83,7 @@ export function ComputerDetail({
   const hibernate = useHibernateComputer()
   const hand = useHand()
   const teach = useTeach()
+  const pick = useScreenPick(query.data)
   const [saving, setSaving] = useState(false)
   const [confirming, setConfirming] = useState<Confirming>(null)
   const [picking, setPicking] = useState(false)
@@ -199,6 +205,11 @@ export function ComputerDetail({
                         ) : null}
                         <Button
                           disabled={teach.start.isPending}
+                          disabledReason={
+                            computer.held_screen
+                              ? "Teaching records your own screen. Hand the agent's screen back first."
+                              : undefined
+                          }
                           onClick={() => teach.start.mutate(computer)}
                         >
                           Teach a task
@@ -220,7 +231,12 @@ export function ComputerDetail({
                       <Button
                         disabled={hand.take.isPending}
                         disabledReason={control.disabledReason}
-                        onClick={() => hand.take.mutate(computer)}
+                        onClick={() =>
+                          hand.take.mutate({
+                            id: computer.id,
+                            display: pick.shown?.display ?? OWNER_DISPLAY,
+                          })
+                        }
                       >
                         {hand.take.isPending ? 'Taking control…' : 'Take control'}
                       </Button>
@@ -276,7 +292,7 @@ export function ComputerDetail({
                     )
                   }
                 />
-                <ComputerScreen computer={computer} />
+                <ComputerScreen computer={computer} pick={pick} />
               </>
             ),
           },
@@ -302,7 +318,9 @@ export function ComputerDetail({
             title: 'Allowed sites',
             meta: 'The sites the browser may open. Empty means any site.',
             hidden: !computer.browser,
-            body: computer.browser ? <SitesSection computer={computer} /> : null,
+            body: computer.browser ? (
+              <SitesSection computer={computer} prefill={addSite} onPrefillDone={onAddSiteDone} />
+            ) : null,
           },
           {
             id: 'agents',

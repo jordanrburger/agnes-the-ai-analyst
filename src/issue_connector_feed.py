@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
-from src.issue_answer_hold import answer_first_on
+from src.issue_answer_hold import OUTCOME_REPORTER_RESOLVED
 from src.issue_connectors import (
     FEED_SCAN_LIMIT,
     PENDING_COMMENTS_MAX,
@@ -12,11 +13,15 @@ from src.issue_connectors import (
     SEQUENCE_BATCH,
     withheld_from_connectors,
 )
+from src.service_accounts import is_person
 
 AUTHOR_KINDS = {"reporter": "reporter", "participant": "participant", "admin": "staff", "support": "support"}
+SUPPORT_TRACKER_NAME = "Support tracker"
 MAINTENANCE_SEQUENCE_ROUNDS = 20
 THREAD_REQUESTS_MAX = 100
 ANSWER_REQUESTS_MAX = 100
+
+logger = logging.getLogger(__name__)
 
 
 def _repo() -> Any:
@@ -68,6 +73,9 @@ class Responders:
             self._groups[responder_id] = responder, members
         return self._groups[responder_id]
 
+    def tracker_name(self) -> str:
+        return next((r.name for r in self._load().responders if r.kind == "support_tracker"), SUPPORT_TRACKER_NAME)
+
     def view(self, responder_id: str | None, kind: str | None, report: Mapping[str, Any]) -> dict[str, Any] | None:
         if responder_id is None:
             return None
@@ -79,6 +87,28 @@ class Responders:
             view["people"], view["people_more"] = responder_people(responder, report, members)
         return view
 
+    def routes_to(self, report: Mapping[str, Any]) -> dict[str, Any] | None:
+        responder_id, kind = report["responder_id"], report["responder_kind"]
+        if responder_id is None:
+            return None
+        from app.services.issue_responders import answer_redirect
+
+        try:
+            redirect = answer_redirect(self._load(), responder_id, kind, report)
+        except Exception:
+            logger.warning("issue %s: could not tell where an escalation goes", report["id"], exc_info=True)
+            return None
+        if redirect is not None:
+            responder_id, kind = redirect[0].id, redirect[0].kind
+        return self.view(responder_id, kind, report)
+
+    def reporter(self, report: Mapping[str, Any]) -> dict[str, Any]:
+        reporter = {"name": report["reporter_name"]}
+        account = {"email": report["reporter_email"], "kind": report["reporter_kind"]}
+        if self._people and account["email"] and is_person(account):
+            reporter["email"] = account["email"]
+        return reporter
+
 
 def _responder_fields(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
     responder = responders.view(row["responder_id"], row["responder_kind"], row)
@@ -87,16 +117,51 @@ def _responder_fields(row: Mapping[str, Any], responders: Responders) -> dict[st
     return {"responder": responder, "answer": None}
 
 
-def _request_data(row: Mapping[str, Any]) -> dict[str, Any]:
-    return {"title": row["title"], "body": row["body"], "reporter": {"name": row["reporter_name"]}}
+def _request_data(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
+    return {"title": row["title"], "body": row["body"], "reporter": responders.reporter(row)}
+
+
+def _thread_request_data(row: Mapping[str, Any], responders: Responders, base_url: str) -> dict[str, Any]:
+    from app.services.issue_notifier import report_context, report_links
+
+    return {
+        **_request_data(row, responders),
+        **report_context(row),
+        **report_links(row, public_base_url=base_url),
+    }
 
 
 def _answer_data(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
     return {
-        **_request_data(row),
+        **_request_data(row, responders),
         "responder": responders.view(row["responder_id"], row["responder_kind"], row),
+        "routes_to": responders.routes_to(row),
         "answer_by": row["answer_by"],
     }
+
+
+def _resolver(report: Mapping[str, Any], responders: Responders) -> dict[str, Any] | None:
+    if report["status"] != "resolved":
+        return None
+    outcome = report["hold_resolved_outcome"]
+    if outcome is not None:
+        if outcome != OUTCOME_REPORTER_RESOLVED:
+            return None
+        if report["reply_kind"] is None:
+            return {"name": report["reporter_name"], "kind": "reporter", "reporter": True}
+        return {
+            "name": report["reply_name"],
+            "kind": report["reply_kind"],
+            "reporter": report["reply_kind"] == "reporter",
+        }
+    if report["resolved_by"]:
+        name = report["resolver_name"] or report["resolved_by"]
+        return {"name": name, "kind": "staff", "reporter": bool(report["resolver_is_reporter"])}
+    if report["external_resolved_by"]:
+        return {"name": report["external_resolved_by"], "kind": "support", "reporter": False}
+    if report["external_key"]:
+        return {"name": responders.tracker_name(), "kind": "support", "reporter": False}
+    return None
 
 
 def _event_data(
@@ -104,21 +169,44 @@ def _event_data(
     report: Mapping[str, Any],
     comments: Mapping[str, Mapping[str, Any]],
     responders: Responders,
+    base_url: str,
 ) -> dict[str, Any] | None:
     kind, data = candidate["kind"], candidate["data"] or {}
     if kind == "comment.created":
         comment = comments.get(str(data.get("comment_id")))
         return None if comment is None or comment["delivered"] else comment_view(comment)
     if kind == "status.changed":
-        note = report["resolution_note"] if data.get("to") == "resolved" else None
-        return {"from": data.get("from"), "to": data.get("to"), "note": note}
+        resolved = data.get("to") == "resolved"
+        return {
+            "from": data.get("from"),
+            "to": data.get("to"),
+            "note": report["resolution_note"] if resolved else None,
+            "by": _resolver(report, responders) if resolved else None,
+        }
     if kind == "responder.changed":
-        return {"responder": responders.view(data.get("to_responder_id"), data.get("to_responder_kind"), report)}
+        return {
+            "responder": responders.view(data.get("to_responder_id"), data.get("to_responder_kind"), report),
+            "move": candidate["move"],
+        }
     if kind == "thread.requested":
-        return _request_data(report)
-    if kind == "answer.requested" and report["hold_state"] == "answering" and answer_first_on():
+        return _thread_request_data(report, responders, base_url)
+    if kind == "answer.requested" and report["hold_state"] == "answering":
         return _answer_data(report, responders)
     return None
+
+
+def duplicate_originals(
+    connector_id: str, issue_ids: list[str], base_url: str
+) -> dict[str, tuple[Any, dict[str, Any]]]:
+    found = _repo().duplicate_originals(connector_id, issue_ids)
+    return {
+        issue_id: (
+            row["marked_at"],
+            {"number": row["number"], "title": row["title"], "url": report_url(base_url, row["id"])},
+        )
+        for issue_id, row in found.items()
+        if not withheld_from_connectors(row)
+    }
 
 
 def sequence() -> int:
@@ -170,7 +258,7 @@ def read_page(
         report = reports.get(candidate["issue_id"])
         if report is None or withheld_from_connectors(report):
             continue
-        data = _event_data(candidate, report, comments, responders)
+        data = _event_data(candidate, report, comments, responders, base_url)
         if data is None:
             continue
         events.append(
@@ -183,6 +271,12 @@ def read_page(
                 "data": data,
             }
         )
+    resolved = [e for e in events if e["type"] == "status.changed" and e["data"]["to"] == "resolved"]
+    originals = duplicate_originals(connector_id, [e["report"]["id"] for e in resolved], base_url)
+    for event in resolved:
+        found = originals.get(event["report"]["id"])
+        if found is not None and event["occurred_at"] >= found[0]:
+            event["data"]["duplicate_of"] = dict(found[1])
     if after < repo.feed_bounds()[0]:
         raise CursorExpired
     more = (
@@ -191,7 +285,7 @@ def read_page(
     return events, cursor, more
 
 
-def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str, Any]], bool]:
+def thread_requests(connector_id: str, *, base_url: str, responders: Responders) -> tuple[list[dict[str, Any]], bool]:
     sequence_backlog()
     rows = _repo().pending_thread_requests(
         connector_id, limit=THREAD_REQUESTS_MAX + 1, resolved_within_days=RETENTION_DAYS
@@ -207,7 +301,7 @@ def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str,
                 "status": row["status"],
                 "url": report_url(base_url, row["issue_id"]),
             },
-            "data": _request_data(row),
+            "data": _thread_request_data(row, responders, base_url),
         }
         for row in rows[:THREAD_REQUESTS_MAX]
         if not withheld_from_connectors(row)
@@ -216,8 +310,6 @@ def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str,
 
 
 def answer_requests(connector_id: str, *, base_url: str, responders: Responders) -> tuple[list[dict[str, Any]], bool]:
-    if not answer_first_on():
-        return [], False
     rows = _repo().pending_answer_requests(connector_id, limit=ANSWER_REQUESTS_MAX + 1)
     requests = [
         {

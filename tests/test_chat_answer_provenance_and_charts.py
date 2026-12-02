@@ -292,8 +292,10 @@ def test_the_server_rendered_default_gives_true_chart_guidance_on_a_laptop():
 @pytest.mark.parametrize(
     "heading",
     [
+        pytest.param("Say what you checked, and never save a guess", id="checked-facts"),
         pytest.param("Say where every number came from", id="say-where"),
         pytest.param("Numbers that come from a dashboard or an app", id="dashboard-figure"),
+        pytest.param("Dashboards and reports — an artifact, not an app", id="artifact-not-app"),
     ],
 )
 def test_raw_template_section_does_not_drift(heading):
@@ -1018,10 +1020,10 @@ def test_the_sandbox_image_keeps_every_upper_bound_pyproject_sets():
         )
 
 
-def test_the_file_and_tell_line_renders_only_while_the_switch_is_on(monkeypatch):
-    from app import switches
+def test_the_file_and_tell_line_renders_only_on_postgres(monkeypatch):
+    from src import claude_md
 
+    monkeypatch.setattr(claude_md, "_cant_answer_reports_available", lambda: False)
     assert "report_cant_answer" not in _rendered_server_default_claude_md(is_sandbox=True)
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
+    monkeypatch.setattr(claude_md, "_cant_answer_reports_available", lambda: True)
     assert "report_cant_answer" in _rendered_server_default_claude_md(is_sandbox=True)

@@ -1,6 +1,6 @@
 # field-errors-at-the-field
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** An error about one field, from the browser's checks or from the server, shows next to that field; a message for the whole form is only for an error that belongs to no field.
 
@@ -17,7 +17,7 @@
 
 **Known gaps:**
 
-- 8 files are `debt`, each a form that shows server errors in one message.
+- No file is `debt`: the last seven forms moved to `placeErrors` (TEAG-3055), and the ceiling is 0.
 - The guard is a heuristic per file: a form whose fields and request live in different files is not seen, and a file passes once it uses `placeErrors` for one of its forms. Review covers the rest.
 - Focus does not move to the first field in error on submit, in `FormPage` or in hand-built forms; that is a later step.
 - A server refusal with a free-text detail and no code or field cannot be placed, so it stays a form-level message until its endpoint returns a code.

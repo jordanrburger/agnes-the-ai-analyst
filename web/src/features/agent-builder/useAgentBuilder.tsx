@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { flashToast, toast } from '../../patterns/toast'
+import { fetchAgentDetail } from '../agents-list/agentQueries'
 import { agentBuilderApi } from './api'
 import { toolsetKey } from './useIngredients'
 import {
@@ -11,6 +12,7 @@ import {
   displayName,
   isShared,
   newAgent,
+  parseAgent,
   readyBlocker,
   saveErrorText,
   savedToastText,
@@ -41,7 +43,7 @@ export interface BuilderOptions {
 
 export type BuilderLoad =
   | { kind: 'loading' }
-  | { kind: 'failed'; message: string }
+  | { kind: 'failed'; error: unknown; refetch: () => unknown }
   | { kind: 'ready'; agent: BuilderAgent; row: IndexRow | null; context: PageContext }
 
 const LIST_SEARCH_KEY = 'agnes.agents.listSearch'
@@ -97,7 +99,7 @@ export function useAgentBuilder(
   })
   const loaded = useQuery({
     queryKey: ['agent-builder', 'agent', openId],
-    queryFn: () => client.agent(openId ?? ''),
+    queryFn: async () => parseAgent(await fetchAgentDetail(queryClient, api, openId ?? '')),
     enabled: !!openId,
     retry: false,
   })
@@ -312,7 +314,16 @@ export function useAgentBuilder(
   const leaving = toAdminInventory || bounce || !!agent?.is_default
   const failure = context.error ?? loaded.error ?? (openId ? row.error : null)
   const load: BuilderLoad = failure
-    ? { kind: 'failed', message: failText(failure) }
+    ? {
+        kind: 'failed',
+        error: failure,
+        refetch: () =>
+          Promise.all([
+            ...(context.isError ? [context.refetch()] : []),
+            ...(openId && loaded.isError ? [loaded.refetch()] : []),
+            ...(openId && row.isError ? [row.refetch()] : []),
+          ]),
+      }
     : agent &&
         context.data &&
         !leaving &&

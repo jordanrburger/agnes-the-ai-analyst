@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.read_scope import get_read_scope
+from src.ingest.spreadsheet import XLSX_TYPING_NOTE_KEY
 from src.sharepoint_access.scope import ReadScope
 
 router = APIRouter(prefix="/api/library/collections", tags=["library"])
@@ -23,6 +24,7 @@ class CollectionPageFile(BaseModel):
     size_bytes: int | None = None
     size_label: str
     processing_status: str
+    typing_note: str | None = None
     reason: str | None = None
     bundle_children: int | None = None
     bundle_indexed: int | None = None
@@ -63,6 +65,7 @@ class CollectionPageResponse(BaseModel):
     files_total_all: int
     files_indexed_total: int
     single_file: CollectionPageFile | None = None
+    is_folder: bool = False
     opens_as_file: bool = False
     files: list[CollectionPageFile]
     files_total: int
@@ -157,6 +160,7 @@ def _file_out(collection: dict, f: dict) -> CollectionPageFile:
         size_label=humanbytes(f.get("size_bytes") or 0, 1),
         processing_status=status,
         reason=reason,
+        typing_note=detail.get(XLSX_TYPING_NOTE_KEY),
         bundle_children=int(detail.get("children", 0)) if bundle else None,
         bundle_indexed=int(detail.get("indexed", 0)) if bundle else None,
         from_archive=bool(f.get("parent_file_id")) and not bundle,
@@ -182,6 +186,7 @@ def _page_out(state: dict[str, Any]) -> CollectionPageResponse:
         files_total_all=state["files_total_all"],
         files_indexed_total=state["files_indexed_total"],
         single_file=_file_out(col, single) if single else None,
+        is_folder=state["is_folder"],
         opens_as_file=bool(state.get("opens_as_file")),
         files=files,
         files_total=state["files_total"],

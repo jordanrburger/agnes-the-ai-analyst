@@ -150,7 +150,7 @@ def started_no_later_than(record: TurnRecord, reference: datetime) -> bool:
     """True when ``record``'s turn indisputably started at or before
     ``reference`` — the rule two callers apply for different reasons: the
     broker refuses to attribute a late completion to a turn that started
-    AFTER the completion began (finding A — an overlapping co-driver turn
+    AFTER the completion began (finding A — an overlapping turn
     must not steal a call that was not its own), and memory provenance
     refuses to stamp a turn that started after the write it would be
     labelling (finding B). A missing or malformed ``started_at`` makes the

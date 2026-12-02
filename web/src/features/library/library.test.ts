@@ -17,7 +17,7 @@ import { ApiError } from '../../api/errors'
 import { libraryApi } from './api'
 import { dropKind, dragOf } from './drag'
 import { discardDraft, readDrafts } from './drafts'
-import { buildFacets } from './facets'
+import { buildFacets, matchesTerm } from './facets'
 import { entry, row, SECTION } from './fixtures'
 import { applyFacets } from '../../patterns/facets'
 import {
@@ -110,7 +110,7 @@ describe('library list state', () => {
 })
 
 describe('library display names and owners', () => {
-  it('shows readable names for skill slugs and one wording for the organization', () => {
+  it('shows readable names for stored files and slugs and one wording for the organization', () => {
     expect(humanize('sql-reviewer')).toBe('SQL reviewer')
     expect(humanize('renewal-prep')).toBe('Renewal prep')
     expect(
@@ -124,15 +124,12 @@ describe('library display names and owners', () => {
       ),
     ).toBe('ARR bridge explainer')
     expect(displayName(entry('b', {}, { name: 'q3-board-pack' }))).toBe('q3-board-pack')
-    expect(
-      displayName(
-        entry(
-          'c',
-          { type_label: 'Image', added_iso: '' },
-          { name: '8bc844fd-679b-4259-8a60-e783c216b3d4-20261022-005932-1.png' },
-        ),
-      ),
-    ).toMatch(/^Image uploaded /)
+    const name = '8bc844fd-679b-4259-8a60-e783c216b3d4-20261022-005932-1.png'
+    const file = entry('stored', { type_label: 'Image', match_terms: 'Image uploaded' }, { name })
+    expect(displayName(file)).toMatch(/^Image uploaded .+/)
+    expect(matchesTerm(file, 'image uploaded')).toBe(true)
+    expect(matchesTerm(file, name)).toBe(true)
+    expect(matchesTerm(file, displayName(file))).toBe(false)
     expect(ownerLine(entry('a', { ownership: 'shared_with_me' }), 'Your workspace')).toBe(
       'Your organization',
     )
@@ -169,12 +166,21 @@ describe('library display names and owners', () => {
       'Admin',
     ])
     expect(labels('library', false)).toEqual(['Upload files'])
-    expect(labels('plugins')).toEqual(['Build a skill', 'Build a plugin', 'Connect a tool'])
+    expect(labels('plugins')).toEqual([
+      'Build a skill',
+      'Build a plugin',
+      'Upload a skill or plugin',
+      'Connect a tool',
+    ])
     const tab = (view: ViewId, admin = true) => {
       const action = addMenu(page(admin), () => {}, 'plugins', view)
       return action && !('menu' in action) ? action.label : action
     }
-    expect(tab('skills')).toBe('Build a skill')
+    const skills = addMenu(page(true), () => {}, 'plugins', 'skills')
+    expect(skills && 'menu' in skills && skills.menu.map((item) => item.label)).toEqual([
+      'Build a skill',
+      'Upload a skill or plugin',
+    ])
     expect(tab('plugins')).toBe('Build a plugin')
     expect(tab('connections')).toBe('Connect a tool')
     expect(tab('connections', false)).toBeUndefined()

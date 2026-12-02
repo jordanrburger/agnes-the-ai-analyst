@@ -13,9 +13,10 @@ pytestmark = pytest.mark.pg_only
 
 SIGNED_IN = "src_crm"
 OTHER_TEAM = "src_payroll"
+TOKEN_TWIN = "src_crm_token"
 
 
-def _source(source_id: str, *members: str) -> str:
+def _source(source_id: str, *members: str, auth_method: str = "oauth", url: str | None = None) -> str:
     from src.repositories import (
         mcp_source_oauth_clients_repo,
         mcp_sources_repo,
@@ -29,8 +30,8 @@ def _source(source_id: str, *members: str) -> str:
         id=source_id,
         name=source_id.removeprefix("src_"),
         transport="http",
-        url=f"https://{source_id}.example.com/mcp",
-        auth_method="oauth",
+        url=url or f"https://{source_id}.example.com/mcp",
+        auth_method=auth_method,
         scope="per_user",
     )
     tool_registry_repo().upsert(
@@ -108,6 +109,9 @@ def test_the_agent_offers_the_next_step_for_each_case(world):
     connect = _card(world, session, source_id=SIGNED_IN)
     assert connect["kind"] == "connect" and connect["attach"] is True
     assert parse_qs(urlparse(connect["href"]).query) == {"origin": ["chat"], "session": [session.id]}
+    _source(TOKEN_TWIN, "owner1", auth_method="bearer", url=f"https://{SIGNED_IN}.example.com/mcp")
+    token = _card(world, session, source_id=TOKEN_TWIN)
+    assert (token["kind"], token["redirect"], token["oauth_setup_href"]) == ("connect", False, None)
     assert _card(world, session, service="payroll")["kind"] == "request_access"
     unknown = _card(world, session, service="Notion")
     assert (unknown["kind"], unknown["admin"], unknown["href"]) == ("not_registered", False, "/admin/mcp-sources")
@@ -231,3 +235,95 @@ def test_an_access_request_reaches_the_admins_and_approval_lets_the_person_conne
     )
     assert refused.status_code == 409
     assert not grants_access(OTHER_TEAM, users_repo().get_by_id("grantee1"))
+
+
+def test_an_admin_sees_in_the_browser_what_their_chat_can_use_and_lets_themselves_in(world, monkeypatch):
+    from app.services.mcp_member_access import set_member_access
+    from src.repositories import user_groups_repo, users_repo
+
+    monkeypatch.setenv("AGNES_CHAT_PROVIDER", "docker")
+    session = _live_turn(world, email=users_repo().get_by_id("admin1")["email"], user_id="admin1")
+    admin = _auth(world.admin)
+
+    def in_browser() -> dict:
+        response = world.client.get(
+            "/api/v1/chat-connections/card", params={"source_id": SIGNED_IN, "session": session.id}, headers=admin
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    from app.auth.elevation import ELEVATION_COOKIE, PAUSED
+
+    def in_paused_browser() -> dict:
+        return world.client.get(
+            "/api/v1/chat-connections/card",
+            params={"source_id": SIGNED_IN, "session": session.id},
+            headers={**admin, "Cookie": f"{ELEVATION_COOKIE}={PAUSED}"},
+        ).json()
+
+    not_set_up = in_browser()
+    setup = f"/admin/mcp-sources/{SIGNED_IN}"
+    assert (not_set_up["kind"], not_set_up["admin"], not_set_up["href"]) == ("setup_needed", True, setup)
+    assert _card(world, session, source_id=SIGNED_IN) == not_set_up
+    paused = in_paused_browser()
+    assert (paused["kind"], paused["admin"], paused["href"]) == ("setup_needed", False, "/settings/access#admin-mode")
+    listed = world.client.get("/api/v1/chat-connections", params={"session": session.id}, headers=admin).json()
+    assert listed["can_register"] is True
+    assert {c["source_id"]: c["state"] for c in listed["connections"]}[SIGNED_IN] == "no_access"
+
+    crm_team = user_groups_repo().get_by_name(f"team-{SIGNED_IN}")["id"]
+    set_member_access(SIGNED_IN, group_ids=[crm_team], allow_writes=False, actor_id="admin1")
+    assert (in_browser()["kind"], in_browser()["admin"], in_browser()["href"]) == ("request_access", True, None)
+    in_chat = _card(world, session, source_id=SIGNED_IN)
+    assert (in_chat["kind"], in_chat["admin"]) == ("request_access", False)
+    paused = in_paused_browser()
+    assert (paused["kind"], paused["admin"]) == ("request_access", False)
+    filed = world.client.post(
+        "/api/v1/connection-access-requests", json={"source_id": SIGNED_IN, "session_id": session.id}, headers=admin
+    )
+    assert filed.status_code == 201, filed.text
+    approved = world.client.patch(
+        f"/api/admin/connection-access-requests/{filed.json()['id']}", json={"decision": "approve"}, headers=admin
+    )
+    assert approved.status_code == 200, approved.text
+    assert in_browser()["kind"] == "connect"
+    _source(TOKEN_TWIN, "admin1", auth_method="bearer", url=f"https://{SIGNED_IN}.example.com/mcp")
+    token = world.client.get(
+        "/api/v1/chat-connections/card", params={"source_id": TOKEN_TWIN, "session": session.id}, headers=admin
+    ).json()
+    assert (token["kind"], token["redirect"], token["oauth_setup_href"]) == ("connect", False, setup)
+
+
+def test_the_owner_attaches_a_connection_from_a_terminal_but_no_connector_or_agent_run_can(world):
+    from src.repositories import agents_repo
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    world.flags["agent_surface_parity"] = True
+    made = world.client.post(
+        "/auth/tokens", headers=_auth(world.owner), json={"name": "cli", "expires_in_days": 5, "surface": "stack"}
+    )
+    terminal = _auth(made.json()["token"])
+    target = f"/api/v1/chat-connections/{SIGNED_IN}/agent"
+    agent = {"agent": world.agent_id}
+
+    listed = world.client.get("/api/v1/chat-connections", headers=terminal, params=agent)
+    assert listed.status_code == 200, listed.text
+    assert {c["source_id"]: c["attached"] for c in listed.json()["connections"]}[SIGNED_IN] is False
+    connector = _auth(mint_mcp_oauth_token("owner1", "owner@test.com"))
+    assert world.client.put(target, headers=connector, params=agent).status_code == 403
+    assert world.client.put(target, headers=_agent_credential(_live_turn(world)), params=agent).status_code == 403
+    assert world.client.put(target, headers=terminal, params=agent).status_code == 200
+    assert SIGNED_IN in {row["item_id"] for row in agents_repo().get_scope(world.agent_id)}
+    assert world.client.delete(target, headers=terminal, params=agent).status_code == 204
+
+
+def test_without_the_parity_switch_a_terminal_cannot_attach_by_agent(world):
+    made = world.client.post(
+        "/auth/tokens", headers=_auth(world.owner), json={"name": "cli", "expires_in_days": 5, "surface": "stack"}
+    )
+    put = world.client.put(
+        f"/api/v1/chat-connections/{SIGNED_IN}/agent",
+        headers=_auth(made.json()["token"]),
+        params={"agent": world.agent_id},
+    )
+    assert put.status_code == 403

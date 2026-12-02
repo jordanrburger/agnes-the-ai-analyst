@@ -10,7 +10,14 @@ from typing import Any
 
 from src.job_priority import PERSON_STARTED
 from src.workflows.actions.common import digest_of
-from src.workflows.approvals import approval_ttl, person_user_id
+from src.workflows.approvals import (
+    approval_ttl,
+    decision_fingerprint,
+    person_binding_label,
+    person_user_id,
+    replayed_decision,
+)
+from src.workflows.dsl import RUN_STARTER
 from src.workflows.engine.evaluate import output_problems, reject_unstorable
 from src.workflows.engine.executors import (
     AuthorityVerdict,
@@ -22,8 +29,9 @@ from src.workflows.engine.executors import (
     StepWaiting,
     registry,
 )
-from src.workflows.errors import InvalidAnswer, NotEligible
+from src.workflows.errors import InvalidAnswer, NotEligible, TaskClosed
 from src.workflows.shorthand import ShorthandError, compile_shorthand
+from src.workflows.task_parts import parts_fit
 
 logger = logging.getLogger(__name__)
 
@@ -69,13 +77,28 @@ def answer_schema_of(body: Mapping[str, Any]) -> dict[str, Any] | None:
 def assignee_for(ctx: StepContext) -> tuple[str | None, str | None]:
     if ctx.mode == "test":
         return (ctx.initiator_user_id or ctx.owner_user_id), None
-    match = _HUMAN_REF.match(str(ctx.body.get("human") or ""))
+    human = str(ctx.body.get("human") or "")
+    if human == RUN_STARTER:
+        if _started_by_person(ctx.initiator_user_id):
+            return ctx.initiator_user_id, None
+        fallback = ctx.body.get("fallback")
+        if fallback is None:
+            return ctx.owner_user_id, None
+        human = str(fallback)
+    match = _HUMAN_REF.match(human)
     if match is None:
         return None, "the human step does not name a person binding"
     user_id = person_user_id(ctx, match.group(1))
     if user_id is None:
-        return None, f"the person binding {match.group(1)!r} names nobody Agnes knows"
+        return None, f"the person binding {person_binding_label(ctx, match.group(1))} names nobody Agnes knows"
     return user_id, None
+
+
+def _started_by_person(user_id: str | None) -> bool:
+    from src.repositories import users_repo
+    from src.service_accounts import is_person
+
+    return user_id is not None and is_person(users_repo().get_by_id(user_id))
 
 
 def _person_is_active(user_id: str) -> bool:
@@ -124,6 +147,7 @@ class HumanStepExecutor:
         expires = _now() + approval_ttl()
         if ctx.deadline_at is not None and ctx.deadline_at < expires:
             expires = ctx.deadline_at
+        parts = ctx.resolved.get("task_parts")
         row, _ = repo.open(
             root_run_id=ctx.root_run_id,
             run_id=ctx.run_id,
@@ -132,6 +156,7 @@ class HumanStepExecutor:
             assignee_user_id=assignee,
             authority_epoch=ctx.authority_epoch,
             task=text,
+            task_parts=parts if parts_fit(parts, MAX_TASK_CHARS) else None,
             output_schema=schema,
             schema_digest=digest_of(schema),
             expires_at=expires,
@@ -150,7 +175,11 @@ class HumanStepExecutor:
             state = "expired"
         if state == "open":
             notify_assignee(ctx, task)
-            return StepWaiting("human", detail={"task_id": task["id"], "expires_at": task["expires_at"].isoformat()})
+            return StepWaiting(
+                "human",
+                resume_at=task["expires_at"],
+                detail={"task_id": task["id"], "expires_at": task["expires_at"].isoformat()},
+            )
         return StepFailed(error=f"the task was {state} before anyone answered it")
 
     def confirm_stopped(self, ctx: StepContext) -> bool:
@@ -166,15 +195,17 @@ class HumanStepExecutor:
 
 
 def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
+    from src.workflows.approvals import notice_context
     from src.workflows.notify import deliver
 
     label = " (test run)" if ctx.mode == "test" else ""
+    context = notice_context(getattr(ctx, "artifact_id", None), task["step_name"])
     if not deliver(
         task["assignee_user_id"],
         {
             "kind": TASK_KIND,
             "title": f"A workflow step waits for your answer{label}",
-            "body": f"Step {task['step_name']}",
+            "body": context or f"Step {humanise_step(str(task['step_name']))}",
             "url": f"/workflow-tasks/{task['id']}",
             "event_key": f"workflow-task:{task['id']}:open",
             "target_type": TASK_TARGET,
@@ -199,6 +230,7 @@ def item_view(row: Mapping[str, Any], workflow_title: str | None = None) -> dict
         "run_id": row["run_id"],
         "step": row["step_name"],
         "task": row["task"],
+        "task_parts": row.get("task_parts"),
         "answer_schema": compile_shorthand(row["output_schema"]),
         "test_run": row.get("run_mode") == "test",
         "expires_at": row["expires_at"],
@@ -209,13 +241,15 @@ def item_view(row: Mapping[str, Any], workflow_title: str | None = None) -> dict
 def list_pending(
     user_id: str, limit: int = 100, artifact_id: str | None = None, q: str | None = None
 ) -> list[dict[str, Any]]:
-    from src.repositories import workflow_human_tasks_repo
+    from src.repositories import artifacts_repo, workflow_human_tasks_repo
 
     terms = fold(q or "").split()
     rows = workflow_human_tasks_repo().pending_for_user(user_id, _now(), MAX_PENDING, artifact_id)
     if terms:
         rows = [r for r in rows if all(t in fold(f"{humanise_step(r['step_name'])} {r['task']}") for t in terms)]
-    return [item_view(r) for r in rows[:limit]]
+    rows = rows[:limit]
+    artifacts = artifacts_repo().get_many(sorted({str(r["artifact_id"]) for r in rows if r.get("artifact_id")}))
+    return [item_view(r, (artifacts.get(str(r.get("artifact_id"))) or {}).get("title")) for r in rows]
 
 
 def fold(text: str) -> str:
@@ -253,7 +287,7 @@ def answer_problems(task: Mapping[str, Any], answer: Any) -> list[str]:
     return output_problems(task["output_schema"], answer)
 
 
-def answer_task(*, task_id: str, user_id: str, answer: Any) -> dict[str, Any]:
+def answer_task(*, task_id: str, user_id: str, answer: Any, idempotency_key: str | None = None) -> dict[str, Any]:
     from src.repositories import workflow_human_tasks_repo
 
     repo = workflow_human_tasks_repo()
@@ -263,7 +297,22 @@ def answer_task(*, task_id: str, user_id: str, answer: Any) -> dict[str, Any]:
         if problems:
             raise InvalidAnswer("the answer does not fit: " + "; ".join(problems[:3]))
 
-    row = repo.answer(task_id, user_id=user_id, answer=answer, now=_now(), check=check)
+    fingerprint = decision_fingerprint(answer)
+    try:
+        row = repo.answer(
+            task_id,
+            user_id=user_id,
+            answer=answer,
+            now=_now(),
+            check=check,
+            idempotency_key=idempotency_key,
+            idempotency_fingerprint=fingerprint,
+        )
+    except TaskClosed:
+        replay = replayed_decision(repo.get(task_id), user_id, idempotency_key, fingerprint, "answered_by_user_id")
+        if replay is None:
+            raise
+        return {**replay, "state": "answered"}
     wake_run(row["root_run_id"])
     resolve_notices([row["id"]], "Answered")
     return row

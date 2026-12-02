@@ -5,7 +5,7 @@ JSON. The server now derives a ``preview`` for every ``artifact_*`` tool call
 parked on an approval — the artifact's title and reader link resolved AS THE
 SESSION'S USER (never trusted from the model's arguments), the comment /
 version text bounded, and the kind of write — in ONE place both providers
-(native runner and kai engine) pass through: ``ChatManager._pump_frames``.
+(the native runner) passes through: ``ChatManager._pump_frames``.
 """
 
 from __future__ import annotations
@@ -139,7 +139,7 @@ def test_the_engine_provider_names_the_host_server_the_preview_expects():
     pins, so the two cannot drift apart silently."""
     from app.chat import tool_approvals
 
-    assert ap.ENGINE_MCP_SERVER == tool_approvals.KAI_HOST_MCP_SERVER == "host"
+    assert ap.ENGINE_MCP_SERVER == tool_approvals.HOST_MCP_SERVER == "host"
     assert ap.AGNES_MCP_SERVER == tool_approvals.AGNES_MCP_SERVER == "agnes"
     assert ap.FOUNDATION_MCP_SERVER == tool_approvals.FOUNDATION_MCP_SERVER == "agnes-foundation"
 
@@ -511,7 +511,7 @@ def test_lookup_principal_resolves_the_sessions_effective_identity(monkeypatch):
         return sentinel
 
     monkeypatch.setattr("app.chat.session_identity.content_principal", _content_principal)
-    session = SimpleNamespace(id="chat_1", agent_id="ag_1", is_co_session=False)
+    session = SimpleNamespace(id="chat_1", agent_id="ag_1")
     assert ap.lookup_principal(session, "o@x") is sentinel
     assert calls == [(session, {"id": "u-9", "email": "o@x"})]
 
@@ -562,21 +562,6 @@ def test_a_scoped_agent_session_cannot_preview_what_only_its_owner_can_read(monk
     # The owner themself (a solo session) reads it as before.
     solo = ap.build_artifact_preview("mcp__agnes__artifact_comment", args, {"id": USER["id"], "email": USER["email"]})
     assert solo["readable"] is True
-
-
-def test_a_co_session_cannot_preview_outside_its_intersection(monkeypatch):
-    from app.auth.session_principal import SessionPrincipal
-
-    owned = {**ARTIFACT, "owner_user_id": USER["id"]}
-    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(owned))
-    principal = SessionPrincipal(
-        session_id="chat_1",
-        participant_user_ids=[USER["id"], "u-2"],
-        participant_emails=[USER["email"], "b@example.com"],
-        intersection={"artifact": frozenset()},
-    )
-    preview = ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"]}, principal)
-    assert preview["readable"] is False and preview["artifact_title"] is None and preview["version"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -650,84 +635,6 @@ def test_native_gate_puts_the_arguments_on_the_request(tmp_path):
         assert req["arguments"] == {"artifact_id": "a1", "body": "Hi"}
         gate.resolve(req["request_id"], "deny")
         await task
-
-    asyncio.run(_run())
-
-
-def test_engine_provider_puts_the_arguments_on_the_request():
-    from tests.test_kai_engine_provider import (
-        FakeEngine,
-        KaiEngineProvider,
-        _gated_call_turn,
-        _mint_factory,
-        _send,
-        _spawn,
-    )
-
-    async def _run():
-        engine = FakeEngine()
-        engine.turns = [
-            _gated_call_turn(
-                "call-a", "mcp__agnes__artifact_comment", {"artifact_id": "a1", "body": "Hi"}, asyncio.Event()
-            )
-        ]
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
-        handle = await _spawn(provider)
-        await _send(handle, {"type": "user_msg", "text": "hi"})
-        while True:
-            frame = json.loads(await handle.stdout.readline())
-            if frame.get("type") == "approval_request":
-                break
-        await handle.kill()
-        assert frame["arguments"] == {"artifact_id": "a1", "body": "Hi"}
-
-    asyncio.run(_run())
-
-
-def test_pump_tells_the_engine_provider_apart_by_its_credentials_flag(tmp_path, readable, monkeypatch):
-    """The kai engine names the host server ``host``; the manager passes
-    ``engine=True`` exactly when the provider provides its own credentials —
-    the same test ``_maybe_auto_allow`` uses for session grants."""
-    from app.chat.manager import Surface
-    from tests.chat_fakes import FakeWS
-    from tests.test_chat_manager import _attach_fake_live_with_fake_handle
-
-    seen: list[bool] = []
-    real = ap.attach_artifact_preview
-
-    def _spy(frame, user, *, engine=False):
-        seen.append(engine)
-        return real(frame, user, engine=engine)
-
-    monkeypatch.setattr(ap, "lookup_principal", lambda session, email: USER)
-    monkeypatch.setattr(ap, "attach_artifact_preview", _spy)
-    mgr = _manager(tmp_path)
-    mgr._provider.provides_own_credentials = True
-
-    async def _run():
-        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-        ws = FakeWS()
-        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", ws)
-        pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
-        live.handle.emit(
-            {
-                "type": "approval_request",
-                "request_id": "call-e",
-                "tool": "mcp__host__artifact_comment",
-                "command": "{}",
-                "reason": "engine",
-                "timeout_seconds": 300,
-                "arguments": {"artifact_id": ARTIFACT["id"], "body": "Hello"},
-            }
-        )
-        assert await _wait_until(lambda: bool(live.pending_approvals))
-        pump.cancel()
-        try:
-            await pump
-        except asyncio.CancelledError:
-            pass
-        assert seen == [True]
-        assert live.pending_approvals["call-e"]["preview"]["kind"] == "comment"
 
     asyncio.run(_run())
 
@@ -880,7 +787,7 @@ def test_pump_skips_the_identity_lookups_for_non_artifact_tools(tmp_path, monkey
         except asyncio.CancelledError:
             pass
         card = live.pending_approvals["appr-b"]
-        assert "arguments" not in card and "preview" not in card and card["reason"] == "hook asked"
+        assert "arguments" not in card and card["preview"]["tool"] == "Bash" and card["reason"] == "hook asked"
         assert calls == [], "no identity lookup for a Bash approval"
 
     asyncio.run(_run())
@@ -2009,16 +1916,11 @@ def test_the_writing_style_is_previewed_as_inherited_replaced_or_cleared(monkeyp
     assert any("writing" in r or "content_system" in r for r in wrong["refusals"])
 
 
-def _plain_card(tmp_path, monkeypatch, *, enabled: bool, frame: dict) -> dict:
-    from app import switches
+def _plain_card(tmp_path, frame: dict) -> dict:
     from app.chat.manager import Surface
     from tests.chat_fakes import FakeWS
     from tests.test_chat_manager import _attach_fake_live_with_fake_handle
 
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: enabled if name == "plain_approval_cards" else real(name)
-    )
     tmp_path.mkdir(parents=True, exist_ok=True)
     mgr = _manager(tmp_path)
     result: dict = {}
@@ -2053,8 +1955,6 @@ def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monke
     long_text = "Q3 numbers are in.\n" + "x" * 400
     card = _plain_card(
         tmp_path,
-        monkeypatch,
-        enabled=True,
         frame={
             "tool": "mcp__agnes__slack.send_message",
             "command": json.dumps({"channel": "#sales", "text": long_text}),
@@ -2069,8 +1969,6 @@ def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monke
 
     bash = _plain_card(
         tmp_path / "bash",
-        monkeypatch,
-        enabled=True,
         frame={
             "tool": "Bash",
             "command": "echo done\nrm -rf /data/scratch",
@@ -2133,8 +2031,60 @@ def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
         {"name": "Load", "private_key": "PEM", "ssh_key": "K", "key": "k", "apiKeyValue": "AKV"},
     )
     assert "AKV" not in str(keyed) and "PEM" not in str(keyed) and "“K”" not in str(keyed)
+    from app.chat.approval_plain import attach_plain_preview
+
+    described = {"command": "agnes query x; rm -rf /data", "description": "Count the rows"}
+    cut, whole = {"tool": "Bash", "command_cut": True}, {"tool": "Bash"}
+    attach_plain_preview(cut, described)
+    attach_plain_preview(whole, described)
+    assert "Count the rows" not in str(cut["preview"]) and "Count the rows" in str(whole["preview"])
     spoofed = build_plain_preview("mcp__other__Bash", {"command": "ls"})
     assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash in Other."
+
+
+def test_every_first_party_tool_has_a_plain_wording_whose_placeholders_are_its_arguments():
+    import re
+
+    from app.api import mcp_http
+    from app.api.mcp.foundation_tools import RETIRED_TOOL_ALIASES
+    from app.chat.approval_actions import ACTIONS
+    from app.chat.approval_phrases import PHRASES, VARIANTS
+    from app.chat.approval_plain import AGNES_WORDINGS
+
+    tools = {t.name: set(t.input_schema.get("properties", {})) for t in asyncio.run(mcp_http.mcp.list_tools())}
+    worded = set(ACTIONS) | set(ap._KINDS) | set(AGNES_WORDINGS) | set(PHRASES) | set(RETIRED_TOOL_ALIASES)
+    assert not sorted(set(tools) - worded), "give each new tool a sentence in app/chat/approval_phrases.py"
+    assert not sorted(set(PHRASES) - set(tools)), "a phrase names a tool that no longer exists"
+    variants = [(name, text) for name, options in VARIANTS.items() for _, text, _ in options]
+    assert all(flag in tools[name] for name, options in VARIANTS.items() for flags, _, _ in options for flag in flags)
+    for name, template in [*PHRASES.items(), *variants]:
+        keys = set(re.findall(r"\{(\w+)", template))
+        assert keys <= tools[name], f"{name}: {sorted(keys - tools[name])} are not its arguments"
+        assert not re.search(r"[_`]|\b(slug|uuid|id|mcp|api)\b", re.sub(r"\{[^}]*\}", "", template), re.I), name
+
+
+def test_the_sentence_names_the_agent_and_never_shows_an_opaque_id(seeded_app):
+    from app.chat.approval_plain import build_plain_preview
+    from src.repositories import agents_repo
+
+    def said(arguments, **kwargs):
+        preview = build_plain_preview("mcp__agnes-foundation__agent_conversation_get", arguments, **kwargs)
+        return "".join(part["text"] for part in preview["sentence"]) + " ".join(preview["notes"])
+
+    uuid = "1786ec84-1e38-5018-bec0-903106cf9e8f"
+    assert said({"agent": uuid}) == "Read your conversation with an agent."
+    agents_repo().create(id=uuid, owner_user_id="admin1", name="Testovací agent", slug="testovaci")
+    assert said({"agent": uuid}, user_email="admin@test.com") == "Read your conversation with “Testovací agent”."
+    assert said({"agent": uuid}, user_email="analyst@test.com") == "Read your conversation with an agent."
+
+    def destructive(arguments):
+        return build_plain_preview("mcp__agnes-foundation__admin_data_apps_gc", arguments)["destructive"]
+
+    assert destructive({"delete": True}) and not destructive({}), "the flag follows the call's mode"
+    trashed = build_plain_preview("mcp__agnes-foundation__data_app_trash", {"slug": "sales"})
+    assert trashed["destructive"], "the operation decides, not the first word of its sentence"
+    unset = build_plain_preview("mcp__agnes-foundation__data_app_secret_unset", {"slug": "sales", "name": "TOKEN"})
+    assert unset["destructive"]
 
 
 def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_app):
@@ -2154,8 +2104,3 @@ def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_a
     preview = build_plain_preview("mcp__agnes-foundation__send_message", {"chat_id": "42", "text": "hi"})
     sentence = "".join(part["text"] for part in preview["sentence"])
     assert sentence.startswith("Send a Telegram message to 42")
-
-
-def test_plain_sentences_stay_off_while_the_switch_is_off(tmp_path, monkeypatch):
-    card = _plain_card(tmp_path, monkeypatch, enabled=False, frame={"tool": "Bash", "command": "ls"})
-    assert "preview" not in card

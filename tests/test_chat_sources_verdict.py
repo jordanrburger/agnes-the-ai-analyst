@@ -155,25 +155,23 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
 
     SOURCE = pathlib.Path(__file__).resolve().parents[1] / "app" / "chat" / "manager.py"
 
-    def _stamp_block(self) -> str:
+    def _method(self, name: str) -> str:
         src = self.SOURCE.read_text(encoding="utf-8")
-        i = src.index('if frame.get("type") == "assistant_message":')
-        # A READING window, not an assertion: it has to reach past the stamp
-        # into the buffer accumulation below it (`"tool_call"`), and the
-        # comments in between are load-bearing prose that grows. Sized with
-        # room rather than to the byte, so a paragraph added next to the
-        # stamp fails the invariant it breaks and not this slice. Bumped from
-        # 6000 for the prior-session tool history fold (TEAG-216), which
-        # reads `self._repo.list_messages` before the verdict is computed.
-        # Bumped again to 11000 for the artifact sources + conversation strip
-        # stamp (#2983) and its co-session identity note, which sit between
-        # the verdict and the fan-out. Bumped to 13000 for the fail-soft
-        # guard and the never-raw / always-stamped rules of #3017.
-        return src[i : i + 13000]
+        start = src.index(f"def {name}(")
+        end = re.search(r"\n    (?:async )?def ", src[start + 1 :])
+        return src[start : start + 1 + end.start()] if end else src[start:]
+
+    def _stamp_block(self) -> str:
+        return "\n".join(
+            self._method(name)
+            for name in ("_stamp_assistant_frame", "_stamp_assistant_sources", "_stamp_assistant_artifacts")
+        )
 
     def test_the_verdict_is_fed_from_the_turn_buffer(self):
-        block = self._stamp_block()
-        assert "live.turn_buffer" in block and '"tool_call"' in block, (
+        frame_stamp = self._method("_stamp_assistant_frame")
+        assert "build_message_parts(live.turn_buffer)" in frame_stamp
+        assert 'parts_to_tool_calls(frame["parts"])' in frame_stamp
+        assert '"tool_call"' in self._method("_pump_frames"), (
             "the verdict is computed against a field the runner never sets"
         )
 
@@ -216,10 +214,11 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
 
     def test_the_calls_are_attached_before_the_verdict_is_computed(self):
         """Order is the whole fix — a stamp computed first sees nothing."""
-        block = self._stamp_block()
-        assert block.index('frame["tool_calls"] =') < block.index('frame["sources"] ='), (
+        frame_stamp = self._method("_stamp_assistant_frame")
+        assert frame_stamp.index('frame["tool_calls"] =') < frame_stamp.index("self._stamp_assistant_sources"), (
             "tool_calls must be attached before sources_verdict reads them"
         )
+        assert 'frame["sources"] = sources_verdict(' in self._method("_stamp_assistant_sources")
 
     def test_the_same_calls_reach_the_persisted_message(self):
         """Otherwise a reload disagrees with the live turn."""
@@ -240,26 +239,35 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         500 rows of a long chat, nowhere near this turn — the fold would
         pull in ancient history and miss every turn that actually precedes
         this one."""
-        block = self._stamp_block()
+        block = self._method("_stamp_assistant_sources")
         assert "self._repo.list_recent_messages(live.chat_id)" in block, (
             "the live path must read this chat's RECENT prior messages before judging a citation, "
             "not the oldest slice `list_messages` would give a long chat"
         )
         assert "extend_tool_history(" in block, "one fold function, shared with the reload path"
-        assert block.index("self._repo.list_recent_messages(live.chat_id)") < block.index('frame["sources"] ='), (
-            "prior activity must be gathered before the verdict is computed, not after"
-        )
+        assert (
+            block.index("self._repo.list_recent_messages(live.chat_id)")
+            < block.index("extend_tool_history(")
+            < block.index('frame["sources"] =')
+        ), "prior activity must be gathered and folded in before the verdict is computed, not after"
 
     def test_artifact_sources_and_roles_are_stamped_after_the_verdict_and_before_the_fan_out(self):
         """#2983: the artifact chips and the conversation strip are derived
         from the same `parts` the verdict is judged on, resolved for the
         session owner, and stamped on the SAME frame before `_broadcast` —
         so every sink, and a later reload, see one answer."""
-        src = self.SOURCE.read_text(encoding="utf-8")
-        i = src.index('frame["sources"] = sources_verdict(')
-        j = src.index("await self._broadcast(live, frame)", i)
-        block = src[i:j]
-        assert 'attach_artifact_sources(\n' in block and "turn_parts,\n" in block and "cache=cache," in block
+        frame_stamp = self._method("_stamp_assistant_frame")
+        assert (
+            frame_stamp.index("self._stamp_assistant_sources")
+            < frame_stamp.index("_resolve_document_links_off_loop")
+            < frame_stamp.index("self._stamp_assistant_artifacts")
+        )
+        pump = self._method("_pump_frames")
+        assert pump.index("await self._stamp_assistant_frame(live, frame)") < pump.index(
+            "await self._broadcast(live, frame)"
+        )
+        block = self._method("_stamp_assistant_artifacts")
+        assert "attach_artifact_sources(\n" in block and "turn_parts,\n" in block and "cache=cache," in block
         assert "prior_parts=prior_parts" in block and "user_text=" in block
         assert 'frame["artifacts"] = conversation_artifacts(' in block
         assert "prior_parts" in block, "the strip is the whole conversation, not this turn alone"
@@ -270,7 +278,6 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         # `content_principal` answers the owner only for a plain solo
         # session, and an unresolvable identity delivers nothing.
         assert "content_principal(session_row, owner) if owner else None" in block
-        assert "is_co_session" not in block, "every narrowed session kind, not only co-sessions"
         assert "if identity is not None:" in block
         # review on #3017: the derivation must never raise out of the stamp —
         # a parsing bug costs the chips of one frame, never the answer.

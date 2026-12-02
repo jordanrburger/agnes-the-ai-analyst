@@ -1,4 +1,5 @@
 import type { components } from '../../../api/schema'
+import { withSearch } from '../../../patterns/listState'
 import { call, type ApiClient } from './client'
 
 export type FinanceMandate = components['schemas']['FinanceMandateView']
@@ -15,6 +16,7 @@ export interface MandateQuery {
   user?: string
   agent?: string
   mandate?: string
+  q?: string
 }
 
 export const mandatesKeys = {
@@ -28,6 +30,7 @@ export const mandatesKeys = {
       query.user ?? '',
       query.agent ?? '',
       query.mandate ?? '',
+      query.q ?? '',
     ] as const,
   page: (query: MandateQuery) =>
     [
@@ -38,6 +41,7 @@ export const mandatesKeys = {
       query.user ?? '',
       query.agent ?? '',
       query.mandate ?? '',
+      query.q ?? '',
     ] as const,
 }
 
@@ -53,6 +57,7 @@ export function mandatesApi(api: ApiClient) {
               ...(query.user ? { user_id: query.user } : {}),
               ...(query.agent ? { agent_id: query.agent } : {}),
               ...(query.mandate ? { mandate_id: query.mandate } : {}),
+              ...withSearch(query.q),
               ...(cursor ? { cursor } : {}),
             },
           },

@@ -42,7 +42,6 @@ _REFUSAL_STATUS = {
     "instructions_too_long": 409,
     "chat_session_not_found": 404,
     "chat_session_agent_mismatch": 409,
-    "chat_session_not_attachable": 409,
     "line_busy": 409,
 }
 _REFUSAL_MESSAGES = {
@@ -56,7 +55,6 @@ _REFUSAL_MESSAGES = {
     "instructions_too_long": "This agent's instructions are too long for a call.",
     "chat_session_not_found": "That chat does not exist or is not yours.",
     "chat_session_agent_mismatch": "That chat is with a different agent.",
-    "chat_session_not_attachable": "A call cannot join a chat that has other participants.",
     "line_busy": "The line is busy, try again in a few minutes.",
 }
 
@@ -101,7 +99,7 @@ def _refusal(exc: AdmissionRefused) -> JSONResponse:
         403: {"description": "agent_not_accessible, agent_owner_deactivated or instructions_not_accessible"},
         404: {"description": "chat_session_not_found"},
         409: {
-            "description": "line_busy, agent_voice_disabled, instructions_too_long, chat_session_agent_mismatch or chat_session_not_attachable"
+            "description": "line_busy, agent_voice_disabled, instructions_too_long or chat_session_agent_mismatch"
         },
         501: {"description": "requires_postgres_backend"},
         503: {"description": "voice_not_configured or instructions_unavailable"},

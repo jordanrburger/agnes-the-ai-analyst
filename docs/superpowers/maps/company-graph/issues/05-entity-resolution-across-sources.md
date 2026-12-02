@@ -104,3 +104,128 @@ removes it only when the row's node is also keyed by its name. Without that, opa
 list closes supplier splits only by merging across collections, which lowers what each persona can see. With reconcile alone, every
 supplier split is a former name, which an ontology alias closes and a current-name list doesn't. No run merged wrongly, but the test
 never put a namesake alone on the list, so it says nothing about safety.
+
+**Namesakes against registry-first (24 Nov, TEAG-2771).** This asks how often a list links an extracted name to the wrong row
+when a different entity with a similar name is on it. It ran on the adversarial Test B company
+(`outfitters_wide_adversarial/protocol.lock`, unchanged), synthetic data only, no LLM, with
+`python -m scripts.eval.wide_company registry-namesakes`.
+
+- **The list.** One list per type, built from the truth tables. Each row is an opaque row id and the entity's name. Every other
+  entity of the type is on the list too.
+- **Extracted nodes.** Each written form of the probed entity becomes one extracted node.
+- **Before.** The shipped resolver, `resolution_roots` with `match_keys` and the word-order key. Each row is a node keyed by its row
+  id and by its name, as on 12 Nov. The row id is an identifying attribute, so two rows never merge.
+- **After.** Registry-first, assembled from shipped calls, since main doesn't have it yet:
+  - #6833's `OrganisationIndex.in_entities` first, matching at `exact_core`;
+  - one row: the name attaches to that row;
+  - two or more rows: the name goes to review;
+  - no row: the shipped resolver, with the row nodes still in its input.
+- **False merge.** Any form of entity B ends up on entity A's row. Each planted pair counts twice, once in each direction.
+
+The intervals are 95% Wilson intervals over directed pairs. Every pair was written for this set, so n is small and the rates are
+not a sample of real names. The two directions of one planted pair often fail together (a legal-form pair merges both ways), so they
+are not independent and each interval is narrower than it should be.
+
+| Case | Pairs | Before | After | How "after" got there |
+|---|---|---|---|---|
+| A namesake alone on the list | 72 | 27 (27–49%) | 27 (27–49%) | 9 linked by the list, 21 merged into the row by a name rule (some pairs both) |
+| Both namesakes on the list | 72 | 0 (0–5%) | 3 (1.4–12%) | 3 linked by the list; 6 sent to review; 66 reached their own row |
+| A list row with the same `exact_core` | 9 | 9 | 9 (70–100%) | all 9 linked by the list |
+| Same core across types (supplier and store) | 3 | 3 | 3 | linked by the list, only if the store mention is typed as a supplier |
+
+What drives each number:
+
+- **A namesake alone on the list.** The list lookup adds no false merge here. It only moves 9 of the 27 from a name rule to the
+  list. The 27 come from the name rules joining an extracted name to a row node that carries its name:
+  - legal form only, 6 of 6;
+  - word order, 6 of 6 for organisations and 6 of 6 for products. A list row has a name and no SKU, so the SKU clash that keeps
+    two products apart among extracted nodes never fires against a row.
+  - initial only, 6 of 6. These are people, and ticket 06 keeps people off lists, so take them out: 21 of 54 (27–52%).
+  - reused former name, 3 of 6.
+- **Both namesakes on the list.** The two-row rule works for legal forms: those names went to review. All 3 false merges are a
+  renamed supplier. Its former name, "Drayford & Zippers Partners", is the current name of the other supplier's row. The list holds
+  only current names, so that one row matches, and the former name links to it.
+- **Same `exact_core`.** This is unsafe by construction: `exact_core` is what the list matches on, so a different company whose name
+  differs only by a legal form always links.
+- **Values.** Every merged pair has at least one attribute where the two entities disagree, so a merge puts wrong values on the
+  row's node:
+  - 27 of 27 alone on the list (country, employees, tier, team, price; certifications are left out because a person can hold several);
+  - 9 of 9 same core;
+  - 3 of 3 both on the list.
+
+How the list's `core_of` compares with the name rules, on 20 generated pairs per change (whole counts, so no interval):
+
+| Change between the two names | `core_of` collapses | List links (one-row list) | Name rules collapse |
+|---|---|---|---|
+| Legal form swapped (Co / Limited) | 20 | 20 | 20 |
+| Group, Holding or Holdings added | 20 | 20 | 0 |
+| "&" against "and" | 20 | 20 | 20 |
+| Upper case and a dotted legal form ("I.N.C.") | 20 | 20 | 0 |
+| One name a prefix of the other ("Stanwick", "Stanwick Yarns") | 0 | 0 | 0 |
+| Two words swapped | 0 | 0 | 0 |
+| Three words rotated | 0 | 0 | 20 |
+| Plural | 0 | 0 | 0 |
+| One letter different | 0 | 0 | 0 |
+| Core under 4 characters ("Sib Company", "Sib Inc") | 20 | 0, the row is dropped from the index | 20, after falling through |
+
+The list is looser than the name rules for "Group" or "Holdings" and for dotted forms. It is stricter for rotated words and for short
+cores.
+
+The rate that decides this is how often a real off-list name shares a core with a list row, and synthetic data can't give it.
+`core_collisions(rows)` in `scripts/eval/wide_company/registry_namesakes.py` counts, for any `(row_id, name)` rows:
+
+- cores held by two or more rows;
+- names that share a core with another name;
+- rows too short to index.
+
+On the synthetic supplier list it finds 3 shared cores over 6 names: the planted legal-form pairs. It hasn't been run on a real list.
+
+**Verdict.** Registry-first as specified is unsafe in two cases:
+
+- a list row with the same `exact_core` as a different entity;
+- an entity whose former name is another row's current name.
+
+In both, the list links to the wrong row. For a namesake alone on the list, the list adds nothing, but a row node that carries its
+name already draws 27 of 72 namesakes through the name rules. The resolver isn't changed here. CRM seeding (step 2 of TEAG-1871)
+should first know the real collision rate from `core_collisions`, and should decide whether a list row can hold identifying values
+or former names.
+
+**Guards before CRM seeding (25 Nov, TEAG-2877).** The verdict above led to a build card, TEAG-2877, planned with the Knowledge
+Graph Coordinator, which cleared the plan on 24 Nov. It changes no ruling above.
+
+- **Text mentions.** A mention whose legal form differs from its row's is not linked. It goes to the organisation review's existing
+  ambiguous list with the reason "legal form differs".
+  - The check applies only when both names carry a legal form and the forms differ.
+  - A name that differs only by group, holding or holdings counts as a differing form. Today "Acme Yarns Group" links to an
+    "Acme Yarns s.r.o." row.
+  - A bare "Acme Yarns" still links, and so does "Acme Yarns Inc" against a row named plain "Acme Yarns". A one-word name
+    follows the shipped rule: it links when the word has a capital inside it, such as "HubSpot", or when a capitalised legal
+    form follows it, so "Acme Ltd" and "Acme Group" link today.
+- **Merge proposals for extracted organisations** get one of three marks:
+  - "conflict": a row value disagrees with the node's;
+  - "unchecked": the row has no values to compare;
+  - "legal form differs".
+
+  A proposal whose row agrees on every value it holds and on the legal form gets no mark and stays one-click. "conflict" and
+  "legal form differs" lose the one-click apply. "unchecked" keeps it, as every proposal has it today.
+- **One optional setting** names extra columns of the list: `graph.organisation_list_columns`, with `aliases`, `country`, `domain`
+  and `registration_id`. Unset behaves exactly as today. Aliases become extra names of their row, so a reused former name matches
+  two rows and goes to review.
+- **Products stay off lists.**
+- **A rollout switch of its own,** off by default. No migration is expected.
+
+Not in it: automatic attach for extracted nodes (that needs a new ruling), feeding the list into extraction prompts (an LLM change,
+paid to measure), and switching on `graph_record_organisations` anywhere.
+
+**Ruling (Jordan, 25 Nov): the optional setting is accepted.** It is one key, not four, after his 12 Nov objection to another
+setting, and an instance that leaves it unset behaves as before.
+
+**The real collision rate comes first.** Before `graph_record_organisations` goes on for internal, the Knowledge Graph Coordinator
+runs a free, read-only count on an instance with a list configured:
+
+- rows sharing a core (`core_collisions`);
+- proposed merges that differ from their row by legal form or group/holdings;
+- text links whose name differs from the row's, with a hand-checked sample.
+
+Jordan rules on the switch once he has that number. As of 25 Nov no instance with a list and a review the coordinator can read had
+been found; internal gave it no admin read on 21 Nov.

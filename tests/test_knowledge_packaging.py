@@ -54,7 +54,7 @@ def _list_chunk_batch_fake(chunks):
     the real repo method honors (see src/repositories/corpus_chunks.py)."""
     ordered = sorted(chunks, key=lambda c: str(c.get("id") or ""))
 
-    def _fake(corpus_id, *, after_id, limit):
+    def _fake(corpus_id, *, after_id, limit, **_):
         page = [c for c in ordered if after_id is None or str(c["id"]) > str(after_id)]
         return page[:limit]
 
@@ -103,6 +103,26 @@ def test_build_artifact_writes_chunks_filename_and_meta(tmp_path):
     assert meta["kind"] == "chunks" and meta["corpus_id"] == "col_a"
     assert meta["format_version"] == "1"
     assert not list(artifacts_dir().glob("*.tmp"))  # atomic promotion, no debris
+
+
+def test_build_artifact_follows_the_active_embedding_model(monkeypatch):
+    from src.knowledge_packaging import artifacts_dir, build_artifact
+
+    monkeypatch.setattr("src.knowledge_packaging.embedding_dimension", lambda: 1024)
+    monkeypatch.setattr("src.knowledge_packaging.embedding_model_name", lambda: "BAAI/bge-m3")
+    chunks = [dict(CHUNKS[0], embedding=[0.1] * 1024), dict(CHUNKS[1], embedding=[0.1] * 384)]
+    p1, p2, p3 = _patched(chunks)
+    with p1, p2, p3:
+        build_artifact("col_a")
+    con = duckdb.connect(str(artifacts_dir() / "col_a.duckdb"), read_only=True)
+    try:
+        rows = con.execute("SELECT embedding FROM chunks ORDER BY ordinal").fetchall()
+        meta = dict(con.execute("SELECT key, value FROM artifact_meta").fetchall())
+    finally:
+        con.close()
+    assert len(rows[0][0]) == 1024
+    assert rows[1][0] is None
+    assert (meta["embed_dim"], meta["embed_model"]) == ("1024", "BAAI/bge-m3")
 
 
 def test_build_artifact_pages_through_chunks_in_bounded_batches(tmp_path):
@@ -175,7 +195,7 @@ def test_pass_skips_a_corpus_over_the_chunk_cap_and_withdraws_its_artifact():
     calls: list[str] = []
     paged = _list_chunk_batch_fake(CHUNKS)
 
-    def counting(corpus_id, *, after_id, limit):
+    def counting(corpus_id, *, after_id, limit, **_):
         calls.append(corpus_id)
         return paged(corpus_id, after_id=after_id, limit=limit)
 
@@ -184,7 +204,7 @@ def test_pass_skips_a_corpus_over_the_chunk_cap_and_withdraws_its_artifact():
         patch("src.knowledge_packaging._list_chunk_batch", counting),
         patch("src.knowledge_packaging._list_files", lambda cid: list(FILES)),
         patch("src.knowledge_packaging._list_corpora", lambda: list(CORPORA)),
-        patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)),
+        patch("src.knowledge_packaging._count_chunks", lambda cid, **_: len(CHUNKS)),
         patch("src.knowledge_packaging.max_chunks", lambda: cap["n"]),
     ):
         first = run_packaging_pass()
@@ -200,7 +220,7 @@ def test_pass_skips_a_corpus_over_the_chunk_cap_and_withdraws_its_artifact():
     assert not (artifacts_dir() / "col_a.duckdb").exists()
     entry = load_state()["col_a"]
     assert entry["skipped_reason"] == "too_large"
-    assert entry["chunks"] == len(CHUNKS)
+    assert entry["chunks_at_least"] == len(CHUNKS)
     assert "md5" not in entry
     assert calls == []
 
@@ -213,7 +233,7 @@ def test_a_corpus_back_under_the_cap_is_built_again():
         patch("src.knowledge_packaging._list_chunk_batch", _list_chunk_batch_fake(CHUNKS)),
         patch("src.knowledge_packaging._list_files", lambda cid: list(FILES)),
         patch("src.knowledge_packaging._list_corpora", lambda: list(CORPORA)),
-        patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)),
+        patch("src.knowledge_packaging._count_chunks", lambda cid, **_: len(CHUNKS)),
         patch("src.knowledge_packaging.max_chunks", lambda: cap["n"]),
     ):
         assert run_packaging_pass()["skipped_too_large"] == ["col_a"]
@@ -232,7 +252,7 @@ def test_an_artifact_over_the_byte_cap_is_withdrawn_after_the_build():
         patch("src.knowledge_packaging._list_chunk_batch", _list_chunk_batch_fake(CHUNKS)),
         patch("src.knowledge_packaging._list_files", lambda cid: list(FILES)),
         patch("src.knowledge_packaging._list_corpora", lambda: list(CORPORA)),
-        patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)),
+        patch("src.knowledge_packaging._count_chunks", lambda cid, **_: len(CHUNKS)),
         patch("src.knowledge_packaging._MAX_ARTIFACT_BYTES", 10),
     ):
         summary = run_packaging_pass()
@@ -260,7 +280,7 @@ def test_an_artifact_withdrawn_for_size_is_not_rebuilt_while_the_corpus_is_uncha
         patch("src.knowledge_packaging._list_chunk_batch", _list_chunk_batch_fake(CHUNKS)),
         patch("src.knowledge_packaging._list_files", lambda cid: list(FILES)),
         patch("src.knowledge_packaging._list_corpora", lambda: list(CORPORA)),
-        patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)),
+        patch("src.knowledge_packaging._count_chunks", lambda cid, **_: len(CHUNKS)),
         patch("src.knowledge_packaging._MAX_ARTIFACT_BYTES", 10),
         patch("src.knowledge_packaging.build_artifact", counting_build),
     ):
@@ -277,7 +297,7 @@ def test_a_pre_existing_oversized_artifact_is_withdrawn_on_the_next_pass():
     from src.knowledge_packaging import artifacts_dir, load_state, run_packaging_pass
 
     p1, p2, p3 = _patched()
-    with p1, p2, p3, patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)):
+    with p1, p2, p3, patch("src.knowledge_packaging._count_chunks", lambda cid, **_: len(CHUNKS)):
         assert run_packaging_pass()["built"] == ["col_a"]
         assert (artifacts_dir() / "col_a.duckdb").exists()
         with patch("src.knowledge_packaging._MAX_ARTIFACT_BYTES", 10):
@@ -352,3 +372,18 @@ class TestDeadline:
         state = load_state()
         assert "col_a" in state  # checkpointed despite the interruption
         assert (artifacts_dir() / "col_a.duckdb").exists()
+
+
+def test_the_fingerprint_flips_when_a_vector_of_another_length_is_replaced(monkeypatch):
+    from src.knowledge_packaging import corpus_fingerprint
+
+    monkeypatch.setattr("src.knowledge_packaging.embedding_dimension", lambda: 1024)
+    old = [dict(CHUNKS[1], embedding=[0.1] * 384)]
+    new = [dict(CHUNKS[1], embedding=[0.1] * 1024)]
+    prints = []
+    for chunks in (old, new):
+        p1, p2, p3 = _patched(chunks)
+        with p1, p2, p3:
+            prints.append(corpus_fingerprint("col_a"))
+
+    assert prints[0] != prints[1]

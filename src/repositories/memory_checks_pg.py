@@ -831,6 +831,24 @@ class MemoryChecksPgRepository:
                 )
             )
 
+    def proposal_evaluation_mean_cost(
+        self, *, since: datetime, exclude_reason: str, reader: MemoryReader
+    ) -> float | None:
+        reader.require_organisation()
+        evaluations, attempts = self._evaluations, self._attempts
+        stmt = sa.select(sa.func.avg(evaluations.c.cost_usd)).where(
+            evaluations.c.proposal_id.is_not(None),
+            evaluations.c.trigger != "recheck",
+            evaluations.c.status != EVALUATION_RUNNING,
+            evaluations.c.finished_at >= since,
+            evaluations.c.reason.is_distinct_from(exclude_reason),
+            evaluations.c.cost_usd > 0,
+            sa.exists().where(attempts.c.evaluation_id == evaluations.c.id),
+        )
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt).scalar()
+        return float(value) if value is not None else None
+
     def settle_costs_from_ledger(self, *, finished_since: datetime, finished_before: datetime) -> int:
         attempts = sa.text(
             "UPDATE memory_check_attempts a SET cost_usd = l.cost FROM ("

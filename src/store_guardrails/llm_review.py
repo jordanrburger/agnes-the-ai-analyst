@@ -6,7 +6,7 @@ the result. The model tier is configurable per-instance via
 ``guardrails.review_model`` (Haiku / Sonnet / Opus) — see
 ``app/instance_config.get_guardrails_review_model``.
 
-Cost cap: single-shot, MAX_REVIEW_BYTES content payload, max_tokens
+Cost cap: single-shot, ``guardrails.review_max_bytes`` content payload, max_tokens
 budget tuned for the schema. Retries inside the extractor handle
 transient errors; a hard timeout (configured at the connector level)
 bounds wall-clock cost.
@@ -14,6 +14,8 @@ bounds wall-clock cost.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 from collections.abc import Iterable
@@ -28,6 +30,7 @@ from connectors.llm.exceptions import (
     LLMError,
 )
 from connectors.llm.factory import MODEL_TIERS, _load_ai_config_or_none, create_vertex_extractor, vertex_config_or_none
+from src.llm_context_windows import context_window
 from src.llm_pricing import known_model, resolve_price
 from src.observability import llm_context
 
@@ -35,8 +38,6 @@ from .content_check import component_descriptions
 from .prompts import (
     GATES_JSON_SCHEMA,
     GATES_SYSTEM_PROMPT,
-    REVIEW_JSON_SCHEMA,
-    SYSTEM_PROMPT,
     _ranked_text_files,
     build_review_payload,
 )
@@ -51,6 +52,9 @@ logger = logging.getLogger(__name__)
 # Haiku/Sonnet — output cost is negligible compared to the cost of a
 # truncated verdict pinning the submission in `review_error`.
 MAX_RESPONSE_TOKENS = 6000
+_PROMPT_OVERHEAD_TOKENS = 10_000
+_UNKNOWN_CONTEXT_TOKENS = 200_000
+_BYTES_PER_TOKEN = 3
 
 GATE_SECURITY = "security"
 GATE_SIZE = "size"
@@ -64,12 +68,6 @@ _QUOTED = re.compile(
     r"\"([^\"]{20,300})\"|\u201c([^\u201d]{20,300})\u201d|`([^`]{20,300})`|(?<!\w)['\u2018]([^\n]{20,300}?)['\u2019](?!\w)"
 )
 _MAX_HINT_CHARS = 1000
-
-
-def review_gates_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("store_review_gates"))
 
 
 _PURPOSE_MAX_CHARS = 240
@@ -88,12 +86,12 @@ def _named(tool_name: str, text: str) -> bool:
     return re.search(rf"`{escaped}`|(?<![A-Za-z0-9_]){escaped}\(", text) is not None
 
 
-def platform_tools_named(plugin_dir: Path) -> list[tuple[str, str]]:
+def platform_tools_named(plugin_dir: Path, *, budget: int) -> list[tuple[str, str]]:
     try:
         from app.api import mcp_http
         from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-        files, _ = _ranked_text_files(plugin_dir)
+        files, _ = _ranked_text_files(plugin_dir, max_file_bytes=budget)
         text = "\n".join(body for _, body in files)
         manager = mcp_http.mcp._tool_manager
         named: list[tuple[str, str]] = []
@@ -130,39 +128,75 @@ def review_bundle(
     in the admin UI. On success ``error`` is None and the schema fields
     are populated by the model.
     """
-    large = review_gates_enabled()
+    user_payload, coverage, first_model, second_model = _routed_payload(
+        plugin_dir, type_=type_, name=name, version=version, description=description, model=model
+    )
+    review = partial(
+        _review_once,
+        user_payload,
+        coverage=coverage,
+        api_key=api_key,
+        label=f"{type_}/{name}@{version}",
+        review_model=first_model,
+    )
+    verdict = review(model=first_model, purpose="llm_review")
+    if verdict.get("error") or GATE_SECURITY not in verdict["blocked_by"]:
+        return verdict
+    second = review(model=second_model, purpose="llm_review_second_opinion")
+    first_opinion = {key: verdict.get(key) for key in ("reviewed_by_model", "risk_level", "summary", "findings")}
+    if second.get("error"):
+        return {**verdict, "second_opinion": {"model": second_model, "error": second["error"]}}
+    return {**second, "review_model": first_model, "first_opinion": first_opinion}
+
+
+def review_fingerprint(
+    plugin_dir: Path,
+    *,
+    type_: str,
+    name: str,
+    version: str,
+    description: str | None,
+    model: str,
+) -> str:
+    user_payload, coverage, first_model, second_model = _routed_payload(
+        plugin_dir, type_=type_, name=name, version=version, description=description, model=model
+    )
+    asked = json.dumps(
+        [GATES_SYSTEM_PROMPT, GATES_JSON_SCHEMA, first_model, second_model, user_payload, coverage],
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(asked.encode()).hexdigest()
+
+
+def _routed_payload(
+    plugin_dir: Path, *, type_: str, name: str, version: str, description: str | None, model: str
+) -> tuple[str, dict[str, Any], str, str]:
+    enabled = routing.routing_enabled()
+    ai_config = _load_ai_config_or_none()
+    first_model = routing.resolve_route(
+        "store_guardrails", "llm_review", ai_config=ai_config, legacy_model=model, enabled=enabled
+    ).model
+    second_model = _second_review_model(first_model, model, ai_config, enabled=enabled)
+    budget = review_budget(first_model, second_model)
     user_payload, coverage = build_review_payload(
         plugin_dir,
         type_=type_,
         name=name,
         version=version,
         description=description,
-        large=large,
-        platform_tools=platform_tools_named(plugin_dir),
+        platform_tools=platform_tools_named(plugin_dir, budget=budget),
+        budget=budget,
     )
-    enabled = routing.routing_enabled()
-    ai_config = _load_ai_config_or_none()
-    first_model = routing.resolve_route(
-        "store_guardrails", "llm_review", ai_config=ai_config, legacy_model=model, enabled=enabled
-    ).model
-    review = partial(
-        _review_once,
-        user_payload,
-        coverage=coverage,
-        large=large,
-        api_key=api_key,
-        label=f"{type_}/{name}@{version}",
-        review_model=first_model,
-    )
-    verdict = review(model=first_model, purpose="llm_review")
-    if not large or verdict.get("error") or GATE_SECURITY not in verdict["blocked_by"]:
-        return verdict
-    second_model = _second_review_model(first_model, model, ai_config, enabled=enabled)
-    second = review(model=second_model, purpose="llm_review_second_opinion")
-    first_opinion = {key: verdict.get(key) for key in ("reviewed_by_model", "risk_level", "summary", "findings")}
-    if second.get("error"):
-        return {**verdict, "second_opinion": {"model": second_model, "error": second["error"]}}
-    return {**second, "review_model": first_model, "first_opinion": first_opinion}
+    return user_payload, coverage, first_model, second_model
+
+
+def review_budget(*models: str) -> int:
+    from app.instance_config import get_guardrails_review_max_bytes
+
+    context = min(context_window(model) or _UNKNOWN_CONTEXT_TOKENS for model in models)
+    fits = (context - MAX_RESPONSE_TOKENS - _PROMPT_OVERHEAD_TOKENS) * _BYTES_PER_TOKEN
+    return min(get_guardrails_review_max_bytes(), fits)
 
 
 def second_opinion_route(ai_config: dict | None, *, enabled: bool) -> routing.RouteDecision:
@@ -230,7 +264,6 @@ def _review_once(
     user_payload: str,
     *,
     coverage: dict[str, Any],
-    large: bool,
     api_key: str,
     model: str,
     purpose: str,
@@ -256,9 +289,9 @@ def _review_once(
         with llm_context(workload="store_guardrails", purpose=purpose):
             result = extractor.extract_json(
                 prompt=user_payload,
-                system=GATES_SYSTEM_PROMPT if large else SYSTEM_PROMPT,
+                system=GATES_SYSTEM_PROMPT,
                 max_tokens=MAX_RESPONSE_TOKENS,
-                json_schema=GATES_JSON_SCHEMA if large else REVIEW_JSON_SCHEMA,
+                json_schema=GATES_JSON_SCHEMA,
                 schema_name="store_guardrails_review",
             )
     except LLMError as e:
@@ -326,11 +359,10 @@ def _review_once(
         "reviewed_by_model": model,
         "error": None,
     }
-    if large:
-        verdict["coverage"] = coverage
-        verdict["review_rules"] = REVIEW_RULES_GATES
-        verdict["review_model"] = review_model or model
-        verdict["blocked_by"] = blocking_gates(verdict)
+    verdict["coverage"] = coverage
+    verdict["review_rules"] = REVIEW_RULES_GATES
+    verdict["review_model"] = review_model or model
+    verdict["blocked_by"] = blocking_gates(verdict)
     return verdict
 
 

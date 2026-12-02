@@ -37,12 +37,17 @@ not ride in on it).
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import contextlib
+import json
 import logging
 import os
 import re
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from typing import Any
+from urllib.parse import unquote, unquote_to_bytes, urlencode
 
 from mcp.server.auth.handlers.revoke import RevocationHandler, RevocationRequest
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -53,7 +58,7 @@ from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
 from app.api.mcp.foundation_tools import (
@@ -140,12 +145,10 @@ def _headers() -> dict[str, str]:
 
 
 def _transport_label() -> str:
-    from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
+    from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 
     access = get_access_token()
     client_id = getattr(access, "client_id", None)
-    if client_id == KAI_BROKER_CLIENT_ID:
-        return "kai"
     if client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID:
         return "native"
     if is_edge_client(client_id):
@@ -153,12 +156,23 @@ def _transport_label() -> str:
     return "mcp_streamable"
 
 
+def _admin_reads_only() -> bool:
+    from app.auth.admin_gate import chat_admin_reads_open
+    from app.auth.jwt import verify_token
+    from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
+
+    access = get_access_token()
+    if access is None or not access.token or getattr(access, "client_id", None) != NATIVE_SANDBOX_BROKER_CLIENT_ID:
+        return False
+    return chat_admin_reads_open(verify_token(access.token), "GET")
+
+
 def _admin_gate_closed() -> bool:
     from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 
     access = get_access_token()
     client_id = getattr(access, "client_id", None)
-    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID or is_edge_client(client_id)
+    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID and not _admin_reads_only()
 
 
 class _EdgeIdentityMiddleware:
@@ -255,21 +269,31 @@ def _current_caller_id() -> str | None:
     except Exception:
         logger.exception("Streamable MCP: caller id resolution failed")
         return None
-    sub = payload.get("sub")
+    sub = getattr(access, "subject", None) or payload.get("sub")
     return str(sub) if sub else None
 
 
-def _current_chat_turn_id() -> str | None:
+def _current_chat_session_id() -> str | None:
     access = get_access_token()
     if access is None or not access.token:
         return None
     try:
         from app.auth.jwt import verify_token
-        from app.chat.session_status import read_executing_turn
 
         session_id = (verify_token(access.token) or {}).get("chat_session_id")
-        if not isinstance(session_id, str) or not session_id:
-            return None
+    except Exception:
+        logger.debug("Streamable MCP: chat session resolution failed", exc_info=True)
+        return None
+    return session_id if isinstance(session_id, str) and session_id else None
+
+
+def _current_chat_turn_id() -> str | None:
+    session_id = _current_chat_session_id()
+    if session_id is None:
+        return None
+    try:
+        from app.chat.session_status import read_executing_turn
+
         return read_executing_turn(session_id)
     except Exception:
         logger.debug("Streamable MCP: chat turn resolution failed", exc_info=True)
@@ -281,11 +305,12 @@ def _current_caller_agent_id() -> str | None:
     vault — ``None`` for every ordinary MCP client.
 
     Only a token minted server-side for a chat session carries a
-    ``chat_session_id`` claim: the kai engine bridge (``/api/kai/mcp``) mints
-    one for a passthrough agent's owner. Resolution goes through the one
+    ``chat_session_id`` claim: the broker mints one for a passthrough agent's owner. Resolution goes through the one
     shared helper (``app.api.mcp_policy.credential_agent_id``) the REST
     passthrough uses, which also requires the token's subject to own the
-    session's agent.
+    session's agent. The subject is the verified access token's, like
+    ``_current_caller_id``: after an account merge the stored token row names
+    the surviving account while the JWT still names the merged one.
     """
     access = get_access_token()
     if access is None or not access.token:
@@ -298,8 +323,10 @@ def _current_caller_agent_id() -> str | None:
         logger.exception("Streamable MCP: caller agent resolution failed")
         return None
     session_id = payload.get("chat_session_id")
-    sub = payload.get("sub")
-    if not session_id or not sub or payload.get("typ") == "agent_session":
+    if not session_id or payload.get("typ") == "agent_session":
+        return None
+    sub = getattr(access, "subject", None) or payload.get("sub")
+    if not sub:
         return None
     from app.api.mcp_policy import credential_agent_id
 
@@ -314,17 +341,22 @@ def _current_passthrough_caller() -> object | None:
         from app.auth.jwt import verify_token
 
         payload = verify_token(access.token) or {}
-        if payload.get("typ") != "agent_session":
-            sub = payload.get("sub")
+        if payload.get("typ") != "agent_session" and not payload.get("chat_session_id"):
+            sub = getattr(access, "subject", None) or payload.get("sub")
             return str(sub) if sub else None
         from app.auth.pat_resolver import resolve_token_to_user
-        from app.auth.session_principal import AgentPrincipal
+        from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
 
         principal, _ = resolve_token_to_user(None, access.token)
     except Exception:
         logger.exception("Streamable MCP: passthrough caller resolution failed")
         return None
-    return principal if isinstance(principal, AgentPrincipal) else None
+    if isinstance(principal, PRINCIPAL_TYPES):
+        return principal
+    if payload.get("typ") == "agent_session":
+        return principal if isinstance(principal, AgentPrincipal) else None
+    sub = getattr(access, "subject", None) or payload.get("sub")
+    return str(sub) if principal is not None and sub else None
 
 
 def _caller_may_remember() -> bool:
@@ -363,13 +395,13 @@ def _caller_has_shared_notes() -> bool:
     return caller_has_shared_notes(access.token)
 
 
-def _caller_in_artifact_chat() -> bool:
+def _caller_in_chat_session() -> bool:
     access = get_access_token()
     if access is None or not access.token:
         return False
-    from app.chat.artifact_delegation_guard import token_is_artifact_conversation
+    from app.chat.artifact_delegation_guard import token_is_chat_session_without_agent_ask
 
-    return token_is_artifact_conversation(access.token)
+    return token_is_chat_session_without_agent_ask(access.token)
 
 
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
@@ -474,6 +506,138 @@ def _patch_revocation_route_for_public_clients(app: Starlette, provider: AgnesMC
             )
             return
     logger.error("Streamable MCP: /revoke route not found — public-client token revocation patch not applied")
+
+
+_OAUTH_FORM_BODY_LIMIT = 65536
+_OAUTH_REFUSAL_BODY_LIMIT = 4096
+
+
+def _basic_auth_client_id(headers: list[tuple[bytes, bytes]]) -> str | None:
+    for name, value in headers:
+        if name.lower() != b"authorization":
+            continue
+        raw = value.decode("latin-1")
+        if not raw.startswith("Basic "):
+            return None
+        try:
+            decoded = base64.b64decode(raw[6:].strip(), validate=True).decode("utf-8")
+        except (binascii.Error, ValueError, UnicodeDecodeError):
+            return None
+        client_id, separator, _ = decoded.partition(":")
+        return unquote(client_id) if separator and client_id else None
+    return None
+
+
+def _form_has_field(body: bytes, field: bytes) -> bool:
+    return any(unquote_to_bytes(part.split(b"=", 1)[0].replace(b"+", b" ")) == field for part in body.split(b"&"))
+
+
+def _is_form_body(headers: list[tuple[bytes, bytes]]) -> bool:
+    for name, value in headers:
+        if name.lower() == b"content-type":
+            return value.split(b";", 1)[0].strip().lower() == b"application/x-www-form-urlencoded"
+    return False
+
+
+def _with_basic_auth_client_id(app: ASGIApp) -> ASGIApp:
+    async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+        headers = list(scope.get("headers") or [])
+        client_id = _basic_auth_client_id(headers) if scope.get("method") == "POST" else None
+        if client_id is None or not _is_form_body(headers):
+            await app(scope, receive, send)
+            return
+
+        messages: deque[Any] = deque()
+        size = 0
+        while True:
+            message = await receive()
+            messages.append(message)
+            if message["type"] == "http.disconnect":
+                break
+            size += len(message.get("body", b""))
+            if not message.get("more_body", False) or size > _OAUTH_FORM_BODY_LIMIT:
+                break
+
+        last = messages[-1]
+        complete = last["type"] != "http.disconnect" and not last.get("more_body", False)
+        if complete and size <= _OAUTH_FORM_BODY_LIMIT:
+            body = b"".join(m.get("body", b"") for m in messages)
+            if not _form_has_field(body, b"client_id"):
+                body = body + (b"&" if body else b"") + urlencode({"client_id": client_id}).encode("ascii")
+                messages = deque([{**last, "body": body, "more_body": False}])
+                headers = [(k, v) for k, v in headers if k.lower() != b"content-length"]
+                headers.append((b"content-length", str(len(body)).encode("ascii")))
+                scope = {**scope, "headers": headers}
+
+        async def replay() -> Any:
+            if messages:
+                return messages.popleft()
+            return await receive()
+
+        await app(scope, replay, send)
+
+    return wrapped
+
+
+def _log_oauth_refusal(path: str, status: int, body: bytes, scope: Scope) -> None:
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    user_agent = next(
+        (v.decode("latin-1") for k, v in scope.get("headers") or [] if k.lower() == b"user-agent"),
+        "",
+    )
+    logger.warning(
+        "MCP OAuth %s refused with %s: error=%r description=%r user_agent=%r",
+        path,
+        status,
+        str(payload.get("error", ""))[:100],
+        str(payload.get("error_description", ""))[:500],
+        user_agent[:200],
+    )
+
+
+def _log_oauth_refusals(app: ASGIApp, path: str) -> ASGIApp:
+    async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+        status = 0
+        captured = bytearray()
+
+        async def capture(message: Any) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            elif message["type"] == "http.response.body" and status >= 400:
+                if len(captured) < _OAUTH_REFUSAL_BODY_LIMIT:
+                    captured.extend(message.get("body", b""))
+                if not message.get("more_body", False):
+                    _log_oauth_refusal(path, status, bytes(captured), scope)
+            await send(message)
+
+        await app(scope, receive, capture)
+
+    return wrapped
+
+
+def _accept_basic_auth_client_id_and_log_refusals(app: Starlette) -> None:
+    from mcp.server.auth.routes import REGISTRATION_PATH, REVOCATION_PATH, TOKEN_PATH
+    from starlette.routing import Route
+
+    patched = set()
+    for route in app.router.routes:
+        if not isinstance(route, Route):
+            continue
+        if route.path in (TOKEN_PATH, REVOCATION_PATH):
+            route.app = _log_oauth_refusals(_with_basic_auth_client_id(route.app), route.path)
+            patched.add(route.path)
+        elif route.path == REGISTRATION_PATH:
+            route.app = _log_oauth_refusals(route.app, route.path)
+            patched.add(route.path)
+    missing = {TOKEN_PATH, REVOCATION_PATH, REGISTRATION_PATH} - patched
+    if missing:
+        logger.error("Streamable MCP: OAuth routes not found, Basic-auth client_id patch not applied: %s", missing)
 
 
 def _oauth_metadata_for_request(request: Request):
@@ -654,7 +818,12 @@ def mount_root_route(streamable_app: ASGIApp, mount_path: str = "/api/mcp/http")
     return Route(mount_path, endpoint=_ForwardToStreamable(), methods=["GET", "POST", "DELETE", "OPTIONS"])
 
 
-class _FixMcpOAuthResourceMetadataMiddleware:
+_SDK_AUTH_REQUIRED = 'Bearer error="invalid_token", error_description="Authentication required"'
+_AUTH_REQUIRED_DESCRIPTION = "Authentication required. Use a personal access token (PAT) or an MCP OAuth access token."
+_AUTH_REQUIRED_BODY = json.dumps({"error": "invalid_token", "error_description": _AUTH_REQUIRED_DESCRIPTION}).encode()
+
+
+class _McpOAuthChallengeMiddleware:
     """Rewrite ``WWW-Authenticate`` resource_metadata for the dialled host.
 
     Two independent jobs share this one rewrite site, since both need the
@@ -671,9 +840,6 @@ class _FixMcpOAuthResourceMetadataMiddleware:
        configured with the legacy hostname must not be handed a
        ``resource_metadata`` URL for a host it never asked about.
 
-    Any other case (pinned + canonical host, or pinned + an unrecognized
-    host) passes through untouched — the SDK's own pinned-issuer value is
-    already correct there.
     """
 
     def __init__(self, app: ASGIApp):
@@ -690,27 +856,35 @@ class _FixMcpOAuthResourceMetadataMiddleware:
             origin = public_base_url(request=request)
         else:
             origin = alias_public_base_url(request=request)
-        if origin is None:
-            await self.app(scope, receive, send)
-            return
+        correct_metadata_url = f"{origin}{_MCP_OAUTH_PROTECTED_RESOURCE_PATH}" if origin is not None else None
+        add_auth_hint = False
 
-        correct_metadata_url = f"{origin}{_MCP_OAUTH_PROTECTED_RESOURCE_PATH}"
-
-        async def send_wrapper(message):
+        async def send_wrapper(message: Message) -> None:
+            nonlocal add_auth_hint
             if message["type"] == "http.response.start":
                 headers = []
                 for name, value in message.get("headers", []):
                     if name.lower() == b"www-authenticate":
-                        text = value.decode("latin-1")
-                        if "resource_metadata=" in text:
-                            text = re.sub(
+                        challenge = value.decode("latin-1")
+                        if message["status"] == 401 and challenge.startswith(_SDK_AUTH_REQUIRED):
+                            add_auth_hint = True
+                            challenge = challenge.replace("Authentication required", _AUTH_REQUIRED_DESCRIPTION, 1)
+                        if correct_metadata_url is not None and "resource_metadata=" in challenge:
+                            challenge = re.sub(
                                 r'resource_metadata="[^"]*"',
                                 f'resource_metadata="{correct_metadata_url}"',
-                                text,
+                                challenge,
                             )
-                        value = text.encode("latin-1")
+                        value = challenge.encode("latin-1")
                     headers.append((name, value))
+                if add_auth_hint:
+                    headers = [(name, value) for name, value in headers if name.lower() != b"content-length"]
+                    headers.append((b"content-length", str(len(_AUTH_REQUIRED_BODY)).encode()))
                 message = {**message, "headers": headers}
+            elif message["type"] == "http.response.body" and add_auth_hint:
+                if message.get("more_body", False):
+                    return
+                message = {**message, "body": _AUTH_REQUIRED_BODY}
             await send(message)
 
         await self.app(scope, receive, send_wrapper)
@@ -869,12 +1043,12 @@ def _make_streamable_app() -> ASGIApp:
     # Fix the SDK's /revoke for public clients (RFC 7009) before wrapping —
     # see _PublicClientRevocationHandler.
     _patch_revocation_route_for_public_clients(inner, provider)
+    _accept_basic_auth_client_id_and_log_refusals(inner)
     # Layer 0: serve the MCP endpoint at the mount root — the URL clients
     # actually paste — not only at the SDK-internal /mcp sub-path.
     rooted = _ServeStreamableAtMountRootMiddleware(SingleResponseMiddleware(inner))
     # Layer 1: patch WWW-Authenticate resource_metadata for proxied deployments.
-    wrapped = _FixMcpOAuthResourceMetadataMiddleware(rooted)
-    wrapped.state = inner.state
+    wrapped = _McpOAuthChallengeMiddleware(rooted)
     # Layer 2: patch the FastMCP sub-app's own OAuth discovery to add 'none'
     # so VS Code native MCP proceeds with Dynamic Client Registration.
     patched = _PatchPublicClientDiscoveryMiddleware(wrapped)
@@ -912,7 +1086,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_id_fn=_current_caller_id,
             caller_agent_fn=_current_caller_agent_id,
             caller_may_remember_fn=_caller_may_remember,
-            caller_in_artifact_chat_fn=_caller_in_artifact_chat,
+            caller_in_artifact_chat_fn=_caller_in_chat_session,
             admin_closed_fn=_admin_gate_closed,
             passthrough_caller_fn=_current_passthrough_caller,
             caller_graph_disabled_fn=_caller_graph_disabled,
@@ -920,16 +1094,29 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_may_read_repository_fn=_caller_may_read_repository,
             caller_has_shared_notes_fn=_caller_has_shared_notes,
             caller_is_person_fn=_caller_is_person,
+            admin_reads_only_fn=_admin_reads_only,
+            chat_session_fn=_current_chat_session_id,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool call,
     # shared with the SSE transport via the same wrapper — see its docstring.
     try:
-        install_tool_call_audit(mcp, caller_id_fn=_current_passthrough_caller)
+        install_tool_call_audit(mcp, caller_id_fn=_current_passthrough_caller, chat_session_fn=_current_chat_session_id)
     except Exception:
         logger.exception("Streamable MCP: tool-call audit install failed")
     mcp.middleware.append(_mark_always_loaded_tools)
+
+
+def _requested_surface(ctx: Any) -> str | None:
+    from app.chat import tool_search
+
+    try:
+        headers = ctx.request.headers
+    except Exception:
+        return None
+    value = headers.get(tool_search.SURFACE_HEADER) if headers is not None else None
+    return value.strip().lower() if isinstance(value, str) else None
 
 
 async def _mark_always_loaded_tools(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
@@ -939,10 +1126,9 @@ async def _mark_always_loaded_tools(ctx: Any, call_next: Callable[[Any], Any]) -
     from app.chat import tool_search
 
     try:
-        if not await asyncio.to_thread(tool_search.tool_search_enabled):
-            return result
-        names = await asyncio.to_thread(tool_search.always_loaded_tool_names)
-        return tool_search.mark_always_loaded(result, names)
+        names = await asyncio.to_thread(tool_search.always_loaded_tool_names, _current_chat_session_id())
+        marked = tool_search.mark_always_loaded(result, names)
+        return tool_search.narrow_to_surface(marked, names, _requested_surface(ctx))
     except Exception:
         logger.exception("Streamable MCP: always-loaded tool marking failed; listing tools unmarked")
         return result

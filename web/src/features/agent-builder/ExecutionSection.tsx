@@ -1,6 +1,8 @@
 import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { Note, StateView } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
+import { RaiseBudgetDialog } from '../budget/RaiseBudgetDialog'
 import { BuilderSection } from '../../patterns/BuilderShell'
 import { ChipField } from './ChipField'
 import {
@@ -85,14 +87,19 @@ export function ExecutionSection({
   autonomy,
   toolsRuntime,
   modelRouting,
+  technical = true,
 }: {
   chrome: SectionChrome
   autonomy: Autonomy
   toolsRuntime: boolean
   modelRouting: boolean
+  technical?: boolean
 }) {
   const execution = autonomy.execution
   const ids = { runtime: useId(), review: useId(), template: useId() }
+  const [raising, setRaising] = useState(false)
+  const stops = execution.data?.budget_stops
+  const agentId = autonomy.target?.id ?? null
   const failure = execution.error ? loadFailure(execution.error) : null
   const data = execution.data
   const form = execution.form
@@ -128,12 +135,17 @@ export function ExecutionSection({
       }
     >
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        {toolsRuntime
-          ? modelRouting
-            ? 'Runtime, answer review, sandbox'
-            : 'Runtime, sandbox'
-          : 'Sandbox'}{' '}
-        image, extra network egress and per-run limits — always inside the bounds your admin sets.
+        {!technical ? 'Per-run limits, always inside the bounds your admin sets.' : null}
+        {!technical
+          ? null
+          : toolsRuntime
+            ? modelRouting
+              ? 'Runtime, answer review, sandbox'
+              : 'Runtime, sandbox'
+            : 'Sandbox'}{' '}
+        {technical
+          ? ' image, extra network egress for workflow steps and per-run limits — always inside the bounds your admin sets.'
+          : null}
       </p>
       {failure ? (
         <SectionLoadFailure kind={failure} what="Execution settings" />
@@ -141,7 +153,7 @@ export function ExecutionSection({
         <StateView state="loading" message="Loading execution settings…" />
       ) : (
         <>
-          {toolsRuntime ? (
+          {!technical ? null : toolsRuntime ? (
             <FormGroup>
               <Label id={ids.runtime}>Runtime — unattended runs</Label>
               <Select
@@ -165,7 +177,7 @@ export function ExecutionSection({
               />
             )
           )}
-          {toolsRuntime && modelRouting && form.runtime === 'tools' ? (
+          {!technical ? null : toolsRuntime && modelRouting && form.runtime === 'tools' ? (
             <FormGroup>
               <Label id={ids.review}>Review answers before delivery</Label>
               <Select
@@ -189,7 +201,7 @@ export function ExecutionSection({
               />
             )
           )}
-          {policy.allowed_templates.length ? (
+          {!technical ? null : policy.allowed_templates.length ? (
             <FormGroup>
               <Label id={ids.template}>Sandbox template</Label>
               <Select
@@ -212,14 +224,14 @@ export function ExecutionSection({
               hint="Your admin has not allowed any other template."
             />
           )}
-          {policy.allowed_egress_hosts.length ? (
+          {!technical ? null : policy.allowed_egress_hosts.length ? (
             <ChipField
-              label="Extra egress hosts — kai engine only"
+              label="Extra egress hosts — workflow steps only"
               values={form.hosts}
               draft={form.hostsDraft}
               placeholder="e.g. api.github.com"
               busy={execution.busy}
-              help={`Each host must match one your admin allows: ${policy.allowed_egress_hosts.join(' ')}`}
+              help={`A workflow step of this agent may reach only these hosts. Each host must match one your admin allows: ${policy.allowed_egress_hosts.join(' ')}`}
               onChange={(hosts, hostsDraft) => execution.setForm({ ...form, hosts, hostsDraft })}
             />
           ) : (
@@ -243,8 +255,8 @@ export function ExecutionSection({
             unit="seconds"
             hint={
               toolsRuntime
-                ? 'Per tool call on the kai engine and on tools only; a per-turn allowance on the native runner.'
-                : 'Per tool call on the kai engine; a per-turn allowance on the native runner.'
+                ? 'Per tool call on tools only; a per-turn allowance in the sandbox.'
+                : 'A per-turn allowance in the sandbox.'
             }
             disabled={execution.busy}
             onChange={(value) => set('toolTimeout', value)}
@@ -258,6 +270,16 @@ export function ExecutionSection({
             disabled={execution.busy}
             onChange={(value) => set('budget', value)}
           />
+          {stops && stops.count > 0 && agentId && (
+            <Note
+              tone="warn"
+              heading={`${pluralize(stops.count, 'run')} stopped at a budget in the last ${pluralize(stops.days, 'day')}`}
+              actions={[{ label: 'Raise budget', onClick: () => setRaising(true) }]}
+            >
+              Each stopped because its next answer would have cost more than what was left of the
+              budget.
+            </Note>
+          )}
           <NumberField
             label="Run duration"
             value={form.runMinutes}
@@ -308,6 +330,16 @@ export function ExecutionSection({
             </span>
           )}
         </>
+      )}
+      {agentId && (
+        <RaiseBudgetDialog
+          api={autonomy.api}
+          open={raising}
+          onClose={() => setRaising(false)}
+          stop={null}
+          agentId={agentId}
+          agentDirty={execution.dirty}
+        />
       )}
     </BuilderSection>
   )

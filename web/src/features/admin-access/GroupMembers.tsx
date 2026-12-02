@@ -5,22 +5,25 @@ import {
   ConfirmAction,
   IndexBody,
   ListSearch,
+  LoadFailed,
   Note,
   PersonPicker,
   ResourceName,
-  StateView,
   matchesAllTerms,
   type Column,
   type PersonOption,
 } from '../../patterns'
+import { useUrlSearchTerm } from '../../patterns/listState'
 import { rawDetail } from '../../api/errors'
 import { toast } from '../../patterns/toast'
-import { MEMBERS_KEY, type AccessApi, type GroupMember, type OverviewGroup } from './api'
-import { canEditMembers, isAdminGroup, memberSource, syncLabel } from './groups'
+import { outsideDomainRefusal } from '../admin-users/refusals'
+import { MEMBERS_KEY, type AccessApi, type GroupMember } from './api'
+import { canEditMembers, isAdminGroup, memberSource, syncLabel, type AccessGroup } from './groups'
 import { groupName } from './model'
+import { isUnitGroup, unitFollowText } from './unitGroups'
 
 export interface GroupMembersProps {
-  group: OverviewGroup
+  group: AccessGroup
   client: AccessApi
   accountTotal: number
   refresh: () => Promise<unknown>
@@ -45,9 +48,13 @@ export function GroupMembers({
     queryFn: () => client.members(group.id),
     enabled: !group.is_everyone,
   })
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('members_q', {
+    pin: { open: group.id },
+    count: members.isSuccess ? members.data.length : undefined,
+  })
   const [adding, setAdding] = useState<{ email: string; invite: boolean } | null>(null)
   const [removing, setRemoving] = useState<GroupMember | null>(null)
+  const [outside, setOutside] = useState<{ email: string; message: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const name = groupName(group)
   const editable = canEditMembers(group)
@@ -81,10 +88,15 @@ export function GroupMembers({
     }
   }
 
-  const invite = async (email: string) => {
+  const invite = async (email: string, confirmOutside = false) => {
     setBusy(true)
     try {
-      const response = await client.invite(email)
+      const response = await client.invite(email, confirmOutside)
+      const refusal = confirmOutside ? null : outsideDomainRefusal(response.error)
+      if (refusal) {
+        setOutside({ email, message: refusal })
+        return
+      }
       if (rawDetail(response.error) === 'link_needs_super_admin')
         throw new Error(
           'email is not configured on this server, so only a super admin can invite someone',
@@ -108,17 +120,6 @@ export function GroupMembers({
         return
       }
       await reload()
-      const warning = response.data?.domain_warning
-      if (warning) {
-        toast.error(
-          `${email} is now in ${name}, but: ${warning}${
-            response.data?.invite_email_sent
-              ? ''
-              : ' No email was sent; share the sign-in link from People.'
-          }`,
-        )
-        return
-      }
       toast.success(
         response.response.status === 409
           ? `${email} already had an account and is now in ${name}`
@@ -131,6 +132,7 @@ export function GroupMembers({
     } finally {
       setBusy(false)
       setAdding(null)
+      if (confirmOutside) setOutside(null)
     }
   }
 
@@ -200,6 +202,12 @@ export function GroupMembers({
           nobodyMatches="No account matches. Type a full address to invite them."
           onChange={pick}
         />
+      ) : isUnitGroup(group) ? (
+        <Note tone="neutral">
+          Members follow the directory: {unitFollowText(group)}. People join and leave as the
+          directory changes, so there is nothing to add or remove by hand; what this group can use
+          is still yours to set below.
+        </Note>
       ) : group.super_admin_only ? (
         <Note tone="neutral">
           Only a super admin changes who is in {name}. What this group can use is still yours to set
@@ -211,7 +219,7 @@ export function GroupMembers({
           people in that directory; what this group can use is still yours to set below.
         </Note>
       )}
-      {rows.length > 6 && (
+      {(rows.length > 6 || (term !== '' && rows.length > 0)) && (
         <ListSearch
           count={rows.length}
           noun={{ one: 'member', other: 'members' }}
@@ -220,10 +228,7 @@ export function GroupMembers({
         />
       )}
       {members.isError ? (
-        <StateView
-          state="failed"
-          message={`Could not load the members: ${errorText(members.error)}`}
-        />
+        <LoadFailed what="the members" query={members} />
       ) : (
         <IndexBody<GroupMember>
           columns={columns}
@@ -241,7 +246,9 @@ export function GroupMembers({
           }
           messages={{
             loading: 'Loading members',
-            empty: editable ? 'Nobody yet. Add people above.' : 'Nobody yet.',
+            empty: editable
+              ? 'Nobody yet. Add people above.'
+              : 'Nobody in the unit has an account yet.',
             nothingFound: 'Nobody matches your search.',
           }}
           onClear={() => setTerm('')}
@@ -264,6 +271,17 @@ export function GroupMembers({
         busy={busy}
         onCancel={() => setAdding(null)}
         onConfirm={() => adding && void (adding.invite ? invite(adding.email) : add(adding.email))}
+      />
+      <ConfirmAction
+        open={outside !== null}
+        title="Invite someone outside your sign-in domains?"
+        body={outside?.message}
+        confirmLabel="Invite anyway"
+        busyLabel="Inviting…"
+        tone="primary"
+        busy={busy}
+        onCancel={() => setOutside(null)}
+        onConfirm={() => outside && void invite(outside.email, true)}
       />
       <ConfirmAction
         open={removing !== null}

@@ -91,8 +91,8 @@ export interface AreaWords {
 
 export const areaWords = (knowledge: boolean): AreaWords =>
   knowledge
-    ? { label: 'Subject', choose: 'Choose a subject' }
-    : { label: 'Area', choose: 'Choose an area' }
+    ? { label: 'Domain', choose: 'Choose a domain' }
+    : { label: 'Domain', choose: 'Choose a domain' }
 
 export function domainOptions(
   domains: DecisionDomain[],

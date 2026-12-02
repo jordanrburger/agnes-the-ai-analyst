@@ -14,6 +14,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.collection_kinds import FOLDER_ORIGIN
 from src.source_anchors import not_anchor_sql
 
 _NOT_ANCHOR = not_anchor_sql("id")
@@ -153,11 +154,25 @@ class FileCorporaPgRepository:
                 {"id": corpus_id},
             )
 
+    def keep_folder_if_not_single(self, corpus_id: str) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE file_corpora SET origin = :origin, updated_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id AND deleted_at IS NULL AND coalesce(origin, 'uploaded') = 'uploaded' AND 1 <> "
+                    "(SELECT count(*) FROM (SELECT id FROM corpus_files WHERE corpus_id = :id LIMIT 2) AS sample) RETURNING id"
+                ),
+                {"id": corpus_id, "origin": FOLDER_ORIGIN},
+            ).first()
+            return row is not None
+
     def retire_if_empty(self, corpus_id: str) -> bool:
         with self._engine.begin() as conn:
             live = conn.execute(
-                sa.text("SELECT id FROM file_corpora WHERE id = :id AND deleted_at IS NULL FOR UPDATE"),
-                {"id": corpus_id},
+                sa.text(
+                    "SELECT id FROM file_corpora WHERE id = :id AND deleted_at IS NULL AND origin IS DISTINCT FROM :folder FOR UPDATE"
+                ),
+                {"id": corpus_id, "folder": FOLDER_ORIGIN},
             ).first()
             if live is None:
                 return False

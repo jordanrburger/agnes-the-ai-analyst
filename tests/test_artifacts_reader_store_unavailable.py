@@ -30,7 +30,7 @@ ServiceUnavailable.__module__ = "google.api_core.exceptions"
 
 
 def _failing(exc: BaseException):
-    def _read(artifact_id, number=None):
+    def _read(artifact_id, number=None, *, version=None):
         def _gen():
             raise exc
             yield b""

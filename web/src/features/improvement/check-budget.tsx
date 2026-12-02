@@ -1,5 +1,6 @@
 import { dayAndClock, Note } from '../../patterns'
 import { settingAnchor } from '../../patterns/settingsParts'
+import { autopilotOn } from './autopilot'
 import { money } from './loop-columns'
 import type { Pipeline } from './types'
 import { pluralize } from '../../patterns/pluralize'
@@ -22,6 +23,7 @@ function waitingText(waiting: number): string {
 }
 
 export function CheckBudgetNote({ pipeline }: { pipeline: Pipeline }) {
+  if (autopilotOn()) return null
   const state = pipeline.check_budget_state
   if (state !== 'near' && state !== 'spent' && state !== 'over' && state !== 'too_small')
     return null

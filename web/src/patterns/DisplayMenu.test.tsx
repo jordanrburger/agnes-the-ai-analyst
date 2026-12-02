@@ -59,6 +59,26 @@ describe('DisplayMenu', () => {
     expect(onReset).toHaveBeenCalledOnce()
   })
 
+  it('says what is applied on the button and draws its sections above the built-in rows', async () => {
+    render(
+      <DisplayMenu
+        summary="My unit · Groups"
+        sections={[{ key: 'who', label: 'Who', content: <span>Whole company</span> }]}
+        grouping={{
+          label: 'Levels shown',
+          items: [{ value: '3', label: '3 levels' }],
+          value: '3',
+          onChange: vi.fn(),
+        }}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Display · My unit · Groups' }))
+    const who = await screen.findByRole('group', { name: 'Who' })
+    expect(who).toHaveTextContent('Whole company')
+    const levels = screen.getByText('Levels shown')
+    expect(who.compareDocumentPosition(levels) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('names the icon-only button, with the changed state', () => {
     render(
       <TooltipProvider>

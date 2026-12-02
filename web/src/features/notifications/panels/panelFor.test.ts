@@ -25,6 +25,19 @@ describe('replyIdFromUrl', () => {
   })
 })
 
+describe('panelFor app notices', () => {
+  it('opens a notice from an app by the app in its url', () => {
+    expect(
+      panelFor({
+        kind: 'app_notice_needs_you',
+        url: '/apps/view/cfo-daily-os?tab=signals',
+        target_id: 'app_87988231e7fe:COMP-001',
+      }),
+    ).toEqual({ name: 'app_notice', slug: 'cfo-daily-os' })
+    expect(panelFor({ kind: 'app_notice', url: '/inbox', target_id: 'app_1:x' })).toBeNull()
+  })
+})
+
 describe('panelFor kinds', () => {
   it('gives an ownership offer its panel by transfer id, with or without a url', () => {
     expect(
@@ -44,6 +57,17 @@ describe('panelFor kinds', () => {
       requestId: 'r1',
     })
     expect(panelFor({ ...base, target_type: 'store_submissions' })).toBeNull()
+  })
+
+  it('gives a question ask its panel by ask id', () => {
+    expect(
+      panelFor({
+        kind: 'memory_question_ask',
+        url: '/inbox',
+        target_type: 'memory_question_ask',
+        target_id: 'ask_1',
+      }),
+    ).toEqual({ name: 'question_ask', askId: 'ask_1' })
   })
 
   it('gives an agent sharing change its panel', () => {
@@ -149,4 +173,15 @@ describe('summaryFor', () => {
       action: null,
     })
   })
+
+  it.each(['chat_approval', 'chat_question'])(
+    '%s keeps its title as the headline and its body as the detail',
+    (kind) => {
+      const item = { kind, title: 'T', body: 'B', url: '/chat?session=s1' }
+      const view = summaryFor(item)
+      expect(view.headline).toBe(item.title)
+      expect(view.detail).toBe(item.body)
+      expect(view.action?.href).toBe(item.url)
+    },
+  )
 })

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import unicodedata
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
+from app.api.admin_session_history import history_window
 from app.api.admin_session_taxonomy_health import TaxonomyNodeHealth, require_hierarchy, window_since
 from app.auth.access import require_admin
 from app.auth.super_admin import require_transcript_access
@@ -15,6 +16,7 @@ from src.audit_helpers import log_safe
 from src.corporate_memory.impact import empty_node_impact, node_impact
 from src.repositories import session_taxonomy_repo, session_topics_repo
 from src.repositories.session_taxonomy_pg import TaxonomyEditRefused
+from src.session_analysis.history import TrendRange, weekly_series
 
 router = APIRouter(
     prefix="/api/admin/session-analysis/taxonomy",
@@ -31,14 +33,14 @@ EventKind = Literal[
 _REFUSAL_STATUS = {"not_found": 404, "conflict": 409, "invalid": 422}
 
 
-TREND_WEEKS = 4
-
-
 class TaxonomyTrendPoint(BaseModel):
     since: datetime
     until: datetime
     conversations: int
     success_rate: float | None
+    small_sample: bool = Field(
+        default=False, description="Fewer conversations that week than `min_rate_count` on /history: read the rate as noise."
+    )
 
 
 class TaxonomyNodeImpact(BaseModel):
@@ -74,7 +76,7 @@ class TaxonomyNode(BaseModel):
     )
     trend: list[TaxonomyTrendPoint] | None = Field(
         default=None,
-        description="Weekly conversations and success rate over the last four weeks, oldest first; only with `trend`.",
+        description="Weekly conversations and success rate over `trend_range`, oldest first; only with `trend`.",
     )
     impact: TaxonomyNodeImpact | None = Field(
         default=None,
@@ -217,30 +219,24 @@ def _impact(since: datetime, until: datetime) -> dict[str, dict[str, Any]] | Non
     return node_impact(since=since, until=until)
 
 
-def _with_trend(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    now = datetime.now(UTC)
+def _with_trend(nodes: list[dict[str, Any]], trend_range: TrendRange) -> list[dict[str, Any]]:
+    window = history_window(trend_range)
     repo = session_taxonomy_repo()
-    levels = sorted({node["level"] for node in nodes})
-    trends: dict[str, list[dict[str, Any]]] = {}
-    for week in range(TREND_WEEKS, 0, -1):
-        since = now - timedelta(days=7 * week)
-        until = since + timedelta(days=7)
-        rows = {
-            row["node_id"]: row
-            for level in levels
-            for row in repo.node_health(level=level, since=since, until=until, window_on="conversation_start")
+    buckets: dict[str, dict[int, dict[str, int]]] = {}
+    for level in sorted({node["level"] for node in nodes}):
+        buckets.update(repo.node_weekly_trend(level=level, since=window["since"], until=window["until"]))
+    return [
+        {
+            **node,
+            "trend": [
+                {key: point[key] for key in ("since", "until", "conversations", "success_rate", "small_sample")}
+                for point in weekly_series(
+                    buckets.get(node["id"], {}), since=window["since"], until=window["until"], people=False
+                )
+            ],
         }
-        for node in nodes:
-            row = rows.get(node["id"])
-            trends.setdefault(node["id"], []).append(
-                {
-                    "since": since,
-                    "until": until,
-                    "conversations": row["conversations"] if row else 0,
-                    "success_rate": row["success_rate"] if row else None,
-                }
-            )
-    return [{**node, "trend": trends.get(node["id"])} for node in nodes]
+        for node in nodes
+    ]
 
 
 def _run_summary() -> dict[str, Any] | None:
@@ -255,8 +251,13 @@ def get_tree(
     days: int = _DAYS,
     trend: bool = Query(
         default=False,
-        description="Add each node's weekly success over the last four weeks. Needs the "
+        description="Add each node's weekly success over `trend_range`. Needs the "
         "`session_analysis_hierarchy` switch.",
+    ),
+    trend_range: TrendRange = Query(
+        default="4w",
+        description="With `trend`: 4w (the last four weeks), 3m (13 weeks), launch (since the launch date) "
+        "or all (since the first analysed conversation).",
     ),
     _user: dict = Depends(require_transcript_access),
 ) -> dict:
@@ -274,7 +275,7 @@ def get_tree(
         "run": _run_summary(),
         "placement": tree["placement"],
         "days": days,
-        "nodes": _with_trend(nodes) if trend else nodes,
+        "nodes": _with_trend(nodes, trend_range) if trend else nodes,
     }
 
 

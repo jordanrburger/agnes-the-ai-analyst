@@ -84,7 +84,7 @@ GROUPS = {1: ("late invoices", _vec(0.9, 0.1)), 2: ("pipeline forecast", _vec(0.
 
 
 def _seed(*, embedded: bool, run_id: str = "run-1", groups=GROUPS, members: int = 3) -> str:
-    from src.ingest.embeddings import embedding_model_name
+    from src.ingest.embeddings import builtin_model_name
     from src.repositories import session_facet_embeddings_repo, session_facets_repo, session_topics_repo
     from src.session_analysis.facet_text import EMBEDDING_VERSION
     from src.session_analysis.taxonomy import MatchPolicy
@@ -113,7 +113,7 @@ def _seed(*, embedded: bool, run_id: str = "run-1", groups=GROUPS, members: int 
                     "thread_id": thread,
                     "text_sha256": "s",
                     "embedding_version": EMBEDDING_VERSION,
-                    "embedding_model": embedding_model_name(),
+                    "embedding_model": builtin_model_name(),
                     "embedding": centroid,
                     "embedded_at": NOW,
                 }
@@ -127,7 +127,7 @@ def _seed(*, embedded: bool, run_id: str = "run-1", groups=GROUPS, members: int 
         created_at=NOW,
         random_seed=42,
         n_init=10,
-        embedding_model=embedding_model_name(),
+        embedding_model=builtin_model_name(),
         embedding_version=EMBEDDING_VERSION,
     )
     topics.complete_run(
@@ -293,9 +293,7 @@ def test_a_topic_whose_members_moved_is_renamed_and_one_that_still_fits_is_not(w
     def groups(labels):
         return {topic_id: (label, centroids[topic_id]) for topic_id, label in labels.items()}
 
-    run_name(
-        {"run_id": _seed(embedded=True, groups=groups(first), members=6)}, extractor_factory=lambda policy: naming
-    )
+    run_name({"run_id": _seed(embedded=True, groups=groups(first), members=6)}, extractor_factory=lambda policy: naming)
     session_taxonomy_repo().rename(
         _topic("Resolve refund requests")["id"], name="Refunds, pinned", description=None, actor_user_id="a", now=NOW
     )
@@ -313,7 +311,9 @@ def test_a_topic_whose_members_moved_is_renamed_and_one_that_still_fits_is_not(w
     names = {t["name"] for t in _nodes("topic")}
     assert names == {"Resolve late invoices", "Resolve weather alerts", "Refunds, pinned", "Resolve cloud budget"}
     renames = [
-        e for e in session_taxonomy_repo().events(kinds=("renamed",)) if (e["after"] or {}).get("reason") == "members_changed"
+        e
+        for e in session_taxonomy_repo().events(kinds=("renamed",))
+        if (e["after"] or {}).get("reason") == "members_changed"
     ]
     assert [(e["before"]["name"], e["after"]["name"], e["after"]["name_fit"]) for e in renames] == [
         ("Resolve pipeline forecast", "Resolve weather alerts", 0.0)
@@ -363,7 +363,9 @@ def test_a_topic_pinned_during_its_call_adds_no_category(world):
     applied = repo.apply_naming(
         run_id=run_id,
         now=NOW,
-        new_nodes=[{"id": "new-cat", "level": "category", "name": "Weather", "description": "Skies.", "parent_id": None}],
+        new_nodes=[
+            {"id": "new-cat", "level": "category", "name": "Weather", "description": "Skies.", "parent_id": None}
+        ],
         updates=[(new_topic["id"], {"name": "Resolve sky forecasts", "parent_id": "new-cat"})],
         events=[{"kind": "created", "node_id": "new-cat", "after": {"name": "Weather"}}],
     )

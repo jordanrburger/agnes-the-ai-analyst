@@ -24,7 +24,7 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
-from typing import Any
+from typing import Any, cast
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,7 @@ _LABEL_ATTRS = ("aria-label", "alt", "title", "data-label")
 
 #: Three or more newlines (converters emit plenty) collapse to a blank line.
 _BLANK_RUN_RE = re.compile(r"\n{3,}")
+_LEADING_HASHES = re.compile(r"^([ \t]*)(#{1,6})(?=[ \t\n]|$)", re.MULTILINE)
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +186,9 @@ def _build_converter() -> Any:
             if isinstance(src, str) and src.strip().lower().startswith("data:"):
                 return _placeholder("image", _element_label(el))
             return super().convert_img(el, text, parent_tags)
+
+        def escape(self, text: str, parent_tags: Any) -> str:
+            return _LEADING_HASHES.sub(r"\1\\\2", cast(Any, MarkdownConverter).escape(self, text, parent_tags))
 
         def convert_input(self, el: Any, text: str, parent_tags: Any) -> str:
             # Task lists: markdown-it renders "- [ ] item" as a checkbox input,

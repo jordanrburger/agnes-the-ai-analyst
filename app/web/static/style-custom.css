@@ -271,13 +271,14 @@ body {
 
 /* Width modifiers — opt-in alternatives to the default page shell. */
 .container--narrow { max-width: var(--width-narrow); }   /* 800px — long-form reading, setup flows */
-.container--wide   { max-width: calc(var(--width-page) + 64px); }
 .container--full   { --page-gutter: var(--space-8); max-width: none; padding-left: var(--page-gutter); padding-right: var(--page-gutter); }
 .container--full > .site-footer { max-width: var(--width-page); margin-inline: auto; }
 @media (max-width: 640px) { .container--full { --page-gutter: var(--space-4); } }
 
 body:has(.container--app-screen) { overflow: hidden; }
 .container.container--app-screen { max-width: none; padding: 0; }
+body:has(.container--app-screen) { min-height: 0; }
+.container.container--app-screen { min-height: 0; }
 .container.container--app-screen > footer { display: none; }
 .container.container--app-screen > main { margin: 0; padding: 0; }
 
@@ -336,28 +337,6 @@ html body.detail-page { background: var(--ds-surface); }
        (full-width, so no grey gutters beside the centred header either). */
     background: var(--ds-surface);
 }
-.idx-head {
-    width: 100%;
-    max-width: calc(var(--width-page) + 64px);
-    margin: 0 auto;
-    padding: 32px 32px 0;
-}
-/* The tab strip is the last row of the header; drop its bottom margin
-   so the content band sits flush beneath it. */
-.idx-head > :last-child { margin-bottom: 0; }
-/* No divider above the band: header and body share one surface, so a
-   hairline between them drew a line across the middle of a single page.
-   Spacing alone separates the two zones. */
-.idx-band {
-    flex: 1 0 auto;
-    background: var(--ds-surface);
-}
-.idx-band-inner {
-    width: 100%;
-    max-width: calc(var(--width-page) + 64px);
-    margin: 0 auto;
-    padding: 28px 32px 48px;
-}
 /* The global `footer` rule adds a 48px top margin for breathing room on
    content pages; inside the index shell that margin opened a grey gap
    between the white band and the footer (the band's flex-grow stops at
@@ -375,254 +354,6 @@ html body.detail-page { background: var(--ds-surface); }
    scoped so the default topnav chrome renders byte-identically. */
 html[data-ui-layout="rail"] body.detail-page footer {
     border-top: none;
-}
-
-/* ── Connect-anywhere banner component (macros/_connect_banner.html) ─────
-   Reusable "same knowledge, everywhere" card. Two variants share one
-   light-green, borderless surface and one CTA:
-     .cbn--inline  compact row — copy + tool chips + CTA (e.g. /ask).
-     .cbn--orbit   illustration-led — the Agnes orb as a hub with orbiting
-                   tool satellites, then copy + CTA (e.g. /stack).
-   Colours ride the --ds-* tokens; no raw hex, no per-page banner CSS. */
-.cbn {
-    background: var(--ds-agnes-soft);
-    border: none;
-    border-radius: 16px;
-    text-align: left;
-}
-/* --ds-agnes-soft is a LIGHT-ONLY tint (it has no dark-theme override), so
-   under `data-theme="dark"` the banner kept its near-white #ecfdf5 fill while
-   --ds-text-primary flipped to near-white too — the title landed at ~1:1
-   contrast and disappeared. Tint the current surface with the Agnes green
-   instead, the same idiom `.ag-pv-bubble` (agents.html) already uses for this
-   exact reason, so the fill follows the theme and the text tokens stay legible
-   on it. Dark-scoped: the light + paper themes keep the flat -soft fill.
-   `.cbn--bar` opts out — it paints the Knowledge Layer hero's gradient (see
-   the shared fill rule below), which already follows --ds-surface. */
-:root[data-theme="dark"] .cbn:not(.cbn--bar) {
-    background: color-mix(in srgb, var(--ds-agnes) 18%, var(--ds-surface));
-}
-.cbn-title { color: var(--ds-text-primary); font-weight: var(--fw-750, 750); letter-spacing: -0.02em; }
-.cbn-copy { color: var(--ds-text-secondary); }
-.cbn-cta {
-    display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0;
-    background: var(--ds-primary); color: var(--ds-text-inverse);
-    border: none; border-radius: var(--ds-radius-pill);
-    padding: 11px 22px; font-size: var(--fs-14, 14px); font-weight: var(--fw-650, 650); letter-spacing: -0.01em;
-    text-decoration: none; cursor: pointer;
-    box-shadow: 0 4px 12px color-mix(in srgb, var(--ds-primary) 25%, transparent);
-    transition: background 0.15s, transform 0.1s;
-}
-/* The close button on a dismissible card. Quiet at rest — this is a way out
-   of an invitation, not a second action competing with the CTA beside it —
-   and it only exists where the call site passed a `dismiss_key`. Positioned
-   in the flow rather than absolutely, so it cannot land on top of the copy
-   when the bar wraps on a narrow column. */
-.cbn-dismiss {
-    flex: 0 0 auto;
-    align-self: flex-start;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    margin-left: 4px;
-    padding: 0;
-    border: none;
-    border-radius: var(--ds-radius-pill, 999px);
-    background: none;
-    color: var(--ds-text-muted);
-    cursor: pointer;
-}
-.cbn-dismiss:hover {
-    background: var(--ds-state-hover);
-    color: var(--ds-text-primary);
-}
-.cbn-dismiss:focus-visible {
-    outline: var(--ds-focus-outline);
-    outline-offset: var(--ds-focus-outline-offset);
-}
-.cbn-cta:hover { background: var(--ds-primary-dark); }
-.cbn-cta:active { transform: translateY(1px); }
-
-/* Bar variant — one row: white "plugin" tile (Agnes orb) · copy · CTA right. */
-.cbn--bar { display: flex; align-items: center; gap: 18px; padding: 16px 20px; }
-.cbn-bar-icon {
-    flex-shrink: 0; width: 52px; height: 52px; border-radius: 14px;
-    background: var(--ds-surface); border: 1px solid var(--ds-border-light);
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-shadow-color) 7%, transparent);
-    display: grid; place-items: center;
-}
-.cbn-bar-orb { width: 30px; height: 30px; display: block; }
-.cbn-bar-text { flex: 1 1 auto; min-width: 0; }
-.cbn--bar .cbn-title { font-size: var(--fs-17, 17px); line-height: 1.18; margin: 0 0 3px; }
-.cbn--bar .cbn-copy { margin: 0; font-size: var(--fs-13, 13px); line-height: 1.45; }
-.cbn--bar .cbn-cta { flex-shrink: 0; }
-@media (max-width: 620px) {
-    .cbn--bar { flex-wrap: wrap; }
-    .cbn--bar .cbn-bar-text { flex-basis: 100%; order: 2; }
-    .cbn--bar .cbn-cta { order: 3; }
-}
-
-/* Shared tool chip */
-.cbn-tool {
-    display: grid; place-items: center;
-    background: var(--ds-surface); border: 1px solid var(--ds-agnes-line);
-    box-shadow: 0 1px 3px color-mix(in srgb, var(--ds-shadow-color) 6%, transparent);
-}
-.cbn-tool img { object-fit: contain; display: block; }
-
-/* Inline variant */
-.cbn--inline { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 15px 18px; }
-.cbn--inline .cbn-lead { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 220px; }
-.cbn--inline .cbn-title { font-size: var(--fs-14-5, 14.5px); }
-.cbn--inline .cbn-copy { margin: 0; font-size: var(--fs-12-5, 12.5px); line-height: 1.45; }
-.cbn--inline .cbn-tools { display: flex; align-items: center; gap: 12px; }
-.cbn--inline .cbn-tool { width: 38px; height: 38px; border-radius: 11px; }
-.cbn--inline .cbn-tool img { width: 22px; height: 22px; }
-.cbn--inline .cbn-tool svg { width: 20px; height: 20px; color: var(--ds-text-secondary); }
-
-/* Orbit variant */
-.cbn--orbit { display: flex; align-items: center; gap: 26px; flex-wrap: wrap; padding: 18px 26px; }
-.cbn--orbit .cbn-body { flex: 1 1 300px; min-width: 240px; }
-.cbn--orbit .cbn-title { font-size: var(--fs-20, 20px); line-height: 1.14; margin: 0 0 7px; }
-.cbn--orbit .cbn-copy { margin: 0 0 15px; font-size: var(--fs-13-5, 13.5px); line-height: 1.5; max-width: 420px; }
-.cbn-orbit { position: relative; width: 200px; height: 168px; flex-shrink: 0; }
-.cbn-orbit .ring { position: absolute; border-radius: 50%; border: 1.5px dashed var(--ds-agnes-line); }
-.cbn-orbit .r1 { width: 156px; height: 156px; left: 22px; top: 6px; opacity: 0.8; }
-.cbn-orbit .r2 {
-    width: 106px; height: 106px; left: 47px; top: 31px; border-style: solid; border-color: transparent;
-    background: radial-gradient(circle, color-mix(in srgb, var(--ds-agnes) 10%, transparent), transparent 70%);
-}
-.cbn-orbit .hub {
-    position: absolute; left: 68px; top: 52px; width: 64px; height: 64px; border-radius: 17px;
-    background: var(--ds-surface); border: 1px solid var(--ds-agnes-line); overflow: hidden;
-    display: grid; place-items: center;
-    box-shadow: 0 10px 22px color-mix(in srgb, var(--ds-agnes) 22%, transparent);
-}
-.cbn-orbit .hub img { width: 46px; height: 46px; object-fit: contain; display: block; }
-.cbn-orbit .sat {
-    position: absolute; width: 36px; height: 36px; border-radius: 11px;
-    background: var(--ds-surface); border: 1px solid var(--ds-agnes-line);
-    display: grid; place-items: center;
-    box-shadow: 0 5px 13px color-mix(in srgb, var(--ds-shadow-color) 12%, transparent);
-}
-.cbn-orbit .sat img { width: 19px; height: 19px; object-fit: contain; display: block; }
-.cbn-orbit .s1 { left: 108px; top: 1px; }
-.cbn-orbit .s2 { left: 2px; top: 66px; }
-.cbn-orbit .s3 { left: 52px; top: 130px; }
-.cbn-orbit .dot { position: absolute; width: 4px; height: 4px; border-radius: 50%; background: color-mix(in srgb, var(--ds-agnes) 45%, transparent); }
-.cbn-orbit .d1 { left: 154px; top: 32px; }
-.cbn-orbit .d2 { left: 28px; top: 126px; }
-.cbn-orbit .d3 { left: 108px; top: 150px; }
-@media (max-width: 720px) {
-    .cbn-orbit { display: none; }
-    .cbn--orbit { padding: 18px 20px; }
-}
-
-/* ── Product notice (macros/_page_notice.html) ───────────────────────────
-   The quiet "still being finished" caveat that closes a page head. Tuned to
-   be secondary on purpose: the treatment it replaced filled the panel with
-   --ds-warn-bg, then stacked a 34px tinted icon tile, a warn-ink 15px/650
-   heading and a bordered pill on top of it — four amber signals for copy
-   nobody has to act on, which read as a system error rather than a note.
-   Here the amber survives as ONE carrier (a 15px glyph) over a
-   half-strength wash, with neutral type on top. All three themes are covered
-   by the tokens: --ds-warn-* is redefined per theme (dark maps to the
-   translucent accent tints), so the mixes below follow the theme instead of
-   pinning a light-only pastel. */
-.pnote {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    margin: 0 0 10px;
-    padding: 10px 13px;
-    background: color-mix(in srgb, var(--ds-warn-bg) 45%, var(--ds-surface));
-    border: 1px solid color-mix(in srgb, var(--ds-warn-line) 50%, transparent);
-    border-radius: 10px;
-}
-/* Optical alignment: the glyph centres on the title's x-height rather than
-   its line box, so it reads as sitting ON the first line. */
-.pnote-icon {
-    flex-shrink: 0;
-    display: grid;
-    place-items: center;
-    margin-top: 2px;
-    /* Full-strength ink: this glyph is the ONE amber carrier, so it should be
-       the most saturated thing in the panel. Measured 4.8:1 against the wash
-       in the weakest theme (paper) — comfortably over the 3:1 floor for a
-       graphic, and it does not need to carry meaning on its own (aria-hidden;
-       the title says the same thing in words). */
-    color: var(--ds-warn-ink);
-}
-.pnote-body { min-width: 0; flex: 1 1 auto; }
-/* The one action a notice may carry: a small secondary button at the right
-   edge, centred on the panel, never shrinking under a long sentence. */
-.pnote-cta { flex-shrink: 0; align-self: center; margin-left: 8px; white-space: nowrap; }
-@media (max-width: 640px) {
-    .pnote--acts { flex-wrap: wrap; }
-    .pnote-cta { margin-left: 25px; }
-}
-.pnote-title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0;
-    font-size: var(--fs-13, 13px);
-    font-weight: var(--fw-600, 600);
-    line-height: 1.4;
-    color: var(--ds-text-primary);
-}
-.pnote-text {
-    margin: 3px 0 0;
-    font-size: var(--fs-12-5, 12.5px);
-    line-height: 1.5;
-    color: var(--ds-text-secondary);
-    max-width: 78ch;
-}
-/* Flat marker, not a chip — see the macro's note on why. At 9.5px this is
-   "small text" for contrast purposes however bold it is, so the amber is
-   pulled toward the text colour rather than thinned with alpha: warn-ink
-   alone measures only 4.8:1 on the paper theme's wash, and alpha took it to
-   4.0 — under the 4.5 floor. This mix keeps the amber cast and measures
-   5.9 / 8.8 / 11.5 across paper / blue / dark. */
-.pnote-badge {
-    flex-shrink: 0;
-    font-size: var(--fs-9-5, 9.5px);
-    font-weight: var(--fw-700, 700);
-    letter-spacing: var(--ls-label, 0.06em);
-    text-transform: var(--tt-label, uppercase);
-    color: color-mix(in srgb, var(--ds-warn-ink) 85%, var(--ds-text-primary));
-}
-
-/* ── Knowledge-surface fill (.cbn--bar) ──────────────────────────────────
-   The near-white layered gradient + soft lift that says "this is Agnes
-   itself". It was shared by two banners — the Knowledge Layer hero (`.klb`)
-   and the compact connect bar — until the hero was retired; the connect bar
-   is the only consumer left, and the fill is kept as its own rule so a future
-   "this is Agnes itself" surface reaches for it rather than re-deriving the
-   gradient. (The chat landing's lead door imitated it for a while; that card
-   is gone.)
-
-   Almost-white base with a whisper of mint on the left, a very light purple on
-   the right, and subtle radial blues — an expensive-SaaS gradient, no hard
-   edges. Kept faint so it reads as near-white. Every layer rides --ds-surface
-   or a color-mix into it, so the fill follows every palette theme (which is
-   why `.cbn--bar` needs no dark-theme override of its own). */
-.cbn--bar {
-    background:
-        radial-gradient(60% 120% at 84% 12%, color-mix(in srgb, var(--ds-kind-agent) 7%, transparent), transparent 60%),
-        radial-gradient(58% 120% at 6% 92%, color-mix(in srgb, var(--ds-primary) 9%, transparent), transparent 60%),
-        radial-gradient(90% 140% at 50% -20%, color-mix(in srgb, var(--ds-assistant) 6%, transparent), transparent 62%),
-        linear-gradient(108deg,
-            color-mix(in srgb, var(--ds-agnes) 5%, var(--ds-surface)) 0%,
-            var(--ds-surface) 48%,
-            color-mix(in srgb, var(--ds-kind-agent) 5%, var(--ds-surface)) 100%);
-    /* Depth through light, not a heavy card: a whisper of a shadow + a soft
-       coloured lift. */
-    box-shadow:
-        0 1px 2px color-mix(in srgb, var(--ds-shadow-color) 4%, transparent),
-        0 22px 52px -42px color-mix(in srgb, var(--ds-primary) 34%, transparent);
 }
 
 /* Dashboard */
@@ -738,12 +469,6 @@ a.logo:hover h1 { color: var(--primary); }
     transform: scale(0.98);
 }
 
-.google-icon {
-    width: 20px;
-    height: 20px;
-    flex-shrink: 0;
-}
-
 /* Cards */
 .card {
     background: var(--card-bg);
@@ -782,50 +507,8 @@ a.logo:hover h1 { color: var(--primary); }
     background-color: var(--card-ai-bg);
 }
 
-/* Manual setup collapsible */
-.manual-setup {
-    margin-top: 16px;
-}
-
-.manual-setup summary {
-    cursor: pointer;
-    font-size: var(--text-base);
-    color: var(--text-light);
-    padding: 8px 0;
-}
-
-.manual-setup summary:hover {
-    color: var(--text);
-}
-
-.manual-setup .card {
-    margin-top: 12px;
-    margin-bottom: 0;
-}
-
 .card-error h3 {
     color: var(--error);
-}
-
-/* Info grid */
-.info-grid {
-    display: grid;
-    gap: 12px;
-}
-
-.info-item {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-
-.info-item .label {
-    font-weight: var(--fw-500, 500);
-    min-width: 140px;
-}
-
-.info-item .value {
-    color: var(--text-light);
 }
 
 /* Badges */
@@ -838,21 +521,6 @@ a.logo:hover h1 { color: var(--primary); }
     background-color: var(--bg);
     color: var(--text-light);
     margin-right: 4px;
-}
-
-.badge-analyst {
-    background-color: var(--badge-success-bg);
-    color: var(--badge-success-ink);
-}
-
-.badge-privileged {
-    background-color: var(--badge-warn-bg);
-    color: var(--badge-warn-ink);
-}
-
-.badge-admin {
-    background-color: var(--badge-info-bg);
-    color: var(--badge-info-ink);
 }
 
 /* Code blocks */
@@ -908,11 +576,6 @@ code {
     word-break: break-all;
 }
 
-.code-block.code-compact {
-    padding: 10px 14px;
-    margin: 6px 0;
-}
-
 /* Command rows for Quick Start */
 .command-row {
     display: flex;
@@ -931,35 +594,6 @@ code {
 .command-row .code-block {
     flex: 1;
     margin: 0;
-}
-
-/* SSH config details/summary */
-.ssh-config-details {
-    margin-top: 16px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
-}
-
-.ssh-config-details summary {
-    cursor: pointer;
-    font-size: var(--text-base);
-    font-weight: var(--fw-500, 500);
-    color: var(--primary);
-    padding: 4px 0;
-    user-select: none;
-}
-
-.ssh-config-details summary:hover {
-    color: var(--primary-dark);
-}
-
-.ssh-config-details[open] summary {
-    margin-bottom: 8px;
-}
-
-.ssh-config-details .help-text {
-    margin-top: 4px;
-    margin-bottom: 4px;
 }
 
 /* Forms */
@@ -995,18 +629,6 @@ code {
 
 .form-group textarea::placeholder {
     color: var(--placeholder-color);
-}
-
-.help-text {
-    font-size: var(--text-13);
-    color: var(--text-light);
-    margin-top: 8px;
-    line-height: 1.5;
-}
-
-.help-text strong {
-    color: var(--text);
-    font-weight: var(--fw-500, 500);
 }
 
 /* Flash messages */
@@ -1046,89 +668,6 @@ code {
     border: 1px solid var(--flash-warn-border);
 }
 
-/* Login page */
-.login-container {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    min-height: 60vh;
-    padding: 20px;
-}
-
-.login-card {
-    background: var(--card-bg);
-    border-radius: var(--ds-radius-card);
-    padding: 48px 40px;
-    text-align: center;
-    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
-    max-width: 640px;
-    width: 100%;
-    border: 1px solid var(--border);
-}
-
-/* Operator brand lockup above the Sign In heading. The card has a light
-   `--card-bg`, so a colored wordmark SVG (the typical operator logo) reads
-   well here. Constrain height and let width scale so any aspect ratio fits;
-   `svg { display: block }` drops the inline-baseline gap under the lockup. */
-.login-card-logo {
-    margin-bottom: 24px;
-    display: flex;
-    justify-content: center;
-}
-
-.login-card-logo svg,
-.login-card-logo img {
-    display: block;
-    height: 36px;
-    width: auto;
-    max-width: 100%;
-}
-
-.login-card h2 {
-    margin-bottom: 12px;
-    font-size: var(--text-28);
-    font-weight: var(--fw-600, 600);
-    color: var(--text);
-}
-
-.login-description {
-    color: var(--text-light);
-    margin-bottom: 32px;
-    font-size: var(--text-md);
-    line-height: 1.5;
-}
-
-.login-steps {
-    margin-top: 24px;
-    padding-top: 20px;
-    border-top: 1px solid var(--border);
-    text-align: left;
-}
-
-.login-steps .step {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: var(--text-base);
-    color: var(--text-light);
-    padding: 6px 0;
-}
-
-.login-steps .step-num,
-.steps-horizontal .step-num {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    background-color: var(--primary);
-    color: white;
-    border-radius: 50%;
-    font-size: var(--text-sm);
-    font-weight: var(--fw-600, 600);
-    flex-shrink: 0;
-}
-
 /* Inline steps for compact layout */
 .steps-inline {
     display: flex;
@@ -1137,34 +676,6 @@ code {
     margin-bottom: 16px;
     padding-bottom: 12px;
     border-bottom: 1px solid var(--border);
-}
-
-.steps-inline .step-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: var(--text-13);
-    color: var(--text-light);
-}
-
-/* Form row for inline layout */
-.form-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    flex-wrap: wrap;
-}
-
-.form-group-inline {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 0;
-}
-
-.form-group-inline label {
-    margin-bottom: 0;
 }
 
 /* AI hint inline */
@@ -1180,30 +691,6 @@ code {
     display: inline;
     font-size: var(--text-sm);
     color: var(--primary);
-}
-
-/* Manual setup compact */
-.manual-content {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding: 12px 0;
-}
-
-.manual-content code {
-    font-size: var(--text-sm);
-}
-
-.manual-content .help-text {
-    margin: 0;
-    font-size: var(--text-sm);
-}
-
-.login-note {
-    font-size: var(--text-13);
-    color: var(--text-light);
-    margin-top: 12px;
 }
 
 /* Footer */
@@ -1257,32 +744,6 @@ footer {
 }
 .site-footer__build[hidden] {
     display: none;  /* explicit: `hidden` alone loses to any inline reset */
-}
-
-/* Username box and copy buttons */
-.username-box {
-    background: var(--username-box-bg);
-    border: 2px solid var(--username-box-line);
-    border-radius: 8px;
-    padding: 16px;
-    margin: 16px 0;
-}
-
-.username-display {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-top: 8px;
-}
-
-.username-display code {
-    font-size: var(--fs-20, 20px);
-    font-weight: bold;
-    color: var(--username-ink);
-    background: white;
-    padding: 8px 16px;
-    border-radius: 6px;
-    flex-grow: 1;
 }
 
 .btn-copy {
@@ -1355,260 +816,9 @@ footer {
     background: var(--btn-copy-success);
 }
 
-.username-preview {
-    font-size: var(--fs-18, 18px);
-    color: var(--username-preview-color);
-}
-
-.info-box {
-    background: var(--info-box-bg);
-    border: 1px solid var(--info-box-border);
-    border-radius: 6px;
-    padding: 12px;
-    margin-bottom: 16px;
-}
-
 .card-success {
     border-left: 4px solid var(--success);
     background-color: var(--card-success-bg);
-}
-
-.help-details {
-    margin-top: 12px;
-    font-size: var(--text-base);
-}
-
-.help-details summary {
-    cursor: pointer;
-    color: var(--primary);
-    padding: 4px 0;
-    font-weight: var(--fw-500, 500);
-}
-
-.help-details summary:hover {
-    color: var(--primary-dark);
-}
-
-.help-details ul {
-    margin-top: 8px;
-    margin-left: 20px;
-    color: var(--text-light);
-}
-
-.help-details li {
-    margin-bottom: 4px;
-}
-
-/* Claude Code Setup Card on Dashboard */
-.cc-setup-card {
-    background: linear-gradient(135deg, var(--cc-gradient-from) 0%, var(--cc-gradient-to) 100%);
-    color: white;
-    border: none;
-    margin-bottom: 24px;
-}
-
-.cc-setup-card h3 {
-    color: white;
-    margin-bottom: 12px;
-}
-
-.cc-setup-card .cc-instruction {
-    color: rgba(255, 255, 255, 0.95);
-    margin-bottom: 16px;
-    font-size: var(--text-15);
-    line-height: 1.6;
-}
-
-.cc-setup-card .cc-helper-text {
-    color: rgba(255, 255, 255, 0.8);
-    font-size: var(--text-13);
-    margin-top: 12px;
-    margin-bottom: 0;
-}
-
-.cc-setup-card .btn-copy-block {
-    background: white;
-    color: var(--cc-gradient-from);
-    font-weight: var(--fw-600, 600);
-    padding: 12px 24px;
-    border-radius: 6px;
-    border: none;
-    cursor: pointer;
-    font-size: var(--text-base);
-    width: 100%;
-    transition: all 0.2s ease;
-    text-transform: var(--tt-label, uppercase);
-    letter-spacing: var(--ls-label, 0.5px);
-}
-
-.cc-setup-card .btn-copy-block:hover {
-    background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), white;
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-}
-
-.cc-setup-card .btn-copy-block:active {
-    transform: scale(0.98);
-}
-
-.cc-setup-card .btn-copy-block.copied {
-    background: var(--btn-copy-success);
-    color: white;
-}
-
-/* CLI hint in setup card */
-.cc-setup-card .cli-hint {
-    margin-top: 16px;
-    padding-top: 12px;
-    border-top: 1px solid rgba(255, 255, 255, 0.2);
-}
-
-.cc-setup-card .cli-hint summary {
-    cursor: pointer;
-    color: rgba(255, 255, 255, 0.85);
-    font-size: var(--text-13);
-    font-weight: var(--fw-500, 500);
-    padding: 4px 0;
-}
-
-.cc-setup-card .cli-hint summary:hover {
-    color: white;
-}
-
-.cc-setup-card .cli-hint .cli-content {
-    margin-top: 10px;
-    background: rgba(255, 255, 255, 0.1);
-    padding: 10px 12px;
-    border-radius: 6px;
-}
-
-.cc-setup-card .cli-hint .cli-content code {
-    display: block;
-    background: rgba(0, 0, 0, 0.2);
-    color: white;
-    padding: 8px 10px;
-    border-radius: 4px;
-    font-size: var(--text-sm);
-    margin-bottom: 6px;
-}
-
-.cc-setup-card .cli-hint .cli-desc {
-    color: rgba(255, 255, 255, 0.7);
-    font-size: var(--text-sm);
-}
-
-/* Support info banner */
-.support-info {
-    text-align: center;
-    color: var(--text-light);
-    font-size: var(--text-13);
-    padding: 12px 16px;
-    background: var(--support-info-bg);
-    border-radius: 6px;
-    margin-bottom: 20px;
-    border: 1px solid var(--border);
-}
-
-.support-info strong {
-    color: var(--text);
-}
-
-/* Auth tabs */
-.auth-tabs {
-    display: flex;
-    gap: 0;
-    margin-bottom: 24px;
-    border-bottom: 2px solid var(--border);
-}
-
-.auth-tab {
-    flex: 1;
-    padding: 12px 16px;
-    background: transparent;
-    border: none;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -2px;
-    font-size: var(--text-15);
-    font-weight: var(--fw-500, 500);
-    color: var(--text-light);
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-
-.auth-tab:hover {
-    color: var(--text);
-}
-
-.auth-tab.active {
-    color: var(--primary);
-    border-bottom-color: var(--primary);
-}
-
-.auth-tab-content {
-    display: none;
-}
-
-.auth-tab-content.active {
-    display: block;
-}
-
-.tab-description {
-    color: var(--text-light);
-    font-size: var(--text-base);
-    margin-bottom: 20px;
-    text-align: center;
-}
-
-.signup-note {
-    color: var(--text-light);
-    font-size: var(--text-13);
-    text-align: center;
-    margin-top: 16px;
-}
-
-/* Login form styles */
-.login-form {
-    text-align: left;
-    margin: 24px 0;
-}
-
-.login-form .form-group {
-    margin-bottom: 16px;
-}
-
-.login-form .form-group label {
-    display: block;
-    font-weight: var(--fw-500, 500);
-    font-size: var(--text-base);
-    margin-bottom: 6px;
-    color: var(--text);
-}
-
-.login-form .form-group input {
-    width: 100%;
-    padding: 12px 14px;
-    font-size: var(--text-15);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background-color: var(--card-bg);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.login-form .form-group input:focus {
-    outline: none;
-    border-color: var(--primary);
-    box-shadow: var(--focus-ring);
-}
-
-.login-form .form-group input::placeholder {
-    color: var(--placeholder-color);
-}
-
-.login-form .form-hint {
-    display: block;
-    font-size: var(--text-sm);
-    color: var(--text-light);
-    margin-top: 4px;
 }
 
 .btn-block {
@@ -1628,19 +838,6 @@ footer {
 .btn-link:hover {
     color: var(--primary-dark);
     text-decoration: underline;
-}
-
-/* Login page links */
-.login-links {
-    display: flex;
-    justify-content: center;
-    gap: 16px;
-    margin: 16px 0;
-    flex-wrap: wrap;
-}
-
-.login-links form {
-    margin: 0;
 }
 
 /* Request access form */
@@ -1670,83 +867,13 @@ footer {
     padding: 0 16px;
 }
 
-/* Account email display */
-.account-email {
-    background-color: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 12px 16px;
-    margin-bottom: 20px;
-    text-align: center;
-    font-size: var(--text-15);
-}
-
 /* Responsive */
 @media (max-width: 600px) {
     .container {
-        padding: 15px;
-    }
-
-    .info-item {
-        flex-direction: column;
-        gap: 4px;
-    }
-
-    .info-item .label {
-        min-width: auto;
-    }
-
-    .username-display {
-        flex-direction: column;
-        align-items: stretch;
-    }
-
-    .username-display code {
-        text-align: center;
-    }
-
-    .login-links {
-        flex-direction: column;
-        gap: 8px;
+        padding: var(--space-4);
     }
 }
 
-
-/* Container */
-.container-v2 {
-    max-width: calc(var(--width-page) + 2 * var(--space-5));
-    margin: 0 auto;
-    padding: var(--space-6) var(--space-5);
-}
-
-/* Header */
-.header-v2 {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: var(--space-4) 0;
-    margin-bottom: var(--space-6);
-    border-bottom: 1px solid var(--border);
-}
-
-.logo-v2 h1 {
-    font-size: var(--text-lg);
-    font-weight: var(--font-semibold);
-    color: var(--text-primary);
-    margin: 0;
-}
-
-.logo-v2 .subtitle {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    margin-top: 2px;
-}
-
-.nav-v2 {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-}
 
 .user-info-v2 {
     display: flex;
@@ -1754,12 +881,6 @@ footer {
     gap: var(--space-2);
     font-size: var(--text-sm);
     color: var(--text-secondary);
-}
-
-.avatar-v2 {
-    width: 32px;
-    height: 32px;
-    border-radius: var(--radius-full);
 }
 
 /* Buttons */
@@ -1829,18 +950,6 @@ footer {
     margin-bottom: var(--space-3);
 }
 
-/* Welcome section */
-.welcome-v2 {
-    margin-bottom: var(--space-6);
-}
-
-.welcome-v2 h2 {
-    font-size: var(--text-xl);
-    font-weight: var(--font-extrabold);
-    color: var(--text-primary);
-    margin-bottom: var(--space-2);
-}
-
 /* AI Setup Card - Primary CTA */
 .ai-setup-card {
     background: linear-gradient(135deg, var(--primary) 0%, #0056A3 100%);
@@ -1890,361 +999,6 @@ footer {
     color: white;
 }
 
-.ai-setup-card .helper-text {
-    color: rgba(255, 255, 255, 0.9);
-    font-size: var(--text-sm);
-    margin-top: var(--space-3);
-    margin-bottom: 0;
-    line-height: 1.5;
-}
-
-/* CLI Hint */
-.cli-hint-v2 {
-    margin-top: var(--space-4);
-    padding-top: var(--space-3);
-    border-top: 1px solid rgba(255, 255, 255, 0.2);
-}
-
-.cli-hint-v2 summary {
-    cursor: pointer;
-    color: rgba(255, 255, 255, 0.8);
-    font-size: var(--text-sm);
-    font-weight: var(--font-medium);
-    padding: var(--space-1) 0;
-    list-style: none;
-}
-
-.cli-hint-v2 summary::-webkit-details-marker {
-    display: none;
-}
-
-.cli-hint-v2 summary::before {
-    content: '+ ';
-}
-
-.cli-hint-v2[open] summary::before {
-    content: '- ';
-}
-
-.cli-hint-v2 summary:hover {
-    color: white;
-}
-
-.cli-hint-v2 .cli-content {
-    margin-top: var(--space-3);
-    background: rgba(0, 0, 0, 0.15);
-    padding: var(--space-3);
-    border-radius: var(--radius-md);
-}
-
-.cli-hint-v2 code {
-    display: block;
-    background: rgba(0, 0, 0, 0.2);
-    color: white;
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-sm);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    margin-bottom: var(--space-2);
-}
-
-.cli-hint-v2 .cli-desc {
-    color: rgba(255, 255, 255, 0.7);
-    font-size: var(--text-xs);
-}
-
-/* Support banner */
-.support-banner {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-2);
-    padding: var(--space-3) var(--space-4);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    margin-bottom: var(--space-5);
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-}
-
-.support-banner strong {
-    color: var(--text-primary);
-}
-
-.support-banner .slack-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    background: var(--primary-light);
-    color: var(--primary);
-    padding: 2px var(--space-2);
-    border-radius: var(--radius-full);
-    font-weight: var(--font-medium);
-}
-
-/* Status cards */
-.status-card {
-    border-left: 3px solid var(--success);
-}
-
-.status-card.error {
-    border-left-color: var(--error);
-}
-
-.status-card.warning {
-    border-left-color: var(--warning);
-}
-
-/* Username box */
-.username-box-v2 {
-    background: var(--primary-light);
-    border: 1px solid var(--primary);
-    border-radius: var(--radius-lg);
-    padding: var(--space-4);
-    margin: var(--space-4) 0;
-}
-
-.username-box-v2 label {
-    font-size: var(--text-sm);
-    font-weight: var(--font-medium);
-    color: var(--text-secondary);
-    display: block;
-    margin-bottom: var(--space-2);
-}
-
-.username-display-v2 {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-}
-
-.username-display-v2 code {
-    font-family: var(--font-mono);
-    font-size: var(--text-xl);
-    font-weight: var(--font-bold);
-    color: var(--primary);
-    background: white;
-    padding: var(--space-2) var(--space-4);
-    border-radius: var(--radius-md);
-    flex-grow: 1;
-}
-
-.username-display-v2 .btn-copy-sm {
-    background: var(--primary);
-    color: white;
-    border: none;
-    padding: var(--space-2) var(--space-4);
-    border-radius: var(--radius-md);
-    cursor: pointer;
-    font-size: var(--text-sm);
-    font-weight: var(--font-semibold);
-    text-transform: var(--tt-label, uppercase);
-    letter-spacing: var(--ls-label, 0.5px);
-    transition: all 0.15s ease;
-}
-
-.username-display-v2 .btn-copy-sm:hover {
-    background: var(--primary-dark);
-}
-
-.username-display-v2 .btn-copy-sm.copied {
-    background: var(--success);
-}
-
-/* Info grid */
-.info-grid-v2 {
-    display: grid;
-    gap: var(--space-3);
-}
-
-.info-item-v2 {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-}
-
-.info-item-v2 .label {
-    font-weight: var(--font-medium);
-    color: var(--text-secondary);
-    min-width: 120px;
-    font-size: var(--text-sm);
-}
-
-.info-item-v2 .value {
-    color: var(--text-primary);
-}
-
-.info-item-v2 code {
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    background: var(--background);
-    padding: 2px var(--space-2);
-    border-radius: var(--radius-sm);
-}
-
-/* Badges */
-.badge-v2 {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px var(--space-2);
-    font-size: var(--text-xs);
-    font-weight: var(--font-medium);
-    border-radius: var(--radius-full);
-    background: var(--background);
-    color: var(--text-secondary);
-    margin-right: var(--space-1);
-}
-
-.badge-analyst-v2 {
-    background: rgba(16, 183, 127, 0.1);
-    color: var(--success);
-}
-
-.badge-privileged-v2 {
-    background: rgba(245, 159, 10, 0.1);
-    color: var(--warning);
-}
-
-.badge-admin-v2 {
-    background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
-    color: var(--primary);
-}
-
-/* Form */
-.form-v2 {
-    margin-top: var(--space-4);
-}
-
-.form-group-v2 {
-    margin-bottom: var(--space-4);
-}
-
-.form-group-v2 label {
-    display: block;
-    font-weight: var(--font-medium);
-    color: var(--text-primary);
-    margin-bottom: var(--space-2);
-    font-size: var(--text-sm);
-}
-
-.form-group-v2 textarea {
-    width: 100%;
-    padding: var(--space-3);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    line-height: 1.5;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    resize: vertical;
-    min-height: 80px;
-    background: var(--surface);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.form-group-v2 textarea:focus {
-    outline: none;
-    border-color: var(--primary);
-    box-shadow: 0 0 0 2px var(--primary-light);
-}
-
-.form-group-v2 textarea::placeholder {
-    color: var(--text-secondary);
-}
-
-.form-row-v2 {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-4);
-}
-
-.form-info-v2 {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-}
-
-.form-info-v2 code {
-    font-family: var(--font-mono);
-    font-weight: var(--font-semibold);
-    color: var(--text-primary);
-}
-
-/* Help text */
-.help-text-v2 {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    margin-top: var(--space-2);
-}
-
-.help-text-v2 strong {
-    color: var(--text-primary);
-}
-
-/* Info box */
-.info-box-v2 {
-    background: var(--background);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    padding: var(--space-3);
-    margin-bottom: var(--space-4);
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-}
-
-.info-box-v2 .username-preview {
-    font-family: var(--font-mono);
-    font-size: var(--text-lg);
-    font-weight: var(--font-semibold);
-    color: var(--primary);
-}
-
-/* Alert */
-.alert-v2 {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-3);
-    padding: var(--space-4);
-    border-radius: var(--radius-lg);
-    margin-bottom: var(--space-4);
-}
-
-.alert-success-v2 {
-    background: rgba(16, 183, 127, 0.1);
-    border-left: 3px solid var(--success);
-}
-
-.alert-error-v2 {
-    background: rgba(234, 88, 12, 0.1);
-    border-left: 3px solid var(--error);
-}
-
-.alert-warning-v2 {
-    background: rgba(245, 159, 10, 0.1);
-    border-left: 3px solid var(--warning);
-}
-
-.alert-v2 .alert-icon {
-    font-size: var(--text-lg);
-}
-
-.alert-v2 h4 {
-    font-size: var(--text-base);
-    font-weight: var(--font-semibold);
-    color: var(--text-primary);
-    margin-bottom: var(--space-1);
-}
-
-.alert-v2 p {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    margin: 0;
-}
-
 /* Flash messages */
 .flash-messages-v2 {
     margin-bottom: var(--space-5);
@@ -2274,27 +1028,6 @@ footer {
     background: var(--primary-light);
     color: var(--primary);
     border: 1px solid color-mix(in srgb, var(--ds-primary) 30%, transparent);
-}
-
-/* Footer */
-.footer-v2 {
-    margin-top: var(--space-8);
-    padding-top: var(--space-5);
-    border-top: 1px solid var(--border);
-    text-align: center;
-    color: var(--text-secondary);
-    font-size: var(--text-sm);
-}
-
-/* Next step card */
-.next-step-card {
-    background: var(--ds-accent-info-bg);
-    border: 1px solid var(--primary);
-    border-left: 3px solid var(--primary);
-}
-
-.next-step-card h3 {
-    color: var(--primary);
 }
 
 /* Data Link Card */
@@ -2437,103 +1170,8 @@ footer {
     font-weight: var(--font-semibold);
 }
 
-/* Slack badge as link */
-a.slack-badge {
-    text-decoration: none;
-    transition: all 0.15s ease;
-}
-
-a.slack-badge:hover {
-    background: var(--primary);
-    color: white;
-}
-
-/* Dashboard 2-column grid */
-.dashboard-grid {
-    display: grid;
-    grid-template-columns: 3fr 2fr;
-    gap: var(--space-5);
-    align-items: start;
-}
-
-.col-left {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-5);
-}
-
-.col-right {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-5);
-}
-
 .full-width {
     grid-column: 1 / -1;
-}
-
-/* Remove bottom margin for cards inside grid (grid gap handles spacing) */
-.dashboard-grid .card-v2 {
-    margin-bottom: 0;
-}
-
-.dashboard-grid .data-link-card {
-    margin-bottom: 0;
-}
-
-.dashboard-grid .support-banner {
-    margin-bottom: 0;
-}
-
-.support-banner .heart {
-    color: #e74c3c;
-}
-
-/* Responsive */
-@media (max-width: 1024px) {
-    .dashboard-grid {
-        grid-template-columns: 1fr;
-    }
-}
-
-@media (max-width: 640px) {
-    .container-v2 {
-        padding: var(--space-4);
-    }
-
-    .header-v2 {
-        flex-direction: column;
-        gap: var(--space-3);
-        text-align: center;
-    }
-
-    .username-display-v2 {
-        flex-direction: column;
-    }
-
-    .username-display-v2 code {
-        width: 100%;
-        text-align: center;
-    }
-
-    .form-row-v2 {
-        flex-direction: column;
-        align-items: stretch;
-    }
-
-    .info-item-v2 {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: var(--space-1);
-    }
-
-    .info-item-v2 .label {
-        min-width: auto;
-    }
-
-    .dashboard-grid {
-        grid-template-columns: 1fr;
-    }
 }
 
 /* Setup steps styling */
@@ -2542,62 +1180,6 @@ a.slack-badge:hover {
     display: flex;
     flex-direction: column;
     gap: 20px;
-}
-
-.step-item {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.step-header {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-
-.step-number {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    background: white;
-    color: var(--primary);
-    border-radius: 50%;
-    font-weight: var(--fw-700, 700);
-    font-size: var(--fs-16, 16px);
-    flex-shrink: 0;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-}
-
-.step-header strong {
-    color: white;
-    font-size: var(--fs-16, 16px);
-    font-weight: var(--fw-600, 600);
-}
-
-.step-body {
-    margin-left: 44px;
-}
-
-.step-body p {
-    margin: 0 0 8px 0;
-    color: rgba(255, 255, 255, 0.9);
-    font-size: var(--fs-14, 14px);
-    line-height: 1.5;
-}
-
-/* Code block styling */
-.code-block-wrapper {
-    position: relative;
-    display: flex;
-    align-items: center;
-    background: rgba(0, 0, 0, 0.2);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 6px;
-    padding: 12px 48px 12px 12px;
-    margin-top: 8px;
 }
 
 .code-block {
@@ -2695,109 +1277,6 @@ a.slack-badge:hover {
     color: white;
 }
 
-/* Unified Notifications card */
-.notifications-card {
-    padding: 0;
-}
-
-.notifications-card h3 {
-    padding: var(--space-5) var(--space-5) 0;
-    margin-bottom: var(--space-3);
-}
-
-.notif-channels {
-    display: flex;
-    flex-direction: column;
-}
-
-.notif-channel {
-    padding: var(--space-4) var(--space-5);
-    border-top: 1px solid var(--border);
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-3);
-}
-
-.notif-channel-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: var(--radius-md);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-}
-
-.notif-channel-icon.telegram {
-    background: var(--ds-accent-info-bg);
-}
-
-/* No --ds-* token represents a neutral violet without borrowing
-   --ds-kind-agent (entity-kind semantic) or --ds-readonly (sharing-state
-   semantic) — see the raw-hex allowlist note in
-   tests/test_design_system_contract.py (#1625). Left as raw hex. */
-.notif-channel-icon.desktop {
-    background: #f3e8ff;
-}
-
-.notif-channel-body {
-    flex: 1;
-    min-width: 0;
-}
-
-.notif-channel-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    margin-bottom: var(--space-1);
-}
-
-.notif-channel-name {
-    font-weight: var(--font-semibold);
-    font-size: var(--text-base);
-    color: var(--text-primary);
-}
-
-.notif-status-badge {
-    font-size: var(--text-xs);
-    font-weight: var(--font-medium);
-    padding: 2px 8px;
-    border-radius: var(--radius-full);
-}
-
-.notif-status-badge.linked {
-    background: rgba(16, 183, 127, 0.1);
-    color: var(--success);
-}
-
-.notif-status-badge.not-linked {
-    background: var(--background);
-    color: var(--text-secondary);
-}
-
-.notif-channel-desc {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    margin-bottom: var(--space-3);
-}
-
-.notif-channel-action {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-}
-
-.notif-channel-action input[type="text"] {
-    width: 120px;
-    padding: 6px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    text-align: center;
-}
-
 .btn-sm-v2 {
     display: inline-flex;
     align-items: center;
@@ -2833,63 +1312,6 @@ a.slack-badge:hover {
     background-color: var(--border);
 }
 
-.download-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: var(--text-sm);
-    font-weight: var(--font-medium);
-    color: var(--primary);
-    text-decoration: none;
-}
-
-.download-link:hover {
-    text-decoration: underline;
-}
-
-.notif-install-steps {
-    margin: 4px 0 0;
-    padding-left: 20px;
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    line-height: 1.7;
-}
-
-.notif-install-steps li {
-    padding-left: 4px;
-}
-
-.notif-install-steps .download-link {
-    font-weight: var(--font-normal);
-}
-
-/* Beta warning styles */
-.beta-warning {
-    background: rgba(245, 159, 10, 0.1);
-    border: 1px solid rgba(245, 159, 10, 0.3);
-    border-radius: var(--radius-md);
-    padding: var(--space-2) var(--space-3);
-    margin-bottom: var(--space-3);
-    font-size: var(--text-sm);
-    color: #b45309;
-}
-
-.beta-warning strong {
-    color: #92400e;
-}
-
-.beta-tag {
-    display: inline-flex;
-    align-items: center;
-    background: rgba(245, 159, 10, 0.15);
-    color: #b45309;
-    font-size: var(--text-xs);
-    font-weight: var(--font-medium);
-    padding: 1px 6px;
-    border-radius: var(--radius-full);
-    margin-left: var(--space-1);
-}
-
 @media (max-width: 640px) {
     .setup-compact {
         flex-direction: column;
@@ -2900,302 +1322,6 @@ a.slack-badge:hover {
     .setup-compact .btn-copy-v2 {
         width: 100%;
     }
-}
-
-/* Data Settings Card */
-.settings-card {
-    border-left: 3px solid var(--primary);
-}
-
-.settings-card h3 {
-    margin-bottom: var(--space-3);
-}
-
-.dataset-toggles {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-}
-
-.dataset-toggle {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    padding: var(--space-3);
-    background: var(--background);
-    border-radius: var(--radius-md);
-    gap: var(--space-3);
-}
-
-.dataset-toggle.disabled {
-    opacity: 0.5;
-    pointer-events: none;
-}
-
-.dataset-info {
-    flex: 1;
-    min-width: 0;
-}
-
-.dataset-label {
-    font-weight: var(--font-medium);
-    font-size: var(--text-base);
-    color: var(--text-primary);
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-}
-
-.dataset-size {
-    font-size: var(--text-xs);
-    color: var(--text-secondary);
-    font-weight: var(--font-normal);
-}
-
-.dataset-desc {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    margin-top: 2px;
-}
-
-/* Toggle Switch */
-.toggle-switch {
-    position: relative;
-    width: 44px;
-    height: 24px;
-    flex-shrink: 0;
-}
-
-.toggle-switch input {
-    opacity: 0;
-    width: 0;
-    height: 0;
-}
-
-.toggle-slider {
-    position: absolute;
-    cursor: pointer;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background-color: var(--border);
-    transition: 0.2s ease;
-    border-radius: 24px;
-}
-
-.toggle-slider:before {
-    position: absolute;
-    content: "";
-    height: 18px;
-    width: 18px;
-    left: 3px;
-    bottom: 3px;
-    background-color: white;
-    transition: 0.2s ease;
-    border-radius: 50%;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-}
-
-.toggle-switch input:checked + .toggle-slider {
-    background-color: var(--primary);
-}
-
-.toggle-switch input:checked + .toggle-slider:before {
-    transform: translateX(20px);
-}
-
-.toggle-switch input:disabled + .toggle-slider {
-    cursor: not-allowed;
-    opacity: 0.6;
-}
-
-.settings-hint {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    margin-top: var(--space-3);
-    margin-bottom: 0;
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--border);
-}
-
-.settings-saving {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-}
-
-.settings-error {
-    font-size: var(--text-sm);
-    color: var(--error);
-    margin-top: var(--space-2);
-}
-
-/* ========== KPI Card (Your Data Widget) ========== */
-.kpi-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--ds-radius-card);
-    overflow: hidden;
-}
-
-.kpi-header {
-    background: linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%);
-    color: white;
-    padding: var(--space-5);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-}
-
-.kpi-header h3 {
-    font-size: var(--text-md);
-    font-weight: var(--font-semibold);
-    color: white;
-    margin: 0;
-}
-
-.kpi-header-stats {
-    display: flex;
-    gap: var(--space-5);
-}
-
-.kpi-header-stat {
-    text-align: center;
-}
-
-.kpi-header-stat .value {
-    font-size: var(--text-xl);
-    font-weight: var(--font-semibold);
-}
-
-.kpi-header-stat .label {
-    font-size: var(--text-xs);
-    opacity: 0.7;
-    text-transform: var(--tt-label, uppercase);
-}
-
-.kpi-header-stat-secondary {
-    opacity: 0.7;
-}
-
-.kpi-body {
-    padding: var(--space-5);
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--space-4);
-}
-
-.kpi-section {
-    padding: var(--space-4);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-}
-
-.kpi-section-disabled {
-    opacity: 0.5;
-}
-
-.kpi-section-header {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin-bottom: var(--space-3);
-}
-
-.kpi-icon {
-    width: 24px;
-    height: 24px;
-    border-radius: var(--radius-sm);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.kpi-icon.batch {
-    background: var(--primary-light);
-}
-
-.kpi-icon.live {
-    background: rgba(16, 183, 127, 0.1);
-}
-
-.kpi-icon.disabled {
-    background: var(--background);
-}
-
-.kpi-section-title {
-    font-size: var(--text-sm);
-    font-weight: var(--font-medium);
-}
-
-.kpi-badge {
-    margin-left: auto;
-    font-size: var(--fs-9, 9px);
-    font-weight: var(--font-semibold);
-    padding: 2px 6px;
-    border-radius: var(--radius-full);
-    text-transform: var(--tt-label, uppercase);
-    display: flex;
-    align-items: center;
-    gap: 4px;
-}
-
-.kpi-badge.live {
-    background: rgba(16, 183, 127, 0.1);
-    color: var(--success);
-}
-
-.kpi-section-time {
-    font-size: var(--text-xs);
-    color: var(--text-secondary);
-    margin-bottom: var(--space-2);
-}
-
-.kpi-section-time.live {
-    color: var(--success);
-}
-
-.kpi-section-datasets {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-
-.kpi-footer {
-    padding: var(--space-3) var(--space-5);
-    background: var(--background);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-}
-
-.kpi-highlights {
-    display: flex;
-    gap: var(--space-4);
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-}
-
-.kpi-highlights strong {
-    color: var(--text-primary);
-}
-
-.kpi-link {
-    font-size: var(--text-sm);
-    font-weight: var(--font-medium);
-    color: var(--primary);
-    text-decoration: none;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    transition: all 0.15s ease;
-}
-
-.kpi-link:hover {
-    text-decoration: underline;
 }
 
 /* Live dot animation */
@@ -3219,163 +1345,10 @@ a.slack-badge:hover {
     color: var(--text-secondary);
 }
 
-/* Responsive KPI card */
-@media (max-width: 640px) {
-    .kpi-header {
-        flex-direction: column;
-        gap: var(--space-3);
-        text-align: center;
-    }
-
-    .kpi-body {
-        grid-template-columns: 1fr;
-    }
-
-    .kpi-footer {
-        flex-direction: column;
-        gap: var(--space-3);
-        text-align: center;
-    }
-
-    .kpi-highlights {
-        flex-wrap: wrap;
-        justify-content: center;
-    }
-}
-
 /* ========== Login Page Split Layout ========== */
 .login-page {
     min-height: 100vh;
     background: var(--background);
-}
-
-.login-split {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    min-height: 100vh;
-}
-
-/* Left side: Features */
-.login-features {
-    background: var(--ds-primary);
-    color: white;
-    padding: var(--space-6) var(--space-8);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-/* Navy theme — when the instance opts in via
-   `AGNES_INSTANCE_THEME=navy` / `instance.theme=navy`, the
-   `<html data-theme="navy">` attribute is set by base_login.html and
-   we flip the login-page hero panel from the legacy brand-blue
-   `--primary` to the deep-navy gradient used by the design-system
-   hero so /login matches the rest of the navy-themed app. Only
-   `.login-features` carries a brand colour on the pre-login screens;
-   the rest of the login chrome is theme-neutral. */
-:root[data-theme="navy"] .login-features {
-    background: linear-gradient(135deg, #0f1b3a 0%, #0a1430 100%);
-}
-
-:root[data-theme="dark"] .login-features {
-    background: linear-gradient(135deg, var(--ds-hero-bg) 0%, var(--ds-hero-bg-deep) 100%);
-}
-
-.features-content {
-    max-width: 480px;
-}
-
-.features-title {
-    color: inherit;
-    font-size: var(--fs-28, 28px);
-    font-weight: var(--font-semibold);
-    line-height: 1.3;
-    margin-bottom: var(--space-3);
-}
-
-.features-operator {
-    font-size: var(--text-sm);
-    opacity: 0.75;
-    margin: 0 0 var(--space-3);
-}
-
-.features-subtitle {
-    font-size: var(--text-md);
-    line-height: 1.6;
-    opacity: 0.9;
-    margin-bottom: var(--space-4);
-}
-
-/* Feature cards */
-.feature-cards {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-}
-
-.feature-card {
-    display: flex;
-    gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: var(--ds-radius-card);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-}
-
-.feature-icon {
-    width: 40px;
-    height: 40px;
-    border-radius: var(--radius-md);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    background: rgba(255, 255, 255, 0.15);
-    color: white;
-}
-
-.feature-text h3 {
-    font-size: var(--text-base);
-    font-weight: var(--font-semibold);
-    margin-bottom: 2px;
-    color: white;
-}
-
-/* BETA chip on a feature-card heading — translucent-white chip readable
-   on the brand-coloured features panel. Marks every capability that
-   isn't the mature data-package core. */
-.feature-text h3 .feature-beta {
-    display: inline-block;
-    margin-left: var(--space-2);
-    padding: 1px 6px;
-    font-size: var(--fs-10, 10px);
-    font-weight: var(--font-semibold);
-    letter-spacing: var(--ls-label, 0.04em);
-    text-transform: var(--tt-label, uppercase);
-    vertical-align: middle;
-    border-radius: var(--radius-sm);
-    background: rgba(0, 0, 0, 0.25);
-    color: white;
-    border: 1px solid rgba(255, 255, 255, 0.35);
-}
-
-.feature-text p {
-    font-size: var(--text-sm);
-    line-height: 1.5;
-    color: white;
-    margin: 0;
-}
-
-/* "Made by Keboola" attribution lockup at the foot of the brand panel.
-   Logo paths use currentColor so the wordmark renders white on the
-   coloured features panel. */
-.login-made-by {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin-top: var(--space-5);
-    color: white;
-    font-size: var(--text-sm);
 }
 
 .pre-auth-privacy-link a {
@@ -3384,56 +1357,6 @@ a.slack-badge:hover {
     border-radius: var(--radius-sm);
     background: var(--ds-surface);
     color: var(--ds-text-secondary);
-}
-
-.login-made-by .made-by-logo {
-    height: 26px;
-    width: auto;
-    color: white;
-}
-
-/* Right side: Login card */
-.login-card-wrapper {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: var(--space-6);
-    background: var(--background);
-}
-
-.login-page .login-card {
-    background: var(--surface);
-    border-radius: var(--ds-radius-card);
-    padding: 48px 40px;
-    text-align: center;
-    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
-    max-width: 420px;
-    width: 100%;
-    border: 1px solid var(--border);
-}
-
-.login-page .login-card h2 {
-    margin-bottom: var(--space-2);
-    font-size: var(--text-xl);
-    font-weight: var(--font-semibold);
-    color: var(--text-primary);
-}
-
-.login-page .login-description {
-    color: var(--text-secondary);
-    margin-bottom: var(--space-6);
-    font-size: var(--text-base);
-    line-height: 1.5;
-}
-
-.login-page .login-note {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    margin-top: var(--space-3);
-}
-
-.login-page .login-note strong {
-    color: var(--text-primary);
 }
 
 .login-page .divider {
@@ -3526,21 +1449,6 @@ a.slack-badge:hover {
     cursor: pointer;
 }
 
-/* Login-card width constraints — provider buttons + inline error banner
-   sit centred at 280px max-width so they line up with the card's content
-   column. Previously these widths were carried inline on each element
-   (`style="max-width: 280px"`); pulled into the stylesheet so markup can
-   compose `.btn .btn-primary/secondary .btn-block .login-provider-btn`
-   via `ds.button(klass=...)`. */
-.login-page .login-provider-btn {
-    max-width: 280px;
-}
-.login-page .login-error {
-    max-width: 280px;
-    margin: 0 auto var(--space-4);
-    text-align: left;
-}
-
 .version-badge {
     position: fixed;
     bottom: 0.5rem;
@@ -3563,206 +1471,13 @@ a.slack-badge:hover {
     z-index: 9999;
 }
 
-/* Responsive: Tablet */
-@media (max-width: 1024px) {
-    .login-split {
-        grid-template-columns: 1fr;
-    }
-
-    .login-features {
-        padding: var(--space-6);
-        min-height: auto;
-    }
-
-    .features-content {
-        max-width: 600px;
-    }
-
-    .features-title {
-        font-size: var(--fs-28, 28px);
-    }
-
-    .features-subtitle {
-        margin-bottom: var(--space-6);
-    }
-
-    .feature-cards {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: var(--space-3);
-    }
-
-    .feature-card {
-        padding: var(--space-3);
-    }
-
-    .feature-icon {
-        width: 36px;
-        height: 36px;
-    }
-
-    .login-card-wrapper {
-        padding: var(--space-6);
-    }
-}
-
-/* Responsive: Mobile */
 @media (max-width: 640px) {
-    .login-card-wrapper {
-        order: -1;
-    }
-
     .version-badge,
     .pre-auth-privacy-link {
         position: static;
         width: fit-content;
         margin: var(--space-2) var(--space-3);
     }
-
-    .login-features {
-        padding: var(--space-5);
-    }
-
-    .features-content {
-        max-width: 100%;
-    }
-
-    .features-title {
-        font-size: var(--fs-24, 24px);
-    }
-
-    .features-subtitle {
-        font-size: var(--text-base);
-        margin-bottom: var(--space-5);
-    }
-
-    .feature-cards {
-        grid-template-columns: 1fr;
-        gap: var(--space-3);
-    }
-
-    .feature-card {
-        padding: var(--space-3);
-        gap: var(--space-3);
-    }
-
-    .feature-text h3 {
-        font-size: var(--text-base);
-    }
-
-    .feature-text p {
-        font-size: var(--text-xs);
-    }
-
-    .login-card-wrapper {
-        padding: var(--space-4);
-    }
-
-    .login-page .login-card {
-        padding: var(--space-6);
-    }
-}
-
-/* ========== Corporate Memory Widget (Design System - Warning Color) ========== */
-.memory-widget {
-    border-left: 3px solid var(--warning);
-}
-
-.memory-widget .card-header-custom {
-    background: rgba(245, 159, 10, 0.08);
-    padding: var(--space-4) var(--space-5);
-    margin: calc(-1 * var(--space-5));
-    margin-bottom: var(--space-4);
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-}
-
-.memory-icon {
-    width: 28px;
-    height: 28px;
-    background: var(--warning);
-    border-radius: var(--radius-md);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: white;
-}
-
-.memory-widget h3 {
-    margin-bottom: 0;
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-}
-
-.memory-stats-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: var(--space-4);
-    margin-bottom: var(--space-4);
-}
-
-.memory-stat {
-    text-align: center;
-    padding: var(--space-4);
-    background: var(--background);
-    border-radius: var(--radius-lg);
-}
-
-.memory-stat .value {
-    font-size: var(--text-2xl);
-    font-weight: var(--font-bold);
-    color: var(--text-primary);
-    line-height: 1;
-}
-
-.memory-stat .label {
-    font-size: var(--text-xs);
-    color: var(--text-secondary);
-    margin-top: var(--space-1);
-}
-
-.memory-stat.highlight {
-    background: var(--warning);
-}
-
-.memory-stat.highlight .value,
-.memory-stat.highlight .label {
-    color: white;
-}
-
-.memory-description {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    line-height: 1.6;
-    padding: var(--space-3) var(--space-4);
-    background: var(--background);
-    border-radius: var(--radius-md);
-    border-left: 3px solid rgba(245, 159, 10, 0.3);
-    margin-bottom: var(--space-4);
-}
-
-.memory-description strong {
-    color: var(--text-primary);
-}
-
-.memory-description code {
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    background: rgba(0, 0, 0, 0.05);
-    padding: 1px 4px;
-    border-radius: var(--radius-sm);
-}
-
-.memory-footer {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--border);
-    margin-top: var(--space-4);
 }
 
 .sync-status {
@@ -3771,25 +1486,6 @@ a.slack-badge:hover {
     gap: 6px;
     font-size: var(--text-sm);
     color: var(--success);
-}
-
-.memory-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: var(--space-2) var(--space-4);
-    background: var(--warning);
-    color: white;
-    text-decoration: none;
-    font-size: var(--text-sm);
-    font-weight: var(--font-medium);
-    border-radius: var(--radius-md);
-    transition: all 0.15s ease;
-}
-
-.memory-link:hover {
-    background: #d97706;
-    transform: translateY(-1px);
 }
 
 /* ─── Shared modern header (used by base.html + future pages) ─── */
@@ -4327,23 +2023,31 @@ a.app-header-logo:focus-visible {
    that should not inherit this styling.
    ============================================================== */
 
-/* Callouts — boxed inline notice with colored left border. */
 .callout {
-    border-left: 4px solid var(--primary);
+    --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 16v-4'/%3E%3Cpath d='M12 8h.01'/%3E%3C/svg%3E");
+    --callout-mark: var(--primary);
+    position: relative;
     background: var(--primary-light);
-    color: #111827;
-    padding: 12px 16px;
+    color: var(--ds-text-primary);
+    padding: 12px 16px 12px 42px;
     border-radius: 6px;
     margin: 12px 0;
 }
-.callout-info    { border-left-color: var(--primary); background: var(--primary-light); }
-/* warn/success/danger backgrounds ride the --ds-accent-* family (dark-theme
-   safe) instead of raw hex; ink flips alongside so the pair stays readable
-   under dark (#1625) — the border-left accent stays the pre-existing literal,
-   it is decorative and not a text/background contrast pair. */
-.callout-warn    { border-left-color: #C2410C; background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
-.callout-success { border-left-color: #047857; background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-.callout-danger  { border-left-color: #B91C1C; background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+.callout::before {
+    content: "";
+    position: absolute;
+    top: 14px;
+    left: 16px;
+    width: 16px;
+    height: 16px;
+    background: var(--callout-mark);
+    -webkit-mask: var(--callout-icon) center / contain no-repeat;
+    mask: var(--callout-icon) center / contain no-repeat;
+}
+.callout-info    { background: var(--primary-light); }
+.callout-warn    { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E"); --callout-mark: var(--ds-accent-warn-icon); background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
+.callout-success { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E"); --callout-mark: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+.callout-danger  { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 16h.01'/%3E%3Cpath d='M12 8v4'/%3E%3Cpath d='M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586l-4.688-4.688A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2z'/%3E%3C/svg%3E"); --callout-mark: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
 .callout > :first-child { margin-top: 0; }
 .callout > :last-child  { margin-bottom: 0; }
 
@@ -4674,8 +2378,7 @@ a.news-cta:hover { background: #0056A3; }
     transition: all 0.15s ease;
 }
 .btn-primary:hover,
-.btn-primary-v2:hover,
-.modal-btn.primary:hover {
+.btn-primary-v2:hover {
     background-color: var(--ds-primary-hover, var(--ds-primary-dark));
     border-color: var(--ds-primary-hover, var(--ds-primary-dark));
     box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-action) 30%, transparent);
@@ -4689,8 +2392,7 @@ a.news-cta:hover { background: #0056A3; }
     border-color: transparent;
 }
 .btn-secondary:hover,
-.btn-secondary-v2:hover,
-.modal-btn:not(.primary):not(.danger):hover {
+.btn-secondary-v2:hover {
     background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
     color: var(--ds-primary-dark, var(--ds-primary));
 }
@@ -4728,8 +2430,7 @@ a.news-cta:hover { background: #0056A3; }
     color: var(--error);
     border: 1px solid var(--error);
 }
-.btn-danger:hover,
-.modal-btn.danger:hover {
+.btn-danger:hover {
     background-color: var(--error);
     color: #fff;
 }
@@ -4748,51 +2449,6 @@ a.news-cta:hover { background: #0056A3; }
 }
 
 .btn-lg { padding: 12px 20px; font-size: var(--text-md); }
-
-/* `.info-panel-accent` — emitted by `ds.info_panel_accent(accent='…')`.
-   Canonical replacement for `.mp-curator-block`-style aside panels. The
-   `--{accent}` modifier supplies the surface tokens. Four canonical
-   accents reuse the `--ds-accent-{info,warn,success,danger}-*` family;
-   bespoke pages can layer additional modifiers locally. */
-.info-panel-accent {
-    border: 1px solid var(--ds-border);
-    border-left-width: 4px;
-    border-radius: 8px;
-    padding: 14px 18px;
-    background: var(--ds-surface);
-    color: var(--ds-text-primary);
-}
-.info-panel-accent__title {
-    font-size: var(--text-md);
-    font-weight: var(--fw-600, 600);
-    margin: 0 0 6px;
-    color: inherit;
-}
-.info-panel-accent__body { font-size: var(--text-sm); line-height: 1.55; }
-/* The body is usually prose; a list in it indents to the panel's own rhythm
-   rather than the 40px UA default. */
-.info-panel-accent__body ul,
-.info-panel-accent__body ol { margin: 8px 0 0 0; padding-left: 20px; }
-.info-panel-accent--info {
-    background: var(--ds-accent-info-bg);
-    color: var(--ds-accent-info-ink);
-    border-left-color: var(--ds-accent-info-line);
-}
-.info-panel-accent--warn {
-    background: var(--ds-accent-warn-bg);
-    color: var(--ds-accent-warn-ink);
-    border-left-color: var(--ds-accent-warn-line);
-}
-.info-panel-accent--success {
-    background: var(--ds-accent-success-bg);
-    color: var(--ds-accent-success-ink);
-    border-left-color: var(--ds-accent-success-line);
-}
-.info-panel-accent--danger {
-    background: var(--ds-accent-danger-bg);
-    color: var(--ds-accent-danger-ink);
-    border-left-color: var(--ds-accent-danger-line);
-}
 
 /* `:disabled` is enough for a <button> — the browser refuses the activation
    itself. `[aria-disabled]` is ADVISORY: it tells a screen reader the control
@@ -4831,7 +2487,6 @@ a.news-cta:hover { background: #0056A3; }
    markup keeps rendering until migration tasks swap them out.
    ===================================================== */
 
-.search-input,
 .filter-bar input[type="search"],
 .filter-bar input[type="text"],
 .filter-bar select {
@@ -4846,16 +2501,8 @@ a.news-cta:hover { background: #0056A3; }
     transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
-.search-input::placeholder,
-.users-search::placeholder,
-.marketplaces-search::placeholder,
-.kb-search::placeholder,
 .filter-bar input::placeholder { color: var(--text-muted); }
 
-.search-input:focus,
-.users-search:focus,
-.marketplaces-search:focus,
-.kb-search:focus,
 .filter-bar input:focus,
 .filter-bar select:focus {
     outline: none;
@@ -4874,9 +2521,6 @@ a.news-cta:hover { background: #0056A3; }
     border-radius: var(--radius-lg);
     margin-bottom: var(--space-4);
 }
-
-.filter-bar > .search-input,
-.filters-card > .search-input { flex: 1 1 240px; min-width: 200px; }
 
 .filter-pill {
     display: inline-flex;
@@ -4906,61 +2550,6 @@ a.news-cta:hover { background: #0056A3; }
     color: var(--ds-state-selected-ink);
     border-color: transparent;
 }
-
-/* Form input — sibling of .search-input for forms (multi-line capable). */
-.form-input,
-input.form-input,
-select.form-input,
-textarea.form-input {
-    width: 100%;
-    min-height: 36px;
-    padding: var(--space-2) var(--space-3);
-    font-family: var(--font-primary);
-    font-size: var(--text-sm);
-    color: var(--text-primary);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-}
-
-textarea.form-input {
-    min-height: 96px;
-    resize: vertical;
-    font-family: var(--font-mono);
-    line-height: 1.5;
-}
-
-textarea.form-textarea {
-    width: 100%;
-    min-height: 80px;
-    padding: var(--space-2) var(--space-3);
-    font-family: var(--font-primary);
-    font-size: var(--text-sm);
-    color: var(--text-primary);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    resize: vertical;
-    line-height: normal;
-    transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-}
-
-textarea.form-textarea:focus {
-    outline: none;
-    border-color: var(--primary);
-    box-shadow: var(--focus-ring);
-}
-
-textarea.form-textarea::placeholder { color: var(--text-muted); }
-
-.form-input:focus {
-    outline: none;
-    border-color: var(--primary);
-    box-shadow: var(--focus-ring);
-}
-
-.form-input::placeholder { color: var(--text-muted); }
 
 /* chip-input widget — set font on the container so the inner input's
    `font: inherit` inline style picks up the right value */
@@ -5068,7 +2657,6 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
    keeps. Layout a particular head needs (a flex row for a badge beside
    the name, `overflow-wrap` for a name that can be one long token)
    stays page-local: it is that page's anatomy, not the type scale. */
-.page-eyebrow,
 .page-header--plain .page-header__eyebrow {
     margin: 0 0 4px;
     font-size: var(--fs-12, 12px);
@@ -5077,11 +2665,6 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     color: var(--ds-text-muted);
 }
 
-/* A page-level notice is the FIRST thing in the surface band, under the tab
-   strip, on every page of an area — never in the head, where it would move
-   the strip. One margin below it, whatever follows. */
-.idx-band-inner > .pnote, .idx-band-inner > div > .pnote { margin: 0 0 20px; }
-.page-title,
 .page-header--plain .page-header__title {
     margin: 0;
     font-size: var(--fs-22, 22px);
@@ -5111,7 +2694,6 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
    No `font-weight`/`font-family` here — a lede inherits the body's, so
    a mid-page section lede that reaches for this class (e.g.
    /marketplace/guide) keeps whatever its section gives it. */
-.page-lede,
 .page-header--plain .page-header__subtitle {
     margin: 4px 0 0;
     font-size: var(--fs-13, 13px);
@@ -5125,95 +2707,6 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     text-underline-offset: 2px;
 }
 .page-header--plain a:hover { color: var(--ds-accent-text); }
-
-/* Hero variant — gradient background, larger title, light eyebrow.
-   Tuned to match the look of the per-page hero /admin/tokens used to
-   carry (which analysts already liked): tighter padding, 14px radius,
-   soft blue glow shadow.
-
-   NOT the admin default any more — People, Data and Access (and their tab
-   siblings) run the `--plain` variant above, because a workspace page is
-   not a page that has to introduce itself. This stays for the surfaces
-   that do. */
-.page-header--hero {
-    padding: 28px 32px 24px;
-    margin: 0 0 var(--space-5);
-    box-sizing: border-box;
-    /* Hero gradient — `--ds-hero-bg` / `--ds-hero-bg-deep` flip
-       between themes (navy by default, blue under
-       `data-theme="blue"`). Markup and class names don't change. */
-    background: linear-gradient(135deg, var(--ds-hero-bg) 0%, var(--ds-hero-bg-deep) 100%);
-    color: #fff;
-    border-radius: 14px;
-    /* Shadow tint follows the gradient via `--ds-hero-shadow`. */
-    box-shadow: 0 4px 16px var(--ds-hero-shadow);
-    position: relative;
-    overflow: hidden;
-}
-.page-header--hero .page-header__main { color: inherit; }
-.page-header--hero .page-header__title {
-    font-size: var(--fs-28, 28px);
-    font-weight: var(--fw-600, 600);
-    letter-spacing: -0.01em;
-    color: #fff;
-    margin: 0 0 6px;
-}
-.page-header--hero .page-header__subtitle {
-    color: rgba(255, 255, 255, 0.85);
-    font-size: var(--fs-13-5, 13.5px);
-    margin: 6px 0 0;
-    max-width: 720px;
-}
-.page-header--hero .page-header__eyebrow {
-    /* Eyebrow accent follows the theme: mint-green on navy
-       (default) or translucent white on blue. `--ds-hero-eyebrow`
-       is set per-theme in design-tokens.css. */
-    color: var(--ds-hero-eyebrow);
-    font-size: var(--fs-12, 12px);
-    line-height: 16px;
-    font-weight: var(--fw-600, 600);
-    margin: 0 0 6px;
-}
-.page-header--hero .page-header__actions a,
-.page-header--hero .page-header__actions button {
-    color: #fff;
-}
-/* Any anchor anywhere inside the gradient hero — default `--primary`
-   blue would disappear on the blue background, so force a white,
-   underlined link with full contrast. Applies without needing a
-   per-page class. */
-.page-header--hero a {
-    color: #fff;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-}
-.page-header--hero a:hover { color: rgba(255, 255, 255, 0.85); }
-/* `<code>` chips inside the gradient hero — translucent white pill
-   with white amber-yellow text so they read as code samples
-   against the navy background. The global `code` rule sets a
-   dark `color: var(--text-primary)` that turned chips into dark
-   text on a faint white pill (invisible on navy). */
-.page-header--hero code {
-    background: rgba(255, 255, 255, 0.18);
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    color: #ffd866;
-    font-family: var(--font-mono);
-    font-size: var(--fs-12, 12px);
-    padding: 1px 6px;
-    border-radius: 4px;
-}
-@media (max-width: 640px) {
-    .page-header--hero { padding: 24px 20px 20px; border-radius: 12px; }
-    .page-header--hero .page-header__title { font-size: var(--fs-22, 22px); }
-}
-
-/* Compact variant — for dense admin index pages that have many controls
-   already and don't need vertical generosity. Smaller title, tighter
-   spacing, no border. */
-.page-header--compact {
-    margin: var(--space-4) 0 var(--space-3);
-}
-.page-header--compact .page-header__title { font-size: var(--fs-18, 18px); }
 
 /* Tab strip — the secondary row pattern used by /marketplace?tab=… and
    similar tabbed pages.
@@ -5234,19 +2727,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
    ===================================================== */
 
 .data-table,
-.ad-table,
-.ea-table,
-.md-table,
-.members-table,
-.obs-table,
-.overview-stats-table,
-.registry-table,
-.sample-table,
-.sched-table,
-.sess-table,
-.sub-table,
-.subs-table,
-.ud-table {
+.subs-table {
     width: 100%;
     border-collapse: collapse;
     background: var(--surface);
@@ -5257,36 +2738,12 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
 }
 
 .data-table thead,
-.ad-table thead,
-.ea-table thead,
-.md-table thead,
-.members-table thead,
-.obs-table thead,
-.overview-stats-table thead,
-.registry-table thead,
-.sample-table thead,
-.sched-table thead,
-.sess-table thead,
-.sub-table thead,
-.subs-table thead,
-.ud-table thead {
+.subs-table thead {
     background: var(--ds-surface);
 }
 
 .data-table th,
-.ad-table th,
-.ea-table th,
-.md-table th,
-.members-table th,
-.obs-table th,
-.overview-stats-table th,
-.registry-table th,
-.sample-table th,
-.sched-table th,
-.sess-table th,
-.sub-table th,
-.subs-table th,
-.ud-table th {
+.subs-table th {
     padding: var(--space-3) var(--space-4);
     text-align: left;
     font-size: var(--fs-12, 12px);
@@ -5297,19 +2754,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
 }
 
 .data-table td,
-.ad-table td,
-.ea-table td,
-.md-table td,
-.members-table td,
-.obs-table td,
-.overview-stats-table td,
-.registry-table td,
-.sample-table td,
-.sched-table td,
-.sess-table td,
-.sub-table td,
-.subs-table td,
-.ud-table td {
+.subs-table td {
     padding: var(--space-3) var(--space-4);
     font-size: var(--text-sm);
     color: var(--text-primary);
@@ -5318,36 +2763,12 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
 }
 
 .data-table tbody tr:last-child td,
-.ad-table tbody tr:last-child td,
-.ea-table tbody tr:last-child td,
-.md-table tbody tr:last-child td,
-.members-table tbody tr:last-child td,
-.obs-table tbody tr:last-child td,
-.overview-stats-table tbody tr:last-child td,
-.registry-table tbody tr:last-child td,
-.sample-table tbody tr:last-child td,
-.sched-table tbody tr:last-child td,
-.sess-table tbody tr:last-child td,
-.sub-table tbody tr:last-child td,
-.subs-table tbody tr:last-child td,
-.ud-table tbody tr:last-child td {
+.subs-table tbody tr:last-child td {
     border-bottom: none;
 }
 
 .data-table tbody tr:hover,
-.ad-table tbody tr:hover,
-.ea-table tbody tr:hover,
-.md-table tbody tr:hover,
-.members-table tbody tr:hover,
-.obs-table tbody tr:hover,
-.overview-stats-table tbody tr:hover,
-.registry-table tbody tr:hover,
-.sample-table tbody tr:hover,
-.sched-table tbody tr:hover,
-.sess-table tbody tr:hover,
-.sub-table tbody tr:hover,
-.subs-table tbody tr:hover,
-.ud-table tbody tr:hover {
+.subs-table tbody tr:hover {
     background: var(--ds-state-hover);
 }
 
@@ -5454,62 +2875,6 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     .toast { animation: none; }
 }
 
-/* =====================================================
-   .stat-card — for dashboard metric tiles
-   ===================================================== */
-
-.stat-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--ds-radius-card);
-    padding: var(--space-4);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    min-width: 0;
-}
-
-.stat-card__label {
-    font-size: var(--text-xs);
-    font-weight: var(--font-semibold);
-    text-transform: var(--tt-label, uppercase);
-    letter-spacing: var(--ls-label, 0.5px);
-    color: var(--text-secondary);
-}
-
-.stat-card__value {
-    font-size: var(--fs-28, 28px);
-    font-weight: var(--font-semibold);
-    color: var(--text-primary);
-    font-variant-numeric: tabular-nums;
-    line-height: 1.1;
-}
-
-.stat-card__hint {
-    font-size: var(--text-xs);
-    color: var(--text-muted);
-}
-
-.stat-card__icon {
-    font-size: var(--fs-18, 18px);
-    opacity: 0.6;
-}
-
-/* Variant: with primary accent. */
-.stat-card--accent {
-    border-color: var(--primary);
-    background: var(--primary-light);
-}
-.stat-card--accent .stat-card__value { color: var(--primary); }
-
-/* Stat row container — gap-spaced grid for the dashboard tile row. */
-.stat-row {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-    gap: var(--space-3);
-    margin-bottom: var(--space-5);
-}
-
 /* ═══════════════════════════════════════════════════════════════════════
    Design-system additions driven by .interface-design/system.md
    ─────────────────────────────────────────────────────────────────────
@@ -5535,72 +2900,6 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
 }
 .btn--icon.btn-sm { width: 28px; height: 28px; }
 
-/* ─── Cards — canonical .ds-card family ───────────────────────────────
-   `.ds-card`            white surface, 1px border, 8px radius, 24px pad,
-                         whisper shadow. The standard admin/data panel.
-   `.ds-card__title`     <h3> styling inside the card.
-   `.ds-card--accent`    adds a 4px solid left border in `--ds-card-accent`,
-                         defaults to `--ds-border`. Pair with an accent
-                         helper modifier (`--info`/`--success`/`--warn`/
-                         `--danger`) for the unified status vocabulary.
-   `.ds-card[data-clickable]`  opt-in hover lift (cards stay still by
-                         default — calm). */
-.ds-card {
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    border-radius: var(--ds-radius-card);
-    padding: var(--space-6);
-    box-shadow: var(--shadow-sm);
-    margin-bottom: 0;
-}
-.ds-card > :first-child { margin-top: 0; }
-.ds-card > :last-child  { margin-bottom: 0; }
-
-.ds-card h2,
-.ds-card h3,
-.ds-card__title {
-    margin: 0 0 var(--space-3);
-    font-size: var(--text-md);
-    font-weight: var(--font-semibold);
-    color: var(--ds-text-primary);
-    line-height: 1.3;
-}
-
-.ds-card p,
-.ds-card__body {
-    margin: 0 0 var(--space-3);
-    color: var(--ds-text-secondary);
-    line-height: 1.55;
-}
-
-.ds-card--accent {
-    --ds-card-accent: var(--ds-border);
-    border-left: 4px solid var(--ds-card-accent);
-}
-.ds-card--info    { --ds-card-accent: var(--ds-accent-info-line); }
-.ds-card--success { --ds-card-accent: var(--ds-accent-success-line); }
-.ds-card--warn    { --ds-card-accent: var(--ds-accent-warn-line); }
-.ds-card--danger  { --ds-card-accent: var(--ds-accent-danger-line); }
-
-.ds-card[data-clickable] {
-    cursor: pointer;
-    text-decoration: none;
-    color: inherit;
-    transition:
-        border-color var(--transition-fast),
-        box-shadow var(--transition-fast),
-        transform var(--transition-fast);
-}
-.ds-card[data-clickable]:hover {
-    border-color: var(--ds-text-muted);
-    box-shadow: var(--shadow-md);
-    transform: translateY(-1px);
-}
-.ds-card[data-clickable]:focus-visible {
-    outline: var(--ds-focus-outline);
-    outline-offset: var(--ds-focus-outline-offset);
-}
-
 /* ─── Tables — canonical .ds-table family ─────────────────────────────
    `.ds-table`            border-collapse, 1px row borders, 8px radius
                           on the wrapping border, sticky header,
@@ -5612,10 +2911,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
    Legacy aliases below   so admin pages can keep their existing class
                           names while inheriting the canonical look. */
 .ds-table,
-:is(.data-table, .ad-table, .ea-table, .md-table, .members-table,
-    .obs-table, .overview-stats-table, .registry-table, .sample-table,
-    .sched-table, .sess-table, .sub-table, .subs-table, .ud-table,
-    .versions) {
+:is(.data-table, .subs-table, .versions) {
     width: 100%;
     border-collapse: collapse;
     font-size: var(--text-sm);
@@ -5626,10 +2922,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     font-variant-numeric: tabular-nums;
 }
 .ds-table thead th,
-:is(.data-table, .ad-table, .ea-table, .md-table, .members-table,
-    .obs-table, .overview-stats-table, .registry-table, .sample-table,
-    .sched-table, .sess-table, .sub-table, .subs-table, .ud-table,
-    .versions) thead th {
+:is(.data-table, .subs-table, .versions) thead th {
     position: sticky;
     top: 0;
     z-index: 1;
@@ -5644,51 +2937,31 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     white-space: nowrap;
 }
 .ds-table tbody td,
-:is(.data-table, .ad-table, .ea-table, .md-table, .members-table,
-    .obs-table, .overview-stats-table, .registry-table, .sample-table,
-    .sched-table, .sess-table, .sub-table, .subs-table, .ud-table,
-    .versions) tbody td {
+:is(.data-table, .subs-table, .versions) tbody td {
     padding: var(--space-2) var(--space-4);
     border-bottom: 1px solid var(--border-light);
     vertical-align: top;
     color: var(--ds-text-primary);
 }
 .ds-table tbody tr:last-child td,
-:is(.data-table, .ad-table, .ea-table, .md-table, .members-table,
-    .obs-table, .overview-stats-table, .registry-table, .sample-table,
-    .sched-table, .sess-table, .sub-table, .subs-table, .ud-table,
-    .versions) tbody tr:last-child td {
+:is(.data-table, .subs-table, .versions) tbody tr:last-child td {
     border-bottom: none;
 }
 .ds-table tbody tr:hover,
-:is(.data-table, .ad-table, .ea-table, .md-table, .members-table,
-    .obs-table, .overview-stats-table, .registry-table, .sample-table,
-    .sched-table, .sess-table, .sub-table, .subs-table, .ud-table,
-    .versions) tbody tr:hover {
+:is(.data-table, .subs-table, .versions) tbody tr:hover {
     background: var(--ds-state-hover);
 }
-.ds-table th.num, .ds-table td.num,
-:is(.data-table, .ad-table, .ea-table, .md-table, .members-table,
-    .obs-table, .overview-stats-table, .registry-table, .sample-table,
-    .sched-table, .sess-table, .sub-table, .subs-table, .ud-table,
-    .versions) th.num,
-:is(.data-table, .ad-table, .ea-table, .md-table, .members-table,
-    .obs-table, .overview-stats-table, .registry-table, .sample-table,
-    .sched-table, .sess-table, .sub-table, .subs-table, .ud-table,
-    .versions) td.num {
+.ds-table th.num,
+.ds-table td.num,
+:is(.data-table, .subs-table, .versions) th.num,
+:is(.data-table, .subs-table, .versions) td.num {
     text-align: right;
     font-family: var(--ds-font-mono);
     font-variant-numeric: tabular-nums;
 }
 
-.ds-table--dense thead th,
 .data-table--compact thead th { padding: var(--space-1) var(--space-3); }
-.ds-table--dense tbody td,
 .data-table--compact tbody td  { padding: 6px var(--space-3); }
-
-.ds-table--zebra tbody tr:nth-child(even) td {
-    background: var(--ds-surface-dim);
-}
 
 /* `.data-table-wrap` — the wrapper ten admin pages put around a `.data-table`
    (semantic sources, users, sync, marketplaces, mcp_sources,
@@ -5976,130 +3249,6 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     color: var(--ds-accent-danger-ink);
 }
 
-/* ─── Inline-code chip — `.code-inline` ──────────────────────────────
-   Mint chip applied to `<code>` outside of `<pre>` blocks. Replaces
-   the legacy grey-blue inline-code styling. Used by `ds.code-inline`
-   class callsites; bare `<code>` keeps its existing rules from
-   elsewhere in this stylesheet (those are scoped to specific
-   parents so they don't conflict). */
-.code-inline {
-    display: inline-block;
-    padding: 1px 6px;
-    background: var(--ds-primary-light);
-    color: var(--ds-primary-dark);
-    border-radius: var(--radius-sm);
-    font-family: var(--ds-font-mono);
-    font-size: 0.9em;
-}
-
-/* =====================================================
-   /news page — page chrome
-   body.news-page comes from news.html's `body_attrs`
-   block, so these rules only apply there — and they are
-   in effect at first paint. Do not move that class to a
-   DOMContentLoaded handler: the padding below differs
-   from the shell's, so the page would shift once loaded.
-   ===================================================== */
-body.news-page { background: var(--background); }
-body.news-page .container { padding: 0 var(--space-8) var(--space-10); }
-body.news-page main { color: var(--text-primary); line-height: 1.6; }
-
-body.news-page .news-card {
-    margin-top: var(--space-7);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--ds-radius-card);
-    padding: var(--space-8) var(--space-9);
-}
-body.news-page .news-meta {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    text-transform: var(--tt-label, uppercase);
-    letter-spacing: var(--ls-label, 0.6px);
-    margin-bottom: var(--space-4);
-}
-body.news-page .news-intro {
-    font-size: var(--text-md);
-    color: var(--text-secondary);
-    line-height: 1.55;
-    margin-bottom: 22px;
-    padding-bottom: 22px;
-    border-bottom: 1px solid var(--border-light);
-}
-body.news-page .news-intro p { margin: 0 0 8px; }
-body.news-page .news-intro p:last-child { margin-bottom: 0; }
-
-body.news-page .news-empty {
-    text-align: center;
-    padding: var(--space-12) var(--space-6);
-    color: var(--text-secondary);
-}
-body.news-page .news-empty h2 {
-    margin-bottom: var(--space-2);
-    color: var(--text-primary);
-}
-
-/* =====================================================
-   /me/profile page — read-only account view
-   ===================================================== */
-.profile-page {
-    max-width: 1100px;
-    margin: 0 auto;
-    padding: var(--space-7) var(--space-2) var(--space-10);
-    box-sizing: border-box;
-    font-family: var(--font-primary);
-}
-@media (max-width: 720px) {
-    .profile-page { padding: 20px 0 var(--space-8); }
-}
-.section-card {
-    border-radius: var(--ds-radius-card);
-    padding: var(--space-5) var(--space-6);
-    margin-bottom: var(--space-4);
-}
-.section-card h3 {
-    margin: 0 0 14px;
-    font-size: var(--text-sm);
-    font-weight: var(--fw-600, 600);
-    text-transform: var(--tt-label, uppercase);
-    letter-spacing: var(--ls-label, 0.4px);
-    color: var(--text-secondary);
-}
-details.section-card > summary {
-    font-size: var(--text-sm);
-    font-weight: var(--fw-600, 600);
-    text-transform: var(--tt-label, uppercase);
-    letter-spacing: var(--ls-label, 0.4px);
-    color: var(--text-secondary);
-    cursor: pointer;
-}
-.account-grid {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 10px 18px;
-    font-size: var(--text-base);
-}
-.account-grid .k {
-    color: var(--text-secondary);
-    font-size: var(--text-sm);
-    text-transform: var(--tt-label, uppercase);
-    letter-spacing: var(--ls-label, 0.4px);
-    font-weight: var(--fw-600, 600);
-    align-self: center;
-}
-.account-grid .v {
-    color: var(--text-primary);
-    font-weight: var(--fw-500, 500);
-    word-break: break-word;
-}
-.groups-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-}
 .group-row {
     display: flex;
     align-items: center;
@@ -6123,26 +3272,6 @@ details.section-card > summary {
     word-break: break-all;
     flex: 1 1 auto;
 }
-.role-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1p5, 6px);
-    margin: 0 0 4px;
-}
-.role-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1p5, 6px);
-    padding: 4px 10px;
-    border-radius: var(--radius-full);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    font-weight: var(--fw-600, 600);
-    background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
-    color: var(--primary);
-    border: 1px solid color-mix(in srgb, var(--ds-primary) 25%, transparent);
-}
-.role-chip.is-core { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); border-color: var(--ds-accent-success-line); }
 .grant-list, .group-roles-list {
     list-style: none;
     padding: 0;
@@ -6186,7 +3315,6 @@ details.section-card > summary {
     margin-left: auto;
 }
 .group-roles-row .group-roles-arrow { color: var(--text-secondary); font-weight: var(--fw-400, 400); }
-.group-roles-row .role-chips { margin: 0; }
 .empty-state {
     padding: 20px 0 4px;
     color: var(--text-secondary);
@@ -6197,12 +3325,6 @@ details.section-card > summary {
     font-weight: var(--fw-600, 600);
     color: var(--text-primary);
     margin-bottom: 4px;
-}
-.effective-help {
-    margin-top: var(--space-3);
-    font-size: var(--fs-12-5, 12.5px);
-    color: var(--text-secondary);
-    line-height: 1.55;
 }
 
 /* Group chip — semantic role pill used on /me/profile and /admin/users.
@@ -6304,7 +3426,6 @@ details.section-card > summary {
    the same control under its established name (app.js sets it, and
    tests/test_web_studio.py pins it) — one rule, two hooks, rather than the
    two identical blocks that used to sit in this file. */
-.notice__x,
 .toast-x {
     flex-shrink: 0;
     border: none;
@@ -6318,9 +3439,7 @@ details.section-card > summary {
     cursor: pointer;
     border-radius: var(--radius-sm);
 }
-.notice__x:hover,
 .toast-x:hover { color: var(--ds-text-primary); }
-.notice__x:focus-visible,
 .toast-x:focus-visible { outline: var(--ds-focus-outline); outline-offset: 2px; }
 
 /* Tone: a light ground, a stripe down the left edge, and the glyph. Three
@@ -6455,86 +3574,6 @@ details.section-card > summary {
    to heading/label text. Block-level empty-state icons ignore this. */
 .ui-ico { vertical-align: -0.18em; }
 
-/* ── Chat landing (.cld-*) ───────────────────────────────────────────────────
-   The pre-conversation landing: an introduction, the suggestions, the
-   composer, and one contextual offer. Small on purpose, and smaller the longer
-   you have used it.
-
-   Two large permanent cards used to close this page — "Set up {brand}" and
-   "Take {brand} to your tools" — each restating a row the rail carries on
-   every page (the setup ring down to the same fraction, the tools row down to
-   the same label). The rules that governed their layout went with them:
-   `.cld-doors`, `.cld-door*`, `.cld-ring*`, and the two position blocks that
-   moved the pair above the composer on an empty instance and back below it
-   otherwise. What replaced ~200 lines of card CSS is `.cld-act` (one button,
-   in the one state where an action outranks the input) and `.cld-offer` (one
-   line, for one reader, once).
-
-   All `--ds-*` tokens, so every palette theme follows with no override. */
-
-/* ══ The hero: orb, identity, description, reach ═══════════════════════════
-   One focal point and one identity. The previous pass hung nine elements off
-   a single left edge with nothing anchoring the column, which reads as
-   unstyled rather than as composition — a centred axis only works when
-   something SHAPED sits on it, and the orb is that thing.
-
-   Everything here is centred on the column, and the vertical steps are the
-   page's own scale (see the `--cld-gap-*` tokens in chat.css). */
-.cld-hero {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    width: 100%;
-    /* The one place this page spends real space. The orb needs air above it or
-       it reads as a favicon that wandered onto the page. */
-    margin: 0 0 var(--cld-gap-section, 40px);
-}
-
-/* ---- The orb ----
-   The brand mark at page scale, with a halo that IS its own gradient. The orb
-   is a raster (192px source) whose palette runs indigo #001860 → #4860c0 →
-   teal #189090; `--ds-kind-agent` (violet) through `--ds-primary` (sky) is
-   that same arc in tokens, so the halo reads as the orb's light rather than as
-   a coloured circle someone put behind it. Two radials, offset from each
-   other, so the light has a direction. */
-.cld-orb {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    margin-bottom: 22px;
-}
-.cld-orb::before {
-    content: "";
-    position: absolute;
-    /* Wider than the mark and centred on it: a halo the same size as the orb
-       is a ring, not light. */
-    inset: -58px;
-    border-radius: 50%;
-    background:
-        radial-gradient(46% 46% at 38% 30%,
-            color-mix(in srgb, var(--ds-kind-agent) 22%, transparent), transparent 70%),
-        radial-gradient(52% 52% at 68% 72%,
-            color-mix(in srgb, var(--ds-primary) 20%, transparent), transparent 72%);
-    filter: blur(18px);
-    opacity: 0.85;
-    pointer-events: none;
-}
-.cld-agent-avatar {
-    display: inline-grid;
-    place-items: center;
-    width: 96px;
-    height: 96px;
-    margin: 18px 0 22px;
-}
-.cld-agent-avatar[hidden] {
-    display: none;
-}
-.cld-agent-avatar .aav-wrap,
-.cld-orb:not([hidden]) .cld-orb-img {
-    animation: cld-agent-enter 0.55s cubic-bezier(0.2, 0.8, 0.3, 1.3);
-}
 @keyframes cld-agent-enter {
     0% {
         opacity: 0;
@@ -6548,189 +3587,6 @@ details.section-card > summary {
         transform: scale(1) rotate(0);
     }
 }
-@media (prefers-reduced-motion: reduce) {
-    .cld-agent-avatar .aav-wrap,
-    .cld-orb:not([hidden]) .cld-orb-img {
-        animation: none;
-    }
-}
-.cld-orb-img {
-    position: relative;
-    display: block;
-    /* The mark sits ON the light, so it gets the lift and the halo does not. */
-    filter: drop-shadow(0 6px 18px color-mix(in srgb, var(--ds-kind-agent) 26%, transparent));
-}
-
-/* ---- Someone else's mark in that slot ----
-   A white-labelled instance puts its own mark here (chat.html gates this on
-   `LOGO_SVG` + `LOGO_MARK_SVG`, the same pair the rail reads). Nothing of ours
-   is applied to it: no halo, no drop shadow in our accent, no recolouring. An
-   operator's SVG carries its own fills, and one drawn in `currentColor`
-   inherits the hero's ink — the single case where following the theme is the
-   right answer rather than an override.
-
-   Sized by HEIGHT with the width free, because a mark is only USUALLY square
-   and a wordmark-ish one must not be squashed into a box we picked. The cap is
-   what stops a near-lockup from spanning the reading column. */
-.cld-orb.is-brand {
-    --cld-mark-size: 96px;
-}
-.cld-orb.is-brand::before {
-    display: none;
-}
-.cld-brand-mark {
-    display: block;
-}
-.cld-brand-mark svg,
-.cld-brand-mark img {
-    display: block;
-    height: var(--cld-mark-size);
-    width: auto;
-    max-width: calc(var(--cld-mark-size) * 1.6);
-}
-
-/* ---- A lockup with no monogram: the derived initial ----
-   `.rail-logo-mono`'s recipe (rail.css) at hero scale — same tokens, same
-   proportion of glyph to tile, so an instance's initial reads as one mark
-   whether it is 28px in the collapsed rail or 76px here. Square, unlike
-   `.cld-brand-mark` above: a derived initial has no natural aspect ratio to
-   preserve by sizing on height alone. */
-.cld-brand-mono {
-    display: grid;
-    place-items: center;
-    width: var(--cld-mark-size);
-    height: var(--cld-mark-size);
-    border-radius: var(--ds-radius-btn);
-    background: var(--ds-surface-dim);
-    color: var(--ds-text-primary);
-    font-size: calc(var(--cld-mark-size) * 0.5);
-    font-weight: var(--fw-700, 700);
-    line-height: 1;
-}
-
-/* ---- The description ----
-   Who is answering, for EVERYONE. Held to a reading measure and centred under
-   the identity it belongs to. */
-.cld-desc {
-    margin: 10px 0 0;
-    max-width: 52ch;
-    font-size: var(--fs-15, 15px);
-    line-height: 1.55;
-    color: var(--ds-text-secondary);
-}
-
-/* ---- What it can reach ----
-   The other half of trusting an answer. Small, muted, and a LIST rather than
-   a sentence: these are named things, and a reader scans them for one they
-   recognise. Empty (and gone) when there is nothing specific to name. */
-.cld-reach {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 6px 10px;
-    margin: var(--space-3) 0 0;
-    font-size: var(--fs-12-5, 12.5px);
-    color: var(--ds-text-muted);
-}
-.cld-reach:empty { display: none; }
-.cld-reach-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-/* A dot, not an icon: these are three different KINDS of thing (packages,
-   memory domains, collections) and a per-kind glyph at 12px would be three
-   unreadable shapes. The dot says "one of several"; the name does the work. */
-.cld-reach-item::before {
-    content: "";
-    width: 4px;
-    height: 4px;
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--ds-primary) 55%, transparent);
-}
-.cld-reach-all { color: var(--ds-text-muted); }
-
-/* "and N more" — the remainder, when an agent is pointed at more than the
-   line names. NO dot: with one it read as a fifth dataset called "and 21
-   more", which is the one thing this chip must not look like. It is the
-   sentence's tail, not another item in the list. */
-.cld-reach-item.is-more::before { display: none; }
-.cld-reach-item.is-more { color: var(--ds-text-muted); }
-
-/* A package the agent is scoped to that cannot be read right now. Admin-only
-   — a member cannot act on an expired credential, so they are told the agent
-   is unavailable and not which source failed. Marked by weight and a hollow
-   dot rather than by a warning colour: this is the reach line, not an alert,
-   and it sits under an agent's name where red would read as the AGENT being
-   broken. */
-/* WARN ink, not the muted body colour. At weight 500 and a hollow dot it was
-   the same 12.5px muted grey as the sentence beside it, so "Everything you can
-   reach · Support Ops unavailable" read as two things the reader can reach —
-   and since `.cld-reach-all` has no dot of its own, the one visible dot read
-   as a separator rather than as a marker. The only outage information on an
-   otherwise healthy screen was undetectable.
-   Warn, not danger: this is a source that will come back, under an agent's
-   name where red would read as the AGENT being broken. */
-.cld-reach-item.is-blocked {
-    color: var(--ds-accent-warn-ink);
-    font-weight: var(--font-medium);
-}
-.cld-reach-item.is-blocked::before {
-    background: transparent;
-    box-shadow: inset 0 0 0 1px currentColor;
-}
-
-/* The line stops being a list of names and becomes a sentence — an agent with
-   nothing assigned, or nothing readable. Prose, so it drops the dot markers
-   and the row gap that separated chips. */
-.cld-reach.is-note { gap: var(--space-1) 6px; }
-.cld-reach-note { color: var(--ds-text-muted); }
-.cld-reach-act {
-    color: var(--ds-primary);
-    text-decoration: none;
-    font-weight: var(--fw-500, 500);
-}
-.cld-reach-act:hover { text-decoration: underline; }
-
-/* ---- What else it can reach: the skills it is narrowed to ----
-   The reach line above is the DATA half of "what can this agent access"; this
-   is the tool half, and it renders only when the agent narrows it (chat.js
-   hides the element otherwise — see `_paintSkills`). One step smaller and
-   quieter than the reach line: a reader scanning for a dataset name must not
-   have to read past a list of skill slugs to find it.
-
-   A label rather than a leading dot, because unlike the reach line these are
-   all one kind of thing and the question a reader has is "narrowed to what". */
-.cld-skills {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-2);
-    margin: var(--space-2) 0 0;
-    font-size: var(--text-sm);
-    color: var(--ds-text-muted);
-}
-.cld-skills-label {
-    font-weight: var(--font-medium);
-    text-transform: var(--tt-label, uppercase);
-    font-size: var(--text-xs);
-}
-.cld-skills-item {
-    display: inline-flex;
-    align-items: center;
-    padding: 0 var(--space-2);
-    border: 1px solid var(--ds-border);
-    border-radius: var(--radius-full);
-    line-height: calc(var(--text-md) + var(--space-1));
-}
-.cld-skills-item.is-more { border-style: dashed; }
-/* Same treatment as the reach line in the two states that drop the identity:
-   an agent's own restrictions are not the subject when there is no data at
-   all. */
-.cld-hero.is-setup .cld-skills,
-.cld-hero.is-bare .cld-skills { display: none; }
 
 /* ---- The recompose ----
    Switching agents must not blink between two unrelated layouts. The orb and
@@ -6747,176 +3603,6 @@ details.section-card > summary {
     from { opacity: 0; transform: translateY(5px); }
     to   { opacity: 1; transform: none; }
 }
-.cld-settle {
-    animation: cldSettle var(--ds-motion-med, .24s) var(--ds-ease-enter, ease-out) both;
-}
-/* The starters settle a beat after the identity above them, so the block reads
-   as one movement with a direction rather than four things twitching at once. */
-#rdb-actions-list.cld-settle { animation-delay: 60ms; }
-@media (prefers-reduced-motion: reduce) {
-    .cld-settle { animation: none; }
-}
-
-/* ---- The setup state keeps the orb and drops the identity ----
-   Nothing is registered, so the only agent is the default one and it reaches
-   nothing; "who is answering" is not the question. The branch below the hero
-   states the job instead. */
-.cld-hero.is-setup #chat-agent-select,
-.cld-hero.is-setup .cld-desc,
-.cld-hero.is-setup .cld-reach { display: none; }
-.cld-hero.is-setup { margin-bottom: var(--cld-gap-block, 26px); }
-
-/* A reader with nothing shared with them gets the same treatment one tier
-   down. The description — "Agnes answers from your company's own data" — is
-   a promise the state contradicts, and the reach line and the paragraph
-   below it were saying the same absence a third and second time. The agent
-   switcher STAYS, unlike `is-setup`: this reader may well have agents, they
-   just have no data yet, and taking the control away would suggest
-   otherwise. */
-.cld-hero.is-bare .cld-desc,
-.cld-hero.is-bare .cld-reach { display: none; }
-/* Both states drop two elements from the hero and keep its bottom margin, so
-   the gap under the identity became the hero's margin PLUS the following
-   paragraph's own — ~100px of nothing between a name and the sentence
-   explaining it, which reads as a failed render rather than as breathing
-   room. One step from the scale, in both. */
-.cld-hero.is-bare { margin-bottom: var(--cld-gap-block, 26px); }
-
-/* The greeting locates the reader; it must not compete with the heading. */
-.cld-greet {
-    /* Centred with the rest of the column — it opens a composition whose axis
-       is the orb below it. */
-    display: flex; align-items: center; justify-content: center; gap: 6px;
-    margin: 0;
-    font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500);
-    color: var(--ds-text-muted);
-}
-/* Time-of-day glyph. BOTH are rendered and `data-tod` shows one, so
-   chat_dashboard.js can correct the time from the browser clock without
-   fetching or building an icon — it flips one attribute and the words and the
-   glyph change together. A sun over "Good evening" is a small wrongness that
-   makes a page feel unattended. */
-.cld-greet-ico { display: none; line-height: 0; opacity: .75; }
-.cld-greet[data-tod="day"] .cld-greet-ico--day,
-.cld-greet[data-tod="night"] .cld-greet-ico--night { display: inline-flex; }
-/* The one factual sentence about what this answers. Constrained to a reading
-   measure and centred with the heading above the composer. FIRST VISIT only in
-   the ordinary state — see the template; the zero state keeps it, because
-   there it is a live fact about the instance rather than an introduction.
-
-   It used to share this rule with `.cld-agent-intro-role`, the retired
-   "you're chatting with X" block's own line. The hero's `.cld-desc` carries
-   the agent's role now, at its own size, so nothing else needs the lede's. */
-.cld-lede {
-    /* Centred on the column, held to a reading measure. It was `margin: … 0 0`
-       for one pass, when the whole page hung off a left edge; on a centred
-       axis that gives the lede an edge of its own. */
-    margin: var(--cld-gap-tight, 5px) auto 0;
-    max-width: 56ch;
-    /* 15px. At 14px it sat 1px above the greeting and 1.5px above the trust
-       line, so a first-time reader's main orientation text read at the same
-       weight as the two grey captions bracketing it. */
-    font-size: var(--fs-15, 15px); line-height: 1.55;
-    color: var(--ds-text-secondary);
-}
-
-/* ---- The zero state's one action ----
-   An admin looking at an instance with nothing registered is the single case
-   on this page where a move outranks the composer, and the template's heading
-   and lede already say so. One filled button closes that block — filled
-   because it IS the action (design-system rule 5), and `.btn.btn-primary`
-   rather than a hand-built control so it takes the same 9px button radius as
-   every other labelled button in the product.
-
-   It replaces a whole second page layout: the setup CARD used to render above
-   the composer in this state and below it in every other, so the landing's
-   slot order depended on instance state and the row visibly moved the first
-   time a table landed. */
-.cld-act {
-    display: flex;
-    /* `inner`, less the intro column's own flex gap, so it BINDS to the lede
-       above it. At `block` it had 26px above and 25px below and belonged to
-       neither the sentence it answers nor the composer under it — the goal,
-       the gap and the move are one thought and should read as one. */
-    margin: calc(var(--cld-gap-inner, 10px) - var(--cld-gap-tight, 5px)) 0 0;
-}
-.cld-act-btn { text-decoration: none; }
-
-/* ---- The introduction's closing line ----
-   ONE claim, no link, first visit only.
-
-   It was "Secure. Private. Always in sync." beside a "See how {brand} works"
-   link, and both halves had to go:
-
-     • The third of those three words is a promise this product cannot keep,
-       and the proof was on the same screen — the rail's own conversation list
-       carried "Why did Tuesday's sync fail?". Three abstract adjectives were
-       also doing less work than one specific sentence, so the copy names the
-       property a reader of a self-hosted product actually wants to know.
-     • The link had to go for a mechanical reason as well as a compositional
-       one. Compositionally it was a third copy of a route the rail already
-       carries ("How {brand} works") and the only thing pointing AWAY from the
-       composer inside the introduction. Mechanically it was worse: arriving at
-       /how-it-works sets `use_anywhere` on the reader's journey row, which is
-       the flag that retires the contextual tools offer — so a first-time
-       reader who clicked "See how {brand} works" out of ordinary curiosity
-       permanently burned an offer they had not yet qualified to see and now
-       never would.
-
-   Left-aligned on the column with the rest of the introduction. */
-
-/* ---- The one contextual offer, under the composer ----
-   A LINE, not a card, and the difference is deliberate: it navigates away from
-   the composer, so it may be discoverable and must not be prominent. It is on
-   screen only for a reader who has asked something and never opened the
-   connect page, and it retires itself server-side the moment they follow it
-   (see the template).
-
-   Bordered on hover only. At rest it is text with a glyph — the quietest thing
-   on the page, one step below the greeting — because a reader who does not want
-   it should be able to not see it. */
-.cld-offer {
-    /* WRAPS INSIDE THE SENTENCE, not around it. It ellipsised at 375px, hiding
-       a third of the line and cutting it mid-clause after "Claude Code,";
-       letting the ROW wrap instead was worse — the text claimed its full
-       content width and ejected both glyphs onto lines of their own, so at a
-       388px column the line became three left-flush pieces 97px tall.
-       So the row never wraps, the text is the flexible item and wraps within
-       itself, and both glyphs sit on its first line. */
-    display: inline-flex; align-items: flex-start; flex-wrap: nowrap; gap: 8px;
-    max-width: 100%;
-    /* No horizontal padding at rest, so the glyph starts on the column's edge
-       with the selector's glyph above it and the heading's first letter above
-       that. The earlier version padded the box and pulled it back by the same
-       12px, which put its hover surface 12px OUTSIDE the column — a broken
-       left edge on the one page whose point is that the edge is unbroken.
-       The hover surface is drawn by an inset shadow instead (below), which
-       needs no box offset at all. */
-    padding: 7px 0;
-    color: var(--ds-text-muted);
-    font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500);
-    text-decoration: none;
-    transition: color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
-}
-/* Both glyphs hold their size and sit on the sentence's first line — the
-   14px/13px boxes are centred against a 13px x 1.45 line. */
-.cld-offer > svg { flex: 0 0 auto; margin-top: 2px; }
-.cld-offer > span:not(.cld-offer-go) { flex: 1 1 auto; min-width: 0; line-height: 1.45; }
-.cld-offer-go { flex: 0 0 auto; display: inline-flex; margin-top: 3px; opacity: 0.7; }
-/* Hover is ink and an underline, with no box at all. A resting box would have
-   to be padded, and padding moves the glyph off the column's edge — the one
-   thing this page's composition is built on. It is a text link; text links do
-   not need a surface to be hoverable. */
-.cld-offer:hover {
-    color: var(--ds-primary);
-}
-.cld-offer:hover span:not(.cld-offer-go) { text-decoration: underline; }
-.cld-offer:hover .cld-offer-go { opacity: 1; }
-
-@media (max-width: 820px) {
-    /* The separator is a horizontal device; wrapped, it reads as a stray tick. */
-}
-
 
 /* The hoverable shell `ds.button` puts around a DISABLED LINK. The anchor
    inside is `pointer-events: none` (that is what makes `aria-disabled` bite on

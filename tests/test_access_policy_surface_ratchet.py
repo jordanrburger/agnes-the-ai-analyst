@@ -314,6 +314,22 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "app/services/claude_enterprise_activity.py::_granted": (
+        "asks only whether a caller may read a registered Claude Enterprise table, to pick the one to read; it reads "
+        "no row, column or value, and every row is then read through policied_relation in _governed_source"
+    ),
+    "app/services/claude_enterprise_activity.py::read_claude_enterprise_activity": (
+        "opens the read-only analytics connection and hands it to _usage and _engagement, which read rows only "
+        "through _governed_source, where policied_relation applies the table's row policy"
+    ),
+    "app/services/claude_enterprise_activity.py::read_seat_tokens_by_email": (
+        "opens the read-only analytics connection and reads rows only through _governed_source, where "
+        "policied_relation applies the table's row policy"
+    ),
+    "app/api/library_collection_file.py::_file_tables": (
+        "asks only which derived tables of a Library file a caller may read, to list their ids and query names on "
+        "the file page; it reads no row, column or value"
+    ),
     "cli/commands/admin_autodoc.py::autodoc_tables": (
         "operator-run CLI with no principal; it sends stored sample rows to an LLM for a description everyone sees, "
         "so _skip_reason skips every table with a policy before its profile is read"
@@ -321,6 +337,10 @@ EXEMPT_WITH_REASON: dict[str, str] = {
     "app/api/knowledge_topics.py::_definitions": (
         "asks only which tables a caller may read, to decide which metric definitions Brain shows them; it reads no "
         "row, column or value, and returns definition names and synonyms only"
+    ),
+    "src/company_decisions/open_items.py::_readable_metrics": (
+        "asks only which tables a caller may read, to decide which metric definitions a decision card may compare "
+        "with memory; it reads no row, column or value, and returns metric names, synonyms and descriptions only"
     ),
     "app/services/home_metric_numbers.py::_allowed": (
         "asks only which tables a caller may read, to decide which metrics the Home dialog offers; it reads no row, "
@@ -334,7 +354,7 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "asks only whether a caller may read the table a dataset is linked to, to hide its id on the model page; it "
         "reads no row, column or value"
     ),
-    "app/api/semantic_models.py::semantic_auto_draft_sweep": (
+    "app/api/semantic_models.py::_select_candidates": (
         "asks only whether the semantic-drafter identity may read each uncovered table, to skip the ones it cannot; "
         "it reads no row, column or value, never drafts a table with a policy (draftable), and the drafting session "
         "it starts queries through the policied paths"
@@ -352,6 +372,10 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "answers one yes or no for the whole Entity List: whether the caller may read the list table. Its callers "
         "refuse a table that carries an access policy or is internal first, so no row filter or column mask is ever "
         "bypassed; it returns no row, column or value"
+    ),
+    "src/people/also_owns.py::_metrics": (
+        "asks only which tables a caller may read, to decide which of a person's metrics their card lists; it reads "
+        "no row, column or value and returns metric ids and display names only"
     ),
     "src/source_anchors.py::_metric_reader": (
         "mirrors the metric API's rule from the caller's accessible table ids and each metric's declared table names: "
@@ -371,6 +395,18 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "runs a SELECT 1 ... LIMIT 0 existence probe against the master view of a table the ingest worker has "
         "just written and returns only None or a fixed status code; no row, column or value reaches any caller, "
         "and it has no principal to filter by"
+    ),
+    "src/ingest/spreadsheet.py::_open_xlsx_in_worker": (
+        "reads a private temporary parquet created from the caller's new workbook. It stages the result for "
+        "ingestion without querying any registered table or serving stored values to a caller"
+    ),
+    "src/ingest/tabular.py::existing_xlsx_schemas": (
+        "reads only column names and types with DESCRIBE to check an existing workbook's schema during "
+        "replacement. It reads no values, and the schema it returns stays internal to ingestion"
+    ),
+    "src/ingest/tabular.py::ingest_tabular": (
+        "counts rows in a private temporary parquet built from the incoming upload before publication. It "
+        "does not read the previous registered table or return any rows to the caller"
     ),
     "src/semantic/metric_approval.py::table_column_types": (
         "reads only the parquet column names and types (DESCRIBE) of a registered table for the metric approval "
@@ -468,15 +504,10 @@ EXEMPT: frozenset[str] = frozenset(
         # Additive evolve re-creates the same inner glob view (DDL text only).
         "src/data_apps/tables_store.py::write_schema_part",
         "src/data_apps/tables_store.py::_create_inner_view",
+        "app/api/admin.py::apply_table_update",
         # ── admin-only (require_admin gates the whole route; §12's admin
         # bypass is not an omission for these, it is the design) ──────────
-        # PUT /registry/{id} -- the get_analytics_db_readonly() call is
-        # Task 12's save-time LIMIT-0 policy probe, run by the admin
-        # AUTHORING the policy against the table they are about to gate,
-        # not a caller reading its content.
-        "app/api/admin.py::update_table",
         # Task 14 -- POST /registry/{id}/policy/preview (design doc §13.1).
-        # UNLIKE update_table's probe above, this endpoint DOES intentionally
         # hand back real row content -- that is the feature, not an
         # accidental leak: an admin choosing a persona (as_user/as_groups)
         # to check a stored or candidate policy before trusting it, audited
@@ -777,14 +808,6 @@ EXEMPT: frozenset[str] = frozenset(
         # surface -- see the module's docstring for where the real DuckLake
         # write path lives.
         "src/ducklake_session.py::get_ducklake_write",
-        # `ingest_tabular` converts an uploaded collection file into a new
-        # extract.duckdb + parquet. The `read_parquet(...)` COUNT(*) probe
-        # runs on the freshly-written temp parquet BEFORE `table_registry_
-        # repo().register(...)` is ever called a few lines later -- the
-        # table_id does not exist in the registry yet at the point this scan
-        # root's detector fires, so no access policy could possibly be
-        # attached to it.
-        "src/ingest/tabular.py::ingest_tabular",
         # `SyncOrchestrator._attach_and_create_views` -- ATTACHes each
         # source's `extract.duckdb` and creates the RAW master views
         # themselves: the exact `SELECT * FROM <name>` base view every

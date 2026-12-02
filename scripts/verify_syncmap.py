@@ -31,6 +31,7 @@ belongs in the edit loop instead:
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
 * a new Alembic revision without a rewritten ``migrations/HEAD``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
+* (WARN) a LIKE or ILIKE pattern from a bound value without an ESCAPE clause
 
 Usage::
 
@@ -69,6 +70,11 @@ try:
 except ImportError:
     from dev.desktop_parity import LEDGER_PATH as DESKTOP_PARITY_LEDGER
     from dev.desktop_parity import ledger_problems
+
+try:
+    from scripts import css_unused
+except ImportError:
+    import css_unused  # type: ignore[no-redef,import-not-found]
 
 BLOCKING = "BLOCKING"
 WARN = "WARN"
@@ -223,15 +229,52 @@ NON_TYPE_BEARING_BOUND_KEYWORDS = {
     "string": frozenset({"minLength", "maxLength"}),
 }
 
+NON_TYPE_BEARING_TEXT_KEYWORDS = frozenset({"description", "summary", "title"})
 
-def _without_bounds(node: object) -> object:
-    if isinstance(node, dict):
-        node_type = node.get("type")
-        bounds = NON_TYPE_BEARING_BOUND_KEYWORDS.get(node_type, frozenset()) if isinstance(node_type, str) else frozenset()
-        return {key: _without_bounds(value) for key, value in node.items() if key not in bounds}
+VERBATIM_VALUE_KEYWORDS = frozenset({"mapping", "default", "example", "examples", "const", "enum"})
+
+NAME_MAP_KEYWORDS = frozenset(
+    {
+        "properties",
+        "patternProperties",
+        "$defs",
+        "definitions",
+        "dependentSchemas",
+        "schemas",
+        "paths",
+        "responses",
+        "content",
+        "headers",
+        "parameters",
+        "requestBodies",
+        "securitySchemes",
+        "callbacks",
+        "links",
+        "webhooks",
+    }
+)
+
+
+def _without_bounds(node: object, *, names: bool = False) -> object:
     if isinstance(node, list):
         return [_without_bounds(item) for item in node]
-    return node
+    if not isinstance(node, dict):
+        return node
+    if names:
+        return {key: _without_bounds(value) for key, value in node.items()}
+    node_type = node.get("type")
+    bounds = NON_TYPE_BEARING_BOUND_KEYWORDS.get(node_type, frozenset()) if isinstance(node_type, str) else frozenset()
+    kept: dict[str, object] = {}
+    for key, value in node.items():
+        if key in bounds or (key in NON_TYPE_BEARING_TEXT_KEYWORDS and isinstance(value, str)):
+            continue
+        if key == "additionalProperties" and value is False and node_type == "object":
+            continue
+        if key in VERBATIM_VALUE_KEYWORDS:
+            kept[key] = value
+        else:
+            kept[key] = _without_bounds(value, names=key in NAME_MAP_KEYWORDS and isinstance(value, dict))
+    return kept
 
 
 def _type_bearing(snapshot: str) -> object | None:
@@ -1203,6 +1246,261 @@ def check_markitdown_imports(added: dict[str, list[tuple[int, str]]], sources: d
     return findings
 
 
+LATEST_MODELS_PATH = "connectors/llm/factory.py"
+LATEST_MODELS_NAME = "CURRENT_CLAUDE_MODELS"
+_MODEL_ID_PREFIXES = (*_ENV_READ_PREFIXES, "cli/")
+_MODEL_ID_EXEMPT = frozenset({"src/llm_pricing.py", "src/llm_context_windows.py", "connectors/llm/routing.py"})
+_CLAUDE_MODEL_ID_RE = re.compile(r"claude-(?:opus|sonnet|haiku|fable|mythos|\d)[0-9a-z@._-]*")
+
+
+def latest_models(source: str) -> tuple[str, ...]:
+    tree = _parse(source)
+    if tree is None:
+        return ()
+    for node in tree.body:
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == LATEST_MODELS_NAME
+            and isinstance(node.value, ast.Tuple)
+        ):
+            return tuple(
+                el.value for el in node.value.elts if isinstance(el, ast.Constant) and isinstance(el.value, str)
+            )
+    return ()
+
+
+def check_stale_model_ids(added: dict[str, list[tuple[int, str]]], latest: tuple[str, ...]) -> list[Finding]:
+    if not latest:
+        return []
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.endswith(".py") or not path.startswith(_MODEL_ID_PREFIXES) or path in _MODEL_ID_EXEMPT:
+            continue
+        for lineno, text in lines:
+            for match in _CLAUDE_MODEL_ID_RE.finditer(text):
+                model_id = match.group(0)
+                if model_id.startswith(latest):
+                    continue
+                findings.append(
+                    Finding(
+                        file=path,
+                        line=lineno,
+                        severity=BLOCKING,
+                        rule="Claude model ids in code are the latest models",
+                        message=(
+                            f"`{model_id}` is not one of the latest models ({', '.join(latest)}). Everything runs on "
+                            f"the latest models; a default or an example names one of them."
+                        ),
+                        mirror=LATEST_MODELS_PATH,
+                    )
+                )
+    return findings
+
+
+_LIKE_PREFIXES = ("src/", "app/", "services/", "connectors/", "cli/")
+_SQL_LIKE_RE = re.compile(r"(?<![:\w(])i?like\b(?!\s+(?:any|all)\b)", re.IGNORECASE)
+_SQL_STOP_WORD_RE = re.compile(
+    r"(?<![:\w(])(?:i?like|and|or|then|when|else|end|where|order|group|limit|offset|having|union|returning"
+    r"|from|join|on|as|select|set|values|into)\b",
+    re.IGNORECASE,
+)
+_SPHINX_ROLE_RE = re.compile(r"(?::\w+)+:`[^`]*`")
+_SQL_MASKED_RE = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?\*/", re.DOTALL)
+_SQL_EMPTY_ESCAPE_RE = re.compile(r"(?<![:\w(])ESCAPE\s+''(?!')", re.IGNORECASE)
+_SQL_NAMED_BIND_RE = re.compile(r"(?<![\w:]):(?:[A-Za-z_]\w*|\{)|%s|%\(\w+\)s")
+_SQL_LEADING_POSITIONAL_RE = re.compile(r"^\s+(?:\w*\(\s*)*\?|\?\s*\|\||\|\|\s*\?")
+_SQL_CONTEXT_RE = re.compile(r"\b(?:select|where|from|join|update|delete)\b", re.IGNORECASE)
+_SQL_ESCAPE_RE = re.compile(r"(?<![:\w(])ESCAPE\b", re.IGNORECASE)
+_PY_STRING_RE = re.compile(r"^[A-Za-z]*(\"\"\"|'''|\"|')(?P<body>.*)\1$", re.DOTALL)
+_ORM_LIKE_METHODS = frozenset({"like", "ilike"})
+_JOINING_TOKENS = frozenset({"NL", "COMMENT"})
+LIKE_RULE_DOC = (
+    ".claude/skills/agnes-conventions/references/security.md#17-a-like-pattern-from-a-value-escapes-its-wildcards"
+)
+
+
+def _blank_except_newlines(match: re.Match) -> str:
+    return "".join("\n" if char == "\n" else " " for char in match.group())
+
+
+def _string_value(token: str) -> str:
+    match = _PY_STRING_RE.match(token)
+    body = match.group("body") if match else token
+    prefix = token[: match.start(1)].lower() if match else ""
+    if "r" in prefix or "b" in prefix:
+        return body
+    try:
+        value = ast.literal_eval(token)
+    except (ValueError, SyntaxError):
+        return body
+    return value if isinstance(value, str) else body
+
+
+def _string_expressions(source: str) -> list[list[tuple[int, str, bool]]]:
+    expressions: list[list[tuple[int, str, bool]]] = []
+    current: list[tuple[int, str, bool]] = []
+    fstring_starts: list[tuple[int, int]] = []
+    lines = source.splitlines(keepends=True)
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            name = tokenize.tok_name[token.type]
+            if fstring_starts and name != "FSTRING_START" and name != "FSTRING_END":
+                continue
+            if name == "STRING":
+                single_line = token.start[0] == token.end[0]
+                value = _string_value(token.string) if single_line else _PY_STRING_RE.sub(r"\g<body>", token.string)
+                current.append((token.start[0], value, single_line))
+            elif name == "FSTRING_START":
+                fstring_starts.append(token.end)
+            elif name == "FSTRING_END":
+                start = fstring_starts.pop()
+                if fstring_starts:
+                    continue
+                (start_row, start_col), (end_row, end_col) = start, token.start
+                if start_row == end_row:
+                    body = lines[start_row - 1][start_col:end_col]
+                else:
+                    body = lines[start_row - 1][start_col:] + "".join(lines[start_row : end_row - 1])
+                    body += lines[end_row - 1][:end_col]
+                current.append((start_row, body, start_row == end_row))
+            elif name not in _JOINING_TOKENS and current:
+                expressions.append(current)
+                current = []
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return []
+    if current:
+        expressions.append(current)
+    return expressions
+
+
+def _expression_text(parts: list[tuple[int, str, bool]]) -> tuple[str, list[int]]:
+    text = ""
+    line_of: list[int] = []
+    for start, body, single_line in parts:
+        row = start
+        for char in body:
+            text += char
+            line_of.append(row)
+            if char == "\n" and not single_line:
+                row += 1
+    return text, line_of
+
+
+def _operand_end(rest: str) -> int:
+    depth = 0
+    for index, char in enumerate(rest):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                return index
+            depth -= 1
+        elif char == "," and depth == 0:
+            return index
+        elif depth == 0 and _SQL_STOP_WORD_RE.match(rest, index):
+            return index
+    return len(rest)
+
+
+def _sql_like_spans(text: str) -> list[tuple[int, int]]:
+    masked = _SPHINX_ROLE_RE.sub(_blank_except_newlines, text)
+    empty_escapes = [found.start() for found in _SQL_EMPTY_ESCAPE_RE.finditer(masked)]
+    masked = _SQL_MASKED_RE.sub(_blank_except_newlines, masked)
+    positional_context = _SQL_CONTEXT_RE.search(masked) is not None
+    spans: list[tuple[int, int]] = []
+    for match in _SQL_LIKE_RE.finditer(masked):
+        rest = masked[match.end() :]
+        operand = rest[: _operand_end(rest)]
+        bound = _SQL_NAMED_BIND_RE.search(operand) or (
+            "?" in operand
+            if match.group().isupper() or positional_context
+            else _SQL_LEADING_POSITIONAL_RE.search(operand)
+        )
+        operand_end = match.end() + len(text[match.end() : match.end() + len(operand)].rstrip())
+        escaped = _SQL_ESCAPE_RE.search(operand) and not any(
+            match.end() <= start < operand_end for start in empty_escapes
+        )
+        if bound and not escaped:
+            spans.append((match.start(), operand_end))
+    return spans
+
+
+def _sql_like_lines(source: str, added_linenos: set[int]) -> set[int]:
+    hits: set[int] = set()
+    for parts in _string_expressions(source):
+        text, line_of = _expression_text(parts)
+        for start, end in _sql_like_spans(text):
+            rows = sorted({line_of[index] for index in range(start, max(start + 1, end)) if index < len(line_of)})
+            added = [row for row in rows if row in added_linenos]
+            if added:
+                hits.add(added[0])
+    return hits
+
+
+def _call_argument(node: ast.Call, position: int, keyword: str) -> ast.expr | None:
+    for item in node.keywords:
+        if item.arg == keyword:
+            return item.value
+    return node.args[position] if len(node.args) > position else None
+
+
+def _orm_like_spans(tree: ast.Module) -> list[tuple[int, int | None]]:
+    spans: list[tuple[int, int | None]] = []
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _ORM_LIKE_METHODS
+        ):
+            continue
+        pattern = _call_argument(node, 0, "other")
+        if pattern is None or (isinstance(pattern, ast.Constant) and isinstance(pattern.value, (str, bytes))):
+            continue
+        escape = _call_argument(node, 1, "escape")
+        if escape is not None and not (isinstance(escape, ast.Constant) and escape.value in (None, "")):
+            continue
+        spans.append((node.lineno, node.end_lineno))
+    return spans
+
+
+def _source_for(lines: list[tuple[int, str]], source: str | None) -> str:
+    if source:
+        return source
+    numbered = dict(lines)
+    return "\n".join(numbered.get(n, "") for n in range(1, max(numbered, default=0) + 1)) + "\n"
+
+
+def check_like_escape(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.endswith(".py") or not path.startswith(_LIKE_PREFIXES) or "/tests/" in path:
+            continue
+        source = _source_for(lines, sources.get(path))
+        added_linenos = {n for n, _ in lines}
+        hits = _sql_like_lines(source, added_linenos)
+        tree = _parse(source)
+        if tree is not None:
+            hits |= {n for start, end in _orm_like_spans(tree) if (n := _first_added_line(start, end, added_linenos))}
+        for lineno in sorted(hits):
+            findings.append(
+                Finding(
+                    file=path,
+                    line=lineno,
+                    severity=WARN,
+                    rule="a LIKE pattern built from a value escapes its wildcards",
+                    message=(
+                        "A LIKE or ILIKE whose pattern comes from a bound value has no ESCAPE, so a `%` or `_` "
+                        "in the value may match anything (an admin filter for `query_local` also matched "
+                        "`query.local`). For a case-sensitive prefix use `starts_with(column, prefix)`; otherwise "
+                        "escape `\\`, `%` and `_` in the literal value and add `ESCAPE '\\'` (`escape=\"\\\\\"` in "
+                        "SQLAlchemy). A pattern a person types on purpose keeps its wildcards and still gets the "
+                        "ESCAPE clause."
+                    ),
+                    mirror=LIKE_RULE_DOC,
+                )
+            )
+    return findings
+
+
 CLI_PACKAGE_PREFIX = "cli/"
 TYPER_CHOICE_EXAMPLE = "cli/commands/data_apps.py"
 
@@ -1590,6 +1888,29 @@ def check_desktop_parity_ledger(changed_paths: list[str], *, repo_root: Path = R
     return findings
 
 
+def check_css_unused() -> list[Finding]:
+    added, gone = css_unused.compare(css_unused.census(), css_unused.read_snapshot())
+    snapshot = str(css_unused.SNAPSHOT_PATH.relative_to(REPO_ROOT))
+    fix = "python3 scripts/css_unused.py --write"
+    return [
+        *(
+            Finding(
+                snapshot,
+                1,
+                BLOCKING,
+                "css-unused",
+                f"{entry} is defined in app/web/static but nothing uses it: delete its rules, or keep its consumer",
+                fix,
+            )
+            for entry in added
+        ),
+        *(
+            Finding(snapshot, 1, BLOCKING, "css-unused", f"{entry} is no longer unused: drop it from the snapshot", fix)
+            for entry in gone
+        ),
+    ]
+
+
 def check_migration_head(name_status: str) -> list[Finding]:
     added: list[str] = []
     head_changed = False
@@ -1750,7 +2071,9 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
         *check_markitdown_imports(added, sources),
+        *check_stale_model_ids(added, latest_models(_read_or_empty(REPO_ROOT / LATEST_MODELS_PATH))),
         *check_cli_click_imports(added, sources),
+        *check_like_escape(added, sources),
     ]
     if agent_rules_only:
         return sorted(agent_rule_findings, key=lambda f: (order[f.severity], f.file, f.line))
@@ -1784,6 +2107,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     findings += check_shipped_markers(name_status)
     findings += check_migration_head(name_status)
     findings += check_desktop_parity_ledger(changed_paths)
+    findings += check_css_unused()
     findings += check_label_exemptions(
         _git_or_empty("show", f"{base}:{LABELS_PATH}"),
         _read_or_empty(REPO_ROOT / LABELS_PATH),

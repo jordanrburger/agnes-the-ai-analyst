@@ -1,2 +1,0 @@
-### Added
-- **Disk guard alerts admins once, reminds them every 24 hours and audits each wait.** With `features.disk_guard` on, the first table to wait for disk sends one message to the alert webhook (when set) and one inbox notice to each admin, listing the waiting tables and the reason. It repeats every `disk_guard.alert_reminder_hours` while any table still waits, and the audit log records `job.waiting_for_disk` and `job.disk_wait_cleared`. Switch off, nothing changes.

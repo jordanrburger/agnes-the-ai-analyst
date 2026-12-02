@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterator, Sequence
+import uuid
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -19,6 +21,7 @@ KEY_PATTERN = re.compile(r"[a-z0-9][a-z0-9._:-]{0,99}")
 SOURCE_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,30}(?::[A-Za-z0-9._-]{1,64}){1,3}")
 NO_LONGER_REPORTED = "No longer reported"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+POST_LEASE_SECONDS = 120
 
 
 class InvalidProblems(ValueError):
@@ -100,24 +103,127 @@ def _slack_safe(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _post_outage(label: str, problems: list[Problem], url: str | None) -> None:
+def _post_text(label: str, problems: list[Problem], url: str | None) -> str:
     from app.auth.public_url import shareable_origin
-    from app.services.sync_notifier import _alert_webhook_url
-    from services.telegram_bot.sender import post_webhook
 
-    webhook = _alert_webhook_url()
-    if not webhook:
-        return
     lines = [f"Agnes: {_slack_safe(label)} reports a problem"]
     lines += [f"- {_slack_safe(p.title)}" + (f": {_slack_safe(p.body)}" if p.body else "") for p in problems]
     origin = shareable_origin()
     if origin and url:
         lines.append(f"{origin}{url}")
-    post_webhook(webhook, {"text": "\n".join(lines)})
+    return "\n".join(lines)
+
+
+def _queue_post(source: str, label: str, problems: list[Problem], url: str | None) -> tuple[dict, str] | None:
+    from app.services.sync_notifier import _alert_webhook_url
+    from src.repositories import service_problem_posts_repo
+
+    if not _alert_webhook_url():
+        return None
+    token = uuid.uuid4().hex
+    try:
+        post = service_problem_posts_repo().enqueue_claimed(
+            source=source,
+            event_keys=[event_key(source, p.key) for p in problems],
+            body=_post_text(label, problems, url),
+            token=token,
+            lease_seconds=POST_LEASE_SECONDS,
+        )
+    except Exception:
+        logger.warning("service problems of %s: the alert post could not be queued", source, exc_info=True)
+        return None
+    return post, token
+
+
+def _send(webhook: str, payload: dict[str, Any]) -> bool:
+    from services.telegram_bot.sender import post_webhook
+
+    return bool(post_webhook(webhook, payload))
+
+
+def deliver_post(post: dict[str, Any], token: str, *, repo: Any = None, send: Any = None) -> str:
+    from app.services.sync_notifier import _alert_webhook_url
+    from app.worker.kinds_agent_job_deliveries import MAX_ATTEMPTS, backoff_seconds
+    from src.repositories import notifications_inbox_repo, service_problem_posts_repo
+
+    posts = repo or service_problem_posts_repo()
+    attempts = int(post["attempts"])
+    if attempts > MAX_ATTEMPTS:
+        posts.finish(post["id"], token, "dead", "attempts_exhausted")
+        return "dead"
+    webhook = _alert_webhook_url()
+    if not webhook:
+        posts.finish(post["id"], token, "discarded", "webhook_unset")
+        return "discarded"
+    prefix = f"{EVENT_PREFIX}{post['source']}:"
+    still_open = {str(row["event_key"]) for row in notifications_inbox_repo().open_by_event_prefix(KIND, prefix)}
+    if not still_open & set(post["event_keys"] or []):
+        posts.finish(post["id"], token, "discarded", "resolved")
+        return "discarded"
+    if (send or _send)(webhook, {"text": post["body"]}):
+        posts.finish(post["id"], token, "delivered")
+        return "delivered"
+    if attempts >= MAX_ATTEMPTS:
+        posts.finish(post["id"], token, "dead", "post_failed")
+        logger.warning(
+            "service problems of %s: the alert webhook did not take them after %d tries", post["source"], attempts
+        )
+        return "dead"
+    posts.retry(post["id"], token, datetime.now(UTC) + timedelta(seconds=backoff_seconds(attempts)), "post_failed")
+    return "retry"
+
+
+def _owed_admins(
+    inbox: Any, source: str, since: Mapping[str, datetime], admin_ids: Sequence[str]
+) -> tuple[dict[str, list[str]], set[str]]:
+    if not since or not admin_ids:
+        return {}, set()
+    keys = {event_key(source, key): key for key in since}
+    reached: dict[str, set[str]] = {key: set() for key in since}
+    opened: set[str] = set()
+    for row in inbox.recipients_by_event_key(KIND, list(keys)):
+        key = keys[str(row["event_key"])]
+        if row["open"] or row["created_at"] >= since[key]:
+            reached[key].add(str(row["user_id"]))
+        if row["open"] and row["created_at"] < since[key]:
+            opened.add(key)
+    owed = {key: [user_id for user_id in admin_ids if user_id not in reached[key]] for key in since}
+    return {key: user_ids for key, user_ids in owed.items() if user_ids}, opened
+
+
+def _unposted(source: str, since: Mapping[str, datetime]) -> set[str]:
+    from src.repositories import service_problem_posts_repo
+
+    if not since:
+        return set()
+    queued = service_problem_posts_repo().last_queued_at(source, [event_key(source, key) for key in since])
+    unposted = set()
+    for key, at in since.items():
+        last = queued.get(event_key(source, key))
+        if last is None or last < at:
+            unposted.add(key)
+    return unposted
+
+
+def owes_announcement(source: str, since: Mapping[str, datetime]) -> bool:
+    from app.notifications import admin_recipients
+    from src.repositories import notifications_inbox_repo
+
+    if not since:
+        return False
+    owed, _ = _owed_admins(notifications_inbox_repo(), source, since, [r["id"] for r in admin_recipients()])
+    return bool(owed)
 
 
 def report_problems(
-    source: str, problems: Sequence[Problem], *, complete: bool, label: str, url: str | None = None
+    source: str,
+    problems: Sequence[Problem],
+    *,
+    complete: bool,
+    label: str,
+    url: str | None = None,
+    announce: Collection[str] | None = None,
+    retry: Mapping[str, datetime] | None = None,
 ) -> ProblemReport:
     from app.notifications import INBOX_KEY_MAX, admin_recipients
     from app.services.rolling_notify import announce_to_admins
@@ -136,19 +242,40 @@ def report_problems(
         logger.warning("service problems of %s: no admin to tell", source)
     with _source_lock(inbox, source):
         before = {str(row["event_key"]) for row in inbox.open_by_event_prefix(KIND, prefix)}
+        waiting = {k: at for k, at in (retry or {}).items() if announce is not None and k not in announce}
+        owed, opened = _owed_admins(inbox, source, waiting, admin_ids)
+        unposted = _unposted(source, {k: waiting[k] for k in owed if k not in opened})
         new: list[Problem] = []
+        reported: set[str] = set()
         for problem in clean:
+            key = event_key(source, problem.key)
+            if announce is not None and problem.key not in announce:
+                if problem.key in owed:
+                    reported.add(key)
+                    payload = _payload(source, problem, label, url)
+                    if announce_to_admins(payload, admin_ids, only=owed[problem.key]) and problem.key in unposted:
+                        new.append(problem)
+                elif key in before:
+                    reported.add(key)
+                    inbox.resolve_except(key, admin_ids, "You are no longer an admin")
+                continue
+            reported.add(key)
             announced = announce_to_admins(_payload(source, problem, label, url), admin_ids)
-            if announced and event_key(source, problem.key) not in before:
+            if announced and key not in before:
                 new.append(problem)
-        reported = {event_key(source, p.key) for p in clean}
         handled = before - reported if complete else set()
         for key in sorted(handled):
             inbox.resolve(key, NO_LONGER_REPORTED)
         for key in sorted(before - reported - handled):
             inbox.resolve_except(key, admin_ids, "You are no longer an admin")
-        if new and not before:
-            _post_outage(label, clean, url)
+        queued = _queue_post(source, label, new, url) if new else None
+    if queued is not None:
+        try:
+            deliver_post(*queued)
+        except Exception:
+            logger.warning(
+                "service problems of %s: the first post failed; the outbox retries it", source, exc_info=True
+            )
     return ProblemReport(
         open=sorted(k.removeprefix(prefix) for k in (reported | before) - handled),
         new=sorted(p.key for p in new),

@@ -44,6 +44,7 @@ interface BuilderShellBase {
   leave?: LeaveCopy
   tabParam?: string
   blocked?: BuilderBlocked
+  failed?: ReactNode
 }
 
 export interface BuilderConversationLead {
@@ -93,7 +94,24 @@ export interface BuilderChatLead {
   approvals?: never
 }
 
-type BuilderLead = BuilderConversationLead | BuilderPreviewLead | BuilderChatLead
+export interface BuilderSettingsLead {
+  settingsOnly: true
+  chat?: never
+  chatLabel?: never
+  chatDrop?: never
+  conversation?: never
+  preview?: never
+  intro?: never
+  placeholder?: never
+  notes?: never
+  approvals?: never
+}
+
+type BuilderLead =
+  | BuilderConversationLead
+  | BuilderPreviewLead
+  | BuilderChatLead
+  | BuilderSettingsLead
 
 export type BuilderShellProps = BuilderShellBase & BuilderLead
 
@@ -433,20 +451,24 @@ function Pane({
   label,
   hint,
   progress,
+  bare = false,
   children,
 }: {
   label: string
   hint?: string
   progress?: ReactNode
+  bare?: boolean
   children: ReactNode
 }) {
   return (
     <section className="builder-shell__config" aria-label={label}>
-      <header className="builder-shell__config-head">
-        <h2>{label}</h2>
-        {hint && <p>{hint}</p>}
-        {progress}
-      </header>
+      {bare ? null : (
+        <header className="builder-shell__config-head">
+          <h2>{label}</h2>
+          {hint && <p>{hint}</p>}
+          {progress}
+        </header>
+      )}
       <div className="builder-shell__config-body">{children}</div>
     </section>
   )
@@ -463,13 +485,30 @@ export function BuilderShell(props: BuilderShellProps) {
     leave,
     tabParam,
     blocked,
+    failed,
   } = props
   const stacked = useNarrow(BUILDER_STACK_QUERY)
-  if (blocked)
+  if (blocked || failed)
     return (
       <div className="builder-shell">
         <PageHeader {...header} />
-        <Blocked blocked={blocked} />
+        {failed ? (
+          <div className="builder-shell__blocked">{failed}</div>
+        ) : (
+          blocked && <Blocked blocked={blocked} />
+        )}
+        <LeaveGuard dirty={dirty} tabParam={tabParam} copy={leave} />
+      </div>
+    )
+  if ('settingsOnly' in props && props.settingsOnly)
+    return (
+      <div className="builder-shell builder-shell--settings">
+        <PageHeader {...header} />
+        <div className="builder-shell__settings">
+          <Pane label={configLabel} bare>
+            {config}
+          </Pane>
+        </div>
         <LeaveGuard dirty={dirty} tabParam={tabParam} copy={leave} />
       </div>
     )
@@ -482,7 +521,7 @@ export function BuilderShell(props: BuilderShellProps) {
       <Pane label={props.preview.label} hint={props.preview.hint}>
         {props.preview.children}
       </Pane>
-    ) : (
+    ) : props.conversation ? (
       <Conversation
         conversation={props.conversation}
         intro={props.intro}
@@ -490,7 +529,7 @@ export function BuilderShell(props: BuilderShellProps) {
         notes={props.notes}
         approvals={props.approvals}
       />
-    )
+    ) : null
   const pane = (
     <Pane
       label={configLabel}

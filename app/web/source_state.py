@@ -3,6 +3,7 @@ import os
 from datetime import UTC, datetime
 from typing import Any
 
+from app.auth.group_sources import group_labels
 from src.repositories import data_packages_repo, sync_state_repo, table_registry_repo
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
 from src.sync_state_key import sync_state_row_for_registry_row
@@ -225,7 +226,7 @@ SIMULATE_LENS_HREF = "/admin/users"
 
 
 def source_next_step(source_type: str, tables: dict, feeds: dict) -> dict | None:
-    if source_type == "sharepoint":
+    if source_type in ("sharepoint", "google_drive", "confluence_service"):
         return None
     distributable = tables.get("distributable") or 0
     if not distributable:
@@ -401,6 +402,15 @@ def source_inventory(user: dict | None = None) -> dict:
         except Exception:
             return False
 
+    sync_collections: dict[str, dict] = {}
+    if any(c.get("source_type") in ("google_drive", "confluence_service") for c in connections):
+        try:
+            from src.repositories import file_corpora_repo
+
+            sync_collections = {str(row["id"]): row for row in file_corpora_repo().list_all()}
+        except Exception as e:
+            logger.warning("data-sources pipelines: could not list synced Collections: %s", e)
+
     sharepoint_conns = [c for c in connections if (c.get("source_type") or "") == "sharepoint"]
     all_sp_scope_ids: set[str] = set()
     for c in sharepoint_conns:
@@ -432,7 +442,7 @@ def source_inventory(user: dict | None = None) -> dict:
         except Exception as e:
             logger.warning("data-sources pipelines: collection grants unavailable: %s", e)
         try:
-            group_names_by_id = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+            group_names_by_id = {g["id"]: group_labels.group_label(g) for g in user_groups_repo().list_all()}
         except Exception as e:
             logger.warning("data-sources pipelines: group names unavailable: %s", e)
         try:
@@ -548,6 +558,11 @@ def source_inventory(user: dict | None = None) -> dict:
                     "title": "Databricks queries run on the SQL warehouse. Remote results are capped at the scan limit and materialized rows are refused above the materialize cap. Editable in Instance settings.",
                 }
 
+        if stype == "google_drive":
+            cells["drive_sync"] = collection_sync_pipeline_cell(conn, sync_collections)
+        if stype == "confluence_service":
+            cells["confluence_sync"] = collection_sync_pipeline_cell(conn, sync_collections)
+
         if stype == "sharepoint":
             cells["file_source"] = sharepoint_pipeline_cell(
                 conn,
@@ -586,6 +601,45 @@ def source_inventory(user: dict | None = None) -> dict:
     return {"pipelines": out, "derived": derived, "connections": connections}
 
 
+def collection_sync_pipeline_cell(conn: dict, collections: dict[str, dict]) -> dict:
+    from src.connection_specs import DOCUMENT_SYNC_DEFAULT_SCHEDULE
+    from src.ingest.scheduled_document_sync import DELETION_REFUSED
+
+    raw_config = conn.get("config")
+    config: dict = raw_config if isinstance(raw_config, dict) else {}
+    raw_sync = config.get("sync")
+    sync: dict = raw_sync if isinstance(raw_sync, dict) else {}
+    collection_id = str(config.get("collection_id") or "")
+    collection = collections.get(collection_id)
+    raw_result = sync.get("last_result")
+    result = raw_result if isinstance(raw_result, dict) else None
+    raw_error = sync.get("last_error")
+    error = raw_error if isinstance(raw_error, str) and raw_error else None
+    if conn.get("source_type") == "confluence_service":
+        scope = {
+            "site_url": str(config.get("site_url") or ""),
+            "space_id": str(config.get("space_id") or ""),
+            "service_account_email": str(config.get("service_account_email") or ""),
+        }
+    else:
+        scope = {
+            "folder_id": str(config.get("folder_id") or ""),
+            "folder_name": config.get("folder_name") or None,
+            "recursive": config.get("recursive") is True,
+        }
+    return {
+        **scope,
+        "schedule": str(config.get("schedule") or DOCUMENT_SYNC_DEFAULT_SCHEDULE),
+        "collection_id": collection_id or None,
+        "collection_name": collection.get("name") if collection else None,
+        "collection_slug": collection.get("slug") if collection else None,
+        "last_run_at": sync.get("last_run_at") or None,
+        "last_result": result,
+        "last_error": error,
+        "deletion_refused": error is not None and DELETION_REFUSED in error,
+    }
+
+
 VERBATIM_GATE_REASONS = frozenset({"verbatim_gate_failed", "quote_not_meaningful"})
 
 
@@ -619,12 +673,10 @@ def crawl_liveness_status(run: dict) -> str:
     stored = str(run.get("status") or "running")
     if stored != "running":
         return stored
-    from app.api.admin_extraction import _age_s, _stall_after_s
+    from app.api.admin_extraction import _age_s
+    from connectors.sharepoint.run_liveness import is_stalled
 
-    stale_s = _age_s(run.get("checkpoint_at"))
-    if stale_s is not None and stale_s > _stall_after_s():
-        return "stalled"
-    return "running"
+    return "stalled" if is_stalled(_age_s(run.get("checkpoint_at"))) else "running"
 
 
 def sharepoint_pipeline_cell(
@@ -832,7 +884,7 @@ def sharepoint_pipeline_cell(
             if names_by_id is None:
                 from src.repositories import user_groups_repo
 
-                names_by_id = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+                names_by_id = {g["id"]: group_labels.group_label(g) for g in user_groups_repo().list_all()}
             group_names = sorted(names_by_id[gid] for gid in matched_group_ids if gid in names_by_id)
         except Exception as e:
             logger.warning("sharepoint pipeline cell: group name lookup unavailable: %s", e)

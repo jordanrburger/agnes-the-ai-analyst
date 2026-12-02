@@ -1,6 +1,6 @@
 ---
 title: Connect Grok Bot with your company sign-in
-summary: Add {{ brand }} to Grok Bot through your company's sign-in page, so the Bot works as you with read-only tools and no token to paste.
+summary: Add {{ brand }} to Grok Bot through your company's sign-in page, so the Bot works as you with the tools your admin allows and no token to paste.
 section: Using Agnes in your tools
 order: 26
 requires: mcp_edge_identity
@@ -33,16 +33,19 @@ from the start.
 ## What the Bot can and cannot do
 
 - **It works as you.** It sees only the data you are allowed to see.
-- **It only reads.** It gets the read-only tools your admin allows for this
-  connection, for example finding tables, running read-only queries, and reading
-  documentation and artifacts.
-- **It cannot share or change anything.** Sharing, publishing, webhooks, settings
-  and admin tools are closed for this connection, even if you are an admin.
+- **It uses the tools your admin allows.** Your admin can limit this
+  connection to a list of tools, often ones that only read, for example
+  finding tables, running read-only queries, and reading documentation and
+  artifacts. A tool that is not on the list is closed for this connection,
+  even if you are an admin.
+- **It can change things if your admin allows that.** Without a list, or with
+  tools that change things on it, the Bot has the same tools as any other way
+  you connect to {{ brand }}: it can change things, as you, and an admin's Bot
+  gets admin tools too.
 - **Outside services only when your admin allows them.** A tool that your
   admin connected from another service works only if your admin allowed it for
-  this connection, it only reads, and you have access to it. If that service
-  signs in as you, connect it in [Settings › Connections](/settings/connections)
-  first.
+  this connection and you have access to it. If that service signs in as you,
+  connect it in [Settings › Connections](/settings/connections) first.
 - **Every call is recorded.** {{ brand }} writes each call to its audit log under
   your account.
 
@@ -50,10 +53,10 @@ from the start.
 
 | What you see | What it means | What to do |
 |---|---|---|
-| `Authentication required` | The request did not come through your company sign-in, or the sign-in ran out. | Reconnect the connector and sign in again. |
+| `Authentication required` | The connector received a request without your company sign-in. | Reconnect the connector and sign in again. Follow these steps if the message also suggests using a token. |
 | `invalid_edge_assertion` | {{ brand }} rejected the sign-in proof, for example because it expired. | Reconnect and sign in again. If it keeps happening, tell your admin. |
 | `no_active_account` | {{ brand }} has no active account with your sign-in email. | Sign in to {{ brand }} once, or ask your admin to check your account. |
-| `This tool is not available to this client` | The tool is not on the list your admin allows for cloud agents. | Ask your admin whether it can be added. Only read-only tools can be. |
+| `This tool is not available to this client` | The tool is not on the list your admin allows for cloud agents. | Ask your admin whether it can be added. |
 
 ## Tips
 

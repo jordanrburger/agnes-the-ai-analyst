@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TopicItem } from '../agent-conversation/model'
 import { conversationApi } from '../agent-conversation/api'
 import { TopicTree } from './TopicTree'
+import { InRouter } from '../../test-router'
 
 const topic = (id: string, title: string, unread = false): TopicItem => ({
   session_id: id,
@@ -17,17 +18,18 @@ const topic = (id: string, title: string, unread = false): TopicItem => ({
 
 function mount(onOpen = vi.fn(), onNew = vi.fn(), onDone = vi.fn()) {
   render(
-    <QueryClientProvider client={new QueryClient()}>
-      <TopicTree
-        agentId="a1"
-        agentName="Cost watch"
-        topics={[topic('t1', 'Q3 cost spikes', true), topic('t2', 'Vendor invoices')]}
-        sessionId="t2"
-        onOpen={onOpen}
-        onNew={onNew}
-        actions={{ onRename: vi.fn(), onDone, onReopen: vi.fn() }}
-      />
-    </QueryClientProvider>,
+    <InRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <TopicTree
+          agentId="a1"
+          agentName="Cost watch"
+          topics={[topic('t1', 'Q3 cost spikes', true), topic('t2', 'Vendor invoices')]}
+          sessionId="t2"
+          onOpen={onOpen}
+          actions={{ onRename: vi.fn(), onDone, onReopen: vi.fn() }}
+        />
+      </QueryClientProvider>
+    </InRouter>,
   )
   return { onOpen, onNew, onDone }
 }
@@ -53,12 +55,24 @@ describe('TopicTree', () => {
     ).toHaveAttribute('data-strong', 'true')
   })
 
-  it('opens a topic in place and starts a new one', async () => {
-    const { onOpen, onNew } = mount()
+  it('opens a topic in place and offers no New topic button', async () => {
+    const { onOpen } = mount()
     await userEvent.click(screen.getByRole('link', { name: /Q3 cost spikes/ }))
     expect(onOpen).toHaveBeenCalledWith('t1')
-    await userEvent.click(screen.getByRole('button', { name: 'New topic' }))
-    expect(onNew).toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'New topic' })).toBeNull()
+  })
+
+  it('draws no empty branch item under the topics when nothing is done', async () => {
+    document.documentElement.dataset.look = 'next'
+    try {
+      mount()
+      await screen.findByRole('link', { name: /Q3 cost spikes/ })
+      const items = document.querySelectorAll('.agents-topics .branch-list__item')
+      expect(items).toHaveLength(2)
+      items.forEach((item) => expect(item.textContent?.trim()).not.toBe(''))
+    } finally {
+      delete document.documentElement.dataset.look
+    }
   })
 
   it('marks a topic done from its row menu', async () => {
@@ -75,19 +89,20 @@ describe('TopicTree', () => {
       vi.fn(async () => new Response(JSON.stringify({ data: [closed] }), { status: 200 })),
     )
     render(
-      <QueryClientProvider client={new QueryClient()}>
-        <TopicTree
-          agentId="a1"
-          agentName="Cost watch"
-          topics={['Q3', 'Q4', 'Payroll', 'Travel', 'Cloud', 'Legal', 'Vendor invoices'].map(
-            (t, i) => topic(`t${i}`, t),
-          )}
-          sessionId={null}
-          onOpen={vi.fn()}
-          onNew={vi.fn()}
-          actions={{ onRename: vi.fn(), onDone: vi.fn(), onReopen: vi.fn() }}
-        />
-      </QueryClientProvider>,
+      <InRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <TopicTree
+            agentId="a1"
+            agentName="Cost watch"
+            topics={['Q3', 'Q4', 'Payroll', 'Travel', 'Cloud', 'Legal', 'Vendor invoices'].map(
+              (t, i) => topic(`t${i}`, t),
+            )}
+            sessionId={null}
+            onOpen={vi.fn()}
+            actions={{ onRename: vi.fn(), onDone: vi.fn(), onReopen: vi.fn() }}
+          />
+        </QueryClientProvider>
+      </InRouter>,
     )
     const doneToggle = await screen.findByRole('button', { expanded: false, name: /done/i })
     await userEvent.type(screen.getByRole('searchbox'), 'AUDIT invoice')
@@ -97,6 +112,49 @@ describe('TopicTree', () => {
     await userEvent.click(doneToggle)
     expect(screen.queryByRole('link', { name: 'Old invoice audit' })).not.toBeInTheDocument()
     expect(doneToggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  const mountDone = (doneMode: 'shown' | 'hidden', topics: TopicItem[] = [topic('t1', 'Q3')]) => {
+    const closed = { ...topic('d1', 'Old invoice audit'), closed_at: '2026-10-01T00:00:00Z' }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ data: [closed] }), { status: 200 })),
+    )
+    return render(
+      <InRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <TopicTree
+            agentId="a1"
+            agentName="Cost watch"
+            topics={topics}
+            sessionId={null}
+            onOpen={vi.fn()}
+            actions={{ onRename: vi.fn(), onDone: vi.fn(), onReopen: vi.fn() }}
+            doneMode={doneMode}
+          />
+        </QueryClientProvider>
+      </InRouter>,
+    )
+  }
+
+  it('lists done topics without a toggle when the Display menu shows them', async () => {
+    mountDone('shown')
+    expect(await screen.findByRole('link', { name: 'Old invoice audit' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /done/i })).toBeNull()
+  })
+
+  it('leaves done topics and their toggle out when the Display menu hides them', async () => {
+    mountDone('hidden')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByRole('link', { name: 'Q3' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Old invoice audit' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /done/i })).toBeNull()
+  })
+
+  it('draws nothing for an agent with only done topics while they are hidden', async () => {
+    const { container } = mountDone('hidden', [])
+    await new Promise((r) => setTimeout(r, 50))
+    expect(container.querySelector('.agents-topics')).toBeNull()
   })
 
   it('reads every page of done topics', async () => {

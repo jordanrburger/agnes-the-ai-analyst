@@ -69,6 +69,7 @@ export type RunCardType =
   | 'failed'
   | 'fixed'
   | 'stopped'
+  | 'waiting'
   | 'quiet'
   | 'live'
 
@@ -81,6 +82,7 @@ export interface RunCardData {
   stopping?: boolean
   live: boolean
   admin?: boolean
+  covered?: boolean
   now: number
 }
 

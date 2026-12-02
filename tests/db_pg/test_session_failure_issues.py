@@ -10,7 +10,10 @@ from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 MODEL_TEXT = "model-text-7f3e9a"
-KNOWN_TOOLS = frozenset({"run_query", "search", "search_docs", "mcp__agnes__crm_search", "unauthorized_tool"})
+KNOWN_TOOLS = frozenset(
+    {"run_query", "search", "search_docs", "mcp__agnes__crm_search", "mcp__agnes__crm_update", "unauthorized_tool"}
+)
+WRITE_TOOLS = frozenset({"mcp__agnes__crm_update"})
 CFG = {"min_conversations": 3, "min_users": 2, "window_days": 14, "max_sessions_per_update": 25}
 
 
@@ -22,8 +25,9 @@ def pg_app(pg_engine_at_head, monkeypatch):
     db_pg.dispose()
     db_pg.get_engine()
     monkeypatch.setattr(job, "get_session_analysis_failure_issues_config", lambda: dict(CFG))
-    monkeypatch.setattr(job, "get_public_url", lambda: "https://agnes.example.com")
+    monkeypatch.setattr(job, "get_public_link_base", lambda: "https://agnes.example.com")
     monkeypatch.setattr(job, "known_tool_names", lambda: KNOWN_TOOLS.__contains__)
+    monkeypatch.setattr(job, "state_changing_tools", lambda: WRITE_TOOLS.__contains__)
     return pg_engine_at_head
 
 
@@ -147,6 +151,23 @@ def test_platform_codes_file_by_code_whatever_the_failure_type_and_capability_ga
     assert platform["context_json"]["started_by"] == {"person": 3}
     assert not any("gap0" in _threads(issue) for issue in clusters.values())
     assert MODEL_TEXT not in json.dumps(list(clusters.values()), default=str)
+
+
+def test_a_refused_write_is_by_design_and_a_gated_lookup_still_files(pg_app):
+    def refused(tool):
+        return {"not_declared_read_only": [tool], "unattended_denied": [tool]}
+
+    write, lookup = "mcp__agnes__crm_update", "mcp__agnes__crm_search"
+    for i, user in enumerate(["u1", "u2", "u3"]):
+        _failure(f"write{i}", user, ended=NOW - timedelta(days=1), tool=write, signatures=refused(write))
+        _failure(f"lookup{i}", user, ended=NOW - timedelta(days=1), tool=lookup, signatures=refused(lookup))
+
+    assert job.run(now=NOW)["filed"] == 1
+
+    (issue,) = _issues()
+    assert issue["context_json"]["session_analysis_cluster"] == "platform:unattended_denied"
+    assert issue["context_json"]["tools"] == [lookup]
+    assert not any(f"write{i}" in _threads(issue) for i in range(3))
 
 
 def test_a_conversation_already_in_an_open_report_is_not_attached_to_another(pg_app):

@@ -1,16 +1,17 @@
-import { Button, Label, TextInput } from '@keboola/design'
-import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { Button, Label, MultiCombobox, TextInput } from '@keboola/design'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
 import {
   CodeBlock,
   Note,
   ResultTable,
   SidePanelSection,
   StateView,
+  multiPicker,
   type ResultCell,
 } from '../../patterns'
 import type { PolicyClient } from './policyApi'
-import { personaOf, previewTable } from './policyModel'
+import { GROUPS_FAILED, personaOf, previewTable } from './policyModel'
 import { errorText } from './register'
 
 import { pluralWord, pluralize } from '../../patterns/pluralize'
@@ -32,16 +33,31 @@ export function PolicyPreview({
   source: string
 }) {
   const [email, setEmail] = useState('')
-  const [groups, setGroups] = useState('')
+  const [groups, setGroups] = useState<string[]>([])
   const [missing, setMissing] = useState(false)
+  const known = useQuery({
+    queryKey: ['admin-tables', 'policy', 'groups'],
+    queryFn: () => client.groups(),
+  })
+  const picker = useMemo(
+    () =>
+      multiPicker(
+        (known.data ?? []).map((group) => ({
+          value: group.name,
+          label: group.label,
+          detail: group.detail,
+        })),
+      ),
+    [known.data],
+  )
   const single = useMutation({
     mutationFn: (persona: NonNullable<ReturnType<typeof personaOf>>) =>
       client.preview(tableId, sql, persona),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
   const all = useMutation({
     mutationFn: () => client.previewGroups(tableId, sql),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
   const run = () => {
     const persona = personaOf(email, groups)
@@ -72,13 +88,18 @@ export function PolicyPreview({
             />
           </div>
           <div className="tw:flex tw:flex-col tw:gap-1">
-            <Label htmlFor="policy-preview-groups">Or groups, comma-separated</Label>
-            <TextInput
+            <Label htmlFor="policy-preview-groups">Or groups</Label>
+            <MultiCombobox<string>
+              {...picker}
               id="policy-preview-groups"
+              aria-label="Groups to preview as"
+              placeholder="Add a group"
               value={groups}
+              isLoading={known.isPending}
+              allowCreate={!known.isPending}
               onValueChange={setGroups}
-              placeholder="Finance, Sales Ops"
             />
+            {known.isError ? <Note tone="neutral">{GROUPS_FAILED}</Note> : null}
           </div>
           <div>
             <Button type="button" onClick={run} isLoading={single.isPending}>
@@ -164,7 +185,7 @@ export function PolicyPreview({
         {all.data?.mapping_warning ? <Note tone="warn">{all.data.mapping_warning}</Note> : null}
         {seesAll.length > 0 ? (
           <Note tone="warn">
-            {`${seesAll.map((g) => g.group).join(', ')} ${pluralWord(seesAll.length, 'sees', 'see')} every row. Check the policy has an ELSE branch if that isn't intended.`}
+            {`${seesAll.map((g) => g.label ?? g.group).join(', ')} ${pluralWord(seesAll.length, 'sees', 'see')} every row. Check the policy has an ELSE branch if that isn't intended.`}
           </Note>
         ) : null}
         {all.data && !all.data.mapping_warning ? (
@@ -172,7 +193,7 @@ export function PolicyPreview({
             label="Rows each group sees"
             columns={['Group', 'Rows visible']}
             rows={groupRows.map((g) => [
-              g.group,
+              g.label ?? g.group,
               g.error ?? `${count(g.rows_visible)} of ${count(all.data?.rows_total)}`,
             ])}
             changed={(row) => seesAll.includes(groupRows[row]!)}

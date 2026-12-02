@@ -20,9 +20,13 @@ MODE_AUTO = "auto"
 MODES = (MODE_DRY_RUN, MODE_NOTIFY_ONLY, MODE_AUTO)
 
 _ERROR_LOG_RE = re.compile(r"Traceback \(most recent call last\)|MemoryError|Out of memory|\bKilled\b")
+_PROCESS_KILLED_RE = re.compile(r"terminated by SIGKILL|killed by signal 9", re.IGNORECASE)
 _LOG_TAIL = 300
 _LOG_HITS_THRESHOLD = 3
 _PASS_LOCK = "__autoscaling__"
+_REASON_UNVERIFIED = "resize_unverified_runner_unreachable"
+_REASON_VERIFIED = "resize_verified"
+_REASON_SUPERSEDED = "resize_superseded"
 _AUDIT_APPLIED = "data_app.autoscaled"
 _NOTIFICATION_KIND = "data_app_autoscaling"
 
@@ -114,14 +118,18 @@ def _collect(row: dict, runner: RunnerClient, history: dict[str, Any]) -> autosc
     log_hits = len(_ERROR_LOG_RE.findall(tail or ""))
     fingerprint = hashlib.sha1((tail or "").encode("utf-8", "replace")).hexdigest()
     tail_unchanged = previous.get("log_fingerprint") == fingerprint
+    kill_hits = len(_PROCESS_KILLED_RE.findall(tail or ""))
+    previous_kill_hits = previous.get("sigkill_hits")
+    process_killed = kill_hits > 0 and (previous_kill_hits is None or kill_hits > previous_kill_hits)
     return autoscaling.Signals(
         running=bool(stats.get("running")),
-        oom_kills=1 if oom_new else 0,
+        oom_kills=1 if oom_new or process_killed else 0,
         restarts=restart_delta,
         mem_used_pct=stats.get("mem_used_pct"),
         cpu_used_pct=stats.get("cpu_used_pct"),
         error_log_hits=log_hits if log_hits >= _LOG_HITS_THRESHOLD and not tail_unchanged else 0,
         log_fingerprint=fingerprint,
+        sigkill_hits=kill_hits,
         restart_count=restart_count,
         started_at=stats.get("started_at"),
         views_7d=_views_7d(row["id"]),
@@ -182,11 +190,11 @@ def _is_serving(status: dict[str, Any]) -> bool:
     return bool(status.get("serving", True))
 
 
-def _serving_after_resize(slug: str) -> bool:
+def _serving_after_resize(slug: str) -> bool | None:
     from app.api.data_apps import _runner
 
     deadline = time.monotonic() + _SERVING_SETTLE_S
-    verdict = True
+    verdict: bool | None = None
     while True:
         try:
             if _is_serving(_runner().status(slug, serving=True)):
@@ -235,13 +243,87 @@ def _apply(row: dict, target: str, expected_size: str, expected_criticality: int
             logger.warning("autoscaling: %s did not start at %s", row["slug"], target)
             return False, "app_failed_to_start" if _restore(repo, fresh, previous) else "rollback_failed"
         if readiness == "ready":
-            if not _serving_after_resize(row["slug"]):
+            serving = _serving_after_resize(row["slug"])
+            if serving is False:
                 logger.warning("autoscaling: %s is not serving at %s", row["slug"], target)
                 return False, "app_not_serving" if _restore(repo, fresh, previous) else "rollback_failed"
             repo.set_state(fresh["id"], "running")
-        return True, "applied"
+            if serving is None:
+                logger.warning(
+                    "autoscaling: %s at %s could not be verified, the runner was unreachable", row["slug"], target
+                )
+                return True, _REASON_UNVERIFIED
+            return True, "applied"
+        logger.warning(
+            "autoscaling: %s at %s did not report ready in time, the check is left to a later pass", row["slug"], target
+        )
+        return True, _REASON_UNVERIFIED
     finally:
         release_op_lease(row["slug"], holder)
+
+
+def _rollback_unverified(row: dict, previous: str, expected_size: str) -> bool | None:
+    from app.api.data_apps import release_op_lease, try_acquire_op_lease
+    from src.repositories import data_apps_repo
+
+    acquired, holder = try_acquire_op_lease(row["slug"])
+    if not acquired:
+        return None
+    try:
+        repo = data_apps_repo()
+        fresh = repo.get_by_slug(row["slug"]) or row
+        if sizes.resolve(fresh)[0] != expected_size or fresh.get("state") not in ("running", "error"):
+            return None
+        return _restore(repo, fresh, previous)
+    finally:
+        release_op_lease(row["slug"], holder)
+
+
+def _verify_unverified_resize(
+    row: dict, runner: RunnerClient, decisions: Any, run_id: str, current_mode: str, history: dict[str, Any]
+) -> tuple[bool, dict[str, Any] | None]:
+    try:
+        status = runner.status(row["slug"], serving=True)
+    except (RunnerUnavailable, RunnerError):
+        logger.warning("autoscaling: runner still unreachable while verifying %s", row["slug"])
+        return False, None
+    size_name, _ = sizes.resolve(row)
+    from_size = history.get("last_from_size")
+    to_size = history.get("last_to_size")
+    record = dict(
+        app_id=row["id"],
+        run_id=run_id,
+        mode=current_mode,
+        criticality=row.get("criticality") or autoscaling.DEFAULT_CRITICALITY,
+        classification=autoscaling.CLASS_UNKNOWN,
+        action=autoscaling.ACTION_NONE,
+        from_size=size_name,
+        to_size=None,
+        signals={},
+        applied=False,
+    )
+    if size_name != to_size or not from_size:
+        decisions.add(**record, reason=_REASON_SUPERSEDED)
+        return True, None
+    if _is_serving(status):
+        decisions.add(**record, reason=_REASON_VERIFIED)
+        return True, None
+    reverted = _rollback_unverified(row, from_size, to_size)
+    if reverted is None:
+        return False, None
+    reason = "app_not_serving" if reverted else "rollback_failed"
+    decisions.add(
+        **{**record, "action": history.get("last_action"), "from_size": from_size, "to_size": to_size}, reason=reason
+    )
+    return True, {
+        "name": row.get("name") or row["slug"],
+        "action": history.get("last_action"),
+        "applied": False,
+        "attempted": True,
+        "reason": reason,
+        "from_size": from_size,
+        "to_size": to_size,
+    }
 
 
 def _admin_ids() -> list[str]:
@@ -269,6 +351,12 @@ def _wording(item: dict[str, Any], current_mode: str) -> str:
         if item["reason"] in _REVERTED_REASONS:
             return f"{item['name']} was scaled {direction}{sizes_text} and put back to {item['from_size']}: {reason}"
         return f"{item['name']} could not be scaled {direction}{sizes_text}: {reason}"
+    if item["applied"] and item["reason"] == _REASON_UNVERIFIED:
+        direction = "up" if action == autoscaling.ACTION_SCALE_UP else "down"
+        return (
+            f"{item['name']} scaled {direction} ({item['from_size']} to {item['to_size']}) but it could not be "
+            "confirmed that the app answers, it will be checked on the next pass"
+        )
     verb = {
         autoscaling.ACTION_SCALE_UP: "scaled up" if item["applied"] else "would scale up",
         autoscaling.ACTION_SCALE_DOWN: "scaled down" if item["applied"] else "would scale down",
@@ -319,6 +407,12 @@ def run_once(runner: RunnerClient | None = None) -> dict[str, Any]:
         release_op_lease(_PASS_LOCK, holder)
 
 
+def _awaits_verification(row: dict, decisions: Any, current_mode: str) -> bool:
+    if row.get("state") != "error" or current_mode != MODE_AUTO:
+        return False
+    return decisions.history_for_app(row["id"]).get("last_reason") == _REASON_UNVERIFIED
+
+
 def _run_pass(runner: RunnerClient) -> dict[str, Any]:
     from src.repositories import data_app_scaling_decisions_repo, data_apps_repo
 
@@ -330,7 +424,9 @@ def _run_pass(runner: RunnerClient) -> dict[str, Any]:
     evaluated = 0
 
     for row in data_apps_repo().list(include_drafts=False):
-        if row.get("kind") == "linked" or row.get("repo_mode") == "linked" or row.get("state") != "running":
+        if row.get("kind") == "linked" or row.get("repo_mode") == "linked":
+            continue
+        if row.get("state") != "running" and not _awaits_verification(row, decisions, current_mode):
             continue
         try:
             outcome = _review_app(row, runner, decisions, run_id, current_mode, current_policy)
@@ -366,6 +462,15 @@ def _review_app(
     from src.audit_helpers import log_safe
 
     history = decisions.history_for_app(row["id"])
+    if history.get("last_reason") == _REASON_UNVERIFIED:
+        if current_mode != MODE_AUTO:
+            return None
+        verified, pending_item = _verify_unverified_resize(row, runner, decisions, run_id, current_mode, history)
+        if not verified:
+            return None
+        if pending_item is not None or row.get("state") != "running":
+            return pending_item
+        history = decisions.history_for_app(row["id"])
     signals = _collect(row, runner, history)
     if signals is None:
         return None
@@ -395,10 +500,10 @@ def _review_app(
         except Exception:
             logger.exception("autoscaling: applying %s to %s raised", decision.target_size, row["slug"])
             applied, outcome = _stored_size(row["slug"]) == decision.target_size, "apply_error"
-        if not applied:
+        if not applied or outcome == _REASON_UNVERIFIED:
             reason = outcome
             try:
-                decisions.update_outcome(decision_id, applied=False, reason=reason)
+                decisions.update_outcome(decision_id, applied=applied, reason=reason)
             except Exception:
                 logger.exception("autoscaling: could not record the outcome of %s for %s", outcome, row["slug"])
     else:
@@ -442,4 +547,5 @@ def _signals_dict(signals: autoscaling.Signals) -> dict[str, Any]:
         "error_log_hits": signals.error_log_hits,
         "views_7d": signals.views_7d,
         "log_fingerprint": signals.log_fingerprint,
+        "sigkill_hits": signals.sigkill_hits,
     }

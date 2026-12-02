@@ -1,5 +1,5 @@
 import { AppLink } from '../../../patterns/AppLink'
-import { Button, Skeleton, Textarea } from '@keboola/design'
+import { Button, Textarea } from '@keboola/design'
 import { Markdown } from '../../../patterns/markdown'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
@@ -98,7 +98,7 @@ function ReplyBox({
         disabled={pending}
       />
       {error && (
-        <p role="alert" className="tw:text-sm" style={{ color: 'var(--ds-danger)' }}>
+        <p role="alert" className="tw:text-sm tw:text-destructive">
           {error}
         </p>
       )}
@@ -146,7 +146,7 @@ export function MentionPanel({
     retry: false,
   })
   const reply = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: (body: string) => client.reply(artifactId, threadId ?? thread.data?.id ?? '', body),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
   })
@@ -154,8 +154,8 @@ export function MentionPanel({
 
   if (thread.isPending) {
     return (
-      <div role="status" aria-busy="true" aria-label="Loading" style={WRAP_STYLE}>
-        <Skeleton height="lg" />
+      <div style={WRAP_STYLE}>
+        <StateView state="loading" message="Loading the comment…" />
       </div>
     )
   }

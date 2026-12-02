@@ -3,7 +3,7 @@ title: Web pages for workflow agents
 summary: Let a workflow read public web pages from domains you name and hand them to an agent, and see how reads are limited and disclosed.
 section: Building with Agnes
 order: 42
-requires: workflow_web_reads
+requires: agent_workflows
 ---
 
 An agent step in a [workflow](/documentation/workflows) cannot browse. When it needs a public web page, a step before
@@ -46,5 +46,6 @@ do:
 
 Text from a web page is not trusted: it may try to tell the agent what to do. So a workflow that reads web pages needs a
 person's approval (`approval: person`) on every step that writes outside it, such as an email or an artifact update. An
-approval by an agent is not enough. Web pages may reach an artifact or an email, after you acknowledge the pair when you
-activate the workflow; they may not reach a Slack channel or a Jira project.
+approval by an agent is not enough. Web pages may reach an artifact, an email or a Slack channel, after you acknowledge
+the pair when you activate the workflow; a person still approves each message before it is sent. They may not reach a
+Linear issue or a Jira project.

@@ -213,6 +213,12 @@ class AgentSchedulesRepository:
         """Cascade leg of agent delete — schedules die with the agent."""
         self.conn.execute("DELETE FROM agent_schedules WHERE agent_id = ?", [agent_id])
 
+    def set_home_session(self, id: str, session_id: str) -> None:
+        raise RequiresPostgresBackend("agent_schedules.home_session_id")
+
+    def clear_home_sessions(self, session_ids: List[str]) -> int:
+        return 0
+
     def reanchor(self, id: str, now: datetime) -> None:
         """Move the cadence anchor to ``now`` without recording a run.
 

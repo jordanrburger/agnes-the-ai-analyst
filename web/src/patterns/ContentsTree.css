@@ -17,6 +17,10 @@ h3.contents-tree__group-label {
 
 .contents-tree__link {
   align-self: flex-start;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
   padding-inline-start: 6px;
   font-size: var(--fs-13, 13px);
   color: var(--ds-text-secondary);
@@ -89,17 +93,24 @@ span.contents-tree__toggle {
   cursor: default;
 }
 
-.contents-tree__toggle[aria-expanded='true'] svg {
+.contents-tree__item[aria-expanded='true'] > .contents-tree__row > .contents-tree__toggle svg {
   transform: rotate(90deg);
 }
 
-.contents-tree__toggle:focus-visible,
-.contents-tree__name:focus-visible,
+.contents-tree__item:focus-visible,
 .contents-tree__row-action :focus-visible,
-.contents-tree__action:focus-visible,
 .contents-tree__link:focus-visible {
-  outline: var(--ds-focus-outline);
-  outline-offset: var(--ds-focus-outline-offset, 1px);
+  outline: none;
+}
+
+.contents-tree__item:focus-visible > .contents-tree__row,
+.contents-tree__row-action :focus-visible,
+.contents-tree__link:focus-visible {
+  box-shadow: var(--ds-focus-halo);
+}
+
+.contents-tree__link {
+  border-radius: var(--ds-radius-sm);
 }
 
 .contents-tree__name {

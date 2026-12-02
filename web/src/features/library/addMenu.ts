@@ -13,6 +13,7 @@ export type Dialog =
   | { type: 'move'; files: Entry[] }
   | { type: 'share'; entry: Entry }
   | { type: 'private'; entry: Entry }
+  | { type: 'package' }
 
 const ADMIN = 'Admin'
 export const UPLOAD_LABEL = 'Upload files'
@@ -50,6 +51,16 @@ export function addMenu(
         href: '/skills?type=plugin',
       },
       'plugins',
+    ],
+    [
+      menu.build,
+      {
+        label: 'Upload a skill or plugin',
+        icon: menuTile('doc', 'skill'),
+        hint: 'A .zip from your computer, private until you share it',
+        onClick: () => open({ type: 'package' }),
+      },
+      'skills',
     ],
     [
       menu.upload,

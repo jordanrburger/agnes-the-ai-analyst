@@ -51,11 +51,10 @@ export const personMentions = (
 
 const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
-const matches = (item: MentionItem, needle: string) =>
-  !needle ||
-  item.kind !== 'table' ||
-  fold(item.label).includes(needle) ||
-  fold(item.id).includes(needle)
+const matches = (item: MentionItem, needle: string) => {
+  if (!needle || item.kind === 'artifact' || item.kind === 'person') return true
+  return fold(item.label).includes(needle) || fold(item.id).includes(needle)
+}
 
 export const mentionCommands = (items: readonly MentionItem[], query = ''): PromptCommand[] => {
   const needle = fold(query.trim())

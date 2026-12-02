@@ -47,6 +47,59 @@ whether the table predates the ratchet.
    parametrized `["duckdb", "pg"]`. Model it on
    `tests/db_pg/test_mcp_sources_contract.py`.
 
+## Query cost at the largest instance's size
+
+A query on a table that grows with content (`corpus_chunks`,
+`corpus_chunk_vectors`, `chat_messages`, the audit log, search vectors) runs
+on instances with tens of millions of rows, and many such reads run under a
+statement time bound (`bounded_statements` / `capped_statements` in
+`src/db_pg.py`; each backlog read of the embedding backfill gets 5 s). A small
+test database hides both failures release QA found in that backfill
+(TEAG-3175).
+
+**The rule.** A new or changed query on such a table whose work can grow with
+the table (a scan, a filter evaluated per row, a walk to the next unfinished
+row) shows in the PR its analyzed plan from a production-size local or staging
+copy: `EXPLAIN (ANALYZE, BUFFERS)` on Postgres, `EXPLAIN ANALYZE` on the
+DuckDB side of a repository pair. The plan fails on avoidable work that grows
+with the table: a walk past finished rows, a scan where an index could narrow
+the rows, a filter that discards most of a table it reads. Work an index needs
+(the recheck of a trigram or GIN index's candidates) and rows the result
+inherently needs (an exact count over every matching entry) are allowed when
+the plan shows a bounded candidate volume and the measured time fits the
+statement's budget. A point lookup on a unique key needs no evidence, nor does
+an index access that stops after a small bounded number of entries (an
+indexed `EXISTS`, or a `LIMIT` with no residual filter or sort and no large
+`OFFSET`: skipped entries count); deep `OFFSET` pagination and a query that
+must visit every row matching a non-unique key can read millions of rows and
+do. For a write (`UPDATE`, `DELETE`, `INSERT ... SELECT`), take the analyzed
+plan on a disposable copy, or inside an explicit transaction that ends in
+`ROLLBACK` only when every effect is transactional (a sequence advanced by an
+`INSERT` is not rolled back). On a live
+instance run only plain `EXPLAIN` and follow the stop rules of
+[`docs/runbooks/querying-production-db.md`](../../../../docs/runbooks/querying-production-db.md):
+`EXPLAIN ANALYZE` executes the query.
+
+The two shapes that broke:
+
+- **A function that inspects a wide value in a filter.** `cardinality()`,
+  `array_length()`, `length()`, a JSONB operator or a cast that inspects a
+  vector, array, JSONB or long text value can detoast every row the scan
+  visits. Filter on a narrow column or a stored flag instead, or keep the
+  check out of the steady state; a predicate an index answers (a JSONB
+  containment on a GIN index) is fine when the plan shows it.
+- **A backlog walk past finished rows.** `WHERE embedding IS NULL ... AND id >
+  :after ORDER BY id LIMIT :n` walks the primary key past every finished row,
+  and a fresh run starts at the beginning of the key range. An index whose
+  predicate is exactly "unfinished" (a partial index `ON t (id) WHERE
+  embedding IS NULL`, or a B-tree on `(status, id)` for a status column) keeps
+  the walk proportional to what is left. When "finished" is decided elsewhere
+  (a model-specific vector in `corpus_chunk_vectors` while the legacy column
+  stays null), the partial index does not bound the walk: show the plan from a
+  nearly drained backlog in that state.
+
+Review only ([`REVIEW.md` section 12](../../../../REVIEW.md#12-defect-classes-a-test-database-hides)).
+
 ## Guards that fail if you skip a step
 
 | Skipped | Failing test |

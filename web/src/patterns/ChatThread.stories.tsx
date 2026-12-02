@@ -16,13 +16,14 @@ import {
   ChatAgentChip,
   ChatAnswerFoot,
   ChatAnswerActions,
+  ChatTimeMark,
   ChatAnswerFrame,
   ChatCardEyebrow,
+  ChatDataTable,
   ChatFootPanel,
   ChatFootHover,
   ChatFootToggle,
   ChatDock,
-  ChatFileCards,
   ChatFootToggles,
   ChatInlineNotice,
   ChatProcess,
@@ -32,6 +33,7 @@ import {
   ChatThinking,
   ChatThreadHeader,
 } from './ChatThread'
+import { ChatCaption } from './ChatBlocks'
 
 const meta = {
   title: 'Patterns/ChatThread',
@@ -125,13 +127,58 @@ export const Suggestions: Story = {
       }
     >
       <p>Revenue last month was 4.2M CZK, up 8% on the month before.</p>
-      <ChatAnswerActions time="Today 9:28 PM">
+      <ChatAnswerActions>
         <Button variant="invisible" size="small">
           <Copy aria-hidden />
           Copy
         </Button>
       </ChatAnswerActions>
     </ChatAnswerFrame>
+  ),
+}
+
+export const TimeMark: Story = {
+  args: { title: '', chip: null },
+  render: () => (
+    <div className="tw:flex tw:flex-col tw:gap-6">
+      <ChatTimeMark value="2026-11-24T22:44:00" now={new Date('2026-12-01T12:00:00')} />
+      <p>The routine is ready. I will ask here before anything is sent.</p>
+      <ChatTimeMark value="2026-11-30T09:04:00" now={new Date('2026-12-01T12:00:00')} />
+      <p>The reply to your claim arrived. Nothing is needed from you.</p>
+      <ChatTimeMark value="2026-12-01T11:12:00" now={new Date('2026-12-01T12:00:00')} />
+      <p>Jobs last week were up 4% on the week before.</p>
+    </div>
+  ),
+}
+
+export const DataTable: Story = {
+  args: { title: '', chip: null },
+  render: () => (
+    <div style={{ maxWidth: 720 }}>
+      <ChatDataTable
+        columns={[
+          { key: 'country', label: 'Country' },
+          { key: 'sessions', label: 'Sessions', numeric: true },
+        ]}
+        rows={[
+          ['CZ', '1,204'],
+          ['DE', '998'],
+          ['US', '542'],
+        ]}
+        caption={
+          <ChatCaption
+            icon={<Table2 />}
+            title="Web sessions"
+            meta="3 rows"
+            actions={
+              <Button variant="invisible" size="icon-xs" aria-label="Copy table">
+                <Copy aria-hidden />
+              </Button>
+            }
+          />
+        }
+      />
+    </div>
   ),
 }
 
@@ -168,25 +215,33 @@ export const CardEyebrow: Story = {
 export const InlineNotice: Story = {
   args: { title: '', chip: null },
   render: () => (
-    <ChatInlineNotice
-      tone="warn"
-      details="503 Service Unavailable"
-      action={{ label: 'Retry', onClick: () => {} }}
-    >
-      The AI model is busy right now. Nothing is wrong on your side, so try again in a moment.
-    </ChatInlineNotice>
-  ),
-}
-
-export const FileCards: Story = {
-  args: { title: '', chip: null },
-  render: () => (
-    <ChatFileCards
-      items={[
-        { id: 'deck', name: 'deck.pptx', kind: 'PPTX', meta: '1.2 MB', onOpen: () => {} },
-        { id: 'report', name: 'report.docx', kind: 'DOCX', meta: '84 KB', onOpen: () => {} },
-      ]}
-    />
+    <div style={{ display: 'grid', gap: 16, maxWidth: 720 }}>
+      <ChatInlineNotice
+        tone="warn"
+        details="overloaded_error: 529 Overloaded"
+        action={{ label: 'Ask again', onClick: () => {} }}
+      >
+        The AI model is busy, so this answer stopped. Nothing is wrong on your side.
+      </ChatInlineNotice>
+      <ChatInlineNotice
+        tone="info"
+        action={{ label: 'Connect Linear', href: '/library?view=connections', external: true }}
+      >
+        Linear isn't connected for you yet, so Agnes couldn't look there.
+      </ChatInlineNotice>
+      <ChatInlineNotice
+        tone="info"
+        action={{ label: 'Show headcount by team', keyshortcuts: '1', onClick: () => {} }}
+        secondaryAction={{ label: 'Ask an admin', keyshortcuts: '2', onClick: () => {} }}
+        actionFirst
+        actionsLabel="You could:"
+      >
+        Payroll isn't connected, so salaries aren't something Agnes can look up.
+      </ChatInlineNotice>
+      <ChatInlineNotice tone="stopped" action={{ label: 'Ask again', onClick: () => {} }}>
+        Stopped
+      </ChatInlineNotice>
+    </div>
   ),
 }
 

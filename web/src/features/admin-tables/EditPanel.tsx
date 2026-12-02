@@ -6,6 +6,7 @@ import {
   ConfirmAction,
   KindTile,
   ListRow,
+  LoadFailed,
   Note,
   SidePanel,
   SidePanelSection,
@@ -215,18 +216,14 @@ function connectionOptions(row: RegistryRow, connections: SourceConnection[]) {
   return options
 }
 
-function kbFields(
-  row: RegistryRow,
-  connections: SourceConnection[],
-  connectionEditEnabled: boolean,
-): FormField[] {
+function kbFields(row: RegistryRow, connections: SourceConnection[]): FormField[] {
   const mode = (v: FormValues) => val(v, 'mode')
   const synced = (v: FormValues) => mode(v) !== 'remote'
   const direct = (v: FormValues) => mode(v) === 'direct'
   const strategy = (v: FormValues) => val(v, 'strategy')
   return [
     ...idFields(row),
-    ...(connectionEditEnabled && (connections.length > 0 || row.connection_id)
+    ...(connections.length > 0 || row.connection_id
       ? [
           {
             kind: 'select' as const,
@@ -409,7 +406,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
   const connections = useQuery({
     queryKey: ['admin-tables', 'edit-connections', 'keboola'],
     queryFn: () => client.connections('keboola'),
-    enabled: kind === 'keboola' && context.data?.connectionEditEnabled === true,
+    enabled: kind === 'keboola',
   })
 
   const widen = useMutation({
@@ -508,7 +505,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
       kind === 'bigquery'
         ? bqFields(row, client, useAsBase)
         : kind === 'keboola'
-          ? kbFields(row, connections.data ?? [], context.data?.connectionEditEnabled === true)
+          ? kbFields(row, connections.data ?? [])
           : genericFields(row),
     values: editInitialValues(row),
     submitLabel: 'Save changes',
@@ -584,12 +581,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
           {context.isPending ? (
             <StateView state="loading" message="Loading data packages…" />
           ) : null}
-          {context.isError ? (
-            <StateView
-              state="failed"
-              message={`Could not load the data packages: ${errorText(context.error)}`}
-            />
-          ) : null}
+          {context.isError ? <LoadFailed what="the data packages" query={context} /> : null}
           {context.isSuccess && packages.length === 0 ? (
             <StateView state="empty" message="This table is in no data package." />
           ) : null}

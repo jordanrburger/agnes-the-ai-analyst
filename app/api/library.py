@@ -5,7 +5,7 @@ The serializer below is the ONE place that decides what leaves the server
 (spec §2.3): `build_library_model` already splits every row into a
 `LibraryRowModel(wire, page)` pair (`app/library_model.py`, Task 1) — `wire`
 holds exactly the ten spec fields and `page` the template-only vocabulary
-(search blobs, stack endpoints, facet keys) that `library.html` needs and a
+(stack endpoints, facet keys) that the Library page needs and a
 PAT/CLI caller must never see. Emitting `row.wire` verbatim, rather than
 re-projecting the row from scratch, is what keeps this an allowlist by
 construction: a new template-only field on `page` cannot leak here merely
@@ -64,6 +64,7 @@ from app.library_page import (
     project_page_row,
     show_unverified_trust,
 )
+from src.collection_kinds import library_origin
 from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
@@ -811,7 +812,7 @@ def get_library_folder_files(
         child = _library_child_row(
             f,
             col,
-            origin=col.get("origin") or "uploaded",
+            origin=library_origin(col),
             owner_label=facts["owner_label"],
             ownership=facts["ownership"],
             owner_key="me" if facts["owned"] else (col.get("created_by") or ""),
@@ -873,7 +874,15 @@ def get_library_item(
         # `build_library_detail`); the row and access block still answer in
         # full, from the caller's own scope.
         "row": serialize_library_row(match),
-        "detail": build_library_detail(kind, item_id, auth, conn),
+        "detail": {
+            "file_id": item_id,
+            "filename": match.wire["name"],
+            "file_format": match.page["file_format"],
+            "collection_id": match.page["standalone_collection_id"],
+            "collection_slug": match.page["slug"],
+        }
+        if match.page.get("standalone_collection_id")
+        else build_library_detail(kind, item_id, auth, conn),
         "access": match.wire["access"],
     }
 
@@ -944,8 +953,8 @@ def _dispatch_membership(
     new one, and it is cheap next to the mutation itself.
 
     Defense in depth for the one case `_access_block` cannot rule out by
-    construction: a caller whose principal is not a plain dict (a co-session
-    `SessionPrincipal`, or any future `PRINCIPAL_TYPES` member) reaches here
+    construction: a caller whose principal is not a plain dict (an agent
+    principal, or any other `PRINCIPAL_TYPES` member) reaches here
     despite that gate. Every downstream service function below takes a
     plain `user: dict` and unconditionally subscripts it (`user["id"]`) —
     calling one with a frozen dataclass raises a raw `TypeError`, which

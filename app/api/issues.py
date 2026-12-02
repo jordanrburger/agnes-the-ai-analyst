@@ -32,8 +32,8 @@ import logging
 import os
 import re
 import unicodedata
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -52,7 +52,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.super_admin import can_read_transcripts, holds_right
 from app.file_response import DisconnectAwareFileResponse
 from app.resource_types import ResourceType
-from app.services.admin_queue_notify import refreshes_admin_queue, request_linked_report_refresh
+from app.services.admin_queue_notify import refreshes_admin_queue, request_refresh
 from app.services.issue_file_links import (
     LINK_PATH_PREFIX,
     SCREENSHOT_LINK_PATH_PREFIX,
@@ -62,8 +62,9 @@ from app.services.issue_file_links import (
 from app.utils import get_data_dir
 from src import url_safety
 from src.issue_answer_hold import ACTIVE_STATES as ANSWER_HOLD_ACTIVE_STATES
-from src.issue_answer_hold import EFFECT_RESOLVED, answer_first_on, is_thanks, thanks_phrases
-from src.issue_awaiting import awaiting_on
+from src.issue_answer_hold import EFFECT_RESOLVED, is_thanks, thanks_phrases
+from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
+from src.issue_connectors import SOURCE_SURFACE as ISSUE_CONNECTOR_SURFACE
 from src.issue_duplicates import (
     MAX_DUPLICATE_REASON_CHARS,
     REFUSED_HAS_DUPLICATES,
@@ -71,7 +72,7 @@ from src.issue_duplicates import (
     REFUSED_ORIGINAL_RESOLVED,
     REFUSED_SAME_REPORT,
 )
-from src.issue_participants import MAX_PARTICIPANTS, may_see, participants_on
+from src.issue_participants import MAX_PARTICIPANTS, may_see
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, issue_right, restricted_page_sql, withheld_from_sinks
 from src.issue_responders import MAX_REASSIGN_REASON_CHARS, active_rubric, live_targets, responds_to, scope_for
 from src.issue_triage import (
@@ -88,7 +89,13 @@ from src.issue_triage import (
     REFUSED_WITHDRAWN,
     resolve_responder,
 )
-from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES, WIRE_UPLOAD_MAX_BYTES
+from src.models.issue_reports import (
+    ATTACHMENT_ID_RE,
+    ISSUE_STATUS_ACTIVE,
+    ISSUE_STATUSES,
+    MAX_UPLOADS_PER_COMMENT,
+    WIRE_UPLOAD_MAX_BYTES,
+)
 from src.session_analysis.failure_issues import SIGNALS_SURFACE as SESSION_ANALYSIS_SIGNALS_SURFACE
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 
@@ -133,7 +140,7 @@ def _upload_cap() -> int:
 #: enumerating — which is why it is nothing like the inbound ``_MAX_ATTACHMENTS``
 #: (25) in ``app/api/support.py``: that one bounds what a tracker may NAME in
 #: one push, a different question with a different adversary.
-_MAX_UPLOADS_PER_COMMENT = 5
+_MAX_UPLOADS_PER_COMMENT = MAX_UPLOADS_PER_COMMENT
 
 #: The only ``Content-Type`` the upload route accepts, and the whole reason it
 #: needs no CSRF token. See :func:`post_comment_upload`.
@@ -159,7 +166,7 @@ _MEDIA_TYPE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}/[A-Za-z0-9][A-Z
 #: about to upload, before posting the summary without one. Comfortably longer
 #: than a page capture (measured ~10 s on a heavy page) and far shorter than a
 #: person's patience for the message to appear in chat.
-_SCREENSHOT_WAIT_SEC = 20.0
+_SCREENSHOT_WAIT_SEC = SCREENSHOT_WAIT_SECONDS
 _SCREENSHOT_POLL_SEC = 1.0
 
 
@@ -346,10 +353,14 @@ class IssueResponderMoveView(BaseModel):
     to_kind: str
     confidence: float | None = None
     reason: str | None = None
-    actor: str | None = None
-    actor_source: Literal["agnes", "support_tracker"] | None = Field(
+    actor: str | None = Field(
+        default=None, description="Who made the move: an Agnes user's name, or their email when they have none."
+    )
+    actor_email: str | None = Field(default=None, description="The email of the Agnes user in `actor`.")
+    actor_source: Literal["agnes", "support_tracker", "issue_connector"] | None = Field(
         default=None,
-        description="Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+        description="Where `actor` comes from: an Agnes user, a name the support tracker sent (who declined), "
+        "or the Issue Connector that answered or passed the report on.",
     )
     from_support: bool = Field(
         default=False, description="The move came from the support tracker: a decline, or its resolve or reopen."
@@ -388,6 +399,11 @@ class IssueRelinkView(BaseModel):
     answered_at: datetime | None = None
 
 
+DuplicateRefusal = Literal[
+    "not_triaged", "report_resolved", "has_duplicates", "relink_pending", "withdraw_not_available"
+]
+
+
 class IssueTriageView(BaseModel):
     """Who has the report and how it got there. Only the report's responders and admins get it."""
 
@@ -409,6 +425,10 @@ class IssueTriageView(BaseModel):
     relink: IssueRelinkView | None = None
     marks_duplicate: bool = Field(
         default=False, description="The caller can mark it a duplicate of another report now."
+    )
+    duplicate_refusal: DuplicateRefusal | None = Field(
+        default=None,
+        description="Why it cannot be marked a duplicate now: the `409` the mark would answer. Null when it can.",
     )
 
 
@@ -449,25 +469,40 @@ class IssueQueueRow(BaseModel):
     comment_count: int
 
 
+class IssueSharedQueueRow(IssueQueueRow):
+    created_by_deleted: bool | None = Field(
+        default=None, description="The report points to a reporter account that no longer exists."
+    )
+
+
 class IssueCommentVia(BaseModel):
     name: str = Field(description="The Issue Connector the comment or report came through.")
 
 
 class IssueVia(IssueCommentVia):
     connector_id: str
+    thread_url: str | None = Field(default=None, description="The web address of the connector's thread, when known.")
 
 
 class IssueExternalReporter(BaseModel):
     name: str = Field(description="The name the connector gave for a poster who matched no user of this instance.")
 
 
-class IssueStaffQueueRow(IssueQueueRow):
+class IssueStaffQueueRow(IssueSharedQueueRow):
+    created_by_name: str | None = Field(
+        default=None, description="The reporter's name on their account, when it has one; `created_by_email` otherwise."
+    )
     via: IssueVia | None = Field(
         default=None, description="The Issue Connector whose thread the report is linked to, while connectors are on."
     )
     external_reporter: IssueExternalReporter | None = Field(
         default=None,
         description="Who filed it through an Issue Connector when they matched no user here. Staff and admins only.",
+    )
+    responder: IssueResponderRef | None = Field(
+        default=None,
+        description="The responder that holds the report, while issue triage and responder queues are on; null for a "
+        "report not yet triaged, and for a caller who is neither its responder nor an admin.",
     )
 
 
@@ -509,6 +544,9 @@ class IssueComment(BaseModel):
     author_id: str | None = None
     author_email: str | None = None
     author_display_name: str | None = None
+    author_deleted: bool | None = Field(
+        default=None, description="The comment points to an author account that no longer exists."
+    )
     author_kind: str
     author_team: str | None = Field(
         default=None,
@@ -522,7 +560,8 @@ class IssueComment(BaseModel):
     pending_attachments: list[IssueAttachmentRef] = []
     via: IssueCommentVia | None = Field(default=None, description="Set when an Issue Connector posted the comment.")
     automated: bool = Field(
-        default=False, description="True for the answer-first connector's automated answer to the report."
+        default=False,
+        description="True for the answer-first connector's automated answer to the report or a follow-up answer.",
     )
 
 
@@ -599,8 +638,7 @@ class IssueAnswerHold(BaseModel):
 class IssueDetail(IssueStaffQueueRow):
     """One report and its comment thread, as ``GET /api/issues/{id}`` returns it.
 
-    ``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for
-    the report's responders and admins."""
+    ``participant_history`` (every add and removal) is set only for the report's responders and admins."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -616,8 +654,7 @@ class IssueDetail(IssueStaffQueueRow):
     awaiting_reporter: Literal["mark", "undo"] | None = Field(
         default=None,
         description="What the caller can do now with the report waiting on its reporter: `mark` an open report, "
-        "`undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it "
-        "is resolved.",
+        "`undo` one that waits. Null when neither: not staff, the support tracker holds it, or it is resolved.",
     )
     session_analysis_conversations: list[SessionAnalysisConversation] | None = Field(
         default=None,
@@ -627,7 +664,7 @@ class IssueDetail(IssueStaffQueueRow):
     )
     answer_hold: IssueAnswerHold | None = Field(
         default=None,
-        description="The report's automated-answer hold, while automated answers are on; null without one.",
+        description="The report's automated-answer hold; null without one.",
     )
 
 
@@ -674,7 +711,10 @@ class IssueQueueEnvelope(BaseModel):
     categorizes: bool | None = None
     mirror_gap: list[IssueMirrorGap] | None = None
     responder_queue: bool | None = None
-    shared_with_me: bool | None = None
+
+
+class IssueSharedQueueEnvelope(IssueQueueEnvelope):
+    data: list[IssueSharedQueueRow]
 
 
 class IssueStaffQueueEnvelope(IssueQueueEnvelope):
@@ -695,19 +735,13 @@ def _replies_closed() -> HTTPException:
     return _err(409, "replies_closed", _REPLIES_CLOSED_MESSAGE)
 
 
-def _follow_up_on() -> bool:
-    from app.services.support_sender import follow_up_on
-
-    return follow_up_on()
-
-
 def _replies_open(row: dict) -> bool:
     from src.repositories.issue_reports_pg import takes_replies
 
     return takes_replies(
         closed=bool(row.get("external_replies_closed")),
         external_key=row.get("external_key"),
-        follow_up=_follow_up_on(),
+        follow_up=True,
     )
 
 
@@ -726,8 +760,8 @@ def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:
     try:
         return repo.add_comment(
             issue_id,
-            replies_on_closed=_follow_up_on(),
-            reopens_awaiting=awaiting_on(),
+            replies_on_closed=True,
+            reopens_awaiting=True,
             thanks=not fields.get("attachments_expected") and is_thanks(fields["body"], thanks_phrases()),
             **fields,
         )
@@ -741,7 +775,7 @@ def _create_upload(repo: Any, **fields: Any) -> dict | None:
     from src.repositories.issue_reports_pg import IssueMarkedDuplicate, IssueRepliesClosed
 
     try:
-        return repo.create_upload(replies_on_closed=_follow_up_on(), **fields)
+        return repo.create_upload(**fields)
     except IssueRepliesClosed as closed:
         (upload_dir(fields["issue_id"]) / fields["upload_id"]).unlink(missing_ok=True)
         if isinstance(closed, IssueMarkedDuplicate):
@@ -859,12 +893,12 @@ def _surface(request: Request) -> str:
 
 def _public_base_url(request: Request) -> str:
     try:
-        from app.instance_config import get_value
+        from app.instance_config import get_public_link_base
 
-        configured = str(get_value("server", "public_url", default="") or "").strip()
+        configured = get_public_link_base()
     except Exception:  # noqa: BLE001 - a missing/broken config must not fail the mirror
         configured = ""
-    return configured.rstrip("/") or str(request.base_url).rstrip("/")
+    return configured or str(request.base_url).rstrip("/")
 
 
 def _reporter(user: Any) -> tuple[str, str | None]:
@@ -879,15 +913,11 @@ def _reporter(user: Any) -> tuple[str, str | None]:
     was built for (#2402).
 
     A principal that carries exactly one human is attributed to that human;
-    one that carries several, or none, has no single reporter and is refused
-    rather than guessed at:
+    one that carries none has no single reporter and is refused:
 
     * ``AgentPrincipal`` -> its CALLER (C2.3), the person whose turn is
       running, falling back to the owner for a single-owner agent. This is
       the agent-offers-to-file case.
-    * ``SessionPrincipal`` -> the sole participant of a one-person chat. A
-      co-session with several participants is ambiguous and refused: a report
-      would otherwise be filed against whoever happens to sort first.
     * ``DataAppViewerPrincipal`` -> refused. It is deliberately the narrowest
       principal (no internal-table carve-out, #2383), and ``agnes_issues`` is
       an internal table; widening it here would quietly undo that decision.
@@ -898,13 +928,12 @@ def _reporter(user: Any) -> tuple[str, str | None]:
             raise _err(403, "reporter_unidentified", "This credential has no user identity to file a report under.")
         return uid, user.get("email")
 
-    from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal
 
     if isinstance(user, AgentPrincipal):
         return (user.caller_user_id or user.owner_user_id, user.caller_email or user.owner_email)
-    if isinstance(user, SessionPrincipal) and len(user.participant_user_ids) == 1:
-        email = user.participant_emails[0] if user.participant_emails else None
-        return user.participant_user_ids[0], email
+    if isinstance(user, ChannelAnswerPrincipal) and len(user.participant_user_ids) == 1:
+        return user.participant_user_ids[0], (user.participant_emails[0] if user.participant_emails else None)
     raise _err(
         403,
         "reporter_unidentified",
@@ -967,7 +996,7 @@ def _not_found(issue_ref: str) -> HTTPException:
 
 
 def _participates(repo: Any, row: dict, user_id: str) -> bool:
-    return participants_on() and bool(repo.is_participant(row["id"], user_id))
+    return bool(repo.is_participant(row["id"], user_id))
 
 
 def _responder_team(row: dict) -> str | None:
@@ -1085,19 +1114,26 @@ async def _chat_file_bytes(
     return data
 
 
+def _screenshot_too_large() -> HTTPException:
+    return _err(413, "screenshot_too_large", "screenshot must be under 3 MiB")
+
+
 async def _chat_screenshot(request: Request, user: Any, rel_path: str) -> bytes:
+    data = await _chat_file_bytes(request, user, rel_path, _MAX_SCREENSHOT_BYTES, _screenshot_too_large())
+    return await screenshot_png(data)
+
+
+async def screenshot_png(data: bytes) -> bytes:
     import anyio
 
     from src.images.png import NotAnImage, as_png
 
-    too_large = _err(413, "screenshot_too_large", "screenshot must be under 3 MiB")
-    data = await _chat_file_bytes(request, user, rel_path, _MAX_SCREENSHOT_BYTES, too_large)
     try:
         png = await anyio.to_thread.run_sync(lambda: as_png(data))
     except NotAnImage:
         raise _err(400, "screenshot_not_image", "screenshot must be a PNG, JPEG, WebP or GIF image") from None
     if len(png) > _MAX_SCREENSHOT_BYTES:
-        raise too_large
+        raise _screenshot_too_large()
     return png
 
 
@@ -1110,6 +1146,34 @@ async def _chat_attachment(request: Request, user: Any, rel_path: str) -> tuple[
 def _attach_screenshot(repo: Any, issue_id: str, png: bytes) -> None:
     publish_bytes(_screenshot_dir(issue_id), "screenshot.png", png)
     repo.set_screenshot(issue_id, f"issues/{issue_id}/screenshot.png")
+
+
+async def streamed_screenshot(request: Request) -> bytes:
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > _MAX_SCREENSHOT_BYTES:
+            raise _screenshot_too_large()
+        chunks.append(chunk)
+    return await screenshot_png(b"".join(chunks))
+
+
+def expected_screenshot_refusal(repo: Any, issue_id: str) -> str | None:
+    from app.services.support_sender import SCREENSHOT_ACCEPT_SECONDS
+
+    return repo.expected_screenshot_refusal(issue_id, within_seconds=SCREENSHOT_ACCEPT_SECONDS)
+
+
+def store_expected_screenshot(repo: Any, issue_id: str, png: bytes) -> str | None:
+    from app.services.support_sender import SCREENSHOT_ACCEPT_SECONDS
+
+    return repo.set_expected_screenshot(
+        issue_id,
+        f"issues/{issue_id}/screenshot.png",
+        lambda: publish_bytes(_screenshot_dir(issue_id), "screenshot.png", png),
+        within_seconds=SCREENSHOT_ACCEPT_SECONDS,
+    )
 
 
 def _store_chat_upload(repo: Any, issue_id: str, comment_id: str, filename: str, data: bytes) -> dict:
@@ -1132,6 +1196,36 @@ def _store_chat_upload(repo: Any, issue_id: str, comment_id: str, filename: str,
         (upload_dir(issue_id) / upload_id).unlink(missing_ok=True)
         raise _too_many_uploads()
     return {**upload, "sent": False, "removed": False, "deletable": True}
+
+
+_FENCE_TRIES = 10
+_FENCE_PAUSE_SECONDS = 0.3
+_FENCED = {
+    "sent": (409, "already_sent", "the comment has gone on to the support tracker without this file"),
+    "refused": (409, "comment_refused", "the support tracker refused the comment, so this file cannot follow it"),
+    "claimed": (409, "comment_sending", "the comment is being sent right now; retry in a few seconds"),
+}
+
+
+async def _record_upload(repo: Any, fenced: bool, discard: Any, **fields: Any) -> dict | None:
+    import anyio
+
+    from src.repositories.issue_reports_pg import UploadFenced
+
+    for attempt in range(_FENCE_TRIES):
+        try:
+            return await run_in_threadpool(lambda: _create_upload(repo, fenced=fenced, **fields))
+        except UploadFenced as refused:
+            if refused.reason != "claimed" or attempt == _FENCE_TRIES - 1:
+                await run_in_threadpool(discard)
+                raise _err(*_FENCED[refused.reason]) from None
+        try:
+            await anyio.sleep(_FENCE_PAUSE_SECONDS)
+        except BaseException:
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(discard)
+            raise
+    return None
 
 
 def _too_many_uploads() -> HTTPException:
@@ -1272,12 +1366,31 @@ def publishing(directory: Path, name: str) -> Iterator[Path]:
     uploads running in one worker.
     """
     directory.mkdir(parents=True, exist_ok=True)
-    tmp = directory / f".{name}.{uuid4().hex}.part"
+    tmp = _part_path(directory, name)
     try:
         yield tmp
         os.replace(tmp, directory / name)
     except BaseException:
         tmp.unlink(missing_ok=True)  # never leave a .part behind on failure
+        raise
+
+
+def _part_path(directory: Path, name: str) -> Path:
+    return directory / f".{name}.{uuid4().hex}.part"
+
+
+@asynccontextmanager
+async def publishing_off_loop(directory: Path, name: str) -> AsyncIterator[Path]:
+    import anyio
+
+    await run_in_threadpool(lambda: directory.mkdir(parents=True, exist_ok=True))
+    tmp = _part_path(directory, name)
+    try:
+        yield tmp
+        await run_in_threadpool(os.replace, tmp, directory / name)
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(lambda: tmp.unlink(missing_ok=True))
         raise
 
 
@@ -1400,7 +1513,7 @@ def _envelope(rows: list[dict], total: int, limit: int) -> dict[str, Any]:
 
 
 def _clamp(limit: int) -> int:
-    return max(1, min(int(limit), 500))
+    return min(limit, 500)
 
 
 def _status_or_400(status: str | None) -> str | None:
@@ -1440,10 +1553,11 @@ async def create_issue(
     page_url = _page_url(body.page_url)
     context = {**(_cap_context(body.context) or {}), **{k: v for k, v in _server_context(request).items() if v}}
     screenshot = await _chat_screenshot(request, user, body.screenshot_file) if body.screenshot_file else None
+    base_url = await run_in_threadpool(_public_base_url, request)
     row = file_report(
         repo,
         background,
-        base_url=_public_base_url(request),
+        base_url=base_url,
         expect_screenshot=bool(body.expect_screenshot),
         title=title,
         body=_clean(body.body),
@@ -1701,6 +1815,33 @@ async def get_comment_attachment(
     )
 
 
+def upload_filename(filename: str) -> str:
+    name = _clean(filename)
+    if not name:
+        raise _err(400, "missing_filename", "filename is required")
+    name = normalize_upload_filename(name)
+    if len(name) > 255:
+        raise _err(400, "filename_too_long", "filename must be under 256 characters")
+    return name
+
+
+def refuse_closed_thread(repo: Any, row: dict) -> None:
+    original = repo.duplicate_of(row["id"])
+    if original is not None:
+        raise _marked_duplicate(int(original["number"]))
+    if not _replies_open(row):
+        raise _replies_closed()
+
+
+def _upload_target(repo: Any, issue_id: str, comment_id: str, user: Any) -> dict:
+    row = _owned_or_admin(repo, issue_id, user)
+    refuse_closed_thread(repo, row)
+    comment = repo.get_comment(comment_id)
+    if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
+        raise _err(404, "comment_not_found", "No comment you can attach to.")
+    return row
+
+
 @router.post("/api/issues/{issue_id}/comments/{comment_id}/uploads", status_code=201)
 async def post_comment_upload(
     issue_id: str,
@@ -1750,16 +1891,9 @@ async def post_comment_upload(
     uploads onto the comment it has just been handed a 201 for — and the
     answer is 404 rather than 403, like every other ownership refusal here.
 
-    ``409 replies_closed`` once the support tracker has closed the report,
+    ``409 replies_closed`` when the support tracker closed replies without naming a ticket,
     the same refusal ``add_comment`` gives.
     """
-    # **The free guards first, before a single database round trip.** The
-    # content type and the filename are a string compare each, and they are
-    # the two refusals a misconfigured client repeats; paying three queries to
-    # reach them made the cheapest answer the slowest. `get_current_user` has
-    # already run as a dependency, so nothing here is reachable unsigned and
-    # nothing leaks about a report the caller cannot see: every branch below
-    # is about the REQUEST, not about what it names.
     declared = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
     if declared != _UPLOAD_CONTENT_TYPE:
         raise _err(
@@ -1768,27 +1902,26 @@ async def post_comment_upload(
             f"the upload body must be sent as {_UPLOAD_CONTENT_TYPE}",
             "the file's own type goes in the media_type query parameter",
         )
-
-    name = _clean(filename)
-    if not name:
-        raise _err(400, "missing_filename", "filename is required")
-    # Normalized BEFORE anything is written, so the row, the strip, the
-    # download and the tracker all carry this one string. See the helper for
-    # the rule and why it replaces rather than refuses.
-    name = normalize_upload_filename(name)
-    if len(name) > 255:
-        raise _err(400, "filename_too_long", "filename must be under 256 characters")
-
-    row = _owned_or_admin(repo, issue_id, user)
-    original = repo.duplicate_of(row["id"])
-    if original is not None:
-        raise _marked_duplicate(int(original["number"]))
-    if not _replies_open(row):
-        raise _replies_closed()
+    name = upload_filename(filename)
+    row = await run_in_threadpool(_upload_target, repo, issue_id, comment_id, user)
     author_id, _ = _reporter(user)
-    comment = repo.get_comment(comment_id)
-    if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
-        raise _err(404, "comment_not_found", "No comment you can attach to.")
+    return await store_comment_upload(repo, request, background, row, comment_id, name, media_type, user_id=author_id)
+
+
+async def store_comment_upload(
+    repo: Any,
+    request: Request,
+    background: BackgroundTasks,
+    row: dict,
+    comment_id: str,
+    name: str,
+    media_type: str | None,
+    *,
+    user_id: str | None,
+    fenced: bool = False,
+    **audit: Any,
+) -> dict:
+    import anyio
 
     # Minted here, never taken from the caller: it names the file on disk, and
     # it is written into a path below. A hex uuid is inside `ATTACHMENT_ID_RE`
@@ -1805,8 +1938,9 @@ async def post_comment_upload(
     # `Content-Length` guard is skipped entirely by a chunked body, so a
     # client that does not declare a length walked past it.
     size = 0
-    with publishing(upload_dir(row["id"]), upload_id) as tmp:
-        with tmp.open("wb") as fh:
+    directory = await run_in_threadpool(upload_dir, row["id"])
+    async with publishing_off_loop(directory, upload_id) as tmp:
+        async with await anyio.open_file(tmp, "wb") as fh:
             async for chunk in request.stream():
                 size += len(chunk)
                 if size > cap:
@@ -1814,12 +1948,14 @@ async def post_comment_upload(
                     # is unlinked on the way out and a refused upload leaves
                     # nothing behind.
                     raise _err(413, "upload_too_large", _too_large_message(cap))
-                fh.write(chunk)
+                await fh.write(chunk)
         if not size:
             raise _err(400, "empty_upload", "the upload body is empty")
 
-    upload = _create_upload(
+    upload = await _record_upload(
         repo,
+        fenced,
+        lambda: (directory / upload_id).unlink(missing_ok=True),
         upload_id=upload_id,
         comment_id=comment_id,
         issue_id=row["id"],
@@ -1834,16 +1970,17 @@ async def post_comment_upload(
         # count this route took a moment earlier: two concurrent uploads both
         # read four and both inserted a fifth and sixth. The bytes are already
         # on disk, so they come back off.
-        (upload_dir(row["id"]) / upload_id).unlink(missing_ok=True)
+        await run_in_threadpool(lambda: (directory / upload_id).unlink(missing_ok=True))
         raise _too_many_uploads()
 
     from src.audit_helpers import log_safe
 
-    log_safe(
-        user_id=author_id,
+    await run_in_threadpool(
+        log_safe,
+        user_id=user_id,
         action="issue.comment_upload",
         resource=row["id"],
-        params={"comment_id": comment_id, "bytes": size},
+        params={"comment_id": comment_id, "bytes": size, **audit},
     )
 
     # **An upload is what sends its comment.** The comment's own 201 scheduled
@@ -2127,62 +2264,64 @@ def view_linked_screenshot(issue_id: str, expires: str, signature: str) -> FileR
 @router.get("/api/issues/mine", response_model=IssueQueueEnvelope)
 async def list_my_issues(
     status: str | None = None,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1),
+    q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
-    """The caller's own reports, newest activity first."""
+    """The caller's own reports, newest activity first.
+
+    `q` keeps the reports whose title or message holds every word, ignoring case and accents; `#N` also matches
+    report N. It searches only the caller's own reports.
+    """
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
-    rows = repo.list_for_user(reporter_id, status=st, limit=lim)
+    rows = repo.list_for_user(reporter_id, status=st, limit=lim, q=q)
     from app.web.route_helpers import support_tracker_categorizes
 
-    envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
+    envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st, q=q), lim)
     rubric = active_rubric()
     queue = rubric is not None and scope_for(user, rubric) is not None
     return {
         **envelope,
         "categorizes": support_tracker_categorizes(),
         "responder_queue": queue,
-        "shared_with_me": participants_on(),
     }
 
 
-def _participants_off() -> HTTPException:
-    return _err(404, "not_found", "Participants on issue reports are off on this instance.")
-
-
-@router.get("/api/issues/shared", response_model=IssueQueueEnvelope)
+@router.get("/api/issues/shared", response_model=IssueSharedQueueEnvelope)
 def list_shared_issues(
     status: str | None = None,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1),
+    q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
     """The reports the caller takes part in as a participant, newest activity first.
 
-    Someone else filed them and added the caller, or a responder or an admin did. Needs participants on
-    (`404 not_found` otherwise). Restricted reports are filtered by the caller's rights, as on the admin queue.
+    Someone else filed them and added the caller, or a responder or an admin did. Restricted reports are
+    filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter
+    email holds every word, ignoring case and accents; `#N` also matches report N.
     """
-    if not participants_on():
-        raise _participants_off()
     from app.web.route_helpers import support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
     withheld, pages = _withheld_surface(user), _withheld_pages(user)
     envelope = _envelope(
-        repo.list_shared_with(reporter_id, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages),
-        repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages),
+        repo.list_shared_with(reporter_id, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages, q=q),
+        repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages, q=q),
         lim,
     )
-    return {**envelope, "categorizes": support_tracker_categorizes(), "shared_with_me": True}
+    _with_reporter_names(envelope["data"], include_name=False)
+    return {**envelope, "categorizes": support_tracker_categorizes()}
 
 
 @router.get("/api/issues/assigned", response_model=IssueStaffQueueEnvelope)
 async def list_assigned_issues(
     status: str | None = None,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1),
+    q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
@@ -2191,7 +2330,8 @@ async def list_assigned_issues(
     A group the rubric names as a responder, or the coordinators group behind the default responder (which also
     takes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on
     (`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports
-    are filtered by the caller's rights, as on the admin queue.
+    are filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or
+    reporter holds every word, ignoring case and accents; `#N` also matches report N.
     """
     rubric = active_rubric()
     if rubric is None:
@@ -2204,11 +2344,15 @@ async def list_assigned_issues(
     st, lim = _status_or_400(status), _clamp(limit)
     hidden = withheld_filters(user)
     envelope = _envelope(
-        repo.list_for_responders(scope, status=st, limit=lim, **hidden),
-        repo.count_for_responders(scope, status=st, **hidden),
+        repo.list_for_responders(scope, status=st, limit=lim, q=q, **hidden),
+        repo.count_for_responders(scope, status=st, q=q, **hidden),
         lim,
     )
-    return {**_with_connector_names(envelope), "categorizes": support_tracker_categorizes(), "responder_queue": True}
+    return {
+        **(await run_in_threadpool(_staff_envelope, envelope)),
+        "categorizes": support_tracker_categorizes(),
+        "responder_queue": True,
+    }
 
 
 @router.get("/api/issues/{issue_id}", response_model=IssueDetail)
@@ -2226,6 +2370,7 @@ async def get_issue(
     """
     row = _owned_or_admin(repo, issue_id, user)
     comments = repo.list_comments(row["id"])
+    await run_in_threadpool(_fill_author_names, comments)
     for comment in comments:
         own = _is_comment_author(comment, user)
         for upload in comment["uploads"]:
@@ -2235,17 +2380,17 @@ async def get_issue(
     from app.services.issue_responders import staff_view
 
     admin = _is_admin(user)
-    triage = staff_view(row, user, is_admin=admin)
-    participants, history = _participants_view(repo, row, user, staff=admin or triage is not None)
+    triage = await run_in_threadpool(staff_view, row, user, is_admin=admin)
+    staff = admin or triage is not None
+    participants, history = _participants_view(repo, row, user, staff=staff)
     duplicate_of = repo.duplicate_of(row["id"])
     if duplicate_of is not None and not _sees(repo, duplicate_of["id"], user):
         duplicate_of = {"id": None, "number": duplicate_of["number"], "can_open": False}
-    via, external_reporter, comment_via = _connector_view(
-        row, [comment["id"] for comment in comments], staff=admin or triage is not None
-    )
+    via, external_reporter, comment_via = _connector_view(row, [comment["id"] for comment in comments], staff=staff)
     for comment in comments:
         if comment["id"] in comment_via:
             comment["via"] = {"name": comment_via[comment["id"]]}
+    await run_in_threadpool(_with_reporter_names, [row], include_name=staff)
     return {
         **row,
         "comments": comments,
@@ -2255,21 +2400,39 @@ async def get_issue(
         "participants": participants,
         "participant_history": history,
         "duplicate_of": duplicate_of,
-        "awaiting_reporter": _awaiting_action(repo, row) if admin or triage is not None else None,
+        "awaiting_reporter": _awaiting_action(repo, row) if staff else None,
         "session_analysis_conversations": _session_analysis_conversations(row, user),
-        "answer_hold": _answer_hold_view(repo, row, user, staff=admin or triage is not None),
+        "answer_hold": _answer_hold_view(repo, row, user, staff=staff),
         "via": via,
         "external_reporter": external_reporter,
+        "responder": triage["responder"] if triage else None,
     }
+
+
+def _fill_author_names(comments: list[dict]) -> None:
+    from app.services.issue_responders import accounts
+
+    attributed = [
+        comment
+        for comment in comments
+        if comment.get("author_id")
+        and not comment["author_id"].startswith("system:")
+        and not comment.get("automated")
+        and comment["author_kind"] != "support"
+    ]
+    known = accounts(comment["author_id"] for comment in attributed)
+    for comment in attributed:
+        author = known.get(comment["author_id"])
+        comment["author_deleted"] = author is None
+        if author is not None and not comment.get("author_display_name"):
+            name = (author.get("name") or "").strip()
+            if name:
+                comment["author_display_name"] = name
 
 
 def _connector_view(
     row: dict, comment_ids: list[str], *, staff: bool
 ) -> tuple[dict | None, dict | None, dict[str, str]]:
-    from src.issue_connectors import connectors_on
-
-    if not connectors_on():
-        return None, None, {}
     from src.repositories import issue_connectors_repo
 
     found = issue_connectors_repo().via(row["id"], comment_ids)
@@ -2280,22 +2443,45 @@ def _connector_view(
 def _via_fields(row: dict, link: dict | None, *, staff: bool) -> tuple[dict | None, dict | None]:
     if link is None:
         return None, None
-    via = {"connector_id": link["connector_id"], "name": link["name"]}
+    via = {"connector_id": link["connector_id"], "name": link["name"], "thread_url": link["thread_url"]}
     if staff and link["reporter_name"] and row["created_by"] == link["service_account_id"]:
         return via, {"name": link["reporter_name"]}
     return via, None
 
 
 def _with_connector_names(envelope: dict[str, Any]) -> dict[str, Any]:
-    from src.issue_connectors import connectors_on
-
-    if not connectors_on():
-        return envelope
     from src.repositories import issue_connectors_repo
 
     links = issue_connectors_repo().via_many([row["id"] for row in envelope["data"]])
     for row in envelope["data"]:
         row["via"], row["external_reporter"] = _via_fields(row, links.get(row["id"]), staff=True)
+    return envelope
+
+
+def _staff_envelope(envelope: dict[str, Any]) -> dict[str, Any]:
+    _with_reporter_names(envelope["data"])
+    return _with_responders(_with_connector_names(envelope))
+
+
+def _with_reporter_names(rows: list[dict[str, Any]], *, include_name: bool = True) -> None:
+    from app.services.issue_responders import accounts, usable_name
+
+    reported = [row for row in rows if not row["created_by"].startswith("system:")]
+    known = accounts(row["created_by"] for row in reported)
+    for row in reported:
+        reporter = known.get(row["created_by"])
+        account_backed = row.get("source_surface") != ISSUE_CONNECTOR_SURFACE or bool(row.get("created_by_email"))
+        row["created_by_deleted"] = account_backed and reporter is None
+        if include_name and reporter is not None:
+            row["created_by_name"] = usable_name(reporter.get("name"))
+
+
+def _with_responders(envelope: dict[str, Any]) -> dict[str, Any]:
+    from app.services.issue_responders import holding_responders
+
+    held = holding_responders([row["id"] for row in envelope["data"]])
+    for row in envelope["data"]:
+        row["responder"] = held.get(row["id"])
     return envelope
 
 
@@ -2329,7 +2515,7 @@ def _tracker_bound_after() -> datetime | None:
 
 def _awaiting_action(repo: Any, row: dict) -> str | None:
     action = {"open": "mark", "awaiting_customer": "undo"}.get(row["status"])
-    if action is None or not awaiting_on() or repo.tracker_holds(row["id"], bound_after=_tracker_bound_after()):
+    if action is None or repo.tracker_holds(row["id"], bound_after=_tracker_bound_after()):
         return None
     return action
 
@@ -2340,8 +2526,6 @@ def _asks_for_person(repo: Any, row: dict, user: Any) -> bool:
 
 
 def _answer_hold_view(repo: Any, row: dict, user: Any, *, staff: bool) -> dict[str, Any] | None:
-    if not answer_first_on():
-        return None
     from src.repositories import issue_connectors_repo, issue_triage_repo
 
     hold = issue_triage_repo().answer_hold(row["id"])
@@ -2373,7 +2557,7 @@ def _escalate(repo: Any, issue_id: str, user: Any) -> dict:
     if row is None or _is_withheld(row, user) or not _asks_for_person(repo, row, user):
         raise _err(404, "not_found", f"No issue {issue_id!r} you can ask a person about.")
     try:
-        moved = repo.ask_for_person(row["id"])
+        moved = repo.ask_for_person(row["id"], by_reporter=row["created_by"] == _reporter(user)[0])
     except KeyError:
         raise _err(404, "not_found", f"No issue {issue_id!r} you can ask a person about.") from None
     except AnswerRefused as refused:
@@ -2402,10 +2586,8 @@ async def escalate_issue(
 
     For the reporter or a participant, while the report waits for an automated answer or on its reporter after one;
     a report waiting on its reporter returns to open. `409 not_held` (with the hold's `outcome`) once the report is
-    with a person; `404 not_found` while automated answers are off or for a report the caller cannot ask about.
+    with a person; `404 not_found` for a report the caller cannot ask about.
     """
-    if not answer_first_on():
-        raise _err(404, "not_found", "Automated answers are switched off on this instance.")
     return await run_in_threadpool(_escalate, repo, issue_id, user)
 
 
@@ -2422,9 +2604,7 @@ def _require_manages_participants(row: dict, user: Any) -> None:
         )
 
 
-def _participants_view(repo: Any, row: dict, user: Any, *, staff: bool) -> tuple[dict | None, list[dict] | None]:
-    if not participants_on():
-        return None, None
+def _participants_view(repo: Any, row: dict, user: Any, *, staff: bool) -> tuple[dict, list[dict] | None]:
     caller = _reporter(user)[0]
     manages = staff or row["created_by"] == caller
     people = [{**p, "you": p["user_id"] == caller} for p in repo.list_participants(row["id"])]
@@ -2448,10 +2628,8 @@ def add_participant(
     `404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the
     reporter; `409 participant_cannot_see` when the report needs an access right the user lacks;
     `409 participants_full` past 20 participants. Adding someone already on the report answers
-    `added: false`. Needs participants on (`404 not_found` otherwise).
+    `added: false`.
     """
-    if not participants_on():
-        raise _participants_off()
     row = _owned_or_admin(repo, issue_id, user)
     _require_manages_participants(row, user)
     from src.repositories import users_repo
@@ -2517,11 +2695,8 @@ def remove_participant(
 
     A participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can
     remove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person
-    does not take part in the report. Every add and removal stays in the history responders and admins see. Needs
-    participants on (`404 not_found` otherwise).
+    does not take part in the report. Every add and removal stays in the history responders and admins see.
     """
-    if not participants_on():
-        raise _participants_off()
     row = _owned_or_admin(repo, issue_id, user)
     caller = _reporter(user)[0]
     target = caller if participant == "me" else participant
@@ -2570,10 +2745,8 @@ def search_participant_candidates(
     `403 cannot_add_participants` for anyone else who can see it), with their own credential
     (`403 principal_not_supported` for an agent or a shared session). `q` must be 2-64 characters after trimming
     (`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user
-    (`429 rate_limited`). Needs participants on (`404 not_found` otherwise).
+    (`429 rate_limited`).
     """
-    if not participants_on():
-        raise _participants_off()
     if not isinstance(user, dict):
         raise _err(
             403,
@@ -2601,8 +2774,8 @@ async def add_comment(
     report, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part
     in it. All three reach the support tracker; ``support`` is written only by the inbound push.
 
-    ``409 replies_closed`` once the support tracker has closed the report:
-    neither the reporter nor an admin can reply on it any more.
+    ``409 replies_closed`` when the support tracker closed replies without naming a ticket.
+    A reply on a closed ticket is stored and moves the report to a follow-up ticket.
     """
     row = _owned_or_admin(repo, issue_id, user)
     # **The text may be empty when files are announced.** A reply that is only
@@ -2651,7 +2824,9 @@ async def add_comment(
         )
 
     await after_comment(background, repo, row, comment, kind=kind, author_id=author_id, hold_effect=hold_effect)
-    return {**comment, "uploads": uploads}
+    shown = {**comment, "uploads": uploads}
+    await run_in_threadpool(_fill_author_names, [shown])
+    return shown
 
 
 def _notify_resolved_by_reply(repo: Any, issue_id: str, author_id: str | None) -> None:
@@ -2708,22 +2883,27 @@ async def after_comment(
 @router.get("/api/admin/issues", response_model=IssueStaffQueueEnvelope)
 async def list_issue_queue(
     status: str | None = None,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1),
+    q: str | None = Query(default=None, max_length=200),
     _admin: dict = Depends(require_admin),
     repo: Any = Depends(_issues_repo),
 ):
-    """The full queue across every reporter (admin only)."""
+    """The full queue across every reporter (admin only).
+
+    `q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also
+    matches report N. Reports withheld from the caller stay out of the results.
+    """
     from app.web.route_helpers import support_mirror_gap, support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
     hidden = withheld_filters(_admin)
     envelope = _envelope(
-        repo.list_all(status=st, limit=lim, **hidden),
-        repo.count_all(status=st, **hidden),
+        repo.list_all(status=st, limit=lim, q=q, **hidden),
+        repo.count_all(status=st, q=q, **hidden),
         lim,
     )
     return {
-        **_with_connector_names(envelope),
+        **(await run_in_threadpool(_staff_envelope, envelope)),
         "categorizes": support_tracker_categorizes(),
         "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
     }
@@ -2803,7 +2983,7 @@ def _resolve_report(
                 f"If no tracker holds it any more: agnes admin issue unlink {row['number']} --reason '<why>'"
             ),
         ) from owned
-    except IssueAlreadyResolved:
+    except IssueAlreadyResolved as exc:
         # Re-read: `row` was fetched while the report was still open, so it
         # carries no resolver and no timestamp. Formatting the conflict from
         # it told the losing admin "#42 was already resolved by None at None"
@@ -2813,7 +2993,7 @@ def _resolve_report(
         by, at = winner.get("resolved_by"), winner.get("resolved_at")
         detail = f" by {by}" if by else ""
         when = f" at {at}" if at else ""
-        raise _err(409, "already_resolved", f"#{row['number']} was already resolved{detail}{when}")
+        raise _err(409, "already_resolved", f"#{row['number']} was already resolved{detail}{when}") from exc
 
     if done is None:
         raise _not_found(row["id"])
@@ -2853,10 +3033,6 @@ async def resolve_assigned_issue(
         raise _changed_meanwhile(row)
     version = body.version if seen is not None else None
     return await run_in_threadpool(_resolve_report, repo, row, user, body, version=version)
-
-
-def _awaiting_off() -> HTTPException:
-    return _err(404, "not_found", "Marking a report as waiting on its reporter is off on this instance.")
 
 
 _AWAITING_REFUSALS: dict[str, tuple[str, str]] = {
@@ -2922,11 +3098,8 @@ async def mark_awaiting_reporter(
 
     The reporter and the participants are notified when it is marked, not when it is taken back. A reply from the
     reporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds
-    (the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`. Needs the
-    switch on (`404 not_found`).
+    (the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`.
     """
-    if not awaiting_on():
-        raise _awaiting_off()
     row = await run_in_threadpool(repo.get, issue_id)
     if row is None or _is_withheld(row, admin):
         raise _err(404, "issue_not_found", f"No issue {issue_id!r}.", hint="Find the id: agnes admin issue list")
@@ -2944,11 +3117,9 @@ async def mark_assigned_awaiting_reporter(
     """Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.
 
     The admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller
-    read: a report that moved since answers `409 changed_meanwhile`. Needs the switch and responder queues on
+    read: a report that moved since answers `409 changed_meanwhile`. Needs responder queues on
     (`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.
     """
-    if not awaiting_on():
-        raise _awaiting_off()
     row, seen = await run_in_threadpool(_staffed, repo, issue_id, user)
     if seen is not None and seen["version"] != body.version:
         raise _changed_meanwhile(row)
@@ -2957,15 +3128,7 @@ async def mark_assigned_awaiting_reporter(
 
 
 _TRACKER_REFUSALS: dict[str, str] = {
-    REFUSED_DECLINED: (
-        "Support declined #{n}, so it is not sent to them again. Sending it back needs a relink, which this instance "
-        "cannot do yet."
-    ),
-    REFUSED_WITHDRAWN: (
-        "#{n} was withdrawn from support, so it is not sent to them again. Sending it back needs a relink, which this "
-        "instance cannot do yet."
-    ),
-    REFUSED_RESTRICTED: "#{n} was filed from a page that needs a right, so it does not leave this instance.",
+    REFUSED_RESTRICTED: "This instance keeps #{n} inside it, so it does not go to the support tracker.",
     REFUSED_TRACKER_UNAVAILABLE: (
         "This instance does not send #{n} to the support tracker: the tracker is not configured, or the report "
         "was filed before the cutover."
@@ -2982,13 +3145,13 @@ _REASSIGN_REFUSALS: dict[str, tuple[str, str | None]] = {
     REFUSED_SAME: ("#{n} is already with that responder.", None),
     REFUSED_WITHDRAW: (
         (
-            "#{n} is linked to a support tracker ticket, so moving it elsewhere is a withdraw, which this instance "
-            "cannot send yet."
+            "#{n} is linked to a support tracker ticket but is not with the support tracker, so it cannot be "
+            "withdrawn from here."
         ),
         "Ask support to decline it on the ticket: a declined report comes back to the coordinators.",
     ),
-    REFUSED_WITHDRAWN: (_TRACKER_REFUSALS[REFUSED_WITHDRAWN], None),
-    REFUSED_DECLINED: (_TRACKER_REFUSALS[REFUSED_DECLINED], None),
+    REFUSED_WITHDRAWN: ("#{n} was withdrawn from support but is still with the support tracker.", None),
+    REFUSED_DECLINED: ("Support declined #{n} but it is still with the support tracker.", None),
     REFUSED_WITHDRAW_PENDING: (_TRACKER_REFUSALS[REFUSED_WITHDRAW_PENDING], None),
     REFUSED_RELINK_PENDING: (
         "#{n} is being sent to support again. Reassign it once support has answered.",
@@ -3012,9 +3175,9 @@ async def reassign_issue(
     once cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report
     the support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released
     here at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,
-    and the report's link is cleared when it answers. With withdraw off, such a move answers
-    `409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the support tracker
-    is a relink when relink is on: the key's release is lifted at once, the tracker is asked to take the report
+    and the report's link is cleared when it answers. A report linked to a ticket that is not with the support
+    tracker answers `409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the
+    support tracker is a relink: the key's release is lifted at once, the tracker is asked to take the report
     again (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;
     `relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and
     a report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other
@@ -3022,8 +3185,8 @@ async def reassign_issue(
     `409 restricted_report` (a report this instance withholds from outside services cannot go to the support
     tracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),
     `409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),
-    both with relink off, `409 responder_cannot_see` (a report filed from a page that needs a right, moved to a team
-    where nobody holds it),
+    both when the report is still with the support tracker, `409 responder_cannot_see` (a report filed from a page
+    that needs a right, moved to a team where nobody holds it),
     `409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).
     """
     from src.issue_triage import ReassignRefused
@@ -3042,7 +3205,7 @@ async def reassign_issue(
     if target.kind == "support_tracker":
         from app.services.issue_responders import tracker_refusal
 
-        refusal = tracker_refusal(row)
+        refusal = await run_in_threadpool(tracker_refusal, row)
         if refusal is not None:
             raise _err(409, refusal, _TRACKER_REFUSALS[refusal].format(n=row["number"]))
     from app.services.issue_responders import sees_report
@@ -3054,8 +3217,6 @@ async def reassign_issue(
             f"#{row['number']} was filed from a page that needs a right, and nobody in {target.name} holds it.",
             hint="Leave it with the coordinators, or grant the right to someone in that team first.",
         )
-    from src.issue_triage import relink_on, withdraw_on
-
     try:
         moved = await run_in_threadpool(
             lambda: issue_triage_repo().reassign(
@@ -3064,8 +3225,6 @@ async def reassign_issue(
                 reason=reason,
                 actor_id=user["id"],
                 version=body.version,
-                allow_withdraw=withdraw_on(),
-                allow_relink=relink_on(),
             )
         )
     except ReassignRefused as refused:
@@ -3113,10 +3272,6 @@ async def reassign_issue(
     }
 
 
-def _duplicates_off() -> HTTPException:
-    return _err(404, "not_found", "Marking reports as duplicates is off on this instance.")
-
-
 _DUPLICATE_REFUSALS: dict[str, tuple[str, str | None]] = {
     REFUSED_SAME_REPORT: ("#{n} cannot be a duplicate of itself.", None),
     REFUSED_ORIGINAL_IS_DUPLICATE: (
@@ -3133,10 +3288,10 @@ _DUPLICATE_REFUSALS: dict[str, tuple[str, str | None]] = {
     ),
     REFUSED_WITHDRAW: (
         (
-            "#{n} is with the support tracker on a ticket, so marking it a duplicate withdraws it there, which "
-            "cannot be done for this report here."
+            "#{n} is linked to a support tracker ticket but is not with the support tracker, so it cannot be "
+            "withdrawn from here."
         ),
-        "Ask support to close the ticket. Withdrawing needs issue withdraw on and the report with the support tracker.",
+        "Ask support to close the ticket. Withdrawing needs the report with the support tracker.",
     ),
     REFUSED_RELINK_PENDING: (_REASSIGN_REFUSALS[REFUSED_RELINK_PENDING][0], None),
     REFUSED_CHANGED: _REASSIGN_REFUSALS[REFUSED_CHANGED],
@@ -3167,14 +3322,11 @@ async def mark_duplicate(
     responders and admins can), `404 issue_not_found` (either report), `409 same_report`,
     `409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other
     reports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,
-    `409 withdraw_not_available` (the support tracker holds it on a ticket and withdraw is off, or the report is not
-    with the support tracker), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and
-    duplicates on (`404 not_found`).
+    `409 withdraw_not_available` (it is linked to a ticket but not with the support tracker), `409 relink_pending`,
+    `409 not_triaged`, `409 report_resolved`. Needs responder queues on (`404 not_found`).
     """
-    from src.issue_duplicates import DuplicateRefused, duplicates_on
+    from src.issue_duplicates import DuplicateRefused
 
-    if not duplicates_on():
-        raise _duplicates_off()
     row, _ = await run_in_threadpool(_staffed, repo, issue_id, user)
     reason = _clean(body.reason)
     if not reason:
@@ -3190,7 +3342,7 @@ async def mark_duplicate(
     rubric = active_rubric()
     if rubric is None:
         raise _queues_off()
-    from src.issue_triage import default_responder, withdraw_on
+    from src.issue_triage import default_responder
 
     try:
         marked = await run_in_threadpool(
@@ -3202,7 +3354,6 @@ async def mark_duplicate(
                 resolved_by=user.get("email") or user["id"],
                 version=body.version,
                 default_responder=default_responder(rubric),
-                allow_withdraw=withdraw_on(),
             )
         )
     except DuplicateRefused as refused:
@@ -3334,5 +3485,5 @@ async def unlink_external(
         resource=row["id"],
         params={"external_key": done["cleared_external_key"], "reason": reason},
     )
-    await run_in_threadpool(request_linked_report_refresh)
+    await run_in_threadpool(request_refresh)
     return done

@@ -305,3 +305,57 @@ public struct CLIStatusReport: Decodable, Equatable, Sendable {
 
   enum CodingKeys: String, CodingKey { case apiUrl, profile, accountId, instanceId }
 }
+
+public struct CLIProfileRow: Decodable, Equatable, Identifiable, Sendable {
+  public let name: String
+  public let server: String?
+  public let email: String?
+  public let signedIn: Bool
+
+  public var id: String { name }
+
+  public var origin: InstanceOrigin? {
+    server.flatMap(AgnesProfileTokenReader.serverOrigin)
+  }
+
+  public init(name: String, server: String?, email: String?, signedIn: Bool) {
+    self.name = name
+    self.server = server
+    self.email = email
+    self.signedIn = signedIn
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    name = try c.decode(String.self, forKey: .name)
+    server = (try? c.decodeIfPresent(String.self, forKey: .server)).flatMap { $0.isEmpty ? nil : $0 }
+    email = (try? c.decodeIfPresent(String.self, forKey: .email)).flatMap { $0.isEmpty ? nil : $0 }
+    signedIn = c.value(.signedIn, default: false)
+  }
+
+  enum CodingKeys: String, CodingKey { case name, server, email, signedIn }
+}
+
+public struct CLIProfileList: Decodable, Equatable, Sendable {
+  public let active: String?
+  public let profiles: [CLIProfileRow]
+
+  public init(active: String?, profiles: [CLIProfileRow]) {
+    self.active = active
+    self.profiles = profiles
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    active = try? c.decodeIfPresent(String.self, forKey: .active)
+    let rows = (try? c.decode([Lenient].self, forKey: .profiles)) ?? []
+    profiles = rows.compactMap(\.row).filter { AgnesProfileName.isValid($0.name) }
+  }
+
+  enum CodingKeys: String, CodingKey { case active, profiles }
+
+  private struct Lenient: Decodable {
+    let row: CLIProfileRow?
+    init(from decoder: Decoder) throws { row = try? CLIProfileRow(from: decoder) }
+  }
+}

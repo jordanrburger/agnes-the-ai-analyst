@@ -31,7 +31,10 @@ class TestTableDescriptions:
         # The single most important fact for an agent composing SQL: the
         # result set is already filtered to the caller.
         for t in INTERNAL_TABLES:
-            if t.filter_kind in ("admin_only", "aggregate"):
+            if t.filter_kind == "admin_only":
+                continue
+            if t.filter_kind == "people":
+                assert "people page" in t.description.lower(), f"{t.registry_id}: must say it follows People"
                 continue
             assert "your own" in t.description.lower() or "own rows" in t.description.lower(), (
                 f"{t.registry_id}: description must state the own-rows scoping"

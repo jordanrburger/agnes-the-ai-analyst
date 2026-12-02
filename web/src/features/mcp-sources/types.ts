@@ -3,7 +3,9 @@ import type { components } from '../../api/schema'
 export type MCPSource = components['schemas']['MCPSourceSummary']
 export type UpdateMCPSourceRequest = components['schemas']['UpdateMCPSourceRequest']
 export type CreateMCPSourceRequest = components['schemas']['CreateMCPSourceRequest']
+export type EndpointParam = components['schemas']['MCPCatalogEndpointParam']
 export type CatalogEntry = components['schemas']['MCPCatalogEntryResponse']
+export type MemberAccessResult = components['schemas']['MemberAccessResult']
 export type OAuthClientConfigRequest = components['schemas']['OAuthClientConfigRequest']
 export type MCPOAuthClient = components['schemas']['MCPOAuthClient']
 export type Group = components['schemas']['GroupResponse']
@@ -31,4 +33,5 @@ export interface OAuthDiscoveryDetail {
   issuer: string
   redirectUri: string
   scopes: string
+  agentClient: boolean
 }

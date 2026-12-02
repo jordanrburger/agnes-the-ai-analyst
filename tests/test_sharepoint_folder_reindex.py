@@ -264,6 +264,27 @@ class TestRunFolderReindex:
         assert FakeIngestor.instances[-1].ingested[0]["path"] == "Projects/Aurora/brief.docx"
         assert reindex_env["saved"] == []
 
+    def test_current_preparation_ctag_skips_ocr_on_folder_reindex(self, reindex_env, monkeypatch):
+        reindex_env["connection"]["config"]["scopes"][0].update(
+            preparation_profile="docling-cpu", preparation_revision="recipe-revision"
+        )
+        _seed_documents("col1", {"known": "Projects/Aurora/brief.docx"})
+
+        def matches(collection: str, stable_id: str, ctag: str) -> bool:
+            return (collection, stable_id, ctag) == ("col1", "graph:known", "docling:recipe-revision\nunchanged")
+
+        monkeypatch.setattr(crawler, "stored_ctag_matcher", lambda _connection: matches)
+        seen = _install_graph(
+            monkeypatch, _reindex_handler([_file_item("known", ctag="unchanged", parent_path=AURORA)])
+        )
+
+        result = fr.run_folder_reindex(_payload(), read_scope=collection_scope(None), can_access=lambda _c: True)
+
+        assert result["files_unchanged"] == 1
+        assert result["files_indexed"] == 0
+        assert not any(url.endswith("/content") for url in seen)
+        assert reindex_env["saved"] == []
+
     def test_a_file_deleted_in_the_folder_is_removed_and_nothing_outside_it(self, reindex_env, monkeypatch):
         _seed_documents("col1", {"gone": "Projects/Aurora/old.docx", "outside": "Projects/Borealis/x.docx"})
         _install_graph(monkeypatch, _reindex_handler([_file_item("kept", parent_path=AURORA)]))

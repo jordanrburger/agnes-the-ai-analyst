@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
-import { humanError } from '../../api/errorMessages'
 import {
   ChartTile,
   KpiTiles,
+  LoadFailed,
   StateView,
   TimeRange,
   type KpiTile,
@@ -96,13 +96,13 @@ export function QueryCostSection({ api, app }: { api: ApiClient; app: DataAppDet
   const report = cost.isPending ? (
     <StateView state="loading" message="Loading query cost…" />
   ) : cost.isError ? (
-    <StateView state="failed" message={humanError(cost.error)} />
+    <LoadFailed what="the query cost" query={cost} />
   ) : (
     <QueryCostReport cost={cost.data} />
   )
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
+    <div className="tw:grid tw:gap-4">
       <TimeRange label="Query cost period" value={period} options={PERIODS} onChange={setPeriod} />
       {report}
     </div>

@@ -71,6 +71,24 @@ export const TwoLineTitle: Story = {
   ),
 }
 
+export const Byline: Story = {
+  render: () => (
+    <div style={{ maxWidth: 560, padding: '0 8px' }}>
+      <ListRow
+        byline="Access request · 3 days ago"
+        mark={<KindTile kind="page" size={28} />}
+        title="Lea Moreau wants to open Hiring plan 2027"
+        note="You own this artifact"
+        action={
+          <Button variant="secondary" size="small">
+            Approve
+          </Button>
+        }
+      />
+    </div>
+  ),
+}
+
 export const Selected: Story = {
   render: () => (
     <Column>
@@ -175,6 +193,28 @@ export const Static: Story = {
   render: () => (
     <Column>
       <ListRow strong interactive={false} title="Weekly pipeline digest" sub="Mondays at 8:00" />
+    </Column>
+  ),
+}
+
+export const Card: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A row drawn as a bordered card (a tree of cards, Reporting lines) is `card`: the design-system Card holds the row, the row does not bleed past it, and hover, pressed and focus stay inside the border.',
+      },
+    },
+  },
+  render: () => (
+    <Column>
+      <ListRow
+        card
+        size="large"
+        href="#"
+        title="Petra Svobodová"
+        sub="VP Product · 3 direct reports"
+      />
     </Column>
   ),
 }

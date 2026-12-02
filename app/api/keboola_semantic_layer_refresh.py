@@ -103,7 +103,7 @@ async def run_semantic_layer_refresh_background(*, trigger: str) -> None:
         _refresh_state["run_id"] = run_id
         _refresh_state["started_at"] = datetime.now(timezone.utc).isoformat()
         try:
-            result = await asyncio.to_thread(sync_semantic_layer)
+            result = await asyncio.to_thread(sync_semantic_layer, skip_manual_only=True)
         except Exception as e:  # noqa: BLE001 — background: record, never raise
             _record_completion("error", str(e))
             logger.warning("keboola semantic layer refresh (%s) failed: %s", trigger, e)

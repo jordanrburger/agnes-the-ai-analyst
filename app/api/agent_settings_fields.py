@@ -11,6 +11,7 @@ from typing import Any, Literal
 from fastapi import BackgroundTasks, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.group_refs import AmbiguousGroup, describe, match_group
 from src.repositories import (
     agent_execution_profiles_repo,
     agent_pauses_repo,
@@ -91,6 +92,7 @@ class Ctx:
     request: Request | None
     reveals: list[dict[str, Any]] = field(default_factory=list)
     template: dict[str, Any] = field(default_factory=dict)
+    admin: bool = False
 
 
 @dataclass(frozen=True)
@@ -341,20 +343,28 @@ def _share_read(agent: dict[str, Any]) -> list[str]:
     return sorted(current_share_group_ids("agent", str(agent["id"])))
 
 
-def _share_targets(owner_id: str) -> dict[str, str]:
+def _share_targets(owner_id: str) -> list[dict[str, str]]:
     from app.auth.elevation import admin_reach
     from app.services.library_sharing import share_targets
 
-    return {t.id: t.name for t in share_targets(owner_id, is_admin=admin_reach(owner_id))}
+    return [
+        {"id": t.id, "name": t.name, "key": t.key or t.name}
+        for t in share_targets(owner_id, is_admin=admin_reach(owner_id))
+    ]
 
 
 def _share_plan(requested: Any, current: Any, agent: dict[str, Any]) -> list[str]:
-    targets = _share_targets(str(agent["owner_user_id"]))
-    by_name = {name.casefold(): target_id for target_id, name in targets.items()}
+    refs = _share_targets(str(agent["owner_user_id"]))
     out: set[str] = set()
     for item in requested or []:
         text = str(item).strip()
-        target = text if text in targets or text in (current or []) else by_name.get(text.casefold())
+        try:
+            target = text if text in (current or []) else match_group(text, refs)
+        except AmbiguousGroup as exc:
+            raise _refused(
+                "group_not_shareable",
+                f"{text!r} names more than one group you can share with; use an id instead: {describe(exc.matches)}",
+            ) from None
         if target is None:
             raise _refused("group_not_shareable", f"{text!r} is not a group you can share with")
         out.add(target)
@@ -379,7 +389,8 @@ def _share_apply(agent: dict[str, Any], value: list[str], ctx: Ctx) -> None:
     asyncio.run(background())
     pending = state.get("pending_group_ids") if isinstance(state, dict) else getattr(state, "pending_group_ids", None)
     for group_id in pending or []:
-        name = _share_targets(str(ctx.owner["id"])).get(group_id, group_id)
+        names = {t["id"]: t["name"] for t in _share_targets(str(ctx.owner["id"]))}
+        name = names.get(group_id, group_id)
         ctx.reveals.append({"label": f"Sharing with {name} waits for an admin's approval."})
 
 
@@ -465,6 +476,13 @@ def _approval_plan(requested: Any, current: Any, agent: dict[str, Any]) -> str |
         return None
     if text not in APPROVAL_LEVELS:
         raise _refused("invalid_approval_level", f"the level is one of {', '.join(APPROVAL_LEVELS)} or default")
+    from app.chat import approval_level
+
+    if not approval_level.within_limit(text):
+        raise _refused(
+            "approval_level_above_instance_limit",
+            f"your admin allows at most {approval_level.instance_limit()} on this instance",
+        )
     return text
 
 
@@ -601,6 +619,10 @@ def _no_read(agent: dict[str, Any]) -> None:
 
 
 def _action_plan(requested: Any, current: Any, agent: dict[str, Any]) -> str:
+    from app.instance_config import get_agent_builder_retired
+
+    if requested == "save_as_template" and get_agent_builder_retired():
+        raise _refused("templates_retired", "Agent templates are no longer available.")
     return str(requested)
 
 
@@ -610,7 +632,7 @@ def _action_apply(agent: dict[str, Any], value: str | None, ctx: Ctx) -> None:
     agent_id = str(agent["id"])
     if value == "duplicate":
         copy = asyncio.run(duplicate_agent(agent_id, ctx.owner, ctx.conn))
-        ctx.reveals.append({"label": f"Copy: {copy.name}", "url": f"/agents/build?open={copy.id}"})
+        ctx.reveals.append({"label": f"Copy: {copy.name}", "url": _copy_url(str(copy.id))})
     elif value == "save_as_template":
         if ctx.request is None:
             raise NotAvailable("lifecycle")
@@ -724,7 +746,6 @@ SETTINGS: dict[str, Setting] = {
         read=_artifact_read,
         plan=_artifact_plan,
         apply=_artifact_apply,
-        available=_voice_enabled,
         show=_artifact_show,
     ),
     "channels_allowed": Setting(
@@ -844,3 +865,9 @@ SETTINGS: dict[str, Setting] = {
         undoable=False,
     ),
 }
+
+
+def _copy_url(agent_id: str) -> str:
+    from app.instance_config import get_agent_builder_retired
+
+    return f"/agents?open={agent_id}" if get_agent_builder_retired() else f"/agents/build?open={agent_id}"

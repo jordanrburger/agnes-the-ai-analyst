@@ -27,7 +27,7 @@ _NO_QUEUED_REFRESH = "NOT EXISTS (SELECT 1 FROM jobs WHERE kind = :refresh_kind 
 DECISION_REFRESH_DELAY = timedelta(seconds=2)
 
 _F = TypeVar("_F", bound=Callable[..., Any])
-NO_BACKLOG_QUEUES = frozenset({"agent_share_requests", "data_requests"})
+NO_BACKLOG_QUEUES = frozenset({"agent_share_requests", "data_requests", "directory_corrections", "orphaned_agents"})
 
 _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
     "store_submissions": ("store submission", "store submissions"),
@@ -39,6 +39,8 @@ _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
     "semantic_reports": ("wrong-answer report", "wrong-answer reports"),
     "certification_requests": ("certification request", "certification requests"),
     "data_requests": ("data request", "data requests"),
+    "directory_corrections": ("directory correction", "directory corrections"),
+    "orphaned_agents": ("agent without an active owner", "agents without an active owner"),
     "memory_review": ("proposal to review", "proposals to review"),
     "open_questions": ("open question", "open questions"),
     "source_gaps": ("source gap", "source gaps"),
@@ -54,9 +56,7 @@ class RolledUpQueue:
     body: Callable[[int], str] | None = None
 
     def text(self, count: int) -> tuple[str, str | None]:
-        from app.services.improvement_waiting import one_count_on
-
-        if self.name and self.body and one_count_on():
+        if self.name and self.body:
             return self.name, self.body(count)
         return self.title(count), None
 
@@ -80,10 +80,8 @@ def _open_proposals(target_kind: str) -> Callable[[], int | None]:
 
 
 def _memory_review_count() -> int | None:
-    from app.services.improvement_waiting import one_count_on, review_waiting
+    from app.services.improvement_waiting import review_waiting
 
-    if not one_count_on():
-        return _open_proposals("memory")()
     waiting = review_waiting()
     return None if waiting is None else waiting.total
 
@@ -102,7 +100,12 @@ def _open_questions() -> int | None:
     if not memory_enabled():
         return None
     from src.corporate_memory.open_questions import count_open_questions
+    from src.corporate_memory.question_routing import asks_on
 
+    if asks_on():
+        from src.corporate_memory.question_inbox import unasked_open_question_count
+
+        return unasked_open_question_count()
     return count_open_questions()
 
 
@@ -240,7 +243,9 @@ def _verification_card(row: dict) -> dict:
 
 
 def _share_card(row: dict) -> dict:
-    name = row.get("group_name")
+    from app.auth.group_sources import group_labels
+
+    name = group_labels.group_label(row.get("group_name"))
     group = "a group" if not name else name if name == "Everyone" else f"“{name}”"
     template = row.get("resource_type") == "store_entity"
     return {
@@ -302,12 +307,60 @@ def _certification_card(row: dict) -> dict:
     }
 
 
+def _hint_place(row: dict) -> str | None:
+    hint = row.get("source_hint")
+    if not isinstance(hint, dict):
+        return None
+    from app.api.cant_answer import hints_enabled
+
+    if not hints_enabled():
+        return None
+    place = " / ".join(str(hint.get(key)) for key in ("system", "location") if hint.get(key))
+    report = str(hint.get("report") or "")
+    if place and report:
+        return f"In {place}, used by {report}"
+    if place:
+        return f"In {place}"
+    return f"Used by {report}" if report else None
+
+
 def _data_request_card(row: dict) -> dict:
-    people = int(row.get("people") or 0)
+    found = int(row.get("found") or 0)
+    people = int(row.get("asked") or 0) if found else int(row.get("people") or 0)
     return {
         "title": _shorten(row.get("what")) or "Data request",
-        "body": _join("Data isn't in Agnes", f"{people} {'person' if people == 1 else 'people'}" if people else None),
+        "body": _join(
+            "Data isn't in Agnes",
+            f"{people} {'person' if people == 1 else 'people'}" if people else None,
+            f"{found} found by session analysis" if found else None,
+            _shorten(_hint_place(row), 100) or None,
+        ),
         "url": "/admin/improvement/data-requests",
+    }
+
+
+_CORRECTION_FIELDS = {"manager": "Manager", "unit": "Unit", "title": "Title", "other": "Something else"}
+
+
+def _directory_correction_card(row: dict) -> dict:
+    from src.directory.names import name_for_email
+
+    field = _CORRECTION_FIELDS.get(str(row.get("field") or ""), "Directory")
+    return {
+        "title": name_for_email(row.get("what")) or "Directory correction",
+        "body": _join(
+            f"{field} reported wrong",
+            f"Confirmed by {_person(row.get('confirmed_by'))}" if row.get("confirmed_by") else None,
+        ),
+        "url": "/admin/directory?tab=review",
+    }
+
+
+def _orphaned_agent_card(row: dict) -> dict:
+    return {
+        "title": display_name(row.get("what")) or "Agent",
+        "body": _join("Owner deactivated", _person(row.get("owner"))),
+        "url": "/admin/directory?tab=review",
     }
 
 
@@ -321,6 +374,8 @@ _CARDS: dict[str, Callable[[dict], dict]] = {
     "semantic_reports": _semantic_report_card,
     "certification_requests": _certification_card,
     "data_requests": _data_request_card,
+    "directory_corrections": _directory_correction_card,
+    "orphaned_agents": _orphaned_agent_card,
 }
 
 
@@ -371,6 +426,15 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
         "merged": lambda actor: _by("Marked duplicate", actor),
         "rejected": lambda actor: _by("Declined", actor),
     },
+    "directory_corrections": {
+        "applied": lambda actor: _by("Applied", actor),
+        "declined": lambda actor: _by("Declined", actor),
+    },
+    "orphaned_agents": {
+        "open": lambda actor: "Has an active owner again",
+        "deleted": lambda actor: "Deleted",
+        "not_built": lambda actor: "Not an agent anyone built",
+    },
 }
 
 _FINDING_CLOSES = {
@@ -410,13 +474,19 @@ def outcome_text(queue_key: str, state: dict | None) -> str:
     return builder(state.get("actor")) if builder else "Handled"
 
 
+COUNTED_IN_REVIEW_QUEUE_KEYS = ("semantic_findings",)
+
+
 def _decision_queue_keys() -> list[str]:
     from app.web.admin_signals import ZONE_NEEDS_YOU, signals_for_zone
 
     return [
-        spec.key
-        for spec in signals_for_zone(ZONE_NEEDS_YOU)
-        if spec.severity == "action" and spec.key not in ROLLED_UP_QUEUE_KEYS
+        *(
+            spec.key
+            for spec in signals_for_zone(ZONE_NEEDS_YOU)
+            if spec.severity == "action" and spec.key not in ROLLED_UP_QUEUE_KEYS
+        ),
+        *COUNTED_IN_REVIEW_QUEUE_KEYS,
     ]
 
 
@@ -781,14 +851,6 @@ def request_refresh() -> None:
 def refresh_waiting_counts() -> None:
     invalidate_counts()
     request_refresh()
-
-
-def request_linked_report_refresh() -> None:
-    from app.switches import switch_value
-    from src.repositories import use_pg
-
-    if use_pg() and switch_value("admin_queue_skips_linked_reports"):
-        request_refresh()
 
 
 def refreshes_admin_queue(func: _F) -> _F:

@@ -4,10 +4,10 @@ import { useCallback, useState } from 'react'
 import {
   ConfirmAction,
   IndexBody,
+  LoadFailed,
   Note,
   PersonPicker,
   ResourceName,
-  StateView,
   type Column,
   type PersonOption,
 } from '../../patterns'
@@ -99,8 +99,9 @@ export function SuperAdmins({ client, refresh }: SuperAdminsProps) {
   return (
     <>
       <Note tone="neutral">
-        Super admins decide who is a content admin or a super admin and who holds transcript access
-        or audit log access. Addresses listed in instance.yaml are removed there, not here.
+        Super admins decide who is a content admin or a super admin and who holds transcript access,
+        audit log access or full data access. Addresses listed in instance.yaml are removed there,
+        not here.
       </Note>
       <PersonPicker
         id="add-super-admin"
@@ -114,10 +115,7 @@ export function SuperAdmins({ client, refresh }: SuperAdminsProps) {
         onChange={(person) => void add(person)}
       />
       {list.isError ? (
-        <StateView
-          state="failed"
-          message={`Could not load the super admins: ${errorText(list.error)}`}
-        />
+        <LoadFailed what="the super admins" query={list} />
       ) : (
         <IndexBody<SuperAdmin>
           columns={columns}

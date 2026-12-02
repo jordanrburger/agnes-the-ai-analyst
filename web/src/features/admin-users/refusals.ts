@@ -1,4 +1,4 @@
-import { ApiError } from '../../api/errors'
+import { ApiError, rawDetail } from '../../api/errors'
 
 const REFUSALS: Record<string, string> = {
   link_needs_super_admin:
@@ -29,6 +29,16 @@ export function syncGroupsRefusal(error: Error): string | null {
   const { code, message } = detail as { code?: unknown; message?: unknown }
   if (code !== 'owns_groups') return null
   return typeof message === 'string' ? message : 'This account owns owned groups.'
+}
+
+export function outsideDomainRefusal(error: unknown): string | null {
+  const detail = rawDetail(error)
+  if (!detail || typeof detail !== 'object') return null
+  const { code, message } = detail as { code?: unknown; message?: unknown }
+  if (code !== 'outside_domain_needs_confirmation') return null
+  return typeof message === 'string'
+    ? message
+    : "This address is outside this instance's sign-in domains."
 }
 
 export function ownedGroupRefusal(error: unknown): string | null {

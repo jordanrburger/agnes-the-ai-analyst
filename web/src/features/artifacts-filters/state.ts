@@ -70,11 +70,11 @@ export type FiltersSearch = {
 } & Partial<Record<FacetKey, string>>
 
 export const PLACE_TITLES: Record<Place, string> = {
-  all: 'All I can see',
-  mine: 'My work',
-  shared: 'Sent to me',
+  all: 'All',
+  mine: 'Mine',
+  shared: 'Shared with me',
   watching: 'Watching',
-  recent: 'Recently opened',
+  recent: 'Recent',
   trash: 'Trash',
   instance: 'All on instance',
   systems: 'Systems',
@@ -198,7 +198,10 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
     const sel = legacySel(raw.view, text(raw.sel))
     return { view: SYSTEMS_VIEW, ...(q ? { q } : {}), ...(sel ? { sel } : {}) }
   }
-  if (isRecentView(raw.view)) return { view: RECENT_VIEW }
+  if (isRecentView(raw.view)) {
+    const q = text(raw.q)
+    return { view: RECENT_VIEW, ...(q ? { q } : {}) }
+  }
   const out: FiltersSearch = {}
   const view = SCOPES.find((s) => s === raw.view)
   if (view) out.view = view
@@ -223,6 +226,12 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
               : undefined
     if (legacy && !values.includes(legacy)) values.push(legacy)
     if (key === 'kind') values.splice(0, values.length, ...new Set(values.map(canonicalKind)))
+    if (key === 'access')
+      values.splice(
+        0,
+        values.length,
+        ...new Set(values.map((v) => (v === 'Selected' ? 'People and groups' : v))),
+      )
     const joined = joinValues(values)
     if (joined) out[key] = joined
   }
@@ -342,6 +351,19 @@ export function listQuery(search: FiltersSearch): ListQuery {
   const spaces = splitValues(search.space)
   if (spaces.length === 1 && spaces[0]) query.space = spaces[0]
   return query
+}
+
+export const ARTIFACT_LIST_PAGE_SIZE = 50
+export const ARTIFACT_DISPLAY_STORAGE_KEY = 'agnes.artifacts-filters.display'
+
+export function pagedListQuery(search: FiltersSearch, spacesFirst: boolean): ListQuery {
+  const query = listQuery(search)
+  if (isFiltered(search)) return query
+  return {
+    ...query,
+    limit: ARTIFACT_LIST_PAGE_SIZE,
+    sort: spacesFirst ? 'spaces_first' : query.sort,
+  }
 }
 
 export function originFacetQuery(query: ListQuery): FacetQuery {

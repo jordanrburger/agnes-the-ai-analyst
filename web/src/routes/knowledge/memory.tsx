@@ -58,6 +58,7 @@ import {
 import { knowledgeHeader, knowledgePath } from '../../features/knowledge/tabs'
 import { useFolded } from '../../features/knowledge/useFolded'
 import { learnedChecksOn } from '../../features/knowledge/learnedChecks'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 interface KnowledgeMemorySearch {
   q?: string
@@ -81,7 +82,7 @@ const columnsFor = (
 ): Column<KnowledgeMemoryRow>[] => [
   {
     id: 'name',
-    header: 'Learned',
+    header: 'Company memory',
     className: 'tw:w-full',
     cell: (row) => {
       const meta = metaLine(row)
@@ -100,7 +101,7 @@ const columnsFor = (
   },
   textColumn(
     'area',
-    'Subject',
+    'Domain',
     (row: KnowledgeMemoryRow) => row.areas.join(', ') || NO_AREA,
     WIDTH.kind,
     HIDE_BELOW.kind,
@@ -119,7 +120,7 @@ const columnsFor = (
 function KnowledgeMemoryRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => knowledgeMemoryApi(api), [api])
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const [selection, setSelection] = useState<FacetSelection>({})
   const [grouping, setGrouping] = useState(STATUS_GROUPING)
@@ -184,7 +185,7 @@ function KnowledgeMemoryRoute() {
         subtitle: (
           <>
             What Agnes picked up for the company and its groups. What it remembers only for you is
-            in <AppLink href="/settings/memory">Settings › Memory</AppLink>.
+            in <AppLink href="/settings/memory">Settings › My memory</AppLink>.
           </>
         ),
       }}

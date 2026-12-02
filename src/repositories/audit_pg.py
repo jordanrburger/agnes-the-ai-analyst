@@ -28,6 +28,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.audit_events import OWNER_ONLY_ACTIONS
 from src.audit_context import (
+    apply_admin_bypass_attribution,
     apply_broker_replay_attribution,
     apply_view_as_attribution,
     auto_client_ip,
@@ -130,6 +131,7 @@ def insert_audit_row(
         client_kind = auto_client_kind()
     user_id, params = apply_view_as_attribution(user_id, params)
     client_kind, params = apply_broker_replay_attribution(client_kind, params)
+    params = apply_admin_bypass_attribution(params)
     entry_id = str(uuid.uuid4())
     conn.execute(
         sa.text(
@@ -249,8 +251,8 @@ class AuditPgRepository:
             where.append("action = :action_eq")
             params["action_eq"] = action
         if action_prefix is not None:
-            where.append("action LIKE :action_prefix")
-            params["action_prefix"] = action_prefix + "%"
+            where.append("starts_with(action, :action_prefix)")
+            params["action_prefix"] = action_prefix
         if action_in:
             in_keys: List[str] = []
             for i, a in enumerate(action_in):
@@ -262,8 +264,8 @@ class AuditPgRepository:
             where.append("resource = :resource_eq")
             params["resource_eq"] = resource
         if resource_prefix is not None:
-            where.append("resource LIKE :resource_prefix")
-            params["resource_prefix"] = resource_prefix + "%"
+            where.append("starts_with(resource, :resource_prefix)")
+            params["resource_prefix"] = resource_prefix
         if result_pattern is not None:
             where.append("result LIKE :result_pattern")
             params["result_pattern"] = result_pattern

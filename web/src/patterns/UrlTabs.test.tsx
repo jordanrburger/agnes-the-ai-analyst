@@ -5,9 +5,11 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { LeaveGuard, onlyParamsChanged } from './leaveGuard'
 import { UrlTabs, type UrlTabsSource } from './UrlTabs'
 
 const TABS = [
@@ -41,6 +43,16 @@ function buildRouter(
     routeTree: rootRoute.addChildren([pageRoute]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   })
+}
+
+function Draft() {
+  const [value, setValue] = useState('')
+  return (
+    <>
+      <input aria-label="Name" value={value} onChange={(event) => setValue(event.target.value)} />
+      <LeaveGuard dirty={value !== ''} />
+    </>
+  )
 }
 
 function selected(): string | null {
@@ -157,4 +169,61 @@ describe('UrlTabs — changing tabs', () => {
     await user.click(screen.getByRole('tab', { name: 'Form' }))
     expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('draft')
   })
+
+  it('stays on the tab when the leave warning is cancelled, with the button or Escape', async () => {
+    const user = userEvent.setup()
+    const rootRoute = createRootRoute()
+    const pageRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/guide',
+      component: () => (
+        <UrlTabs
+          label="Workflow"
+          source={{ param: 'tab' }}
+          tabs={[
+            { id: 'diagram', title: 'Diagram', content: <Draft /> },
+            { id: 'runs', title: 'Runs', content: <p>Runs list</p> },
+          ]}
+        />
+      ),
+    })
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([pageRoute]),
+      history: createMemoryHistory({ initialEntries: ['/guide'] }),
+    })
+    render(<RouterProvider router={router} />)
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'draft')
+    for (const dismiss of ['button', 'Escape'] as const) {
+      await user.click(screen.getByRole('tab', { name: 'Runs' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })
+      if (dismiss === 'button')
+        await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      else await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.getByRole('tab', { name: 'Runs' })).toHaveFocus())
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(selected()).toBe('Diagram')
+      expect(router.state.location.search).toEqual({})
+    }
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('draft')
+  })
+
+  it('opens a tab only when it is picked, not when focus lands on it', async () => {
+    const user = userEvent.setup()
+    const router = buildRouter('/guide', { param: 'tool' })
+    render(<RouterProvider router={router} />)
+    const cursor = await screen.findByRole('tab', { name: 'Cursor' })
+    act(() => cursor.focus())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(router.state.location.search).toEqual({})
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(router.state.location.search).toEqual({ tool: 'cursor' }))
+  })
+})
+
+it('counts a change of view params alone as staying on the page', () => {
+  const at = (search: object, pathname = '/p') => ({ pathname, search })
+  expect(onlyParamsChanged(at({ step: 'a' }), at({ step: 'a', q: 'x' }), ['q'])).toBe(true)
+  expect(onlyParamsChanged(at({ step: 'a' }), at({ step: 'b', q: 'x' }), ['q'])).toBe(false)
+  expect(onlyParamsChanged(at({}), at({ q: 'x' }, '/other'), ['q'])).toBe(false)
 })

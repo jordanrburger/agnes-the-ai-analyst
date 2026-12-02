@@ -17,8 +17,6 @@ function row(over: Partial<ChatRow>): ChatRow {
     updated_iso: '2026-10-01T00:00:00Z',
     pinned: false,
     archived: false,
-    shared: false,
-    owned: true,
     status: 'active',
     search: 'chat',
     ...over,
@@ -40,10 +38,9 @@ describe('chats list', () => {
   })
 
   it('puts an archived chat only under Archived and All', () => {
-    const archived = row({ archived: true, pinned: true, shared: true })
+    const archived = row({ archived: true, pinned: true })
     expect(inView(archived, 'active')).toBe(false)
     expect(inView(archived, 'pinned')).toBe(false)
-    expect(inView(archived, 'shared')).toBe(false)
     expect(inView(archived, 'archived')).toBe(true)
     expect(inView(archived, 'all')).toBe(true)
     const counts = viewCounts([archived, row({})])

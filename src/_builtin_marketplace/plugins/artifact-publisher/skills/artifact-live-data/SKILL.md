@@ -1,6 +1,6 @@
 ---
 name: artifact-live-data
-description: Attach named live-data queries to an Agnes Artifact so its charts and tables can refresh from the Agnes catalog. Use when the user wants a published artifact to show real numbers that update over time (a dashboard, a report with a live KPI, a per-viewer figure), not a one-off snapshot baked into the HTML.
+description: Attach named live-data queries to an Agnes Artifact so its charts and tables can refresh from the Agnes catalog. Use when the user wants a published artifact to show real numbers that update over time (a dashboard, a report with a live KPI, a per-viewer figure), not a one-off snapshot baked into the HTML, or to fix an existing one whose numbers are stale or wrong, whose dates or periods do not move, or whose query must change.
 ---
 
 # Live data for Agnes Artifacts
@@ -40,18 +40,26 @@ artifact audience (the groups it may serve). `data_mode="shared"` without
 `data_identity_user_id` is refused ("shared data needs a backing account").
 You cannot list the eligible accounts yourself, and the user rarely knows an
 account id, so do not ask for one. Send the user to the Data panel instead
-(next section): its *Technical account* list shows exactly the accounts this
+(next section): its *Service account* list shows exactly the accounts this
 artifact may use, and marks any that cannot read the tables the queries use.
 If the list is empty, an admin has to create or enable one (the *Service accounts*
 section of `/admin/users`, then set its *Artifact audience*); an admin can check an account's coverage
 with `admin_artifacts_audience`.
 The artifact cannot be shared wider than that audience: a setting or
 sharing change that would exceed it is refused with `409
-audience_exceeded`, never silently narrowed.
+audience_exceeded`, never silently narrowed. Where live data decided per person
+is on, an admin can instead allow one person the data in **Share** on the
+open artifact, in the browser.
+A data read can be refused with `audience_exceeded` too: with `reason:
+"reader"` only the people behind this call are outside the account's audience
+(the caller; through an agent also its owner) and other readers keep the
+numbers, so tell the user to ask the artifact's owner; with `reason:
+"artifact"`, or no `reason`, the data is stopped for everyone.
 The account must also be able to read every table the queries use: switching
 to `shared`, or publishing a version of a `shared` artifact whose queries read
 a table the account cannot, is refused with `409 identity_cannot_read` naming
-the tables.
+the tables. A table that is not in the table catalog is refused the same way,
+marked `(not in the table catalog)`, even when the file is synced locally.
 
 **`viewer`** hands each reader's own rows to the document's script, so it
 is gated twice:
@@ -74,7 +82,10 @@ public_snapshot_allowed=True)` they receive the stored shared snapshot
 (read-only, no refresh) — only while the link is public, has no password,
 the instance allows public links, and the service account's audience still
 covers the artifact. Turn it on only when the user means to publish those
-rows to anyone with the link.
+rows to anyone with the link. Filters, period pickers and click-to-filter
+need a signed-in reader: on a public snapshot they show "Sign in to filter
+these numbers" and the published numbers stay, so a report meant for public
+readers must say what it shows without them.
 
 **BigQuery read as each person.** On an instance where BigQuery tables are
 read under each person's own Google account, `shared` cannot read them yet:
@@ -90,7 +101,7 @@ walk them through it in these terms:
 | What the user sees | What it means and what to do |
 |---|---|
 | *No live data* | The document shows only what is written in it. |
-| *Same data for everyone* | `shared`. Pick an account in *Technical account*, then **Save data settings**. Only accounts an admin enabled for artifacts are listed, with the groups each may serve ("May serve readers in: …"); the artifact must not be shared beyond those groups. An account marked "cannot read …" lacks access to those tables: pick another, or ask an admin to grant it the data package. |
+| *Same data for everyone* | `shared`. Pick an account in *Service account*, then **Save data settings**. Only accounts an admin enabled for artifacts are listed, with the groups each may serve ("May serve readers in: …"); the artifact must not be shared beyond those groups. An account marked "cannot read …" lacks access to those tables: pick another, or ask an admin to grant it the data package. |
 | *Each reader sees their own* | `viewer`. Greyed out with "Only members of the "Artifact live-data authors" group and Admins can choose this" when the user is not approved: an admin adds them to that group. |
 | *Open account* (next to the account) | Admin-only link to the account's settings. Authors do not need it. |
 | *Refresh at most* | The cadence: readers opening the page more often reuse the last result. |
@@ -137,17 +148,43 @@ Each query is `{"name", "sql", "description"?, "max_rows"?}`:
   renders.
 - `description` — optional, up to 500 characters, shown to whoever
   maintains it.
-- `max_rows` — optional, at most 50000. Leave it out and the query returns
-  up to the instance's per-query row limit (default 5000), following it when
-  an admin raises it; a value you set is still capped by that limit. Set it
-  only to ask for fewer rows than that, e.g. what the page shows.
+- `max_rows` — optional, at most 50000. Leave it out and the query may
+  return up to the instance's per-query row cap (default 5000), following it
+  when an admin raises it; a value you set is still capped by that limit. A
+  query whose result would have MORE rows than its cap fails with
+  `row_cap_exceeded` and shows nothing, so never use `max_rows` to cut a
+  list: write `ORDER BY … LIMIT N` in the SQL (a result of exactly the cap is
+  fine).
+
+With shared data, a publish runs each new or changed query once before it
+writes anything: one over its cap refuses the publish with `422
+row_cap_exceeded` naming the query, and nothing is published. A query the
+check could not run (timeout, data source down, no backing account) is
+published anyway and listed in the answer's `warnings`; tell the person
+and check it with `artifact_data` after a refresh. Each warning is
+`{"code": "row_check_unavailable", "query", "reason_code", "reason"}` with
+`reason_code` one of `deadline`, `engine_error`, `no_account`,
+`not_started`, `byte_limit`, or `not_checked_viewer_mode` (viewer mode: one
+warning with `query: null`, nothing runs at publish). A shared-data publish
+by an agent, a chat, a restricted or agent token, or anyone who is not a
+plain signed-in person publishing as themselves always gets `not_started`
+for every new or changed query: run `artifact_refresh(id)` and read
+`artifact_data(id)` before you hand out the link. A query counts as changed
+when anything but its `description` differs (SQL, parameters, `max_rows`,
+metric or certified definition, time range, pin); a publish that changes
+only the page runs nothing, and restoring an earlier version is not
+checked. When a refresh later finds a query over its cap, the owner gets
+one Inbox notice `artifact_row_cap` per artifact, query and version (no
+SQL, rows or filter values).
 
 How to send them differs by surface:
 
 - **MCP and REST:** `queries` is the ARRAY:
-  `artifact_create(..., queries=[{"name": "revenue_by_region", "sql": "SELECT region, SUM(amount) AS revenue FROM orders GROUP BY region ORDER BY revenue DESC", "max_rows": 20}])`.
+  `artifact_create(..., queries=[{"name": "revenue_by_region", "sql": "SELECT region, SUM(amount) AS revenue FROM orders GROUP BY region ORDER BY revenue DESC LIMIT 20", "max_rows": 20}])`.
 - **CLI:** a file, `--queries queries.json`, containing either the array or
-  `{"schema": 1, "queries": [...]}`.
+  `{"schema": 1, "queries": [...]}`. `agnes artifact update` always needs the
+  page as well (`--html`, `--markdown` or `--parts`), even to change only
+  `--queries`; without it the CLI exits 2.
 
 Checked when you publish and again at every refresh:
 
@@ -164,10 +201,10 @@ Checked when you publish and again at every refresh:
   run: 60-second timeout, 5 MB result, 500 refreshes per day, and at least
   60 seconds between refreshes.
 
-### Let readers pick a date range (reader parameters)
+### Let readers pick a date range or a value (reader parameters)
 
-When the `artifact_reader_parameters` switch is on, a SQL query can declare
-typed `parameters` and use them as `$name` placeholders, so a reader picks
+A SQL query can declare typed `parameters` and use them as `$name`
+placeholders, so a reader picks
 the period instead of you precomputing every day. This is how a report with
 a custom From/To range (most Tableau dashboards) stays an artifact:
 
@@ -180,17 +217,43 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
 ```
 
 - Parameters use the certified query format: `name` (lowercase snake),
-  `type` (`date`, `string`, `int`, `float`, `bool`), `default`, and `min`/`max`
-  or `allowed`. A date's `default`, `min` and `max` may be `"today"` or
-  `{"days_ago": N}`, resolved in UTC on every run.
+  `type` (`date`, `string`, `int`, `float`, `bool`, or the list types
+  `string[]` and `int[]`, see below), `default`, and `min`/`max` or
+  `allowed`. A date's `default`, `min` and `max` may be `"today"`,
+  `{"days_ago": N}`, `{"months_ago": N}` (first day of the month N months
+  back, `0` this month), `{"month_end_ago": N}` (last day of that month) or
+  `{"year_start": N}` (1 January N years back), resolved in UTC on every run;
+  a negative N looks forward (`{"months_ago": -1}` is next month's first day).
+- A `string` or `string[]` parameter may add `"format": "year_month"` when it
+  takes a month written `YYYY-MM` (month 01 to 12, such as `2026-01`). The
+  default, every `allowed` value and every value a reader sends must match.
+  `year_month` is the only format and there are no custom patterns. A
+  publish with another name, a format on a non-string parameter, or a default
+  or `allowed` value that does not match is refused with `422
+  invalid_queries` and the reason in `findings`, such as "parameter 'm'
+  format must be one of year_month". A run with `2026-13`, `2026-1` or
+  `26-01` is refused with `invalid_parameter_value`.
+- A query declares at most 20 parameters by default; an admin can raise
+  `artifacts.limits.max_parameters_per_query` up to 100. Over the cap the
+  publish is refused with `422 invalid_queries` and the finding "at most N
+  parameters are allowed on this instance; an admin can raise
+  artifacts.limits.max_parameters_per_query up to 100": merge parameters
+  (one list parameter instead of several scalars) or ask an admin; never
+  split one filter across several queries to dodge it. The cap applies
+  when you publish, so an artifact already published keeps working if it is
+  lowered later. It applies to your own SQL; a certified query keeps its
+  own cap of 20.
 - Every parameter needs a `default`: the published snapshot binds the
-  defaults, so `Agnes.data(name)` keeps working without a reader. Every date
+  defaults, so `Agnes.data(name)` keeps working without a reader. The result
+  at the defaults (an empty list means All) must stay under the row cap,
+  because that is what the publish check runs. Every date
   parameter needs a `min`, which bounds how far back a reader can go.
 - `from` and `to` go together, both dates, and are the period the time filter
   drives; `to` is the last day included, so write `day BETWEEN $from AND $to`.
   Agnes refuses a `from` after `to`.
 - A placeholder stands only for a value: a comparison operand, an `IN` list
-  item, a `BETWEEN` bound or a scalar function argument. `$from - INTERVAL 1
+  item, a `BETWEEN` bound or a scalar function argument (a list placeholder
+  has its own two positions, below). `$from - INTERVAL 1
   YEAR` is refused; write `date_add($from, INTERVAL '-1 year')`, which is also
   how you express year over year. SQL comments are not allowed in a query with
   parameters.
@@ -205,6 +268,58 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
   over N queries costs N runs per new range; ask an admin to raise the limit
   for a busy report.
 - The numbers are your own SQL, so they are labelled unverified.
+
+#### Several values: list parameters
+
+A reader picking several accounts, campaigns or regions sends a list.
+Declare the parameter as `string[]` or `int[]` and put it where SQL takes a
+list of values:
+
+```json
+{"name": "spend_by_campaign",
+ "sql": "SELECT account, campaign, SUM(spend) AS spend FROM ad_spend WHERE day BETWEEN $from AND $to AND ($accounts IS NULL OR account IN ($accounts)) GROUP BY account, campaign",
+ "parameters": [
+   {"name": "from", "type": "date", "min": {"days_ago": 730}, "default": {"days_ago": 30}},
+   {"name": "to", "type": "date", "min": {"days_ago": 730}, "max": "today", "default": {"days_ago": 1}},
+   {"name": "accounts", "type": "string[]", "default": []}]}
+```
+
+- **Never a comma-separated string.** Do not pass several values as one
+  string and split it in SQL (`SPLIT`, `string_split`): declare a
+  `string[]` parameter and use `col IN ($p)`.
+- **Two positions only.** `col IN ($p)` / `col NOT IN ($p)`, with `$p` the
+  whole list, and `$p IS NULL` / `$p IS NOT NULL` written out (`ISNULL` and
+  `NOTNULL` are refused). Anywhere else (`=`, `BETWEEN`, a function argument,
+  `IN ($p, 'x')`, the select list) the publish is refused. Each value is
+  bound as a literal; a text with an apostrophe, such as `O'Brien`, is bound
+  as `CONCAT('O', CHR(39), 'Brien')`, so the same SQL also runs on a BigQuery
+  table.
+- **Empty means All only with the guard.** An empty list makes `$p IS NULL`
+  true, so `($p IS NULL OR col IN ($p))` returns every row when the reader
+  picked nothing. Without the guard an empty list matches no rows. The
+  report filter offers *All* only when the guard sits in the main query's
+  `WHERE` or `HAVING` (not in a CTE, a subquery or a `UNION` branch), joined
+  to the rest by `AND` only, and every other use of `$p` is inside the other
+  side of that `OR`.
+- **Lists are sets.** Agnes removes repeats and sorts the values, so order
+  never matters, in the page, the CLI and MCP alike.
+- **Limits.** At most 100 values in a list, each string up to 1,000
+  characters; the whole `params` object at most 4,096 bytes as JSON. A
+  string value (in a list or not) must not contain a backslash or a control
+  character. `allowed` applies to each value, the `default` may be `[]`, and
+  `min`/`max` are refused on a list.
+- **`int[]` and large ids.** A page holds whole numbers exactly only up to
+  9,007,199,254,740,991. Declare ids above that as `string[]` and cast in
+  SQL (`CAST(id AS VARCHAR) IN ($ids)`).
+- **Same rules as the date filter.** Per-reader access, the cache and the
+  hourly limit `artifacts.limits.max_filtered_runs_per_hour` apply to every
+  new selection.
+
+In the page, `<agnes-filter param="accounts" ...>` builds the control (see
+the components reference); from script, `Agnes.run("spend_by_campaign",
+{params: {accounts: ["A", "B"]}})`. From the CLI repeat the flag,
+`agnes artifact query ID spend_by_campaign --param accounts=A --param
+accounts=B`, and send an empty list with `--param accounts=list:`.
 
 In the document, `Agnes.run(name, {params: {from: "2026-01-01", to:
 "2026-03-31"}})` resolves with the rows for that range, and
@@ -257,6 +372,23 @@ bundle, `queries=[]` removes the live data. Keep your query file anyway; an
 Editor can also read each query's `name`, `sql`, `description` and
 `max_rows` back from `artifact_data(id)`.
 
+**Certified query entries** (`{"name", "certified_query", "params"}`) follow the
+newest certified version of their query. A `date` param takes the same relative
+forms, stored as written and resolved at every run, so a dashboard that should
+move with the day never needs a fixed date: `"as_of": "today"`, or
+`"date_from": {"months_ago": 12}, "date_to": {"months_ago": 0}` for the last 12
+closed months. When a new UTC day changes the resolved dates, the old numbers
+are hidden and the entry is refreshed on open. Only when the person asks to keep the
+version certified now, lock it: `artifact_data_settings(id,
+certified_locks={"name": true})` (CLI `--lock name`), or `"lock": true` on the
+entry when publishing. Once a newer version exists the numbers stay but are
+`unverified` (`locked_to_earlier_definition`). `false` unlocks; there is no way
+back to the earlier version, so ask first. When no row of a reader's answer
+had a column the query reads from an MCP input, the numbers stay but are
+`unverified` (`input_column_missing`), and `verification.missing_columns`
+(`{input: [columns]}`) names them. A lock is not `artifact_lock`, which
+locks the look.
+
 ## Read and refresh from the document
 
 The reader host appends a helper script and a short-lived, artifact-bound
@@ -289,15 +421,25 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Read only on load. One query's result: { columns, rows, row_count,
   // refreshed_at, stale_seconds, truncated, generation, last_error }. A
   // successful call does NOT mean the query succeeded: check last_error and
-  // whether rows is present (see below). In viewer mode a reader's first
+  // whether rows is present (see below). last_error is one plain sentence
+  // written for readers; show it as it is. In viewer mode a reader's first
   // read runs the queries for them first.
   const rev = await Agnes.data("revenue_by_region");
 
   // Freshness for the "Data as of" line and the Refresh button:
   // { refreshed_at, stale_seconds, oldest_refreshed_at, mode, can_refresh,
-  //   next_allowed_at, last_error, truncated, held, disconnected, queries }
+  //   next_allowed_at, last_error, truncated, missing_columns, held,
+  //   disconnected, queries, oldest_as_of, as_of_due, failed_updates,
+  //   not_computed, withheld }
   // With several queries `refreshed_at` is the newest and `stale_seconds` the
   // stalest; pair the age with `oldest_refreshed_at`, never with `refreshed_at`.
+  // Per-reader (viewer) reports: `oldest_as_of` is when the oldest numbers
+  // shown were fetched, `as_of_due` is true once they are older than one
+  // cadence or from an earlier UTC day, `failed_updates` names queries that
+  // still show their last good numbers after a failed update, `not_computed`
+  // and `withheld` name queries with no numbers yet or none shown. Each entry
+  // of `queries` may carry `as_of` and `attempt` ({at, state, reason}, set when
+  // the latest update failed and the earlier numbers are still shown).
   const f = Agnes.freshness();
 
   // Register a render function: called once the data manifest has loaded, after
@@ -369,6 +511,12 @@ async function renderDashboard() {
     try {
       result = await Agnes.data(name);
     } catch (err) {
+      // Over its row cap: no rows exist to show, say why.
+      if (err.code === "row_cap_exceeded") {
+        document.querySelector(selector).textContent = err.message;
+        drawn[name] = false;
+        continue;
+      }
       // Network, held viewer data, disconnected: keep the last good panel.
       if (!drawn[name]) document.querySelector(selector).textContent = "Live data could not be loaded.";
       continue;
@@ -385,8 +533,8 @@ async function renderDashboard() {
     drawn[name] = true;
     const stamp = new Date(result.refreshed_at).toLocaleString();
     note(selector, result.last_error
-      ? `Last refresh failed (${result.last_error}); showing data from ${stamp}.`
-      : result.truncated ? `Showing the first ${result.rows.length} rows only.` : "");
+      ? `Showing data from ${stamp}. Last refresh failed: ${result.last_error}`
+      : "");
   }
 }
 
@@ -431,33 +579,51 @@ document.addEventListener("DOMContentLoaded", () => {
   chart.update()`) rather than recreating it. Chart and table recipes:
   the `artifact-publisher` skill's `references/visualizations.md`.
 
-### Failures and truncation
+### Failures and the row cap
 
 - **An answer is not a success.** `Agnes.data` can resolve with a
   `last_error`, with no `rows`, or with no `refreshed_at`. Check all three
-  (and `truncated`) before drawing. Never render a missing or withheld
+  before drawing. Never render a missing or withheld
   result as an empty chart; show carried-forward rows as stale, with their
   original `refreshed_at`.
 - `Agnes.data` rejects on a network failure, held viewer data, or a
   disconnected page. Keep the last good panel.
+- **Live data is the whole result or an error, never part of it.** A query
+  whose result would have more rows than its row cap (the instance's
+  per-query limit, 5000 by default, or its own lower `max_rows`) rejects
+  `Agnes.data(name)` with `error.code === "row_cap_exceeded"` and the
+  reason in `error.message` ("query 'orders' returns more than 5000 rows;
+  live data is never shown in part"). Nothing of it is shown, its earlier
+  rows are dropped, and the other queries keep working. `result_too_large`
+  (413) is the same failure when the byte limit (5 MiB per result by
+  default) cut the rows first. A filtered or parameter run reports either
+  code differently: its run answers HTTP 200 with `"status": "failed"` and
+  `"error_code": "row_cap_exceeded"` or `"result_too_large"`, and
+  `Agnes.run` rejects with that code. Show the message
+  in that panel. To fix the query: aggregate in SQL (`GROUP BY`, `SUM`),
+  add a reader filter (a date parameter), write a top-N list as
+  `ORDER BY … LIMIT N` (exactly N rows is fine), or build a hosted data App
+  when the reader needs every row. An admin can raise the per-query limit up
+  to 50 000. `truncated` is always `false` now; do not branch on it.
 - `Agnes.refresh()` rejects on a network or HTTP failure and otherwise
   resolves with `status`: `done`, `failed` (the previous snapshot stays;
   per-query `last_error` says why), `not_refreshed` (inside the cadence),
   `pending` or `unknown`. For `pending` the helper keeps following the job
   and calls your `onData` function when the new snapshot lands.
-- `truncated: true` means the result hit its row cap; tell the reader or
-  narrow the query.
 - What Agnes shows on its own: the status bar shows held viewer data and a
   disconnected page (with the reload prompt); the reader menu — only when
-  the artifact's `reader_menu` is on — shows the last refresh, errors and
-  truncation. Show errors from your own Refresh control and panels rather
+  the artifact's `reader_menu` is on — shows the last refresh and errors,
+  a query over its row cap included. Show errors from your own Refresh control and panels rather
   than relying on the menu.
 
 ## Verify before handing out the link
 
 - **Shared mode:** `artifact_refresh(id)` (or `agnes artifact data ID
   --refresh`), wait, then `artifact_data(id)` until every query has a
-  snapshot. Check `last_error` and `truncated`. Inside the cadence the
+  snapshot. Check `last_error` and `error_code` (`row_cap_exceeded`: the
+  query returns more rows than its cap and shows none); `last_error` is the
+  readers' sentence, so run a failing query with `agnes query` to see the
+  source's own message. Inside the cadence the
   refresh answers `429 refresh_too_soon` with `next_allowed_at`.
 - **Viewer mode:** `artifact_data` shows no rows (they belong to each
   reader). Check `artifact_code_review(id)`: `data_released: true` means
@@ -467,8 +633,66 @@ document.addEventListener("DOMContentLoaded", () => {
   rerun=True)` (subject to a cooldown). `author.approved: false` means
   the version's publisher is not an approved live-data author — ask an
   admin to add them (membership is checked live; no new version needed).
-  Then open the link as a signed-in reader and confirm the panels load.
+  Nothing ran at publish, so nobody checked the row cap: open the link as a
+  signed-in reader at the published defaults and confirm the panels load, or
+  count the rows with `agnes query` first.
+- Both: `artifact_data_status(id)` (`agnes artifact data-status ID`)
+  says per query whether it loaded (`state`: `ready`, `withheld`,
+  `failed`, `refused`, `not_run`) and how long it took:
+  `result_duration_ms` for the run behind the numbers shown,
+  `last_attempt_duration_ms` and `last_attempt_status` for the latest
+  attempt, failed ones included. It never runs a query. `scope: none`
+  with `reason: not_observable_to_this_credential` means the numbers
+  are per reader and only that person's own browser sees them;
+  `reason: never_run` means nothing ran yet; `no_kept_result` means none
+  of your own results is kept (nothing ran, or it expired).
 - Both: open the page and check the console for CSP errors.
+
+### Check that the numbers agree
+
+A query that runs without an error can still show a wrong number. Readers
+lose trust in the whole page the moment two panels disagree, so check the
+figures themselves before you hand out the link, on every version you
+publish:
+
+- **One figure, one result.** Derive a total and its breakdown, or a number
+  shown in two places, from the same query result where you can. Otherwise
+  run both queries and compare them, then check the values the rendered page
+  shows, after rounding and any list cut-off.
+- **Compute every claim the text makes.** "The list sums to the change
+  above", "the segments add up to the total", "matches last week's report":
+  run the arithmetic on the real rows. On a live page, render such a
+  sentence from the data it describes, or leave it out; a hard-coded claim
+  goes false at the next refresh.
+- **One definition of each period.** Panels presented together share the
+  same start, end and data cutoff. Decide whether "last week" is the
+  previous calendar week or the last seven days, and say which. Compute a
+  relative period in SQL from today (`current_date - INTERVAL 7 DAY`), not
+  from dates typed into the query; keep fixed dates only when the user asked
+  for that historical period.
+- **The same population.** A total and its breakdown include and exclude
+  the same things (new customers, churned ones, internal accounts,
+  currencies).
+- **The defined source.** Take a business figure (revenue, ARR, churn,
+  pipeline) from where the organisation defines it: its semantic layer or
+  metric (`get_semantic_context`, `metric_get`) or the system its glossary
+  names. When they conflict or leave the source unclear, ask the user
+  before choosing a table that only resembles it.
+- **Viewer mode.** You cannot see the readers' rows, so run the same SQL
+  with the same parameters through `agnes query` (or the `query` tool) under
+  your own access and do these checks on that result. A query `over:
+  "fetches"` reads tables that exist only inside the artifact, so for it call
+  the same MCP tool yourself with the fetch's arguments, follow every page
+  the fetch follows, and check the figures on all the rows together, not on
+  one page. Either way
+  it checks your rows only: tell the user a reader's may differ, and never
+  put your validation totals into the page.
+
+Fix an unexplained difference before you publish. Only a difference that
+is intended may stay, labelled next to the number with what each side
+counts, and with no sentence saying the two reconcile. Report the checks you
+ran and their results ("the box and the list both give +12,400"), not only
+that the page loads.
 
 ## Live data from MCP tools (fetches)
 
@@ -508,15 +732,25 @@ that answer pick:
 - `rows_path` — the dotted path to the LIST of rows (`issues` in Linear's
   `{"issues": [...], "hasNextPage": true, "cursor": "…"}`, `items` in
   GitHub's `{"total_count": …, "incomplete_results": false, "items":
-  [...]}`). Required; it must point at a list.
+  [...]}`). Required; it must point at a list, unless `key_column` is set.
+- `key_column` — only when the tool answers one entry per name instead of a
+  list, such as months in `{"series": {"total": {"2026-09": {...},
+  "2026-10": {...}}}}`. Set `rows_path` to that object (`series.total`) and
+  `key_column` to a new column name (`month`): each entry becomes one row,
+  the entry key lands in that `VARCHAR` column, first in the table, and
+  column paths are read inside the entry value. It must not repeat a
+  declared column name; `dedupe_on` may name it. A list at `rows_path` then
+  fails `fetch_not_tabular`.
 - `missing_rows_are_empty: true` — only when the tool leaves the list out
   (or sends null) on an empty answer, as GitHub search does with `items`;
   then no match is zero rows instead of `fetch_not_tabular`. With it on, a
   renamed list key also reads as zero rows, so leave it out for tools that
   always send the list.
 - `columns` — only what the page shows: `{name, path, type, required?}`
-  where `path` is a dotted path inside one row (`user.login`) and `type` is
-  `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`.
+  where `path` is a dotted path inside one row (`user.login`; a key with an
+  inner space works too, `movements.Net New.accounts`) and `type` is
+  `VARCHAR`, `BIGINT`, `DOUBLE`, `DECIMAL(p,s)`, `BOOLEAN`, `DATE`,
+  `TIMESTAMP` or `JSON`; use `DECIMAL` for money.
   Mark `required: true` on the key you group or dedupe by: if the tool
   changes its answer and the field disappears, the fetch fails
   (`fetch_shape_changed`) instead of silently counting NULLs. A missing
@@ -612,12 +846,15 @@ was incomplete), `stale` (an earlier result is shown after a passing
 failure, with its original `refreshed_at`), `run_date` (the UTC date the
 `$relative_date` values were resolved for) and `refusal` (`{kind, source,
 source_id?, connect_url?}`) when the numbers are not shown.
-`Agnes.freshness()` sums them up as `incomplete`, `stale` and `refusals`.
+`Agnes.freshness()` sums them up as `incomplete`, `stale` and `refusals`, and
+lists certified-query input columns no row had as `missing_columns`
+(`[{query, column: "<input>.<column>"}]`).
 The reader status bar, which Agnes always shows whatever the `reader_menu`
 setting, already says `Connect <source> to see these numbers.` (with a
 `Connect <source>` link Agnes builds), `No access to <source> for these
-numbers.`, `Daily limit reached for these numbers.` and `Numbers may be
-incomplete.`; say the same next to the panel it concerns.
+numbers.`, `Daily limit reached for these numbers.`, `Numbers may be
+incomplete.` and `<query>: input column <input>.<column> is missing in every
+row, so this number is not verified.`; say the same next to the panel it concerns.
 
 A run over fetches can take tens of seconds. The status bar already shows
 `Fetching numbers from <sources>: N of M sources done, P pages received`
@@ -649,7 +886,7 @@ function fetchNote(result) {
     return "Daily limit reached for these numbers.";
   if (result.refusal) return `No access to ${result.refusal.source} for these numbers.`;
   if (result.last_error) return result.stale
-    ? `Last refresh failed (${result.last_error}); showing earlier numbers.`
+    ? `Showing earlier numbers. Last refresh failed: ${result.last_error}`
     : `Data unavailable: ${result.last_error}`;
   if (result.complete === false) return "Numbers may be incomplete.";
   return "";
@@ -685,7 +922,7 @@ document.addEventListener("DOMContentLoaded", () => {
 ### 5. Verify
 
 `artifact_data(id)` lists the `fetches` Agnes stored (name, source, tool,
-rows_path, columns, paging, max_pages, missing_rows_are_empty); the Data panel shows the same.
+rows_path, columns, paging, max_pages, missing_rows_are_empty, key_column); the Data panel shows the same.
 Then open the report yourself as a signed-in reader: you need your own
 connection to each source. Check the panels, the note under each, and
 `Agnes.freshness().refusals` in the console. If a fetch fails, its query's

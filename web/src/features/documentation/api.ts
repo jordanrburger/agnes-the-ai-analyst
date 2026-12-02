@@ -4,7 +4,7 @@ import { unwrap } from '../../api/errors'
 import type { DocumentationList, DocumentationPage } from './types'
 
 export const SEARCH_LIMIT = 50
-export const BROWSE_LIMIT = 100
+export const BROWSE_LIMIT = 200
 
 const RunningVersion = z.object({ version: z.string() })
 

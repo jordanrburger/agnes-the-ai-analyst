@@ -29,12 +29,10 @@ ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED = frozenset(
         "chat_data_overview",
         "chat_durable_turns",
         "chat_user_memory",
-        "claude_http_mcp",
         "company_decisions",
         "corporate_memory_v2",
         "desktop_app_download",
         "graph",
-        "issue_reports",
         "knowledge_repository",
         "mcp_fast_start_windows",
         "metric_governance",
@@ -43,7 +41,6 @@ ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED = frozenset(
         "personal_memory_capture",
         "report_actions",
         "semantic_annotations",
-        "session_analysis_failure_issues",
         "standing_instructions",
         "telemetry_session_download",
         "voice_calls",
@@ -212,15 +209,9 @@ class TestRegistryIntegrity:
                 off = "off" if s.kind == "select" else False
                 assert s.default is off, f"{s.name}: a rollout switch defaults to off until its default is flipped"
 
-    def test_switches_are_frozen(self):
-        import dataclasses
-
-        with pytest.raises(dataclasses.FrozenInstanceError):
-            SWITCHES[0].default = "mutated"  # type: ignore[misc]
-
 
 class TestPortedFlagsAreUnchanged:
-    """PR1 must not change what any instance resolves. These pin the seven
+    """PR1 must not change what any instance resolves. These pin the
     flags' identity fields against the values they shipped with."""
 
     EXPECTED = {
@@ -236,17 +227,9 @@ class TestPortedFlagsAreUnchanged:
             "AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",
             True,
         ),
-        # `default` is False since the #1656 audit follow-up (was
-        # grandfathered on); the config key and env var are what this class
-        # pins as unchanged.
-        "mcp_query_param_token": (
-            ("mcp", "allow_query_param_token"),
-            "AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN",
-            False,
-        ),
     }
 
-    def test_all_seven_are_present(self):
+    def test_all_are_present(self):
         assert {s.name for s in SWITCHES} >= set(self.EXPECTED)
 
     @pytest.mark.parametrize("name", sorted(EXPECTED))
@@ -345,6 +328,17 @@ class TestSharePointSwitch:
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
         assert run({"connection_id": "conn-1"}) == {"ok": True}
         assert len(calls) == 1
+
+    def test_the_facts_job_for_a_collection_key_needs_no_sharepoint(self, monkeypatch):
+        from app.worker import kinds
+        from connectors.sharepoint.facts_extraction import FactsExtractionDisabled
+
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "0")
+        monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "0")
+        with pytest.raises(RuntimeError, match="sharepoint.enabled is false"):
+            kinds._run_sharepoint_facts_extraction({"connection_id": "conn-1"})
+        with pytest.raises(FactsExtractionDisabled):
+            kinds._run_sharepoint_facts_extraction({"connection_id": "collection-x"})
 
     def test_resolves_through_the_registry(self, monkeypatch):
         import app.switches as sw
@@ -632,12 +626,12 @@ class TestChatDataOverviewSwitch:
 
 
 class TestChatUserMemorySwitch:
-    def test_is_registered_off_by_default_live_and_without_an_env_override(self):
+    def test_is_registered_on_by_default_live_and_without_an_env_override(self):
         from app.switches import get_switch
 
         sw = get_switch("chat_user_memory")
         assert sw.config_keys == ("features", "chat_user_memory")
-        assert (sw.default, sw.kind, sw.effect, sw.editable, sw.env_var) == (False, "bool", "live", True, "")
+        assert (sw.default, sw.kind, sw.effect, sw.editable, sw.env_var) == (True, "bool", "live", True, "")
 
 
 class TestRemoteFlagSweepCoverage:

@@ -44,7 +44,7 @@ export const EMPTY_SF_FORM: SfForm = {
   semantic: false,
 }
 
-function configOf(row: SourceConnection | undefined): Record<string, unknown> {
+export function configOf(row: SourceConnection | undefined): Record<string, unknown> {
   return row && typeof row.config === 'object' && row.config !== null ? row.config : {}
 }
 

@@ -219,7 +219,6 @@ function mount(
     routes: [{ path: path.split('?')[0]!, spa: true }],
     switches: {
       plugins_destination: true,
-      agents_inbox_next: false,
       knowledge: options.knowledge ?? true,
     },
   }
@@ -269,7 +268,7 @@ describe('Knowledge decisions list', () => {
     await screen.findByText(FISCAL)
     await userEvent.click(screen.getByRole('button', { name: 'Display' }))
     await userEvent.click(await screen.findByRole('combobox', { name: /Grouping/ }))
-    await userEvent.click(await screen.findByRole('option', { name: 'Subject' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Domain' }))
     await userEvent.keyboard('{Escape}')
     expect((await screen.findAllByText('Agreed')).length).toBeGreaterThan(1)
     expect(screen.getAllByText(/^Waiting on/).length).toBeGreaterThan(0)
@@ -298,7 +297,7 @@ describe('Knowledge decisions list', () => {
     mount('/knowledge/decisions')
     await unfold(/In progress/)
     await userEvent.click(await screen.findByRole('button', { name: 'Filter' }))
-    expect(await screen.findByRole('button', { name: /^Subject/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Domain/ })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /^Kind/ }))
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Request' }))
     await waitFor(() => expect(screen.queryByText(FISCAL)).not.toBeInTheDocument())
@@ -549,7 +548,7 @@ describe('Knowledge decisions panel', () => {
       decider_ids: ['u-dana', 'u-lea'],
     })
     mount('/knowledge/decisions?sel=request:r1', { user: { id: 'u-dana' } })
-    expect(await screen.findByText(/You decide for this area/)).toBeInTheDocument()
+    expect(await screen.findByText(/You decide for this domain/)).toBeInTheDocument()
     expect(screen.queryByText('Add your vote')).not.toBeInTheDocument()
   })
 

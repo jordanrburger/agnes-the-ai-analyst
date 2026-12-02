@@ -346,6 +346,19 @@ def test_the_home_page_redirect_keeps_only_the_labels(reader_client, measured, m
     assert response.headers["location"] == f"/p/{SHARE}?utm_content=acme"
 
 
+def test_the_home_page_redirect_keeps_the_link_language(reader_client, measured, monkeypatch):
+    monkeypatch.setattr("app.api.artifacts_reader.space_reader_enabled", lambda: True)
+    monkeypatch.setattr("app.api.artifacts_reader.resolve_space_context", lambda request, ctx: None)
+
+    kept = reader_client.get(
+        f"/p/{SHARE}/pages/home", params={"utm_content": "acme", "lang": "en"}, follow_redirects=False
+    )
+    doubled = reader_client.get(f"/p/{SHARE}/pages/home?lang=en&lang=cs", follow_redirects=False)
+
+    assert kept.headers["location"] == f"/p/{SHARE}?utm_content=acme&lang=en"
+    assert doubled.headers["location"] == f"/p/{SHARE}"
+
+
 @pytest.mark.parametrize("space_reader", [True, False])
 def test_unlocking_keeps_the_labels_whatever_the_space_reader_says(monkeypatch, space_reader):
     from app.api.artifacts_reader import _unlock_return_path

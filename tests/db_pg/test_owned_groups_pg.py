@@ -74,6 +74,8 @@ def test_only_a_job_token_with_the_right_reaches_own_groups_and_lookup(tmp_path,
 
 
 def test_the_owner_writes_its_groups_and_nobody_else_does(tmp_path, monkeypatch, pg_engine):
+    from app import instance_config
+
     client, admin = _client(tmp_path, monkeypatch, pg_engine)
     account = _account(client, admin, "group-sync")
     job = _job_token(account, ["write:own-groups", "read:user-lookup"])
@@ -86,6 +88,27 @@ def test_the_owner_writes_its_groups_and_nobody_else_does(tmp_path, monkeypatch,
 
     group = client.post("/api/own-groups", json={"name": "sales-eu"}, headers=job).json()
     gid = group["id"]
+    human_group = client.post("/api/admin/groups", json={"name": "field-ops", "owned": True}, headers=admin)
+    assert human_group.status_code == 201, human_group.text
+
+    overview = client.get("/api/admin/access-overview", headers=admin)
+    assert overview.status_code == 200, overview.text
+    groups = {row["id"]: row for row in overview.json()["groups"]}
+    assert groups[gid]["service_managed"] is True
+    assert groups[human_group.json()["id"]]["service_managed"] is False
+
+    overlay_file = tmp_path / "state" / "instance.yaml"
+    original_overlay = overlay_file.read_text()
+    overlay_file.write_text(yaml.dump({"features": {"service_accounts_v2": True, "owned_groups": False}}))
+    instance_config._instance_config = None
+    disabled = client.get("/api/admin/access-overview", headers=admin)
+    assert disabled.status_code == 200, disabled.text
+    disabled_groups = {row["id"]: row for row in disabled.json()["groups"]}
+    assert disabled_groups[gid]["service_managed"] is False
+    assert disabled_groups[gid]["owner_id"] == account["id"]
+    overlay_file.write_text(original_overlay)
+    instance_config._instance_config = None
+
     added = client.post(f"/api/own-groups/{gid}/members/add", json={"user_ids": [alice, bob, "nobody"]}, headers=job)
     assert added.json() == {"added": sorted([alice, bob]), "removed": [], "skipped": ["nobody"]}, added.text
     removed = client.post(f"/api/own-groups/{gid}/members/remove", json={"user_ids": [bob]}, headers=job)

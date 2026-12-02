@@ -9,12 +9,14 @@ import {
   sameOriginUrl,
   bareToolName,
 } from './dataApp'
+import { useLookNext } from '../../patterns'
 import { unwrapped } from './toolText'
 import type { SidePane } from './useSidePane'
 
 export interface AppPreviewState {
   slug: string
   url: string | null
+  href: string | null
   error: string | null
   reload: number
 }
@@ -24,6 +26,8 @@ export interface AppPreview {
   paneErrored: ReadonlySet<string>
   onFrame: (frame: ServerFrame) => void
   close: () => void
+  open: (slug: string, url: string) => void
+  refresh: () => void
 }
 
 const EMPTY: ReadonlySet<string> = new Set()
@@ -35,6 +39,7 @@ export const useAppPreview = (
 ): AppPreview => {
   const [state, setState] = useState<AppPreviewState | null>(null)
   const [paneErrored, setPaneErrored] = useState<ReadonlySet<string>>(EMPTY)
+  const next = useLookNext()
   const latest = useRef(state)
   const calls = useRef(new Map<string, string>())
   const applied = useRef(new Set<string>())
@@ -69,9 +74,9 @@ export const useAppPreview = (
     (directive: Extract<DataAppDirective, { render: 'data_app_preview' }>) => {
       token.current += 1
       const mine = token.current
-      setState({ slug: directive.slug, url: null, error: null, reload: 0 })
-      sidePane.open('app')
       const target = directive.url ? sameOriginUrl(directive.url, window.location.origin) : null
+      setState({ slug: directive.slug, url: null, href: target, error: null, reload: 0 })
+      sidePane.open('app')
       if (!target) return
       client.previewGrant(directive.slug).then(
         () => {
@@ -92,7 +97,7 @@ export const useAppPreview = (
     (directive: DataAppDirective) => {
       switch (directive.render) {
         case 'data_app_preview':
-          show(directive)
+          if (latest.current || !next) show(directive)
           return
         case 'data_app_preview_refresh':
           setState((current) =>
@@ -112,7 +117,7 @@ export const useAppPreview = (
           return
       }
     },
-    [show, close],
+    [show, close, next],
   )
 
   const onFrame = useCallback(
@@ -148,5 +153,18 @@ export const useAppPreview = (
     [apply],
   )
 
-  return { state, paneErrored, onFrame, close }
+  const open = useCallback(
+    (slug: string, url: string) => show({ render: 'data_app_preview', slug, url }),
+    [show],
+  )
+
+  const refresh = useCallback(
+    () =>
+      setState((current) =>
+        current && current.url ? { ...current, reload: current.reload + 1 } : current,
+      ),
+    [],
+  )
+
+  return { state, paneErrored, onFrame, close, open, refresh }
 }

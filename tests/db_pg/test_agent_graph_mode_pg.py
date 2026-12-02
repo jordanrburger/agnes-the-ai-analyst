@@ -35,8 +35,20 @@ def _search(app, token: str):
     return app["client"].post("/api/graph/search", json={"type": "person"}, headers=_auth(token))
 
 
+def _workspace_prompt_for(session):
+    from app.chat.agent_profile import graph_enabled_for
+    from app.chat.workspace_prompt import render_sandbox_workspace_prompt
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_by_id(session.agent_id)
+    return render_sandbox_workspace_prompt(
+        session.user_email,
+        has_cli=False,
+        graph_enabled=agent is None or graph_enabled_for(agent),
+    )
+
+
 def test_graph_mode_none_withholds_graph_tools_and_prompt(graph_on):
-    from app.api.kai import _workspace_prompt_for
     from app.auth.access import mint_agent_session_jwt, token_graph_disabled
     from app.chat.agent_profile import FACTS_ACCESS_RAILS, build_profile
     from src.repositories import agents_repo

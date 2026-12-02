@@ -1,59 +1,197 @@
+import { Button } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
-import { FactList, StatusMark, type Fact } from '../../patterns'
+import { AppLink, FactList, type Fact } from '../../patterns'
+import { ProseInline } from '../../patterns/ProseView'
+import { formatUsd } from '../../patterns/numberFormat'
+import { pluralize } from '../../patterns/pluralize'
 import { SectionCard } from '../../patterns/SectionCard'
+import { workflowsApi } from './api'
+import { boundName, useBoundNames, type BoundNames } from './boundNames'
+import { bindingEntries, bindingKindLabel } from './editor/BindingsSection'
+import { DEFAULT_MAX_FAILURES } from './editor/SettingsLine'
 import { ConsentsSection } from './ConsentsSection'
 import { DeputiesSection } from './DeputiesSection'
 import { EventWebhookSection } from './EventWebhookSection'
 import { HandoverSection } from './HandoverSection'
+import { JobGrantSection } from './JobGrantSection'
+import { DEFINITION_KEY } from './keys'
+import { workflowPage } from './paths'
+import { humanize } from './present'
 import { WebhookTriggerSection } from './WebhookTriggerSection'
-import { personLabel, type WorkflowState } from './present'
-import type { Role } from './useControls'
-import type { Viewer, WorkflowShow } from './types'
+import { mayOperate, type Role } from './useControls'
+import type { Definition, Viewer, WorkflowShow } from './types'
+
+function record(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : '—'
+}
+
+function amount(value: unknown, format: (number: number) => string): string {
+  return typeof value === 'number' ? format(value) : 'Not set'
+}
+
+export function aboutFacts(show: WorkflowShow, definition: Definition): Fact[] {
+  return [
+    { label: 'Name', value: text(show.title ?? definition.workflow) },
+    { label: 'Goal', value: text(definition.goal) },
+    {
+      label: 'Description',
+      value:
+        typeof definition.description === 'string' && definition.description.trim() !== '' ? (
+          <ProseInline source={definition.description.trim()} />
+        ) : (
+          '—'
+        ),
+    },
+  ]
+}
+
+export function limitFacts(definition: Definition, instance = false): Fact[] {
+  const budget = record(definition.budget)
+  const watch = record(definition.watch)
+  return [
+    { label: 'Budget', value: amount(budget.usd, formatUsd) },
+    { label: 'Time limit', value: amount(budget.minutes, (n) => pluralize(n, 'minute')) },
+    { label: 'Token limit', value: amount(budget.tokens, (n) => pluralize(n, 'token')) },
+    instance
+      ? { label: 'Pauses', value: 'On a lasting error' }
+      : {
+          label: 'Pause after failed runs',
+          value:
+            typeof watch.max_failures === 'number'
+              ? `${watch.max_failures} in a row`
+              : `${DEFAULT_MAX_FAILURES} in a row, the default`,
+        },
+  ]
+}
+
+const NO_NAMES: BoundNames = new Map()
+
+export function bindingFacts(definition: Definition, names: BoundNames = NO_NAMES): Fact[] {
+  return bindingEntries(definition).map((entry) => {
+    const shown = boundName(names, entry)
+    return {
+      label: humanize(entry.name),
+      value: `${bindingKindLabel(entry.kind)}: ${shown || 'not set'}`,
+      title: shown !== entry.value ? entry.value : undefined,
+    }
+  })
+}
+
+function Summary({
+  id,
+  title,
+  facts,
+  empty,
+  changeHref,
+}: {
+  id: string
+  title: string
+  facts: Fact[]
+  empty?: string
+  changeHref: string | null
+}) {
+  return (
+    <SectionCard
+      id={id}
+      title={title}
+      actions={
+        changeHref ? (
+          <Button variant="secondary" size="small" asChild>
+            <AppLink href={changeHref} aria-label={`Change ${title.toLowerCase()}`}>
+              Change…
+            </AppLink>
+          </Button>
+        ) : undefined
+      }
+    >
+      {facts.length > 0 ? (
+        <FactList facts={facts} layout="properties" label={title} />
+      ) : (
+        <p className="tw:m-0">{empty}</p>
+      )}
+    </SectionCard>
+  )
+}
 
 export function SettingsTab({
   api,
   show,
-  state,
   role,
   viewer,
+  canEdit = false,
 }: {
   api: ApiClient
   show: WorkflowShow
-  state: WorkflowState
   role: Role
   viewer: Viewer
+  canEdit?: boolean
 }) {
+  const client = useMemo(() => workflowsApi(api), [api])
   const isOwner = role === 'owner'
+  const id = show.artifact_id
   const latest = show.versions[0]?.version_number ?? show.version?.version_number ?? null
-  const facts: Fact[] = [
-    {
-      label: 'Owner',
-      value: show.owner_user_id
-        ? personLabel(show.owner_name, show.owner_email, show.owner_user_id, viewer)
-        : 'Nobody yet',
-    },
-    { label: 'State', value: <StatusMark {...state} /> },
-    {
-      label: 'Active version',
-      value: show.active_version ? `Version ${show.active_version}` : 'None',
-    },
-    { label: 'Latest saved', value: latest ? `Version ${latest}` : 'None' },
-  ]
+  const wanted = show.active_version ?? latest
+  const loaded = wanted !== null && show.version?.version_number === wanted
+  const fetched = useQuery({
+    queryKey: DEFINITION_KEY(id, wanted),
+    queryFn: async () => (await client.show(id, wanted)).version ?? null,
+    enabled: wanted !== null && !loaded,
+    retry: false,
+  })
+  const definition = (loaded ? show.version?.definition : fetched.data?.definition) as
+    | Definition
+    | null
+    | undefined
+  const names = useBoundNames(api, definition)
+  const changeHref =
+    canEdit && show.artifact_status !== 'trashed'
+      ? `${workflowPage(id, show.instance)}?tab=diagram&panel=settings`
+      : null
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
-      <SectionCard
-        id="workflow-activation"
-        title="Owner and state"
-        description={
-          isOwner
-            ? 'Only you activate a version, with your own session. Every new version is activated again.'
-            : 'Only the owner activates a version.'
-        }
-      >
-        <FactList facts={facts} layout="properties" label="Owner and state" />
-      </SectionCard>
-      <ConsentsSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
+      {definition && (
+        <>
+          <Summary
+            id="workflow-about"
+            title="About"
+            facts={aboutFacts(show, definition)}
+            changeHref={changeHref}
+          />
+          <Summary
+            id="workflow-limits"
+            title="Limits"
+            facts={limitFacts(definition, show.instance === true)}
+            changeHref={changeHref}
+          />
+          <Summary
+            id="workflow-used-values"
+            title="Used values"
+            facts={bindingFacts(definition, names)}
+            empty="This workflow uses no values."
+            changeHref={changeHref}
+          />
+        </>
+      )}
+      {show.instance ? (
+        <JobGrantSection
+          api={api}
+          show={show}
+          viewer={viewer}
+          canGrant={mayOperate(show, role, 'grant_job')}
+        />
+      ) : null}
+      {show.instance ? null : (
+        <ConsentsSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
+      )}
       <DeputiesSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
       {isOwner && <WebhookTriggerSection api={api} show={show} />}
       {isOwner && <EventWebhookSection api={api} show={show} />}

@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Corporate memory",
+    "title": "Company memory",
     "chrome": "admin",
     "guard": "corporate_memory_v2",
     "admin": false,

@@ -34,7 +34,7 @@ jobs:
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Build the report
-        run: python3 -m scripts.dev.test_health_report --with-ci --with-coverage --with-mutation --markdown "$GITHUB_STEP_SUMMARY" --json test-health.json
+        run: python3 -m scripts.dev.test_health_report --with-ci --with-coverage --with-mutation --with-seconds --markdown "$GITHUB_STEP_SUMMARY" --json test-health.json
         env:
           GH_TOKEN: ${{ github.token }}
 

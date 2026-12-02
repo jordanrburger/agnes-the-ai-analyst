@@ -23,7 +23,6 @@ sensitive sink adds its row here in the same PR.
 | Sign-in and OAuth callbacks | `app/auth/providers/` (Google, Microsoft, Keboola, email magic link, password) |
 | WebSocket and SSE | `app/api/chat.py`, `app/api/notifications_ws.py`, `app/api/agent_sessions.py` |
 | MCP, remote | `app/api/mcp_http.py` (SSE), `app/api/mcp_streamable.py` (Streamable HTTP with OAuth); tools in `app/api/mcp/foundation_tools.py` and `app/api/mcp/tools_generator.py` |
-| MCP, Kai engine tools | `app/api/kai.py` (`/api/kai/mcp`), reached from the default chat engine's sandbox |
 | MCP, local stdio | `cli/mcp/server.py`, started by the analyst's `agnes` CLI |
 | CLI | `cli/main.py` and `cli/commands/` |
 | Jobs and schedules | `services/scheduler/`, `app/worker/runtime.py`, `app/worker/kinds.py` |
@@ -61,7 +60,7 @@ sensitive sink adds its row here in the same PR.
 ## Critical flows
 
 1. **Analyst SQL.** `app/api/query.py` → access and policy checks → `src/remote_engines.py` → local DuckDB or a remote engine. Review: authorization per table, identifier and SQL validation, engine choice, row policies, result size and cost caps.
-2. **Agent chat and tool use.** `app/api/chat.py` or `app/api/agent_runtime.py` → `app/chat/manager.py`, then the engine `chat.provider` selects. Default (`kai-agent`): `app/chat/kai_engine_provider.py` → Kai engine; its tool calls come back through `app/api/kai.py` (`/api/kai/mcp`). Docker provider: `app/chat/docker_provider.py` → `services/apps_runner/` → `app/chat/runner.py` → `app/chat/relay.py` → `app/api/broker.py` → LLM provider, with tools through the in-sandbox `agnes` CLI or MCP → `app/api/mcp/foundation_tools.py`. Review, for both engines: ticket and token scope, sandbox mounts and egress, prompt injection, tool approval, credential relay.
+2. **Agent chat and tool use.** `app/api/chat.py` or `app/api/agent_runtime.py` → `app/chat/manager.py`, then the provider `chat.provider` selects (`docker`): `app/chat/docker_provider.py` → `services/apps_runner/` → `app/chat/runner.py` → `app/chat/relay.py` → `app/api/broker.py` → LLM provider, with tools through the in-sandbox `agnes` CLI or MCP → `app/api/mcp/foundation_tools.py`. Review: ticket and token scope, sandbox mounts and egress, prompt injection, tool approval, credential relay.
 3. **Remote MCP and upstream tools.** client → `app/api/mcp_streamable.py` (OAuth access token or PAT) or `app/api/mcp_http.py` (SSE; its own middleware accepts a session JWT, a PAT or an MCP OAuth token) → `app/api/mcp/foundation_tools.py`, or `app/api/mcp/tools_generator.py` → `app/api/mcp_policy.py` → `app/api/mcp_passthrough.py` → upstream server. Review: that both auth stacks apply the same checks (revocation, expiry, audience), grant intersection, upstream URL policy, argument validation, output size.
 4. **Document to retrieval.** multipart → `app/api/collections.py` → `src/file_storage.py` → `src/ingest/runner.py` → chunks and embeddings → `src/ingest/retrieval.py`. Review: size and type limits, parser safety, path containment, provider egress, cleanup on failure, retrieval isolation.
 5. **External event to data or chat.** `app/api/slack.py`, `app/api/jira_webhooks.py` or a bot service → signature check → `connectors/jira/` or chat dispatch → jobs → `app/worker/`. Review: signature, replay and deduplication, durable hand-off before acknowledging, concurrent writes, retries.

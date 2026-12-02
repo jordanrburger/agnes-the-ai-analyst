@@ -3,9 +3,12 @@ import { useCallback } from 'react'
 import { InboxPage } from '../features/notifications/InboxPage'
 import { validateInboxSearch, type InboxSearch } from '../features/notifications/inboxSearch'
 import { handoff } from './__root'
+import { clearWhenChanged } from '../patterns/listState'
+import { useValidatedSearch } from '../useValidatedSearch'
 
 export const Route = createFileRoute('/inbox')({
   validateSearch: validateInboxSearch,
+  search: { middlewares: [clearWhenChanged('item', ['people_q'])] },
   component: InboxRoute,
 })
 
@@ -13,7 +16,7 @@ const leave = (href: string) => handoff.go(href)
 
 function InboxRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const onSearch = useCallback(
     (next: InboxSearch, replace = false) =>
@@ -29,7 +32,6 @@ function InboxRoute() {
       api={api}
       routes={bootstrap.routes}
       isAdmin={bootstrap.user.is_admin}
-      inboxNext={bootstrap.switches?.agents_inbox_next ?? false}
       agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
       search={search}
       onSearch={onSearch}

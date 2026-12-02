@@ -47,6 +47,7 @@ from pathlib import Path
 
 import typer
 
+from cli.auth_errors import emit_setup_401
 from cli.client import api_get
 from cli.config import save_config, save_token, saved_token_for
 from cli.error_render import render_error
@@ -122,6 +123,16 @@ _UNSAFE_WORKSPACE_PATHS = (
     "/sys",
     "/proc",
 )
+
+
+def _elevation_refusal_message(resp) -> str | None:
+    from cli.client import error_detail_object
+
+    detail = error_detail_object(resp)
+    if not isinstance(detail, dict) or not str(detail.get("code") or "").startswith("elevation_"):
+        return None
+    message = detail.get("message")
+    return str(message) if message else None
 
 
 def _unsafe_workspace_reason(workspace: Path) -> str | None:
@@ -491,7 +502,7 @@ def _add_clients(workspace: Path, ids: list[str]) -> None:
         manifest = read_manifest(workspace)
     except ValueError as e:
         typer.echo(f"Cannot read the workspace manifest: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     existing = manifest.clients if manifest is not None else ["claude-code"]
     try:
         agnes_version = _md.version("agnes-the-ai-analyst")
@@ -516,7 +527,7 @@ def _remove_clients(workspace: Path, ids: list[str]) -> None:
         manifest = read_manifest(workspace)
     except ValueError as e:
         typer.echo(f"Cannot read the workspace manifest: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if manifest is None:
         typer.echo(f"{workspace} has no .agnes/workspace.json; nothing to remove.", err=True)
         raise typer.Exit(1)
@@ -668,6 +679,9 @@ def init(
     ),
 ):
     """Bootstrap workspace: auth, CLAUDE.md, hooks, first pull, AGNES_WORKSPACE.md."""
+    from cli.chat_sandbox import stop_in_chat_sandbox
+
+    stop_in_chat_sandbox("init")
     workspace = Path(workspace_str).resolve() if workspace_str else Path.cwd()
 
     _validate_client_ids([*(client or []), *(remove_client or [])])
@@ -766,7 +780,7 @@ def init(
                 ),
                 err=True,
             )
-            raise typer.Exit(1)
+            raise typer.Exit(1) from exc
 
         bundle_server_url = bundle_data.get("server_url", "").rstrip("/")
         setup_token_raw = bundle_data.get("setup_token", "")
@@ -873,7 +887,7 @@ def init(
                 ),
                 err=True,
             )
-            raise typer.Exit(1)
+            raise typer.Exit(1) from exc
 
         if not token:
             token = exchange_data.get("access_token")
@@ -1011,7 +1025,7 @@ def init(
                     ),
                     err=True,
                 )
-                raise typer.Exit(1)
+                raise typer.Exit(1) from exc
             # Deliberately a note, not a hard fail: templates pass
             # --token-file unconditionally and the file legitimately may not
             # exist when AGNES_TOKEN is set. But in the documented
@@ -1139,19 +1153,7 @@ def init(
         with _override_server_env(server_url, token):
             resp = api_get("/api/catalog/tables")
         if resp.status_code == 401:
-            typer.echo(
-                render_error(
-                    401,
-                    {
-                        "detail": {
-                            "kind": "auth_failed",
-                            "hint": f"Token expired or invalid — get a fresh one at {server_url}/setup",
-                        }
-                    },
-                ),
-                err=True,
-            )
-            raise typer.Exit(1)
+            emit_setup_401(resp, server_url)
         resp.raise_for_status()
     except typer.Exit:
         raise
@@ -1169,7 +1171,7 @@ def init(
             ),
             err=True,
         )
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     # ------------------------------------------------------------------
     # Step 3: save server URL + token to ~/.config/agnes/ so subsequent
@@ -1205,6 +1207,12 @@ def init(
                     token = new_token
                     save_token(token, email="")
                     typer.echo("Workspace surface: FULL (--as-admin) — catalog/query see every registered table.")
+            elif resp.status_code == 403 and _elevation_refusal_message(resp):
+                typer.echo(
+                    f"warn: --as-admin ignored — {_elevation_refusal_message(resp)} "
+                    "Continuing with the stack-scoped surface.",
+                    err=True,
+                )
             elif resp.status_code == 403:
                 typer.echo(
                     "warn: --as-admin ignored — this account is not an Admin-group member; "
@@ -1346,7 +1354,7 @@ def init(
                 ),
                 err=True,
             )
-            raise typer.Exit(1)
+            raise typer.Exit(1) from exc
         welcome_content = welcome_resp.json().get("content", "")
         claude_md.write_text(welcome_content, encoding="utf-8")
 
@@ -1431,13 +1439,13 @@ def init(
             _maybe_declare_marketplace_trust(
                 marketplace_host, trust_marketplace_host, server_url or "", non_interactive=yes
             )
-    except (KeyboardInterrupt, typer.Abort):
+    except (KeyboardInterrupt, typer.Abort) as err:
         # Ctrl-C at the consent prompt means "stop", not "carry on without
         # declaring". Swallowing it here printed a warning and walked straight
         # into the first sync, which is the long part someone hitting Ctrl-C
         # is usually trying to avoid. (Devin Review on #1262.)
         typer.echo("\nSetup cancelled.")
-        raise typer.Exit(code=130)
+        raise typer.Exit(code=130) from err
     except Exception as exc:  # noqa: BLE001 — best-effort, never break init
         if _trust_outcome_sink is None:
             typer.echo(f"warn: could not declare auto-mode trust: {exc}", err=True)
@@ -1490,7 +1498,7 @@ def init(
             ),
             err=True,
         )
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     # `run_pull` records per-stage failures into `result.errors` and only
     # raises for programming errors. A manifest-stage failure here means

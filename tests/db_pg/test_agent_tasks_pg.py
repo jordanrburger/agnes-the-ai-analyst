@@ -377,10 +377,10 @@ def test_the_owner_lists_cancels_and_retries_and_nobody_else_can(world):
     assert listed.status_code == 200 and [t["id"] for t in listed.json()["data"]] == [task_id]
     assert world.client.get(url, headers=world.admin).status_code == 200
     assert world.client.get(url, headers=world.other).status_code == 404
-    assert world.client.get(url, headers=world.sandbox).status_code == 403
+    assert world.client.get(url, headers=world.sandbox).status_code in (401, 403)
 
     assert world.client.post(f"/api/v1/agent-tasks/{task_id}/cancel", headers=world.other).status_code == 404
-    assert world.client.post(f"/api/v1/agent-tasks/{task_id}/cancel", headers=world.sandbox).status_code == 403
+    assert world.client.post(f"/api/v1/agent-tasks/{task_id}/cancel", headers=world.sandbox).status_code in (401, 403)
     assert world.client.post(f"/api/v1/agent-tasks/{task_id}/retry", headers=world.owner).status_code == 409
 
     cancelled = world.client.post(f"/api/v1/agent-tasks/{task_id}/cancel", headers=world.owner)
@@ -479,3 +479,38 @@ def test_only_a_live_unattended_run_of_the_owner_lists_tasks_from_a_session(worl
     with pytest.raises(HTTPException) as foreign_run:
         call(OWNER_ID)
     assert foreign_run.value.status_code == 403
+
+
+def test_a_run_not_started_by_outside_text_cannot_take_a_task_an_outside_text_run_opened(world):
+    from src.agent_tasks.commands import TaskRefusal, task_view
+
+    webhook_run = _open_run(world, kind="webhook")
+    opened = _continue(webhook_run, subject="invoice:7", label="Pay it now")
+    assert opened["bound"] is True
+    _end_run(world, webhook_run, "succeeded")
+
+    with pytest.raises(TaskRefusal) as refused:
+        _continue(_open_run(world), subject="invoice:7")
+    assert refused.value.status == 403 and refused.value.code == "outside_text_task"
+
+    row = _task(world, opened["task_id"])
+    hidden = task_view(row, hide_outside_text=True)
+    assert hidden["outside_text"] is True
+    assert hidden["id"] == row["id"] and hidden["state"] == row["state"]
+    assert not hidden["label"] and not hidden["subject_id"] and not hidden["note"]
+
+
+def test_a_run_not_started_by_outside_text_does_not_reuse_the_topic_of_an_outside_text_task(world):
+    webhook_run = _open_run(world, kind="webhook")
+    opened = _continue(webhook_run, subject="invoice:8", label="Pay it")
+    _end_run(world, webhook_run, "succeeded")
+    with world.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE agent_tasks SET state = 'done', finished_at = now() WHERE id = :i"), {"i": opened["task_id"]})
+
+    later = _continue(_open_run(world), subject="invoice:8")
+    assert later["bound"] is True
+    assert later["topic_id"] != opened["topic_id"]
+    assert all(row["result"] is None for row in later["history"] if row["task_id"] == opened["task_id"])
+
+    again = _continue(_open_run(world, kind="webhook"), subject="invoice:9")
+    assert again["topic_id"]

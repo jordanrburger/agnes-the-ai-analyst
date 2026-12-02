@@ -22,6 +22,7 @@ MISSING = "missing"
 LAPSED = "lapsed"
 NOTIFICATION_KIND = "certified_query_check"
 DEFAULT_CHECK_TIME = "02:30"
+_INPUT_FAILURE_KEYS = ("input", "fetch_kind", "fetch_reason")
 _CHECK_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
@@ -59,7 +60,7 @@ def next_scheduled_sweep(query_id: str, now: datetime) -> datetime | None:
     from src.repositories import certified_queries_repo
     from src.scheduler import next_due_at
 
-    if query_id not in certified_queries_repo().in_use_query_ids():
+    if query_id not in certified_queries_repo().swept_query_ids():
         return None
     return next_due_at(check_schedule(), _scheduler_last_run(), now=_aware(now))
 
@@ -130,7 +131,7 @@ def checkable_certification_ids() -> list[str]:
     from src.repositories import certified_queries_repo
 
     repo = certified_queries_repo()
-    query_ids = repo.in_use_query_ids()
+    query_ids = repo.swept_query_ids()
     certs = repo.newest_active_certifications(query_ids)
     return [certs[q]["id"] for q in query_ids if q in certs]
 
@@ -146,6 +147,16 @@ def enqueue_check(certification_id: str) -> dict[str, Any]:
     return job or {}
 
 
+def enqueue_check_after_certify(query_id: str, certification_id: str) -> None:
+    from src.repositories import certified_queries_repo
+
+    try:
+        if query_id in certified_queries_repo().swept_query_ids():
+            enqueue_check(certification_id)
+    except Exception:
+        logger.warning("could not enqueue the check of certification %s", certification_id, exc_info=True)
+
+
 def _error(reason: str, **extra: Any) -> tuple[str, dict[str, Any]]:
     return STATUS_ERROR, {"reason": reason, **extra}
 
@@ -156,25 +167,37 @@ def _execute(query: dict[str, Any], cert: dict[str, Any]) -> tuple[str, dict[str
     from app.api.certified_queries import EXECUTION_TIMEOUT_S
     from app.api.query import run_catalog_query
     from src.artifacts.queries import InvalidQueries, validate_manifest
+    from src.query_inputs import input_refusal
     from src.repositories import table_registry_repo, users_repo
+    from src.semantic import certified_query_inputs as query_inputs
 
+    has_inputs = bool(query.get("inputs"))
+    if has_inputs and not query_inputs.enabled():
+        return _error("feature_disabled")
     owner = users_repo().get_by_id(cert["reference_owner_user_id"])
     if owner is None or owner.get("active") is False:
         return _error("owner_unavailable")
     try:
         specs = binder.normalize_parameters(query["parameters"])
         template = binder.parse_template(query["sql"])
-        bound = binder.bind(query["sql"], specs, cert["reference_params"])
+        input_bindings = query_inputs.bound_names(query.get("inputs"), specs)
+        bound = binder.bind(query["sql"], specs, cert["reference_params"], input_bindings)
         expected = results.normalize_expected(cert["expected_result"])
         tolerance = results.parse_tolerance(cert["tolerance"])
     except CertifiedQueryError as exc:
         return _error("invalid_definition", code=exc.code)
+    catalog = query_inputs.InputSkippingCatalog(table_registry_repo(), query_inputs.names(query.get("inputs")))
     try:
-        validate_manifest(
-            [{"name": "certified_query", "sql": bound.sql}], remote_allowed=False, catalog=table_registry_repo()
-        )
+        validate_manifest([{"name": "certified_query", "sql": bound.sql}], remote_allowed=False, catalog=catalog)
     except InvalidQueries:
         return _error("invalid_sql")
+    fetched = None
+    if has_inputs:
+        try:
+            fetched = query_inputs.fetch(query, specs, bound.values, owner, query_inputs.RUN_CHECK)
+        except CertifiedQueryError as exc:
+            named = {k: exc.extra[k] for k in ("column", "columns") if k in exc.extra}
+            return _error(exc.code, message=exc.message, **{k: exc.extra.get(k) for k in _INPUT_FAILURE_KEYS}, **named)
     try:
         outcome = run_catalog_query(
             bound.sql,
@@ -182,8 +205,12 @@ def _execute(query: dict[str, Any], cert: dict[str, Any]) -> tuple[str, dict[str
             max_rows=results.MAX_ROWS,
             timeout_s=EXECUTION_TIMEOUT_S,
             shared_identity=False,
+            inputs=fetched.relations if fetched is not None else None,
         )
     except HTTPException as exc:
+        refused = input_refusal(exc.detail)
+        if refused is not None:
+            return _error(refused["error"])
         if exc.status_code in (401, 403):
             return _error("authorization", http_status=exc.status_code)
         return _error("execution_failed", http_status=exc.status_code)
@@ -197,13 +224,17 @@ def _execute(query: dict[str, Any], cert: dict[str, Any]) -> tuple[str, dict[str
         comparison = results.compare(expected, actual, ordered=template.ordered, tolerance=tolerance)
     except CertifiedQueryError as exc:
         return _error("invalid_result", code=exc.code)
+    read = {"inputs": query_inputs.check_detail(fetched, cert.get("input_fingerprints"))} if fetched is not None else {}
     if comparison.match:
-        return STATUS_OK, None
+        return STATUS_OK, read or None
     diff = comparison.diff or {}
     return STATUS_MISMATCH, {
-        key: diff[key]
-        for key in ("kind", "expected_rows", "actual_rows", "mismatched_rows", "missing_count", "unexpected_count")
-        if key in diff
+        **{
+            key: diff[key]
+            for key in ("kind", "expected_rows", "actual_rows", "mismatched_rows", "missing_count", "unexpected_count")
+            if key in diff
+        },
+        **read,
     }
 
 
@@ -235,6 +266,17 @@ def _notify(query: dict[str, Any], cert: dict[str, Any], status: str, previous: 
     return True
 
 
+def _current(repo: Any, query: dict[str, Any], cert: dict[str, Any]) -> bool:
+    if (
+        cert.get("revoked_at") is not None
+        or cert["definition_hash"] != query["definition_hash"]
+        or cert["reference_owner_user_id"] != query.get("owner_user_id")
+    ):
+        return False
+    newest = repo.newest_active_certifications([query["id"]]).get(query["id"])
+    return newest is not None and newest["id"] == cert["id"]
+
+
 def run_check(certification_id: str, now: datetime | None = None) -> dict[str, Any]:
     from src.repositories import certified_queries_repo
 
@@ -242,7 +284,7 @@ def run_check(certification_id: str, now: datetime | None = None) -> dict[str, A
     repo = certified_queries_repo()
     cert = repo.get_certification(certification_id)
     query = repo.get(cert["certified_query_id"]) if cert else None
-    if cert is None or query is None:
+    if cert is None or query is None or not _current(repo, query, cert):
         return {"status": "skipped", "reason": "not_current"}
     status, detail = _execute(query, cert)
     outcome = repo.record_check(certification_id, started, status, detail)

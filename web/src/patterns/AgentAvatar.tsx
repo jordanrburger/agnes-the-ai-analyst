@@ -27,6 +27,7 @@ export interface AgentAvatarProps {
   glow?: boolean
   flat?: boolean
   outline?: boolean
+  glass?: boolean
   look?: LookHint | null
 }
 
@@ -41,6 +42,7 @@ export function AgentAvatar({
   glow = false,
   flat = false,
   outline = false,
+  glass = false,
   look,
 }: AgentAvatarProps) {
   const agnes = kind === 'default'
@@ -62,6 +64,7 @@ export function AgentAvatar({
         glow={glow && kind !== 'gone'}
         flat={flat}
         outline={outline && kind !== 'gone'}
+        glass={glass}
         look={look}
       />
     </span>

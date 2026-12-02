@@ -41,6 +41,12 @@ as a fallback replacement for its HTML.
 1. Use `artifact_knowledge(artifact_id=ID, max_chars=30000)` when available.
    Inspect `space.home_mode`, `index_layout`, `revision`, readable
    `members`, `index_mcp`, `index_cli`, `next_offset`, and `omitted`.
+   Its `outline` lists the head revision's sections: plain `text`, `offset`
+   in characters of the Markdown source (pass it to `artifact_read`), and
+   `id`/`parent_id` only when you may read the source; read such a section
+   with `artifact_page_section_read(page_id="home", section_id=ID,
+   version=<outline.revision>)`. `status: "no_source"` with no headings means
+   the version keeps no Markdown; read it whole with `artifact_read`.
 2. When its tool is available, read the current effective space index from zero:
    `artifact_space_index(artifact_id=ID, representation="markdown",
    limit=50, offset=0)`. Follow the returned `next_offset` only when needed.
@@ -212,7 +218,13 @@ markdown=NEW_SECTION, base_version=N, idempotency_key=KEY)`. `markdown` is the
 whole section, starting with its own heading of the same level. A
 `409 section_conflict` means the section changed since you read it: read it
 again and reapply. A `409 publish_in_progress` is retried with the same key.
-An HTML Page has no sections; use `artifact_page_publish`.
+The outline's `source_kind` says where the sections come from: `markdown`,
+`html_companion` (the Markdown companion of an HTML Page or home) or
+`composed_reading` (a composed artifact's reading text). All three can be read
+by section; only `markdown` can be replaced. Anything else answers
+`409 section_replace_unsupported`: for an HTML Page publish a new revision with
+`artifact_page_publish`, for an HTML or composed home use `artifact_outline`
+and `artifact_edit` with span or block ids.
 
 `artifact_page_links(artifact_id=ID, page_id=PAGE)` answers which Pages of this
 artifact link to a Page and which Pages it links to. It follows what readers

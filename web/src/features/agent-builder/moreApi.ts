@@ -76,8 +76,6 @@ export function moreApi(api: ApiClient) {
       unwrap(api.PUT('/api/v1/agents/{agent_id}/voice-settings', { ...agentPath(agentId), body })),
     actionTools: async (agentId: string): Promise<ActionTool[]> =>
       (await unwrap(api.GET('/api/v1/agents/{agent_id}/action-tools', agentPath(agentId)))).tools,
-    agentRaw: (agentId: string): Promise<unknown> =>
-      unwrap(api.GET('/api/v1/agents/{agent_id}', agentPath(agentId))),
     saveActionPolicy: (
       agentId: string,
       policy: Record<string, Record<string, unknown>>,

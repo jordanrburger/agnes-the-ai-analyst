@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 
+import pytest
 
 from cli.lib.hooks import (
     SESSION_START_CONTEXT_HOOK_CMD,
@@ -24,6 +25,11 @@ from cli.lib.hooks import (
     workspace_has_agnes_hooks,
     workspace_has_legacy_hooks,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_developer_cli_config(tmp_path_factory, monkeypatch):
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path_factory.mktemp("agnes-config")))
 
 
 def _read_settings(workspace: Path) -> dict:

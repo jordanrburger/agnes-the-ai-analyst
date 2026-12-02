@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Index, PrimaryKeyConstraint, String, Text, text
+from sqlalchemy import Boolean, DateTime, Index, Integer, PrimaryKeyConstraint, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -36,6 +36,7 @@ class SemanticModel(Base):
     document_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     spec_version: Mapped[str] = mapped_column(String, nullable=False)
     content_hash: Mapped[str] = mapped_column(String, nullable=False)
+    translator_version: Mapped[int] = mapped_column(Integer, server_default=text("1"), nullable=False)
     source: Mapped[str] = mapped_column(String, server_default=text("'manual'"), nullable=False)
     source_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, server_default=text("'valid'"), nullable=False)

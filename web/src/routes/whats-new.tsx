@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import { CollapsibleList } from '../patterns/CollapsibleList'
-import { DetailPage, type DetailSection } from '../patterns'
+import { DetailPage, LoadFailed, type DetailSection } from '../patterns'
 import { Pager } from '../patterns/Pager'
 import { ProseHtml, useScrollToHash } from '../patterns/ProseView'
 import { StateView } from '../patterns/StateView'
@@ -15,6 +15,7 @@ import {
   type WhatsNewVersion,
 } from '../features/whats-new/api'
 import { CurrentVersionTag, EntryTag } from '../features/whats-new/tags'
+import { useValidatedSearch } from '../useValidatedSearch'
 
 type WhatsNewSearch = { page?: number }
 
@@ -78,7 +79,7 @@ function versionSection(
 
 function WhatsNewRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const { page = 1 } = Route.useSearch()
+  const { page = 1 } = useValidatedSearch(Route)
   const client = useMemo(() => whatsNewApi(api), [api])
   const news = useMemo(() => newsApi(api), [api])
   const changelog = useQuery({ queryKey: ['whats-new', page], queryFn: () => client.page(page) })
@@ -133,7 +134,7 @@ function WhatsNewRoute() {
         return [...sections, ...data.versions.map((v) => versionSection(v, data, hasBuild))]
       }}
       loading="Loading release notes…"
-      failed={<StateView state="failed" message="Failed to load the release notes." />}
+      failed={<LoadFailed what="the release notes" query={changelog} />}
       notFound={<StateView state="empty" message="No release notes are bundled with this build." />}
     >
       {changelog.data && (

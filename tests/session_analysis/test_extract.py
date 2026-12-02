@@ -211,6 +211,7 @@ def test_to_row_keys_are_stable():
         "tool_call_count",
         "total_tokens",
         "total_cost",
+        "brain_definitions",
     }
     assert set(row) == expected
 
@@ -327,15 +328,13 @@ def test_a_reply_that_thinks_past_the_old_cap_is_one_call_not_three():
 
     from connectors.llm.anthropic_provider import AnthropicExtractor
 
-    longest_reply_seen_on_dev = 4425
+    reply_that_outgrew_4800_on_prod = 4801
     reply = json.dumps({**_GOOD, "knowledge_signals": []})
 
     def create(**kwargs):
-        block = MagicMock(text=reply if kwargs["max_tokens"] >= longest_reply_seen_on_dev else '{"task_')
-        return MagicMock(
-            content=[block],
-            stop_reason="end_turn" if kwargs["max_tokens"] >= longest_reply_seen_on_dev else "max_tokens",
-        )
+        fits = kwargs["max_tokens"] >= reply_that_outgrew_4800_on_prod
+        block = MagicMock(text=reply if fits else '{"task_')
+        return MagicMock(content=[block], stop_reason="end_turn" if fits else "max_tokens")
 
     with patch("connectors.llm.anthropic_provider.anthropic.Anthropic") as client_cls:
         client_cls.return_value.messages.create.side_effect = create

@@ -47,6 +47,27 @@ class TestListUsers:
         data = json.loads(result.output)
         assert data[0]["email"] == "alice@x.com"
 
+    def test_list_users_lists_more_than_the_server_default_of_1000(self, seeded_app, monkeypatch):
+        from src.repositories import users_repo
+
+        repo = users_repo()
+        for i in range(1001):
+            repo.create(id=f"bulk{i}", email=f"bulk{i}@x.com", name="Bulk")
+        client = seeded_app["client"]
+        client.headers["Authorization"] = f"Bearer {seeded_app['admin_token']}"
+
+        class _InProcess:
+            def __enter__(self):
+                return client
+
+            def __exit__(self, *exc):
+                return None
+
+        monkeypatch.setattr("cli.client.get_client", lambda timeout=30.0: _InProcess())
+        result = runner.invoke(app, ["admin", "list-users", "--json"])
+        assert result.exit_code == 0, result.output
+        assert {f"bulk{i}" for i in range(1001)} <= {u["id"] for u in json.loads(result.stdout)}
+
     def test_list_users_api_error(self):
         with patch("cli.commands.admin.api_get", return_value=_resp(500, {"detail": "Server error"}, "Server error")):
             result = runner.invoke(app, ["admin", "list-users"])

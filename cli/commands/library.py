@@ -73,6 +73,7 @@ def render_typed_error(
     as_json: bool,
     override: tuple[str, str, str | None] | None = None,
     cleanup: tuple[str, bool] | None = None,
+    hint: str | None = None,
 ) -> NoReturn:
     """Print one typed CLI error and stop.
 
@@ -124,6 +125,8 @@ def render_typed_error(
             body["reason"] = reason
         if cleanup is not None:
             body["collection_id"], body["collection_deleted"] = cleanup
+        if hint:
+            body["hint"] = hint
         typer.echo(json_lib.dumps(body))
     else:
         # `reason` names WHY a membership refusal happened (`admin_only`,
@@ -133,6 +136,8 @@ def render_typed_error(
         # `list`/`show`'s `not_found`) has no `reason`, so this falls back
         # to the top-level `code` exactly as before Task 4's CLI leg fix.
         typer.echo(f"{message} ({reason or code})", err=True)
+        if hint:
+            typer.echo(hint, err=True)
     raise typer.Exit(1)
 
 
@@ -307,6 +312,16 @@ def library_show(
         for column in detail.get("columns") or []:
             typer.echo(f"  {column.get('name')}  {column.get('type')}")
     if row.get("kind") == "data_package":
+        quality = detail.get("quality") or {}
+        if quality:
+            score = quality.get("score") or {}
+            number = f"{score['value']:g}/{score['max']:g} " if score.get("value") is not None else ""
+            grade = (quality.get("grade") or {}).get("label") or ""
+            provisional = " (provisional)" if quality.get("provisional") else ""
+            typer.echo(f"Quality : {quality.get('source') or '-'} {number}{grade}{provisional}".rstrip())
+            notice = quality.get("notice") or {}
+            if notice.get("label"):
+                typer.echo(f"          {notice['label']}: {notice.get('text') or ''}".rstrip())
         for table in detail.get("tables") or []:
             name = table.get("display_name") or table.get("name") or table["id"]
             label = name if name == table["id"] else f"{name}  {table['id']}"
@@ -327,6 +342,17 @@ def library_show(
             typer.echo(f"Sign in at {connection['connect_path']} in the web app before your agents can use this.")
 
 
+_BUILTIN_PLUGIN_ID_RE = re.compile(r"agnes-builtin/[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def _switched_off_plugin_hint(item_id: str) -> str:
+    target = item_id if _BUILTIN_PLUGIN_ID_RE.fullmatch(item_id) else "agnes-builtin/<plugin>"
+    return (
+        "If this is a built-in plugin whose feature is switched off, "
+        f"take it out of your stack with: agnes marketplace remove {target}"
+    )
+
+
 def _membership(kind: str, item_id: str, *, adding: bool, as_json: bool) -> None:
     """Shared body of `agnes library add|remove` — POST/DELETE the
     membership route and render the resulting row, the same wire shape
@@ -335,7 +361,11 @@ def _membership(kind: str, item_id: str, *, adding: bool, as_json: bool) -> None
     try:
         body = api_post_json(path, {}) if adding else api_delete(path)
     except (V2ClientError, AuthError) as exc:
-        render_typed_error(exc, as_json=as_json)
+        hint = None
+        if not adding and kind == "plugin" and isinstance(exc, V2ClientError):
+            if _unwrap_typed_error(exc)[0] == "not_found":
+                hint = _switched_off_plugin_hint(item_id)
+        render_typed_error(exc, as_json=as_json, hint=hint)
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))

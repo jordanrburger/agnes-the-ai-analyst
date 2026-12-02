@@ -905,7 +905,6 @@ class TestPaperThemeAssets:
             pytest.param("app/web/static/css/rail.css", 'html[data-ui-layout="rail"]', id="rail_css"),
             pytest.param("app/web/static/css/paper-skin.css", '[data-theme="paper"]', id="paper_skin"),
             pytest.param("app/web/static/css/detail-page.css", '[data-theme="paper"]', id="detail_page"),
-            pytest.param("app/web/static/css/trustmark.css", '[data-theme="paper"]', id="trustmark_css"),
         ],
     )
     def test_sheet_rules_are_scoped(self, path, scope):

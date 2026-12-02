@@ -23,10 +23,10 @@
 {{ _sp('Settings › Profile', '/settings/profile', 'Settings', 'account profile name display name email password change password') }}
 {{ _sp('Settings › Notifications', '/settings/notifications', 'Settings', 'notifications telegram browser phone alerts channels') }}
 {{ _sp('Settings › Connections', '/settings/connections', 'Settings', 'my connections oauth integrations accounts bigquery') }}
-{% if can_user_memory %}{{ _sp('Settings › Memory', '/settings/memory', 'Settings', 'what agnes remembers memory facts about me remembered') }}{% endif %}
+{% if can_user_memory %}{{ _sp('Settings › My memory', '/settings/memory', 'Settings', 'what agnes remembers memory facts about me remembered') }}{% endif %}
 {{ _sp('Settings › Access', '/settings/access', 'Settings', 'groups permissions resources access admin mode') }}
 {{ _sp('Settings › API & CLI', '/settings/api', 'Settings', 'api tokens personal access token pat key cli troubleshooting') }}
-{% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Settings', 'mcp token editor') }}{% endif %}
+{{ _sp('Connect editor', '/mcp-connect', 'Settings', 'mcp token editor') }}
 {% if can_artifacts %}{{ _sp('Settings › My watches', '/me/artifact-watches', 'Settings', 'notifications following subscriptions') }}{% endif %}
 {% if can_personal_agent %}{{ _sp('Settings › Your artifact agent', '/me/personal-agent', 'Settings', 'personal agent digest follows rules digest time time zone') }}{% endif %}
 {% if can_notifications %}{{ _sp('Inbox', '/inbox', 'Page', 'notifications needs you updates alerts mentions access requests shares unread') }}{% endif %}
@@ -102,6 +102,7 @@
         data-can-artifacts="{{ '1' if can_artifacts else '0' }}"
         data-can-agents="{{ '1' if can_agent_profiles else '0' }}"
         data-knowledge="{{ '1' if knowledge_enabled|default(false) else '0' }}"
+        data-brain-pages="{{ '1' if brain_pages|default(false) else '0' }}"
         data-library-sections="{{ '0' if named_browse_destinations else '1' }}"
         data-ask-label="Ask {{ instance_brand_short or 'Agnes' }}">
     {% if _search_unified %}

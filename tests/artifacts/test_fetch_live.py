@@ -12,16 +12,20 @@ from datetime import date
 import pytest
 
 from app.api.mcp_policy import CallerAuthority
+from app.coordination.base import CoordinationUnavailable
 from app.services.passthrough_call import (
     FORBIDDEN,
     NEEDS_CONNECTION,
     OK,
+    THROTTLED,
+    UNAVAILABLE,
     UPSTREAM_ERROR,
     PassthroughContext,
     PassthroughOutcome,
 )
 from src.artifacts.errors import ArtifactError
 from src.artifacts.fetch_live import binding as real_binding
+from src.artifacts.live_data import VIEWER_RUN_LEASE_PREFIX
 from src.artifacts.mcp_fetch_admission import admit_all as real_admit_all
 from src.source_access import session_origin
 from tests._wait import wait_until
@@ -65,6 +69,36 @@ def cache():
     from app.coordination.memory import MemoryCoordinationBackend
 
     return MemoryCoordinationBackend()
+
+
+UNLIMITED_SQL_CHILD = """import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("fetch_sql_child", sys.argv.pop(1))
+child = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(child)
+child.apply_limits = lambda *_limits: None
+child.address_space_in_use = lambda: 0
+code = child.main(sys.argv)
+sys.stdout.flush()
+os._exit(code)
+"""
+
+
+@pytest.fixture(autouse=True)
+def sql_child_without_os_limits(tmp_path_factory, monkeypatch):
+    from src.artifacts import fetch_sql
+
+    if fetch_sql.isolation_available():
+        return
+    script = tmp_path_factory.mktemp("sql-child") / "unlimited_child.py"
+    script.write_text(UNLIMITED_SQL_CHILD, encoding="utf-8")
+    real_start = fetch_sql.start_child
+
+    def start(argv, workdir):
+        index = argv.index(str(fetch_sql._CHILD_SCRIPT))
+        return real_start([*argv[:index], str(script), *argv[index:]], workdir)
+
+    monkeypatch.setattr(fetch_sql, "isolation_available", lambda: True)
+    monkeypatch.setattr(fetch_sql, "start_child", start)
 
 
 class Upstream:
@@ -333,6 +367,62 @@ def test_a_transient_failure_carries_the_last_rows_forward_with_their_original_t
     assert snapshot["run_date"] == first["run_date"]
 
 
+def _items(*ids: int) -> PassthroughOutcome:
+    data = {"items": [{"id": i} for i in ids], "incomplete_results": False}
+    text = json.dumps(data)
+    return PassthroughOutcome(OK, "ok", source_id="src-gh", text=text, data=data, response_bytes=len(text))
+
+
+def test_a_query_over_fetches_that_outgrows_its_cap_fails_and_drops_its_last_rows(
+    live, svc, repos, upstream, monkeypatch
+):
+    bundle = copy.deepcopy(BUNDLE)
+    bundle["queries"][0] = {
+        "name": "open_issues",
+        "sql": "SELECT id FROM issues ORDER BY id",
+        "over": "fetches",
+        "max_rows": 1,
+    }
+    pub = _artifact(svc, repos, mode="viewer", queries=bundle)
+    upstream.answer = _items(900001)
+    assert _refresh(live, pub)["open_issues"]["rows"] == [[900001]]
+    _due_now(live, monkeypatch)
+    upstream.answer = _items(900001, 900002)
+
+    again = _refresh(live, pub)["open_issues"]
+
+    assert again["rows"] == [] and again["error_code"] == "row_cap_exceeded"
+    assert "more than 1 rows" in again["error"]
+    snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
+    assert snapshot["rows"] == [] and snapshot["error_code"] == "row_cap_exceeded"
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+
+
+def _throttled_once(upstream, monkeypatch, retry_after):
+    from src.artifacts import mcp_fetch
+
+    monkeypatch.setattr(mcp_fetch, "MIN_RETRY_WAIT_S", 0.01)
+    ok = upstream.answer
+    upstream.answer = PassthroughOutcome(
+        THROTTLED, "upstream_rate_limited", "slow down", retry_after=retry_after, source_id="src-gh"
+    )
+    upstream.on_call = lambda: setattr(upstream, "answer", ok) if len(upstream.calls) == 2 else None
+
+
+def test_a_throttled_fetch_is_repeated_after_a_wait_that_ends_before_the_deadline(live, pub, upstream, monkeypatch):
+    _throttled_once(upstream, monkeypatch, 0.01)
+    fetched = _refresh(live, pub)["open_issues"]
+    assert fetched["completeness"]["fetches"]["issues"] == {"complete": True, "pages": 1, "rows": 2, "reason": None}
+    assert len(upstream.calls) == 2
+
+
+@pytest.mark.parametrize("retry_after", [None, 3600.0])
+def test_a_throttled_fetch_fails_the_refresh_at_once_when_no_wait_fits(live, pub, upstream, monkeypatch, retry_after):
+    _throttled_once(upstream, monkeypatch, retry_after)
+    assert _refresh(live, pub)["open_issues"]["error"]
+    assert len(upstream.calls) == 1
+
+
 def test_an_exhausted_budget_is_transient_and_says_so(live, pub, upstream, monkeypatch):
     _refresh(live, pub)
     _due_now(live, monkeypatch)
@@ -345,13 +435,14 @@ def test_an_exhausted_budget_is_transient_and_says_so(live, pub, upstream, monke
     assert snapshot["rows"] == [[2, 1800003]]
 
 
-def test_an_authorization_failure_on_refresh_drops_the_last_rows(live, pub, upstream, monkeypatch):
+@pytest.mark.parametrize(("kind", "connection"), [(NEEDS_CONNECTION, "github"), (UNAVAILABLE, None)])
+def test_an_authorization_failure_on_refresh_drops_the_last_rows(live, pub, upstream, monkeypatch, kind, connection):
     _refresh(live, pub)
     _due_now(live, monkeypatch)
-    upstream.answer = PassthroughOutcome(NEEDS_CONNECTION, "upstream_auth_rejected", "sign in again")
+    upstream.answer = PassthroughOutcome(kind, "upstream_auth_rejected", "sign in again")
 
     again = _refresh(live, pub)["open_issues"]
-    assert again["rows"] == [] and again["error_connection"] == "github"
+    assert again["rows"] == [] and again.get("error_connection") == connection
 
 
 def test_a_run_before_midnight_is_kept_under_its_own_day(live, pub, upstream, monkeypatch):
@@ -397,6 +488,34 @@ def test_two_concurrent_refreshes_share_one_fetch(live, pub, upstream, cache, mo
 
     assert len(upstream.calls) == 1
     assert out["a"]["rows"] == out["b"]["rows"] == [[2, 1800003]]
+
+
+def test_a_refresh_after_a_reconnect_runs_its_own_fetch_instead_of_joining(live, pub, upstream):
+    upstream.hold = threading.Event()
+    out: dict[str, dict] = {}
+    first_running: list[bool] = []
+    upstream.on_call = lambda: first_running.append("old" not in out)
+
+    def refresh(tag: str) -> None:
+        out[tag] = _refresh(live, pub)["open_issues"]
+
+    first = threading.Thread(target=refresh, args=("old",), daemon=True)
+    second = threading.Thread(target=refresh, args=("new",), daemon=True)
+    try:
+        first.start()
+        assert upstream.entered.wait(10)
+        upstream.binding = "b2"
+        second.start()
+        wait_until(lambda: len(first_running) == 2, timeout=30)
+    finally:
+        upstream.hold.set()
+        first.join(30)
+        if second.ident is not None:
+            second.join(30)
+    assert not first.is_alive() and not second.is_alive()
+    assert first_running == [True, True]
+    assert out["new"]["rows"] == [[2, 1800003]]
+    assert live.snapshot(pub, "open_issues", viewer=VIEWER)["rows"] == [[2, 1800003]]
 
 
 def test_nothing_is_kept_after_the_deadline(live, pub, upstream, cache, monkeypatch):
@@ -601,6 +720,8 @@ def test_a_refresh_that_acquires_the_lease_after_a_finished_run_does_not_fetch_a
     lost = {"once": False}
 
     def contended(name, holder, *, ttl_s):
+        if name.startswith(VIEWER_RUN_LEASE_PREFIX):
+            raise CoordinationUnavailable("only the fetch lease is contended here")
         if threading.current_thread().name == "second" and not lost["once"]:
             lost["once"] = True
             at_acquire.set()
@@ -635,6 +756,18 @@ def test_a_refresh_that_acquires_the_lease_after_a_finished_run_does_not_fetch_a
     assert out["b"]["rows"] == [[2, 1800003]]
 
 
+def test_artifact_data_lists_a_fetch_key_column_only_when_declared():
+    from app.api.artifacts_models import ArtifactDataFetch
+    from src.artifacts.fetch_live import manifest_fetches
+    from src.artifacts.queries import parse_manifest
+
+    keyed = copy.deepcopy(BUNDLE)
+    keyed["fetches"][0]["key_column"] = "month"
+    plain, declared = manifest_fetches(parse_manifest(BUNDLE)), manifest_fetches(parse_manifest(keyed))
+    assert "key_column" not in plain[0]
+    assert ArtifactDataFetch.model_validate(declared[0]).key_column == "month"
+
+
 def test_artifact_data_shows_own_completeness_only_past_the_hold_and_session_gates(
     live, real_pub, upstream, monkeypatch
 ):
@@ -643,7 +776,7 @@ def test_artifact_data_shows_own_completeness_only_past_the_hold_and_session_gat
 
     _refresh(live, real_pub)
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub, **kw: None)
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
 
     def entry(request=None):
@@ -835,3 +968,76 @@ def test_a_failing_progress_store_never_fails_the_run(live, real_pub, upstream, 
 
     monkeypatch.setattr(cache, "kv_set", failing)
     assert _refresh(live, real_pub)["open_issues"]["rows"] == [[2, 1800003]]
+
+
+def _timing_of(entry: dict) -> tuple:
+    return entry["result_duration_ms"], entry["last_attempt_duration_ms"], entry["last_attempt_status"]
+
+
+def test_each_query_over_fetches_reports_the_fetch_time_plus_only_its_own_sql(live, svc, repos, upstream, monkeypatch):
+    from src.artifacts import fetch_live, query_timing
+
+    bundle = copy.deepcopy(BUNDLE)
+    bundle["queries"] = [
+        {"name": "fast", "sql": "SELECT count(*) AS n FROM issues", "over": "fetches"},
+        {"name": "slow", "sql": "SELECT sum(id) AS n FROM issues", "over": "fetches"},
+    ]
+    pub = _artifact(svc, repos, mode="viewer", queries=bundle)
+    ticks = iter([0.0, 1.0])
+    monkeypatch.setattr(query_timing, "_clock", lambda: next(ticks, 999.0))
+
+    def timed_sql(ctx, run):
+        row = {"columns": ["n"], "rows": [[1]], "row_count": 1, "truncated": False}
+        return {"fast": {**row, "duration_ms": 10}, "slow": {**row, "duration_ms": 30000}}
+
+    monkeypatch.setattr(fetch_live, "_sql", timed_sql)
+    results = _refresh(live, pub)
+
+    assert _timing_of(results["fast"]) == (1010, 1010, "succeeded")
+    assert _timing_of(results["slow"]) == (31000, 31000, "succeeded")
+
+
+def test_a_fetch_batch_refused_at_commit_keeps_the_measured_attempt():
+    from types import SimpleNamespace
+
+    from src.artifacts import fetch_live
+
+    query = SimpleNamespace(name="q", over_fetches=True)
+    ctx = fetch_live.Context(
+        live=None,
+        artifact={"id": "a1"},
+        manifest=SimpleNamespace(queries=(query,), fetches=()),
+        viewer={"id": "u1"},
+        plan=SimpleNamespace(run_date=date(2026, 12, 1), binding="b", run_key="k"),
+        previous={},
+        prior_refreshed_at=None,
+        attempt="2026-12-01T10:00:00+00:00",
+        expires_at="2026-12-02T10:00:00+00:00",
+        deadline=0.0,
+    )
+    measured = {
+        "q": {
+            "rows": [[1]],
+            "error": None,
+            "refreshed_at": ctx.attempt,
+            "result_duration_ms": 1000,
+            "last_attempt_duration_ms": 1000,
+            "last_attempt_status": "succeeded",
+        }
+    }
+
+    out = fetch_live.Batch({}, ctx).commit(None, measured)["q"]
+
+    assert out["error"] and out["rows"] == []
+    assert _timing_of(out) == (None, 1000, "failed")
+
+
+def test_a_catalog_only_refresh_leaves_the_query_over_fetches_not_run(live, pub, upstream):
+    from src.artifacts.reader_data_status import query_states
+
+    live.refresh_viewer(pub, viewer=VIEWER, include_fetches=False)
+    manifest = live.manifest_for(pub, viewer=VIEWER)
+    entry = {q["name"]: q for q in manifest["queries"]}["open_issues"]
+    assert entry["last_attempt_at"] is None and entry["refreshed_at"] is None
+    states = {q["name"]: q["state"] for q in query_states(manifest)}
+    assert states == {"open_issues": "not_run", "revenue": "ready"}

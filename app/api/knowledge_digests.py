@@ -265,11 +265,11 @@ async def create_knowledge_digest(
             source_corpus_ids=payload.source_corpus_ids,
             created_by=user.get("email") or user["id"],
         )
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
         # DuckDB raises ConstraintException, Postgres (via SQLAlchemy) raises
         # IntegrityError on the UNIQUE(slug) race the get_by_slug pre-check
         # can't close — both mean the same 409.
-        raise HTTPException(status_code=409, detail="slug_exists")
+        raise HTTPException(status_code=409, detail="slug_exists") from exc
     _audit(
         user["id"],
         "knowledge_digest.create",

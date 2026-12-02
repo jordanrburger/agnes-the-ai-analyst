@@ -5,7 +5,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
-import { navigation, requestedOn } from '../features/artifact-access/AccessRequestPage'
+import { navigation } from '../features/artifact-access/AccessRequestPage'
+import { CUT_LINK_HINT } from '../features/artifact-access/cutLink'
 import { createAppRouter } from '../router'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -61,32 +62,18 @@ function mount(url = '/artifacts-access?share=abc123') {
 }
 
 describe('ArtifactsAccessPage', () => {
-  it('shows the form with the exact copy and no artifact details', async () => {
+  it('shows the form for the share link without any artifact details', async () => {
     handlers.set(MINE, () => json({ state: 'form', request: null, reader_url: null }))
     mount()
-    expect(
-      await screen.findByRole('heading', { name: 'You need access to this artifact.' }),
-    ).toBeInTheDocument()
-    expect(screen.getByText(/Signed in as ada@example\.com\./)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Switch account' })).toHaveAttribute(
-      'href',
-      '/auth/logout',
-    )
-    expect(screen.getByLabelText('Message to the owner (optional)')).toHaveAttribute(
+    expect(await screen.findByLabelText('Message to the owner (optional)')).toHaveAttribute(
       'maxlength',
       '1000',
     )
-    expect(screen.getByText('0 / 1000')).toBeInTheDocument()
-    expect(
-      screen.getByText(
-        'Your name, email and message will be visible to the owner and instance administrators.',
-      ),
-    ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Request access' })).toBeInTheDocument()
     expect(new URL(requests[0]!.url).searchParams.get('share_id')).toBe('abc123')
   })
 
-  it('shows owner, recipient and last update when the context is present', async () => {
+  it('shows the form with a single way back when the context is present', async () => {
     handlers.set(MINE, () =>
       json({
         state: 'form',
@@ -100,13 +87,12 @@ describe('ArtifactsAccessPage', () => {
       }),
     )
     mount()
-    expect(await screen.findByText('Olga Owner (the owner)')).toBeInTheDocument()
-    expect(screen.getByText('Last updated')).toBeInTheDocument()
-    expect(screen.getByLabelText('Message to the owner (optional)')).toBeInTheDocument()
-    expect(screen.queryByText(/not notified automatically/)).toBeNull()
+    expect(await screen.findByRole('button', { name: 'Request access' })).toBeInTheDocument()
+    const backs = screen.getAllByRole('link', { name: 'Back to Artifacts' })
+    expect(backs.map((link) => link.getAttribute('href'))).toEqual(['/artifacts'])
   })
 
-  it('names the administrators and says they are not notified when the owner cannot take requests', async () => {
+  it('sends the request to the admins when the owner cannot take it', async () => {
     handlers.set(MINE, () =>
       json({
         state: 'form',
@@ -116,10 +102,51 @@ describe('ArtifactsAccessPage', () => {
       }),
     )
     mount()
-    expect(await screen.findByText('Instance administrators')).toBeInTheDocument()
-    expect(screen.getByText('Name unavailable')).toBeInTheDocument()
-    expect(screen.getByLabelText('Message to the administrators (optional)')).toBeInTheDocument()
-    expect(screen.getByText(/They are not\s+notified automatically\./)).toBeInTheDocument()
+    expect(await screen.findByLabelText('Message to your admins (optional)')).toBeInTheDocument()
+  })
+
+  it('offers a way back once the request is sent, with no second form', async () => {
+    const sent = new Date(Date.now() - 20 * 60_000).toISOString()
+    let state: unknown = {
+      state: 'form',
+      request: null,
+      reader_url: null,
+      context: { owner_name: 'Olga Owner', recipient: 'owner', updated_at: null },
+    }
+    handlers.set(MINE, () => json(state))
+    handlers.set(CREATE, () => {
+      state = {
+        state: 'pending',
+        request: { id: 'r1', created_at: sent },
+        reader_url: null,
+        context: { owner_name: 'Olga Owner', recipient: 'owner', updated_at: null },
+      }
+      return json({ id: 'r1', status: 'pending', created_at: sent }, 201)
+    })
+    mount()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Request access' }))
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    expect(screen.getAllByRole('link', { name: 'Back to Artifacts' }).length).toBeGreaterThan(1)
+    expect(screen.queryByRole('button', { name: 'Request access' })).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('tells a declined requester when they can ask again', async () => {
+    handlers.set(MINE, () =>
+      json({
+        state: 'declined',
+        request: null,
+        reader_url: null,
+        context: { owner_name: 'Olga Owner', recipient: 'owner', updated_at: null },
+      }),
+    )
+    mount()
+    expect(
+      await screen.findByRole('heading', { name: 'Your request was declined' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('You can ask again in a few days.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Request access' })).toBeNull()
   })
 
   it('counts typed characters and sends the message, then shows the pending state', async () => {
@@ -140,31 +167,8 @@ describe('ArtifactsAccessPage', () => {
     await user.type(await screen.findByLabelText('Message to the owner (optional)'), 'please')
     expect(screen.getByText('6 / 1000')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Request access' }))
-    expect(
-      await screen.findByText(`Request sent on ${requestedOn('2026-10-05T10:00:00Z')}.`),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Request access' })).toBeNull()
-  })
-
-  it('renders the pending state', async () => {
-    handlers.set(MINE, () =>
-      json({
-        state: 'pending',
-        request: { id: 'r1', created_at: '2026-10-01T10:00:00Z' },
-        reader_url: null,
-      }),
-    )
-    mount()
-    expect(
-      await screen.findByText(`Request sent on ${requestedOn('2026-10-01T10:00:00Z')}.`),
-    ).toBeInTheDocument()
-  })
-
-  it('renders the declined state', async () => {
-    handlers.set(MINE, () => json({ state: 'declined', request: null, reader_url: null }))
-    mount()
-    expect(await screen.findByText('Your request was declined.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Request access' })).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Request access' })).toBeNull())
+    expect(screen.queryByRole('textbox')).toBeNull()
   })
 
   it('opens the reader URL when the caller already has access', async () => {
@@ -186,7 +190,11 @@ describe('ArtifactsAccessPage', () => {
       json({ state: 'has_access', request: null, reader_url: 'https://reader.example.com/p/abc' }),
     )
     mount()
-    expect(await screen.findByText('Could not load this page. Try again.')).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        /You already have access, but opening the artifact brought you back here\./,
+      ),
+    ).toBeInTheDocument()
     expect(go).not.toHaveBeenCalled()
   })
 
@@ -206,7 +214,7 @@ describe('ArtifactsAccessPage', () => {
   it('shows the not-found view on 404 without any artifact details', async () => {
     handlers.set(MINE, () => json({ detail: { error: 'not_found' } }, 404))
     mount()
-    expect(await screen.findByText('This page could not be found.')).toBeInTheDocument()
+    expect(await screen.findByText(CUT_LINK_HINT, { exact: false })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'You need access to this artifact.' })).toBeNull()
   })
 

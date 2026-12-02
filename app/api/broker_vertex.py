@@ -20,7 +20,7 @@ Everything here is pure string work so it unit-tests without HTTP fixtures:
 - :class:`VertexTarget` rebuilds the outbound path from the captured groups,
   never re-emitting the raw string.
 - :func:`messages_to_vertex` / :func:`count_tokens_to_vertex` rewrite plain
-  Anthropic Messages calls (the kai-agent engine, any Messages-format
+  Anthropic Messages calls (any Messages-format
   client) into the Vertex shape, so those callers need no change.
 
 Project/location are validated by equality against instance config in
@@ -114,19 +114,6 @@ def validate_vertex_target(target: VertexTarget, project_id: str, region: str) -
     return None
 
 
-# ``anthropic-beta`` values the Vertex endpoint recognizes, mapped to the
-# spelling Vertex wants (identity for most; ``advanced-tool-use`` is served
-# under its earlier ``tool-search-tool`` name there). Vertex VALIDATES this
-# header and 400s the whole request on any value it does not know — the
-# first-party API just ignores unknowns — so pass-through is not an option:
-# the kai-agent engine's SDK speaks first-party and sends betas like
-# ``advisor-tool-2026-03-01`` that only api.anthropic.com understands, which
-# is exactly how the first Vertex chat turn on a real deployment died.
-# Default-deny keeps that failure mode dead for betas that do not exist yet:
-# an unknown value degrades one optional feature instead of 400-ing every
-# turn. Seeded from the community-maintained map LiteLLM ships for its own
-# Vertex passthrough (litellm/anthropic_beta_headers_config.json, vertex_ai
-# section, checked 2026-08-28) — extend here when Vertex learns a new one.
 _VERTEX_BETA_VALUES: dict[str, str] = {
     "advanced-tool-use-2025-11-20": "tool-search-tool-2025-10-19",
     "compact-2026-01-12": "compact-2026-01-12",

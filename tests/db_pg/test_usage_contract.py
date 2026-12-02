@@ -608,6 +608,15 @@ def test_activity_token_groups_price_each_session_on_its_start_day(usage_repo):
     ]
     assert {g[0] for g in _groups(repo, since, None)} == {"uid-erin", "uid-olaf"}
     assert repo.activity_token_groups(since, []) == []
+    until = sorted((g["session"], g["day"]) for g in repo.activity_token_groups(since, ["uid-erin"], start.date()))
+    assert until == [("tg/a.jsonl", "2026-09-20"), ("tg/span.jsonl", "2026-09-15")]
+    starts = repo.adoption_session_days(since, start.date())
+    assert sorted((r["user_id"] or "", r["username"], r["day"], r["sessions"], r["input"]) for r in starts) == [
+        ("", "erin", "2026-09-20", 1, 7),
+        ("uid-erin", "erin", "2026-09-20", 1, 10),
+        ("uid-olaf", "olaf", "2026-09-20", 1, 5),
+    ]
+    assert repo.adoption_session_days(since, start.date() - timedelta(days=1)) == []
 
 
 def test_tokens_top_sessions_orders_by_total(usage_repo):
@@ -2943,9 +2952,9 @@ def test_a_session_counts_on_every_day_from_start_to_end(usage_repo):
     row = repo.summary_active_days_by_user(since, user_id="u-olga")[0]
     assert (row["active_days"], row["sessions"], row["tokens"]) == (3, 1, 42)
     assert repo.summary_activity_by_day("u-olga", since) == [
-        {"day": "2026-09-01", "sessions": 1, "prompts": 0},
-        {"day": "2026-09-02", "sessions": 1, "prompts": 0},
-        {"day": "2026-09-03", "sessions": 1, "prompts": 0},
+        {"day": "2026-09-01", "sessions": 1, "prompts": 0, "tokens": 42},
+        {"day": "2026-09-02", "sessions": 1, "prompts": 0, "tokens": 0},
+        {"day": "2026-09-03", "sessions": 1, "prompts": 0, "tokens": 0},
     ]
 
 
@@ -3460,4 +3469,43 @@ def test_activity_top_skills_keeps_one_marketplace_attribution_per_skill(usage_r
         {"skill_name": "grpn:design", "invocations": 3, "distinct_users": 2, "source": "curated", "ref_id": "grpn"},
         {"skill_name": "split", "invocations": 2, "distinct_users": 1, "source": None, "ref_id": None},
         {"skill_name": "flea:xlsx-by-al", "invocations": 1, "distinct_users": 1, "source": "flea", "ref_id": None},
+    ]
+
+
+def test_summary_mcp_clients_counts_tool_calls_by_client(usage_repo):
+    import json
+
+    repo, conn, backend = usage_repo
+    now = datetime.now(UTC)
+    rows = [
+        ("m1", now, "u1", "mcp.tool_call", {"tool": "whoami", "client": "claude_code"}, "success"),
+        ("m2", now, "u2", "mcp.tool_call", {"tool": "query", "client": "claude_code"}, "error:tool_error"),
+        ("m3", now, "u1", "mcp.tool_call", {"tool": "query", "client": "cursor"}, "success"),
+        ("m4", now, "u1", "mcp.tool_call", {"tool": "query"}, "success"),
+        ("m5", now - timedelta(days=3), "u1", "mcp.tool_call", {"tool": "query", "client": "cursor"}, "success"),
+        ("m6", now, "u1", "query.local", {"client": "claude_code"}, "success"),
+    ]
+    keys = ("id", "ts", "user_id", "action", "params", "result")
+    if backend == "duckdb":
+        for row in rows:
+            values = dict(zip(keys, row), params=json.dumps(row[4]))
+            conn.execute(
+                "INSERT INTO audit_log (id, timestamp, user_id, action, params, result) VALUES (?, ?, ?, ?, ?, ?)",
+                [values[k] for k in keys],
+            )
+    else:
+        with repo._engine.begin() as c:
+            for row in rows:
+                c.execute(
+                    sa.text(
+                        "INSERT INTO audit_log (id, timestamp, user_id, action, params, result) "
+                        "VALUES (:id, :ts, :user_id, :action, CAST(:params AS JSONB), :result)"
+                    ),
+                    dict(zip(keys, row), params=json.dumps(row[4])),
+                )
+
+    assert repo.summary_mcp_clients(now - timedelta(days=1)) == [
+        {"client": "claude_code", "tool_calls": 2, "users": 2, "failed": 1},
+        {"client": "cursor", "tool_calls": 1, "users": 1, "failed": 0},
+        {"client": None, "tool_calls": 1, "users": 1, "failed": 0},
     ]

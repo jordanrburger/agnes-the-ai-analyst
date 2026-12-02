@@ -1,8 +1,16 @@
-import { ActivityList, dateTime, FactList, Note, type Fact, type StatusTone } from '../../patterns'
+import {
+  ActivityList,
+  formatTimestamp,
+  FactList,
+  Note,
+  type Fact,
+  type StatusTone,
+} from '../../patterns'
 import type { ActivityRowItem } from '../../patterns/ActivityList'
 import { SectionCard } from '../../patterns/SectionCard'
 import { STATUS_WORDS } from '../../patterns/statusWords'
-import { budgetText, milestoneText, progressText, runElapsed, runMark, stepMark } from './runs'
+import type { StepTitles } from './present'
+import { costFact, milestoneText, progressText, runElapsed, runMark, stepMark } from './runs'
 import type { RunActivity, RunConsole as RunConsoleData, WorkflowRun } from './types'
 import { useNow } from './useNow'
 
@@ -33,44 +41,44 @@ function countsByWord(counts: Record<string, number>): [string, number][] {
   return [...out]
 }
 
-export function RunConsoleView({ data, run }: { data: RunConsoleData; run: WorkflowRun }) {
+export function RunProgressView({ data, run }: { data: RunConsoleData; run: WorkflowRun }) {
   const now = useNow()
   const elapsed = runElapsed(run, now)
   const facts: Fact[] = [
     { label: 'Time', value: elapsed },
-    { label: 'Budget', value: budgetText(data.budget) },
+    { label: 'Cost', value: costFact(data.cost) },
     ...countsByWord(data.progress.counts).map(([label, count]) => ({
       label,
       value: String(count),
     })),
   ]
+  return (
+    <SectionCard
+      id="workflow-run-progress"
+      title="Progress"
+      description={progressText(data.progress, elapsed)}
+    >
+      <FactList facts={facts} layout="properties" label="About this run's progress" />
+    </SectionCard>
+  )
+}
+
+export function RunActivityView({ data, titles }: { data: RunConsoleData; titles?: StepTitles }) {
+  const now = useNow()
   const items: ActivityRowItem[] = data.activity.map((entry, index) => ({
     id: `${index}-${entry.kind}-${entry.at}`,
     tone: toneOf(entry),
-    title: milestoneText(entry),
-    when: dateTime(entry.at, now),
+    title: milestoneText(entry, titles),
+    when: formatTimestamp(entry.at, { now }),
   }))
   return (
-    <>
-      <SectionCard
-        id="workflow-run-progress"
-        title="Progress"
-        description={progressText(data.progress, elapsed)}
-      >
-        <FactList facts={facts} layout="properties" label="About this run's progress" />
-      </SectionCard>
-      <SectionCard
-        id="workflow-run-activity"
-        title="Activity"
-        description="Recorded milestones only. Waiting and retries between them are not timed."
-      >
-        {data.activity_truncated && (
-          <Note tone="neutral" heading="Earlier milestones are not shown">
-            Only the latest {data.activity.length} milestones are listed.
-          </Note>
-        )}
-        <ActivityList label="Activity (recorded milestones)" layout="compact" items={items} />
-      </SectionCard>
-    </>
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      {data.activity_truncated && (
+        <Note tone="neutral" heading="Earlier milestones are not shown">
+          Only the latest {data.activity.length} milestones are listed.
+        </Note>
+      )}
+      <ActivityList label="Activity (recorded milestones)" layout="compact" items={items} />
+    </div>
   )
 }

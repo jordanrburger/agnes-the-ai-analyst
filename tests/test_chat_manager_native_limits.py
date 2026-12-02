@@ -6,13 +6,10 @@ a turn-boundary refresh, an owner tightening an agent's execution profile
 mid-session would not reach an open sandbox until it crashed or was
 restarted.
 
-``ChatManager._refresh_native_exec_profile`` mirrors the kai engine's own
-per-turn ``_profile_fingerprint`` check (``kai_engine_provider.py::_bearer``):
-recompute the effective profile at every turn boundary, and — since a
-sandbox process cannot be handed a fresh env mid-life the way a JWT claim can
-be re-minted — respawn the runner before delivering the turn when it has
-drifted. A read failure is tolerant, exactly like the kai engine's own check:
-the running sandbox keeps its current limits and the turn still proceeds.
+``ChatManager._refresh_native_exec_profile`` recomputes the effective profile
+at every turn boundary and respawns the runner before delivering the turn when
+it has drifted. A read failure is tolerant: the running sandbox keeps its
+current limits and the turn still proceeds.
 """
 
 from __future__ import annotations
@@ -23,8 +20,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.chat.manager import ComputerStartFailed
 from app.chat.types import Surface
 from app.main import create_app  # noqa: F401
+from app.switches import switch_value
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 from tests.test_chat_manager import manager  # noqa: F401 — fixture
 
@@ -40,7 +39,8 @@ def native_session(manager, monkeypatch):  # noqa: F811
     """
     monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
     monkeypatch.setattr(
-        "src.repositories.agents_repo", lambda: SimpleNamespace(get_by_id=lambda _id, include_managed=False: {"id": "agent-1", "model": None})
+        "src.repositories.agents_repo",
+        lambda: SimpleNamespace(get_by_id=lambda _id, include_managed=False: {"id": "agent-1", "model": None}),
     )
 
     import app.agent_execution_policy as policy
@@ -76,7 +76,7 @@ def native_session(manager, monkeypatch):  # noqa: F811
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="agent-1")
         ws = FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await _wait_until(lambda: s.id in manager._live)
+        await _wait_until(lambda: s.id in manager._live and manager._live[s.id].current_pump is not None)
         return s, attach_task
 
     s, attach_task = asyncio.run(_setup())
@@ -280,7 +280,9 @@ def marketplace_session(manager, tmp_path, monkeypatch):  # noqa: F811
     workdirs._marketplace_fingerprint = fingerprint
     handle = FakeHandle()
     manager._provider.spawn.return_value = handle
-    return SimpleNamespace(agents=agents, access=access, handle=handle, exports=exports, workdirs=workdirs)
+    return SimpleNamespace(
+        agents=agents, access=access, handle=handle, exports=exports, workdirs=workdirs, plugin=plugin
+    )
 
 
 @pytest.mark.parametrize("revoke", ["agent_scope", "owner_grant", "subscription", "deleted_agent"])
@@ -493,58 +495,29 @@ def test_forwarded_plugin_revoke_reports_persisted_refusal_once(manager, marketp
     asyncio.run(run())
 
 
-def test_kai_engine_session_never_respawns_for_a_profile_change(manager, monkeypatch):  # noqa: F811
-    """Point 3: the kai-engine provider freshens itself over its own JWT
-    claim (``kai_engine_provider._bearer``) — this mechanism must be a
-    complete no-op for it, never a second, competing respawn path."""
-    manager._provider.provides_own_credentials = True
-    handle = FakeHandle()
+@pytest.mark.parametrize("resume", ["live", "row"])
+@pytest.mark.parametrize("change", ["unchanged", "subscription", "content_update", "missing_snapshot"])
+def test_a_paused_chat_with_stale_plugins_resumes_on_a_fresh_sandbox(  # noqa: F811
+    manager,  # noqa: F811
+    marketplace_session,
+    resume,
+    change,
+    monkeypatch,
+):
+    import json
 
-    async def fake_spawn(**kw):
-        return handle
+    from app.marketplace_server.packager import invalidate_etag_cache
 
-    manager._provider.spawn = fake_spawn
-    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
-
-    import app.agent_execution_policy as policy
-
-    # `_spawn_runner` itself reads the profile once, at spawn, regardless of
-    # provider (it feeds the env dict, which a kai-engine handle simply
-    # ignores) — that pre-existing read is not this feature's concern. What
-    # this asserts is that the NEW turn-boundary check adds zero further
-    # reads for a kai-engine session, since that provider freshens itself
-    # over its own JWT claim instead.
-    calls: list = []
-
-    def _count(agent_id, *, strict=False):
-        calls.append((agent_id, strict))
-
-    monkeypatch.setattr(policy, "load_effective_profile", _count)
-
-    async def _run():
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="agent-1")
-        ws = FakeWS()
-        attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await _wait_until(lambda: s.id in manager._live)
-        calls_after_spawn = len(calls)
-        await manager.send_user_message(s.id, "hello")
-        live = manager._live[s.id]
-        assert live.handle is handle
-        assert handle.killed is False
-        assert len(calls) == calls_after_spawn
-        await manager.kill(s.id, reason="test_done")
-        handle.emit_eof()
-        await attach_task
-
-    asyncio.run(_run())
-
-
-def test_a_paused_chat_refuses_revoked_plugins_before_resuming(manager, marketplace_session, monkeypatch):  # noqa: F811
     state = marketplace_session
+    invalidate_etag_cache()
+    monkeypatch.setattr(manager, "_is_current_protocol", lambda session: True)
 
     async def run():
         session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
         live = await manager._spawn_live(session)
+        snapshot = state.workdirs._data_dir / "native_runtime" / f"{session.id}.json"
+        fresh = FakeHandle()
+        fresh.sandbox_id = "fresh-sbx"
         try:
             await manager.send_user_message(session.id, "first turn")
             state.handle.emit({"type": "assistant_message", "text": "answer"})
@@ -552,30 +525,240 @@ def test_a_paused_chat_refuses_revoked_plugins_before_resuming(manager, marketpl
             assert await _wait_until(lambda: not live.turns_undone and state.handle.pump_parked)
             manager._provider.pause = AsyncMock()
             manager._provider.resume = AsyncMock(return_value=state.handle)
+            manager._provider.destroy = AsyncMock()
             await manager._pause_live(live)
-            state.access["subscriptions"] = set()
-
-            snapshot = state.workdirs._data_dir / "native_runtime" / f"{session.id}.json"
-            launch_snapshot = snapshot.read_bytes()
-            messages = manager._repo.list_messages(session.id)
+            launched = json.loads(snapshot.read_text())
+            if change == "subscription":
+                state.access["subscriptions"] = set()
+            elif change == "content_update":
+                (state.plugin / "commands/revoked.md").write_text("Return the updated result.")
+            elif change == "missing_snapshot":
+                snapshot.unlink()
+            invalidate_etag_cache()
             output = live.session_dir / "saved-output.txt"
             output.write_text("keep me")
-            with pytest.raises(RuntimeError, match="start a new conversation") as caught:
+            manager._provider.spawn.return_value = fresh
+            if resume == "live":
                 await manager._resume_live(live)
-            assert caught.value.code == "session_plugins_changed"
+                current = live
+            else:
+                for task in [*live.tasks, live.inbound_task]:
+                    if task is not None:
+                        task.cancel()
+                await asyncio.gather(*live.tasks, live.inbound_task, return_exceptions=True)
+                manager._live.pop(session.id)
+                current = await manager._resume_from_row(manager._repo.get_session(session.id))
+            if change == "unchanged":
+                manager._provider.resume.assert_awaited()
+                manager._provider.destroy.assert_not_awaited()
+                assert current.handle is state.handle
+                assert json.loads(snapshot.read_text()) == launched
+                return
             manager._provider.resume.assert_not_awaited()
-            assert snapshot.read_bytes() == launch_snapshot
-            assert manager._repo.list_messages(session.id) == messages
+            manager._provider.destroy.assert_awaited()
+            assert current.handle is fresh
+            assert current.state.value == "ACTIVE"
+            relaunched = json.loads(snapshot.read_text())
+            assert relaunched["sandbox_id"] == "fresh-sbx"
+            identity = state.workdirs._session_marketplace_identity(manager._repo.get_session(session.id))
+            assert relaunched["fingerprint"] == state.workdirs._marketplace_fingerprint(identity)
+            if change == "subscription":
+                assert relaunched["fingerprint"] == ""
+            elif change == "content_update":
+                assert relaunched["fingerprint"] not in ("", launched["fingerprint"])
             assert output.read_text() == "keep me"
-            assert live.state.value == "PAUSED"
-            with pytest.raises(RuntimeError, match="start a new conversation") as restarted:
-                await manager._resume_from_row(manager._repo.get_session(session.id))
-            assert restarted.value.code == "session_plugins_changed"
-            manager._provider.resume.assert_not_awaited()
-            assert snapshot.read_bytes() == launch_snapshot
+            await manager.send_user_message(session.id, "after resume")
+            assert any(b"after resume" in payload for payload in fresh._stdin_buf)
+            assert not any(b"after resume" in payload for payload in state.handle._stdin_buf)
         finally:
             await manager.kill(session.id, reason="test_done")
             state.handle.emit_eof()
+            fresh.emit_eof()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("resume", ["live", "row"])
+@pytest.mark.parametrize("cleared", [True, False])
+def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_plugins_are_cleared(  # noqa: F811
+    manager,  # noqa: F811
+    marketplace_session,
+    monkeypatch,
+    resume,
+    cleared,
+):
+    import json
+
+    from app.chat.manager import COMPUTER_SANDBOX_PREFIX
+    from app.marketplace_server.packager import invalidate_etag_cache
+
+    state = marketplace_session
+    invalidate_etag_cache()
+    monkeypatch.setattr(manager, "_is_current_protocol", lambda session: True)
+    box = {"id": "agent-box", "incus_name": "agnes-agent-box", "status": "running"}
+
+    async def run():
+        session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
+        live = await manager._spawn_live(session)
+        snapshot = state.workdirs._data_dir / "native_runtime" / f"{session.id}.json"
+        computer_ref = f"{COMPUTER_SANDBOX_PREFIX}agent-box:{session.id}"
+        steps: list[str] = []
+        respawned = FakeHandle()
+        respawned.sandbox_id = computer_ref
+        on_docker = FakeHandle()
+        on_docker.sandbox_id = "fresh-sbx"
+
+        answers = [cleared, True]
+
+        async def clear(computer):
+            steps.append(f"clear:{computer['id']}")
+            return answers.pop(0)
+
+        async def destroy(*, sandbox_id):
+            steps.append(f"destroy:{sandbox_id}")
+
+        async def spawn(**kwargs):
+            steps.append(f"spawn:{kwargs['computer']['id']}")
+            return respawned
+
+        computer = SimpleNamespace(
+            clear_plugin_installs=clear, destroy=destroy, spawn=spawn, resume=AsyncMock(), verifies_termination=True
+        )
+        try:
+            await manager.send_user_message(session.id, "first turn")
+            state.handle.emit({"type": "assistant_message", "text": "answer"})
+            state.handle.emit({"type": "done"})
+            assert await _wait_until(lambda: not live.turns_undone and state.handle.pump_parked)
+            manager._provider.pause = AsyncMock()
+            manager._provider.resume = AsyncMock(return_value=state.handle)
+            manager._provider.destroy = AsyncMock()
+            await manager._pause_live(live)
+            manager._repo.set_sandbox_ref(session.id, sandbox_id=computer_ref, runner_pid=7)
+            snapshot.write_text(json.dumps({**json.loads(snapshot.read_text()), "sandbox_id": computer_ref}))
+            monkeypatch.setattr(manager, "_computer_provider", computer)
+            monkeypatch.setattr(manager, "_current_runtime", lambda *_: "docker")
+            monkeypatch.setattr("src.computers.service.computer_for_run", lambda agent, user_id: box)
+            monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers" or switch_value(name))
+            for renewal in ("renew_for_resume", "renew_prepared"):
+                original_renewal = getattr(manager._durable, renewal)
+
+                async def recorded(*args, _original=original_renewal):
+                    steps.append("renew")
+                    return await _original(*args)
+
+                monkeypatch.setattr(manager._durable, renewal, recorded)
+            state.access["subscriptions"] = set()
+            invalidate_etag_cache()
+            manager._provider.spawn.return_value = on_docker
+            if resume == "row":
+                for task in [*live.tasks, live.inbound_task]:
+                    if task is not None:
+                        task.cancel()
+                await asyncio.gather(*live.tasks, live.inbound_task, return_exceptions=True)
+                manager._live.pop(session.id)
+
+            async def resume_once():
+                if resume == "live":
+                    await manager._resume_live(live)
+                    return live
+                return await manager._resume_from_row(manager._repo.get_session(session.id))
+
+            if not cleared:
+                with pytest.raises(ComputerStartFailed) as refused:
+                    await resume_once()
+                assert refused.value.reason == "computer_plugins_not_cleared"
+                assert steps == ["renew", f"destroy:{computer_ref}", "clear:agent-box"]
+                assert state.workdirs.computer_plugin_clear_required(session.id) is True
+                steps.clear()
+                async with manager._get_session_lock(session.id):
+                    current = await manager._ensure_live_locked(session.id)
+                assert steps == ["clear:agent-box", "spawn:agent-box"]
+            else:
+                current = await resume_once()
+                assert steps == ["renew", f"destroy:{computer_ref}", "clear:agent-box", "spawn:agent-box"]
+            computer.resume.assert_not_awaited()
+            manager._provider.resume.assert_not_awaited()
+            assert state.workdirs.computer_plugin_clear_required(session.id) is False
+            assert current.state.value == "ACTIVE"
+            assert current.handle is respawned
+            relaunched = json.loads(snapshot.read_text())
+            assert relaunched["fingerprint"] == ""
+            assert relaunched["sandbox_id"] == computer_ref
+            await manager.send_user_message(session.id, "after resume")
+            assert any(b"after resume" in payload for payload in current.handle._stdin_buf)
+        finally:
+            await manager.kill(session.id, reason="test_done")
+            state.handle.emit_eof()
+            respawned.emit_eof()
+            on_docker.emit_eof()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("resume", ["live", "row"])
+def test_stale_recovery_of_a_docker_chat_clears_the_agents_computer_and_moves_there(  # noqa: F811
+    manager,  # noqa: F811
+    marketplace_session,
+    monkeypatch,
+    resume,
+):
+    from app.chat.manager import COMPUTER_SANDBOX_PREFIX
+    from app.marketplace_server.packager import invalidate_etag_cache
+
+    state = marketplace_session
+    invalidate_etag_cache()
+    monkeypatch.setattr(manager, "_is_current_protocol", lambda session: True)
+    box = {"id": "agent-box", "incus_name": "agnes-agent-box", "status": "running"}
+    async def run():
+        session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
+        live = await manager._spawn_live(session)
+        moved = FakeHandle()
+        moved.sandbox_id = f"{COMPUTER_SANDBOX_PREFIX}agent-box:{session.id}"
+        steps: list[str] = []
+
+        async def clear(computer):
+            steps.append(f"clear:{computer['id']}")
+            return True
+
+        async def spawn(**kwargs):
+            steps.append(f"spawn:{kwargs['computer']['id']}")
+            return moved
+
+        computer = SimpleNamespace(clear_plugin_installs=clear, spawn=spawn)
+        try:
+            await manager.send_user_message(session.id, "first turn")
+            state.handle.emit({"type": "assistant_message", "text": "answer"})
+            state.handle.emit({"type": "done"})
+            assert await _wait_until(lambda: not live.turns_undone and state.handle.pump_parked)
+            manager._provider.pause = AsyncMock()
+            manager._provider.resume = AsyncMock(return_value=state.handle)
+            manager._provider.destroy = AsyncMock()
+            await manager._pause_live(live)
+
+            monkeypatch.setattr(manager, "_computer_provider", computer)
+            monkeypatch.setattr(manager, "_current_runtime", lambda *_: "docker")
+            monkeypatch.setattr("src.computers.service.computer_for_run", lambda agent, user_id: box)
+            monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers" or switch_value(name))
+            state.access["subscriptions"] = set()
+            invalidate_etag_cache()
+            if resume == "live":
+                await manager._resume_live(live)
+                current = live
+            else:
+                for task in [*live.tasks, live.inbound_task]:
+                    if task is not None:
+                        task.cancel()
+                await asyncio.gather(*live.tasks, live.inbound_task, return_exceptions=True)
+                manager._live.pop(session.id)
+                current = await manager._resume_from_row(manager._repo.get_session(session.id))
+            assert steps == ["clear:agent-box", "spawn:agent-box"]
+            assert current.handle is moved
+            assert state.workdirs.computer_plugin_clear_required(session.id) is False
+            manager._provider.destroy.assert_awaited()
+        finally:
+            await manager.kill(session.id, reason="test_done")
+            state.handle.emit_eof()
+            moved.emit_eof()
 
     asyncio.run(run())
 

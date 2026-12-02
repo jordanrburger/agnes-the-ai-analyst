@@ -207,12 +207,16 @@ public final class ChatModel: ObservableObject {
     runnerFactory: @escaping @Sendable () -> any ChatSessionRunning = { ChatSessionRunner() },
     cli: any AgnesCLIProviding = AgnesCLIClient(),
     executableLocator: @escaping () -> Result<URL, ExecutableLocationError> =
-      ChatModel.defaultExecutableLocator
+      ChatModel.defaultExecutableLocator,
+    profiles: CLIProfileSelection = .shared
   ) {
     self.runnerFactory = runnerFactory
     self.cli = cli
     self.executableLocator = executableLocator
+    self.profiles = profiles
   }
+
+  private let profiles: CLIProfileSelection
 
   /// A non-empty invalid override is an error, never a silent
   /// fallthrough to whatever else happens to be on `PATH`.
@@ -999,7 +1003,7 @@ public final class ChatModel: ObservableObject {
 
     let launch = ChatLaunch(
       executable: executable,
-      arguments: arguments,
+      arguments: CLIProfileSelection.bound(arguments, to: profiles.current),
       environment: [
         "NO_COLOR": "1",
         // Rules out the once-per-24h update probe that can precede HELLO.

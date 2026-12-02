@@ -1,33 +1,28 @@
 import AgnesCore
+import AppKit
 import SwiftUI
 
 struct ArtifactsView: View {
   @ObservedObject var model: ArtifactsModel
+  @ObservedObject var home: ArtifactsHomeModel
+  @ObservedObject var reader: ArtifactReaderModel
+  @ObservedObject var comments: ReaderCommentsModel
   @ObservedObject var app: AppModel
   @ObservedObject var account: AccountModel
 
-  private static let hiddenPickerLabel = ""
-
-  private var executable: URL? { app.executableURL }
-
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: AgnesTheme.spacing) {
-        header
-        if !model.isEmptyCollection, model.listState != .needsUpdate, model.listState != .unavailable {
-          toolbar
-        }
-        content
+    Group {
+      if reader.isOpen {
+        ArtifactReaderView(
+          reader: reader, comments: comments, account: account, executable: app.executableURL,
+          onDetails: { id, title, watched in presentDetails(id: id, title: title, watched: watched) })
+      } else {
+        ArtifactsHomeView(
+          home: home, reader: reader, account: account,
+          onDetails: { id, title, watched in presentDetails(id: id, title: title, watched: watched) })
       }
-      .frame(maxWidth: 1220, alignment: .leading)
-      .padding(28)
-      .frame(maxWidth: .infinity)
     }
     .background(AgnesTheme.canvas)
-    .task(id: executable) {
-      guard let executable else { return }
-      await model.ensureLoaded(executable: executable)
-    }
     .sheet(
       isPresented: Binding(
         get: { model.presentedRow != nil },
@@ -41,128 +36,419 @@ struct ArtifactsView: View {
     }
   }
 
-  private var header: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      HStack(alignment: .firstTextBaseline) {
-        Text(Vocabulary.railArtifacts)
-          .font(AgnesTheme.pageTitleFont)
-          .foregroundStyle(AgnesTheme.text)
-        Spacer(minLength: 0)
-        Button {
-          WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.artifactsNew)
-        } label: {
-          HStack(spacing: 4) {
-            Text(Vocabulary.artifactsNewArtifact)
-            Image(systemName: "arrow.up.forward.square")
-          }
-        }
-        .buttonStyle(AgnesSecondaryButtonStyle())
-        .help(Vocabulary.opensInYourBrowser)
+  private func presentDetails(id: String, title: String, watched: Bool?) {
+    guard let executable = app.executableURL else { return }
+    Task {
+      await model.present(
+        ArtifactRow(id: id, title: title, isWatched: watched ?? false), executable: executable,
+        checkingWatch: watched == nil)
+    }
+  }
+}
+
+struct ArtifactsHomeView: View {
+  @ObservedObject var home: ArtifactsHomeModel
+  @ObservedObject var reader: ArtifactReaderModel
+  @ObservedObject var account: AccountModel
+  let onDetails: (String, String, Bool?) -> Void
+
+  @State private var showsAllSpaces = false
+  @State private var selectedID: String?
+  @State private var gridWidth: CGFloat = 900
+  @FocusState private var searchFocused: Bool
+  @FocusState private var gridFocused: Bool
+
+  static let cardMinimum: CGFloat = 240
+  static let cardSpacing: CGFloat = 16
+  private static let hiddenPickerLabel = ""
+
+  private var client: AgnesRESTClient? { home.client() }
+
+  var body: some View {
+    Group {
+      if showsAllSpaces {
+        AllSpacesView(home: home, reader: reader, account: account) { showsAllSpaces = false }
+      } else {
+        main
       }
+    }
+    .task(id: HomeLoadKey(account: account.activeAccount, resets: home.resets)) {
+      showsAllSpaces = false
+      await home.ensureLoaded()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+      Task { await home.ensureLoaded() }
+    }
+  }
+
+  private var main: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: AgnesTheme.sectionSpacing) {
+        header
+        toolbar
+        if !home.query.filters.isEmpty { activeFilters }
+        if home.showsShelves {
+          if !home.recent.isEmpty { continueReading }
+          if home.spacesEnabled, !home.spaces.isEmpty { spacesShelf }
+        }
+        content
+      }
+      .frame(maxWidth: 1320, alignment: .leading)
+      .padding(28)
+      .frame(maxWidth: .infinity)
+    }
+    .background(AgnesTheme.canvas)
+    .background {
+      Button(Self.hiddenPickerLabel) { searchFocused = true }
+        .keyboardShortcut("f", modifiers: .command)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+  }
+
+  private var header: some View {
+    HStack(alignment: .firstTextBaseline) {
+      Text(Vocabulary.railArtifacts)
+        .font(AgnesTheme.pageTitleFont)
+        .foregroundStyle(AgnesTheme.text)
+      if home.isRefreshing { ProgressView().controlSize(.small) }
+      Spacer(minLength: 0)
+      Button {
+        WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.artifactsNew)
+      } label: {
+        HStack(spacing: 4) {
+          Text(Vocabulary.artifactsNewArtifact)
+          Image(systemName: "arrow.up.forward.square")
+        }
+      }
+      .buttonStyle(AgnesSecondaryButtonStyle())
+      .help(Vocabulary.opensInYourBrowser)
+    }
+  }
+
+  private var toolbar: some View {
+    VStack(alignment: .leading, spacing: 12) {
       Picker(
         Self.hiddenPickerLabel,
         selection: Binding(
-          get: { model.view },
-          set: { next in
-            guard let executable else { return }
-            Task { await model.setView(next, executable: executable) }
-          })
+          get: { home.query.scope },
+          set: { next in Task { await home.setScope(next) } })
       ) {
-        ForEach(ArtifactView.allCases) { view in
-          Text(viewTitle(view)).tag(view)
+        ForEach(RemoteArtifactScope.allCases) { scope in
+          Text(scope.title).tag(scope)
         }
       }
       .pickerStyle(.segmented)
       .labelsHidden()
       .frame(maxWidth: 560)
       .accessibilityLabel(Vocabulary.artifactsViewsLabel)
+      HStack(spacing: AgnesTheme.compactSpacing) {
+        TextField(Vocabulary.artifactsSearchPlaceholder, text: $home.searchTerm)
+          .textFieldStyle(.roundedBorder)
+          .frame(maxWidth: 300)
+          .focused($searchFocused)
+          .onChange(of: home.searchTerm) { _, _ in home.searchTermChanged() }
+        filtersMenu
+        Picker(
+          Vocabulary.artifactsSortLabel,
+          selection: Binding(
+            get: { home.query.effectiveSort },
+            set: { next in Task { await home.setSort(next) } })
+        ) {
+          ForEach(home.query.searching ? RemoteArtifactSort.allCases : RemoteArtifactSort.browsing) { sort in
+            Text(sort.title).tag(sort)
+          }
+        }
+        .pickerStyle(.menu)
+        .fixedSize()
+        Spacer(minLength: 0)
+        Picker(Vocabulary.artifactsLayoutLabel, selection: $home.layout) {
+          Image(systemName: "square.grid.2x2").tag(ArtifactsHomeLayout.grid)
+            .help(Vocabulary.artifactsLayoutGrid)
+          Image(systemName: "list.bullet").tag(ArtifactsHomeLayout.list)
+            .help(Vocabulary.artifactsLayoutList)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .accessibilityLabel(Vocabulary.artifactsLayoutLabel)
+      }
     }
   }
 
-  private func viewTitle(_ view: ArtifactView) -> String {
-    guard let count = model.viewCounts[view] else { return view.title }
-    return "\(view.title) (\(count))"
+  private var filterKinds: [RemoteFilterKind] {
+    RemoteFilterKind.allCases.filter { $0 != .space || home.spacesEnabled }
   }
 
-  private var toolbar: some View {
-    HStack(spacing: AgnesTheme.compactSpacing) {
-      TextField(Vocabulary.artifactsSearchPlaceholder, text: $model.searchTerm)
-        .textFieldStyle(.roundedBorder)
-        .frame(maxWidth: 280)
-        .onChange(of: model.searchTerm) { _, _ in
-          guard let executable else { return }
-          model.searchTermChanged(executable: executable)
-        }
-      Picker(
-        Vocabulary.artifactsStatusLabel,
-        selection: Binding(
-          get: { model.status },
-          set: { next in
-            guard let executable else { return }
-            Task { await model.setStatus(next, executable: executable) }
-          })
-      ) {
-        ForEach(ArtifactStatusFilter.allCases) { status in
-          Text(status.title).tag(status)
+  private var filtersMenu: some View {
+    Menu {
+      ForEach(filterKinds) { kind in
+        Menu(kind.title) {
+          Button(Vocabulary.artifactsFilterAny) { Task { await home.setFilter(kind, nil) } }
+          Divider()
+          ForEach(home.choices(kind)) { choice in
+            Button {
+              Task { await home.setFilter(kind, RemoteFilterValue(id: choice.id, title: choice.title)) }
+            } label: {
+              if home.query.filters[kind]?.id == choice.id {
+                Label(choiceTitle(choice), systemImage: "checkmark")
+              } else {
+                Text(choiceTitle(choice))
+              }
+            }
+          }
         }
       }
-      .pickerStyle(.menu)
-      .fixedSize()
-      Picker(
-        Vocabulary.artifactsSortLabel,
-        selection: Binding(
-          get: { model.sort },
-          set: { next in
-            guard let executable else { return }
-            Task { await model.setSort(next, executable: executable) }
-          })
-      ) {
-        ForEach(ArtifactSort.allCases) { sort in
-          Text(sort.title).tag(sort)
+    } label: {
+      Label(
+        home.query.filters.isEmpty
+          ? Vocabulary.artifactsFilters : "\(Vocabulary.artifactsFilters) (\(home.query.filters.count))",
+        systemImage: "line.3.horizontal.decrease.circle")
+    }
+    .fixedSize()
+  }
+
+  private static func chipTitle(_ kind: String, _ value: String) -> String {
+    kind + ": " + value
+  }
+
+  private func choiceTitle(_ choice: RemoteFacetChoice) -> String {
+    guard let count = choice.count else { return choice.title }
+    return "\(choice.title) (\(count))"
+  }
+
+  private var activeFilters: some View {
+    HStack(spacing: 6) {
+      ForEach(home.query.filters.chosen) { kind in
+        if let value = home.query.filters[kind] {
+          Button {
+            Task { await home.setFilter(kind, nil) }
+          } label: {
+            HStack(spacing: 4) {
+              Text(Self.chipTitle(kind.title, value.title))
+              Image(systemName: "xmark")
+            }
+            .font(AgnesTheme.font(size: 12, weight: .medium))
+            .foregroundStyle(AgnesTheme.selectedInk)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(AgnesTheme.actionTint, in: Capsule())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(Vocabulary.artifactsRemoveFilter(kind: kind.title, value: value.title))
         }
       }
-      .pickerStyle(.menu)
-      .fixedSize()
-      if model.isLoading, model.hasLoaded {
-        ProgressView().controlSize(.small)
+      Button(Vocabulary.artifactsClearFilters) { Task { await home.clearFilters() } }
+        .buttonStyle(.link)
+        .font(AgnesTheme.metaFont)
+    }
+  }
+
+  private var continueReading: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(Vocabulary.artifactsContinueReading).agnesSectionLabel()
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 14) {
+          ForEach(home.recent) { entry in
+            RecentArtifactCard(entry: entry, client: client, onRESTError: account.handleREST) {
+              reader.open(artifactID: entry.id, title: entry.title)
+            }
+            .frame(width: 220)
+          }
+        }
+        .padding(.vertical, 2)
       }
-      Spacer(minLength: 0)
+    }
+  }
+
+  private var spacesShelf: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text(Vocabulary.artifactsSpaces).agnesSectionLabel()
+        Spacer(minLength: 0)
+        Button(Vocabulary.artifactsAllSpaces) { showsAllSpaces = true }
+          .buttonStyle(.link)
+          .font(AgnesTheme.metaFont)
+      }
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 14) {
+          ForEach(home.spaces) { space in
+            SpaceTile(row: space, client: client, onRESTError: account.handleREST) {
+              reader.open(artifactID: space.id, title: space.title)
+            }
+            .frame(width: 220)
+          }
+        }
+        .padding(.vertical, 2)
+      }
     }
   }
 
   @ViewBuilder
   private var content: some View {
-    switch model.listState {
-    case .needsUpdate:
-      notice(title: Vocabulary.desktopUpdateCLI, lede: Vocabulary.artifactsUpdateCliLede) {
-        Button(Vocabulary.artifactsOpenInBrowser) {
-          WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.artifacts)
-        }
-        .buttonStyle(AgnesSecondaryButtonStyle())
-      }
-    case .unavailable:
-      notice(title: Vocabulary.artifactsUnavailable, lede: Vocabulary.artifactsUnavailableLede) {
-        EmptyView()
-      }
-    case .failed(let error):
-      errorState(error)
+    switch home.phase {
     case .loading:
       ProgressView().frame(maxWidth: .infinity, minHeight: 240)
-    case .empty:
-      emptyState
-    case .rows:
-      if let error = model.errorMessage {
-        Text(error)
-          .font(AgnesTheme.metaFont)
-          .foregroundStyle(AgnesTheme.warnInk)
+    case .failed(let failure):
+      ArtifactsNotice(title: Vocabulary.artifactsLoadFailed, lede: failure.message) {
+        Button(Vocabulary.retryButton) { Task { await home.reload() } }
+          .buttonStyle(AgnesPrimaryButtonStyle())
       }
-      grid
+    case .loaded:
+      if home.rows.isEmpty, !home.hasMore {
+        emptyState
+      } else {
+        VStack(alignment: .leading, spacing: AgnesTheme.spacing) {
+          switch home.layout {
+          case .grid: grid
+          case .list: list
+          }
+          loadMore
+        }
+      }
     }
   }
 
-  private func notice<Actions: View>(
-    title: String, lede: String?, @ViewBuilder actions: () -> Actions
+  @ViewBuilder
+  private var emptyState: some View {
+    if home.query.narrowed {
+      ArtifactsNotice(
+        title: home.query.searching
+          ? Vocabulary.artifactsNothingMatches(term: home.query.term, place: home.query.scope.title)
+          : Vocabulary.artifactsNothingMatchesFilters(place: home.query.scope.title),
+        lede: nil
+      ) {
+        Button(Vocabulary.artifactsClearFilters) { Task { await home.clearFilters() } }
+          .buttonStyle(AgnesSecondaryButtonStyle())
+      }
+    } else {
+      ArtifactsNotice(title: home.query.scope.emptyTitle, lede: nil) {
+        if home.query.scope == .shared {
+          Button(Vocabulary.artifactsSeeAll) { Task { await home.setScope(.all) } }
+            .buttonStyle(AgnesSecondaryButtonStyle())
+        }
+      }
+    }
+  }
+
+  private var columns: Int {
+    max(1, Int((gridWidth + Self.cardSpacing) / (Self.cardMinimum + Self.cardSpacing)))
+  }
+
+  private var grid: some View {
+    LazyVGrid(
+      columns: [GridItem(.adaptive(minimum: Self.cardMinimum, maximum: 380), spacing: Self.cardSpacing)],
+      spacing: Self.cardSpacing
+    ) {
+      ForEach(home.rows) { row in
+        ArtifactCoverCard(
+          row: row, changed: home.changedIDs.contains(row.id), selected: gridFocused && selectedID == row.id,
+          client: client, onRESTError: account.handleREST
+        ) {
+          selectedID = row.id
+          open(row)
+        }
+        .contextMenu { rowMenu(row) }
+      }
+    }
+    .background {
+      GeometryReader { proxy in
+        Color.clear
+          .onAppear { gridWidth = proxy.size.width }
+          .onChange(of: proxy.size.width) { _, width in gridWidth = width }
+      }
+    }
+    .keyboardNavigable(focused: $gridFocused, onKey: handleKey)
+  }
+
+  private var list: some View {
+    LazyVStack(alignment: .leading, spacing: 4) {
+      ForEach(home.rows) { row in
+        ArtifactListRow(
+          row: row, changed: home.changedIDs.contains(row.id), selected: gridFocused && selectedID == row.id,
+          client: client, onRESTError: account.handleREST
+        ) {
+          selectedID = row.id
+          open(row)
+        }
+        .contextMenu { rowMenu(row) }
+      }
+    }
+    .keyboardNavigable(focused: $gridFocused, onKey: handleKey)
+  }
+
+  @ViewBuilder
+  private var loadMore: some View {
+    if home.hasMore {
+      HStack(spacing: AgnesTheme.compactSpacing) {
+        Button(Vocabulary.artifactsLoadMore) { Task { await home.loadMore() } }
+          .buttonStyle(AgnesSecondaryButtonStyle())
+          .disabled(home.isLoadingMore || home.isRefreshing)
+        if home.isLoadingMore { ProgressView().controlSize(.small) }
+        Text(Vocabulary.artifactsShownOfTotal(shown: home.rows.count, total: home.total))
+          .font(AgnesTheme.metaFont)
+          .foregroundStyle(AgnesTheme.textMuted)
+      }
+      .frame(maxWidth: .infinity)
+    }
+  }
+
+  @ViewBuilder
+  private func rowMenu(_ row: RemoteArtifactRow) -> some View {
+    Button(Vocabulary.inboxOpen) { open(row) }
+    Button(Vocabulary.readerOpenInBrowser) {
+      WebLinkOpener.open(webUrl: account.webUrl, path: "/artifacts/" + AgnesRESTClient.segment(row.id))
+    }
+    Button(Vocabulary.readerDetails) { onDetails(row.id, row.title ?? Vocabulary.artifactsUntitled, row.isWatched) }
+  }
+
+  private func open(_ row: RemoteArtifactRow) {
+    reader.open(artifactID: row.id, title: row.title)
+  }
+
+  private func handleKey(_ key: KeyEquivalent) -> KeyPress.Result {
+    let ids = home.rows.map(\.id)
+    guard !ids.isEmpty else { return .ignored }
+    let index = selectedID.flatMap { ids.firstIndex(of: $0) }
+    let step = home.layout == .grid ? columns : 1
+    var next: Int
+    switch key {
+    case .return:
+      guard let index else { return .ignored }
+      open(home.rows[index])
+      return .handled
+    case .leftArrow: next = (index ?? 0) - 1
+    case .rightArrow: next = (index ?? -1) + 1
+    case .upArrow: next = (index ?? 0) - step
+    case .downArrow: next = (index ?? -step) + step
+    default: return .ignored
+    }
+    next = min(max(next, 0), ids.count - 1)
+    selectedID = ids[next]
+    if next >= ids.count - step, home.hasMore { Task { await home.loadMore() } }
+    return .handled
+  }
+}
+
+extension View {
+  fileprivate func keyboardNavigable(
+    focused: FocusState<Bool>.Binding, onKey: @escaping (KeyEquivalent) -> KeyPress.Result
   ) -> some View {
+    focusable()
+      .focused(focused)
+      .focusEffectDisabled()
+      .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .return]) { press in
+        onKey(press.key)
+      }
+  }
+}
+
+struct ArtifactsNotice<Actions: View>: View {
+  let title: String
+  let lede: String?
+  @ViewBuilder let actions: () -> Actions
+
+  var body: some View {
     VStack(spacing: 10) {
       Text(title)
         .font(AgnesTheme.font(size: 16, weight: .semibold))
@@ -180,169 +466,325 @@ struct ArtifactsView: View {
     }
     .frame(maxWidth: .infinity, minHeight: 280)
   }
-
-  private func errorState(_ message: String) -> some View {
-    notice(title: Vocabulary.artifactsLoadFailed, lede: message) {
-      Button(Vocabulary.retryButton) {
-        guard let executable else { return }
-        Task { await model.refresh(executable: executable) }
-      }
-      .buttonStyle(AgnesPrimaryButtonStyle())
-    }
-  }
-
-  @ViewBuilder
-  private var emptyState: some View {
-    if model.isNarrowed {
-      let term = model.searchTerm.trimmingCharacters(in: .whitespacesAndNewlines)
-      let message =
-        term.isEmpty
-        ? Vocabulary.artifactsNothingMatchesFilters(place: model.view.title)
-        : Vocabulary.artifactsNothingMatches(term: term, place: model.view.title)
-      notice(title: message, lede: nil) {
-        HStack(spacing: AgnesTheme.compactSpacing) {
-          if !term.isEmpty {
-            Button(Vocabulary.artifactsClearSearch) {
-              guard let executable else { return }
-              Task { await model.clearSearch(executable: executable) }
-            }
-            .buttonStyle(AgnesSecondaryButtonStyle())
-          }
-          if model.status != .any {
-            Button(Vocabulary.artifactsClearFilters) {
-              guard let executable else { return }
-              Task { await model.clearNarrowing(executable: executable) }
-            }
-            .buttonStyle(AgnesSecondaryButtonStyle())
-          }
-        }
-      }
-    } else {
-      switch model.view {
-      case .all, .mine:
-        notice(
-          title: model.view == .all ? Vocabulary.artifactsEmptyAll : Vocabulary.artifactsEmptyMine,
-          lede: nil
-        ) {
-          Button {
-            WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.artifactsNew)
-          } label: {
-            HStack(spacing: 4) {
-              Text(Vocabulary.artifactsNewArtifact)
-              Image(systemName: "arrow.up.forward.square")
-            }
-          }
-          .buttonStyle(AgnesPrimaryButtonStyle())
-          .help(Vocabulary.opensInYourBrowser)
-        }
-      case .shared:
-        notice(title: Vocabulary.artifactsEmptyShared, lede: nil) {
-          Button(Vocabulary.artifactsSeeAll) {
-            guard let executable else { return }
-            Task { await model.setView(.all, executable: executable) }
-          }
-          .buttonStyle(AgnesSecondaryButtonStyle())
-        }
-      case .watching:
-        notice(title: Vocabulary.artifactsEmptyWatching, lede: nil) { EmptyView() }
-      }
-    }
-  }
-
-  private var grid: some View {
-    VStack(alignment: .leading, spacing: AgnesTheme.spacing) {
-      LazyVGrid(
-        columns: [GridItem(.adaptive(minimum: 260, maximum: 380), spacing: 14)], spacing: 14
-      ) {
-        ForEach(model.rows) { row in
-          ArtifactCard(row: row) {
-            guard let executable else { return }
-            Task { await model.present(row, executable: executable) }
-          }
-        }
-      }
-      if model.hasMore {
-        HStack(spacing: AgnesTheme.compactSpacing) {
-          Button(Vocabulary.artifactsLoadMore) {
-            guard let executable else { return }
-            Task { await model.loadMore(executable: executable) }
-          }
-          .buttonStyle(AgnesSecondaryButtonStyle())
-          .disabled(model.isLoadingMore)
-          if model.isLoadingMore { ProgressView().controlSize(.small) }
-          if let total = model.total {
-            Text(Vocabulary.artifactsShownOfTotal(shown: model.rows.count, total: total))
-              .font(AgnesTheme.metaFont)
-              .foregroundStyle(AgnesTheme.textMuted)
-          }
-        }
-        .frame(maxWidth: .infinity)
-      }
-    }
-  }
 }
 
-struct ArtifactCard: View {
-  let row: ArtifactRow
+struct ArtifactCoverCard: View {
+  let row: RemoteArtifactRow
+  let changed: Bool
+  let selected: Bool
+  let client: AgnesRESTClient?
+  let onRESTError: (Error, String) -> Void
   let action: () -> Void
 
   var body: some View {
     Button(action: action) {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack(spacing: 6) {
-          ArtifactStatusPill(status: row.status)
-          Spacer(minLength: 0)
-          if row.isWatched {
-            Image(systemName: "eye")
-              .font(AgnesTheme.metaFont)
-              .foregroundStyle(AgnesTheme.action)
-              .help(Vocabulary.artifactsViewWatching)
+      VStack(alignment: .leading, spacing: 0) {
+        CoverImageView(path: row.coverURL, client: client, isSpace: row.isSpace, onRESTError: onRESTError)
+          .frame(height: 150)
+          .frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(alignment: .top, spacing: 6) {
+            if changed { UpdatedDot() }
+            Text(row.title ?? Vocabulary.artifactsUntitled)
+              .font(AgnesTheme.font(size: 14, weight: .semibold))
+              .foregroundStyle(AgnesTheme.text)
+              .lineLimit(2)
+              .multilineTextAlignment(.leading)
           }
+          ArtifactRowMeta(row: row)
         }
-        Text(row.title)
-          .font(AgnesTheme.font(size: 15, weight: .semibold))
-          .foregroundStyle(AgnesTheme.text)
-          .lineLimit(2)
-          .multilineTextAlignment(.leading)
-        if let summary = row.summary {
-          Text(summary)
-            .font(AgnesTheme.bodyFont)
-            .foregroundStyle(AgnesTheme.textSecondary)
-            .lineLimit(2)
-            .multilineTextAlignment(.leading)
-        }
-        Spacer(minLength: 0)
-        ArtifactChips(values: row.tags + row.topics)
-        HStack(spacing: 8) {
-          if let owner = row.ownerName {
-            Text(owner)
-              .font(AgnesTheme.metaFont)
-              .foregroundStyle(AgnesTheme.textSecondary)
-              .lineLimit(1)
-          }
-          if let access = row.access {
-            ArtifactAccessLabel(access: access)
-          }
-          Spacer(minLength: 0)
-          if let comments = row.openComments, comments > 0 {
-            HStack(spacing: 3) {
-              Image(systemName: "text.bubble")
-              Text(String(comments))
-            }
-            .font(AgnesTheme.metaFont)
-            .foregroundStyle(AgnesTheme.textMuted)
-            .help(Vocabulary.artifactsOpenComments(count: comments))
-          }
-          if let updated = row.updatedAt {
-            TimestampText(iso: updated)
-          }
-        }
+        .padding(12)
       }
-      .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-      .agnesClickableCard(padding: 14)
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: AgnesTheme.cardRadius))
+      .clipShape(RoundedRectangle(cornerRadius: AgnesTheme.cardRadius))
+      .overlay {
+        RoundedRectangle(cornerRadius: AgnesTheme.cardRadius)
+          .stroke(selected ? AgnesTheme.action : AgnesTheme.border, lineWidth: selected ? 2 : 1)
+      }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+  }
+}
+
+struct ArtifactListRow: View {
+  let row: RemoteArtifactRow
+  let changed: Bool
+  let selected: Bool
+  let client: AgnesRESTClient?
+  let onRESTError: (Error, String) -> Void
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 12) {
+        CoverImageView(path: row.coverURL, client: client, isSpace: row.isSpace, onRESTError: onRESTError)
+          .frame(width: 72, height: 46)
+          .clipShape(RoundedRectangle(cornerRadius: 6))
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(spacing: 6) {
+            if changed { UpdatedDot() }
+            Text(row.title ?? Vocabulary.artifactsUntitled)
+              .font(AgnesTheme.font(size: 13, weight: .semibold))
+              .foregroundStyle(AgnesTheme.text)
+              .lineLimit(1)
+          }
+          ArtifactRowMeta(row: row)
+        }
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 6)
+      .agnesRowHighlight(isSelected: selected)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+}
+
+struct ArtifactRowMeta: View {
+  let row: RemoteArtifactRow
+
+  var body: some View {
+    HStack(spacing: 8) {
+      if row.isSpace {
+        Label(Vocabulary.artifactsFilterSpace, systemImage: "square.grid.2x2")
+          .font(AgnesTheme.metaFont)
+          .foregroundStyle(AgnesTheme.textMuted)
+      }
+      if row.isFinal { ArtifactStatusPill(status: "final") }
+      if let owner = row.ownerName {
+        Text(owner)
+          .font(AgnesTheme.metaFont)
+          .foregroundStyle(AgnesTheme.textSecondary)
+          .lineLimit(1)
+      }
+      Spacer(minLength: 0)
+      if let comments = row.openComments, comments > 0 {
+        HStack(spacing: 3) {
+          Image(systemName: "text.bubble")
+          Text(String(comments))
+        }
+        .font(AgnesTheme.metaFont)
+        .foregroundStyle(AgnesTheme.textMuted)
+        .help(Vocabulary.artifactsOpenComments(count: comments))
+      }
+      if let updated = row.updatedAt { TimestampText(iso: updated) }
+    }
+  }
+}
+
+struct UpdatedDot: View {
+  var body: some View {
+    Circle()
+      .fill(AgnesTheme.action)
+      .frame(width: 8, height: 8)
+      .padding(.top, 5)
+      .help(Vocabulary.artifactsUpdatedSinceOpened)
+      .accessibilityLabel(Vocabulary.artifactsUpdatedSinceOpened)
+  }
+}
+
+struct RecentArtifactCard: View {
+  let entry: RemoteRecentEntry
+  let client: AgnesRESTClient?
+  let onRESTError: (Error, String) -> Void
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      VStack(alignment: .leading, spacing: 0) {
+        CoverImageView(path: entry.coverURL, client: client, onRESTError: onRESTError)
+          .frame(height: 110)
+          .frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(alignment: .top, spacing: 6) {
+            if entry.changed { UpdatedDot() }
+            Text(entry.title ?? Vocabulary.artifactsUntitled)
+              .font(AgnesTheme.font(size: 13, weight: .semibold))
+              .foregroundStyle(AgnesTheme.text)
+              .lineLimit(2)
+              .multilineTextAlignment(.leading)
+          }
+          HStack(spacing: 6) {
+            if let owner = entry.ownerName {
+              Text(owner)
+                .font(AgnesTheme.metaFont)
+                .foregroundStyle(AgnesTheme.textSecondary)
+                .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            TimestampText(iso: entry.openedAt)
+          }
+        }
+        .padding(10)
+      }
+      .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: AgnesTheme.cardRadius))
+      .clipShape(RoundedRectangle(cornerRadius: AgnesTheme.cardRadius))
+      .overlay {
+        RoundedRectangle(cornerRadius: AgnesTheme.cardRadius).stroke(AgnesTheme.border, lineWidth: 1)
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+}
+
+struct SpaceTile: View {
+  let row: RemoteArtifactRow
+  let client: AgnesRESTClient?
+  let onRESTError: (Error, String) -> Void
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      VStack(alignment: .leading, spacing: 0) {
+        CoverImageView(path: row.coverURL, client: client, isSpace: true, onRESTError: onRESTError)
+          .frame(height: 100)
+          .frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(row.title ?? Vocabulary.artifactsUntitled)
+            .font(AgnesTheme.font(size: 13, weight: .semibold))
+            .foregroundStyle(AgnesTheme.text)
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+          if let count = row.spaceMemberCount {
+            Text(Vocabulary.artifactsSpaceCount(count: count))
+              .font(AgnesTheme.metaFont)
+              .foregroundStyle(AgnesTheme.textMuted)
+          }
+        }
+        .padding(10)
+      }
+      .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: AgnesTheme.cardRadius))
+      .clipShape(RoundedRectangle(cornerRadius: AgnesTheme.cardRadius))
+      .overlay {
+        RoundedRectangle(cornerRadius: AgnesTheme.cardRadius).stroke(AgnesTheme.border, lineWidth: 1)
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+}
+
+struct AllSpacesView: View {
+  @ObservedObject var home: ArtifactsHomeModel
+  @ObservedObject var reader: ArtifactReaderModel
+  @ObservedObject var account: AccountModel
+  let onBack: () -> Void
+
+  @State private var term = ""
+
+  private var shown: [RemoteArtifactRow] {
+    let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return home.allSpaces }
+    return home.allSpaces.filter { ($0.title ?? "").localizedStandardContains(trimmed) }
+  }
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: AgnesTheme.spacing) {
+        HStack(spacing: 10) {
+          Button(action: onBack) { Image(systemName: "chevron.left") }
+            .buttonStyle(.borderless)
+            .keyboardShortcut("[", modifiers: .command)
+            .accessibilityLabel(Vocabulary.readerBack)
+          Text(Vocabulary.artifactsAllSpaces)
+            .font(AgnesTheme.pageTitleFont)
+            .foregroundStyle(AgnesTheme.text)
+          Spacer(minLength: 0)
+        }
+        TextField(Vocabulary.artifactsSearchSpaces, text: $term)
+          .textFieldStyle(.roundedBorder)
+          .frame(maxWidth: 320)
+        switch home.allSpacesPhase {
+        case .loading:
+          ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+        case .failed(let failure):
+          ArtifactsNotice(title: Vocabulary.artifactsLoadFailed, lede: failure.message) {
+            Button(Vocabulary.retryButton) { Task { await home.loadAllSpaces() } }
+              .buttonStyle(AgnesPrimaryButtonStyle())
+          }
+        case .loaded:
+          if shown.isEmpty {
+            ArtifactsNotice(
+              title: home.allSpaces.isEmpty ? Vocabulary.artifactsSpacesEmpty : Vocabulary.artifactsNoSpaceMatches,
+              lede: nil
+            ) { EmptyView() }
+          } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 14)], spacing: 14) {
+              ForEach(shown) { space in
+                SpaceTile(row: space, client: home.client(), onRESTError: account.handleREST) {
+                  reader.open(artifactID: space.id, title: space.title)
+                }
+              }
+            }
+          }
+        }
+      }
+      .frame(maxWidth: 1320, alignment: .leading)
+      .padding(28)
+      .frame(maxWidth: .infinity)
+    }
+    .task { await home.loadAllSpaces() }
+  }
+}
+
+extension RemoteArtifactScope {
+  var title: String {
+    switch self {
+    case .all: Vocabulary.artifactsViewAll
+    case .mine: Vocabulary.artifactsViewMine
+    case .shared: Vocabulary.artifactsViewShared
+    case .watching: Vocabulary.artifactsViewWatching
+    }
+  }
+
+  var emptyTitle: String {
+    switch self {
+    case .all: Vocabulary.artifactsEmptyAll
+    case .mine: Vocabulary.artifactsEmptyMine
+    case .shared: Vocabulary.artifactsEmptyShared
+    case .watching: Vocabulary.artifactsEmptyWatching
+    }
+  }
+}
+
+extension RemoteArtifactSort {
+  var title: String {
+    switch self {
+    case .relevance: Vocabulary.artifactsSortRelevance
+    case .updated: Vocabulary.artifactsSortUpdated
+    case .created: Vocabulary.artifactsSortCreated
+    case .title: Vocabulary.artifactsSortTitle
+    }
+  }
+}
+
+extension RemoteFilterKind {
+  var title: String {
+    switch self {
+    case .space: Vocabulary.artifactsFilterSpace
+    case .owner: Vocabulary.artifactsFilterOwner
+    case .status: Vocabulary.artifactsStatusLabel
+    case .label: Vocabulary.artifactsFilterLabel
+    case .tag: Vocabulary.artifactsFilterTag
+    case .data: Vocabulary.artifactsFilterData
+    }
+  }
+}
+
+extension RemoteFailure {
+  var message: String {
+    switch self {
+    case .signIn: Vocabulary.readerFailed
+    case .noAccess: Vocabulary.readerNoAccess
+    case .updating: Vocabulary.readerUpdating
+    case .restarting: Vocabulary.readerRestarting
+    case .offline: Vocabulary.readerOffline
+    case .other: Vocabulary.artifactsLoadFailed
+    }
   }
 }
 
@@ -393,4 +835,9 @@ struct ArtifactChips: View {
       }
     }
   }
+}
+
+private struct HomeLoadKey: Equatable {
+  let account: AgnesAccount?
+  let resets: Int
 }

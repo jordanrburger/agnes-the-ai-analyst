@@ -1,11 +1,12 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useId, useState } from 'react'
-import { ConfirmAction, DialogShell } from '../../patterns'
+import { ConfirmAction, CopyValue, DialogShell } from '../../patterns'
 
 export type ViewerDialog =
   | { kind: 'rename' }
   | { kind: 'password' }
   | { kind: 'confirm'; action: ConfirmKind }
+  | { kind: 'passage-link'; url: string }
   | null
 
 export type ConfirmKind = 'trash' | 'restore' | 'purge' | 'rotate' | 'clear-password' | 'discard'
@@ -36,15 +37,15 @@ const CONFIRM: Record<
     tone: 'danger',
   },
   rotate: {
-    title: 'Rotate the link?',
+    title: 'Reset the link?',
     body: 'The old link stops working immediately. Anyone who needs the new one has to be told.',
-    label: 'Rotate',
-    busy: 'Rotating…',
+    label: 'Reset link',
+    busy: 'Resetting…',
     tone: 'danger',
   },
   discard: {
-    title: 'Discard your unpublished changes?',
-    body: 'Your edits in the editor are deleted. Published versions are not affected.',
+    title: 'Discard unpublished changes?',
+    body: 'Your unpublished changes are deleted. Published versions are not affected.',
     label: 'Discard',
     busy: 'Discarding…',
     tone: 'danger',
@@ -146,6 +147,24 @@ export function TextDialog({
           onValueChange={setValue}
         />
       </FormGroup>
+    </DialogShell>
+  )
+}
+
+export function PassageLinkDialog({ url, onClose }: { url: string; onClose: () => void }) {
+  return (
+    <DialogShell
+      open
+      title="Copy the link yourself"
+      body="Your browser blocked the clipboard, so the link to the selected passage is here to copy."
+      onDismiss={onClose}
+      actions={
+        <Button variant="invisible" onClick={onClose}>
+          Close
+        </Button>
+      }
+    >
+      <CopyValue label="Link to the passage" value={url} copiedLabel="Link copied" />
     </DialogShell>
   )
 }

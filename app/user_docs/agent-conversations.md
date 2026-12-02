@@ -70,7 +70,7 @@ You can reach a conversation from:
 - a link of the form `/chat?agent=<agent>`;
 - **Open artifact agent** on Settings › Notifications, or the command palette, when you have an artifact agent; both open its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button; the conversation's menu item **Agent settings** opens the agent panel, where it is turned on, which links on to that page. When the agent panel is off, **Agent settings** opens that settings page directly.
 
-Open the conversation's menu in the header and choose **Open as a separate chat** to start a fresh chat with the same agent that is listed among your chats. When you open a long conversation you see its latest messages first; scroll up to load earlier ones.
+When you open a long conversation you see its latest messages first; scroll up to load earlier ones.
 
 ## Your artifact agent writes to you here
 
@@ -90,3 +90,11 @@ The next time you write to the agent, it is shown what it posted since your
 last message, so you can answer a post without repeating it. When the agent
 finishes a reply while you are not looking at the conversation, the
 conversation counts as unread.
+
+## Questions asked from an app
+
+When you ask an app's agent a question in the app's Ask panel, that chat is
+listed among the agent's earlier conversations, labelled "asked in" followed by
+the app's name. You can open it to read it. The agent's menu (Share, Edit
+agent, Duplicate, Delete) works from the moment the agent exists, before
+anyone has chatted with it.

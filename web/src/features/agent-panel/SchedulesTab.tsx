@@ -2,6 +2,7 @@ import { Button, Switch } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import {
+  LoadFailed,
   LongList,
   matchesAllTerms,
   QUICK_FILTER_THRESHOLD,
@@ -19,6 +20,7 @@ import { StatusMark } from '../../patterns/StatusMark'
 import { runStatus } from '../../patterns/statusWords'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { humanError } from '../../api/errorMessages'
+import { builderRetired } from '../agents-list/model'
 
 const SCHEDULES_KEY = ['agent-schedules'] as const
 const REFRESH_MS = 60_000
@@ -344,14 +346,17 @@ export function SchedulesTab({
   })
 
   if (query.isPending) return <StateView state="loading" message="Loading schedules…" />
-  if (query.error)
-    return <StateView state="failed" message="Couldn’t load the schedules. Try again." />
+  if (query.error) return <LoadFailed what="the schedules" query={query} />
   const rows = query.data.data.filter((s) => s.agent_id === agentId && s.agent_slug)
   if (rows.length === 0)
     return (
       <StateView
         state="empty"
-        message="This agent has no schedules. Add one in the agent builder or with agnes agent schedule add."
+        message={
+          builderRetired()
+            ? 'This agent has no schedules. Add one in its panel or with agnes agent schedule add.'
+            : 'This agent has no schedules. Add one in the agent builder or with agnes agent schedule add.'
+        }
       />
     )
   return (

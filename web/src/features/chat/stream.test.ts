@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
 import { ApiError } from '../../api/errors'
 import type { TurnCancel, TurnStatus } from './api'
-import { QUIESCE_COPY, readOnlyCopy, RECONNECT_FAILED_COPY } from './errorCopy'
+import { QUIESCE_COPY, readOnlyCopy, RECONNECT_FAILED_COPY, START_FAILED_COPY } from './errorCopy'
 import { STOP_COPY } from './turnStatus'
 import {
   CLOSE,
   createChatStream,
   QUIESCE_DEADLINE_MS,
   READY_TIMEOUT_MS,
+  RESTART_RECONNECT_DEADLINE_MS,
   STOP_FALLBACK_MS,
   type OpenSocket,
   type SocketHandlers,
@@ -103,12 +104,16 @@ const connected = async (overrides: Partial<StreamDeps> = {}) => {
   return t
 }
 
+const BROWSER_ZONE = 'Asia/Tokyo'
+
 beforeEach(() => {
   vi.useFakeTimers()
+  vi.stubEnv('TZ', BROWSER_ZONE)
 })
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllEnvs()
 })
 
 describe('chat stream: connect and send', () => {
@@ -373,6 +378,7 @@ describe('chat stream: connect and send', () => {
           type: 'user_msg',
           client_msg_id: 'early',
           admission_protocol: 1,
+          timezone: BROWSER_ZONE,
         }),
       )
       t.serve({ type: 'runner_ready' })
@@ -396,6 +402,7 @@ describe('chat stream: connect and send', () => {
       client_msg_id: 'early',
       text: 'Save this question',
       admission_protocol: 1,
+      timezone: BROWSER_ZONE,
     })
     expect(await sent).toBe(true)
     expect(t.phase()).toBe('starting')
@@ -434,6 +441,7 @@ describe('chat stream: connect and send', () => {
         client_msg_id: 'early',
         text: 'Save this question',
         admission_protocol: 1,
+        timezone: BROWSER_ZONE,
       },
     ])
     expect(t.deps.onUndelivered).not.toHaveBeenCalled()
@@ -453,6 +461,7 @@ describe('chat stream: connect and send', () => {
       type: 'user_msg',
       client_msg_id: 'follow-up',
       text: 'Continue this conversation',
+      timezone: BROWSER_ZONE,
     })
     t.stream.close()
   })
@@ -506,6 +515,7 @@ describe('chat stream: connect and send', () => {
       client_msg_id: 'early',
       text: 'Save this question',
       admission_protocol: 1,
+      timezone: BROWSER_ZONE,
     })
     expect(await sent).toBe(true)
     t.stream.stop()
@@ -548,7 +558,12 @@ describe('chat stream: connect and send', () => {
     t.serve({ type: 'runner_ready' })
     expect(await sent).toBe(true)
     expect(t.last().sent.filter((row) => (row as { type: string }).type === 'user_msg')).toEqual([
-      { type: 'user_msg', client_msg_id: 'new-question', text: 'Continue here' },
+      {
+        type: 'user_msg',
+        client_msg_id: 'new-question',
+        text: 'Continue here',
+        timezone: BROWSER_ZONE,
+      },
     ])
     t.stream.close()
   })
@@ -617,7 +632,7 @@ describe('chat stream: connect and send', () => {
     expect(await sent).toBe(true)
     expect(t.last().sent).toEqual([
       { type: 'ping' },
-      { type: 'user_msg', text: 'hello', client_msg_id: 'm1' },
+      { type: 'user_msg', text: 'hello', client_msg_id: 'm1', timezone: BROWSER_ZONE },
     ])
     expect(t.phase()).toBe('open')
   })
@@ -751,7 +766,9 @@ describe('chat stream: background reconnect', () => {
               'type' in frame &&
               frame.type === 'user_msg',
           ),
-      ).toEqual([{ type: 'user_msg', text: 'calculate total', client_msg_id: 'm1' }])
+      ).toEqual([
+        { type: 'user_msg', text: 'calculate total', client_msg_id: 'm1', timezone: BROWSER_ZONE },
+      ])
       expect(t.deps.onUndelivered).not.toHaveBeenCalled()
       expect(t.deps.onSendFailure).not.toHaveBeenCalled()
     },
@@ -768,7 +785,7 @@ describe('chat stream: background reconnect', () => {
     expect(await sent).toBe(true)
     expect(t.last().sent).toEqual([
       { type: 'ping' },
-      { type: 'user_msg', text: 'kept draft', client_msg_id: 'm1' },
+      { type: 'user_msg', text: 'kept draft', client_msg_id: 'm1', timezone: BROWSER_ZONE },
     ])
     expect(t.deps.mintTicket).toHaveBeenCalledTimes(2)
     expect(t.deps.onOpenFailure).not.toHaveBeenCalled()
@@ -910,6 +927,58 @@ describe('chat stream: close codes', () => {
     expect(t.sockets).toHaveLength(1)
   })
 
+  it.each([
+    ['during a normal reconnect', null],
+    ['while recovering from a restart', CLOSE.serviceRestart],
+  ])(
+    'stops reconnecting after the bound when the sandbox cannot start %s, even though pongs arrive before ready',
+    async (_label, firstClose) => {
+      const t = await connected()
+      if (firstClose !== null) {
+        t.drop(firstClose)
+        await vi.advanceTimersByTimeAsync(10_000)
+        const reopened = t.last()
+        reopened.open = true
+        reopened.handlers.onOpen()
+        t.serve({ type: 'admission_ready', protocol: 1 })
+        t.serve({ type: 'pong', turn_in_flight: false })
+      }
+      t.drop(CLOSE.sandboxStartFailed, 'sandbox_start_failed')
+      for (let attempt = 0; attempt < 10 && t.phase() !== 'failed'; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(10_000)
+        const next = t.last()
+        if (next.closed) continue
+        next.open = true
+        next.handlers.onOpen()
+        t.serve({ type: 'admission_ready', protocol: 1 })
+        t.serve({ type: 'pong', turn_in_flight: false })
+        t.drop(CLOSE.sandboxStartFailed, 'sandbox_start_failed')
+      }
+      expect(t.statuses.at(-1)).toEqual({ phase: 'failed', message: START_FAILED_COPY })
+      const opened = t.sockets.length
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(t.sockets).toHaveLength(opened)
+      expect(opened).toBeLessThanOrEqual(6)
+    },
+  )
+
+  it('gives a newly opened conversation its own start-failure budget', async () => {
+    const t = await connected()
+    for (let attempt = 0; attempt < 10 && t.phase() !== 'failed'; attempt += 1) {
+      t.drop(CLOSE.sandboxStartFailed, 'sandbox_start_failed')
+      await vi.advanceTimersByTimeAsync(10_000)
+      const next = t.last()
+      if (next.closed) continue
+      next.open = true
+      next.handlers.onOpen()
+    }
+    expect(t.phase()).toBe('failed')
+    await t.stream.open('c2')
+    t.accept(t.last(), { type: 'admission_ready', protocol: 1 })
+    t.drop(CLOSE.sandboxStartFailed, 'sandbox_start_failed')
+    expect(t.phase()).not.toBe('failed')
+  })
+
   it('treats a 1012 close as a restart: shows the notice and keeps retrying past three attempts', async () => {
     const t = await connected()
     t.drop(CLOSE.serviceRestart)
@@ -919,6 +988,41 @@ describe('chat stream: close codes', () => {
     await vi.advanceTimersByTimeAsync(30_000)
     expect(mint.mock.calls.length).toBeGreaterThan(4)
     expect(t.phase()).toBe('reconnecting')
+  })
+
+  it('outlasts a restart longer than its deadline: waits for the server, then reconnects', async () => {
+    let serverBack = () => {}
+    const waitForServer = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          serverBack = resolve
+        }),
+    )
+    const t = await connected({ waitForServer })
+    t.drop(CLOSE.serviceRestart)
+    const mint = vi.mocked(t.deps.mintTicket)
+    const ticket = mint.getMockImplementation()
+    mint.mockRejectedValue(new Error('down'))
+    await vi.advanceTimersByTimeAsync(RESTART_RECONNECT_DEADLINE_MS + 15_000)
+    expect(waitForServer).toHaveBeenCalledTimes(1)
+    expect(t.phase()).toBe('reconnecting')
+    if (ticket) mint.mockImplementation(ticket)
+    serverBack()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(t.sockets.length).toBeGreaterThan(1)
+    expect(t.phase()).not.toBe('failed')
+  })
+
+  it('keeps waiting for the server when a turn-cleanup close takes over an upgrade quiesce', async () => {
+    const waitForServer = vi.fn(() => new Promise<void>(() => {}))
+    const t = await connected({ waitForServer })
+    t.drop(CLOSE.tryAgainLater, 'server_upgrading')
+    await vi.advanceTimersByTimeAsync(2_000)
+    vi.mocked(t.deps.mintTicket).mockRejectedValue(new ApiError('500', 500, [], {}))
+    t.drop(CLOSE.tryAgainLater, 'chat_turn_quiescing')
+    await vi.advanceTimersByTimeAsync(QUIESCE_DEADLINE_MS + 15_000)
+    expect(waitForServer).toHaveBeenCalledTimes(1)
+    expect(t.phase()).not.toBe('failed')
   })
 
   it('waits out a quiescing turn (1013) and reopens with its own backoff', async () => {
@@ -934,7 +1038,7 @@ describe('chat stream: close codes', () => {
     expect(t.sockets).toHaveLength(2)
   })
 
-  it.each(['session_plugins_changed', 'session_awaiting_import'])(
+  it.each(['session_plugins_changed', 'session_awaiting_import', 'computers_disabled'])(
     'becomes read-only after %s and 4409, with no reconnect',
     async (kind) => {
       const t = await connected()
@@ -980,7 +1084,7 @@ describe('chat stream: ack and nack', () => {
   })
 })
 
-describe('chat stream: a co-driver', () => {
+describe('chat stream: frames for another message', () => {
   it.each<ServerFrame>([
     { type: 'user_message_ack', client_msg_id: 'theirs', message_id: 'db9' },
     { type: 'user_message_nack', client_msg_id: 'theirs', reason: 'topic_closed' },

@@ -34,6 +34,7 @@ def _roomy_allowance(monkeypatch):
     from app.api import knowledge_reports
 
     monkeypatch.setattr(knowledge_reports, "REPORTS_PER_HOUR", 1000)
+    monkeypatch.setattr("app.instance_config.get_company_decisions_request_file_per_minute", lambda: 1000)
 
 
 def _inbox(user_id: str) -> list[dict]:

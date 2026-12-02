@@ -152,22 +152,19 @@ export function mandateColumns({
           label={`Actions for mandate ${task}`}
           items={[
             {
-              key: 'user',
               label: 'Show only this person’s mandates',
               onSelect: () => onUser(m.funding_user.id),
             },
             {
-              key: 'agent',
               label: 'Show only this agent’s mandates',
               onSelect: () => onAgent(m.agent.id),
             },
             {
-              key: 'copy',
               label: 'Copy mandate ID',
               onSelect: () => void copyText(m.id, { copied: null, failed: null }).then(onCopied),
             },
             ...(canControl && m.status === 'active'
-              ? [{ key: 'revoke', label: 'Revoke', danger: true, onSelect: () => onRevoke(m) }]
+              ? [{ label: 'Revoke', danger: true, onSelect: () => onRevoke(m) }]
               : []),
           ]}
         />

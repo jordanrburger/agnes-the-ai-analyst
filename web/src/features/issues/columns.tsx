@@ -2,10 +2,11 @@ import type { MouseEvent } from 'react'
 import { AppLink, StatusMark, Timestamp, type Column } from '../../patterns'
 import type { StatusTone } from '../../patterns/statusWords'
 import type { IssueQueueRow } from './types'
-import { reporterName } from './via'
+import { PersonName } from './PersonName'
+import { reporterEmail, reporterName } from './via'
 
 export function issueRef(row: IssueQueueRow): string {
-  return row.external_key || '#' + row.number
+  return ['#' + row.number, row.external_key].filter(Boolean).join(' · ')
 }
 
 export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
@@ -14,7 +15,10 @@ export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
 
 export type IssueViewer = 'admin' | 'reporter'
 
-function issueStatus(row: IssueQueueRow, isAdmin: boolean): { tone: StatusTone; label: string } {
+export function issueStatus(
+  row: IssueQueueRow,
+  isAdmin: boolean,
+): { tone: StatusTone; label: string } {
   if (row.status === 'resolved') return { tone: 'ready', label: 'Resolved' }
   if (row.status === 'awaiting_customer')
     return isAdmin
@@ -40,6 +44,8 @@ export function statusBadge(row: IssueQueueRow, viewer: IssueViewer) {
 export interface IssueColumnsOptions {
   basePath: string
   viewer?: IssueViewer
+  showTeam?: boolean
+  showTicket?: boolean
   onOpen?: (row: IssueQueueRow) => void
 }
 
@@ -49,40 +55,46 @@ function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
 
 export function issueColumns(
   showCategory: boolean,
-  { basePath, viewer = 'admin', onOpen }: IssueColumnsOptions,
+  { basePath, viewer = 'admin', showTeam = false, showTicket = false, onOpen }: IssueColumnsOptions,
 ): Column<IssueQueueRow>[] {
   const columns: Column<IssueQueueRow>[] = [
-    { id: 'id', header: 'ID', cell: (r) => issueRef(r) },
-    {
-      id: 'title',
-      header: 'Title',
-      className: 'iss-title-cell',
-      cell: (r) => (
-        <AppLink
-          href={issueDetailHref(r, basePath)}
-          title={r.title || undefined}
-          className="tw:block tw:max-w-md tw:truncate"
-          onClick={(event) => {
-            if (!onOpen || !isPlainClick(event)) return
-            event.preventDefault()
-            onOpen(r)
-          }}
-        >
-          {r.title || ''}
-        </AppLink>
-      ),
-    },
+    { id: 'number', header: 'Number', cell: (r) => '#' + r.number },
   ]
+  if (showTicket) {
+    columns.push({ id: 'ticket', header: 'Support ticket', cell: (r) => r.external_key || '' })
+  }
+  columns.push({
+    id: 'title',
+    header: 'Title',
+    className: 'iss-title-cell',
+    cell: (r) => (
+      <AppLink
+        href={issueDetailHref(r, basePath)}
+        title={r.title || undefined}
+        className="tw:block tw:max-w-md tw:truncate"
+        onClick={(event) => {
+          if (!onOpen || !isPlainClick(event)) return
+          event.preventDefault()
+          onOpen(r)
+        }}
+      >
+        {r.title || ''}
+      </AppLink>
+    ),
+  })
   if (viewer === 'admin') {
     columns.push({
       id: 'reporter',
       header: 'Reporter',
       className: 'iss-reporter-cell tw:text-sm tw:text-muted-foreground',
-      cell: reporterName,
+      cell: (r) => <PersonName name={reporterName(r)} email={reporterEmail(r)} />,
     })
   }
   if (showCategory) {
     columns.push({ id: 'category', header: 'Category', cell: (r) => r.external_category || '' })
+  }
+  if (showTeam) {
+    columns.push({ id: 'team', header: 'Team', cell: (r) => r.responder?.name ?? '' })
   }
   columns.push(
     { id: 'status', header: 'Status', cell: (r) => statusBadge(r, viewer) },

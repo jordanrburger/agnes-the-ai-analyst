@@ -8,14 +8,14 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react'
+import { useAfterFrame } from '../../afterFrame'
+import { rememberSessionHints } from '../../features/agents-list/sessionHints'
 import type { ApiClient } from '../../api/client'
-import { validationMessage } from '../../api/errorMessages'
 import { AppLink } from '../../patterns/AppLink'
 import {
   agentEntries,
   agentHref,
   agentInitials,
-  AGENT_CHANNEL_LINE,
   channelLabel,
   channelsFlat,
   limitMessage,
@@ -43,17 +43,6 @@ const CHEVRON = (
   <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <path
       d="m6 9 6 6 6-6"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-)
-const PLUS = (
-  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path
-      d="M12 5v14M5 12h14"
       stroke="currentColor"
       strokeWidth="2"
       strokeLinecap="round"
@@ -191,16 +180,13 @@ export function RailAgents({
   activeSession,
   onActiveSession,
 }: RailAgentsProps) {
-  const { api } = useRouteContext({ from: '__root__' })
+  const { api, bootstrap } = useRouteContext({ from: '__root__' })
   const queryClient = useQueryClient()
   const router = useRouter()
+  const afterFirst = useAfterFrame(1)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [closedOpen, setClosedOpen] = useState<Set<string>>(() => new Set())
-  const [newTopicOpen, setNewTopicOpen] = useState<Set<string>>(() => new Set())
   const [newTopicError, setNewTopicError] = useState<Map<string, string>>(() => new Map())
-  const [drafts, setDrafts] = useState<Map<string, string>>(() => new Map())
-  const [pending, setPending] = useState<Set<string>>(() => new Set())
-  const [focusAgent, setFocusAgent] = useState<string | null>(null)
   const [activeChannel, setActiveChannel] = useState<string | null>(null)
   const openHandler = useRef<OpenHandler | null>(null)
   const channelHandler = useRef<ChannelHandler | null>(null)
@@ -208,18 +194,20 @@ export function RailAgents({
 
   const agents = useQuery({
     queryKey: RAIL_AGENTS_KEY,
-    enabled,
+    enabled: enabled && afterFirst,
     queryFn: async () => {
       const { data, response } = await api.GET('/api/v1/agent-conversations')
       if (!response.ok) return [] as AgentRow[]
-      return Array.isArray(data) ? data : []
+      const rows = Array.isArray(data) ? data : []
+      if (bootstrap.user.id) rememberSessionHints(bootstrap.user.id, rows)
+      return rows
     },
     refetchInterval: REFRESH_MS,
     meta: { errorShownInline: true },
   })
   const channels = useQuery({
     queryKey: CHANNELS_KEY,
-    enabled: enabled && channelsOn,
+    enabled: enabled && channelsOn && afterFirst,
     queryFn: async () => {
       const { data, response } = await api.GET('/api/v1/chat-channels/rail')
       return response.ok && Array.isArray(data?.data) ? data.data : ([] as ChannelGroup[])
@@ -229,7 +217,7 @@ export function RailAgents({
   })
   const agentOptions = useQuery({
     queryKey: AGENT_OPTIONS_KEY,
-    enabled: enabled && channelsOn,
+    enabled: enabled && channelsOn && afterFirst,
     queryFn: async () => {
       const { data, response } = await api.GET('/api/v1/chat-channels/agent-options')
       return new Set(response.ok && data ? data.data.map((agent) => agent.id) : [])
@@ -358,57 +346,6 @@ export function RailAgents({
     return next
   }
 
-  const startNewTopic = (row: AgentRow) => {
-    setExpanded((was) => new Set(was).add(row.agent_id))
-    setNewTopicOpen((was) => new Set(was).add(row.agent_id))
-    setNewTopicError((was) => withMap(was, row.agent_id, null))
-    setFocusAgent(row.agent_id)
-  }
-
-  const createTopic = async (row: AgentRow, raw: string) => {
-    const title = raw.trim()
-    if (!title || pending.has(row.agent_id)) return
-    setPending((was) => new Set(was).add(row.agent_id))
-    setNewTopicError((was) => withMap(was, row.agent_id, null))
-    let result: { ok: boolean; body: Record<string, unknown> | undefined }
-    try {
-      result = await json(
-        api.POST('/api/v1/agents/{agent_id}/topics', {
-          params: { path: { agent_id: row.agent_id } },
-          body: { title },
-        }),
-      )
-    } catch {
-      result = { ok: false, body: undefined }
-    }
-    setPending((was) => toggleIn(was, row.agent_id))
-    if (!result.ok) {
-      const detail = errorCode(result.body)
-      setFocusAgent(row.agent_id)
-      setNewTopicError((was) =>
-        withMap(
-          was,
-          row.agent_id,
-          detail.code === 'topic_limit_reached'
-            ? limitMessage(detail.limit)
-            : (validationMessage(result.body) ?? 'The topic could not be created. Try again.'),
-        ),
-      )
-      return
-    }
-    setNewTopicOpen((was) => {
-      const next = new Set(was)
-      next.delete(row.agent_id)
-      return next
-    })
-    setDrafts((was) => withMap(was, row.agent_id, null))
-    setExpanded((was) => new Set(was).add(row.agent_id))
-    const sessionId = String(result.body?.session_id ?? '')
-    const fresh = (await reload()).find((r) => r.agent_id === row.agent_id) ?? row
-    const created = (fresh.topics ?? []).find((t) => t.session_id === sessionId)
-    openTopic(fresh, created ?? { session_id: sessionId })
-  }
-
   const reopenTopic = async (row: AgentRow, topic: ClosedTopic) => {
     let result: { ok: boolean; body: Record<string, unknown> | undefined }
     try {
@@ -476,7 +413,6 @@ export function RailAgents({
             openHandler.current(row)
           }}
           onToggle={() => setExpanded((was) => toggleIn(was, row.agent_id))}
-          onNewTopic={() => startNewTopic(row)}
         />,
       )
       if (topicsOn && expanded.has(row.agent_id)) {
@@ -487,23 +423,7 @@ export function RailAgents({
             row={row}
             activeSession={activeSession}
             closedOpen={closedOpen.has(row.agent_id)}
-            newTopicOpen={newTopicOpen.has(row.agent_id)}
             error={newTopicError.get(row.agent_id) ?? null}
-            draft={drafts.get(row.agent_id) ?? ''}
-            pending={pending.has(row.agent_id)}
-            focus={focusAgent === row.agent_id}
-            onFocused={() => setFocusAgent(null)}
-            onDraft={(value) => setDrafts((was) => withMap(was, row.agent_id, value))}
-            onSubmit={(value) => void createTopic(row, value)}
-            onCancel={() => {
-              setNewTopicOpen((was) => {
-                const next = new Set(was)
-                next.delete(row.agent_id)
-                return next
-              })
-              setNewTopicError((was) => withMap(was, row.agent_id, null))
-              setDrafts((was) => withMap(was, row.agent_id, null))
-            }}
             onToggleClosed={() => {
               if (!closedOpen.has(row.agent_id))
                 queryClient.removeQueries({ queryKey: [CLOSED_KEY, row.agent_id] })
@@ -521,7 +441,6 @@ export function RailAgents({
   }
 
   const flat = channelsFlat(groups)
-  const agentChannels = flat.filter(({ channel }) => channel.agent_channel)
   const channelRow = ({ group, channel }: (typeof flat)[number]) => (
     <ChannelRow
       key={channel.id}
@@ -578,21 +497,7 @@ export function RailAgents({
             </AppLink>
           </div>
           <ul id="channel-list" className="cloud-chat-list" role="list" aria-label="Channels">
-            {flat.filter(({ channel }) => !channel.agent_channel).map(channelRow)}
-            {agentChannels.length ? (
-              <li className="rail-agent-channels">
-                <span className="rail-agent-channels-label" id="rail-agent-channels-label">
-                  Agent channels
-                </span>
-                <ul
-                  className="cloud-chat-list"
-                  role="list"
-                  aria-labelledby="rail-agent-channels-label"
-                >
-                  {agentChannels.map(channelRow)}
-                </ul>
-              </li>
-            ) : null}
+            {flat.map(channelRow)}
             {flat.length === 0 && !channelsLoaded ? <Skeleton /> : null}
             {flat.length === 0 && channelsLoaded ? (
               <li className="rail-channels-empty">No channels yet.</li>
@@ -612,7 +517,6 @@ function AgentConversationRow({
   canChannel,
   onOpen,
   onToggle,
-  onNewTopic,
 }: {
   row: AgentRow
   active: boolean
@@ -621,7 +525,6 @@ function AgentConversationRow({
   canChannel: boolean
   onOpen: (e: MouseEvent<HTMLAnchorElement>) => void
   onToggle: () => void
-  onNewTopic: () => void
 }) {
   const openTopics = (row.topics ?? []).length
   const className = [
@@ -677,7 +580,6 @@ function AgentConversationRow({
             onToggle,
             { 'aria-expanded': expanded },
           )}
-          {action('rail-agent-new-topic', `New topic with ${row.agent_name}`, PLUS, onNewTopic)}
         </>
       ) : null}
       {canChannel ? (
@@ -756,15 +658,7 @@ function TopicsGroup({
   row,
   activeSession,
   closedOpen,
-  newTopicOpen,
   error,
-  draft,
-  pending,
-  focus,
-  onFocused,
-  onDraft,
-  onSubmit,
-  onCancel,
   onToggleClosed,
   onOpenTopic,
   openHandler,
@@ -774,29 +668,13 @@ function TopicsGroup({
   row: AgentRow
   activeSession: string | null
   closedOpen: boolean
-  newTopicOpen: boolean
   error: string | null
-  draft: string
-  pending: boolean
-  focus: boolean
-  onFocused: () => void
-  onDraft: (value: string) => void
-  onSubmit: (value: string) => void
-  onCancel: () => void
   onToggleClosed: () => void
   onOpenTopic: (topic: { session_id: string }) => void
   openHandler: { current: OpenHandler | null }
   onReopen: (topic: ClosedTopic) => void
 }) {
   const closed = useInfiniteQuery(closedTopicsQuery(api, row.agent_id, closedOpen))
-  const inputRef = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (!focus || !inputRef.current || pending) return
-    const input = inputRef.current
-    input.focus()
-    input.setSelectionRange(input.value.length, input.value.length)
-    onFocused()
-  }, [focus, pending, onFocused])
 
   const openClick = (topic: { session_id: string }) => (e: MouseEvent<HTMLAnchorElement>) => {
     if (!openHandler.current || !plainClick(e)) return
@@ -822,35 +700,6 @@ function TopicsGroup({
         role="list"
         aria-label={`${row.agent_name} topics`}
       >
-        {newTopicOpen ? (
-          <li className="rail-topic-new">
-            <form
-              className="rail-topic-new-form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                onSubmit(inputRef.current?.value ?? '')
-              }}
-            >
-              <input
-                ref={inputRef}
-                type="text"
-                className="rail-topic-new-input"
-                maxLength={400}
-                placeholder="Topic title"
-                data-agent-id={row.agent_id}
-                disabled={pending}
-                value={draft}
-                onChange={(e) => onDraft(e.target.value)}
-                aria-label={`New topic title for ${row.agent_name}`}
-                onKeyDown={(e) => {
-                  if (e.key !== 'Escape') return
-                  e.preventDefault()
-                  onCancel()
-                }}
-              />
-            </form>
-          </li>
-        ) : null}
         {error ? (
           <li className="rail-topic-new-error" role="alert">
             {error}
@@ -935,8 +784,7 @@ function ChannelRow({
       data-channel-id={channel.id}
       className={[
         'rail-channel-row',
-        channel.agent_channel ? 'is-agent-channel' : '',
-        channel.mentioned || (channel.unread > 0 && !channel.agent_channel) ? 'is-unread' : '',
+        channel.mentioned || channel.unread > 0 ? 'is-unread' : '',
         active ? 'is-active' : '',
       ]
         .filter(Boolean)
@@ -955,18 +803,16 @@ function ChannelRow({
         </span>
         <span className="rail-channel-text">
           <span className="cloud-chat-list-label rail-channel-name">{channel.name}</span>
-          <span className="rail-channel-agent">
-            {channel.agent_channel ? AGENT_CHANNEL_LINE : `with ${group.agent_name}`}
-          </span>
+          <span className="rail-channel-agent">{`with ${group.agent_name}`}</span>
         </span>
-        {channel.sealed || (channel.blocked && !channel.agent_channel) ? (
+        {channel.sealed || channel.blocked ? (
           <span className="rail-channel-state">{channel.sealed ? 'hidden' : 'paused'}</span>
         ) : null}
         {channel.mentioned ? (
           <span className="rail-channel-mention" aria-hidden="true">
             @
           </span>
-        ) : channel.unread > 0 && !channel.agent_channel ? (
+        ) : channel.unread > 0 ? (
           <span className="rail-agent-unread-dot" aria-hidden="true" />
         ) : null}
       </AppLink>

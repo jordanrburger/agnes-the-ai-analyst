@@ -12,7 +12,6 @@ logger = logging.getLogger(__name__)
 
 SWITCH = "scout_runtime"
 SESSION_NOT_FOUND = "ticket_session_not_found"
-CO_SESSION = "knowledge_repository_not_available_to_co_session"
 NOT_OWN_AGENT = "knowledge_repository_not_your_agent"
 PRIVATE_NOTES_EXCLUDED = "knowledge_repository_private_notes_excluded"
 
@@ -42,8 +41,6 @@ def resolve_owner(session: Any) -> SandboxOwner:
 
     if session is None:
         raise SandboxRefusal(401, SESSION_NOT_FOUND)
-    if getattr(session, "is_co_session", False):
-        raise SandboxRefusal(403, CO_SESSION)
     agent_id = getattr(session, "agent_id", None)
     agent = agents_repo().get_by_id(agent_id) if agent_id else None
     if agent is None or agent.get("deleted_at") is not None:
@@ -100,8 +97,10 @@ def _held_ref(owner: SandboxOwner) -> str | None:
 
 def hold(owner: SandboxOwner) -> bool:
     primary, label, held = _own_holder(owner)
-    if held is not None and held != primary and lease.move_server_hold(
-        owner.user_id, from_ref=held, to_ref=primary, holder_label=label
+    if (
+        held is not None
+        and held != primary
+        and lease.move_server_hold(owner.user_id, from_ref=held, to_ref=primary, holder_label=label)
     ):
         held = primary
     state = lease.hold_for_server(owner.user_id, holder_ref=held or primary, holder_label=label)

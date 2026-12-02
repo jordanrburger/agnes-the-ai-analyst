@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { AskBar } from './AskBar'
+import { AskBar, AskPrompts } from './AskBar'
 
 const meta = {
   title: 'Patterns/AskBar',
@@ -40,3 +40,9 @@ export const Asking: Story = {
 }
 
 export const LoadingSuggestions: Story = { args: { suggestionsLoading: 3 } }
+
+export const PromptCardsAlone: Story = {
+  render: (args) => (
+    <AskPrompts suggestions={(args.suggestions ?? []).slice(0, 2)} onPick={() => undefined} />
+  ),
+}

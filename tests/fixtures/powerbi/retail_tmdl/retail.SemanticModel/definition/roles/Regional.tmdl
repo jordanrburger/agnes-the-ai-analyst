@@ -1,0 +1,4 @@
+role Regional
+	modelPermission: read
+
+	tablePermission Sales = [RegionKey] = LOOKUPVALUE ( Users[Region], Users[Email], USERPRINCIPALNAME () )

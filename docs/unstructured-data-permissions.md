@@ -74,10 +74,7 @@ A collection is readable by:
 | members of the `Admin` group | god-mode short-circuit on every check |
 
 and by nobody else. A new collection is **private to its creator** until a
-grant exists — there is no implicit "everyone" default. (One narrow exception,
-off by default: `library.auto_share_admin_uploads` auto-shares a collection an
-*admin* creates in the Library to `Everyone`, revocable per collection in the
-Share dialog. Non-admin uploads are never auto-shared.)
+grant exists — there is no implicit "everyone" default, for admins too.
 
 ### How to write the grant
 
@@ -178,7 +175,6 @@ request, never cached beyond it):
 | admin | all of them |
 | plain user | every class whose `group_ids` intersect their current group memberships |
 | agent principal | the **least**-privileged class by default; its scope-pinned class only if the pin still exists *and* the agent's owner holds that class or better |
-| co-session principal | the least-privileged class, always |
 
 Every failure mode — a renamed class, a stale pin, an owner who lost the class,
 an unresolvable identity — degrades to least-privileged. It never degrades to

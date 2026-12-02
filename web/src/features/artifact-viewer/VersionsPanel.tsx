@@ -1,10 +1,11 @@
 import { humanError } from '../../api/errorMessages'
 import { Button, Label, Select } from '@keboola/design'
-import { ChevronDown, ChevronUp } from '@keboola/design/icons'
+import { Check, ChevronDown, ChevronUp } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
+import { KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import {
   ArtifactFrame,
   CodeBlock,
@@ -17,11 +18,11 @@ import {
   StateView,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import { embedSrc } from './embed'
+import { accessRequestHref, embedSrc } from './embed'
+import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { VIEWER_KEYS, type VersionRow } from './api'
 import { versionWhen } from './bar'
 import { pluralize } from '../../patterns/pluralize'
-import { stayOnReader } from './arrival'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
 import { EmbedPlayerDialog } from '../artifact-embeds/EmbedPlayerDialog'
 import { useEmbedPlayer } from '../artifact-embeds/useEmbedPlayer'
@@ -77,6 +78,7 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
       )
       setPending(null)
       void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', ctx.id] })
+      void queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(ctx.id) })
     },
   })
   const sorted = [...ctx.versions].sort((a, b) => b.number - a.number)
@@ -113,6 +115,7 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
           return (
             <ListRow
               key={v.number}
+              mark={isHead ? <Check aria-hidden size={16} /> : <span aria-hidden />}
               title={`Version ${v.number}${v.note?.trim() ? ` · ${v.note.trim()}` : ''}`}
               sub={[
                 isHead ? 'Current version' : null,
@@ -221,6 +224,7 @@ export function CompareView({
 }) {
   const fromId = useId()
   const toId = useId()
+  const scheme = useMotionEnv().dark ? 'dark' : 'light'
   const [from, setFrom] = useState(pair.from)
   const [to, setTo] = useState(pair.to)
   const [tab, setTab] = useState<'side' | 'source'>('side')
@@ -451,7 +455,8 @@ export function CompareView({
                   bare
                   title={`Version ${n}`}
                   seed={`${ctx.id}-${n}`}
-                  openHref={ctx.url ? stayOnReader(`${ctx.url}/v/${n}`) : null}
+                  openHref={ctx.url ? `${ctx.url}/v/${n}` : null}
+                  accessHref={accessRequestHref(ctx.url)}
                   loadKey={`${n}:${i === 0 ? b : a}`}
                   load={async () => {
                     const src = await embedSrc(
@@ -459,6 +464,7 @@ export function CompareView({
                       { id: ctx.id, url: ctx.url },
                       n,
                       i === 0 ? b : a,
+                      { scheme },
                     )
                     return src ? `${src}&pill=0` : src
                   }}

@@ -9,27 +9,27 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from fastapi.datastructures import UploadFile
 from pydantic import BaseModel, Field
 
-from app.api.computers import _caller, owned_computer, require_computer_browser_enabled, require_computers_enabled
+from app.api.computers import (
+    _caller,
+    _reader,
+    owned_computer,
+    require_computer_browser_enabled,
+    require_computer_browser_on,
+    require_computers_enabled,
+)
 from app.auth.dependencies import _get_db
 from app.auth.human_witnessed import deny_non_human
 from src.computers import teach
-from src.computers.config import teach_enabled
 from src.computers.errors import ComputerError
 
 router = APIRouter(tags=["computers"])
 
 
-def require_computer_teach_enabled() -> None:
-    if not teach_enabled():
-        raise HTTPException(status_code=404, detail="computer_teach_disabled")
-
-
 _OWNER_GATES = [
     Depends(require_computers_enabled),
     Depends(require_computer_browser_enabled),
-    Depends(require_computer_teach_enabled),
 ]
-_EXTENSION_GATES = [Depends(require_computer_teach_enabled)]
+_EXTENSION_GATES = [Depends(require_computer_browser_on)]
 
 
 @contextmanager
@@ -193,7 +193,7 @@ async def teach_stop(
     response_model=list[RecordingOut],
     dependencies=_OWNER_GATES,
 )
-def teach_list(computer_id: str, user: dict = Depends(_caller)) -> list[dict]:
+def teach_list(computer_id: str, user: dict = Depends(_reader)) -> list[dict]:
     """List the recordings of a computer, newest first, with their state, draft skill and last test result. Only the computer's owner."""
     with _mapped():
         return teach.list_for(owned_computer(computer_id, user))
@@ -204,7 +204,7 @@ def teach_list(computer_id: str, user: dict = Depends(_caller)) -> list[dict]:
     response_model=RecordingDetailOut,
     dependencies=_OWNER_GATES,
 )
-def teach_show(computer_id: str, recording_id: str, user: dict = Depends(_caller)) -> dict:
+def teach_show(computer_id: str, recording_id: str, user: dict = Depends(_reader)) -> dict:
     """Show one recording: its steps in words (snapshots are kept in the draft skill's `steps.json`, not returned) and the test report, one entry per step with `passed`, `failed` or `skipped`. Only the computer's owner. `404 recording_not_found`."""
     with _mapped():
         computer = owned_computer(computer_id, user)

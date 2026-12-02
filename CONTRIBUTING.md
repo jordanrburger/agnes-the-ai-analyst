@@ -7,9 +7,25 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
 
 ## Dev workflow
 
-1. Work on a branch (or an isolated git worktree).
-2. No new test by default: verify the change by running it (the impacted
-   lane, the app, the CLI). A new test is written only under an exception in
+1. Deliver one task in one PR per repository. Use local branches, worktrees
+   and commits to build independent parts. Integrate them on the task branch.
+   Split delivery only when the next step depends on deploying and verifying
+   the preceding step. Name the deployed behavior and the observation that
+   must succeed before the next step can proceed. The other reason is size:
+   [a diff Devin cannot review](#keep-a-pr-small-enough-for-devin).
+2. For a behavior change, verify the requested scenario through its real entry
+   point on the integrated candidate. Run it locally if the environment
+   faithfully exercises the behavior. Behavior that depends on the deployment
+   environment is verified on a test deployment: an instance whose operator has
+   agreed that it follows the branch image `:dev-<branch-slug>`, which
+   `release.yml` builds on every push that changes code
+   ([`docs/RELEASING.md`](docs/RELEASING.md#releaseyml--auto-build-on-every-push)),
+   never an instance a customer or another branch is using. With no such
+   instance, ask the person you work for before marking the PR ready. Record the
+   revision, environment, action and observed result in the PR. Fix failures in
+   the same PR and repeat the affected scenario; a later commit that changes
+   behavior, a review fix included, repeats it too. A change with no behavior to
+   observe (documentation, a refactor, tooling) needs no scenario. A new test is written only under an exception in
    `CONTRIBUTING.md` → *Tests are the exception, not the default*, named in the PR
    description.
 3. Keep customer-specific content out of what ships. The repository is private,
@@ -26,9 +42,11 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
 
 For a second, parallel session, create the worktree with
 `scripts/dev/worktree-spawn.sh <branch> [base]`. It creates
-`.worktrees/<branch-slug>` off the base (default: the current `HEAD`) and
-symlinks `user/`, `.venv/`, `.env` and `data/` back to the main checkout, so
-the worktree has its own source files but shares the local state.
+`.worktrees/<branch-slug>` off the base (default: the current `HEAD`),
+symlinks `user/`, `.env` and `data/` back to the main checkout, so the worktree
+shares the local state, and gives it its own `.venv` synced from `uv.lock`.
+A shared venv has one editable install for every worktree, so a `uv sync` in
+one of them would make the others import its source.
 
 - DuckDB-backed local state has one writer at a time: do not run `agnes pull`,
   `agnes push`, migrations or other DuckDB-writing commands concurrently
@@ -41,18 +59,20 @@ the worktree has its own source files but shares the local state.
 - When the work is merged, remove the worktree (`git worktree remove
   .worktrees/<branch-slug>`) and delete the branch (`git branch -d <branch>`).
 
-Worktrees Claude Code creates on its own (`.claude/worktrees/<name>`, from the
-desktop app or `isolation: "worktree"`) get the same links: a `SessionStart`
-hook in `.claude/settings.json` runs `scripts/dev/worktree-link-shared.sh` on
-every session start (a no-op in the main checkout). The script is idempotent,
-links only what the worktree lacks and the main checkout has, and never
-replaces a real directory or file, so a worktree with its own `.venv` keeps it.
-Run it by hand to repair an older worktree:
+Worktrees other tools create (Claude Code's `.claude/worktrees/<name>`, T3
+Code, Codex) get the same setup: a `SessionStart` hook in
+`.claude/settings.json` and `.codex/hooks.json` runs
+`scripts/dev/worktree-link-shared.sh` on every session start (a no-op in the
+main checkout). The script is idempotent, links only what the worktree lacks
+and the main checkout has, and never replaces a real directory or file. It
+replaces a `.venv` that is a link to the main checkout's venv, the setup older
+worktrees got, with the worktree's own, so the first session start there takes
+a few seconds longer. Run it by hand to repair an older worktree:
 `scripts/dev/worktree-link-shared.sh <worktree-dir>`. A worktree that already
-holds a stub `.venv` (left by an earlier `uv run`, no `bin/` inside) is not
-relinked: `rm -rf .venv` in that worktree first. The links point at the same
+holds a stub `.venv` (left by an earlier `uv run`, no `bin/` inside) is left
+alone: `rm -rf .venv` in that worktree first. The links point at the same
 single-writer state as the main checkout, so the rules above apply to these
-worktrees too. Without a linked `.venv`, create one with the install line in
+worktrees too. Without `uv`, create the venv with the install line in
 [Dependencies](#dependencies--uvlock-is-what-ships).
 
 ## Shipped content
@@ -208,29 +228,103 @@ Not comments in this sense, and still allowed:
   release annotations beside pinned GitHub Action SHAs required by
   `tests/test_workflow_action_pins.py`.
 
-## New features ship behind a rollout switch
+## Keep the event loop free
 
-**A feature** is a change that a user, an admin or an agent can newly see or
-use, or that changes how an existing capability behaves for them: a page or
-route, an API endpoint, a CLI command, an MCP tool, agent behaviour, an
-integration or new outbound destination, a background job with a user-visible
-effect, a changed behaviour of an existing feature. **Not a feature**, no
-switch needed: a bug fix that restores intended behaviour, a security fix, a
-copy or text change, a refactor, internal tooling, CI, tests, dev skills and
-agents, documentation, a performance change without a behaviour change, and
-an additive low-risk improvement to an existing capability (it adds a field, a
-link or a clearer message and removes or changes nothing a user, caller or test
-relies on) when the PR author judges it so and says why in the PR description.
-Otherwise, when in doubt, it is a feature.
+Every uvicorn server process (`app`, `api`, `gateway`, and the `worker` role,
+which serves its own `/readyz` and renews job leases from coroutines) serves
+requests on one asyncio event loop, and the default instance is a single
+process ([runtime shape](docs/architecture.md#runtime-shape)).
+While synchronous code runs on that loop, nothing else scheduled on it moves:
+other requests, health probes, WebSockets, streamed chat and background
+coroutines all wait (threads keep running, unless the code holds the GIL). Two rules decide what leaves the loop — in an `async def` route, a
+dependency, middleware, a lifespan hook or a background coroutine:
 
-**The rule.** Every new feature ships behind a rollout switch: a `Switch` in
-`app/switches.py` with `purpose="rollout"`, `default=False`, the feature's
-GitHub `issue` and the `introduced` date, read with `switch_value(...)` so the
-code path is unreachable while it is off. One switch gates one feature; a
-feature split over several PRs reuses its switch. The three purposes are
-`rollout` (temporary, gates a feature through its lifecycle), `kill` (a
-permanent emergency off switch for a shipped capability, default on) and
-`config` (a permanent per-instance setting, not part of a rollout).
+1. **A synchronous wait always leaves the loop, whatever a benchmark says:** a
+   DuckDB or Postgres call (the Postgres engine is synchronous, and waiting for
+   a pooled connection blocks too), an HTTP call through a synchronous client,
+   waiting on a subprocess, acquiring a contended `threading.Lock`, file I/O.
+   How long it takes depends on the state of the system (an exhausted pool, a
+   database lock, a slow disk), not on the code, so a local measurement of
+   1 ms says nothing about the 20 s it can take in production.
+2. **CPU work leaves the loop when it can take more than 10 ms** on the
+   largest input production can send it, not on development data: building or
+   serializing a structure (the OpenAPI schema, `jsonable_encoder` or
+   `json.dumps`, validating a payload), parsing, compressing or hashing
+   (YAML, Markdown, ZIP, Parquet), a Python loop whose work grows with the
+   data. The threshold applies to one uninterrupted synchronous stretch, and
+   the PR states the measured time and the input size it was measured on.
+   Work under 10 ms may stay; a thread hop costs roughly 0.05-0.1 ms, so
+   offloading very short work buys little.
+
+10 ms on the loop delays every request ready on the process by up to as much
+(ten of them: up to 10 ms each, 100 request-ms in total), and it leaves a
+tenfold margin below the 100 ms at which asyncio's debug mode reports a slow
+callback.
+
+How to offload without breaking anything, what the move changes and must be
+listed in the PR description, how to find offenders and the incidents behind
+this rule: [`docs/event-loop.md`](docs/event-loop.md).
+
+`scripts/verify_syncmap.py` (`check_async_route_blocking_repo`) is a partial
+syntactic check: it blocks a direct `*_repo()` call on the loop in some async
+routes the diff declares or re-declares (its code and
+`tests/test_verify_syncmap_agent_rules.py` define which);
+anything it does not match is left to review.
+`tests/test_event_loop_offload_guard.py` pins the auth dependencies and a list
+of routes as plain `def`, and targeted regression tests cover a few more paths
+(`tests/test_blocking_routes_run_in_threadpool.py`,
+`tests/test_artifacts_routes_off_event_loop.py`,
+`tests/test_broker_event_loop_blocking.py`); no general check detects
+blocking work elsewhere, so review holds the line there ([`REVIEW.md`](REVIEW.md#10-no-blocking-work-on-the-event-loop)).
+
+## Bound what one request can cost
+
+An endpoint or tool whose output grows with data caps its serialized size, and a
+collection of rows caps its row count too. Pageable output (a collection, or a
+document read by offset) reports truncation, and while another page exists the
+response carries what the next request needs (`next`, `next_cursor`,
+`next_offset`, or the fields it already has; `total` is only a count), so its
+cap comes with paging, never a refusal, unless the budget cannot hold one page
+(a typed error that names the setting); a documented uncapped mode (a budget
+set to 0) stays. A result cut where no further page can
+be read (an ad-hoc SQL result, the end of a server's read window) says it is
+incomplete (`truncated`) and, where there is one, how to reach the rest.
+One that materialises server-side data in memory also has a concurrency limit.
+A streaming export or download keeps its response format and instead bounds its
+working memory and concurrency and stops when the client disconnects. Background work in the API process
+(a `BackgroundTask`, an ingest) is bounded in size and stops when the object it
+serves is deleted. Review only.
+
+## When a feature needs a rollout switch
+
+A verified feature is available as soon as its release is deployed. Use a
+rollout switch when operators need to enable the capability in stages. When
+the only need is a rapid independent shutdown, use a default-on kill switch. State the operational
+reason in the plan and PR when a switch is needed.
+
+**Changes that always need an off control.** A change that sends instance data
+to a new outbound destination, exports data, adds a paid external call or
+opens a surface reachable without sign-in can be turned off by an operator
+without a deployment. The control is a default-on kill switch, a rollout
+switch that is kept as a kill switch when its rollout ends, an existing switch
+that already covers the path, or configuration without which the path does not
+run (a destination or credential an admin has to set). The PR names the
+control. The fleet telemetry export follows
+[its own rule](#telemetry-export--ask-before-a-column-or-table-is-exported)
+instead.
+
+Check whether an existing switch already controls that capability. Reuse it
+across the UI, API, CLI, MCP and background jobs that deliver the same outcome.
+A separate switch requires a separate operational decision. For example,
+if operators must be able to pause an external integration while the rest
+of a feature keeps working, identify that need before adding a switch.
+
+A new rollout `Switch` in `app/switches.py` has `purpose="rollout"`,
+`default=False`, the feature's GitHub `issue` and an `introduced` date.
+Read it with `switch_value(...)` so it gates the capability on every surface.
+A permanent emergency control uses `purpose="kill"` and defaults on, whether
+it ships together with the capability or is kept from its rollout switch.
+Permanent per-instance settings use `purpose="config"`.
 
 **Lifecycle.** *New*: the switch exists with `default=False` and the feature
 is off on every instance until its admin turns it on in
@@ -244,22 +338,15 @@ with a one-line reason. A rollout switch past that window is overdue, and one st
 lifecycle job fails on both, so a feature cannot stay dark on every instance
 unnoticed.
 
-**Decided at the start.** When work on an issue begins, before planning,
-decide whether it is a feature and which rollout switch gates it (an existing
-one or a new one); when that is unclear, ask the person first. A Feature issue
-names its switch in a `## Feature switch` section
-(`.claude/skills/agnes-backlog/`). The full lifecycle and the fields are in
-[`docs/feature-flags.md`](docs/feature-flags.md) → "Lifecycle of a feature
-switch". A `UserPromptSubmit` hook
-(`scripts/dev/feature_switch_prompt_hook.py`) reminds the agent when a prompt
-mentions an issue or a feature.
+When a feature needs a switch, name it under `## Feature switch` in its issue.
+See the [backlog instructions](.claude/skills/agnes-backlog/SKILL.md) and
+the [switch lifecycle](docs/feature-flags.md#lifecycle-of-a-feature-switch).
 
 ## Telemetry export — ask before a column or table is exported
 
 Instances push aggregates to the fleet telemetry project (`src/ops_export/`; the destination tables are
 `src/agnes_fleet/ops_export_schema.py` in `keboola/agnes-fleet`, the rules `docs/runbooks/ops-export.md` there).
-Adding a column to a view the export reads (an `ops_*` view in `migrations/versions/` and its `_ops_table` in
-`connectors/internal/access.py`), changing what an exported column holds, or adding a table to
+Adding a column to a view the export reads (an `ops_*` view in `migrations/versions/`), changing what an exported column holds, or adding a table to
 `src/ops_export/rows.py` decides what leaves an instance, so the person decides it, not the change.
 
 - **Ask first.** Before writing it, ask with `AskUserQuestion` whether the column or table goes to telemetry or
@@ -290,6 +377,15 @@ it against the rules here and the paved paths in
 [`REVIEW.md`](REVIEW.md#4-paved-paths); when they disagree, the rule wins.
 Migrating the old code is not part of your change unless it is small and in
 the file you already touch; otherwise record it in the PR description.
+
+**One policy, one function.** An account, credential or access policy (password
+rules, forced password change, account state at sign-in, credential surface,
+admin reach, owner-only operations, name validators) lives in one function that
+every entry point calls: REST, web form, CLI exchange, MCP, the bulk and the
+single route, and any side effect that amounts to the guarded operation (a move
+that empties and deletes a collection). A PR that adds an entry point or changes
+a policy lists in its description the callers it found with `git grep` of the
+function and of the raw check. Review only ([`REVIEW.md` → Paved paths](REVIEW.md#4-paved-paths)).
 
 ## A repeated mistake is fixed in structure, not in prose
 
@@ -457,7 +553,7 @@ head saying the analysis completed (a status saying the review was skipped appro
   is in, the lane you owe is green, and the person you work for has shown they
   want the change shipped (their intent, not a particular phrase); an agent
   that cannot tell from what they asked for leaves the PR in draft and asks.
-- **Arm the two switches at un-draft time.** *Autofix* — Claude Code desktop's
+- **Arm autofix at un-draft time, auto-merge when `pr-next-step` says so.** *Autofix* — Claude Code desktop's
   CI monitor (the CI popover's checkboxes, or `ccd_pr set_monitor` with
   `auto_fix` + `address_comments`, one switch on this machine) — wakes the
   session on CI failures, merge conflicts and review comments, so Devin's
@@ -465,7 +561,10 @@ head saying the analysis completed (a status saying the review was skipped appro
   `python3 scripts/dev/pr_next_step.py <N>` (skill `pr-next-step`) after every
   push, since Devin posts a review only when it has findings and its
   `Devin Review` commit status is what says it is done. *Auto-merge* (next
-  bullet) hands the PR to the queue once the gates are satisfied. The sequence
+  bullet) hands the PR to the queue; arm it in the `auto-merge-off` state,
+  after Devin's verdict, so a send-back does not mean disarming it again. A
+  clean verdict posts no comment and wakes no monitor: run
+  `python3 scripts/dev/pr_next_step.py <N> --watch` to learn when to arm. The sequence
   is: ready → Devin review → findings addressed → clean verdict approves →
   queue. The bridge's approval holds only for a head Devin has analysed: a
   push dismisses it, and it comes back once Devin's `Devin Review` status on
@@ -512,6 +611,35 @@ head saying the analysis completed (a status saying the review was skipped appro
   client-side issue links back to what shipped; the rules are in
   `.claude/skills/agnes-feedback-triage/SKILL.md`.
 
+### Keep a PR small enough for Devin
+
+Devin skips a diff over its size limit (`Review skipped: diff exceeds the size
+limit`), and then nothing can approve the PR. The limit is not documented: a diff
+of about 7,000 changed lines was analysed and one of about 40,000 was not. Check
+`git diff --shortstat origin/main...HEAD` before opening a PR from a large branch.
+
+- A long-lived branch, such as one a separate test instance follows, lands on
+  `main` in parts while it grows, not in one merge at the end. PRs into such a
+  branch do not run the full CI (`ci.yml` runs on PRs into `main`, `integration`
+  and `release/**`), so its failures appear only on the way to `main`.
+- Cut along the branch's own first-parent history: each part is `main` plus the
+  branch up to a point where it built. Cutting by directory tends to fail,
+  because imports cross the layers.
+- Stack the parts. Only the bottom one targets `main`; retarget the next one
+  after it merges. When one merged change is too big alone, cut inside its own
+  commits.
+- After retargeting, push a commit, such as a merge of `main`. Changing the base
+  starts no CI, and the old `Devin Review` status stays on the unchanged commit,
+  also when a smaller base has made the diff reviewable.
+- Each part passes CI by itself, carries its own migrations in order and ends
+  with a finished `Devin Review` status. Check that status on every part.
+- Closing and reopening the same diff does not help.
+- Files marked `linguist-generated` in the root `.gitattributes` do not count
+  toward the limit. Mark only files a tool generates.
+
+`pr-next-step` reports this as `devin-diff-too-large`. A manual approval of an
+oversized PR is the decision of the person you work for, never the default.
+
 ### Commits and attribution
 
 Keep commit messages clean and concise. The `Co-Authored-By: Claude …` commit
@@ -535,7 +663,12 @@ app the way a user does and keep the evidence, use the
 **A new or uncovered feature gets basic coverage:** its main use case, one
 refusal and one boundary — a handful of tests at whatever level is cheapest
 to make real (an end-to-end call through the API, the CLI or the page counts),
-never one per line, field or variant.
+never one per line, field or variant. Verification reaches further than the
+tests: run the main use case on every surface the changelog fragment or the user
+docs name (web chat, REST, CLI, MCP), against each existing reader of a state the
+change adds to an existing object (an end date, a status), and, for a readiness or
+preflight check, against each precondition the executor refuses on; the PR's
+validation section shows each run.
 
 **Beyond that, a new test is allowed only for:**
 
@@ -647,8 +780,7 @@ seeded its provenance row explicitly, and every test that omitted it
 happened to assert through an admin token — silently vacuous instead of red.
 
 - The primary assertion for a visibility property must go through a
-  non-admin caller (an ordinary user, a scoped `AgentPrincipal`, a
-  `SessionPrincipal`) that is denied or narrowed by construction — e.g. a
+  non-admin caller (an ordinary user, a scoped `AgentPrincipal`) that is denied or narrowed by construction — e.g. a
   fixture uploaded/owned by someone else, a grant deliberately withheld.
 - An admin-sees-everything case is legitimate and worth keeping, but as a
   **named sibling** ("positive control"), never the only case — see
@@ -887,7 +1019,7 @@ mirror is missing.
 | Operator-facing text: a switch description, an audit catalog description, a `/admin/server-config` hint | no internal issue number (`#1234`), tracker id (`TEAG-…`, `TCRD-…`, `UT-…`) or Linear/GitHub issue link — it means nothing on a customer's instance; the reference goes in the PR description | BLOCKING | `tests/test_user_visible_text_has_no_tracker_refs.py` (OpenAPI docstrings and runtime error strings: review only) |
 | User-visible behavior change | a CHANGELOG fragment `changelog.d/<slug>.md` (format: `changelog.d/README.md`) — never an inline `[Unreleased]` bullet, never a version bump; the dedicated cut PR folds the fragments in, see `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (skipped on a release-cut) + `tests/test_changelog_integrity.py` (fragment shape, fold rehearsal, no inline bullets) |
 | A merge that touches `CHANGELOG.md` (esp. merging `main` into a long-lived branch) | the released region stays byte-identical — your bullet belongs in a `changelog.d/` fragment, never inside a shipped section. The baseline is `pyproject.toml`'s `[tool.agnes] released_changelog_sha256`, re-stamped only by a real cut; `--rebaseline` is for a deliberate, reviewed edit to shipped notes, not for clearing the guard | BLOCKING | `tests/test_changelog_integrity.py::test_released_region_matches_the_stored_checksum` |
-| A new column in a view the ops export reads (`ops_*` in `migrations/versions/`, `_ops_table` in `connectors/internal/access.py`), a changed meaning of an exported column, or a new table in `src/ops_export/rows.py` | the person was asked whether it goes to telemetry ([Telemetry export](#telemetry-export--ask-before-a-column-or-table-is-exported)); for a yes, a fleet PR adds it to `ops_export_schema.py` in `keboola/agnes-fleet` and this PR names it and the **Ops export tables** run; for a no, the PR says so | BLOCKING | none — review only |
+| A new column in a view the ops export reads (`ops_*` in `migrations/versions/`), a changed meaning of an exported column, or a new table in `src/ops_export/rows.py` | the person was asked whether it goes to telemetry ([Telemetry export](#telemetry-export--ask-before-a-column-or-table-is-exported)); for a yes, a fleet PR adds it to `ops_export_schema.py` in `keboola/agnes-fleet` and this PR names it and the **Ops export tables** run; for a no, the PR says so | BLOCKING | none — review only |
 | New connector extractor | `_meta` table contract (`table_name, description, rows, size_bytes, extracted_at, query_mode`); see `connectors/keboola/extractor.py` as canonical example | BLOCKING | partial |
 | `query_mode='remote'` table | `_remote_attach` row in `extract.duckdb` when the table is served through a DuckDB ATTACH view; an engine that ships each statement to the upstream (dispatched by `src/remote_engines.py`, e.g. Databricks) writes it only for its optional ATTACH | BLOCKING | `scripts/verify_syncmap.py` (connector must mention `_remote_attach`) |
 | New or changed parquet-writing module outside `connectors/*/extractor.py` (a connector's transform/incremental/parquet-io module, or `src/ingest/tabular.py`) | (a) publish through `src/parquet_publish.py`'s atomic-publish protocol (`atomic_publish`, or `claim_publish_temp` + `atomic_publish_finalize`, with `discard_publish_temp` on every failure exit, for a write too spread out to nest in one `with`) — never a direct `pq.write_table`/`df.to_parquet`/DuckDB `COPY … TO … (FORMAT PARQUET)` onto the destination, because the orchestrator's MD5 hasher, a master DuckDB view's glob, and `agnes pull` all treat that path as already-complete and will hash/serve/ship it mid-write; (b) stay matched by the architecture-gate globs in `.claude/agents/agnes-reviewer-architecture.md` and the routing table in `.claude/commands/agnes-review.md`, so `agnes-reviewer-architecture` actually fires on it | BLOCKING | `tests/test_review_gate_coverage.py` (census of parquet-write call shapes ⊆ gate globs) |
@@ -902,6 +1034,8 @@ mirror is missing.
 | A new, renamed or redefined domain term a user, admin or API caller sees — an entity or concept name in a payload field, CLI verb, MCP tool, UI label, config key or doc heading | `GLOSSARY.md`, in the same PR, following the `agnes-domain-language` skill (`.claude/skills/agnes-domain-language/`): the canonical term, a one-to-two-sentence definition with no implementation detail, and the synonyms to avoid. A word already on an _Avoid_ list never enters user-visible text | BLOCKING | none — review only (`agnes-reviewer-rules` §11) |
 | New/changed CLI or MCP read/find command | command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md`): default scope = auto/everywhere, origin labeled, `--scope` (never a new boolean scope flag), positional term + `--limit` + `--json`, "not found" hints the next step | BLOCKING | `scripts/verify_syncmap.py` (new boolean scope flag only — the rest is review) |
 | New or changed CLI command or group (`cli/commands/`) | help text per the command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md` → "Help text"): a one-line summary of at most 80 characters ending with a period, in the user's language (no API paths, spec references, backticks or internal words); details in later paragraphs; a group past 12 visible subcommands split into `rich_help_panel` sections; no Rich markup in command or option help (a literal bracket is written `\[`). Older violations are frozen in `tests/snapshots/cli_help_violations.txt`, which only shrinks | BLOCKING | `tests/test_cli_help_panels.py` (whole command tree via `scripts/cli_help_lint.py`; wording quality beyond the rules is review) |
+| A float parameter of a CLI command | `parser=FiniteFloat(...)` from `cli/lib/numbers.py`, so `nan` and `inf` are refused while the arguments are parsed; never a float slot in a tuple ([`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md#bad-input-is-a-usage-error-never-an-internal-error)) | BLOCKING | `tests/test_cli_finite_numbers.py` (whole command tree) |
+| A CLI or MCP command printing a server response with hidden, omitted, skipped or truncated fields | a CLI command shows those fields in human output and keeps them in `--json` where its shape has room (on stderr when `--json` is a bare array); an MCP tool keeps them in its structured result ([`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md#show-what-the-server-left-out)) | BLOCKING | none — review only ([`REVIEW.md` §4](REVIEW.md#4-paved-paths)) |
 | New or changed artifact asset surface: `src/artifacts/assets.py`, `src/artifacts/asset_refs.py`, `app/artifacts/asset_delivery.py`, `app/api/artifact_assets.py`, `src/repositories/artifact_assets_pg.py`, `cli/commands/artifact_asset.py`, the `artifact_asset_*` MCP tools, `ObjectStore.iter_range` | every mutating asset call rechecks edit authority inside its own transaction after the artifact row lock (the `guard` argument), and the lock order is artifact row then asset row (ref inserts and GC claims alike); extraction and rewriting of `agnes-asset:` markers share the one scanner in `asset_refs.py`; every reader asset request rechecks access, password epoch, bin, view-as and the reference, and every refusal is the same empty `404`; REST, `agnes artifact asset`, the MCP tools, `docs/api-reference.md` and `app/user_docs/artifact-assets.md` change together (upload stays CLI only); a new asset object key keeps the generation in the key and stays under `artifacts/{id}/assets/` so reconcile skips it and `gc_assets` owns its cleanup; `iter_range` changes touch the s3, gcs and local stores together with `tests/artifacts/test_object_store_contract.py` | BLOCKING | `tests/db_pg/test_artifact_assets_pg.py` + `tests/db_pg/test_artifact_assets_reader_pg.py` + `tests/artifacts/test_object_store_contract.py` + `tests/test_documentation_api_triple_surface.py` |
 | New import in `cli/**/*.py` | Typer's own API, never the standalone `click` package: Typer 0.26 and later vendors click and a wheel install gets the newest Typer, so `click.Choice`, `click.Option` or `except click.exceptions.Exit` silently stop matching. Use `typer.Exit`, `typer.Abort`, `typer.BadParameter`, `typer.prompt`, and a StrEnum or Enum annotation for a fixed-value option (`cli/commands/data_apps.py`) | BLOCKING | `scripts/verify_syncmap.py` (added `import click` / `from click` lines under `cli/`) |
 | Changed `--json` output of a CLI command the macOS desktop runs (`clients/macos/Sources/AgnesDesktop/Services/AgnesCLIProviding.swift`), or of the `app/api/*` route it relays; or a change to what a desktop parser reads | the call's contract in `tests/fixtures/desktop_cli/manifest.json` — the JSON paths the parser reads, each with its type and whether it is required — stays true of the output; removing, renaming or retyping a listed field is a breaking change fixed in the same PR in the CLI or in the Swift parser and its contract. Adding fields and changing text never touch it. A parser that starts reading a new field adds it to the contract; a new desktop call adds a contract, a manifest entry and its row in `DesktopCLIContract.calls`; a new producer file joins the `desktop CLI contract` rule in `scripts/ci/selection_rules.json`. Samples are refreshed only on purpose (`AGNES_REGEN_GOLDENS=1 pytest tests/db_pg/test_desktop_cli_goldens.py`) | BLOCKING | `tests/db_pg/test_desktop_cli_goldens.py` (the real CLI against the real app, every contract; selected on the PR for every producer by the `desktop CLI contract` rule) + `clients/macos/Tests/AgnesDesktopTests/DesktopCLIGoldenTests.swift` (every sample through the production client with its argv; a sample stripped to the contract decodes to the same model; every required field changes the decode when removed) |
@@ -912,11 +1046,22 @@ mirror is missing.
 | New dependency on a cloud provider's own service (Secret Manager, a native GCS/S3/Blob client, a managed queue, Cloud Logging, KMS, the metadata server, a `google.cloud.*`/`boto3`/`azure.*` import outside `connectors/`) | explicit approval before it is written, and the PR body states the on-prem outcome: the same code path through a portable seam (the default), an on-prem alternative behind the same interface, or deliberately unavailable on-prem with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B. A new outbound destination adds a row to Appendix A. Full rule: [Cloud-agnostic by default — on-prem parity](#cloud-agnostic-by-default--on-prem-parity) | BLOCKING | none — review only |
 | New or bumped container image reference — a compose `image:` or `${VAR:-default}` fallback, a Terraform variable default, a startup or host script, a `FROM` line, a workflow, an image the app pulls at runtime | the reference points at a private Keboola registry (`agnes-upstream`, `agnes-releases` or another private Keboola Artifact Registry repository), and the PR body names the mechanism that makes that version available there (preferred: a keboola/agnes-fleet release or platform manifest); a manual copy only with recorded approval and a row in [`docs/container-images.md`](docs/container-images.md) | BLOCKING | none — review only |
 | New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
+| Synchronous work added to async code of a uvicorn server process (`app`, `api`, `gateway`, `worker`) — an `async def` route, a dependency, middleware, a lifespan hook or a background coroutine | a synchronous wait is always offloaded and CPU work that can exceed 10 ms on production-size input is offloaded (a worker thread, or a subprocess for work that holds the GIL), and the PR description lists what the move changes ([Keep the event loop free](#keep-the-event-loop-free)) | BLOCKING | partial — `scripts/verify_syncmap.py` (direct `*_repo()` calls in some new or re-declared async routes), `tests/test_event_loop_offload_guard.py` and targeted regression tests (named paths); the rest is review only |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
-| New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
-| New feature (a page, route, endpoint, CLI command, MCP tool, agent behaviour, integration, user-visible job, or a changed behaviour of an existing capability; not a bug or security fix, copy, refactor, tooling, test or docs change, nor an additive low-risk improvement its PR author exempts with a reason) | a rollout `Switch` in `app.switches.SWITCHES` (`purpose="rollout"`, `default=False`, `issue`, `introduced`) + its row in `docs/feature-flags.md` + its RC flag-sweep entry (`SWEEP`, or a reasoned `EXCLUDED_FROM_SWEEP` entry, in `tests/remote/test_admin_config.py`) + the feature's code path unreachable while it is off, on every surface (API, CLI, MCP, UI). Full rule: `CONTRIBUTING.md` → "New features ship behind a rollout switch" | BLOCKING | `tests/test_switches.py` (registry: purpose and lifecycle fields; the sweep entry) for the switch; `none — review only` for whether the feature is gated |
-| New or moved test file under `tests/remote/` | its place in a shard of `tests/remote/shards.yaml`, which the release regression splits across parallel jobs; a file that writes server config or toggles a flag instance-wide goes in the exclusive shard | BLOCKING | `tests/test_rc_shards.py` (every collected test file belongs to exactly one shard; `python3 scripts/rc/shards.py check`) |
+| New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why; so is a first-boot seed input of the instance module that meets the predicate in [`REVIEW.md` §3](REVIEW.md#3-configuration-values-and-secrets-are-runtime-resolved): an existing setting, written into the `instance.yaml` overlay only while that file is absent, no `.env` line, its key listed as `first-boot-seed` in the config ownership map. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
+| A new entry point to an account, credential or access policy, or a change to one | every other entry point calls the same policy function, and the PR lists the callers found with `git grep`. Full rule: [One policy, one function](#existing-code-is-not-precedent) | BLOCKING | none — review only (`REVIEW.md` §4, §11) |
+| A new or changed derived credential (issuer, redemption, revocation, logout) | the credential stores its parent and its redemption path refuses it once the parent is revoked or deleted (expiry inheritance decided per kind), in one function per kind on REST, MCP and CLI alike. Full rule: [`security.md` §14](.claude/skills/agnes-conventions/references/security.md#14-every-credential-names-its-parent-and-dies-with-it) | BLOCKING | partly — per-kind regressions such as `tests/test_data_app_git_credential_parent_binding.py`; no sweep over every kind (`REVIEW.md` §11) |
+| A `LIKE`/`ILIKE` (or SQLAlchemy `.like()`/`.ilike()`) whose pattern comes from a value | `starts_with(...)` for a case-sensitive prefix, or the literal value's `\`, `%`, `_` escaped and an `ESCAPE '\'` clause (a documented user pattern keeps its wildcards) ([`security.md` §17](.claude/skills/agnes-conventions/references/security.md#17-a-like-pattern-from-a-value-escapes-its-wildcards)) | BLOCKING | partial — `scripts/verify_syncmap.py` (`check_like_escape`, WARN on added lines without `ESCAPE`); review checks literal input is escaped and a documented user pattern keeps its wildcards |
+| A new or changed error or refusal response | no exception text in the body, except a documented contract the security playbook keeps; one mapper shared with sibling routes, previews and dry runs; an invisible resource refused as missing unless `docs/RBAC.md` names the route as an intended exception (the catalog's `not_shared`). Full rule: [`security.md` §15](.claude/skills/agnes-conventions/references/security.md#15-error-and-refusal-bodies) | BLOCKING | none — review only (`REVIEW.md` §11) |
+| Untrusted text reaching a Markdown plain-text preview, CLI output, a cookie, or a consumer of a fenced tool-output field | the sink rule in [`security.md` §16](.claude/skills/agnes-conventions/references/security.md#16-sinks-beyond-innerhtml) | BLOCKING | partly — `tests/test_document_read_fence_guard.py` sweeps the MCP and CLI document readers; the rest is review only (`REVIEW.md` §11) |
+| A new or changed query on a table that grows with content (chunks, vectors, messages, audit, search) whose work can grow with the table | the PR shows its analyzed plan from a production-size local or staging copy (`EXPLAIN (ANALYZE, BUFFERS)` on Postgres, `EXPLAIN ANALYZE` on DuckDB); no avoidable work that grows with the table; index rechecks and rows the result needs stay a bounded volume within the statement's time budget; a write's plan comes from a disposable copy, or a rolled-back transaction only when every effect is transactional; a point lookup on a unique key, or an index access that stops after a small bounded number of entries (no deep `OFFSET`), needs none ([`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md#query-cost-at-the-largest-instances-size)) | BLOCKING | none — review only ([`REVIEW.md` §12](REVIEW.md#12-defect-classes-a-test-database-hides)) |
+| A new or changed cancel, stop, retry, revoke or similar action | with nothing to act on it changes no state and writes no domain record (the request's audit entry stays) and gives its documented response for that state (idle success, or a documented refusal); where the contract promises one record per action, racing calls claim it atomically | BLOCKING | none — review only ([`REVIEW.md` §12](REVIEW.md#12-defect-classes-a-test-database-hides)) |
+| A change to a renderer whose output is hashed or signed and later verified against a stored value (not a cache validator) | every reader picks the renderer of the stored value's format for every stored shape: a stored format version, a frozen copy of the old renderer, or a migration that verifies each stored value against the old format before rewriting it ([`migration.md`](.claude/skills/agnes-conventions/references/migration.md#persisted-renderings-are-schema-too)) | BLOCKING | none — review only ([`REVIEW.md` §12](REVIEW.md#12-defect-classes-a-test-database-hides)) |
+| An endpoint, tool or background task whose response or working set grows with data | a serialized-size cap (unless a documented uncapped mode is set) and a row cap for rows; truncation reported whenever output is cut, with a continuation while another page can be read; a streaming export or download keeps its format and instead bounds its working memory and concurrency and stops when the client disconnects; bounded background work. Full rule: [Bound what one request can cost](#bound-what-one-request-can-cost) | BLOCKING | none — review only |
+| A capability needs staged enablement or rapid independent disablement; a new outbound destination, data export, paid external call or surface reachable without sign-in always needs an off control | Share one switch across the affected surfaces. For a new switch, add the registry entry (staged rollout: `purpose="rollout"`, `default=False`, `issue`, `introduced`; permanent emergency control: `purpose="kill"`, default on), the row in `docs/feature-flags.md` and the RC flag-sweep entry (`SWEEP` or a reasoned `EXCLUDED_FROM_SWEEP` entry in `tests/remote/test_admin_config.py`). Verify both states. See [When a feature needs a rollout switch](#when-a-feature-needs-a-rollout-switch). | BLOCKING | `tests/test_switches.py` (registry fields and sweep entry) + review (operational reason and coverage) |
+| New or moved test file under `tests/remote/` | its place in a shard of `tests/remote/shards.yaml`, which the release regression splits across parallel jobs; a file that writes server config or toggles a flag instance-wide goes in the exclusive shard. Its `domain:*` Linear label in `tests/remote/domains.yaml`, which routes its regressions to the owning domain: every test file needs a file or enclosing directory entry, and `file::test_` prefixes optionally override it for single tests (the longest match wins) | BLOCKING | `tests/test_rc_shards.py` (every collected test file belongs to exactly one shard; `python3 scripts/rc/shards.py check`), the same test (every test file has a domain, every entry of `tests/remote/domains.yaml` matches a collected test; `python3 scripts/rc/domains.py check`) |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |
+| A new or changed `SWEEP` entry in `tests/remote/test_admin_config.py` (a probe, `on_code`, `surface_needs_off`) | the PR shows that switch's sweep case passing against a local instance where the switch starts off as step 6 describes: its key absent from the admin overlay and `instance.yaml` when it defaults to off, or set to `false` in the admin overlay ([`docs/feature-flags.md`](docs/feature-flags.md), *How to add a switch*, step 6) | BLOCKING | none — review only ([`REVIEW.md` §6](REVIEW.md#6-verified-feature-delivery-and-operational-switches)) |
 | Feature/fix PR | never a version bump, `server.json` edit, `CHANGELOG.md` edit, or `[Unreleased]` rename — the `release-cut`-labeled PR (`.github/workflows/daily-cut.yml`, dispatched with the calendar version) owns the cut, per `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (a version bump suppresses the CHANGELOG-bullet check, so a feature PR sneaking one in evades that guard — review catches it) |
 | Prompt rule edited in `app/initial_workspace_default/CLAUDE.md` (chat-sandbox-only bundled fallback) | mirror the same section in `config/claude_md_template.txt` (server-rendered — `WorkdirManager.run_init` overwrites the bundled file with this on the sandbox's common path, `is_sandbox=True`; `agnes init` on a laptop also renders this template via `GET /api/welcome`, but with `is_sandbox=False`, so a section whose wording differs by surface must branch on `is_sandbox` rather than stay literally identical — see the "Charts" section for the pattern) | BLOCKING | `tests/test_chat_answer_provenance_and_charts.py::test_raw_template_section_does_not_drift` (surface-invariant sections) + `::test_sandbox_render_section_does_not_drift` (surface-dependent sections — pin the bundled file against the template's `is_sandbox=True` *render*, not its raw source) + `tests/test_chat_general_question_rails.py` (the "General questions" and "Pictures and illustrations" sections, plus their condensed copy in `app/chat/agent_profile.py::GENERAL_QUESTION_RAILS` — a persona replaces the file, so a rule that lives only in the file never reaches a persona-backed agent) |
 | Dependency added to (or dropped from) the chat-sandbox image, `app/initial_workspace_default/docker-sandbox/Dockerfile` (apt or pip) | bump `LABEL agnes.chat-sandbox.contract` with a `vN:` note saying what a stale image loses, the same number in `docs/cloud-chat.md`'s "confirm the contract label reads `N`", and a case in that file's sandbox-image guards. The image is operator-built and a sandbox has no root and, under `chat.docker_egress_mode: none`, no egress — so nothing the image omits can be obtained at runtime, and a turn that needed it degrades silently rather than failing. `matplotlib` (v2), the office packages (v3, #1977), the `mcp` pin (v4) and `jq` (v5, #2691) are the same bug four times | BLOCKING | `tests/test_chat_answer_provenance_and_charts.py::test_the_contract_label_matches_what_the_docs_tell_operators_to_expect` (partial — pins the label and the docs number to each other, not either to the dependency) |
@@ -928,6 +1073,7 @@ mirror is missing.
 | New AG-UI event type in `app/api/agent_sse.py`, new `nav_style` option, or new `data-theme` palette | `config/schemas/ui-vocabulary.json` enum + the design spec that owns the vocabulary | BLOCKING | `tests/test_ui_vocabulary_contract.py` |
 | A `route` record in `web/pages/<page>.json` is added, or its `spa` flag flips | the file route under `web/src/routes/`; a `src/audit_posture.py` GET entry for `<path>`; a shell test. A flip turns the a11y and layout gates on for that path, so it lands only with `frontend-gates` green | BLOCKING | partial — `tests/test_spa_shell.py` + `tests/test_audit_read_posture.py` |
 | A `response_model` is added or changed on a route the SPA consumes | `tests/snapshots/openapi.json` via `make update-openapi-snapshot`; `web/src/api/schema.d.ts` via `pnpm --dir web gen:api`; both committed | BLOCKING | `tests/test_openapi_snapshot.py` + the `web` CI job's `git diff --exit-code` drift guard |
+| A change on the Agents page, in the agent conversation or the chat feature (the `paths` of `.claude/rules/agents-ui.md`) | the rules in `.claude/rules/agents-ui.md`, checked in Chromium and WebKit at its viewports; a new kind of fault found there gets its rule in the same PR (`.claude/skills/agents-ui-audit/SKILL.md`) | BLOCKING | none — review only (`agnes-reviewer-ui`) |
 | A UX principle is added, changed or retired (`docs/ux-principles/<slug>.md`) | its line in `.claude/rules/ux-principles.md` (Rule sentence verbatim), its guard and the tests its Enforcement names, and its `web/ux-exemptions.json` entries — all in one PR; a new or changed Rule is confirmed by the product owner and stays `proposed` until then (`.claude/skills/agnes-ux-principles/SKILL.md`) | BLOCKING | yes — `tests/test_ux_principles.py` + the principle's own tests (`web/src/patterns/ux-list-quick-filter.test.ts` for `list-quick-filter`) |
 | Agent, skill, slash command or path rule added, renamed, removed or re-described under `.claude/` | the generated Codex layer: run `scripts/dev/sync_codex_kit.py` and commit what it writes (`.agents/skills/`, `.codex/agents/`, and each explicit-only skill's `agents/openai.yaml`) | BLOCKING | `tests/test_codex_kit.py` |
 | New or changed hook in `.claude/settings.json` | port it to `.codex/hooks.json` as a dispatch through `scripts/codex_hook.py` (Codex reads that file from the main checkout even in a worktree), or exempt the event in `tests/test_codex_kit.py` with a reason | BLOCKING | `tests/test_codex_kit.py` |
@@ -1010,8 +1156,11 @@ request and in the merge queue) runs `ruff check .` over the whole tree with
 the ruff version `uv.lock` pins, and the tree must be clean. It blocks a small,
 explicit rule set, `[tool.ruff.lint] select` in `pyproject.toml`: pyflakes
 (`F`: undefined names, unused imports and variables, redefinitions, repeated
-dictionary keys) and three bugbear rules (`B006` mutable default arguments,
-`B017` `pytest.raises(Exception)`, `B023` closures over a loop variable).
+dictionary keys), three bugbear rules (`B006` mutable default arguments,
+`B017` `pytest.raises(Exception)`, `B023` closures over a loop variable),
+pylint's errors (`PLE`), logging misuse (`LOG`, such as `logger.exception`
+outside an `except` block), `RUF006` (an `asyncio` task whose reference is
+dropped) and `DTZ` (a `datetime` without a time zone).
 `B008` (calls in default arguments) is left out: FastAPI dependencies and typer
 options are declared that way, so it only flags correct code. The rule set does
 not follow ruff's defaults, so a ruff upgrade does not change what blocks. An

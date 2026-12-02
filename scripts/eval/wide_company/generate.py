@@ -157,9 +157,9 @@ def write_fixture(out: Path, seed: int = SEED, *, adversarial: bool = False) -> 
         yaml.safe_dump(_shapes_rows(), sort_keys=False, width=120), encoding="utf-8"
     )
     spec: dict[str, Any] = {"protocol": "company-brain-change-check", "seed": seed, "repo_commit": None}
-    spec |= _lock_settings(ADVERSARIAL_VERSION if adversarial else VERSION) | {
-        "judge_prompt_sha256": judge_prompt_sha256()
-    }
+    base = ADVERSARIAL_VERSION if adversarial else VERSION
+    version = base if seed == SEED else f"{base}-seed{seed}"
+    spec |= _lock_settings(version) | {"judge_prompt_sha256": judge_prompt_sha256()}
     spec["tiers"] = {name: list(bounds) for name, bounds in TIERS.items()}
     spec["list_cap"] = LIST_CAP
     spec["files"] = {name: {"path": path} for name, path in LOCK_FILES.items()}

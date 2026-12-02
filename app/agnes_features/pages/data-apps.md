@@ -270,6 +270,10 @@ one now, `GET .../runs` lists its runs). Sharing goes through
 - **Viewer identity in your code** — read the signed `X-Agnes-Viewer` header
   to know who is looking, and forward the viewer token as a bearer token to
   query as that person.
+- **Notifications** — an app sends a message to the Inbox of its owner or of the
+  admins with its own token, from its code or a scheduled job, as information or as
+  something that needs a person (counted under Needs you on Home). The same key updates
+  the same item and the app can close it.
 - **Authoring skills** — the built-in `data-app-builder` plugin (skills
   `dataapp-development`, `agnes-data-apps-extras`) teaches Claude Code and
   other assistants to build and deploy Agnes data apps.

@@ -90,6 +90,33 @@ def test_a_failing_client_does_not_leave_the_table_locked(tmp_path):
     run(tmp_path, FakeClient(), date(2026, 11, 10))
 
 
+def test_a_reader_holding_the_extract_does_not_block_the_write(tmp_path):
+    run(tmp_path, FakeClient(), date(2026, 11, 10))
+    extract = tmp_path / "extract.duckdb"
+    reader = duckdb.connect(str(extract), read_only=True)
+    try:
+        reader.execute("SELECT 1").fetchall()
+        ex.materialize_query(
+            "claude_enterprise_usage_daily_copy",
+            output_dir=str(tmp_path),
+            source_table="usage_daily",
+            settings=SETTINGS,
+            client_factory=lambda s: FakeClient(),
+            today=date(2026, 11, 11),
+        )
+        assert reader.execute("SELECT count(*) FROM _meta").fetchone()[0] == 1
+    finally:
+        reader.close()
+    conn = duckdb.connect(str(extract), read_only=True)
+    try:
+        registered = conn.execute("SELECT table_name FROM _meta ORDER BY table_name").fetchall()
+        copied = conn.execute("SELECT max(date) FROM claude_enterprise_usage_daily_copy").fetchone()[0]
+    finally:
+        conn.close()
+    assert registered == [(TABLE,), ("claude_enterprise_usage_daily_copy",)]
+    assert copied == date(2026, 11, 11)
+
+
 def test_the_first_week_re_reads_the_whole_previous_month():
     assert ex.refresh_start(date(2026, 6, 7), 2) == date(2026, 5, 1)
     assert ex.refresh_start(date(2026, 6, 20), 2) == date(2026, 6, 18)

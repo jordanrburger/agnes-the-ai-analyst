@@ -1,4 +1,4 @@
-import { AppLink, Note, type IndexGroup, type IndexGrouping, type StripFact } from '../../patterns'
+import { AppLink, Note, type IndexGroup, type StripFact } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { hrefFor } from '../admin-session-analysis/search'
 import { MIN_RATE_COUNT, rateText } from '../admin-session-analysis/format'
@@ -19,27 +19,6 @@ export function levelRows(impact: Impact): LevelImpact[] {
     ...impact.categories.map((row) => ({ ...row, level: 'category' as const })),
     ...impact.topics.map((row) => ({ ...row, level: 'topic' as const })),
   ]
-}
-
-const LEVEL_LABEL: Record<NodeLevel, string> = Object.fromEntries(
-  LEVELS.map(({ level, label }) => [level, label]),
-) as Record<NodeLevel, string>
-
-export const LEVEL_GROUPINGS: readonly IndexGrouping<LevelImpact>[] = [
-  {
-    id: 'level',
-    label: 'Level',
-    groupOf: (row) => LEVEL_LABEL[row.level],
-    order: LEVELS.map(({ label }) => label),
-  },
-  { id: 'none', label: 'None' },
-]
-export const DEFAULT_LEVEL_GROUPING = 'level'
-
-export function groupSearch(raw: Record<string, unknown>): { group?: string } {
-  return LEVEL_GROUPINGS.some((g) => g.id === raw.group && g.id !== DEFAULT_LEVEL_GROUPING)
-    ? { group: raw.group as string }
-    : {}
 }
 
 export function levelGroups(rows: LevelImpact[]): IndexGroup<LevelImpact>[] {
@@ -102,7 +81,10 @@ function basisNote(impact: Impact): string {
   const minimum = impact.honest_numbers
     ? ` Rates show only where both groups have at least ${MIN_RATE_COUNT} conversations; with fewer, a row shows counts, too few to compare.`
     : ''
-  return `${lead}: ${outcome}. Not a measure of effect: who a memory item reaches isn't random, so these groups can differ in other ways, and an item reaching a conversation doesn't mean it was used.${minimum} ${corpusSentence(impact)}`
+  const scope = impact.interactive_only
+    ? ' Only conversations a person started are counted on both sides; scheduled, delegated and API runs and notification feeds are left out.'
+    : ''
+  return `${lead}: ${outcome}.${scope} Not a measure of effect: who a memory item reaches isn't random, so these groups can differ in other ways, and an item reaching a conversation doesn't mean it was used.${minimum} ${corpusSentence(impact)}`
 }
 
 export function ImpactBasisNote({
@@ -281,7 +263,7 @@ export function impactFacts(impact: Impact, days: number): StripFact[] {
     {
       label: 'Items that reached a conversation',
       value: impact.items_delivered,
-      hint: `Distinct corporate memory items given to at least one conversation in the last ${days} days.`,
+      hint: `Distinct company memory items given to at least one conversation in the last ${days} days.`,
     },
     {
       label: 'Conversations an item reached',

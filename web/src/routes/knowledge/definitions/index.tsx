@@ -39,12 +39,14 @@ import {
   definitionAskSelection,
   definitionAskVocabulary,
   definitionFacets,
+  definitionKind,
   fromDefinition,
   fromModel,
   type KnowledgeDefinitionRow,
 } from '../../../features/knowledge/definitionGroups'
 import { knowledgeHeader } from '../../../features/knowledge/tabs'
 import { useFolded } from '../../../features/knowledge/useFolded'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 interface DefinitionsSearch {
   q?: string
@@ -56,7 +58,7 @@ export const Route = createFileRoute('/knowledge/definitions/')({
   validateSearch: (raw: Record<string, unknown>): DefinitionsSearch => ({
     ...(typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}),
     ...(typeof raw.sel === 'string' && raw.sel !== '' ? { sel: raw.sel } : {}),
-    ...(typeof raw.kind === 'string' && raw.kind !== '' ? { kind: raw.kind } : {}),
+    ...(typeof raw.kind === 'string' && raw.kind !== '' ? { kind: definitionKind(raw.kind) } : {}),
   }),
   component: KnowledgeDefinitionsRoute,
 })
@@ -99,11 +101,11 @@ const columnsFor = (
 
 function KnowledgeDefinitionsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const kindParam = search.kind
   const definitionsPage =
-    kindParam === 'Ready answer' ? 'answers' : kindParam === 'Model' ? 'models' : 'definitions'
+    kindParam === 'Certified query' ? 'answers' : kindParam === 'Model' ? 'models' : 'definitions'
   const [selection, setSelection] = useState<FacetSelection>({})
   useEffect(() => {
     setSelection({})
@@ -252,12 +254,12 @@ function KnowledgeDefinitionsRoute() {
         messages: {
           loading: 'Loading definitions',
           empty: {
-            title: 'No definitions yet',
+            title: 'Nothing in the semantic layer yet',
             message:
-              'Metrics, glossary terms, ready answers and semantic models show up here once someone adds them.',
+              'Metrics, glossary terms, certified queries and semantic models show up here once someone adds them.',
           },
           nothingFound: <NothingFoundIn tab="definitions" term={search.q ?? ''} />,
-          failed: 'Definitions could not load. Reload the page to try again.',
+          failed: 'The semantic layer could not load. Reload the page to try again.',
         },
       }}
     >

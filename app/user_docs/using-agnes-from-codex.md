@@ -124,12 +124,12 @@ by hand:
 agnes push --client codex --workspace .
 ```
 
-When your administrator has turned on *Apply the workspace export policy to
-telemetry*, a Codex session started in a workspace whose
-`"session_content_export"` is `false`, or in a subfolder of it, is marked private
-as it starts. This needs the session start hook: until you have trusted it,
-nothing is marked and those sessions keep their content. Sessions in other folders
-are unaffected. See
+When your workspace policy sets `"session_content_export"` to `false`, a Codex
+session started there or in one of its subfolders is marked private as it
+starts. This needs the session start hook: until you have trusted it, nothing
+is marked and those sessions keep their content. Sessions in other folders are
+unaffected. Agnes servers support this policy; `agnes update` installs the
+workspace hook. See
 [Privacy and your data](/documentation/privacy-and-your-data).
 
 Run it from the workspace whose sessions you want to upload: `--workspace .`

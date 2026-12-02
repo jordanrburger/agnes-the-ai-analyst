@@ -76,14 +76,13 @@ worktrees) and note it.
 
 ## Gate 3 — the tests for the behavior you changed
 
-A worktree the Claude Code harness creates under `.claude/worktrees/` gets the
-main checkout's `.venv` symlinked by the `SessionStart` hook
-(`scripts/dev/worktree-link-shared.sh`). If it is still missing — the main
-checkout has no `.venv` either, or the worktree predates the hook — run that
-script on the worktree, or create the venv with the install line in
-`CONTRIBUTING.md` → *Dependencies — `uv.lock` is what ships*, before running a
-lane. A stub `.venv` with no `bin/` (left by an earlier `uv run`) blocks the
-link: `rm -rf .venv` in the worktree first. The post-edit quality hook
+A linked worktree gets its own `.venv`, synced from `uv.lock`, from the
+`SessionStart` hook (`scripts/dev/worktree-link-shared.sh`). If it is still
+missing (`uv` was not on `PATH`, or the hook did not run), run that script on
+the worktree, or create the venv with the install line in `CONTRIBUTING.md` →
+*Dependencies — `uv.lock` is what ships*, before running a lane. A stub `.venv`
+with no `bin/` (left by an earlier `uv run`) is left alone: `rm -rf .venv` in
+the worktree first. The post-edit quality hook
 runs `ruff --fix` and format over the whole edited file, so check `git diff` for
 changes you did not make before committing.
 
@@ -131,9 +130,16 @@ change (`src/db.py`, `src/repositories/__init__.py`, `tests/conftest.py`,
 and the full suite in the merge queue without asking. "I want to be sure" is not a reason — CI is already computing that
 answer, in parallel, for free.
 
-A change a user can see — a page, a CLI command, an API response — is also
-verified by running it: the `verify-agnes-app` skill launches a disposable
-instance, drives the feature through its map and keeps the evidence for the PR.
+For a behavior change, drive the requested scenario through its normal entry
+point on the integrated candidate before marking the PR ready. Use a local
+instance (`verify-agnes-app`) when it reproduces the relevant conditions.
+Use a test deployment of the candidate when the outcome depends on an external
+integration, deployment wiring or other condition the local run cannot reproduce;
+which instance that is and who agrees to it:
+[`CONTRIBUTING.md` → Dev workflow](../../../CONTRIBUTING.md#dev-workflow), step 2.
+Record the revision, environment, action and observed result in the PR. Fix
+failures on the same PR and repeat the affected scenario; a later commit that
+changes behavior repeats it too.
 
 ## Gate 4 — review (judgment only)
 

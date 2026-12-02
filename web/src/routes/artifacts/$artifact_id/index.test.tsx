@@ -2,10 +2,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { topicHref } from '../../../features/artifact-viewer/DetailsPanel'
+import { dayAndClock } from '../../../patterns'
 import { createAppRouter } from '../../../router'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -53,12 +54,21 @@ function artifact(level: string, extra: Record<string, unknown> = {}) {
   }
 }
 
+beforeAll(async () => {
+  await Promise.all([
+    import('../../../features/artifact-viewer/useArtifactViewer'),
+    import('../../../features/artifact-detail/useArtifactDetailPage'),
+    import('../../../patterns'),
+  ])
+}, 60000)
+
 function mount(
   level: string,
   extra: Record<string, unknown> = {},
   url = `/artifacts/${ID}`,
   framed = false,
   listed: Record<string, unknown> = {},
+  switches?: Bootstrap['switches'],
 ) {
   handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact(level, extra)))
   handlers.set(`GET /api/artifacts/${ID}/versions`, () =>
@@ -97,6 +107,7 @@ function mount(
     routes: [{ path: '/artifacts/{artifact_id}', spa: true }],
     artifacts: { public_links: true, default_visibility: 'instance', host: null, viewer: true },
     ...(framed ? { framed: true } : {}),
+    ...(switches ? { switches } : {}),
   }
   const history = createMemoryHistory({ initialEntries: [url] })
   const router = createAppRouter(
@@ -122,6 +133,46 @@ async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(await screen.findByRole('radio', { name: new RegExp(`^${name}`) }))
 }
 
+describe('what changed after the document opened with the page', () => {
+  afterEach(() => {
+    cleanup()
+    delete window.__agnesArtifactFrame
+  })
+
+  it('counts from the visit before this one, and from the server otherwise', async () => {
+    document.cookie = 'agnes_ident=me'
+    const now = { version: 2, at: new Date().toISOString() }
+    const viewer = { level: 'read', is_admin: false, may_start_chat: true, last_read: now }
+    window.__agnesArtifactFrame = {
+      artifact: ID,
+      identity: 'me',
+      version: 2,
+      lang: null,
+      src: 'https://artifacts.example.com/p/a1/v/2/embed?c=k',
+      ticket: 't',
+      hash: '',
+      contents: false,
+      last_read: { version: 1, at: new Date(Date.now() - 86_400_000).toISOString() },
+      started: true,
+      at: Date.now(),
+      state: 'gone',
+      iframe: null,
+      loaded: false,
+      snapshot: { bridge: null, ready: false, fallback: false, hint: null },
+      place: () => undefined,
+      stop: () => undefined,
+      dispose: () => undefined,
+    }
+    mount('read', { viewer })
+    expect(await screen.findByRole('button', { name: 'Highlight changes' })).toBeInTheDocument()
+    cleanup()
+    window.localStorage.clear()
+    mount('read', { viewer })
+    await readingFrame()
+    expect(screen.queryByRole('button', { name: 'Highlight changes' })).toBeNull()
+  })
+})
+
 describe('artifact viewer', () => {
   it('gives the owner Share and every link and lifecycle action in ⋯', async () => {
     const user = userEvent.setup()
@@ -130,7 +181,7 @@ describe('artifact viewer', () => {
     expect(screen.getByRole('button', { name: /^Share/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to Artifacts' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
-    for (const name of ['Copy link', 'More links', 'Watch…', 'Rename…', 'Rotate link…']) {
+    for (const name of ['Copy link', 'More links', 'Watch…', 'Rename…', 'Reset link…']) {
       expect(await screen.findByRole('menuitem', { name })).toBeInTheDocument()
     }
     await user.hover(screen.getByRole('menuitem', { name: 'More links' }))
@@ -143,6 +194,17 @@ describe('artifact viewer', () => {
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('link', { name: 'Back to Artifacts' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Share/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Open full page/ })).toHaveAttribute(
+      'href',
+      `/artifacts/${ID}?standalone=1`,
+    )
+  })
+
+  it('keeps a Full page artifact inside the Inbox pane', async () => {
+    mount('read', { open_as: 'full_page' }, `/artifacts/${ID}`, true)
+    await readingFrame()
+    expect(screen.queryByText('Opening full page…')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Q3 revenue review' })).toBeInTheDocument()
   })
 
   it('gives a reader no Share, rename or trash', async () => {
@@ -151,7 +213,7 @@ describe('artifact viewer', () => {
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('button', { name: /^Share/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
-    expect(await screen.findByRole('menuitem', { name: 'Watch…' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'Details…' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Rename…' })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Move to trash' })).not.toBeInTheDocument()
   })
@@ -166,7 +228,7 @@ describe('artifact viewer', () => {
     expect(screen.getByRole('radio', { name: /^Decisions/ })).toBeInTheDocument()
     expect(screen.queryByRole('radio', { name: /^Versions/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
-    expect(await screen.findByRole('menuitem', { name: 'Watch…' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'Details…' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Copy link' })).not.toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Copy for an AI assistant' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Download Markdown' })).not.toBeInTheDocument()
@@ -246,7 +308,7 @@ describe('artifact viewer', () => {
     await waitFor(() => expect(minted).toEqual([{ versions: [3], page_id: 'p1', purpose: 'view' }]))
     await waitFor(() =>
       expect(document.querySelector('iframe')?.getAttribute('src')).toBe(
-        'https://artifacts.example.com/p/a1/pages/p1/v/3/embed?c=c3&view=1',
+        'https://artifacts.example.com/p/a1/pages/p1/v/3/embed?c=c3&view=1&scheme=light',
       ),
     )
   })
@@ -268,6 +330,76 @@ describe('artifact viewer', () => {
     mount('owner')
     expect(await screen.findByRole('dialog', { name: /Share/ })).toBeInTheDocument()
     window.history.replaceState(null, '', window.location.pathname)
+  })
+
+  it('lands an #access-requests link on Share for the owner', async () => {
+    window.history.replaceState(null, '', '#access-requests')
+    mount('owner')
+    expect(await screen.findByRole('dialog', { name: /Share/ })).toBeInTheDocument()
+  })
+
+  it('ignores an #access-requests link for someone who cannot manage sharing', async () => {
+    window.history.replaceState(null, '', '#access-requests')
+    mount('edit')
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    expect(screen.queryByRole('dialog', { name: /Share/ })).not.toBeInTheDocument()
+  })
+
+  it('says the artifact is unavailable without telling deleted from no access', async () => {
+    mount('read')
+    handlers.set(`GET /api/artifacts/${ID}`, () =>
+      json({ detail: { error: 'artifact_not_found' } }, 404),
+    )
+    expect(await screen.findByText('This artifact isn’t available to you')).toBeInTheDocument()
+    expect(screen.getByText(/you may not have access/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to Artifacts' })).toHaveAttribute(
+      'href',
+      '/artifacts',
+    )
+  })
+
+  it('counts one open in Recently opened per visit, not per version or re-render', async () => {
+    const opened = vi.fn(() => new Response(null, { status: 204 }))
+    handlers.set(`POST /api/artifacts/${ID}/opened`, opened)
+    const { history } = mount(
+      'read',
+      {},
+      `/artifacts/${ID}`,
+      false,
+      {},
+      {
+        plugins_destination: false,
+        artifact_recently_opened: true,
+      },
+    )
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await waitFor(() => expect(opened).toHaveBeenCalledTimes(1))
+    history.push(`/artifacts/${ID}?version=1`)
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(opened).toHaveBeenCalledTimes(1)
+  })
+
+  it('counts no open while Recently opened is off or the artifact is in the trash', async () => {
+    const opened = vi.fn(() => new Response(null, { status: 204 }))
+    handlers.set(`POST /api/artifacts/${ID}/opened`, opened)
+    mount('read')
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    cleanup()
+    mount(
+      'owner',
+      { status: 'trashed' },
+      `/artifacts/${ID}`,
+      false,
+      {},
+      {
+        plugins_destination: false,
+        artifact_recently_opened: true,
+      },
+    )
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(opened).not.toHaveBeenCalled()
   })
 
   it('lands a #pd-tags link on My labels in Details', async () => {
@@ -713,13 +845,10 @@ describe('artifact viewer reading', () => {
     expect(screen.getByText(/The content may be out of date/)).toBeInTheDocument()
   })
 
-  it('sends a reader of a password-protected link to unlock it on its own page', async () => {
+  it('loads a password-protected link in the viewer and lets the frame ask for the password', async () => {
     mount('read', { has_password: true, visibility: 'public' })
-    expect(await screen.findByRole('link', { name: /Open to unlock/ })).toHaveAttribute(
-      'href',
-      'https://artifacts.example.com/p/a1?reader=1',
-    )
-    expect(document.querySelector('iframe')).toBeNull()
+    await readingFrame()
+    expect(screen.queryByRole('link', { name: /Open to unlock/ })).toBeNull()
     cleanup()
     mount('manage', { has_password: true, visibility: 'public' })
     await readingFrame()
@@ -736,7 +865,7 @@ describe('artifact viewer reading', () => {
     })
     await waitFor(() =>
       expect(frameSrc()).toBe(
-        'https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1&utm_source=newsletter&utm_campaign=q3',
+        'https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1&utm_source=newsletter&utm_campaign=q3&scheme=light',
       ),
     )
     expect(minted).toEqual([{ versions: [2], purpose: 'view' }])
@@ -746,7 +875,9 @@ describe('artifact viewer reading', () => {
     window.history.replaceState(null, '', '#q3-totals')
     mount('read')
     await waitFor(() =>
-      expect(frameSrc()).toBe('https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1#q3-totals'),
+      expect(frameSrc()).toBe(
+        'https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1&scheme=light#q3-totals',
+      ),
     )
   })
 })
@@ -763,6 +894,12 @@ describe('artifact viewer parity with the reader', () => {
 
   async function settled() {
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  }
+
+  async function frameHasData() {
+    const frame = await readingFrame()
+    await settled()
+    fromFrame(frame, { type: 'pub-data' })
   }
 
   function activation(isActive: boolean | null) {
@@ -786,6 +923,7 @@ describe('artifact viewer parity with the reader', () => {
       has_fetches: false,
       refreshed_at: '2026-11-13T10:00:00Z',
       refusals: [],
+      missing_columns: [],
       ...over,
     }
   }
@@ -795,18 +933,39 @@ describe('artifact viewer parity with the reader', () => {
       json(
         dataStatus({
           refusals: [
-            { kind: 'needs_connection', source: 'Salesforce', source_id: 'sfdc' },
+            { query: 'mrr', kind: 'needs_connection', source: 'Salesforce', source_id: 'sfdc' },
+            { query: 'churn', kind: 'needs_connection', source: 'Salesforce', source_id: 'sfdc' },
             { kind: 'needs_connection', source: 'Ledger', source_id: 'https://evil.example.com' },
+            {
+              query: 'mrr',
+              kind: 'budget_exhausted',
+              source: 'Salesforce',
+              source_id: 'sfdc',
+              refreshed_at: '2026-11-13T10:00:00Z',
+            },
+            {
+              query: 'churn',
+              kind: 'budget_exhausted',
+              source: 'Salesforce',
+              source_id: 'sfdc',
+              refreshed_at: '2026-11-11T08:00:00Z',
+            },
           ],
         }),
       ),
     )
     mount('read', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByRole('link', { name: /^Connect Salesforce/ })).toHaveAttribute(
       'href',
       '/settings/connections?source=sfdc',
     )
+    expect(screen.getAllByText('Connect Salesforce to see these numbers.')).toHaveLength(1)
     expect(screen.getByText('Connect Ledger to see these numbers.')).toBeInTheDocument()
+    expect(screen.getAllByText(/^Daily limit reached/)).toHaveLength(1)
+    expect(screen.getByText(/^Daily limit reached/)).toHaveTextContent(
+      dayAndClock('2026-11-11T08:00:00Z'),
+    )
     expect(screen.queryByRole('link', { name: /^Connect Ledger/ })).not.toBeInTheDocument()
     const frame = await readingFrame()
     fromFrame(frame, {
@@ -819,6 +978,25 @@ describe('artifact viewer parity with the reader', () => {
     expect(screen.queryByText('Live data disconnected.')).not.toBeInTheDocument()
   })
 
+  it('names input columns missing in every row, unless the data is held', async () => {
+    const missing_columns = [
+      { query: 'mrr', column: 'sales.<b>amount' },
+      { query: 'churn', column: 'crm.amount' },
+    ]
+    let over: Record<string, unknown> = { missing_columns }
+    handlers.set(`GET /api/artifacts/${ID}/data-status`, () => json(dataStatus(over)))
+    mount('read', { data_mode: 'viewer' })
+    await frameHasData()
+    expect(await screen.findByText('Some numbers are not verified.')).toBeInTheDocument()
+    expect(screen.getByText(/sales\.<b>amount \(mrr\), crm\.amount \(churn\)/)).toBeInTheDocument()
+    over = { missing_columns, held: { state: 'pending', message: 'A security check is running.' } }
+    cleanup()
+    mount('read', { data_mode: 'viewer' })
+    await frameHasData()
+    expect(await screen.findByText('Live data is not shown yet.')).toBeInTheDocument()
+    expect(screen.queryByText('Some numbers are not verified.')).not.toBeInTheDocument()
+  })
+
   it('shows a held version with Contact and Support, and the readers note only when returned', async () => {
     const held = {
       held: { state: 'pending', message: 'A security check is running.' },
@@ -827,6 +1005,7 @@ describe('artifact viewer parity with the reader', () => {
     }
     handlers.set(`GET /api/artifacts/${ID}/data-status`, () => json(dataStatus(held)))
     mount('read', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByText('Live data is not shown yet.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Contact the author' })).toHaveAttribute(
       'href',
@@ -839,6 +1018,7 @@ describe('artifact viewer parity with the reader', () => {
       json(dataStatus({ ...held, readers_note: 'Readers see version 1.' })),
     )
     mount('manage', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByText(/Readers see version 1\./)).toBeInTheDocument()
   })
 
@@ -876,6 +1056,9 @@ describe('artifact viewer parity with the reader', () => {
     fromFrame(frame, { type: 'pub-present-state', active: true })
     expect(screen.queryByRole('button', { name: 'Leave presentation' })).not.toBeInTheDocument()
     fromFrame(frame, { type: 'pub-bridge', data: false, present: true })
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pub-present' }), '*')
+    frame.dispatchEvent(new Event('load'))
+    fromFrame(frame, { type: 'pub-bridge', data: false, present: true, ready: true })
     const asked = send.mock.calls
       .map((call) => call[0] as { type?: string; req?: string; auto?: boolean })
       .find((m) => m.type === 'pub-present')
@@ -1018,6 +1201,48 @@ describe('artifact viewer parity with the reader', () => {
     )
   })
 
+  it('opens the version on screen as a full page in a new tab from the bar', async () => {
+    window.history.replaceState(null, '', '?version=1')
+    mount('read', {}, `/artifacts/${ID}?version=1`)
+    await readingFrame()
+    expect(screen.getByRole('link', { name: /^Open full page/ })).toHaveAttribute(
+      'href',
+      `/artifacts/${ID}?version=1&standalone=1`,
+    )
+  })
+
+  it('lets people resize the side panel and remembers the width', async () => {
+    const user = userEvent.setup()
+    mount('read')
+    await readingFrame()
+    await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
+    const handle = await screen.findByRole('separator', { name: /^Resize / })
+    expect(handle).toHaveAttribute('aria-valuenow', '400')
+    handle.focus()
+    await user.keyboard('{ArrowLeft}{ArrowLeft}')
+    expect(handle).toHaveAttribute('aria-valuenow', '432')
+    await user.keyboard('{End}')
+    expect(handle).toHaveAttribute('aria-valuenow', '640')
+    expect(window.localStorage.getItem('viewer-page:panel-width')).toBe('640')
+  })
+
+  it('keeps the open document and what was typed in it while the server restarts', async () => {
+    const { queryClient } = mount('read')
+    const frame = await readingFrame()
+    await settled()
+    handlers.set(`GET /api/artifacts/${ID}`, () =>
+      json({ error: 'server_upgrading', retry_after: 15 }, 503),
+    )
+    await act(() => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', ID] }))
+    expect(await screen.findByText('Agnes is restarting.')).toBeInTheDocument()
+    expect(document.querySelector('iframe')).toBe(frame)
+    handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact('read')))
+    await waitFor(() => expect(screen.queryByText('Agnes is restarting.')).toBeNull(), {
+      timeout: 8000,
+    })
+    expect(document.querySelector('iframe')).toBe(frame)
+  }, 15000)
+
   it('asks before following a link where the browser cannot tell a click', async () => {
     withPages()
     const user = userEvent.setup()
@@ -1076,6 +1301,37 @@ describe('artifact viewer parity with the reader', () => {
     )
   })
 
+  it('comments on each new selection while Comments is open, and keeps a half-written comment on its passage', async () => {
+    const user = userEvent.setup()
+    mount('read')
+    const frame = await readingFrame()
+    await settled()
+    await user.click(screen.getByRole('button', { name: /^Comments/ }))
+    await screen.findByPlaceholderText('Comment on the whole page…')
+    fromFrame(frame, { type: 'pub-select', exact: 'EMEA grew', prefix: '', suffix: '' })
+    expect(await screen.findByText('On “EMEA grew”')).toBeInTheDocument()
+    fromFrame(frame, { type: 'pub-select', exact: 'APAC fell', prefix: '', suffix: '' })
+    expect(await screen.findByText('On “APAC fell”')).toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText('Comment on this passage…'), 'Why?')
+    fromFrame(frame, {
+      type: 'pub-select',
+      exact: 'LATAM flat',
+      prefix: '',
+      suffix: '',
+      pending: true,
+    })
+    fromFrame(frame, { type: 'pub-select', exact: 'LATAM flat', prefix: '', suffix: '' })
+    await user.click(await screen.findByRole('button', { name: 'Move it there' }))
+    expect(await screen.findByText('On “LATAM flat”')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Comment on this passage…')).toHaveValue('Why?')
+    fromFrame(frame, { type: 'pub-select', exact: 'EMEA grew', prefix: '', suffix: '' })
+    await screen.findByRole('button', { name: 'Move it there' })
+    fromFrame(frame, { type: 'pub-select', exact: 'LATAM flat', prefix: '', suffix: '' })
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Move it there' })).not.toBeInTheDocument(),
+    )
+  })
+
   it('takes a passage from a frame only for the page it shows', async () => {
     mount('read')
     const frame = await readingFrame()
@@ -1084,6 +1340,188 @@ describe('artifact viewer parity with the reader', () => {
     expect(screen.queryByRole('radio', { name: /^Comments/ })).not.toBeInTheDocument()
     fromFrame(frame, { type: 'pub-comment', exact: 'Revenue grew' })
     expect(await screen.findByRole('radio', { name: /^Comments/ })).toBeInTheDocument()
+  })
+
+  function brainViewer(isBrain: boolean) {
+    return {
+      viewer: {
+        level: 'read',
+        is_admin: false,
+        may_start_chat: true,
+        last_read: null,
+        is_brain: isBrain,
+      },
+    }
+  }
+
+  function suggestionsAsked() {
+    const asked: string[] = []
+    handlers.set(`GET /api/brain-pages/pages/${ID}/suggestions`, () => {
+      asked.push(ID)
+      return json({
+        suggestions: [
+          {
+            proposal_id: 'pr1',
+            item_id: 'mem_1',
+            action: 'update',
+            proposed_statement: 'Revenue is booked quarterly.',
+            current_statement: 'Revenue is booked monthly.',
+            check_state: 'verified',
+          },
+        ],
+      })
+    })
+    return asked
+  }
+
+  function configsTo(frame: HTMLIFrameElement) {
+    const spy = vi.spyOn(frame.contentWindow!, 'postMessage')
+    return () =>
+      spy.mock.calls
+        .map(([message]) => message as { type?: string; suggest?: unknown })
+        .filter((message) => message.type === 'pub-config')
+  }
+
+  it('offers Suggest text and the Suggested changes panel on a Brain page', async () => {
+    const user = userEvent.setup()
+    const asked = suggestionsAsked()
+    mount('read', brainViewer(true))
+    const frame = await readingFrame()
+    const configs = configsTo(frame)
+    fromFrame(frame, { type: 'pub-ready' })
+    await waitFor(() => expect(configs().at(-1)?.suggest).toBe(true))
+    await user.click(await screen.findByRole('button', { name: 'Review' }))
+    const panel = await screen.findByRole('complementary', { name: 'Suggested changes' })
+    expect(within(panel).getByText('Revenue is booked quarterly.')).toBeInTheDocument()
+    expect(asked).toContain(ID)
+    fromFrame(frame, { type: 'pub-comment', exact: 'EMEA grew', suggest: true })
+    expect(await screen.findByPlaceholderText('Comment on this passage…')).toHaveValue(
+      'Suggested text: ',
+    )
+  })
+
+  it('closes Suggested changes when its list can no longer be read', async () => {
+    const user = userEvent.setup()
+    suggestionsAsked()
+    const { queryClient } = mount('read', brainViewer(true))
+    await user.click(await screen.findByRole('button', { name: 'Review' }))
+    await screen.findByRole('complementary', { name: 'Suggested changes' })
+    handlers.set(`GET /api/brain-pages/pages/${ID}/suggestions`, () =>
+      json({ detail: 'down' }, 500),
+    )
+    await act(() => queryClient.invalidateQueries({ queryKey: ['brain-pages', 'suggestions', ID] }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('complementary', { name: 'Suggested changes' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(screen.queryByRole('radio', { name: /^Suggested changes/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
+  })
+
+  it('offers neither Suggest text nor Suggested changes on other artifacts', async () => {
+    const asked = suggestionsAsked()
+    mount('read', brainViewer(false))
+    const frame = await readingFrame()
+    const configs = configsTo(frame)
+    fromFrame(frame, { type: 'pub-ready' })
+    await waitFor(() => expect(configs().length).toBeGreaterThan(0))
+    expect(configs().every((config) => config.suggest !== true)).toBe(true)
+    fromFrame(frame, { type: 'pub-comment', exact: 'EMEA grew', suggest: true })
+    expect(await screen.findByPlaceholderText('Comment on this passage…')).toHaveValue('')
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
+    expect(asked).toEqual([])
+  })
+
+  const SENTENCE = 'bs_0123456789abcdef'
+
+  function cardAsked() {
+    const asked: string[] = []
+    handlers.set(`GET /api/brain-pages/pages/${ID}/sentences/${SENTENCE}`, (req) => {
+      asked.push(new URL(req.url).search)
+      return json({
+        sources: [
+          {
+            who: 'Nils Eriksen',
+            when: '2026-11-19T10:00:00Z',
+            their_words: 'All MRR is already in EUR.',
+            conversation_url: '/chat?session=s1',
+          },
+        ],
+        review_url: null,
+      })
+    })
+    return asked
+  }
+
+  it('opens the source of a sentence from its margin dot on a Brain page', async () => {
+    const user = userEvent.setup()
+    const asked = cardAsked()
+    mount('read', brainViewer(true))
+    const frame = await readingFrame()
+    act(() => {
+      frame.dispatchEvent(new Event('load'))
+    })
+    await settled()
+    await settled()
+    fromFrame(frame, { type: 'pub-bp-marks', marks: [{ sid: SENTENCE, top: 40 }], edge: 700 })
+    await user.click(await screen.findByRole('button', { name: 'Source of sentence 1' }))
+    const panel = await screen.findByRole('complementary', { name: 'Source' })
+    expect(await within(panel).findByText('From memory · 1 source')).toBeInTheDocument()
+    expect(within(panel).getByText('Open conversation')).toBeVisible()
+    expect(asked).toEqual(['?revision=2'])
+  })
+
+  it('asks a reading frame that is ready for its sentence marks again', async () => {
+    mount('read', brainViewer(true))
+    const frame = await readingFrame()
+    const spy = vi.spyOn(frame.contentWindow!, 'postMessage')
+    fromFrame(frame, { type: 'pub-ready' })
+    await waitFor(() =>
+      expect(spy.mock.calls.map(([m]) => (m as { type?: string }).type)).toContain('pub-bp-report'),
+    )
+  })
+
+  it('never asks the frame of another artifact for sentence marks', async () => {
+    mount('read', brainViewer(false))
+    const frame = await readingFrame()
+    const spy = vi.spyOn(frame.contentWindow!, 'postMessage')
+    fromFrame(frame, { type: 'pub-ready' })
+    await waitFor(() =>
+      expect(spy.mock.calls.map(([m]) => (m as { type?: string }).type)).toContain('pub-config'),
+    )
+    expect(spy.mock.calls.map(([m]) => (m as { type?: string }).type)).not.toContain(
+      'pub-bp-report',
+    )
+  })
+
+  it('draws no dots for a non-Brain artifact', async () => {
+    mount('read', brainViewer(false))
+    const frame = await readingFrame()
+    act(() => {
+      frame.dispatchEvent(new Event('load'))
+    })
+    await settled()
+    fromFrame(frame, { type: 'pub-bp-marks', marks: [{ sid: SENTENCE, top: 40 }], edge: 700 })
+    await settled()
+    expect(screen.queryByRole('button', { name: /^Source of sentence/ })).toBeNull()
+  })
+
+  it('draws no dots from marks that are not well formed', async () => {
+    mount('read', brainViewer(true))
+    const frame = await readingFrame()
+    act(() => {
+      frame.dispatchEvent(new Event('load'))
+    })
+    await settled()
+    fromFrame(frame, { type: 'pub-bp-marks', marks: [{ sid: 'mem_1', top: 40 }] })
+    fromFrame(
+      frame,
+      { type: 'pub-bp-marks', marks: [{ sid: SENTENCE, top: 40 }] },
+      'https://x.example',
+    )
+    await settled()
+    expect(screen.queryByRole('button', { name: /^Source of sentence/ })).toBeNull()
   })
 
   it('lets a comment’s author and an Editor delete it, and copies its own link', async () => {
@@ -1205,5 +1643,80 @@ describe('artifact viewer parity with the reader', () => {
     await user.click(await screen.findByRole('button', { name: /^Version 1/ }))
     expect(await screen.findByRole('menuitem', { name: /^Version 1/ })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /\(latest\)/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('artifact viewer with in-place editing', () => {
+  const editable = { status: 'draft', viewer_edit: { state: 'edit', route: 'editor' } }
+  const on = { artifact_agnes_panel: true } as Bootstrap['switches']
+  function withDraft() {
+    handlers.set(`GET /api/artifacts/${ID}/working-copy`, () =>
+      json({
+        id: 'wc1',
+        artifact_id: ID,
+        kind: 'markdown',
+        base_version: 2,
+        head_version: 2,
+        has_changes: true,
+        head_pinned: false,
+        revision: 3,
+        revisions: [],
+        stale: false,
+        turns: [],
+      }),
+    )
+    handlers.set('GET /api/artifacts/working-copies/wc1', () =>
+      json({
+        id: 'wc1',
+        artifact_id: ID,
+        page_id: null,
+        parent_working_copy_id: null,
+        draft_pages: [],
+        base_version: 2,
+        title: 'Q3 revenue review',
+        markdown: 'Revenue grew in every region.\n',
+        mode: 'document',
+        revision: 3,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      }),
+    )
+  }
+  function viewerWith(level: string) {
+    return {
+      status: editable.status,
+      viewer: {
+        level,
+        is_admin: false,
+        may_start_chat: true,
+        last_read: null,
+        ...(level === 'read' ? {} : { edit: editable.viewer_edit }),
+      },
+    }
+  }
+
+  it('shows the reading look first and puts the editor in the page on request', async () => {
+    const user = userEvent.setup()
+    withDraft()
+    handlers.set('POST /api/artifacts/working-copies/wc1/preview-code', () =>
+      json({ url: '/w/wc1/preview?c=x' }),
+    )
+    handlers.set('POST /api/artifacts/working-copies', () =>
+      json({ id: 'wc1', artifact_id: ID, page_id: null, draft_pages: [] }),
+    )
+    mount('manage', viewerWith('manage'), `/artifacts/${ID}`, false, {}, on)
+    await readingFrame()
+    expect(screen.queryByText('Revenue grew in every region.')).toBeNull()
+    await user.click(screen.getByRole('button', { name: /more actions$/i }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit text' }))
+    expect(await screen.findByText('Revenue grew in every region.')).toBeInTheDocument()
+    expect(document.querySelector('iframe')).toBeNull()
+  })
+
+  it('keeps the reading frame for a reader', async () => {
+    withDraft()
+    mount('read', viewerWith('read'), `/artifacts/${ID}`, false, {}, on)
+    await readingFrame()
+    expect(screen.queryByText('Revenue grew in every region.')).toBeNull()
   })
 })

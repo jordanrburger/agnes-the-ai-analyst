@@ -2,18 +2,17 @@ import { useLayoutEffect, useState, type RefObject } from 'react'
 
 const MIN_HEIGHT = 420
 
-export function useViewportRest(ref: RefObject<HTMLElement | null>): number {
-  const [height, setHeight] = useState(0)
+export function useViewportRest(ref: RefObject<HTMLElement | null>): string | undefined {
+  const [top, setTop] = useState<number | undefined>(undefined)
   useLayoutEffect(() => {
     const measure = () => {
       const el = ref.current
       if (!el) return
-      const top = el.getBoundingClientRect().top + window.scrollY
-      setHeight(Math.max(MIN_HEIGHT, window.innerHeight - top))
+      setTop(el.getBoundingClientRect().top + window.scrollY)
     }
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
   }, [ref])
-  return height
+  return top === undefined ? undefined : `max(${MIN_HEIGHT}px, calc(100dvh - ${top}px))`
 }

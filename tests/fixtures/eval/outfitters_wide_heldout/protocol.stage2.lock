@@ -1,0 +1,79 @@
+protocol: company-brain-change-check
+seed: 20261114
+repo_commit: null
+version: outfitters-wide-2-seed20261114-stage2
+eval_agent: eval-agent
+answer_model: claude-sonnet-5-5
+judge_model: claude-sonnet-5-5
+second_judge_model: claude-opus-5-5
+extraction_model: claude-haiku-5-5
+ontology_model: claude-sonnet-5-5
+runs_per_case: 3
+margin: 0.2
+thresholds:
+  regression_drop: 0.05
+  judge_agreement: 0.8
+  judge_sample: 0.2
+  graph_tool_use:
+    min_candidate_share: 0.25
+  test_b:
+    yes_gap: 0.15
+    no_below: 0.2
+    room_check: 0.7
+    narrow_guard: 0.1
+estimate:
+  answer_input_tokens: 20000
+  answer_cache_read_tokens: 60000
+  answer_output_tokens: 1500
+  judge_input_tokens: 1500
+  judge_output_tokens: 120
+  extraction_output_tokens: 1500
+  extraction_retry_share: 0.15
+  ontology_output_tokens: 3000
+  score_input_tokens: 2000
+  score_output_tokens: 600
+answer_time_limit_s: 900
+extraction_table_parts:
+  max_rows: 50
+  max_chars: 10000
+judge_prompt_sha256: a1c9a0af54fca2092cfed93b179c31b8e11518863e0363911a30fb9659e0256d
+tiers:
+  narrow:
+  - 1
+  - 2
+  medium:
+  - 5
+  - 20
+  wide:
+  - 50
+  - 5000
+list_cap: 100
+files:
+  documents:
+    path: generated/documents
+    sha256: 65df0c1e07054bb4f8ba52d5443ed72311a6fdc730e7cad34d1cffc3adb88170
+  document_index:
+    path: generated/documents.jsonl
+    sha256: 110dca84bf66e0c18668e66ed7b209fdcedd98e40473364ab478d0e12214c1f0
+  facts:
+    path: generated/facts.jsonl
+    sha256: 1c8d48c97d2e41a682248bb58477eaa73f896c1da14aeeebd865a2f6c942f79b
+  split:
+    path: generated/split.json
+    sha256: fca3fa58f8bbbdbe93e00739a2ba23f48a3cf4c8605fb77598924c07300c0355
+  truth:
+    path: generated/truth
+    sha256: dc9a05c99c98a4590f258d8b7b6bd3c6c114c13523c7361844ea45363d871140
+  evidence:
+    path: generated/case_evidence.jsonl
+    sha256: 49ede9249336e33dbbec279334e07a57d013af8e5f97660200a7c92db9790de8
+  cases:
+    path: cases.yaml
+    sha256: ad190b89264afdfde2914a5b48d69ef5cb2aced1a9fd32215222993f51949ba1
+  shapes:
+    path: shapes.yaml
+    sha256: bff3bdeeb8e46423ee5785f30c4ead16d96b1c11f26732672ab4b7d419a160ec
+  ontology:
+    path: ontology.stage2.yaml
+    sha256: 39c101b7d584463d089cc96fea28201e200903ca677489468c6a4973e1feca4c
+extraction_table_relationships: true

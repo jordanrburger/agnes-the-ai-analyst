@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
-import { readOnlyCopy } from './errorCopy'
+import { chatErrorCopy, readOnlyCopy } from './errorCopy'
 import {
   emptyTranscript,
   type ChatMessage,
   type HistoryMessage,
   type TranscriptState,
 } from './model'
-import { stopProofCandidates, transcriptReducer, type TranscriptAction } from './transcriptReducer'
+import {
+  answerStarted,
+  stopProofCandidates,
+  transcriptReducer,
+  type TranscriptAction,
+} from './transcriptReducer'
 
 const run = (actions: TranscriptAction[], from: TranscriptState = emptyTranscript) =>
   actions.reduce(transcriptReducer, from)
@@ -26,6 +31,68 @@ const notices = (state: TranscriptState) =>
   state.items.flatMap((i) => (i.kind === 'notice' ? [i.notice] : []))
 
 describe('transcript reducer', () => {
+  it('says the computer is starting only while the server says so, and why it could not', () => {
+    const starting = run([
+      { type: 'send', clientMsgId: 'c1', text: 'Hi', at: 'now' },
+      frame({ type: 'ready', heartbeat: true, computer_starting: true }),
+    ])
+    expect(starting.computerStarting).toBe(true)
+    expect(
+      run([frame({ type: 'ready', steering_supported: true })], starting).computerStarting,
+    ).toBe(false)
+    const reason =
+      'Your computer could not start: the host that runs computers is not reachable right now.'
+    const failed = run(
+      [frame({ type: 'error', kind: 'computer_start_failed', message: reason })],
+      starting,
+    )
+    expect(failed.computerStarting).toBe(false)
+    expect(notices(failed)).toEqual([expect.objectContaining({ text: reason })])
+  })
+
+  it('says a saved message hit the conversation limit, offers to ask again and never counts it as started', () => {
+    const starting = run([
+      { type: 'send', clientMsgId: 'c1', text: 'Hi', at: 'now' },
+      frame({ type: 'ready', heartbeat: true, computer_starting: true }),
+    ])
+    expect(answerStarted(starting)).toBe(false)
+    const refused = run(
+      [
+        frame({
+          type: 'error',
+          kind: 'concurrency_cap',
+          persisted: true,
+          client_msg_id: 'c1',
+          message_id: 'm1',
+          message: 'server copy',
+        }),
+      ],
+      starting,
+    )
+    expect(refused.turnInFlight).toBe(false)
+    expect(answerStarted(refused)).toBe(false)
+    expect(messages(refused)).toEqual([
+      expect.objectContaining({ clientMsgId: 'c1', status: undefined }),
+    ])
+    expect(notices(refused)).toEqual([
+      expect.objectContaining({
+        tone: 'warn',
+        retry: true,
+        resendId: undefined,
+        askAgainId: 'c1',
+        text: chatErrorCopy('Agnes', 'server copy', 'concurrency_cap', { persisted: true }),
+      }),
+    ])
+    const answering = run(
+      [
+        frame({ type: 'user_message_ack', client_msg_id: 'c1', message_id: 'm1' }),
+        frame({ type: 'ready', steering_supported: true }),
+      ],
+      starting,
+    )
+    expect(answerStarted(answering)).toBe(true)
+  })
+
   it('settles queued admissions when terminal statuses arrive newest first after lost frames', () => {
     const state = run([
       { type: 'send', clientMsgId: 'q1', text: 'First question', at: 'now' },
@@ -421,6 +488,20 @@ describe('transcript reducer', () => {
     expect(state.turnInFlight).toBe(false)
   })
 
+  it('marks an answer that arrives finished in one frame as arrived live', () => {
+    const [answer] = messages(
+      run([
+        frame({
+          type: 'assistant_message',
+          content: 'Made it',
+          parts: [{ type: 'text', text: 'Made it' }],
+        }),
+      ]),
+    )
+    expect(answer?.streaming).toBe(false)
+    expect(answer?.arrivedLive).toBe(true)
+  })
+
   it('shows a question another tab sent, and does not repeat the one this tab sent', () => {
     const other = run([
       frame({
@@ -462,7 +543,7 @@ describe('transcript reducer', () => {
     expect(state.turnInFlight).toBe(false)
   })
 
-  it.each(['session_plugins_changed', 'session_awaiting_import'])(
+  it.each(['session_plugins_changed', 'session_awaiting_import', 'computers_disabled'])(
     'goes read-only on %s without a second notice from the close',
     (kind) => {
       const state = run([
@@ -592,6 +673,29 @@ describe('transcript reducer', () => {
     },
   )
 
+  it('keeps a reaction turn that stays silent out of the transcript and names the reaction while it decides', () => {
+    const deciding = run([
+      frame({ type: 'assistant_message', content: 'Shall I build it?', turn_id: 'a' }),
+      frame({ type: 'done', turn_id: 'a' }),
+      frame({ type: 'activity', kind: 'reaction', emoji: '👎' }),
+      frame({ type: 'activity', kind: 'thinking' }),
+    ])
+    expect(deciding.activity).toEqual({ kind: 'reaction', tool: null, emoji: '👎' })
+    const dropped = run([frame({ type: 'activity', kind: 'reaction', emoji: null })], deciding)
+    expect(dropped.activity).toBeNull()
+    expect(dropped.turnInFlight).toBe(false)
+    const state = run(
+      [
+        frame({ type: 'assistant_message', content: '', parts: [], turn_id: 'b' }),
+        frame({ type: 'done', turn_id: 'b' }),
+      ],
+      deciding,
+    )
+    expect(messages(state).map((m) => m.parts)).toEqual([
+      [{ type: 'text', text: 'Shall I build it?' }],
+    ])
+  })
+
   it('drops an answer cut short by a follow-up and keeps only the merged answer', () => {
     const state = run([
       frame({ type: 'token', text: 'half an answer', turn_id: 'a' }),
@@ -621,6 +725,47 @@ describe('transcript reducer', () => {
         .filter((m) => m.role === 'assistant')
         .map((m) => m.parts),
     ).toEqual([[{ type: 'text', text: 'both answered' }]])
+  })
+
+  it('shows a message sent mid-answer as waiting until the agent takes it, then answers below it', () => {
+    const waiting = (state: TranscriptState) =>
+      messages(state)
+        .filter((m) => m.waiting)
+        .map((m) => m.turnId)
+    const sent = run([
+      { type: 'send', clientMsgId: 'm1', text: 'revenue 2024?', at: 'now' },
+      frame({ type: 'user_message_ack', client_msg_id: 'm1', message_id: 'p1', turn_id: 'a' }),
+      frame({ type: 'tool_call', tool_use_id: 't1', tool: 'query', args: {}, turn_id: 'a' }),
+      frame({ type: 'token', text: 'Revenue in 2024 ', turn_id: 'a' }),
+      { type: 'send', clientMsgId: 'm2', text: 'and 2025?', at: 'now' },
+      frame({ type: 'user_message_ack', client_msg_id: 'm2', message_id: 'p2', turn_id: 'b' }),
+    ])
+    expect(waiting(sent)).toEqual(['b'])
+    expect(run([frame({ type: 'follow_up_taken', turn_ids: ['a'] })], sent)).toBe(sent)
+    const taken = run(
+      [
+        frame({ type: 'follow_up_taken', turn_ids: ['b'] }),
+        frame({ type: 'token', text: '2024: 10, 2025: 12', turn_id: 'a' }),
+      ],
+      sent,
+    )
+    expect(waiting(taken)).toEqual([])
+    expect(messages(taken).map((m) => [m.role, m.parts.map((part) => part.type)])).toEqual([
+      ['user', ['text']],
+      ['user', ['text']],
+      ['assistant', ['tool', 'text']],
+    ])
+    expect(messages(taken).at(-1)?.parts.at(-1)).toEqual({
+      type: 'text',
+      text: '2024: 10, 2025: 12',
+    })
+    expect(waiting(run([frame({ type: 'done', turn_id: 'b' })], sent))).toEqual([])
+    const otherViewer = run([
+      frame({ type: 'tool_call', tool_use_id: 't1', tool: 'query', args: {}, turn_id: 'a' }),
+      frame({ type: 'token', text: 'Revenue in 2024 ', turn_id: 'a' }),
+      frame({ type: 'follow_up_taken', turn_ids: ['b'] }),
+    ])
+    expect(messages(otherViewer).map((m) => m.parts.map((part) => part.type))).toEqual([['tool']])
   })
 
   it('keeps undelivered submits across a history reload unless the server has them', () => {
@@ -1035,6 +1180,26 @@ describe('transcript reducer', () => {
     expect(notices(state)).toHaveLength(2)
   })
 
+  it('offers to ask again under an answer a restart interrupted, but not under a timed-out question', () => {
+    const marker = (reason: string) => ({
+      id: `a-${reason}`,
+      role: 'assistant' as const,
+      content: 'half an answer',
+      tool_calls: [{ interrupted: true, reason }],
+    })
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [marker('server_restarting'), marker('human_input_timeout')],
+      },
+    ])
+    expect(notices(state).map((n) => [n.text.split(' ')[0], n.reask === true])).toEqual([
+      ['The', true],
+      [expect.any(String), false],
+    ])
+  })
+
   it('shows the stopped notice after the partial answer it belongs to', () => {
     const state = run([
       {
@@ -1296,5 +1461,124 @@ describe('transcript reducer', () => {
       m.parts.filter((p) => p.type === 'decision' && p.requestId === 'r1'),
     )
     expect(cards).toHaveLength(1)
+  })
+
+  it('adds a pending admin change decision for a request frame and settles it on a resolved frame', () => {
+    const asked = run([
+      frame({
+        type: 'admin_change_request',
+        request_id: 'c1',
+        digest: 'sha256:abc',
+        preview: { summary: 'Register the table orders.', why: ['Needs a look.'] },
+        turn_id: 't1',
+      }),
+    ])
+    expect(asked.decisions.c1).toMatchObject({
+      kind: 'admin_change',
+      decision: null,
+      digest: 'sha256:abc',
+      askReason: ['Needs a look.'],
+    })
+    const settled = transcriptReducer(
+      asked,
+      frame({ type: 'admin_change_resolved', request_id: 'c1', state: 'declined' }),
+    )
+    expect(settled.decisions.c1).toMatchObject({ kind: 'admin_change', decision: 'declined' })
+  })
+
+  it('adds a done item for a done frame once', () => {
+    const done = frame({
+      type: 'admin_change_done',
+      request_id: 'c2',
+      summary: 'Create the data app.',
+      status: 200,
+      failed: false,
+    })
+    const state = run([done, done])
+    expect(state.items.filter((i) => i.kind === 'admin_change_done')).toEqual([
+      {
+        kind: 'admin_change_done',
+        requestId: 'c2',
+        summary: 'Create the data app.',
+        status: 200,
+        failed: false,
+        turnId: undefined,
+      },
+    ])
+  })
+
+  it('sets the outside content state from an outside_content frame', () => {
+    const state = run([
+      frame({
+        type: 'outside_content',
+        tainted: true,
+        sources: [{ source_kind: 'web', source_label: 'example.com', first_seen_at: 'now' }],
+      }),
+    ])
+    expect(state.outsideContent.tainted).toBe(true)
+    expect(state.outsideContent.sources).toEqual([
+      { kind: 'web', label: 'example.com', firstSeenAt: 'now' },
+    ])
+  })
+})
+
+describe('a clear at the length limit', () => {
+  it('sits above the message being sent and leaves its turn running', () => {
+    const sent = run([{ type: 'send', clientMsgId: 'c1', text: 'Add a step', at: 'now' }])
+    const cleared = run(
+      [frame({ type: 'context_cleared', message_id: 'auto', reason: 'length_limit' })],
+      sent,
+    )
+    expect(cleared.items[0]).toEqual({
+      kind: 'cleared',
+      cleared: { id: 'auto', reason: 'length_limit' },
+    })
+    expect(cleared.items.slice(1)).toEqual(sent.items)
+    expect({ ...cleared, items: sent.items }).toEqual(sent)
+  })
+})
+
+describe('a clear acknowledged and echoed to the tab', () => {
+  it('leaves only its divider, never a /clear message', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'c1', text: '/clear', at: 'now' },
+      frame({ type: 'user_message_ack', client_msg_id: 'c1', message_id: 'marker' }),
+      frame({ type: 'context_cleared', message_id: 'marker', client_msg_id: 'c1' }),
+      frame({ type: 'user_msg', content: '/clear', message_id: 'marker', client_msg_id: 'c1' }),
+    ])
+    expect(state.items.map((item) => item.kind)).toEqual(['cleared'])
+  })
+})
+
+describe('continued topic marker', () => {
+  it('turns a continued_from row into a continued item', () => {
+    const row = {
+      id: 'm9',
+      role: 'system',
+      content: '',
+      created_at: '2026-11-30T10:44:00Z',
+      parts: [
+        {
+          type: 'continued_from',
+          source_session_id: 'chat_main',
+          source_message_id: 'msg_a1',
+          source_title: 'Revenue analyst',
+          at: '2026-11-30T10:44:00Z',
+        },
+      ],
+    } as unknown as HistoryMessage
+    const state = run([{ type: 'history', brand: 'Agnes', messages: [row] }])
+    expect(state.items).toEqual([
+      {
+        kind: 'continued',
+        continued: {
+          id: 'm9',
+          sourceSessionId: 'chat_main',
+          sourceMessageId: 'msg_a1',
+          sourceTitle: 'Revenue analyst',
+          at: '2026-11-30T10:44:00Z',
+        },
+      },
+    ])
   })
 })

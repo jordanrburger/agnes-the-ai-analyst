@@ -231,7 +231,7 @@ class _FakeRunner:
         self.thread_checks.append(("resume", _on_event_loop()))
         return {"container": "running", "ready": True}
 
-    def status(self, slug):
+    def status(self, slug, serving=False):
         self.thread_checks.append(("status", _on_event_loop()))
         return self._status
 
@@ -756,6 +756,32 @@ class TestDeploy:
         assert r.status_code == 409
         assert r.json()["detail"] == "deploy_empty_repo"
 
+    def test_deploy_refuses_a_target_that_did_not_resolve_before_the_exposure_scan(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+        from src.data_apps import git_repos
+
+        real_resolve = git_repos.resolve_ref
+        live_before = real_resolve("sapp", git_repos.LIVE_REF)
+        short = real_resolve("sapp", "main")[:8]
+        calls: list[str] = []
+
+        def resolve_appearing_later(slug, ref):
+            calls.append(ref)
+            if ref == short and calls.count(short) == 1:
+                return None
+            return real_resolve(slug, ref)
+
+        monkeypatch.setattr(data_apps_api, "resolve_ref", resolve_appearing_later)
+        monkeypatch.setattr(git_repos, "resolve_ref", resolve_appearing_later)
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={"sha": short})
+
+        assert r.status_code == 400
+        assert real_resolve("sapp", git_repos.LIVE_REF) == live_before
+        assert calls.count(short) == 1
+
     def test_runner_down_sets_error(self, client_as_user, dead_runner, seeded_repo_with_commit):
         r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
         assert r.status_code == 502
@@ -784,6 +810,76 @@ class TestDeploy:
         # The sidecar ANSWERED — saying "unavailable" sends the operator to
         # look at a process that is in fact healthy. Carry its own words.
         assert r.json()["detail"] == "runner_error: boom"
+
+    def test_full_host_frees_a_paused_chat_sandbox_and_retries(
+        self, client_as_user, monkeypatch, seeded_repo_with_commit
+    ):
+        import asyncio
+        import threading
+        import types
+
+        import app.api.data_apps as data_apps_api
+        import app.chat.manager as chat_manager
+
+        loop = asyncio.new_event_loop()
+        thread = threading.Thread(target=loop.run_forever, daemon=True)
+        thread.start()
+        reclaims = []
+
+        async def _reclaim_oldest():
+            reclaims.append(1)
+            return True
+
+        stub = types.SimpleNamespace(_reclaim_oldest_paused_sandbox=_reclaim_oldest)
+        stub.reclaim_paused_sandbox_before = types.MethodType(
+            chat_manager.ChatManager.reclaim_paused_sandbox_before, stub
+        )
+
+        async def _install():
+            stub._reclaim_lock = asyncio.Lock()
+            chat_manager.set_current_chat_manager(stub)
+
+        asyncio.run_coroutine_threadsafe(_install(), loop).result(5)
+        try:
+            calls = []
+
+            class _FullOnceRunner:
+                def up(self, slug, spec, config_json):
+                    calls.append(slug)
+                    if len(calls) == 1:
+                        raise RunnerError(503, "host_memory_capacity_exceeded")
+                    return {"status": "started"}
+
+                def status(self, slug):
+                    return {"container": "running", "ready": True}
+
+            monkeypatch.setattr(data_apps_api, "_runner", lambda: _FullOnceRunner())
+            r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+            assert r.status_code in (200, 202), r.text
+            assert calls == ["sapp", "sapp"] and reclaims == [1]
+
+            asyncio.run_coroutine_threadsafe(stub._reclaim_lock.acquire(), loop).result(5)
+            assert chat_manager.reclaim_paused_sandbox_from_thread(timeout=0.2) is False
+            loop.call_soon_threadsafe(stub._reclaim_lock.release)
+
+            async def _after_queued_waiters():
+                async with stub._reclaim_lock:
+                    pass
+
+            asyncio.run_coroutine_threadsafe(_after_queued_waiters(), loop).result(5)
+            assert reclaims == [1]
+        finally:
+            chat_manager._current_manager = None
+            chat_manager._current_loop = None
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(5)
+            loop.close()
+
+        calls.clear()
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502
+        assert r.json()["detail"] == "runner_error: host_memory_capacity_exceeded"
+        assert calls == ["sapp"]
 
     def test_runner_error_surfaces_the_runner_detail_verbatim(
         self, client_as_user, monkeypatch, seeded_repo_with_commit
@@ -1497,6 +1593,27 @@ class TestReadiness:
         assert body["state"] == "created"
         assert body["ready"] is False
 
+    def test_readiness_says_when_the_runner_could_not_be_asked(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert client_as_user.get("/api/data-apps/sapp/readiness").json()["checked"] is True
+
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_runner", lambda: _DeadRunner())
+        body = client_as_user.get("/api/data-apps/sapp/readiness").json()
+        assert body == {"state": "running", "ready": False, "checked": False}
+
+    def test_serving_readiness_flags_an_open_port_that_never_answers(
+        self, client_as_user, fake_runner, seeded_repo_with_commit
+    ):
+        client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        fake_runner._status = {"container": "running", "ready": True, "serving": False}
+        assert client_as_user.get("/api/data-apps/sapp/readiness").json()["ready"] is True
+        body = client_as_user.get("/api/data-apps/sapp/readiness?serving=true").json()
+        assert body == {"state": "running", "ready": False, "checked": True}
+
 
 class TestReap:
     def test_reap_idle_skips_app_with_op_lease_held_elsewhere(self, admin_client, fake_runner, running_idle_app):
@@ -1599,6 +1716,60 @@ class TestReap:
         finally:
             conn.close()
         assert row["state"] == "running"
+
+    def test_reap_idle_counts_idle_time_from_the_newer_of_request_and_deploy(self, admin_client, fake_runner, api_env):
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+
+        conn = get_system_db()
+        try:
+            repo = DataAppsRepository(conn)
+            for slug, request_sql, deploy_sql in (
+                ("unopened", "NULL", "now() - INTERVAL 2 HOUR"),
+                ("redeployed", "now() - INTERVAL 2 HOUR", "now()"),
+            ):
+                app_id = repo.create(slug=slug, name=slug, owner_user_id="owner1", idle_timeout_s=300)
+                repo.set_state(app_id, "running")
+                conn.execute(
+                    f"UPDATE data_apps SET last_request_at = {request_sql}, last_deploy_at = {deploy_sql} WHERE id = ?",
+                    [app_id],
+                )
+        finally:
+            conn.close()
+
+        r = admin_client.post("/api/data-apps/reap-idle")
+        assert r.status_code == 200
+        assert r.json()["reaped"] == ["unopened"]
+
+    def test_reap_idle_frees_an_app_paused_longer_than_the_instance_allows(self, admin_client, fake_runner, api_env):
+        from app.api.data_apps import PAUSE_RELEASED_DETAIL
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+
+        conn = get_system_db()
+        try:
+            repo = DataAppsRepository(conn)
+            for slug, mode, hours in (("old", "pause", 5), ("recent", "pause", 1), ("recreated", "recreate", 5)):
+                app_id = repo.create(slug=slug, name=slug, owner_user_id="owner1", sleep_mode=mode)
+                repo.set_state(app_id, "sleeping")
+                conn.execute(
+                    f"UPDATE data_apps SET updated_at = now() - INTERVAL {hours} HOUR WHERE id = ?",
+                    [app_id],
+                )
+        finally:
+            conn.close()
+        fake_runner._status = {"container": "paused", "ready": False}
+
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert (body["released"], fake_runner.stop_calls) == (["old"], [("old", "recreate")])
+        assert admin_client.post("/api/data-apps/reap-idle").json()["released"] == []
+
+        conn = get_system_db()
+        try:
+            row = DataAppsRepository(conn).get_by_slug("old")
+        finally:
+            conn.close()
+        assert (row["state"], row["state_detail"]) == ("sleeping", PAUSE_RELEASED_DETAIL)
 
     def test_reap_idle_recovers_stale_deploying_app_when_runner_ready(
         self, admin_client, fake_runner, stale_deploying_app
@@ -1718,7 +1889,7 @@ class TestReap:
         note, because the runner folds Docker's `restarting` into "stopped" and a
         healthy app inside its restart backoff would otherwise be latched to
         `error` the ingress proxy never re-checks."""
-        fake_runner._status = {"container": "stopped", "ready": False}
+        fake_runner._status = {"container": "stopped", "ready": False, "stopped_cleanly": False}
 
         r = admin_client.post("/api/data-apps/reap-idle")
         assert r.status_code == 200
@@ -1747,6 +1918,87 @@ class TestReap:
             conn.close()
         assert row["state"] == "error"
         assert "running" in row["state_detail"]
+
+    @pytest.mark.parametrize(
+        ("status", "detail"),
+        [
+            ({"container": "absent", "ready": False}, "CONTAINER_GONE_DETAIL"),
+            ({"container": "stopped", "ready": False, "stopped_cleanly": True}, "CONTAINER_STOPPED_DETAIL"),
+        ],
+    )
+    def test_reap_idle_puts_an_app_whose_container_is_down_to_sleep(
+        self, admin_client, fake_runner, running_dead_container_app, status, detail
+    ):
+        import app.api.data_apps as data_apps_api
+        from src.repositories import data_apps_repo
+
+        detail = getattr(data_apps_api, detail)
+        fake_runner._status = status
+        assert admin_client.post("/api/data-apps/reap-idle").json()["gone"] == []
+        self._age_out("crash1")
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert body["gone"] == ["crash1"]
+        assert body["reconciled"] == []
+        row = data_apps_repo().get_by_slug("crash1")
+        assert (row["state"], row["state_detail"]) == ("sleeping", detail)
+
+    @pytest.mark.parametrize(
+        ("status", "detail"),
+        [
+            ({"container": "absent", "ready": False}, "CONTAINER_GONE_DETAIL"),
+            ({"container": "stopped", "ready": False, "stopped_cleanly": True}, "CONTAINER_STOPPED_DETAIL"),
+            ({"container": "stopped", "ready": False, "stopped_cleanly": False}, None),
+        ],
+    )
+    def test_reap_idle_wakes_apps_left_in_error_by_a_down_container(
+        self, admin_client, fake_runner, running_dead_container_app, status, detail
+    ):
+        import app.api.data_apps as data_apps_api
+        from src.repositories import data_apps_repo
+
+        detail = getattr(data_apps_api, detail) if detail else None
+        repo = data_apps_repo()
+        crashed = repo.get_by_slug("crash1")["id"]
+        repo.record_deploy(crashed, "abc")
+        repo.set_state(crashed, "error", "container absent while state=running")
+        paused = repo.create(slug="paused1", name="Paused1", owner_user_id="owner1", sleep_mode="pause")
+        repo.record_deploy(paused, "")
+        repo.set_state(paused, "error", "absent")
+        stopped = repo.create(slug="stopped1", name="Stopped1", owner_user_id="owner1")
+        repo.record_deploy(stopped, "abc")
+        repo.set_state(stopped, "error", "container stopped while state=running")
+        refused = repo.create(slug="refused1", name="Refused1", owner_user_id="owner1", sleep_mode="pause")
+        repo.record_deploy(refused, "")
+        docker_api = "docker_error: {} for http+docker://localhost/v1.51/containers/c1/{}"
+        unpause_refused = docker_api.format(
+            "500 Server Error", 'unpause: Internal Server Error ("Container c1 is not paused")'
+        )
+        pause_refused = docker_api.format("409 Client Error", 'pause: Conflict ("container c1 is not running")')
+        repo.set_state(refused, "error", unpause_refused)
+        idle = repo.create(slug="idle1", name="Idle1", owner_user_id="owner1", sleep_mode="pause")
+        repo.record_deploy(idle, "")
+        repo.set_state(idle, "error", f"reap-idle stop failed: {pause_refused}")
+        recreated = repo.create(slug="recreated1", name="Recreated1", owner_user_id="owner1")
+        repo.record_deploy(recreated, "abc")
+        repo.set_state(recreated, "error", unpause_refused)
+        failed = repo.create(slug="failed1", name="Failed1", owner_user_id="owner1", sleep_mode="pause")
+        repo.record_deploy(failed, "")
+        repo.set_state(failed, "error", "docker_error: 500 Server Error for .../networks/create: pool exhausted")
+        broken = repo.create(slug="broke1", name="Broke1", owner_user_id="owner1")
+        repo.record_deploy(broken, "abc")
+        repo.set_state(broken, "error", "deploy failed")
+        never = repo.create(slug="never1", name="Never1", owner_user_id="owner1")
+        repo.set_state(never, "error", "container absent")
+
+        woken = ["crash1", "idle1", "paused1", "refused1", "stopped1"] if detail else []
+        fake_runner._status = status
+        assert sorted(admin_client.post("/api/data-apps/reap-idle").json()["gone"]) == woken
+        for slug in woken:
+            row = repo.get_by_slug(slug)
+            assert (row["state"], row["state_detail"]) == ("sleeping", detail)
+        kept = {"crash1", "idle1", "paused1", "refused1", "stopped1", "recreated1", "failed1", "broke1", "never1"}
+        for slug in kept - set(woken):
+            assert repo.get_by_slug(slug)["state"] == "error"
 
     def test_reap_idle_reconcile_clears_a_pending_note_when_the_container_recovers(
         self, admin_client, fake_runner, running_dead_container_app
@@ -2179,6 +2431,10 @@ class TestDrafts:
         r = admin_client.post("/api/data-apps/sapp/drafts", json={"branch": "orphan"})
         assert r.status_code == 500, r.text
         assert r.json()["detail"] == "owner_not_found"
+
+    def test_get_names_the_owner(self, client_as_user, seeded_repo_with_commit):
+        detail = client_as_user.get("/api/data-apps/sapp").json()
+        assert detail["owner_name"] == "Owner"
 
     def test_get_inlines_drafts(self, client_as_user, seeded_repo_with_commit):
         d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
@@ -2635,6 +2891,186 @@ class TestAuthoringCapabilityGate:
         assert r.status_code == 403, r.text
 
 
+def _params(row):
+    params = row["params"]
+    return json.loads(params) if isinstance(params, str) else params
+
+
+class TestPublishDraft:
+    @staticmethod
+    def _commit(branch, name, data=b"x"):
+        from src.data_apps import code_store
+        from src.data_apps.git_repos import resolve_ref
+
+        return code_store.write_commit(
+            "sapp",
+            branch,
+            base=resolve_ref("sapp", branch),
+            ops=[code_store.Put(name, data)],
+            author_name="t",
+            author_email="t@t.invalid",
+            message=f"add {name}",
+        )
+
+    def test_publish_fast_forwards_main_deploys_and_removes_the_draft(
+        self, client_as_user, fake_runner, seeded_repo_with_commit
+    ):
+        from src.data_apps.git_repos import resolve_ref
+
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
+        head = self._commit("init", "new.txt")
+        r = client_as_user.post(f"/api/data-apps/sapp/drafts/{d['slug']}/publish", json={"expected_head": head})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["sha"] == head
+        assert body["draft_removed"] is True
+        from src.repositories import audit_repo, data_app_deployments_repo
+
+        rows, _ = audit_repo().query(action="data_app.draft_publish", resource="data_app:sapp")
+        assert rows, "data_app.draft_publish audit row missing"
+        params = rows[0]["params"]
+        if isinstance(params, str):
+            params = json.loads(params)
+        assert params["draft"] == d["slug"] and params["sha"] == head and params["draft_removed"] is True
+        assert params["deployment_id"] == body["deployment_id"]
+        try:
+            latest = data_app_deployments_repo().latest(client_as_user.get("/api/data-apps/sapp").json()["id"])
+        except Exception:
+            latest = None
+        if latest is not None:
+            assert body["deployment_id"] == latest["id"]
+        assert resolve_ref("sapp", "main") == head
+        assert resolve_ref("sapp", "init") is None
+        assert client_as_user.get(f"/api/data-apps/{d['slug']}").status_code == 404
+        assert client_as_user.get("/api/data-apps/sapp").json()["deployed_sha"] == head
+
+    def test_publish_returns_the_deployment_id_it_recorded(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        started = []
+        monkeypatch.setattr(
+            data_apps_api, "_begin_deployment", lambda row, **kw: started.append(kw["trigger"]) or "dep-publish-1"
+        )
+        monkeypatch.setattr(data_apps_api, "_finish_deployment", lambda *a, **kw: True)
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
+        head = self._commit("init", "new.txt")
+        r = client_as_user.post(f"/api/data-apps/sapp/drafts/{d['slug']}/publish", json={"expected_head": head})
+        assert r.status_code == 200, r.text
+        assert r.json()["deployment_id"] == "dep-publish-1"
+        assert started == ["publish"]
+
+    def test_publish_refuses_a_draft_behind_main(self, client_as_user, fake_runner, seeded_repo_with_commit):
+        from src.data_apps.git_repos import resolve_ref
+
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
+        head = self._commit("init", "new.txt")
+        main_head = self._commit("main", "other.txt")
+        r = client_as_user.post(f"/api/data-apps/sapp/drafts/{d['slug']}/publish", json={"expected_head": head})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == "draft_behind"
+        assert resolve_ref("sapp", "main") == main_head
+        assert resolve_ref("sapp", "init") == head
+
+    def test_publish_refuses_a_moved_draft(self, client_as_user, fake_runner, seeded_repo_with_commit):
+        from src.data_apps.git_repos import resolve_ref
+
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
+        seen = self._commit("init", "a.txt")
+        self._commit("init", "b.txt")
+        before = resolve_ref("sapp", "main")
+        r = client_as_user.post(f"/api/data-apps/sapp/drafts/{d['slug']}/publish", json={"expected_head": seen})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == "draft_moved"
+        assert resolve_ref("sapp", "main") == before
+
+    def test_publish_keeps_the_draft_when_the_deploy_fails(self, client_as_user, dead_runner, seeded_repo_with_commit):
+        from src.data_apps.git_repos import resolve_ref
+
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
+        head = self._commit("init", "new.txt")
+        r = client_as_user.post(f"/api/data-apps/sapp/drafts/{d['slug']}/publish", json={"expected_head": head})
+        assert r.status_code == 502, r.text
+        assert r.json()["draft_removed"] is False
+        assert resolve_ref("sapp", "init") == head
+        assert client_as_user.get(f"/api/data-apps/{d['slug']}").status_code == 200
+
+    def test_publish_keeps_the_draft_when_the_app_is_not_ready_yet(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+        from src.data_apps.git_repos import resolve_ref
+        from src.repositories import audit_repo
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.05)
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_DEAD_GRACE_S", 0.01)
+        fake_runner._status = {"container": "running", "ready": False}
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
+        head = self._commit("init", "new.txt")
+        r = client_as_user.post(f"/api/data-apps/sapp/drafts/{d['slug']}/publish", json={"expected_head": head})
+        assert r.status_code == 202, r.text
+        body = r.json()
+        assert body["deploying"] is True and body["draft_removed"] is False and body["sha"] == head
+        assert resolve_ref("sapp", "init") == head
+        assert client_as_user.get(f"/api/data-apps/{d['slug']}").status_code == 200
+        rows, _ = audit_repo().query(action="data_app.draft_publish", resource="data_app:sapp")
+        assert rows and _params(rows[0])["draft_removed"] is False
+
+    def test_publish_keeps_a_draft_that_got_a_newer_commit_while_it_went_live(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+        from src.data_apps.git_repos import resolve_ref
+
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
+        head = self._commit("init", "new.txt")
+        newer = []
+
+        def ready_after_a_save(slug, budget):
+            newer.append(self._commit("init", "later.txt"))
+            return "ready"
+
+        monkeypatch.setattr(data_apps_api, "_await_container_ready", ready_after_a_save)
+        r = client_as_user.post(f"/api/data-apps/sapp/drafts/{d['slug']}/publish", json={"expected_head": head})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["sha"] == head and body["draft_removed"] is False and body["draft_has_newer"] is True
+        assert resolve_ref("sapp", "main") == head
+        assert resolve_ref("sapp", "init") == newer[0]
+        assert client_as_user.get(f"/api/data-apps/{d['slug']}").status_code == 200
+
+    def test_publish_records_an_audit_row_when_the_deploy_fails(
+        self, client_as_user, dead_runner, seeded_repo_with_commit
+    ):
+        from src.repositories import audit_repo
+
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
+        head = self._commit("init", "new.txt")
+        client_as_user.post(f"/api/data-apps/sapp/drafts/{d['slug']}/publish", json={"expected_head": head})
+        rows, _ = audit_repo().query(action="data_app.draft_publish", resource="data_app:sapp")
+        assert rows and _params(rows[0])["draft_removed"] is False
+
+    def test_publish_rejects_a_non_draft_and_a_stranger(
+        self, client_as_user, client_as_other_user, fake_runner, seeded_repo_with_commit
+    ):
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
+        r = client_as_user.post("/api/data-apps/sapp/drafts/sapp/publish", json={"expected_head": ""})
+        assert r.status_code == 400 and r.json()["detail"] == "not_a_draft"
+        r = client_as_other_user.post(f"/api/data-apps/sapp/drafts/{d['slug']}/publish", json={})
+        assert r.status_code == 403
+
+    def test_publish_without_expected_head_uses_the_current_head(
+        self, client_as_user, fake_runner, seeded_repo_with_commit
+    ):
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
+        head = self._commit("init", "new.txt")
+        r = client_as_user.post(f"/api/data-apps/sapp/drafts/{d['slug']}/publish", json={})
+        assert r.status_code == 200, r.text
+        assert r.json()["sha"] == head
+
+
 class TestDeployWaitsForReadiness:
     @pytest.fixture
     def fast_wait(self, monkeypatch):
@@ -2689,7 +3125,7 @@ class TestDeployWaitsForReadiness:
         assert client_as_user.post("/api/data-apps/sapp/deploy", json={}).status_code == 202
         fake_runner._status = {"container": "running", "ready": True}
         r = client_as_user.get("/api/data-apps/sapp/readiness")
-        assert r.json() == {"state": "running", "ready": True}
+        assert r.json() == {"state": "running", "ready": True, "checked": True}
 
     @pytest.mark.parametrize("container", ["stopped", "absent"])
     def test_dead_container_is_502_and_error_state(
@@ -2854,6 +3290,13 @@ CHAT_CLAIMS = [pytest.param({"scope": "chat", "chat_session_id": "s1"}, id="nati
 
 
 class TestChatSessionGetsRelayUrlNotCredential:
+    @pytest.fixture(autouse=True)
+    def _chat_session(self, api_env):
+        from app.chat.types import Surface
+        from src.repositories import chat_session_repo
+
+        chat_session_repo().create_session(user_email="owner@test.local", surface=Surface.WEB, session_id="s1")
+
     @pytest.mark.parametrize("claims", CHAT_CLAIMS)
     def test_create_draft_mints_nothing_and_returns_relay_url(
         self, api_env, seeded_repo_with_commit, monkeypatch, claims
@@ -2980,13 +3423,6 @@ class TestIsChatSessionCredential:
         token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat"})
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
 
-    def test_co_session_token(self, e2e_env):
-        from app.auth.access import mint_co_session_jwt
-        from app.auth.dependencies import is_chat_session_credential
-
-        token = mint_co_session_jwt("chat_abc")
-        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
-
     def test_agent_session_token(self, e2e_env):
         from app.auth.access import mint_agent_session_jwt
         from app.auth.dependencies import is_chat_session_credential
@@ -2995,17 +3431,17 @@ class TestIsChatSessionCredential:
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
 
     def test_access_token_cookie(self, e2e_env):
-        from app.auth.access import mint_co_session_jwt
+        from app.auth.access import mint_agent_session_jwt
         from app.auth.dependencies import is_chat_session_credential
 
-        token = mint_co_session_jwt("chat_abc")
+        token = mint_agent_session_jwt("chat_abc")
         assert is_chat_session_credential(_request_with(cookies={"access_token": token})) is True
 
     def test_bad_signature_is_not_a_chat_credential(self, e2e_env):
-        from app.auth.access import mint_co_session_jwt
+        from app.auth.access import mint_agent_session_jwt
         from app.auth.dependencies import is_chat_session_credential
 
-        head, body, sig = mint_co_session_jwt("chat_abc").split(".")
+        head, body, sig = mint_agent_session_jwt("chat_abc").split(".")
         forged = f"{head}.{body}.{'A' * len(sig)}"
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {forged}"})) is False
 
@@ -3171,7 +3607,6 @@ class TestIsMcpConnectorCredential:
             ("session", {"scope": "chat"}, False),
             ("session", {}, False),
             ("pat", {"scope": "mcp-oauth"}, False),
-            ("co_session", {"scope": "mcp-oauth"}, False),
             ("agent_session", {"scope": "mcp-oauth"}, False),
         ],
     )

@@ -10,7 +10,6 @@
     "admin": true,
     "entity": "data_package",
     "stylesheets": [
-      "css/section_card.css",
       "css/admin_package_detail.css"
     ]
   },

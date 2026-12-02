@@ -15,6 +15,7 @@ from src.workflows.actions.common import (
     BINDING_REF,
     Destination,
     binding_value,
+    data_recipient,
     build_plan,
     contract_for,
     digest_of,
@@ -35,14 +36,8 @@ MAX_CC = 5
 _SUBJECT_FORBIDDEN = re.compile(r"[\x00-\x1f\x7f]")
 _BODY_FORBIDDEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
-FOOTER = "Sent by {instance} on behalf of {name}. Replies are also received by {instance}."
-
-
-def require_email_switch() -> None:
-    from app.switches import switch_value
-
-    if not switch_value(contract_registry.EMAIL_SWITCH):
-        raise ActionBlocked("sending email from workflows is switched off", code="feature_disabled")
+FOOTER = "Sent by a workflow in {instance} on behalf of {name}."
+REPLIES_FOOTER = "Sent by a workflow in {instance} on behalf of {name}. Replies go to {name} and to {instance}."
 
 
 def canonical(addresses: list[str]) -> list[str]:
@@ -74,6 +69,8 @@ def verified_list(ctx: StepContext, key: str, rendered: Any, *, minimum: int, ma
             out.append(Destination(key, value, match.group(1), "email"))
         elif not item.startswith("$") and item == value:
             out.append(Destination(key, value, None, "email"))
+        elif (step := data_recipient(ctx, item, "email", value)) is not None:
+            out.append(Destination(key, value, None, "email", source_step=step))
         else:
             raise ActionRefused(
                 f"the addresses in {key!r} must be fixed in the workflow or taken from a binding",
@@ -108,6 +105,23 @@ def instance_label() -> str:
         return ""
 
 
+def reads_replies(ctx: StepContext) -> bool:
+    from src.workflows import sender_identity
+
+    definition, _ = disclosure.pinned_definition(ctx)
+    return sender_identity.uses_replies(definition)
+
+
+def reply_address_for(ctx: StepContext) -> str:
+    if not rm.reply_address_template() and not reads_replies(ctx):
+        return ""
+    problem = rm.routing_problem()
+    reply_address = rm.reply_address(rm.reply_token(ctx.root_run_id, ctx.invocation_key))
+    if problem is not None or reply_address is None:
+        raise ActionBlocked(problem or "no reply address could be made", code="reply_not_configured")
+    return reply_address
+
+
 def persist_send_record(ctx: StepContext, record: dict[str, Any]) -> None:
     from src.repositories import workflow_engine_repo
     from src.workflows.fence import LeaseLost
@@ -126,12 +140,21 @@ def persist_send_record(ctx: StepContext, record: dict[str, Any]) -> None:
         raise ActionBlocked("the send record could not be saved, so nothing was sent", code="record_failed")
 
 
+def send_output(message_id: str, reply_address: str | None, recipients: list[str]) -> dict[str, Any]:
+    return {"ref": message_id, "message_id": message_id, "reply_address": reply_address, "recipients": recipients}
+
+
+def recorded_output(record: Any) -> dict[str, Any]:
+    if not isinstance(record, Mapping) or not record.get("message_id"):
+        return {}
+    return send_output(str(record["message_id"]), record.get("reply_address"), list(record.get("recipients") or []))
+
+
 class EmailSend:
     def plan(self, ctx: StepContext) -> EffectPlan:
         from app.auth._common import smtp_configured, smtp_from_address
 
         require_switch()
-        require_email_switch()
         contract = contract_for(ctx)
         if not smtp_configured():
             raise ActionBlocked("the instance has no mail relay configured", code="mail_not_configured")
@@ -156,11 +179,8 @@ class EmailSend:
         if len(body) > MAX_BODY_CHARS or _BODY_FORBIDDEN.search(body):
             raise ActionRefused("the body is too long or holds control characters", code="invalid_input")
         sender = sender_of(ctx)
-        problem = rm.routing_problem()
-        reply_address = rm.reply_address(rm.reply_token(ctx.root_run_id, ctx.invocation_key))
-        if problem is not None or reply_address is None:
-            raise ActionBlocked(problem or "no reply address could be made", code="reply_not_configured")
-        secret = rm.load_secret()
+        reply_address = reply_address_for(ctx)
+        secret = rm.load_secret() if reply_address else None
         instance = instance_label()
         from_address = smtp_from_address()
         if not mail_send.valid_address(from_address):
@@ -173,31 +193,35 @@ class EmailSend:
             "subject": subject.strip(),
             "body": body,
             "sender": sender["email"],
-            "reply_to": [sender["email"], reply_address],
+            "reply_to": [sender["email"], reply_address] if reply_address else [sender["email"]],
             "reply_address": reply_address,
             "mailbox": secret.identity if secret else "",
-            "footer": FOOTER.format(instance=instance or "Agnes", name=sender["name"] or sender["email"]),
+            "footer": (REPLIES_FOOTER if reply_address else FOOTER).format(
+                instance=instance or "Agnes", name=sender["name"] or sender["email"]
+            ),
             "from_display": mail_send.display_name(sender["name"] or sender["email"], instance),
             "from_address": from_address,
             "message_id": mail_send.message_id_for(ctx.root_run_id, ctx.invocation_key, from_address),
         }
-        planned = build_plan(ctx, contract, content=content, destination={"to": to_set, "cc": cc_set})
-        known = content["message_id"]
-        recipients = [*to_set, *cc_set]
+        from_data = sorted({d.value.strip().lower() for d in destinations if d.source_step})
+        destination: dict[str, Any] = {"to": to_set, "cc": cc_set}
+        if from_data:
+            destination["from_data"] = {
+                "steps": sorted({str(d.source_step) for d in destinations if d.source_step}),
+                "addresses": from_data,
+            }
+        planned = build_plan(ctx, contract, content=content, destination=destination)
         return replace(
-            planned,
-            recovery_output={
-                "ref": known,
-                "message_id": known,
-                "reply_address": reply_address,
-                "recipients": recipients,
-            },
+            planned, recovery_output=send_output(str(content["message_id"]), reply_address, [*to_set, *cc_set])
         )
 
     def authorize(self, plan: EffectPlan, ctx: StepContext) -> Any:
         from src.workflows.actions.common import authorize_resources
 
-        recipients = tuple(sorted({*plan.destination["to"], *plan.destination["cc"]}))
+        data = plan.destination.get("from_data") or {}
+        listed = set(data.get("addresses") or [])
+        bound = {a for a in (*plan.destination["to"], *plan.destination["cc"]) if a not in listed}
+        recipients = tuple(sorted(bound | {f"data:{step}" for step in data.get("steps") or []}))
         return authorize_resources(plan, ctx, connection=None, resources=recipients)
 
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
@@ -245,12 +269,7 @@ class EmailSend:
             return None
 
         recipients = [*content["to"], *content["cc"]]
-        known = {
-            "ref": message_id,
-            "message_id": message_id,
-            "reply_address": content["reply_address"],
-            "recipients": recipients,
-        }
+        known = send_output(message_id, content["reply_address"], recipients)
         persist_send_record(
             ctx,
             {
@@ -287,6 +306,8 @@ class EmailSend:
             return SendResult(
                 "unknown", output=known, provider_ref=provider_ref, error=outcome.detail, response_digest=digest
             )
+        if outcome.status == "not_sent":
+            return SendResult("not_sent", error=outcome.detail, response_digest=digest)
         return SendResult("rejected", error=outcome.detail, response_digest=digest)
 
 
@@ -363,7 +384,6 @@ class EmailFindReplies:
 
     def plan(self, ctx: StepContext) -> EffectPlan:
         require_switch()
-        require_email_switch()
         contract = contract_for(ctx)
         record, send = self._resolve(ctx)
         destination = {"reply_address": record.reply_address, "mailbox": record.mailbox}

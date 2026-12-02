@@ -144,14 +144,19 @@ def test_curators_and_agents_cannot_record(env):
     client, tokens, finance = env
     curator = _record(client, tokens["curator"], finance)
     assert curator.status_code == 403
-    assert curator.json()["detail"]["code"] == "decision_rights_required"
+    domain_detail = curator.json()["detail"]
     domainless = _record(client, tokens["owner"], None)
     assert domainless.status_code == 403
-    assert domainless.json()["detail"]["code"] == "decision_rights_required"
+    organization_detail = domainless.json()["detail"]
+    for detail in (domain_detail, organization_detail):
+        assert detail["code"] == "decision_rights_required"
+        assert detail["message"].strip()
+        assert detail["hint"].strip()
+    assert domain_detail["hint"] != organization_detail["hint"]
     assert _record(client, tokens["owner_agent"], finance).status_code == 403
     probe = _record(client, tokens["curator"], "no-such-domain")
     assert probe.status_code == 403
-    assert probe.json()["detail"]["code"] == "decision_rights_required"
+    assert probe.json()["detail"] == domain_detail
     unknown = _record(client, tokens["admin"], "no-such-domain")
     assert unknown.status_code == 422
     assert unknown.json()["detail"]["code"] == "unknown_domain"

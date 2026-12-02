@@ -1,11 +1,15 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
+import { AppRowMenu } from '../../features/data-apps-index/AppRowMenu'
 import { dataAppsApi } from '../../features/data-apps-index/api'
 import { SHARING_QUERY_KEYS } from '../../features/data-app-detail/keys'
-import { AppDetailsPanel } from '../../features/data-apps-index/AppDetailsPanel'
-import { NewAppDialog, type NewAppKind } from '../../features/data-apps-index/NewAppDialog'
-import { dataAppCard, dataAppColumns, stateLabel } from '../../features/data-apps-index/columns'
+import {
+  LINK_APP_HINT,
+  NEW_APP_HINT,
+  NewAppDialog,
+  type NewAppKind,
+} from '../../features/data-apps-index/NewAppDialog'
 import {
   SORT_IDS,
   SORT_LABELS,
@@ -14,26 +18,23 @@ import {
   VIEW_LABELS,
   inView,
   sortApps,
-  splitList,
   validateAppsSearch,
   type AppsSearch,
   type SortId,
   type ViewId,
 } from '../../features/data-apps-index/state'
 import type { DataAppRow } from '../../features/data-apps-index/types'
+import { useAppsList } from '../../features/data-apps-index/useAppsList'
+import {
+  appDetailsHref,
+  appOpenHref,
+  appSettingsInAgnesHref,
+} from '../../features/artifacts-filters/appRows'
+import type { ArtifactRowData } from '../../features/artifacts-filters/types'
 import { CollaboratorsEditor } from '../../features/data-app-detail/collaborators'
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
-import { copyText } from '../../patterns/useCopy'
-import type { OverflowMenuItem } from '../../patterns'
-import {
-  AppLink,
-  DisplayMenu,
-  IndexPage,
-  ViewTabs,
-  type FacetSelection,
-  type IndexView,
-} from '../../patterns'
-import { useUrlSearchTerm } from '../../patterns/listState'
+import { AppLink, IndexPage } from '../../patterns'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const DISABLED_MESSAGE = {
   title: 'Apps aren’t turned on here',
@@ -62,145 +63,82 @@ export const Route = createFileRoute('/apps/')({
 
 function AppsIndexRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const client = useMemo(() => dataAppsApi(api), [api])
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
-  const page = useQuery({ queryKey: ['data-apps'], queryFn: () => client.list() })
-  const { term, setTerm } = useUrlSearchTerm()
-  const [layout, setLayout] = useState<IndexView>('cards')
+  const queryClient = useQueryClient()
+  const client = useMemo(() => dataAppsApi(api), [api])
   const [creating, setCreating] = useState<NewAppKind | null>(null)
   const [sharing, setSharing] = useState<DataAppRow | null>(null)
-  const queryClient = useQueryClient()
-
   const userId = bootstrap.user.id ?? ''
-  const view: ViewId = search.view ?? 'all'
-  const sort: SortId = search.sort ?? 'deployed'
-  const all = page.data?.apps
-  const inScope = useMemo(
-    () => all?.filter((row) => inView(view, row, userId)),
-    [all, view, userId],
-  )
-  const rows = useMemo(() => (inScope ? sortApps(inScope, sort) : undefined), [inScope, sort])
-  const selection: FacetSelection = {
-    state: splitList(search.state),
-  }
+  const isAdmin = bootstrap.user.is_admin === true
+  const canDiscuss = bootstrap.user.can_chat !== false
+  const inAgnesView = bootstrap.switches?.data_app_viewer === true
+  const view: ViewId = search.view === 'instance' && !isAdmin ? 'all' : (search.view ?? 'all')
   const update = (patch: Partial<AppsSearch>, replace = false) =>
     void navigate({
       resetScroll: false,
       replace,
       search: (prev: AppsSearch) => ({ ...prev, ...patch }),
     })
-  const viewCount = (id: ViewId) => all?.filter((row) => inView(id, row, userId)).length
+  const source = useMemo(
+    () => ({ queryKey: ['data-apps'] as const, load: () => client.list() }),
+    [client],
+  )
 
-  const menuFor = (row: DataAppRow): OverflowMenuItem[] => {
-    const items: OverflowMenuItem[] = []
-    if (row.reachable) items.push({ label: 'Open ↗', href: row.url })
-    items.push({
-      label: 'Copy link',
-      onSelect: () => {
-        void copyText(new URL(row.url, window.location.origin).toString(), {
-          copied: 'Link copied',
-        })
-      },
-    })
-    if (row.kind === 'hosted' && (row.owner_user_id === userId || bootstrap.user.is_admin)) {
-      items.push({ label: 'Share…', onSelect: () => setSharing(row) })
-    }
-    return items
-  }
+  const list = useAppsList({
+    api,
+    userId,
+    search,
+    update,
+    source,
+    title: 'Apps',
+    subtitle: VIEW_DESCRIPTIONS[view],
+    views: {
+      items: VIEW_IDS.filter((id) => id !== 'instance' || isAdmin).map((id) => ({
+        id,
+        label: VIEW_LABELS[id],
+        href: id === 'all' ? '/apps' : `/apps?view=${id}`,
+        keep: (app) => inView(id, app, userId),
+      })),
+      active: view,
+      onSelect: (id) => update({ view: id === 'all' ? undefined : (id as AppsSearch['view']) }),
+    },
+    primaryAction: {
+      label: 'New',
+      menu: [
+        { label: 'New app', onClick: () => setCreating('hosted'), hint: NEW_APP_HINT },
+        { label: 'Link an app', onClick: () => setCreating('linked'), hint: LINK_APP_HINT },
+      ],
+    },
+    messages: { empty: NO_APPS_MESSAGE, disabled: DISABLED_MESSAGE },
+    ordering: {
+      items: SORT_IDS.map((id) => ({ value: id, label: SORT_LABELS[id] })),
+      fallback: 'deployed',
+      sort: (apps, id) => sortApps(apps, id as SortId),
+    },
+    detailsHref: appDetailsHref,
+    openHref: (app) => appOpenHref(app, inAgnesView),
+    settingsHref: (app, hash) => appSettingsInAgnesHref(app, inAgnesView, hash),
+    canManage: (app) => app.can_edit === true,
+    onShare: setSharing,
+    rowMenu: (row) => {
+      const app = row.app as DataAppRow
+      return (
+        <AppRowMenu
+          api={api}
+          row={row}
+          canManage={app.can_edit ?? (app.owner_user_id === userId || isAdmin)}
+          canDiscuss={canDiscuss}
+          trashEnabled={bootstrap.switches?.data_app_trash === true}
+          shareLink={bootstrap.artifacts?.viewer === true}
+        />
+      )
+    },
+  })
 
   return (
-    <IndexPage<DataAppRow>
-      header={{
-        title: 'Apps',
-        subtitle: VIEW_DESCRIPTIONS[view],
-      }}
-      primaryAction={{
-        label: 'New',
-        menu: [
-          { label: 'New app', onClick: () => setCreating('hosted') },
-          { label: 'Link an external app', onClick: () => setCreating('linked') },
-        ],
-      }}
-      views={
-        <ViewTabs
-          views={VIEW_IDS.map((id) => ({
-            id,
-            label: VIEW_LABELS[id],
-            count: viewCount(id),
-            countTone: 'info' as const,
-            href: id === 'all' ? '/apps' : `/apps?view=${id}`,
-          }))}
-          activeId={view}
-          onSelect={(id) => update({ view: id === 'all' ? undefined : (id as AppsSearch['view']) })}
-        />
-      }
-      search={{
-        label: 'Search apps',
-        placeholder: 'Search titles and text',
-        value: term,
-        onChange: setTerm,
-        searchText: (row) => [row.name, row.slug, row.effective_description, row.owner_email],
-      }}
-      facets={{
-        label: 'Filter apps',
-        noun: 'app',
-        list: [
-          {
-            key: 'state',
-            label: 'State',
-            values: (row: DataAppRow) => (row.kind === 'linked' ? [] : [stateLabel(row)]),
-          },
-        ],
-        selection,
-        onChange: (next: FacetSelection) =>
-          update({
-            state: (next.state ?? []).join(',') || undefined,
-          }),
-      }}
-      display={
-        <DisplayMenu
-          layout={{
-            value: layout === 'cards' ? 'grid' : 'list',
-            onChange: (next) => setLayout(next === 'grid' ? 'cards' : 'table'),
-          }}
-          ordering={{
-            items: SORT_IDS.map((id) => ({ value: id, label: SORT_LABELS[id] })),
-            value: sort,
-            onChange: (next) =>
-              update({ sort: next === 'deployed' ? undefined : (next as AppsSearch['sort']) }),
-          }}
-        />
-      }
-      cards={{
-        card: (row: DataAppRow) => dataAppCard(row, menuFor(row), () => update({ sel: row.slug })),
-        view: layout,
-        onViewChange: setLayout,
-        switchable: false,
-      }}
-      query={{
-        data: rows,
-        isPending: page.isPending,
-        isError: page.isError,
-        error: page.error,
-      }}
-      body={{
-        columns: dataAppColumns,
-        rowKey: (r) => r.slug,
-        messages: {
-          loading: 'Loading apps…',
-          empty: page.data?.enabled === false ? DISABLED_MESSAGE : NO_APPS_MESSAGE,
-          failed: page.error ? 'Failed to load: ' + page.error.message : undefined,
-        },
-      }}
-    >
-      <AppDetailsPanel
-        api={api}
-        row={all?.find((row) => row.slug === search.sel) ?? null}
-        canManage={all?.find((row) => row.slug === search.sel)?.can_edit === true}
-        onClose={() => update({ sel: undefined })}
-        onShare={(row) => setSharing(row)}
-      />
+    <IndexPage<ArtifactRowData> {...list.props} search={list.search}>
+      {list.body}
       {sharing && (
         <ShareDialog
           api={api}

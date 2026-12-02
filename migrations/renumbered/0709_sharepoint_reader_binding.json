@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0707_chat_message_copied_from",
+    "0708_drop_data_app_signals",
+    "0709_artifact_prepared_numbers"
+  ],
+  "stamp": "0712_sharepoint_reader_binding"
+}

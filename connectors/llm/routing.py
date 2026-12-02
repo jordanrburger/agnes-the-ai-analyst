@@ -23,21 +23,6 @@ CLAUDE_ONLY_WORKLOADS: frozenset[str] = frozenset(
 )
 MODEL_ONLY_WORKLOADS: frozenset[str] = CLAUDE_ONLY_WORKLOADS | {"agent_review"}
 _TIER_FALLBACK_KEYS = {"light": "haiku", "standard": "sonnet", "heavy": "opus"}
-CONTEXT_WINDOWS: dict[str, int] = {
-    "claude-haiku-4-5": 200000,
-    "claude-haiku-5-5": 1000000,
-    "claude-sonnet-5-5": 1000000,
-    "claude-sonnet-5": 1000000,
-    "claude-sonnet-4-6": 1000000,
-    "claude-opus-4-6": 1000000,
-    "claude-opus-4-7": 1000000,
-    "claude-opus-4-8": 1000000,
-    "claude-opus-5-5": 1000000,
-    "claude-opus-5": 1000000,
-    "claude-fable-5": 1000000,
-}
-
-
 CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "auto_title": (None, "light"),
     "anonymization/ner_detect": ("src.anonymization_ner:legacy_default_model", None),
@@ -50,11 +35,17 @@ CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "artifacts/artifact_code_review_probe": ("src.artifacts.code_review:legacy_model", None),
     "artifacts/editor_assistant_turn": ("src.artifacts.editor_assistant:legacy_model", None),
     "chat/standing_instruction_capture": ("src.standing_instructions.settings:extractor_model", None),
+    "chat/ask_agent_route": (None, "light"),
+    "chat/ask_follow_up": (None, "light"),
+    "brain_score/derive_checks": (None, "light"),
+    "brain_score/answer_judge": (None, "light"),
     "session_analysis/session_facets": ("app.worker.kinds_session_facets:facets_legacy_model", None),
     "session_analysis/session_taxonomy": ("app.worker.kinds_session_taxonomy:naming_legacy_model", None),
+    "session_analysis/sensitivity": ("app.worker.kinds_session_facets:facets_legacy_model", None),
     "corporate_memory": ("src.corporate_memory.llm_client:memory_legacy_model", None),
     "issue_triage/issue_triage": ("src.issue_triage:triage_legacy_model", None),
     "session_analysis/skill_draft": ("app.worker.kinds_session_facets:facets_legacy_model", None),
+    "session_analysis/memory_use_judge": ("app.worker.kinds_session_facets:facets_legacy_model", None),
     "admin_ask/telemetry_ask": ("app.api.admin_usage:ask_legacy_model", None),
     "readiness": ("app.chat.readiness:probe_model", None),
     "builder/agent_avatar_role": ("app.agent_avatar_ai:avatar_role_model", None),
@@ -67,6 +58,7 @@ UNROUTED_CALL_SITES: frozenset[str] = frozenset(
         "agent_api/completion",
         "corporate_memory/memory_check_run",
         "session_analysis/shadow_compare",
+        "voice_call",
     }
 )
 RESOLVER_PURPOSES: dict[str, str | None] = {
@@ -120,6 +112,7 @@ class LabelledExtractor:
         timeout_s: float | None = None,
         max_attempts: int | None = None,
         before_attempt: Callable[[], None] | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         with llm_context(workload=self._workload, purpose=self._purpose, route_source=self.decision.source):
             return self._inner.extract_json(
@@ -131,6 +124,7 @@ class LabelledExtractor:
                 timeout_s=timeout_s,
                 max_attempts=max_attempts,
                 before_attempt=before_attempt,
+                **({"disable_thinking": True} if disable_thinking else {}),
             )
 
 
@@ -207,11 +201,6 @@ def _canonical_tier(name: str) -> str | None:
     if lowered in TIERS:
         return lowered
     return TIER_ALIASES.get(lowered)
-
-
-def context_window(model: str) -> int | None:
-    matches = [key for key in CONTEXT_WINDOWS if model.startswith(key)]
-    return CONTEXT_WINDOWS[max(matches, key=len)] if matches else None
 
 
 def tier_of(name: str) -> str | None:

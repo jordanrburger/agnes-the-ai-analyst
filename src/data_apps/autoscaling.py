@@ -48,6 +48,7 @@ class Signals:
     deploying: bool = False
     size_pending: bool = False
     log_fingerprint: str | None = None
+    sigkill_hits: int = 0
 
 
 @dataclass(frozen=True)

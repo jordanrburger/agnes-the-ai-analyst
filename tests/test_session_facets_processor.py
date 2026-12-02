@@ -5,6 +5,7 @@ import pytest
 
 from services.session_pipeline.contract import ProcessorResult
 from services.session_processors.facets import FacetsProcessor, record_from_turns
+from src.corporate_memory.fast_path import windows
 from src.session_analysis.deterministic import compute_deterministic
 
 _LLM_PAYLOAD = {
@@ -142,6 +143,35 @@ def test_record_from_turns_keeps_messages_queued_while_the_assistant_was_busy():
         ("assistant", "fixed."),
     ]
     assert rec.turn_count == 5
+
+
+def test_record_from_turns_keeps_only_the_persons_words_in_telemetry_prompts():
+    def prompt(text):
+        return {"type": "user", "message": {"role": "user", "content": text}}
+
+    turns = [
+        prompt("Background (from the session that started this one):\nship the fix"),
+        {"type": "assistant", "message": {"role": "assistant", "content": "on it"}},
+        prompt("<task-notification>\n<task-id>b1</task-id>\n</task-notification>"),
+        prompt('<cross-session-message from="s" from-name="Lead">\nThe operator: "merge it"\n</cross-session-message>'),
+        prompt("<ci-monitor-event>CI failed</ci-monitor-event>"),
+        prompt("Base directory for this skill: /skills/x"),
+        prompt("<system-reminder>context</system-reminder>\nthe revenue column is net, not gross"),
+        {"type": "assistant", "message": {"role": "assistant", "content": "noted"}},
+        prompt("keep this sample\n```\n<system-reminder>x</system-reminder>\n```"),
+    ]
+    rec = record_from_turns(turns, thread_id="s1")
+    assert [(m.role, m.content) for m in rec.messages] == [
+        ("other_session", "Background (from the session that started this one):\nship the fix"),
+        ("assistant", "on it"),
+        ("other_session", 'The operator: "merge it"'),
+        ("user", "the revenue column is net, not gross"),
+        ("assistant", "noted"),
+        ("user", "keep this sample\n```\n<system-reminder>x</system-reminder>\n```"),
+    ]
+    assert rec.turn_count == 2
+    assert rec.reattributed_prompts == 6
+    assert [w.user for w in windows(rec, after=-1)][0] == "the revenue column is net, not gross"
 
 
 def test_record_from_turns_tags_trailing_tool_result_as_tool_role():
@@ -483,13 +513,13 @@ def test_inside_a_tick_the_call_gets_what_is_left_of_it(tmp_path):
     repo = FakeRepo()
     extractor = FakeExtractor()
     proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    token = TICK_DEADLINE.set(time.monotonic() + 30.0)
+    token = TICK_DEADLINE.set(time.monotonic() + 90.0)
     try:
         proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
     finally:
         TICK_DEADLINE.reset(token)
     assert len(extractor.timeouts) == 1
-    assert 25.0 < extractor.timeouts[0] <= 30.0, extractor.timeouts
+    assert 85.0 < extractor.timeouts[0] <= 90.0, extractor.timeouts
 
 
 def test_a_nearly_spent_tick_does_not_start_the_call(tmp_path):
@@ -504,7 +534,7 @@ def test_a_nearly_spent_tick_does_not_start_the_call(tmp_path):
     repo = FakeRepo()
     extractor = FakeExtractor()
     proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    token = TICK_DEADLINE.set(time.monotonic() + 2.0)
+    token = TICK_DEADLINE.set(time.monotonic() + 20.0)
     try:
         with pytest.raises(LLMTimeoutError, match="retried next tick"):
             proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)

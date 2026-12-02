@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -68,8 +69,9 @@ from src.session_listing import (
     SESSION_SOURCE_PATTERN,
     SESSION_SOURCES,
 )
+from src.session_search import SearchLimits
 from src.session_search import scan as scan_transcripts
-from src.session_search import snippet_for
+from src.session_search import search_turns, snippet_for
 from src.session_telemetry.stored import find_stored_session, stored_session_turns
 
 if TYPE_CHECKING:
@@ -605,6 +607,8 @@ def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dic
             "source": d["origin"],
             "client": owner.get("client"),
             "identity": identity_of(owner.get("owner_source"), owner.get("owner_user_id")),
+            "identity_id": owner.get("identity_id"),
+            "identity_kind": owner.get("identity_kind"),
             "subagent_tokens": (facts or {}).get("subagent_tokens", 0),
             "os_type": owner.get("os_type"),
         }
@@ -730,6 +734,11 @@ def list_sessions(
         pattern="^(good|bad)$",
         description="A reviewer's own thumb, as distinct from the pipeline's success verdict. Postgres-only.",
     ),
+    identity_id: str | None = Query(
+        default=None,
+        description="Only telemetry sessions that arrived with this client identity "
+        "(an id from `GET /api/admin/telemetry/identities`). Postgres-only.",
+    ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
@@ -746,7 +755,7 @@ def list_sessions(
         "with the same `sort` and `anchor`. The cursor carries the first page's window start, so a walk keeps "
         "one window and does not shift as new sessions arrive. Not combined with `offset`.",
     ),
-    _user: dict = Depends(require_transcript_access),
+    user: dict = Depends(require_transcript_access),
 ):
     """One page of sessions across all users.
 
@@ -785,6 +794,8 @@ def list_sessions(
     filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
     annotations = _annotation_store()
     filters.update(_annotation_filter_terms(annotations, tag=tag, review=review, rating=rating))
+    if identity_id:
+        filters["identity_id"] = identity_id
     repo = usage_repo()
     total = repo.sessions_count(filters)
     rows, next_key = repo.sessions_page(
@@ -797,6 +808,7 @@ def list_sessions(
     )
     out = _decorate_rows(rows, repo)
     verdict_read_failed = _attach_verdicts(store, out)
+    _attach_sensitivity(out, user)
     annotation_read_failed = _attach_annotations(annotations, out)
 
     return {
@@ -982,15 +994,17 @@ def search_sessions(
         repo,
     )
     verdict_read_failed = _attach_verdicts(store, rows)
+    partial = _attach_sensitivity(rows, user)
     annotation_read_failed = _attach_annotations(annotations, rows)
 
     folded = q.casefold()
+    partial_rows: list[dict] = []
     matched: list[dict] = []
     to_scan: list[tuple[str, Path]] = []
     by_key: dict[str, dict] = {}
     stored: dict[str, dict] = {}
     unresolved = 0
-    withheld = _withheld_chat_files(rows) | _private_files(rows)
+    withheld = _withheld_chat_files(rows) | _private_files(rows) | _restricted_files(rows)
     for d in rows:
         name_hay = f"{d.get('session_id') or ''} {d.get('session_file') or ''}".casefold()
         if folded in name_hay:
@@ -1005,6 +1019,9 @@ def search_sessions(
             d["match"] = "summary"
             d["snippet"] = summary_hit
             matched.append(d)
+            continue
+        if str(d.get("session_file") or "") in partial:
+            partial_rows.append(d)
             continue
         if d.get("origin") and d.get("session_file"):
             stored[str(d["session_file"])] = d
@@ -1022,6 +1039,8 @@ def search_sessions(
         by_key[key] = d
         to_scan.append((key, path))
 
+    limits = SearchLimits()
+    started = time.monotonic()
     report = scan_transcripts(to_scan, q)
     for key, hit in report.hits.items():
         d = by_key[key]
@@ -1037,6 +1056,29 @@ def search_sessions(
         d["snippet"] = snippet
         d["match_role"] = role
         matched.append(d)
+    partial_searched = 0
+    partial_stop: str | None = report.stopped
+    for d in partial_rows:
+        if partial_stop is None and report.scanned_files + partial_searched >= limits.max_files:
+            partial_stop = "file_cap"
+        elif partial_stop is None and report.scanned_bytes >= limits.max_bytes:
+            partial_stop = "byte_cap"
+        elif partial_stop is None and time.monotonic() - started >= limits.deadline_seconds:
+            partial_stop = "deadline"
+        if partial_stop is not None:
+            break
+        hit, read, too_big = _visible_hit(d, q, user, limits.max_bytes - report.scanned_bytes)
+        if too_big:
+            partial_stop = "byte_cap"
+            break
+        report.scanned_bytes += read
+        partial_searched += 1
+        if hit is not None:
+            d["match"] = "transcript"
+            d["snippet"], d["match_role"] = hit
+            matched.append(d)
+    if partial_stop is not None and report.stopped is None:
+        report.stopped = partial_stop
 
     # Back into the listing's own order: the scan hands its hits back in the
     # order it read them, and a result set that reorders itself by HOW a row
@@ -1051,7 +1093,7 @@ def search_sessions(
         params={
             "chars": len(q),
             "candidates": int(candidates or 0),
-            "scanned": report.scanned_files + stored_searched,
+            "scanned": report.scanned_files + stored_searched + partial_searched,
             "matched": len(matched),
         },
     )
@@ -1068,6 +1110,7 @@ def search_sessions(
         max(0, (candidates or 0) - considered)
         + max(0, len(to_scan) - report.scanned_files - report.unreadable)
         + (len(stored) - stored_searched)
+        + (len(partial_rows) - partial_searched)
     )
     return {
         "rows": matched[:limit],
@@ -1079,7 +1122,7 @@ def search_sessions(
             # looked at at all, and how many transcripts it actually read.
             "candidates": int(candidates or 0),
             "considered": considered,
-            "scanned": report.scanned_files + stored_searched,
+            "scanned": report.scanned_files + stored_searched + partial_searched,
             "scanned_bytes": report.scanned_bytes,
             # Files that would not open PLUS rows whose stored path could not
             # be resolved at all: one number, because they answer the reader's
@@ -1824,17 +1867,28 @@ def _chat_id_from_session_file(session_file: str) -> str | None:
 
 _TRANSCRIPT_WITHHELD = {
     "code": "transcript_withheld",
-    "message": "This conversation read its owner's Personal Knowledge Repository, so its messages are not shown "
-    "to admins. It is listed so you know it exists.",
+    "message": "This conversation is private to its owner (it read their Personal Knowledge Repository or was "
+    "made private), so its messages are not shown to admins. It is listed so you know it exists.",
 }
 
 
 def _repository_withheld(session_file: str | None) -> bool:
-    from src.source_access.session_audience import repository_touched
+    from src.source_access.session_audience import withheld_from_admins
 
     chat_id = _chat_id_from_session_file((session_file or "").rsplit("/", 1)[-1])
-    return chat_id is not None and repository_touched(chat_id)
+    return chat_id is not None and withheld_from_admins(chat_id)
 
+
+_TRANSCRIPT_RESTRICTED = {
+    "code": "transcript_restricted",
+    "message": "Session analysis marked this session as sensitive, so only a super admin can read its messages.",
+}
+
+_TRANSCRIPT_PENDING = {
+    "code": "transcript_pending",
+    "message": "Session analysis has not checked this session for sensitive content yet, so its messages are "
+    "not shown.",
+}
 
 _TRANSCRIPT_PRIVATE = {
     "code": "transcript_private",
@@ -1848,6 +1902,105 @@ def _private_upload(session_dir: str, turns: list[dict]) -> bool:
     from services.session_processors.telemetry_merge import marked_private
 
     return marked_private(resolve_user_id(session_dir), [thread_id_of(turns)])
+
+
+def _attach_sensitivity(rows: list[dict], user: dict) -> set[str]:
+    from app.auth.session_sensitivity import listing_visibilities, sensitivity_on, visibility
+
+    keys = {str(row["session_file"]): _facet_key(row) for row in rows if row.get("session_file")}
+    views = {
+        source: listing_visibilities(
+            user,
+            source,
+            {
+                key[1]: str(row.get("user_id") or "") or None
+                for row in rows
+                if (key := keys.get(str(row.get("session_file") or ""))) and key[0] == source
+            },
+        )
+        for source in ("analyst", "chat")
+    }
+    partial: set[str] = set()
+    on = sensitivity_on()
+    for row in rows:
+        key = keys.get(str(row.get("session_file") or ""))
+        if not key and on and row.get("session_file"):
+            if visibility(user, "analyst", None, owner_id=str(row.get("user_id") or "") or None).kind == "none":
+                row["sensitivity"] = "pending"
+                row["content_hidden"] = True
+                row["outcome"] = None
+            continue
+        if not key or key[1] not in views.get(key[0], {}):
+            continue
+        label, vis = views[key[0]][key[1]]
+        row["sensitivity"] = label
+        if vis.kind == "none":
+            row["content_hidden"] = True
+            row["outcome"] = None
+        elif not vis.owner:
+            partial.add(str(row["session_file"]))
+    return partial
+
+
+def _visible_hit(row: dict, q: str, user: dict, budget: int) -> tuple[tuple[str, str | None] | None, int, bool]:
+    from app.auth.session_sensitivity import sensitivity_on
+    from services.session_pipeline.lib import parse_jsonl
+    from src.session_sensitivity.projection import PLACEHOLDER
+
+    session_dir, _, name = str(row.get("session_file") or "").partition("/")
+    if row.get("origin"):
+        turns = _stored_session_turns(session_dir, name)
+        read = len(_ndjson(turns or []))
+    else:
+        path = _search_path(str(row.get("session_file") or ""))
+        read = path.stat().st_size if path is not None and path.is_file() else 0
+        if read > budget:
+            return None, 0, True
+        turns = parse_jsonl(path) if read else None
+    if not turns:
+        return None, read, False
+    try:
+        vis, turns = _visible_upload(session_dir, turns, user, name, stored=bool(row.get("origin")))
+    except HTTPException:
+        return None, read, False
+    read += vis.read_bytes if sensitivity_on() else 0
+    return search_turns(turns, q, ignore=(PLACEHOLDER,)), read, False
+
+
+def _restricted_files(rows: list[dict]) -> set[str]:
+    return {str(row["session_file"]) for row in rows if row.get("content_hidden") and row.get("session_file")}
+
+
+def _visible_upload(
+    session_dir: str, turns: list[dict], user: dict, name: str, *, stored: bool = False
+) -> tuple[Any, list[dict]]:
+    from app.auth.session_sensitivity import FULL, project, sensitivity_on, visibility, visible_turns
+
+    if not sensitivity_on():
+        return FULL, turns
+    from services.session_pipeline.lib import thread_id_of
+    from services.session_pipeline.runner import resolve_user_id
+    from src.session_telemetry.stored import projected_stored_turns
+
+    owner = resolve_user_id(session_dir)
+    if stored:
+        vis = visibility(user, "analyst", thread_id_of(turns), owner_id=owner, via="admin_sessions")
+        session = find_stored_session(f"{session_dir}/{name}")
+        if vis.kind != "none" and not vis.whole:
+            vis, turns = project(vis, projected_stored_turns(session, vis.checked) if session else None)
+        visible = turns
+    else:
+        vis, visible = visible_turns(user, turns, owner_id=owner, via="admin_sessions", name=name)
+    if vis.kind == "none":
+        raise HTTPException(
+            status_code=403,
+            detail=_TRANSCRIPT_PENDING if vis.reason in ("pending", "unchecked_tail") else _TRANSCRIPT_RESTRICTED,
+        )
+    return vis, visible
+
+
+def _ndjson(turns: list[dict]) -> bytes:
+    return "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in turns).encode("utf-8")
 
 
 def _private_files(rows: list[dict]) -> set[str]:
@@ -1866,7 +2019,7 @@ def _private_files(rows: list[dict]) -> set[str]:
 
 
 def _withheld_chat_files(rows: list[dict]) -> set[str]:
-    from src.source_access.session_audience import repository_touched_ids
+    from src.source_access.session_audience import withheld_from_admins_ids
 
     by_chat = {}
     for row in rows:
@@ -1874,7 +2027,7 @@ def _withheld_chat_files(rows: list[dict]) -> set[str]:
         chat_id = _chat_id_from_session_file(name.rsplit("/", 1)[-1])
         if chat_id is not None:
             by_chat[chat_id] = name
-    touched = repository_touched_ids(list(by_chat))
+    touched = withheld_from_admins_ids(list(by_chat))
     return {name for chat_id, name in by_chat.items() if chat_id in touched}
 
 
@@ -1932,11 +2085,11 @@ def _resolve_session_target(username: str, session_file: str) -> tuple[str, Path
         path = (root / name / session_file).resolve()
         try:
             path.relative_to(root)
-        except ValueError:
+        except ValueError as exc:
             if idx == 0:
                 # The segment the caller actually typed escaped the root —
                 # name it, rather than hiding it behind a 404.
-                raise HTTPException(status_code=400, detail="path escape rejected")
+                raise HTTPException(status_code=400, detail="path escape rejected") from exc
             continue
         if path.is_file():
             return name, path
@@ -2297,7 +2450,8 @@ def download(
         stored_turns = _stored_session_turns(username, session_file)
         if stored_turns is None:
             raise
-        payload = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in stored_turns).encode("utf-8")
+        vis, stored_turns = _visible_upload(username, stored_turns, user, session_file, stored=True)
+        payload = _ndjson(stored_turns)
         log_safe(
             user_id=user.get("id"),
             action="session_download",
@@ -2307,13 +2461,26 @@ def download(
         return Response(
             content=payload,
             media_type="application/x-ndjson",
-            headers={"Content-Disposition": f'attachment; filename="{session_file}"'},
+            headers=_download_headers(session_file, vis),
         )
 
     from services.session_pipeline.lib import parse_jsonl
 
-    if _private_upload(session_dir, parse_jsonl(path)):
+    download_turns = parse_jsonl(path)
+    if _private_upload(session_dir, download_turns):
         raise HTTPException(status_code=403, detail=_TRANSCRIPT_PRIVATE)
+    vis, download_turns = _visible_upload(session_dir, download_turns, user, session_file)
+    if vis.kind == "partial" or not vis.raw:
+        payload = _ndjson(download_turns)
+        log_safe(
+            user_id=user.get("id"),
+            action="session_download",
+            resource=f"{session_dir}/{session_file}",
+            params={"bytes": len(payload)},
+        )
+        return Response(
+            content=payload, media_type="application/x-ndjson", headers=_download_headers(session_file, vis)
+        )
 
     def _iter():
         with path.open("rb") as fh:
@@ -2343,6 +2510,13 @@ def download(
         media_type="application/x-ndjson",
         headers={"Content-Disposition": f'attachment; filename="{session_file}"'},
     )
+
+
+def _download_headers(session_file: str, vis: Any) -> dict[str, str]:
+    headers = {"Content-Disposition": f'attachment; filename="{session_file}"'}
+    if vis.kind == "partial" and vis.through_key:
+        headers["X-Content-Hidden-After"] = vis.through_key
+    return headers
 
 
 def _turns_recorded_under_another_session(turns: list[dict], session_key: str, owner_id: str | None) -> set[str]:
@@ -2733,6 +2907,9 @@ class TranscriptResponse(BaseModel):
     session_meta: TranscriptSessionMeta
     turn_costs: list[TranscriptTurnCost]
     freshness: TranscriptFreshness | None = None
+    identity_id: str | None = None
+    identity_kind: str | None = None
+    content_hidden_after: str | None = None
 
 
 @router.get(
@@ -2786,9 +2963,10 @@ def transcript(
         turns = parse_jsonl_text(raw, source=path)
         if _private_upload(session_dir, turns):
             raise HTTPException(status_code=403, detail=_TRANSCRIPT_PRIVATE)
+        vis, turns = _visible_upload(session_dir, turns, user, session_file)
         freshness_note = _chat_transcript_freshness_note(chat_freshness, served=raw) if chat_id is not None else None
     else:
-        turns = stored_turns
+        vis, turns = _visible_upload(session_dir, stored_turns, user, session_file, stored=True)
         freshness_note = None
 
     events = _render_transcript(turns)
@@ -2844,4 +3022,13 @@ def transcript(
     }
     if freshness_note is not None:
         body["freshness"] = freshness_note
+    if vis.kind == "partial":
+        body["content_hidden_after"] = vis.through_key
+    try:
+        owner = client_sessions_repo().owners_by_legacy_key([session_key]).get(session_key) or {}
+    except RequiresPostgresBackend:
+        owner = {}
+    if owner.get("identity_id"):
+        body["identity_id"] = owner["identity_id"]
+        body["identity_kind"] = owner.get("identity_kind")
     return body

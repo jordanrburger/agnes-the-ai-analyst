@@ -146,7 +146,7 @@ def facets(
             viewer_id=audit_viewer_id(_user),
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
     labels = _user_labels([u["id"] for u in data["users"]])
 
@@ -234,7 +234,7 @@ def kpis(
             viewer_id=audit_viewer_id(_user),
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
     total = k["events_total"]
     errors = k["errors"]
     p95 = k["p95"]

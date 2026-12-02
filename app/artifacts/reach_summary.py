@@ -64,22 +64,8 @@ def compose_reach_summary(
     owner_uncovered: bool = False,
     people: list[dict] | None = None,
     uncovered_people_names: list[str] | None = None,
+    data_approvals: bool = False,
 ) -> dict[str, Any]:
-    """The card's text. ``checks`` is a list of ``{"tone", "text"}`` with
-    tone ``ok`` / ``warn`` / ``danger``; ``ok`` is ``None`` when the viewer
-    is not shown the check at all (a plain reader: the technical account and
-    its audience are the managers' business).
-
-    ``people`` is the artifact's direct (per-user) grants, resolved to
-    ``{"name": ..., "level": ...}`` next to ``shared_with``'s groups — kept
-    as its own list rather than folded into "Only people in: ..." so a
-    person is always named as a person, never mistaken for a group name. A
-    person with ``level == "manage"`` is named in the "can manage" detail
-    line alongside any managing groups.
-
-    People are NAMED only to the owner or an admin — the viewers the page
-    shows its People list to. Any other viewer (a Reader, an Editor) gets a
-    count ("2 people shared directly") in every sentence, never a name."""
     people = people or []
     uncovered_people_names = uncovered_people_names or []
     can_manage = viewer_level in _MANAGE_LEVELS
@@ -128,20 +114,20 @@ def compose_reach_summary(
     checks: list[dict[str, str]] = []
     if data_mode == "shared":
         if not can_manage:
-            data = "Same numbers for everyone, fetched with a technical account."
+            data = "Same numbers for everyone, fetched with a service account."
         elif not account_name:
-            data = "Same numbers for everyone, but no technical account is chosen yet."
+            data = "Same numbers for everyone, but no service account is chosen yet."
             checks.append(
-                {"tone": "danger", "text": "No technical account is chosen — nobody sees the numbers until one is."}
+                {"tone": "danger", "text": "No service account is chosen — nobody sees the numbers until one is."}
             )
         else:
-            data = f"Same numbers for everyone, fetched as the technical account {account_name}."
+            data = f"Same numbers for everyone, fetched as the service account {account_name}."
             if account_audience_names is None:
                 data += " That account is no longer allowed to back artifacts."
                 checks.append(
                     {
                         "tone": "danger",
-                        "text": "The technical account may no longer back artifacts — the numbers are blocked "
+                        "text": "The service account may no longer back artifacts — the numbers are blocked "
                         "for every reader. Choose another account or ask an admin to allow it again.",
                     }
                 )
@@ -184,14 +170,29 @@ def compose_reach_summary(
                     if names_people
                     else f"{_people_count(len(uncovered_people_names))} can open this artifact"
                 )
-                checks.append(
-                    {
-                        "tone": "danger",
-                        "text": f"{subject} but the account may not serve them — "
-                        "the numbers are blocked for every reader until this is fixed. "
-                        "Narrow the sharing or ask an admin to widen the account's audience.",
-                    }
-                )
+                if data_approvals:
+                    advice = (
+                        "An admin can allow them the data in Share, or add them to a group "
+                        "the account may serve."
+                        if account_audience_names
+                        else "Ask an admin to widen the account's audience, or choose another account."
+                    )
+                    checks.append(
+                        {
+                            "tone": "warn",
+                            "text": f"{subject} but the account may not serve them — they do not see the numbers. "
+                            f"This does not affect other readers. {advice}",
+                        }
+                    )
+                else:
+                    checks.append(
+                        {
+                            "tone": "danger",
+                            "text": f"{subject} but the account may not serve them — "
+                            "the numbers are blocked for every reader until this is fixed. "
+                            "Narrow the sharing or ask an admin to widen the account's audience.",
+                        }
+                    )
     elif data_mode == "viewer":
         data = "Each reader sees their own numbers, fetched with their own access."
     else:
@@ -265,7 +266,13 @@ def reach_summary_for(
     """
     from app.artifacts.reader_auth import public_snapshot_allowed
     from app.instance_config import artifacts_config, get_instance_name
-    from src.artifacts.audience import everyone_group_id, owner_covered, uncovered_groups, uncovered_users
+    from src.artifacts.audience import (
+        data_approvals_enabled,
+        everyone_group_id,
+        owner_covered,
+        uncovered_groups,
+        uncovered_users,
+    )
 
     people = people or []
     settings = data_settings or {}
@@ -280,12 +287,13 @@ def reach_summary_for(
     owner_uncovered = False
     if data_mode == "shared" and identity and level in _MANAGE_LEVELS:
         try:
+            from app.auth.group_sources import group_labels
             from src.repositories import user_groups_repo, users_repo
 
             account = users_repo().get_by_id(str(identity)) or {}
             account_name = account.get("name") or account.get("email") or str(identity)
             audience = users_repo().artifact_audience(str(identity))
-            names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+            names = {g["id"]: group_labels.display_name(g) or g["name"] for g in user_groups_repo().list_all()}
             everyone = everyone_group_id()
             if audience is not None:
                 serves_everyone = everyone in audience
@@ -297,6 +305,11 @@ def reach_summary_for(
                 # split as groups above (`shared_with` display vs.
                 # `svc.share_group_ids` for the check).
                 person_gap = uncovered_users(pub, audience, svc.share_user_ids(str(pub["id"])))
+                if person_gap and data_approvals_enabled():
+                    from src.artifacts.data_approvals import approved_people
+
+                    allowed = approved_people({**pub, "data_mode": data_mode, "data_identity_user_id": identity})
+                    person_gap = [uid for uid in person_gap if uid not in allowed]
                 person_names_by_id = {str(p["user_id"]): str(p["name"]) for p in people}
                 uncovered_people_names = sorted(person_names_by_id.get(uid, uid) for uid in person_gap)
         except Exception:
@@ -338,6 +351,7 @@ def reach_summary_for(
         owner_uncovered=owner_uncovered,
         people=[p for p in people if not p.get("ended")],
         uncovered_people_names=uncovered_people_names,
+        data_approvals=data_approvals_enabled(),
     )
     # The page links the account's name to its admin page for an admin; the
     # sentence itself stays plain text, so the name and id ride alongside.

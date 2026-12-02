@@ -19,6 +19,7 @@ import { nextOrder, purchaseColumns, purchaseHref, type SortState } from './colu
 import { PurchaseFilters, type FilterNames } from './PurchaseFilters'
 import { DEFAULT_ORDER, DEFAULT_SORT, type PurchaseIdKey, type PurchaseSearch } from './search'
 import { pluralWord } from '../../../patterns/pluralize'
+import { useUrlSearchTerm } from '../../../patterns/listState'
 
 export interface PurchasesPanelProps {
   client: PurchasesApi
@@ -54,6 +55,7 @@ export function PurchasesPanel({
 }: PurchasesPanelProps) {
   const router = useRouter()
   const [picked, setPicked] = useState<FilterNames>({})
+  const { term, setTerm } = useUrlSearchTerm('q', { search })
   const purchases = useInfiniteQuery({
     queryKey: purchasesKeys.list(search),
     queryFn: ({ pageParam }) => client.list(search, pageParam),
@@ -104,6 +106,13 @@ export function PurchasesPanel({
       />
       <IndexSection
         title="Purchases"
+        search={{
+          label: 'Search purchases',
+          placeholder: 'Merchant, purpose, agent or person…',
+          value: term,
+          onChange: setTerm,
+          server: true,
+        }}
         meta={
           first ? (
             <span className="tw:inline-flex tw:flex-wrap tw:gap-2">

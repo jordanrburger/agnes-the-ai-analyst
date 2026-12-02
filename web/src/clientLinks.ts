@@ -33,3 +33,19 @@ export function routeLinkClick(
   event.preventDefault()
   history.push(href)
 }
+
+declare global {
+  interface Window {
+    agnesNavigateInApp?: (href: string) => boolean
+  }
+}
+
+let appNavigate: ((href: string) => boolean) | null = null
+
+export function setAppNavigate(navigate: ((href: string) => boolean) | null): void {
+  appNavigate = navigate
+}
+
+export function navigateInApp(href: string): boolean {
+  return appNavigate?.(href) ?? false
+}

@@ -24,8 +24,9 @@ from app.api.server_config_ai_providers import (
     chat_target,
     read_signals,
 )
-from app.api.server_config_layout import AREAS, FIELDS
+from app.api.server_config_layout import AREAS, FIELDS, card_shown
 from app.switches import switch_value
+from src.audit_helpers import classify_result
 from src.sharepoint_access import read_model
 from src.source_anchors import DOCUMENT_MODE_REFUSAL
 
@@ -118,20 +119,12 @@ class RestartState(BaseModel):
     pending: list[PendingRestart]
 
 
-class ChatModel(BaseModel):
-    model: str
-    name: str
-    current: bool
-    seen_at: str
-
-
 class ServerConfigOverviewResponse(BaseModel):
     attention: list[AttentionItem]
     signin_methods: list[str] = []
     areas: dict[str, AreaStatus]
     setup: list[SetupStep]
     restart: RestartState
-    chat_model: ChatModel | None = None
     ai_providers: list[AiProviderRow] | None = None
     ai_chat: ChatModels | None = None
     ai_chat_main: ChatMain | None = None
@@ -177,6 +170,13 @@ def _params(row: dict[str, Any]) -> dict[str, Any]:
         except ValueError:
             return {}
     return raw if isinstance(raw, dict) else {}
+
+
+def _refused(row: dict[str, Any]) -> bool:
+    status = _params(row).get("status")
+    if isinstance(status, int) and not isinstance(status, bool) and status >= 400:
+        return True
+    return classify_result(row.get("result")) in ("denied", "error")
 
 
 def _diff_items(row: dict[str, Any]) -> list[dict[str, Any]]:
@@ -245,13 +245,49 @@ def _acked_restart(section: str, saved_at: datetime) -> bool:
     except Exception:  # noqa: BLE001 - best effort
         return False
     covered: set[str] = set()
+    app_busy = _app_restart_busy(requests)
     for req in requests:
         requested_at = _aware(req.get("requested_at"))
         if requested_at is None or requested_at <= saved_at or req.get("lane"):
             continue
-        if any(isinstance(a, dict) and a.get("outcome") == "restarting" for a in req.get("acks") or []):
-            covered.add(str(req.get("target")))
+        target = str(req.get("target"))
+        if (target == "scheduler" or not app_busy) and _restart_settled(
+            target, [a for a in req.get("acks") or [] if isinstance(a, dict)]
+        ):
+            covered.add(target)
     return all(t in covered for t in targets)
+
+
+_ROLLING_QUIET = timedelta(seconds=60)
+
+
+def _app_restart_busy(requests: list[dict[str, Any]]) -> bool:
+    from src.process_restart import TARGET_SCHEDULER, TURN_TIMEOUT_SECONDS, turn_held_by_other
+
+    now = datetime.now(UTC)
+    for req in requests:
+        if req.get("target") == TARGET_SCHEDULER:
+            continue
+        acks = [a for a in req.get("acks") or [] if isinstance(a, dict)]
+        if turn_held_by_other(acks, "", now=now, timeout_s=TURN_TIMEOUT_SECONDS):
+            return True
+        if any((t := _aware(a.get("acknowledged_at"))) is not None and now - t < _ROLLING_QUIET for a in acks):
+            return True
+    return False
+
+
+def _restart_settled(target: str, acks: list[dict[str, Any]]) -> bool:
+    from src.process_restart import TARGET_SCHEDULER, TURN_TIMEOUT_SECONDS, turn_held_by_other
+
+    if not any(a.get("outcome") == "restarting" for a in acks):
+        return False
+    if target == TARGET_SCHEDULER:
+        return True
+    now = datetime.now(UTC)
+    if turn_held_by_other(acks, "", now=now, timeout_s=TURN_TIMEOUT_SECONDS):
+        return False
+    stamps = [t for t in (_aware(a.get("acknowledged_at")) for a in acks) if t is not None]
+    return not stamps or now - max(stamps) >= _ROLLING_QUIET
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -274,6 +310,7 @@ def compute_pending_restart(
     latest: dict[str, Any] = {}
     live: dict[str, Any] = {}
     uncomparable: set[str] = set()
+    ignored_paths: set[str] = set()
     for row in rows:
         at = _aware(row.get("timestamp"))
         if at is None:
@@ -285,6 +322,12 @@ def compute_pending_restart(
         elif action == _CONFIG_UPDATE:
             for item in _diff_items(row):
                 path = item["path"]
+                if item.get("ignored_setting"):
+                    if all("." not in part for part in item["path_parts"]):
+                        ignored_paths.add(path)
+                    continue
+                if path in ignored_paths:
+                    continue
                 section, *rest = path.split(".")
                 if applied_by_start(at, section):
                     continue
@@ -334,6 +377,7 @@ def _restart_state() -> RestartState:
         )
     except Exception:  # noqa: BLE001 - a broken audit read must not hide the rest of the overview
         rows = []
+    rows = [row for row in rows if not _refused(row)]
     return RestartState(
         can_restart=can_restart,
         reason=None if can_restart else "This server can't restart itself. Ask whoever runs it to restart Agnes.",
@@ -366,7 +410,7 @@ def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
     return enabled, cfg
 
 
-_GATEWAY_READINESS = ("chat_llm_gateway_switch", "chat_gateway_base_url", "chat_gateway_api_key")
+_GATEWAY_READINESS = ("chat_gateway_base_url", "chat_gateway_api_key")
 
 
 def _chat_main_refusal(cfg: SimpleNamespace) -> str | None:
@@ -376,27 +420,6 @@ def _chat_main_refusal(cfg: SimpleNamespace) -> str | None:
         return None
     code = refusal(cfg.main_kind, llm_auth=cfg.llm_auth, dispatcher=dispatcher_set(), switch=switch_on())
     return refusal_message(code, cfg.main_kind) if code else None
-
-
-def _chat_main_stale(cfg: SimpleNamespace) -> str | None:
-    from app.chat.manager import get_current_chat_manager
-
-    if not cfg.follows_main:
-        return None
-    manager = get_current_chat_manager()
-    running = getattr(manager, "config", None) if manager is not None else None
-    if running is None or not getattr(running, "follows_main", False):
-        return None
-    now = (cfg.llm_provider, cfg.vertex_project_id, cfg.vertex_region)
-    then = (
-        getattr(running, "llm_provider", ""),
-        getattr(running, "vertex_project_id", ""),
-        getattr(running, "vertex_region", ""),
-    )
-    if now == then:
-        return None
-    label = KIND_LABELS.get(then[0], then[0])
-    return f"{label} ({then[1]})" if then[0] == "vertex" and then[1] else label
 
 
 def _chat_needs_key(cfg: SimpleNamespace) -> bool:
@@ -453,7 +476,7 @@ def _chat_waits_for_restart(cfg: SimpleNamespace) -> bool:
     from app.chat.copilot_providers import chat_needs_claude
     from app.chat.llm_main import claude_credential, start_refused_without_claude
 
-    return start_refused_without_claude() and not claude_credential(cfg) and not chat_needs_claude(cfg)
+    return not claude_credential(cfg) and not chat_needs_claude(cfg) and start_refused_without_claude()
 
 
 def _claude_credential(cfg: SimpleNamespace) -> bool:
@@ -548,41 +571,6 @@ def _ai_key_saved() -> bool:
     return isinstance(value, str) and bool(value.strip()) and not value.strip().startswith("${")
 
 
-def _latest_chat_turn_model() -> dict[str, Any] | None:
-    from src.repositories import RequiresPostgresBackend, llm_calls_repo
-
-    try:
-        repo = llm_calls_repo()
-    except RequiresPostgresBackend:
-        return None
-    return repo.latest_turn_model(workload="chat", without_agent=True)
-
-
-def _model_family(model_id: str) -> str:
-    return re.sub(r"-\d{8}$", "", model_id)
-
-
-def _is_current_model(model_id: str) -> bool:
-    from connectors.llm.factory import CURRENT_CLAUDE_MODELS
-
-    return _model_family(model_id) in {_model_family(m) for m in CURRENT_CLAUDE_MODELS}
-
-
-def _chat_model() -> ChatModel | None:
-    row = _latest_chat_turn_model()
-    if not row:
-        return None
-    model = str(row.get("model") or "").strip()
-    if not model:
-        return None
-    return ChatModel(
-        model=model,
-        name=_model_name(model),
-        current=_is_current_model(model),
-        seen_at=str(row.get("created_at") or ""),
-    )
-
-
 def _model_name(model_id: str) -> str:
     m = re.match(r"^claude-([a-z]+)-(\d+)(?:-(\d+))?(?:-\d{8})?$", model_id, re.IGNORECASE)
     if not m:
@@ -665,9 +653,7 @@ def _provider_attention(merged: dict, *, listed: bool = False) -> list[Attention
     return items
 
 
-def _ai_summary(
-    merged: dict, signals: ProviderSignals, chat: ChatModels, *, own_ready: bool, last_chat: ChatModel | None
-) -> str:
+def _ai_summary(merged: dict, signals: ProviderSignals, chat: ChatModels, *, own_ready: bool) -> str:
     section = merged.get("ai")
     ai: dict[str, Any] = section if isinstance(section, dict) else {}
     kind = str(ai.get("provider") or "anthropic").strip().lower() or "anthropic"
@@ -677,10 +663,10 @@ def _ai_summary(
         own = "Agnes's own work has no AI key"
     else:
         own = f"Agnes's own work runs on {provider}" + (f", {_model_name(model)}" if model else "")
-    return f"{own}. {_chat_summary(merged, signals, chat, last_chat)}"
+    return f"{own}. {_chat_summary(merged, signals, chat)}"
 
 
-def _chat_summary(merged: dict, signals: ProviderSignals, chat: ChatModels, last_chat: ChatModel | None) -> str:
+def _chat_summary(merged: dict, signals: ProviderSignals, chat: ChatModels) -> str:
     if not signals.chat_on:
         return "Chat is off"
     kind = _effective_chat_kind(merged)
@@ -690,14 +676,6 @@ def _chat_summary(merged: dict, signals: ProviderSignals, chat: ChatModels, last
     def named(label: str | None) -> str:
         return main if signals.chat_follows_main and label in (None, provider) else (label or provider)
 
-    if chat.engine == "kai-agent":
-        if signals.chat_follows_main:
-            if last_chat:
-                return f"Chat runs on {main}, {last_chat.name}, set by whoever runs the server"
-            return f"Chat runs on {main}, with its model set by whoever runs the server"
-        if last_chat:
-            return f"Chat runs on {last_chat.name}, set by whoever runs the server"
-        return "Chat's model is set by whoever runs the server"
     if chat.engine == "claude-code":
         return f"Chat runs on {named(provider)} with Claude Code's default model"
     target = chat_target(merged, chat)
@@ -748,7 +726,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     chat_no_key = chat_on and _chat_needs_key(chat_cfg) and not chat_key_set
     sources = _data_sources()
     slack = _slack_connected()
-    chat_model = check("the chat model", _chat_model, None) if chat_on and chat_cfg.provider == "kai-agent" else None
     restart = _restart_state()
     pending_keys = {p.key for p in restart.pending}
 
@@ -829,7 +806,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         )
     for connection, result in check("connection tests", lambda: build_connection_tests_response().results, {}).items():
         place = _CONNECTION_PLACES.get(connection)
-        if result.ok or result.stale or place is None:
+        if result.ok or result.stale or place is None or not card_shown(connection.removeprefix("card-")):
             continue
         area, label = place
         attention.append(
@@ -865,19 +842,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 id="chat_main_refused",
                 severity="bad",
                 text=f"Chat is set to use the main provider, but it can't start. {main_refusal}",
-                action="Open the main provider",
-                area="ai",
-                target="ai.api_key",
-            )
-        )
-    stale = _chat_main_stale(chat_cfg) if chat_on and not main_refusal else None
-    if stale:
-        attention.append(
-            AttentionItem(
-                id="chat_main_restart",
-                severity="warn",
-                text=f"The main provider changed, but chat keeps sending its Claude calls to {stale} until Agnes "
-                "restarts.",
                 action="Open the main provider",
                 area="ai",
                 target="ai.api_key",
@@ -939,19 +903,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target=_CHAT_KEY_ITEM,
             )
         )
-    if chat_model and not chat_model.current:
-        attention.append(
-            AttentionItem(
-                id="chat_model_outdated",
-                severity="warn",
-                text=f"The last chat turn ran on {chat_model.model}, which is not a current model. "
-                "The chat engine uses the model its LLM_MODEL_NAME setting names; pin it where the engine is deployed.",
-                action="Open the chat area",
-                area="chat",
-                target=_CHAT_KEY_ITEM,
-            )
-        )
-
     areas: dict[str, AreaStatus] = {}
 
     offered = [p["name"] for p in check("sign-in methods", probe_providers, []) if p["allowed"] and p["available"]]
@@ -984,7 +935,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     if signals is not None and ai_chat is not None:
         areas["ai"] = AreaStatus(
             status="ok" if ai_ready else "bad",
-            summary=_ai_summary(merged, signals, ai_chat, own_ready=ai_ready, last_chat=chat_model),
+            summary=_ai_summary(merged, signals, ai_chat, own_ready=ai_ready),
         )
     elif ai_ready:
         areas["ai"] = AreaStatus(
@@ -1004,6 +955,11 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         else:
             off = "Off. Needs its own AI key before it can work"
         areas["chat"] = AreaStatus(status="off", summary=off)
+    elif chat_cfg.provider != "docker":
+        areas["chat"] = AreaStatus(
+            status="bad",
+            summary=f"Off: the {chat_cfg.provider} chat provider was removed. Set chat.provider to docker and restart",
+        )
     elif restart_waits:
         areas["chat"] = AreaStatus(status="warn", summary="On after restart")
     elif main_refusal:
@@ -1018,10 +974,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         else:
             missing = "On, but has no key"
         areas["chat"] = AreaStatus(status="warn", summary=missing)
-    elif chat_model and not chat_model.current:
-        areas["chat"] = AreaStatus(status="warn", summary=f"On, last turn on {chat_model.name}, not a current model")
-    elif chat_model:
-        areas["chat"] = AreaStatus(status="ok", summary=f"On, {chat_model.name}")
     else:
         areas["chat"] = AreaStatus(status="ok", summary="On")
 
@@ -1114,7 +1066,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         areas=areas,
         setup=setup,
         restart=restart,
-        chat_model=chat_model,
         ai_providers=ai_providers,
         ai_chat=ai_chat,
         ai_chat_main=ai_chat_main,
@@ -1207,12 +1158,14 @@ def _changes_since(results: Iterable[ConnectionTestResult]) -> list[tuple[dateti
     changes: list[tuple[datetime, str]] = []
     for row in rows:
         at = _aware(row.get("timestamp"))
-        if at is None:
+        if at is None or _refused(row):
             continue
         action = str(row.get("action"))
         resource = str(row.get("resource") or "")
         if action == _CONFIG_UPDATE:
-            changes.extend((at, f"{_CONFIG_UPDATE}:{i['path']}") for i in _diff_items(row))
+            changes.extend(
+                (at, f"{_CONFIG_UPDATE}:{i['path']}") for i in _diff_items(row) if not i.get("ignored_setting")
+            )
         elif action in _SOURCE_CONNECTION_ACTIONS:
             changes.append((at, f"{action}|{source_types.get(resource, '')}"))
         else:
@@ -1232,19 +1185,27 @@ def build_history_response(area: str | None = None, limit: int = 50) -> ServerCo
     from src.repositories import audit_repo
 
     since = datetime.now(UTC) - timedelta(days=_HISTORY_WINDOW_DAYS)
-    fetch = min(_HISTORY_SCAN_CAP, limit * 10 if area else limit * 3)
-    rows, _ = audit_repo().query(action_in=HISTORY_ACTIONS, since=since, limit=fetch)
+    page = min(_HISTORY_SCAN_CAP, limit * 10 if area else limit * 3)
 
     built: list[tuple[dict[str, Any], datetime, list[tuple[str, str]]]] = []
-    for row in rows:
-        at = _aware(row.get("timestamp"))
-        pairs = _row_items(row)
-        if at is None or not pairs:
-            continue
-        if area and not any(a == area for a, _ in pairs):
-            continue
-        built.append((row, at, pairs))
-        if len(built) >= limit:
+    cursor = None
+    scanned = 0
+    while len(built) < limit and scanned < _HISTORY_SCAN_CAP:
+        rows, cursor = audit_repo().query(
+            action_in=HISTORY_ACTIONS, since=since, cursor=cursor, limit=min(page, _HISTORY_SCAN_CAP - scanned)
+        )
+        scanned += len(rows)
+        for row in rows:
+            at = _aware(row.get("timestamp"))
+            pairs = [] if _refused(row) else _row_items(row)
+            if at is None or not pairs:
+                continue
+            if area and not any(a == area for a, _ in pairs):
+                continue
+            built.append((row, at, pairs))
+            if len(built) >= limit:
+                break
+        if cursor is None or not rows:
             break
 
     names = _who({str(r.get("user_id")) for r, _, _ in built if r.get("user_id")})
@@ -1292,7 +1253,7 @@ _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "setting-ai-api-key": (("ai.key.update|ai",), ("ai.",)),
     "card-chat-section": (
         ("chat.secrets.update", "ai.key.update|chat.llm.gateway"),
-        ("chat.provider", "chat.llm.", "features.chat_llm_gateway_enabled"),
+        ("chat.provider", "chat.llm."),
     ),
     "card-source-keboola": (
         (
@@ -1484,14 +1445,23 @@ def _computers_area(chat_cfg: Any) -> AreaStatus:
             summary="On, but conversations run in computers only when the chat engine is docker",
         )
     from src.computers.runner_client import runner_client
+    from src.computers.service import image_published
     from src.repositories import computers_repo
 
     try:
-        runner_client().probe()
+        probe = runner_client().probe()
     except Exception:
         return AreaStatus(
             status="warn",
             summary="On. The server is still setting computers up; the first one takes about half an hour",
+        )
+    if not image_published(probe):
+        return AreaStatus(
+            status="warn",
+            summary="On, but the host has no computer image for this version yet. A computer whose machine still "
+            "exists starts as usual; one that needs a new machine (a new computer, a Reset, or one with no machine "
+            "yet) cannot start until the host has built the image in the background "
+            "(log: /var/log/agnes-computer-image.log)",
         )
     try:
         rows = computers_repo().list_all()

@@ -17,7 +17,7 @@ Write about the subject you were given and nothing else. When the excerpt holds 
 Leave out what describes the data only as it is today, such as row counts and totals; keep what describes how the data works.
 For a source_gap, say what the written-down source gets wrong or leaves out, and what is actually true.
 Name business entities, tables, metrics and systems. Never name a person, an email address, a ticket or a customer contact.
-Return an empty statement when the excerpt holds no knowledge about the organization: when the assistant only repeated what a semantic model, glossary, skill or its instructions already say; when it is about which tables are available or what the user may access; when it reports what a document collection, knowledge base or fact graph holds, lacks or gets wrong, or how an app, tool or outside service behaved when the assistant used it (a rule the user states about how the organization's own data arrives or is processed is knowledge); when it is the assistant's own unconfirmed assumption or guess; when it is a one-off detail of this task or deal; or when it is a formatting preference."""
+Return an empty statement when the excerpt holds no knowledge about the organization: when the assistant only repeated what a semantic model, glossary, skill or its instructions already say; when it is about which tables are registered or synced rather than about data the user could not reach; when it reports what a document collection, knowledge base or fact graph holds, lacks or gets wrong, or how an app, tool or outside service behaved when the assistant used it (a rule the user states about how the organization's own data arrives or is processed is knowledge); when it is the assistant's own unconfirmed assumption or guess; when it is a one-off detail of this task or deal; or when it is a formatting preference."""
 
 USER_EVIDENCE_KIND_NAMES = " and ".join(sorted(USER_EVIDENCE_KINDS))
 
@@ -38,6 +38,16 @@ SIGNAL_SCHEMA: dict = {
     },
     "required": ["statement", "evidence_quote", "audience_hint", "entities"],
 }
+
+
+REPAIR_INSTRUCTION = """You returned an empty statement, but this excerpt is a {kind} signal: the user {action} the assistant here. What a user corrects or teaches about their organization's data, terms, rules or systems is knowledge, even when it is short, informal or said in passing. State it now as one fact, in the user's terms, and quote the user's own words as the evidence. When the user only says that something the assistant did or assumed is wrong, that is the fact: state what is not true or not comparable, and what is true when the excerpt says it.
+Return an empty statement again only when what the user said is a one-off detail of this task or deal, a formatting preference, or about which tables are registered or synced rather than about data the user could not reach."""
+
+REPAIR_ACTIONS = {"user_corrected": "corrected", "user_taught": "taught"}
+
+
+def repair_instruction(kind: str) -> str:
+    return REPAIR_INSTRUCTION.format(kind=kind, action=REPAIR_ACTIONS.get(kind, "taught"))
 
 
 def system_prompt(policy: str | None = None) -> str:

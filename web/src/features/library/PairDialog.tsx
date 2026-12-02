@@ -61,7 +61,7 @@ function PairForm({ client, seeds, candidates, onOpenChange, onCreated }: PairDi
     setError(null)
     let collection: CreatedCollection | null = null
     try {
-      collection = await client.createCollection(name.trim())
+      collection = await client.createCollection(name.trim(), true)
       for (const file of chosen) {
         await client.moveFile(sourceIdOf(file), fileIdOf(file), collection.id)
       }

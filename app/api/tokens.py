@@ -4,12 +4,12 @@ import hashlib
 import logging
 import uuid
 from datetime import datetime, timezone, timedelta
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Sequence, Set
 from typing import Optional, List
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.auth.access import require_admin
 from app.auth.dependencies import (
@@ -22,8 +22,10 @@ from app.auth.dependencies import (
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import TELEMETRY_SCOPE, TOKEN_SCOPES_CLAIM
 from app.auth.super_admin import guard_protected_account
+from app.api._plain_name import PLAIN_NAME_MAX_LENGTH, plain_name, server_plain_name
 from app.cursor import MAX_OFFSET
 
+from src.audit_context import mark_audit_written
 from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
@@ -37,6 +39,11 @@ MAX_PAT_TTL_DAYS = 365
 DEFAULT_PAT_TTL_DAYS = 90
 _MAX_PAT_TTL_SECONDS = MAX_PAT_TTL_DAYS * 86400
 SELF_SERVICE_SCOPES = frozenset({"general", "bootstrap-analyst"})
+_SELF_SERVICE_SCOPE_ERROR = (
+    "scope must be 'general' or 'bootstrap-analyst'. For a personal telemetry token, use "
+    "POST /auth/tokens/telemetry (agnes telemetry enable)"
+)
+TOKEN_NAME_MAX_LENGTH = PLAIN_NAME_MAX_LENGTH
 
 router = APIRouter(prefix="/auth/tokens", tags=["tokens"])
 admin_router = APIRouter(prefix="/auth/admin/tokens", tags=["tokens-admin"])
@@ -45,11 +52,14 @@ admin_router = APIRouter(prefix="/auth/admin/tokens", tags=["tokens-admin"])
 class CreateTokenRequest(BaseModel):
     name: str
     expires_in_days: Optional[int] = DEFAULT_PAT_TTL_DAYS
-    # Informational tag carried in the JWT (`scope` claim) and the audit log.
-    # The special value "bootstrap-analyst" force-clamps the resolved TTL to
-    # at most 1 hour regardless of the requested lifetime, so the bootstrap
-    # PAT can't be repurposed as a long-lived credential.
-    scope: str = "general"
+    scope: str = Field(
+        default="general",
+        description=(
+            "Controls where the token can be used and how long it can last. "
+            "Personal token creation accepts `general` or `bootstrap-analyst` (at most one hour). "
+            "Service account token creation also accepts `telemetry`, which is limited to telemetry ingestion."
+        ),
+    )
     # If set, wins over expires_in_days. Same one-year cap.
     ttl_seconds: Optional[int] = None
     # v106: credential data-read surface — 'all' (default here: self-service
@@ -67,12 +77,33 @@ class CreateTokenRequest(BaseModel):
     )
 
 
+def server_token_name(text: str) -> str:
+    return server_plain_name(text, TOKEN_NAME_MAX_LENGTH)
+
+
 MAX_ACTIVE_TELEMETRY_TOKENS = 20
 TELEMETRY_NAME_PREFIX = "telemetry \u00b7 "
 
 
+_TOKEN_LIFETIME_FIELDS = ("expires_in_days", "ttl_seconds")
+
+
 class CreateTelemetryTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     device: str = Field(min_length=1, max_length=60, pattern=r"^[ -~]+$")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_a_lifetime(cls, data):
+        if isinstance(data, dict):
+            asked = [field for field in _TOKEN_LIFETIME_FIELDS if field in data]
+            if asked:
+                raise ValueError(
+                    f"A telemetry token takes device only, not {' or '.join(asked)}; it does not expire "
+                    "and ends when revoked (DELETE /auth/tokens/{token_id} or the token page)"
+                )
+        return data
 
     @field_validator("device", mode="before")
     @classmethod
@@ -104,11 +135,12 @@ class TokenListItem(BaseModel):
 
 
 class AdminTokenItem(TokenListItem):
-    """Admin list row: adds owner identity + last IP for incident response."""
+    """Admin list row with owner identity, last IP and stored scope."""
 
     user_id: str
     user_email: Optional[str] = None
     last_used_ip: Optional[str] = None
+    scopes: str | None = Field(description="Stored personal access token scope. Null when no scope was stored.")
 
 
 def _audit(conn, actor: str, action: str, target: str, params=None):
@@ -116,6 +148,10 @@ def _audit(conn, actor: str, action: str, target: str, params=None):
         audit_repo().log(user_id=actor, action=action, resource=f"token:{target}", params=params)
     except Exception:
         pass
+
+
+def _repeat_revoke_needs_no_audit_row() -> None:
+    mark_audit_written()
 
 
 def _row_to_item(row: dict) -> TokenListItem:
@@ -144,7 +180,13 @@ def _row_to_admin_item(row: dict) -> AdminTokenItem:
         user_email=row.get("user_email"),
         last_used_ip=row.get("last_used_ip"),
         surface=row.get("surface") or "all",
+        scopes=row["scopes"],
     )
+
+
+def require_allowed_pat_scope(scope: str, allowed_scopes: Set[str], detail: str) -> None:
+    if scope not in allowed_scopes:
+        raise HTTPException(status_code=400, detail=detail)
 
 
 def mint_pat(
@@ -152,21 +194,14 @@ def mint_pat(
     email: str,
     payload: CreateTokenRequest,
     *,
+    allowed_scopes: Set[str] = SELF_SERVICE_SCOPES,
+    invalid_scope_detail: str = "This scope is not allowed for token issuance",
     store: Callable[..., None] | None = None,
     lineage: dict | None = None,
     scopes: Sequence[str] = (),
 ) -> CreateTokenResponse:
-    """The one PAT-creation pipeline (validation → JWT mint → DB row).
-
-    Shared by ``create_token`` (an interactive caller minting their OWN
-    token) and ``app.api.admin_service_accounts`` (an admin minting a token
-    FOR a service account, issue #1534) — the identity a token authenticates
-    as is just ``user_id``/``email``, so the same function covers both
-    without a second token pipeline. Callers are responsible for their own
-    authorization gate and audit call; this function only mints.
-    """
-    if not payload.name.strip():
-        raise HTTPException(status_code=400, detail="name is required")
+    require_allowed_pat_scope(payload.scope, allowed_scopes, invalid_scope_detail)
+    plain_name(payload.name, TOKEN_NAME_MAX_LENGTH)
     if payload.surface not in ("all", "stack"):
         raise HTTPException(status_code=400, detail="surface must be 'all' or 'stack'")
     if payload.expires_in_days is None and payload.ttl_seconds is None and payload.scope != TELEMETRY_SCOPE:
@@ -207,7 +242,7 @@ def mint_pat(
 
     repo = access_token_repo()
     token_id = str(uuid.uuid4())
-    claims: dict[str, object] = {"scope": payload.scope, **(lineage or {})}
+    claims: dict[str, object] = {**(lineage or {}), "scope": payload.scope}
     if scopes:
         claims[TOKEN_SCOPES_CLAIM] = list(scopes)
     # Build the JWT that embeds jti=token_id and typ=pat
@@ -256,15 +291,8 @@ async def create_token(
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    if payload.scope not in SELF_SERVICE_SCOPES:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "scope must be 'general' or 'bootstrap-analyst'; a telemetry token is issued only by "
-                "POST /auth/tokens/telemetry (agnes telemetry enable)"
-            ),
-        )
     if payload.scopes:
+        require_allowed_pat_scope(payload.scope, SELF_SERVICE_SCOPES, _SELF_SERVICE_SCOPE_ERROR)
         raise HTTPException(
             status_code=422,
             detail={
@@ -273,13 +301,13 @@ async def create_token(
                 "POST /api/admin/service-accounts/{service_account_id}/tokens.",
             },
         )
-    result = mint_pat(user["id"], user["email"], payload)
+    result = mint_pat(user["id"], user["email"], payload, invalid_scope_detail=_SELF_SERVICE_SCOPE_ERROR)
     _audit(
         conn,
         user["id"],
         "token.create",
         result.id,
-        {"name": payload.name, "scope": payload.scope, "surface": payload.surface},
+        {"name": result.name, "scope": payload.scope, "surface": payload.surface},
     )
     return result
 
@@ -316,6 +344,7 @@ def create_telemetry_token(
         user["id"],
         user["email"],
         CreateTokenRequest(name=name, scope=TELEMETRY_SCOPE, expires_in_days=None),
+        allowed_scopes={TELEMETRY_SCOPE},
         store=_store_replacing_device_token,
         lineage=request_credential_lineage_claims(request),
     )
@@ -375,9 +404,12 @@ async def revoke_token(
     row = repo.get_by_id(token_id)
     if not row or row["user_id"] != user["id"]:
         raise HTTPException(status_code=404, detail="Token not found")
-    repo.revoke(token_id)
+    revoked = repo.revoke(token_id)
     disable_push_devices(token_id, "token_revoked")
-    _audit(conn, user["id"], "token.revoke", token_id)
+    if revoked:
+        _audit(conn, user["id"], "token.revoke", token_id)
+    else:
+        _repeat_revoke_needs_no_audit_row()
 
 
 # Admin — list & revoke tokens across users (for incident response)
@@ -387,11 +419,20 @@ async def revoke_token(
 async def admin_list_tokens(
     limit: int = Query(default=1000, ge=1, le=10000),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    user_id: Optional[str] = Query(default=None, min_length=1, max_length=256),
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    rows = access_token_repo().list_all_with_user(limit=limit, offset=offset)
-    log_safe(user_id=user["id"], action="token.list", resource="token:admin_all", params={"scope": "admin_all"})
+    rows = access_token_repo().list_all_with_user(limit=limit, offset=offset, user_id=user_id)
+    if user_id is None:
+        log_safe(user_id=user["id"], action="token.list", resource="token:admin_all", params={"scope": "admin_all"})
+    else:
+        log_safe(
+            user_id=user["id"],
+            action="token.list",
+            resource=f"user:{user_id}",
+            params={"scope": "admin_user", "owner_id": user_id},
+        )
     return [_row_to_admin_item(r) for r in rows]
 
 
@@ -406,6 +447,9 @@ async def admin_revoke_token(
     if not row:
         raise HTTPException(status_code=404, detail="Token not found")
     guard_protected_account(row["user_id"], user, conn)
-    repo.revoke(token_id)
+    revoked = repo.revoke(token_id)
     disable_push_devices(token_id, "token_revoked_by_admin")
-    _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})
+    if revoked:
+        _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})
+    else:
+        _repeat_revoke_needs_no_audit_row()

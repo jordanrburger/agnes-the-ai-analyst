@@ -10,6 +10,8 @@ export const ClarifyOwnAnswer = ({
   disabled,
   onChange,
   onConfirm,
+  placeholder = OWN_ANSWER_PLACEHOLDER,
+  testId = 'clarify-own-answer',
 }: {
   inputRef: RefObject<HTMLInputElement | null>
   digit: number
@@ -17,6 +19,8 @@ export const ClarifyOwnAnswer = ({
   disabled: boolean
   onChange: (value: string) => void
   onConfirm: () => void
+  placeholder?: string
+  testId?: string
 }) => (
   <div className="tw:flex tw:items-center tw:gap-3">
     <Kbd aria-hidden>{digit}</Kbd>
@@ -25,10 +29,10 @@ export const ClarifyOwnAnswer = ({
         ref={inputRef}
         value={value}
         onValueChange={onChange}
-        placeholder={OWN_ANSWER_PLACEHOLDER}
+        placeholder={placeholder}
         aria-label="Something else"
         disabled={disabled}
-        testId="clarify-own-answer"
+        testId={testId}
         onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
           event.preventDefault()

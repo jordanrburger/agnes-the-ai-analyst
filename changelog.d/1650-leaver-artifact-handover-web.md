@@ -1,2 +1,0 @@
-### Added
-- **Hand over a leaver's artifacts from the web.** A new admin page, Artifact handover (People tab), lists deactivated people who still own artifacts. Open one to see their artifacts with what a move changes, then reassign all or selected ones to an active person; the result is shown per artifact. The same dialog opens for anyone through "Find a person". The deactivate dialog on People now shows how many artifacts the person owns and, after deactivating, offers to reassign them. The artifact page's admin transfer warns when the artifact has live data.

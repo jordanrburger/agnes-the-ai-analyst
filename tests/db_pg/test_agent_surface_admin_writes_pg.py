@@ -18,7 +18,9 @@ from tests.db_pg.test_artifacts_api_pg import _auth
 
 pytestmark = pytest.mark.pg_only
 
-WRITES_A_GRANT = re.compile(r"/(grants|members|memberships|super-admins|transfer-ownership|reassign)\b|/share-requests/")
+WRITES_A_GRANT = re.compile(
+    r"/(grants|members|memberships|super-admins|transfer-ownership|reassign)\b|/share-requests/"
+)
 SERVICE_ID = "svc1"
 ADMIN_GATES = {"require_admin", "require_super_admin", "require_admin_all_surface"}
 
@@ -130,7 +132,8 @@ def test_stack_admin_cannot_share_someone_elses_item_and_a_full_session_can(env,
     assert client.get(path, headers=env["owner"]).json()["group_ids"] == []
 
     shared = _share_to_everyone(client, resource_type, item, env["session"])
-    assert shared.status_code == 200, shared.text
+    expected = 404 if resource_type in ("collection", "corpus_file") else 200
+    assert shared.status_code == expected, shared.text
 
 
 def _service_account() -> str:

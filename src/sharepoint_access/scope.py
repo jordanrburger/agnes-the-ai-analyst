@@ -3,7 +3,10 @@ from __future__ import annotations
 import dataclasses
 import functools
 import inspect
-from collections.abc import Awaitable, Callable, Iterable
+import logging
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, ClassVar
@@ -11,10 +14,12 @@ from typing import Any, ClassVar
 import sqlalchemy as sa
 
 from app.auth.human_caller import HumanCaller, resolve_human_caller
+from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 from src.sharepoint_access import read_model
 from src.sharepoint_access.predicate import (
     NO_SETS,
     ReadableSets,
+    bound_file_count_sql,
     bound_file_exists_sql,
     bound_file_ids_sql,
     collection_has_bound_file_sql,
@@ -30,7 +35,12 @@ from src.source_anchors import (
     without_anchor_collections,
 )
 
+logger = logging.getLogger(__name__)
+
 MAX_FILE_ID_ARRAY = 100_000
+SUPERSET_MAX_CLAIMS = 50_000
+FILTER_NARROWING_MIN_NODES = 10_000
+FILTER_NARROWING_MIN_CLAIMS = 1_000
 FOLDER_COUNT_KEYS = ("files_seen", "files_indexed", "files_unchanged", "files_failed", "files_removed")
 SEARCH_WORK_MEM = "16MB"
 _RAISE_WORK_MEM = sa.text(
@@ -44,6 +54,19 @@ _CORE_EDGE_TYPE_NAMES = frozenset(edge_type for _, edge_type, _ in CORE_EDGE_TYP
 _LACKS_EDGE_COLLECTION = sa.text(
     "SELECT NOT EXISTS (SELECT 1 FROM graph_collection_stats) OR EXISTS (SELECT 1 FROM graph_collection_stats"
     f" WHERE edges_count > 0 AND NOT (corpus_id = ANY(:rs_readable)) AND {not_anchor_sql('corpus_id')})"
+)
+
+_TYPE_NODES_UP_TO = sa.text("SELECT COUNT(*) FROM (SELECT 1 FROM nodes WHERE type = :type LIMIT :cap) capped")
+_READABLE_CLAIMS = sa.text(
+    "SELECT CASE WHEN EXISTS (SELECT 1 FROM graph_collection_stats) THEN"
+    " COALESCE(SUM(claims_count) FILTER (WHERE corpus_id = ANY(:rs_readable)), 0) END FROM graph_collection_stats"
+)
+_CLAIMS_PER_FILE = sa.text(
+    "SELECT CAST(SUM(claims_count) AS FLOAT) / NULLIF(SUM(documents_with_claims), 0)"
+    " FROM graph_collection_stats WHERE corpus_id = ANY(:rs_readable)"
+)
+_UNBOUND_FILE_COUNT = sa.text(
+    "SELECT COUNT(*) FROM corpus_files f WHERE f.corpus_id = ANY(:rs_readable) AND f.sp_origin <> 'sharepoint'"
 )
 
 
@@ -95,6 +118,18 @@ def edges_at_nodes(
     return Sql(f"SELECT e.id FROM edges e WHERE e.type = :edge_type AND {' AND '.join(clauses)}", params)
 
 
+def with_endpoint_types(pin: Sql, src_type: str | None, dst_type: str | None) -> Sql:
+    clauses = [pin.text]
+    params = dict(pin.params)
+    if src_type:
+        clauses.append("e.src IN (SELECT tn.id FROM nodes tn WHERE tn.type = :pin_src_type)")
+        params["pin_src_type"] = src_type
+    if dst_type:
+        clauses.append("e.dst IN (SELECT tn.id FROM nodes tn WHERE tn.type = :pin_dst_type)")
+        params["pin_dst_type"] = dst_type
+    return Sql(" AND ".join(clauses), params)
+
+
 def edges_of_type(edge_type: str, src_id: str | None = None, dst_id: str | None = None) -> Sql:
     clauses = ["e.type = :edge_type"]
     params: dict[str, Any] = {"edge_type": edge_type}
@@ -107,9 +142,34 @@ def edges_of_type(edge_type: str, src_id: str | None = None, dst_id: str | None 
     return Sql(f"SELECT e.id FROM edges e WHERE {' AND '.join(clauses)}", params)
 
 
-def gated_edges_select(src_type: str | None, dst_type: str | None) -> Sql:
+def second_hops_at(first: Sql, via_type: str, from_side: str, far_id: str | None) -> Sql:
+    ends = f"SELECT e1.{from_side} AS id FROM edges e1 WHERE e1.id IN ({first})"
+    far = " AND (e.src = :pin_far_id OR e.dst = :pin_far_id)" if far_id else ""
+    params: dict[str, Any] = {**first.params, "via_edge_type": via_type}
+    if far_id:
+        params["pin_far_id"] = far_id
+    return Sql(
+        f"SELECT e.id FROM edges e JOIN ({ends}) h ON h.id = e.src WHERE e.type = :via_edge_type{far}"
+        f" UNION SELECT e.id FROM edges e JOIN ({ends}) h ON h.id = e.dst WHERE e.type = :via_edge_type{far}",
+        params,
+    )
+
+
+def second_hops_at_far(via_type: str, far_id: str) -> Sql:
+    return Sql(
+        "SELECT e.id, CASE WHEN e.src = :pin_far_id THEN e.dst ELSE e.src END AS near FROM edges e"
+        " WHERE e.type = :via_edge_type AND (e.src = :pin_far_id OR e.dst = :pin_far_id)",
+        {"via_edge_type": via_type, "pin_far_id": far_id},
+    )
+
+
+def nodes_of_type_among(ids: str, type_bind: str) -> Sql:
+    return Sql(f"SELECT n.id FROM nodes n WHERE n.id IN ({ids}) AND n.type = :{type_bind}")
+
+
+def gated_edges_select(src_type: str | None, dst_type: str | None, *, type_bind: str | None = None) -> Sql:
     joins: list[str] = []
-    clauses: list[str] = []
+    clauses: list[str] = [f"e.type = :{type_bind}"] if type_bind else []
     params: dict[str, Any] = {}
     if src_type:
         joins.append("JOIN nodes fs ON fs.id = e.src")
@@ -136,6 +196,8 @@ def edge_page(
     dst_type: str | None,
     conn: Any,
 ) -> Sql:
+    if node_pin is None and _endpoint_types_match_nothing(conn, edge_type, src_type, dst_type):
+        return _NO_EDGES
     if node_pin is None and _type_first_plan(scope, conn, edge_type, src_type, dst_type):
         page = _type_first_edge_page(scope, edge_type, gate, endpoint_visible, src_type, dst_type)
         return Sql(page.text, {**page.params, "edge_type": edge_type})
@@ -161,9 +223,23 @@ def edge_page(
     )
 
 
+def _endpoint_types_match_nothing(conn: Any, edge_type: str, src_type: str | None, dst_type: str | None) -> bool:
+    if not (src_type or dst_type):
+        return False
+    typed = with_endpoint_types(edges_of_type(edge_type), src_type, dst_type)
+    return not conn.execute(sa.text(f"SELECT EXISTS ({typed})"), typed.params).scalar()
+
+
+_NO_EDGES = Sql(
+    "SELECT e.id, e.src, e.dst, e.type, e.type AS src_type, e.type AS dst_type, FALSE AS revealed "
+    "FROM edges e WHERE FALSE LIMIT :limit_plus_one",
+    {},
+)
+
+
 def _type_first_plan(scope: ReadScope, conn: Any, edge_type: str, src_type: str | None, dst_type: str | None) -> bool:
     if scope.sp_active:
-        return _type_first_edges()
+        return True
     if not (src_type or dst_type):
         return False
     return edge_type in _CORE_EDGE_TYPE_NAMES or _lacks_edge_collection(scope, conn)
@@ -174,13 +250,6 @@ def _lacks_edge_collection(scope: ReadScope, conn: Any) -> bool:
     if readable is None:
         return False
     return bool(conn.execute(_LACKS_EDGE_COLLECTION, {"rs_readable": sorted(readable)}).scalar())
-
-
-def _type_first_edges() -> bool:
-    from app.switches import switch_value
-    from src.source_anchors import anchors_enabled
-
-    return bool(switch_value("graph_type_first_edges")) or anchors_enabled()
 
 
 def _type_first_edge_page(
@@ -250,10 +319,23 @@ def _and(*clauses: str) -> str:
 
 
 @dataclass(frozen=True)
+class ManagedReads:
+    readers: tuple[str, ...] = ()
+    authority_params: Mapping[str, Any] = field(default_factory=dict)
+    original_access: str = "FALSE"
+
+
+_PINNED_MANAGED_READS: ContextVar[tuple[Any, Any, ManagedReads] | None] = ContextVar(
+    "pinned_managed_reads", default=None
+)
+
+
+@dataclass(frozen=True)
 class AnyEvidenceSql:
     test: str
     cte: str = ""
     join: str = ""
+    endpoint_filter: str = ""
 
 
 @dataclass(frozen=True)
@@ -275,10 +357,41 @@ class ReadScope:
     known_readable: Any = _UNKNOWN
     extra_corpora: frozenset[str] = frozenset()
     anchors: SourceAnchorGate | None = None
+    managed_documents: bool = False
+    _exclude_managed_files: bool = False
+    managing: bool = False
+    direct_search_files: tuple[tuple[str, str], ...] = ()
 
     @property
     def sp_active(self) -> bool:
-        return self.sp_enforced and not self.bypass
+        if not self.sp_enforced:
+            return False
+        if self.bypass:
+            self._note_bypass_reach()
+            return False
+        return True
+
+    def _note_bypass_reach(self) -> None:
+        from src.audit_context import admin_bypass_noting, note_admin_bypass
+
+        if self.narrow_to is not None:
+            note_admin_bypass(collections=self.narrow_to)
+            return
+        if not admin_bypass_noting():
+            return
+        from src.request_memo import memoized
+
+        names = memoized(
+            ("sharepoint_collections_reached",),
+            lambda: frozenset(
+                row[0]
+                for row in self._execute(
+                    sa.text("SELECT DISTINCT corpus_id FROM corpus_files WHERE sp_origin = 'sharepoint'"), {}
+                )
+            ),
+            **({} if self.conn is None else {"on": self.conn}),
+        )
+        note_admin_bypass(collections=names)
 
     @property
     def _anchor_reads(self) -> AnchorReads:
@@ -314,7 +427,10 @@ class ReadScope:
         if self.known_readable is _UNKNOWN:
             from app.auth.access import accessible_collection_ids
 
-            ids = accessible_collection_ids(self.principal, self.conn)
+            if self.managing:
+                ids = accessible_collection_ids(self.principal, self.conn, withhold_private=False)
+            else:
+                ids = accessible_collection_ids(self.principal, self.conn)
         else:
             ids = self.known_readable
         if ids is None:
@@ -533,6 +649,14 @@ class ReadScope:
         return not self.sp_active
 
     @property
+    def results_cacheable(self) -> bool:
+        if not self.managed_documents:
+            return True
+        from src.ingest.document_source_access import reserved_collection_ids
+
+        return not reserved_collection_ids()
+
+    @property
     def cache_key(self) -> tuple[Any, ...]:
         readable = self.accessible_collection_ids
         key = (
@@ -542,6 +666,7 @@ class ReadScope:
             self.sp_enforced,
             bool(self.bypass),
             self.readable_sets.digest if self.sp_active else None,
+            self._exclude_managed_files,
         )
         reads = self._anchor_reads
         return (*key, reads.digest) if reads.exist else key
@@ -549,7 +674,13 @@ class ReadScope:
     def narrowed(self, corpus_ids) -> ReadScope:
         wanted = frozenset(corpus_ids)
         narrow = wanted if self.narrow_to is None else self.narrow_to & wanted
-        return dataclasses.replace(self, narrow_to=narrow, extra_corpora=self.extra_corpora & narrow)
+        direct_files = tuple(pair for pair in self.direct_search_files if pair[1] in wanted)
+        return dataclasses.replace(
+            self, narrow_to=narrow, extra_corpora=self.extra_corpora & narrow, direct_search_files=direct_files
+        )
+
+    def without_managed_files(self) -> ReadScope:
+        return dataclasses.replace(self, _exclude_managed_files=True) if self.managed_documents else self
 
     def widened_by_file_grant(self, corpus_id: str) -> ReadScope:
         if is_anchor_collection(corpus_id):
@@ -559,6 +690,10 @@ class ReadScope:
     def can_read_corpus(self, corpus_id: str) -> bool:
         if is_anchor_collection(corpus_id):
             return False
+        if self.sp_enforced and self.bypass:
+            from src.audit_context import note_admin_bypass
+
+            note_admin_bypass(collections=[corpus_id])
         readable = self.accessible_collection_ids
         return readable is None or corpus_id in readable
 
@@ -726,28 +861,197 @@ class ReadScope:
         ]
         return Sql(f"({' UNION ALL '.join(selects)}) AS {alias}", merge_params(*clauses, *branches))
 
+    def _managed_reader_ids(self) -> tuple[str, ...]:
+        from src.sharepoint_access.turn_marks import chat_bound
+        from src.source_access.principal import is_view_as, resolve_passthrough_human
+        from src.source_access.refusals import SourceAccessRefusal
+
+        if chat_bound() or isinstance(self.principal, AgentPrincipal) or is_view_as(self.principal):
+            return ()
+        if isinstance(self.principal, DataAppViewerPrincipal) and self.principal.chat_session_id:
+            return ()
+        try:
+            caller = resolve_passthrough_human(self.principal)
+        except SourceAccessRefusal:
+            return ()
+        readers = {caller.user_id}
+        if isinstance(self.principal, DataAppViewerPrincipal):
+            readers.add(self.principal.owner_user_id)
+        return tuple(sorted(readers))
+
+    def _managed_reads(self) -> ManagedReads:
+        pinned = _PINNED_MANAGED_READS.get()
+        if pinned is not None and pinned[0] is self.principal and pinned[1] is self.conn:
+            return pinned[2]
+        return self._resolve_managed_reads()
+
+    def _resolve_managed_reads(self) -> ManagedReads:
+        from src.ingest.document_source_access import reserved_collection_ids
+
+        readers = self._managed_reader_ids() if reserved_collection_ids() else ()
+        if not readers:
+            return ManagedReads()
+        from app.auth.access import accessible_collection_ids
+        from src.request_memo import without_request_memo
+        from src.sharepoint_access.managed_authority import managed_reader_authority_params
+
+        params: dict[str, Any] = managed_reader_authority_params()
+        original_access = "FALSE"
+        if params["managed_sp_policy"] is not None:
+            with without_request_memo():
+                readable = accessible_collection_ids(self.principal, self.conn, admin_sees_all=False)
+            if readable is not None:
+                params["rs_sp_original"] = sorted(without_anchor_collections(readable))
+                original_access = "sp_original.id = ANY(:rs_sp_original)"
+        return ManagedReads(readers, params, original_access)
+
+    @contextmanager
+    def pinned_managed_reads(self) -> Iterator[None]:
+        if not self.managed_documents or self._exclude_managed_files:
+            yield
+            return
+        token = _PINNED_MANAGED_READS.set((self.principal, self.conn, self._managed_reads()))
+        try:
+            yield
+        finally:
+            _PINNED_MANAGED_READS.reset(token)
+
+    @staticmethod
+    def _managed_authority_rule(managed: ManagedReads, reader: str, connection: str) -> Sql:
+        from src.sharepoint_access.managed_authority import managed_reader_authority_sql
+
+        return Sql(
+            managed_reader_authority_sql(reader, connection, managed.original_access), dict(managed.authority_params)
+        )
+
+    def managed_snapshot_complete(self, collection_id: str) -> bool:
+        if not self.managed_documents:
+            return False
+        managed = self._managed_reads()
+        readers = managed.readers
+        if not readers or not self.can_read_corpus(collection_id):
+            return False
+        authority = self._managed_authority_rule(managed, "dra", "dsc")
+        query = sa.text(
+            f"""
+            SELECT count(DISTINCT dra.user_id)
+            FROM document_reader_access dra
+            JOIN users dru ON dru.id = dra.user_id AND dru.active AND dru.deactivated_at IS NULL
+            JOIN source_connections dsc ON dsc.id = dra.connection_id AND dsc.config = dra.connection_config
+            JOIN file_corpora dfc ON dfc.id = dra.collection_id AND dfc.deleted_at IS NULL
+            WHERE dra.collection_id = :rs_managed_collection
+              AND dra.user_id = ANY(:rs_managed_readers)
+              AND dra.verified_until > statement_timestamp()
+              AND dra.evidence_verified_until = dra.verified_until
+              AND {authority.text}
+              AND (dra.credential_name IS NULL OR EXISTS (
+                  SELECT 1 FROM system_secrets ds WHERE ds.name = dra.credential_name
+                    AND ds.updated_at = dra.credential_updated_at
+              ))
+              AND dra.verified_count = (
+                  SELECT count(*) FROM document_reader_files drf
+                  JOIN corpus_files df ON df.id = drf.file_id AND df.sha256 = drf.file_sha256
+                  WHERE drf.connection_id = dra.connection_id AND drf.user_id = dra.user_id
+                    AND df.corpus_id = dra.collection_id AND df.processing_status = 'indexed'
+              )
+            """
+        )
+        rows = self._execute(
+            query, {**authority.params, "rs_managed_collection": collection_id, "rs_managed_readers": list(readers)}
+        )
+        return rows[0][0] == len(readers)
+
+    def _managed_file_rule(self, corpus_col: str, file_col: str) -> Sql:
+        if not self.managed_documents:
+            return _TRUE
+        ordinary = f"NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = {corpus_col})"
+        if self._exclude_managed_files:
+            return Sql(ordinary)
+        managed = self._managed_reads()
+        readers = managed.readers
+        if not readers:
+            return Sql(ordinary)
+        authority = self._managed_authority_rule(managed, "dra", "dconn")
+        return Sql(
+            f"({ordinary} OR ("
+            " SELECT count(DISTINCT dra.user_id)"
+            " FROM document_source_collections dsc"
+            " JOIN document_reader_access dra USING (collection_id, connection_id)"
+            " JOIN file_corpora dfc ON dfc.id = dra.collection_id AND dfc.deleted_at IS NULL"
+            " JOIN document_reader_files drf USING (connection_id, user_id)"
+            " JOIN users dru ON dru.id = dra.user_id AND dru.active AND dru.deactivated_at IS NULL"
+            " JOIN source_connections dconn ON dconn.id = dra.connection_id AND dconn.config = dra.connection_config"
+            " JOIN corpus_files df ON df.id = drf.file_id AND df.sha256 = drf.file_sha256"
+            f" WHERE dsc.collection_id = {corpus_col} AND drf.file_id = {file_col}"
+            " AND df.corpus_id = dsc.collection_id AND df.processing_status = 'indexed'"
+            " AND dra.verified_until > statement_timestamp()"
+            " AND (dra.credential_name IS NULL OR EXISTS ("
+            " SELECT 1 FROM system_secrets ds WHERE ds.name = dra.credential_name"
+            " AND ds.updated_at = dra.credential_updated_at))"
+            " AND dra.user_id = ANY(:rs_managed_readers)"
+            f" AND {authority.text}"
+            ") = :rs_managed_reader_count)",
+            {**authority.params, "rs_managed_readers": list(readers), "rs_managed_reader_count": len(readers)},
+        )
+
     def readable_files(self, alias: str) -> Sql:
         collection = self._collection_clause("rs_i.corpus_id")
+        managed = self._managed_file_rule("rs_i.corpus_id", "rs_i.id")
+        where = _and(collection.text, managed.text)
         if self.sp_active:
-            return self._sharepoint_rows("corpus_files", "id", alias, [collection])
-        if collection.text == "TRUE":
-            return Sql(f"(SELECT * FROM corpus_files) AS {alias}")
-        return Sql(f"(SELECT * FROM corpus_files rs_i WHERE {collection.text}) AS {alias}", dict(collection.params))
+            rows = self._sharepoint_rows("corpus_files", "id", alias, [collection, managed])
+        elif where == "TRUE":
+            rows = Sql(f"(SELECT * FROM corpus_files) AS {alias}")
+        else:
+            rows = Sql(f"(SELECT * FROM corpus_files rs_i WHERE {where}) AS {alias}", merge_params(collection, managed))
+        return self._include_direct_search_files(rows, "corpus_files", "id", alias, managed)
 
     def readable_chunks(self, alias: str) -> Sql:
-        collection = self._collection_clause("rs_i.corpus_id")
-        withheld = self._text_withheld_clause("rs_i.corpus_id")
         if self.sp_active:
-            return self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld])
+            collection = self._collection_clause("rs_i.corpus_id")
+            withheld = self._text_withheld_clause("rs_i.corpus_id")
+            managed = self._managed_file_rule("rs_i.corpus_id", "rs_i.file_id")
+            rows = self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld, managed])
+            return self._include_direct_search_files(rows, "corpus_chunks", "file_id", alias, managed)
         return self.chunks_in_readable_collections(alias)
+
+    def current_chunk_passages(self, chunk_ids: list[str]) -> dict[str, tuple[str, str, str | None]]:
+        if not chunk_ids:
+            return {}
+        chunks = self.readable_chunks("rc")
+        files = self.readable_files("rf")
+        query = sa.text(
+            f"SELECT rc.id, rc.text, rf.filename, rc.section_path FROM {chunks.text} "
+            f"JOIN {files.text} ON rf.id = rc.file_id AND rf.corpus_id = rc.corpus_id "
+            "WHERE rc.id = ANY(:rs_reviewed_chunks)"
+        )
+        params = {**merge_params(chunks, files), "rs_reviewed_chunks": chunk_ids}
+        return {row[0]: (row[1], row[2], row[3]) for row in self._execute(query, params)}
 
     def chunks_in_readable_collections(self, alias: str) -> Sql:
         collection = self._collection_clause("rs_i.corpus_id")
         withheld = self._text_withheld_clause("rs_i.corpus_id")
-        where = _and(collection.text, withheld.text)
+        managed = self._managed_file_rule("rs_i.corpus_id", "rs_i.file_id")
+        where = _and(collection.text, withheld.text, managed.text)
         if where == "TRUE":
-            return Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
-        return Sql(f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}", merge_params(collection, withheld))
+            rows = Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
+        else:
+            rows = Sql(
+                f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}",
+                merge_params(collection, withheld, managed),
+            )
+        return self._include_direct_search_files(rows, "corpus_chunks", "file_id", alias, managed)
+
+    def _include_direct_search_files(self, rows: Sql, table: str, file_column: str, alias: str, managed: Sql) -> Sql:
+        if not self.direct_search_files:
+            return rows
+        files, corpora = zip(*self.direct_search_files, strict=True)
+        return Sql(
+            f"(SELECT * FROM {rows.text} UNION ALL SELECT rs_i.* FROM {table} rs_i "
+            f"JOIN unnest(CAST(:rs_direct_files AS text[]), CAST(:rs_direct_corpora AS text[])) AS rs_g(file_id, corpus_id) "
+            f"ON rs_i.{file_column} = rs_g.file_id AND rs_i.corpus_id = rs_g.corpus_id WHERE {managed.text}) AS {alias}",
+            {**merge_params(rows, managed), "rs_direct_files": list(files), "rs_direct_corpora": list(corpora)},
+        )
 
     def _text_withheld_clause(self, column: str) -> Sql:
         withheld = self.text_withheld_collections
@@ -790,9 +1094,9 @@ class ReadScope:
 
     def revealed_claim_visible(self, alias: str) -> Sql:
         rule = self._row_file_rule(f"{alias}.corpus_file_id")
-        if not self._anchor_reads.disabled:
-            return rule
-        return Sql(_and(not_anchor_sql(f"{alias}.corpus_id"), rule.text), rule.params)
+        managed = self._managed_file_rule(f"{alias}.corpus_id", f"{alias}.corpus_file_id")
+        anchor_rule = not_anchor_sql(f"{alias}.corpus_id") if self._anchor_reads.disabled else "TRUE"
+        return Sql(_and(anchor_rule, rule.text, managed.text), merge_params(rule, managed))
 
     def best_variant(self, alias: str) -> Sql:
         if not any(">" in pair for pair in self.audience_pairs):
@@ -947,9 +1251,9 @@ class ReadScope:
             },
         )
 
-    def any_evidence_sql(self, vis_ec: Sql) -> AnyEvidenceSql:
+    def any_evidence_sql(self, vis_ec: Sql, *, unbounded: bool = False) -> AnyEvidenceSql:
         reads = self._anchor_reads
-        if not reads.exist or reads.disabled or self.all_evidence:
+        if self.all_evidence or ((not reads.exist or reads.disabled) and not unbounded):
             return AnyEvidenceSql(
                 test="EXISTS (SELECT 1 FROM counted_claims cc WHERE cc.subject_id = cand.subject_id)\n"
                 f"                            OR EXISTS (SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id AND {vis_ec})"
@@ -959,6 +1263,7 @@ class ReadScope:
             f"SELECT ec.subject_id FROM endpoint_claims ec WHERE {vis_ec}),\n            ",
             join=" LEFT JOIN any_evidence ae ON ae.subject_id = cand.subject_id",
             test="ae.subject_id IS NOT NULL",
+            endpoint_filter="AND FALSE" if unbounded else "",
         )
 
     def source_record_urls(self, conn: Any, rows: Iterable[Any]) -> dict[str, str]:
@@ -1040,6 +1345,116 @@ class ReadScope:
             dict(vis.params),
         )
 
+    def readable_claims_estimate(self) -> float | None:
+        readable = self.accessible_collection_ids
+        if readable is None:
+            return None
+        params: dict[str, Any] = {"rs_readable": sorted(readable)}
+        claims = self._execute(_READABLE_CLAIMS, params)[0][0]
+        if claims is None or not self.sp_active:
+            return None if claims is None else float(claims)
+        per_file = self._execute(_CLAIMS_PER_FILE, params)[0][0]
+        if per_file is None:
+            return 0.0
+        files = self._execute(_UNBOUND_FILE_COUNT, params)[0][0]
+        if self.readable_sets.set_ids:
+            bound, bound_params = bound_file_count_sql(self.readable_sets, "rs_readable")
+            files += self._execute(sa.text(bound), {**params, **bound_params})[0][0]
+        return float(files) * float(per_file)
+
+    def search_evidence(self, vis_ec: Sql, node_type: str | None, filtered: bool) -> tuple[AnyEvidenceSql, bool]:
+        narrowed = filtered and self.narrows_filtered_search(node_type)
+        evidence = self.any_evidence_sql(vis_ec, unbounded=True) if narrowed else self.any_evidence_sql(vis_ec)
+        return evidence, narrowed
+
+    def narrows_filtered_search(self, node_type: str | None) -> bool:
+        if self.all_evidence:
+            return False
+        if node_type is None:
+            return True
+        readable_claims = self.readable_claims_estimate()
+        if readable_claims is None or readable_claims >= FILTER_NARROWING_MIN_CLAIMS:
+            return True
+        nodes = self._execute(_TYPE_NODES_UP_TO, {"type": node_type, "cap": FILTER_NARROWING_MIN_NODES})[0][0]
+        return nodes >= FILTER_NARROWING_MIN_NODES
+
+    def search_candidates(
+        self, filter_count: int, withheld_sql: str, narrowed: bool, exact_indexes: tuple[int, ...] = ()
+    ) -> tuple[Sql, Sql]:
+        if filter_count:
+            if not narrowed:
+                return Sql("nodes"), Sql(withheld_sql)
+            return Sql("nodes"), self._filter_value_narrowing(withheld_sql, exact_indexes)
+        return self._search_node_source(), self.node_visible("f.id")
+
+    def _filter_value_narrowing(self, withheld_sql: str, exact_indexes: tuple[int, ...]) -> Sql:
+        clauses = [withheld_sql]
+        params: dict[str, Any] = {}
+        for i in exact_indexes:
+            readable_value = self.claim_visible(f"fc{i}")
+            params.update(readable_value.params)
+            clauses.append(
+                f"EXISTS (SELECT 1 FROM claims fc{i} WHERE fc{i}.fact_id = f.id "
+                f"AND fc{i}.attrs -> :fkey{i} = CAST(:fval{i} AS JSONB) "
+                f"AND (f.id IN (SELECT subject_id FROM revealed_ids) OR {readable_value}))"
+            )
+        return Sql(" AND ".join(clauses), params)
+
+    def _search_node_source(self) -> Sql:
+        superset = self.readable_subject_superset()
+        readable_claims = None if superset is None else self.readable_claims_estimate()
+        narrowed = superset is not None and readable_claims is not None and readable_claims <= SUPERSET_MAX_CLAIMS
+        logger.debug(
+            "graph search: %s candidates, readable claims estimate %s",
+            "narrowed" if narrowed else "walked",
+            readable_claims,
+        )
+        if not narrowed or superset is None:
+            return Sql("nodes")
+        return Sql(
+            "(SELECT n.id, n.type FROM nodes n WHERE n.id IN"
+            f" ({superset}) AND (CAST(:type AS TEXT) IS NULL OR n.type = :type) ORDER BY n.id OFFSET 0)",
+            superset.params,
+        )
+
+    def readable_subject_superset(self) -> Sql | None:
+        readable = self.accessible_collection_ids
+        if readable is None:
+            return None
+        reads = self._anchor_reads
+        params: dict[str, Any] = {"rs_superset_readable": sorted(readable)}
+        in_readable = "sc.corpus_id = ANY(:rs_superset_readable)"
+        wheres: list[str] = []
+        if self.sp_active:
+            wheres.append(
+                f"{in_readable} AND sc.corpus_file_id = ANY(ARRAY(SELECT sf.id FROM corpus_files sf"
+                " WHERE sf.corpus_id = ANY(:rs_superset_readable) AND sf.sp_origin <> 'sharepoint'))"
+            )
+            wheres.append(
+                f"{in_readable} AND sc.corpus_file_id = ANY(ARRAY(SELECT sf.id FROM corpus_files sf"
+                " WHERE NOT (sf.corpus_id = ANY(:rs_superset_readable)) AND sf.sp_origin <> 'sharepoint'"
+                " AND EXISTS (SELECT 1 FROM claims mc WHERE mc.corpus_file_id = sf.id"
+                " AND mc.corpus_id = ANY(:rs_superset_readable) OFFSET 0)))"
+            )
+            if self.readable_sets.set_ids:
+                bound, bound_params = bound_file_ids_sql(self.readable_sets)
+                params.update(bound_params)
+                wheres.append(f"{in_readable} AND sc.corpus_file_id = ANY(ARRAY({bound}))")
+        else:
+            wheres.append(in_readable)
+        if reads.file_ids:
+            params["rs_superset_anchor_files"] = sorted(reads.file_ids)
+            wheres.append("sc.corpus_file_id = ANY(:rs_superset_anchor_files)")
+        if reads.all_collections:
+            params["rs_superset_anchor_all"] = sorted(reads.all_collections)
+            wheres.append("sc.corpus_id = ANY(:rs_superset_anchor_all)")
+        parts = [
+            f"SELECT unnest(ARRAY[sc.fact_id, se.src, se.dst]) FROM claims sc LEFT JOIN edges se ON se.id = sc.edge_id WHERE {where}"
+            for where in wheres
+        ]
+        parts.append("SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed'")
+        return Sql(f"SELECT id FROM ({' UNION '.join(parts)}) superset_ids(id) WHERE id IS NOT NULL", params)
+
     def node_candidates(self) -> Sql | None:
         readable = self.accessible_collection_ids
         if readable is None:
@@ -1070,15 +1485,42 @@ class ReadScope:
             )
         return Sql(f"SELECT id FROM ({' UNION '.join(parts)}) nc_ids WHERE id IS NOT NULL", params)
 
+    def edges_with_second_hop_candidates(
+        self,
+        edge_type: str,
+        src_id: str | None,
+        dst_id: str | None,
+        *,
+        via_type: str,
+        from_side: str,
+        far_id: str | None,
+    ) -> Sql:
+        if far_id and not (src_id or dst_id):
+            reached = second_hops_at_far(via_type, far_id)
+            first = self.edges_of_type_candidates(edge_type, None, None)
+            first = Sql(
+                f"{first} AND e.{from_side} IN (SELECT r.near FROM ({reached}) r)", merge_params(first, reached)
+            )
+            return Sql(f"{first} UNION SELECT r.id FROM ({reached}) r", first.params)
+        first = self.edges_of_type_candidates(edge_type, src_id, dst_id)
+        second = second_hops_at(edges_of_type(edge_type, src_id, dst_id), via_type, from_side, far_id)
+        return Sql(f"{first} UNION {second}", merge_params(first, second))
+
     def edges_of_type_candidates(self, edge_type: str, src_id: str | None, dst_id: str | None) -> Sql:
         pin = edges_of_type(edge_type, src_id, dst_id)
+        narrowing = self._edge_narrowing("e.id")
+        if narrowing is None:
+            return pin
+        return Sql(f"{pin} AND {narrowing}", merge_params(pin, narrowing))
+
+    def _edge_narrowing(self, column: str) -> Sql | None:
         readable = self.accessible_collection_ids
         if readable is None:
-            return pin
+            return None
         reads = self._anchor_reads
         rule = self.claim_visible("nc")
         params: dict[str, Any] = {
-            **merge_params(pin, rule),
+            **rule.params,
             "rs_readable": sorted(readable),
             "rs_anchor_all": sorted(reads.all_collections),
         }
@@ -1095,7 +1537,7 @@ class ReadScope:
             parts.append(
                 "SELECT nc.edge_id FROM claims nc WHERE nc.edge_id IS NOT NULL AND nc.corpus_file_id = ANY(:rs_anchor_files)"
             )
-        return Sql(f"{pin} AND e.id IN ({' UNION '.join(parts)})", params)
+        return Sql(f"{column} IN ({' UNION '.join(parts)})", params)
 
     def nodes_of_type_candidates(self, node_type_bind: str) -> Sql:
         candidates = self.node_candidates()
@@ -1107,7 +1549,14 @@ class ReadScope:
         )
 
     def attribute_claims(
-        self, *, kind: str, subjects: str, attr_bind: str | None, period_clause: str, provisional: Sql | None = None
+        self,
+        *,
+        kind: str,
+        subjects: str,
+        attr_bind: str | None,
+        period_clause: str,
+        provisional: Sql | None = None,
+        with_claim_id: bool = False,
     ) -> Sql:
         column = "fact_id" if kind == "fact" else "edge_id"
         vis = self.claim_visible("c")
@@ -1120,7 +1569,7 @@ class ReadScope:
         value = f"c.attrs -> :{attr_bind}" if attr_bind else "NULL::jsonb"
         present = f"jsonb_typeof(c.attrs -> :{attr_bind}) <> 'null'" if attr_bind else "TRUE"
         return Sql(
-            f"SELECT c.{column} AS subject_id, {value} AS val{status}"
+            f"SELECT c.{column} AS subject_id{', c.id AS claim_id' if with_claim_id else ''}, {value} AS val{status}"
             f" FROM claims c JOIN ({subjects}) s ON s.subject_id = c.{column}"
             f" WHERE {present}{period_clause}"
             f" AND ({revealed_or} OR (({vis}) AND {best_variant}))",
@@ -1318,30 +1767,42 @@ class ReadScope:
         return revealed_expr if sp_part.text == "TRUE" else f"({revealed_expr} AND {sp_part})"
 
     def file_visible(self, alias: str) -> Sql:
+        managed = self._managed_file_rule(f"{alias}.corpus_id", f"{alias}.id")
         if not self.sp_active:
-            return _TRUE
+            return managed
         bound = self._bound_file(f"{alias}.id")
-        if bound.text == "FALSE":
-            return Sql(f"{alias}.sp_origin <> 'sharepoint'")
-        return Sql(f"({alias}.sp_origin <> 'sharepoint' OR {bound.text})", bound.params)
+        ordinary = f"{alias}.sp_origin <> 'sharepoint'"
+        sp_rule = ordinary if bound.text == "FALSE" else f"({ordinary} OR {bound.text})"
+        return Sql(_and(sp_rule, managed.text), merge_params(bound, managed))
 
-    def sp_allows_file(self, file_id: str, conn: Any = None) -> bool:
-        if not self.sp_active:
-            return True
+    def sp_allows_file(self, file_id: str, conn: Any = None, *, revision: str | None = None) -> bool:
+        return file_id in self.sp_readable_file_ids([file_id], conn, revision=revision)
+
+    def sp_readable_file_ids(self, file_ids: list[str], conn: Any = None, *, revision: str | None = None) -> set[str]:
+        if not file_ids or (not self.sp_active and not self.managed_documents):
+            return set(file_ids)
         rule = self.file_visible("f")
-        query = sa.text(f"SELECT 1 FROM corpus_files f WHERE f.id = :rs_file_id AND {rule.text}")
-        params = {**rule.params, "rs_file_id": file_id}
-        if conn is not None:
-            return conn.execute(query, params).first() is not None
-        return bool(self._execute(query, params))
+        revision_guard = "AND f.sha256 = :rs_file_revision" if revision is not None else ""
+        query = sa.text(
+            f"SELECT f.id FROM corpus_files f WHERE f.id = ANY(:rs_requested_files) {revision_guard} AND {rule.text}"
+        )
+        params = {**rule.params, "rs_requested_files": file_ids, "rs_file_revision": revision}
+        rows = conn.execute(query, params).all() if conn is not None else self._execute(query, params)
+        return {row[0] for row in rows}
 
     def sharepoint_claim_files(self, node_ids: list[str], edge_ids: list[str]) -> list[tuple[str, str]]:
         if not node_ids and not edge_ids:
             return []
         claims = self.readable_claims("c")
+        protected = (
+            "(f.sp_origin = 'sharepoint' OR EXISTS ("
+            "SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = f.corpus_id))"
+            if self.managed_documents
+            else "f.sp_origin = 'sharepoint'"
+        )
         query = sa.text(
             f"SELECT DISTINCT f.id, f.sha256 FROM {claims.text} JOIN corpus_files f ON f.id = c.corpus_file_id "
-            "WHERE f.sp_origin = 'sharepoint' AND f.sha256 IS NOT NULL "
+            f"WHERE {protected} AND f.sha256 IS NOT NULL "
             "AND (c.fact_id = ANY(:rs_node_ids) OR c.edge_id = ANY(:rs_edge_ids))"
         )
         params = {**claims.params, "rs_node_ids": sorted(set(node_ids)), "rs_edge_ids": sorted(set(edge_ids))}
@@ -1354,9 +1815,11 @@ def _with_prepared_anchors(read: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(read)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         scope = kwargs["scope"] if "scope" in kwargs else args[position] if len(args) > position else None
-        if isinstance(scope, ReadScope):
-            scope.prepare_source_anchors()
-        return read(*args, **kwargs)
+        if not isinstance(scope, ReadScope):
+            return read(*args, **kwargs)
+        scope.prepare_source_anchors()
+        with scope.pinned_managed_reads():
+            return read(*args, **kwargs)
 
     return wrapper
 
@@ -1387,7 +1850,12 @@ def _build(principal: Any, conn: Any, bypass: bool | LazyFlag) -> ReadScope:
         bypass=bypass,
         conn=conn,
         anchors=SourceAnchorGate(principal, conn) if use_pg() else None,
+        managed_documents=use_pg(),
     )
+
+
+def read_scope_for_management(principal: Any, conn: Any = None) -> ReadScope:
+    return dataclasses.replace(read_scope_for_request(principal, conn), managing=True)
 
 
 def read_scope_for_user(user: Any, conn: Any = None) -> ReadScope:
@@ -1404,9 +1872,9 @@ def read_scope_for_request(principal: Any, conn: Any = None) -> ReadScope:
 
 
 def file_count_scope(user: Any, conn: Any = None, readable: Any = _UNKNOWN) -> ReadScope | None:
-    if not sp_enforced_now():
-        return None
     scope = read_scope_for_user(user, conn)
+    if not scope.sp_enforced and not scope.managed_documents:
+        return None
     if readable is _UNKNOWN:
         return scope
     return dataclasses.replace(scope, known_readable=readable)

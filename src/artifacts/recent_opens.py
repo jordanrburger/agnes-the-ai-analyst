@@ -12,12 +12,12 @@ PRIVATE_HISTORY_TOOL_NAMES = frozenset(
     {"artifact_recent", "artifact_recent_remove", "artifact_recent_clear", "artifact_recent_settings"}
 )
 PRIVATE_HISTORY_READ_TOOL_NAMES = frozenset({"artifact_recent"})
-AGNES_TOOL_PREFIXES = ("", "mcp__agnes__", "mcp__agnes-foundation__", "agnes-foundation-", "mcp__host__")
+AGNES_TOOL_PREFIXES = ("", "mcp__agnes__", "mcp__agnes-foundation__", "agnes-foundation-", "agnes-core-", "mcp__host__")
 TITLE_MAX = 300
 RECORDED_READER_SOURCES = frozenset({"page", "review"})
 INTERACTIVE_ORIGINS = frozenset({"session", "dev"})
 _ARTIFACT_ID = re.compile(r"[A-Za-z0-9_-]{1,200}")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f​-‏ -‮⁦-⁩]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]")
 _SPECULATIVE_HEADERS = ("sec-purpose", "purpose", "x-purpose", "x-moz")
 _SPECULATIVE_WORDS = ("prefetch", "prerender", "preview")
 
@@ -143,3 +143,33 @@ def web_open_qualifies(request: Any, user: Any) -> bool:
     if not _usable_person(user) or classify_credential(user) != CREDENTIAL_SESSION:
         return False
     return True
+
+
+def is_own_login(user: Any) -> bool:
+    from app.auth_context import CREDENTIAL_STACK_PAT, classify_credential
+    from src.service_accounts import is_person
+
+    return (
+        isinstance(user, dict)
+        and classify_credential(user) == CREDENTIAL_STACK_PAT
+        and user.get("pat_kind") == "pat"
+        and user.get("pat_scope") == "cli-login"
+        and not user.get("token_scopes")
+        and is_person(user)
+    )
+
+
+def app_open_qualifies(request: Any, user: Any) -> bool:
+    from app.auth import view_as
+    from app.auth.dependencies import non_interactive_credential_kind
+    from app.auth.session_binding import request_chat_session_id
+
+    if view_as.active_ticket() is not None or speculative_request(request.headers):
+        return False
+    if not _usable_person(user) or not is_own_login(user):
+        return False
+    return non_interactive_credential_kind(request) == "a PAT" and not request_chat_session_id(request, user)
+
+
+def open_qualifies(request: Any, user: Any) -> bool:
+    return web_open_qualifies(request, user) or app_open_qualifies(request, user)

@@ -73,9 +73,11 @@ class Scripted:
     def __init__(self, *replies):
         self.replies = list(replies)
         self.calls = 0
+        self.schemas = []
 
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         self.calls += 1
+        self.schemas.append(schema_name)
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
@@ -92,6 +94,10 @@ def _create(statement="Bench means the is_bench flag."):
         "domain_ids": ["md_finance"],
         "reason": "new",
     }
+
+
+def _no_merge():
+    return {"proposal_id": "", "title": "", "statement": "", "reason": "different task"}
 
 
 def _run(extractor, **kw):
@@ -256,15 +262,8 @@ def test_an_update_of_an_existing_item_targets_it(store):
     assert items.get("mem_1", reader=MemoryReader.organisation())["revision"] == 1
 
 
-@pytest.mark.parametrize("recovery", [False, True])
-def test_an_update_that_repeats_the_item_is_not_proposed(store, monkeypatch, recovery):
-    from app import switches
-
+def test_an_update_that_repeats_the_item_is_not_proposed(store):
     signals, proposals, items = store
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: recovery if name == "memory_check_recovery" else real(name)
-    )
     items.create_item(
         item_id="mem_1",
         title="definition of bench",
@@ -291,7 +290,7 @@ def test_an_update_that_repeats_the_item_is_not_proposed(store, monkeypatch, rec
         )
     )
     filed = proposals.list(reader=MemoryReader.organisation())
-    assert (len(filed), stats["same_as_item"]) == ((0, 1) if recovery else (1, 0))
+    assert (len(filed), stats["same_as_item"]) == (0, 1)
 
 
 def test_a_hallucinated_target_becomes_a_reviewable_create(store):
@@ -341,7 +340,7 @@ def test_a_rerun_after_an_interrupted_conversation_writes_no_duplicates(store):
     _capture(signals, "c1", [_signal(0), _signal(1, statement="The fiscal year starts in July.")])
     first = _run(Scripted(_create(), LLMRateLimitError("slow down")))
     assert first["created"] == 1 and first["stopped_early"] is True
-    second = _run(Scripted(_create("The fiscal year starts in July.")))
+    second = _run(Scripted(_create("The fiscal year starts in July."), _no_merge()))
     assert second["created"] == 1 and second["skipped"] == 1
     assert len(proposals.list(reader=MemoryReader.organisation())) == 2
     assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
@@ -359,9 +358,9 @@ def test_a_recaptured_conversation_only_sends_its_new_lessons_to_the_model(store
         rows=[_signal(0), _signal(1, statement="The fiscal year starts in July.")],
     )
     assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())) == 1
-    extractor = Scripted(_create("The fiscal year starts in July."))
+    extractor = Scripted(_create("The fiscal year starts in July."), _no_merge())
     stats = _run(extractor)
-    assert extractor.calls == 1
+    assert extractor.schemas == ["memory_improvement", "memory_proposal_combine"]
     assert (stats["created"], stats["skipped"], stats["attached"]) == (1, 1, 0)
     assert len(proposals.list(reader=MemoryReader.organisation())) == 2
     assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
@@ -634,9 +633,9 @@ def test_a_same_end_recapture_of_a_consumed_conversation_sends_only_the_new_less
     assert _run(Scripted(_create()))["created"] == 1
     assert _unconsumed(signals) == []
     _capture(signals, "c1", [_signal(0), _signal(1, statement="The fiscal year starts in July.")])
-    extractor = Scripted(_create("The fiscal year starts in July."))
+    extractor = Scripted(_create("The fiscal year starts in July."), _no_merge())
     stats = _run(extractor)
-    assert extractor.calls == 1
+    assert extractor.schemas == ["memory_improvement", "memory_proposal_combine"]
     assert (stats["created"], stats["skipped"]) == (1, 1)
     assert len(proposals.list(reader=MemoryReader.organisation())) == 2
     assert _unconsumed(signals) == []
@@ -763,13 +762,10 @@ def test_a_fix_naming_a_modelled_metric_is_filed_while_its_knowledge_stays_with_
 
 @pytest.fixture
 def two_groups(store, monkeypatch):
-    from app import instance_config, switches
+    from app import instance_config
     from src.repositories import memory_domains_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
 
-    real_switch, real_value = switches.switch_value, instance_config.get_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: name == "memory_group_scoped_knowledge" or real_switch(name)
-    )
+    real_value = instance_config.get_value
 
     def value(*keys, **kwargs):
         if keys == ("corporate_memory_v2", "knowledge_groups"):
@@ -856,6 +852,9 @@ def test_a_group_lesson_is_checked_and_delivered_to_that_group_only(store, two_g
     from src.corporate_memory.overlay import build_overlay
     from src.corporate_memory.scope import MemoryReader as Reader
 
+    from src.repositories import users_repo
+
+    users_repo().create(id="alpha_user", email="alpha_user@test.com", name="alpha_user")
     scope = f"group:{two_groups['Alpha']}"
     item = {"id": "mem_a", "status": "active", "scope": scope, "domain_ids": ["md_alpha"]}
     audience = check_audience({"scope": scope, "domain_ids": ["md_alpha"]}, domain_ids=frozenset({"md_alpha"}))
@@ -879,14 +878,6 @@ def test_a_group_lesson_is_checked_and_delivered_to_that_group_only(store, two_g
     assert wanted <= {row["id"] for row in select_items(audience, overlay=overlay)}
     other = DeliveryAudience(reader=Reader.member((two_groups["Beta"],)), domain_ids=domains)
     assert not wanted & {row["id"] for row in select_items(other, overlay=overlay)}
-
-
-def test_a_group_scoped_proposal_stays_uncheckable_while_the_switch_is_off(store):
-    from src.corporate_memory.check_sessions import AUDIENCE_NOT_CHECKABLE, check_audience, not_checkable_reason
-
-    payload = {"scope": "group:g1", "domain_ids": ["md_finance"]}
-    assert check_audience(payload, domain_ids=frozenset({"md_finance"})) is None
-    assert not_checkable_reason(payload) == AUDIENCE_NOT_CHECKABLE
 
 
 def test_a_group_author_cannot_automatically_change_what_everyone_receives(store, two_groups):
@@ -968,9 +959,9 @@ def test_each_group_finds_its_own_open_proposal_of_the_same_statement(store, two
 
 
 def test_a_deleted_group_is_no_longer_checkable(store, two_groups):
-    from src.corporate_memory.check_sessions import AUDIENCE_NOT_CHECKABLE, not_checkable_reason
+    from src.corporate_memory.check_sessions import AUDIENCE_GROUP_UNAVAILABLE, not_checkable_reason
 
-    assert not_checkable_reason({"scope": "group:no_such_group"}) == AUDIENCE_NOT_CHECKABLE
+    assert not_checkable_reason({"scope": "group:no_such_group"}) == AUDIENCE_GROUP_UNAVAILABLE
 
 
 def test_the_outside_group_warning_follows_who_joined_and_their_current_groups(store, two_groups):
@@ -1055,17 +1046,24 @@ def test_a_team_lesson_reaches_only_its_authors_one_group(store, team_groups):
     assert not admits(DeliveryAudience(reader=Reader.member((team_groups["Support"],)), domain_ids=domains), item)
 
 
-def test_a_team_lesson_from_an_author_in_several_groups_waits_even_under_automatic_approval(store, team_groups):
-    from src.corporate_memory.policy import policy_decision
+def test_a_team_lesson_from_an_author_in_several_groups_waits_unless_one_group_holds_its_domain(
+    store, team_groups, pg_engine_with_schema, monkeypatch
+):
+    import sqlalchemy as sa
 
-    signals, proposals, _ = store
-    several, alone = "Escalations go to the duty lead.", "Tickets close after a week."
+    from src.corporate_memory import review
+    from src.corporate_memory.policy import policy_decision
+    from src.repositories import resource_grants_repo
+
+    signals, proposals, items = store
+    several, alone, picked = "Escalations go to the duty lead.", "Tickets close after a week.", "Quotes need sign-off."
     _capture(signals, "c1", [_team(0, several, "multi_user")])
     _capture(signals, "c2", [_team(0, alone, "lone_user")])
-    _run(Scripted(_create(several), _create(alone)))
+    _capture(signals, "c3", [_team(0, picked, "multi_user")])
+    _run(Scripted(_create(several), _create(alone), {**_create(picked), "domain_ids": ["md_sales"]}))
 
     lessons = _lessons(proposals)
-    held, everyone = lessons[several]["payload"], lessons[alone]["payload"]
+    held, everyone, kept = lessons[several]["payload"], lessons[alone]["payload"], lessons[picked]["payload"]
     assert held["scope"] == everyone["scope"] == "all"
     assert held["scope_held"] is True
     assert held["team_hint_choices"] == [
@@ -1073,9 +1071,29 @@ def test_a_team_lesson_from_an_author_in_several_groups_waits_even_under_automat
         {"id": team_groups["Support"], "name": "Support"},
     ]
     assert not {"scope_held", "team_hint_choices", "team_hint_group"} & set(everyone)
+    assert kept["scope"] == f"group:{team_groups['Sales']}" and "scope_held" not in kept
+    assert kept["team_hint_group"]["rule"] == "domain_group" and kept["team_hint_group"]["reason"]
     config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide", "team"]}
     assert policy_decision({**lessons[several], "status": "verified", "support_distinct_users": 5}, config) == "review"
     assert policy_decision({**lessons[alone], "status": "verified", "support_distinct_users": 5}, config) == "auto"
+    assert policy_decision({**lessons[picked], "status": "verified"}, config) == "auto"
+    _capture(signals, "c4", [_team(0, picked, "multi_user")])
+    assert _run(Scripted())["attached"] == 1
+    review.decide(lessons[picked]["id"], decision="reject", actor_id=None, note="not ours")
+    _capture(signals, "c5", [_team(0, picked, "multi_user")])
+    assert _run(Scripted())["matched_rejected"] == 1
+
+    resource_grants_repo().ensure_grant(team_groups["Support"], "memory_domain", "md_finance")
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE improvement_proposals SET status = 'verified' WHERE id = :id"),
+            {"id": lessons[several]["id"]},
+        )
+    monkeypatch.setattr(review, "get_memory_config", lambda: {"enabled": True, **config})
+    monkeypatch.setitem(review._sweep_cursor, "after", None)
+    assert review.sweep_verified()["applied"] == 0
+    rechecked = proposals.get(lessons[several]["id"], reader=MemoryReader.organisation())
+    assert rechecked["status"] == "drafted" and rechecked["payload"]["scope"] == f"group:{team_groups['Support']}"
 
 
 def test_evidence_from_outside_the_team_holds_the_proposal_and_never_widens_it(store, team_groups):
@@ -1112,6 +1130,7 @@ def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_
     assert lesson["payload"]["scope"] == "all" and "scope_held" not in lesson["payload"]
     assert lesson["payload"]["team_hinted_evidence"] == [["chat", "c2"]]
     assert (lesson["support_distinct_users"], counted_support(lesson)) == (2, 1)
+    assert counted_support({**lesson, "payload": {**lesson["payload"], "scope": "group:g"}}) == 2
     assert policy_decision({**lesson, "status": "verified"}, config) == "review"
     withdrawn = {**lesson, "evidence": [{**e, "withdrawn_at": T0} for e in lesson["evidence"]]}
     assert counted_support(withdrawn) == 0
@@ -1124,24 +1143,6 @@ def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_
     on = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and on(name))
     assert counted_support({**lesson, "support_distinct_users": 3}) == 3
-
-
-def test_a_team_lesson_counts_only_listed_groups_while_group_scoping_is_off(store, team_groups, monkeypatch):
-    from app import instance_config
-
-    real = instance_config.get_value
-
-    def value(*keys, **kw):
-        if keys == ("corporate_memory_v2", "knowledge_groups"):
-            return ["Support", "Missing"]
-        return real(*keys, **kw)
-
-    monkeypatch.setattr(instance_config, "get_value", value)
-    signals, proposals, _ = store
-    _capture(signals, "c1", [_team(0, "Escalations go to the duty lead.", "multi_user")])
-    _run(Scripted(_create("Escalations go to the duty lead.")))
-    payload = _lessons(proposals)["Escalations go to the duty lead."]["payload"]
-    assert payload["scope"] == f"group:{team_groups['Support']}" and "scope_held" not in payload
 
 
 def test_listed_knowledge_groups_decide_a_team_lesson(store, two_groups, monkeypatch):
@@ -1211,6 +1212,101 @@ def _guard_on(monkeypatch):
     monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_defined_term_guard" or real(name))
 
 
+def _revenue_definition(monkeypatch) -> None:
+    from src.grant_scopes import EVERYONE
+    from src.repositories import memory_domains_repo, metric_repo, resource_grants_repo, user_groups_repo
+
+    memory_domains_repo().ensure_seed(domain_id="md_all", slug="all", name="All")
+    everyone = user_groups_repo().ensure("Everyone")
+    resource_grants_repo().ensure_grant(everyone["id"], "memory_domain", "md_all", scope=EVERYONE)
+    _guard_on(monkeypatch)
+    metric_repo().create(
+        id="finance/revenue", name="revenue", display_name="Revenue", category="finance", sql="SELECT 1", grain="day"
+    )
+
+
+def _attach_connection_peak(monkeypatch, extractor) -> int:
+    import sqlalchemy as sa
+
+    from src.corporate_memory import improvement_agent
+    from src.db_pg import get_engine
+
+    pool = get_engine().pool
+    window: dict[str, int] = {}
+    attach = improvement_agent._Run._attach
+
+    def measured(self, proposal_id, signal):
+        window.update(base=pool.checkedout(), peak=pool.checkedout(), open=1)
+        try:
+            return attach(self, proposal_id, signal)
+        finally:
+            window["open"] = 0
+
+    def checkout(*_args):
+        if window.get("open"):
+            window["peak"] = max(window["peak"], pool.checkedout())
+
+    monkeypatch.setattr(improvement_agent._Run, "_attach", measured)
+    sa.event.listen(pool, "checkout", checkout)
+    try:
+        _run(extractor)
+    finally:
+        sa.event.remove(pool, "checkout", checkout)
+    assert "base" in window
+    return window["peak"] - window["base"]
+
+
+def test_attaching_with_a_definition_hold_takes_one_connection(store, monkeypatch):
+    signals, proposals, _ = store
+    statement = "Revenue excludes refunds."
+    _capture(signals, "c1", [_signal(0, statement=statement)])
+    _run(Scripted({**_create(statement), "domain_ids": ["md_all", "md_finance"]}))
+    _revenue_definition(monkeypatch)
+    _capture(signals, "c2", [{**_signal(0, statement=statement, user="u2"), "entities": ["Revenue"]}])
+    assert _attach_connection_peak(monkeypatch, Scripted()) <= 1
+    assert _lessons(proposals)[statement]["payload"]["defined_terms"] == ["Revenue"]
+
+
+def test_attaching_that_supersedes_kept_evidence_takes_one_connection_and_audits_after(store, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import audit_repo
+
+    signals, proposals, _ = store
+    statement = "Revenue excludes refunds."
+    _revenue_definition(monkeypatch)
+    earlier = {
+        "evidence_kind": "signal",
+        "source": "chat",
+        "thread_id": "c1",
+        "user_id": "u1",
+        "signal_kind": "user_taught",
+        "statement": "Revenue leaves refunds out.",
+        "evidence_quote": "revenue leaves refunds out",
+        "conversation_end": T0 - timedelta(hours=1),
+    }
+    payload = {**_create(statement), "domain_ids": ["md_all", "md_finance"], "scope": "all", "entities": []}
+    other = {**earlier, "thread_id": "c0", "user_id": "u0", "statement": statement, "evidence_quote": "excludes"}
+    proposal = proposals.create(action="create", subject="revenue", payload=payload, evidence=[other, earlier])
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE improvement_proposal_evidence SET kept_reason = 'quote_in_conversation'"
+                " WHERE proposal_id = :p AND thread_id = 'c1'"
+            ),
+            {"p": proposal["id"]},
+        )
+    _capture(signals, "c1", [{**_signal(0, statement=statement), "entities": ["Revenue"]}])
+    assert _attach_connection_peak(monkeypatch, Scripted()) <= 1
+    stored = proposals.get(proposal["id"], reader=MemoryReader.organisation())
+    live = sorted((e["thread_id"], e["statement"], e["kept_reason"]) for e in stored["evidence"] if not e["withdrawn_at"])
+    assert live == [("c0", statement, None), ("c1", statement, None)]
+    assert stored["payload"]["defined_terms"] == ["Revenue"]
+    rows, _ = audit_repo().query(action="memory.evidence_superseded", limit=10)
+    assert [row["resource"] for row in rows] == [f"improvement_proposal:{proposal['id']}"]
+
+
 def test_a_lesson_naming_a_definition_brings_its_hold_to_the_open_proposal_it_joins(store, monkeypatch):
     from src.corporate_memory.policy import already_known, policy_decision
     from src.grant_scopes import EVERYONE
@@ -1264,3 +1360,53 @@ def test_every_lesson_waits_for_a_person_when_definitions_cannot_be_read(store, 
     assert lesson["payload"]["defined_terms"] == [DEFINITIONS_UNREADABLE]
     config = {"approval_policy": "auto", "min_distinct_users": 1}
     assert policy_decision({**lesson, "status": "verified", "support_distinct_users": 5}, config) == "review"
+
+
+def test_one_improvement_run_at_a_time_holds_a_conversation(store):
+    signals, _proposals, _items = store
+    with signals.conversation_claim(source="chat", thread_id="t1") as first:
+        with signals.conversation_claim(source="chat", thread_id="t1") as second:
+            with signals.conversation_claim(source="chat", thread_id="t2") as other:
+                assert (first, second, other) == (True, False, True)
+    with signals.conversation_claim(source="chat", thread_id="t1") as again:
+        assert again
+
+
+def test_a_contradiction_read_as_a_source_gap_becomes_one_memory_conflict_that_later_reports_join(store):
+    signals, proposals, items = store
+    items.create_item(
+        item_id="mem_1",
+        title="battery warranty",
+        statement="The battery warranty is 3 years.",
+        entities=[],
+        scope="all",
+        domain_ids=["md_finance"],
+        provenance="proposal",
+        proposal_id=None,
+        created_by=None,
+    )
+
+    def conflict(statement):
+        return {
+            "action": "resolve_conflict",
+            "target_id": "mem_1",
+            "conflict_item_ids": [],
+            "title": "battery warranty",
+            "statement": statement,
+            "domain_ids": [],
+            "reason": "contradicts the stored warranty",
+        }
+
+    _capture(signals, "c1", [_signal(0, kind="source_gap", statement="The battery warranty is 2 years.", user="u1")])
+    _run(Scripted(conflict("The battery warranty is 2 years.")))
+    _capture(signals, "c2", [_signal(0, kind="user_corrected", statement="Warranty: 18 months.", user="u2")])
+    stats = _run(Scripted(conflict("The battery warranty is 18 months.")))
+
+    reader = MemoryReader.organisation()
+    assert proposals.list(target_kind="source_gap", reader=reader) == []
+    [row] = proposals.list(reader=reader)
+    joined = proposals.get(row["id"], reader=reader)
+    assert (joined["target_kind"], joined["action"], joined["target_id"]) == ("memory", "resolve_conflict", "mem_1")
+    assert sorted(e["user_id"] for e in joined["evidence"]) == ["u1", "u2"]
+    assert [v["statement"] for v in joined["payload"]["other_versions"]] == ["The battery warranty is 18 months."]
+    assert (stats["joined_conflicts"], stats["conflict_versions"]) == (1, 1)

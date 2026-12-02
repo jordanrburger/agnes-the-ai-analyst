@@ -153,8 +153,8 @@ _EYEBROW = {
 #: the lineage, or the file's own page still gets there in one click.
 _DOOR_LABEL = {
     "table": "Open the table page",
-    "metric": "Open in Definitions",
-    "glossary": "Open in Definitions",
+    "metric": "Open in Semantic layer",
+    "glossary": "Open in Semantic layer",
     "document": "Open the file page",
 }
 

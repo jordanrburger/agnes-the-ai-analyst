@@ -92,7 +92,7 @@
 <text x="203" y="605" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="currentColor" fill-opacity="0.66">builds the per-user manifest that agnes pull reads</text>
 <rect x="683.3" y="500" width="479.3" height="118" rx="6" fill="currentColor" fill-opacity="0.035" stroke="currentColor" stroke-opacity="0.22"/>
 <text x="696.3" y="521" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12.5" fill="currentColor" font-weight="600" fill-opacity="0.95">role: gateway</text>
-<text x="696.3" y="541" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="currentColor" fill-opacity="0.66">ChatManager — sessions, turns, streaming sink, copresence</text>
+<text x="696.3" y="541" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="currentColor" fill-opacity="0.66">ChatManager — sessions, turns, streaming sink</text>
 <text x="696.3" y="557" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="currentColor" fill-opacity="0.66">routing lease chat:{id} names the replica owning a sandbox</text>
 <text x="696.3" y="573" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="currentColor" fill-opacity="0.66">outbound replay stream + monotonic seq → reconnect w/ last_seq</text>
 <text x="696.3" y="589" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="currentColor" fill-opacity="0.66">inbound stream forwards commands to the owning replica</text>
@@ -132,7 +132,7 @@
 <text x="26" y="800" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" fill="currentColor" fill-opacity="0.5">plane — how one</text>
 <text x="26" y="814" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" fill="currentColor" fill-opacity="0.5">turn actually runs</text>
 <rect x="190" y="776" width="347" height="102" rx="6" fill="#1B57C4" fill-opacity="0.07" stroke="#1B57C4" stroke-opacity="0.7"/>
-<text x="203" y="797" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12.5" fill="#1B57C4" font-weight="600">sandbox   Docker | kai-agent</text>
+<text x="203" y="797" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12.5" fill="#1B57C4" font-weight="600">sandbox   Docker</text>
 <text x="203" y="817" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="currentColor" fill-opacity="0.66">one per chat or agent session</text>
 <text x="203" y="833" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="currentColor" fill-opacity="0.66">workspace = the caller's stack:</text>
 <text x="203" y="849" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="currentColor" fill-opacity="0.66">skills · data · CLAUDE.md · notebook</text>

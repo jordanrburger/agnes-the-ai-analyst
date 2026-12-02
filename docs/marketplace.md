@@ -336,6 +336,20 @@ recently served repos until the cache fits `marketplace.git_cache_max_mb`
 the last 30 minutes is never evicted, and an evicted repo is rebuilt on its
 next request.
 
+### Chat sessions
+
+A chat session gets the same per-caller content, written into its workspace by
+the server rather than fetched (`app/chat/marketplace_payload.py`). What a
+session loads from it depends on the engine: on `chat.harness: claude-code` the
+sandbox's CLI installs every plugin whole; on `chat.harness: copilot` the
+plugins' skills, agents and MCP servers load, their slash commands run (the
+server expands them), and Agnes runs their `PreToolUse`, `PostToolUse`,
+`PostToolUseFailure`, `UserPromptSubmit` and `SessionStart` hooks itself, ahead
+of its approval gate, while their hooks for other events do not load.
+`app.chat.skills_catalog.marketplace_delivery` is the one resolver both the
+workspace and the composer menu follow. Details and the reasons per component:
+[`cloud-chat.md`](cloud-chat.md#marketplace-plugins-in-a-chat-session).
+
 ## Updating an uploaded plugin
 
 "Can I change a plugin I already published, or do I have to publish it as a

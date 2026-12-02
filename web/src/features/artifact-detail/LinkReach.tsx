@@ -4,7 +4,8 @@ import { endErrorCode, endErrorMessage } from './accessEnds'
 import { Button, Checkbox, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
-import { Note, copyText } from '../../patterns'
+import { Calendar } from '@keboola/design/icons'
+import { IconButton, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi } from './api'
 import {
@@ -78,6 +79,7 @@ export function LinkReach({
   const savedEveryoneEnd = artifact.everyone_ends_at ?? null
   const [publicEnd, setPublicEnd] = useState<string | null>(savedPublicEnd)
   const [everyoneEnd, setEveryoneEnd] = useState<string | null>(savedEveryoneEnd)
+  const [dating, setDating] = useState(false)
   useEffect(() => setPublicEnd(savedPublicEnd), [savedPublicEnd])
   useEffect(() => setEveryoneEnd(savedEveryoneEnd), [savedEveryoneEnd])
   const ends: ReachEnds = {
@@ -166,26 +168,31 @@ export function LinkReach({
         </Note>
       )}
       <div className="tw:flex tw:flex-col tw:gap-1">
-        <div className="tw:self-start">
+        <div className="tw:flex tw:items-center tw:gap-1 tw:self-start">
           <Select
             id={reachId}
             items={choices.map((choice) => ({ value: choice.value, label: choice.title }))}
             value={chosen?.value ?? 'private'}
-            onValueChange={(value) => value && isReach(value) && edit(setReach)(value)}
+            onValueChange={(value) => {
+              if (!value || !isReach(value)) return
+              setDating(false)
+              edit(setReach)(value)
+            }}
           />
+          {!dating &&
+            ((reach === 'public' && publicLinks && !publicEnd) ||
+              (reach === 'everyone' && !everyoneEnd)) && (
+              <IconButton
+                label="Add an end date"
+                variant="invisible"
+                size="icon-sm"
+                onClick={() => setDating(true)}
+              >
+                <Calendar aria-hidden size={16} />
+              </IconButton>
+            )}
         </div>
         {chosen && <p className="tw:m-0 tw:text-muted-foreground">{chosen.description}</p>}
-        {reach === 'public' && saved === 'public' && artifact.url && (
-          <div className="tw:self-start">
-            <Button
-              variant="secondary"
-              size="small"
-              onClick={() => void copyText(artifact.url ?? '', { copied: 'Link copied' })}
-            >
-              Copy link
-            </Button>
-          </div>
-        )}
       </div>
       {reach === 'public' && publicLinks && (
         <div className="tw:flex tw:flex-col tw:gap-2">
@@ -218,6 +225,8 @@ export function LinkReach({
           <AccessEndField
             target="the public link"
             endsAt={publicEnd}
+            open={dating}
+            onOpenChange={setDating}
             onChange={edit(setPublicEnd)}
           />
         </div>
@@ -226,6 +235,8 @@ export function LinkReach({
         <AccessEndField
           target="everyone signed in"
           endsAt={everyoneEnd}
+          open={dating}
+          onOpenChange={setDating}
           onChange={edit(setEveryoneEnd)}
         />
       )}

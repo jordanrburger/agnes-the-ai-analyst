@@ -207,14 +207,9 @@ def test_list_tools_success_is_reachable(status):
     assert [o["outcome"] for o in _observed(status)] == ["reachable"]
 
 
-def test_a_url_refused_by_the_runtime_policy_is_not_recorded(status, monkeypatch):
-    monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "true")
-    _fails(_source("http://169.254.169.254/mcp"))
-    assert _observed(status) == []
-
-
-def test_a_missing_url_is_not_recorded(status):
-    _fails(_source(""))
+@pytest.mark.parametrize("url", ["http://169.254.169.254/mcp", ""])
+def test_a_refused_or_missing_url_is_not_recorded(status, url):
+    _fails(_source(url))
     assert _observed(status) == []
 
 
@@ -319,3 +314,44 @@ def test_a_failing_store_is_swallowed_with_a_warning(monkeypatch, tmp_path, capl
     mcp_source_health.wait_for_pending(5.0)
     assert result.text == "tool says no"
     assert any("could not record the last check" in r.getMessage() for r in caplog.records)
+
+
+def test_a_401_after_the_session_refreshed_the_personal_token_leaves_the_sign_in_alone(status, monkeypatch):
+    from datetime import datetime, timezone
+
+    rows: dict[str, dict] = {"row": {"refresh_token": "r0", "updated_at": datetime(2026, 1, 1, tzinfo=timezone.utc)}}
+    marked: list[str] = []
+
+    class Tokens:
+        def get(self, source_id, user_id):
+            return dict(rows["row"])
+
+        def mark_expired(self, source_id, user_id, *, written_before=None):
+            marked.append("expired")
+            return True
+
+        def mark_rejected(self, source_id, user_id, *, written_before=None):
+            if rows["row"]["updated_at"] <= written_before:
+                marked.append("rejected")
+            return True
+
+    async def refreshing_headers(source, *, caller_user_id=None, caller_agent_id=None):
+        rows["row"] = {"refresh_token": "r1", "updated_at": datetime.now(timezone.utc)}
+        return {"Authorization": f"Bearer {TOKEN}"}
+
+    monkeypatch.setattr("src.repositories.mcp_user_oauth_tokens_repo", lambda: Tokens())
+    monkeypatch.setattr(mcp_client, "credential_origin", lambda *a, **k: "user")
+    monkeypatch.setattr(mcp_client, "_resolve_http_headers_async", refreshing_headers)
+    with stub_server() as base:
+        exc = _fails(_source(f"{base}/status401", auth_method="oauth", scope="per_user"), caller_user_id="analyst1")
+    assert marked == []
+    from app.api.mcp_policy import connection_error_text
+
+    from app.services.passthrough_call import UNAVAILABLE, _failure
+    from src.artifacts.fetch_live import AUTHORIZATION_KINDS
+
+    assert exc.mcp_diagnosis.fresh_credential_refused is True
+    assert _failure(exc)[0] == UNAVAILABLE
+    assert UNAVAILABLE in AUTHORIZATION_KINDS
+    text = connection_error_text({"id": "s1", "name": "gmail"}, exc.mcp_diagnosis, (False, None), is_admin=False)
+    assert "/settings/connections" not in text

@@ -90,6 +90,7 @@ def _finance_list(
     funding_user_id: str | None,
     limit: int,
     offset: int,
+    q: str | None = None,
 ) -> FinanceAccessList:
     repo = wallet_access_repo()
     key = adapter_for(adapter).key if adapter else None
@@ -100,6 +101,8 @@ def _finance_list(
         newest_first=True,
         limit=limit + 1,
         offset=offset,
+        q=q,
+        search_people=True,
     )
     page = rows[:limit]
     next_offset = offset + limit if len(rows) > limit else None
@@ -117,9 +120,16 @@ def _finance_list(
 async def list_finance_access(
     status: AccessStatusFilter | None = Query(None, description="Only accesses in this status"),
     adapter: str | None = Query(None, max_length=64, description="Only this Access Adapter, e.g. apify"),
-    funding_user_id: str | None = Query(None, max_length=64, description="Only accesses this Funding User paid for in any generation"),
+    funding_user_id: str | None = Query(
+        None, max_length=64, description="Only accesses this Funding User paid for in any generation"
+    ),
     limit: int = Query(100, ge=1, le=500, description="Most accesses returned, newest first"),
     offset: int = Query(0, ge=0, le=MAX_OFFSET, description="Accesses to skip; pass the previous page's next_offset"),
+    q: str | None = Query(
+        None,
+        max_length=200,
+        description="Only accesses whose service, buying agent or Funding User holds every word, ignoring case and accents",
+    ),
     caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
     """Every Purchased Access across all users, newest first, for finance (an Admin, a holder of the
@@ -130,7 +140,7 @@ async def list_finance_access(
     never zero. Never a credential. Not gated by the `wallet` switch. Reached by `wallet_access_overview`
     and `agnes admin wallet access list`."""
     try:
-        return await asyncio.to_thread(_finance_list, caller, status, adapter, funding_user_id, limit, offset)
+        return await asyncio.to_thread(_finance_list, caller, status, adapter, funding_user_id, limit, offset, q)
     except WalletRefused as exc:
         return _refused(exc)
 

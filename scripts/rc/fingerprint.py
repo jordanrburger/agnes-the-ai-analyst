@@ -39,7 +39,10 @@ PER_INSTANCE_PATHS = (
     "mcp.oauth_redirect_uri_allowlist",
     "product_events.instance_slug",
     "instance.privacy_policy_url",
+    "instance.slug",
     "instance.favicon",
+    "instance.brand",
+    "instance.brand_short",
 )
 PER_INSTANCE_PATTERN = re.compile(r"^ai\.providers\.[^.\[]+\.base_url$")
 CREDENTIAL_URL = re.compile(r"://[^/@\s]+@")
@@ -185,6 +188,7 @@ def build_fingerprint(profile: Any, client: httpx.Client) -> dict[str, Any]:
             "in_sync": not plan["changes"] and not plan["blocked"],
             "unknown_on_release": sorted(entry["path"] for entry in plan["unknown_on_release"] if entry["path"]),
         },
+        "retired_keys": sorted(snapshot.retired),
         "config_sha256": _digest(leaves),
         "chat_provider": _merged_value(snapshot, "chat.provider"),
         "engine": _merged_value(snapshot, "chat.llm.provider"),
@@ -217,15 +221,23 @@ def _unknown(fp: Mapping[str, Any]) -> list[str]:
     return [str(path) for path in raw or []]
 
 
+def _retired(fp: Mapping[str, Any]) -> list[str]:
+    raw = fp.get("retired_keys")
+    return [str(path) for path in raw] if isinstance(raw, list) else []
+
+
 def _excluded(path: str, unknown: Sequence[str]) -> bool:
     return any(path == prefix or path.startswith(prefix + ".") for prefix in unknown)
 
 
 def differing_keys(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
     unknown = sorted(set(_unknown(a)) | set(_unknown(b)))
+    skipped = sorted(set(unknown) | set(_retired(a)))
     differing: list[str] = []
     for key in sorted(
-        (set(a) | set(b)) - IGNORED_KEYS - {"profile", "leaves", "config_sha256", "switches", "settings"}
+        (set(a) | set(b))
+        - IGNORED_KEYS
+        - {"profile", "leaves", "config_sha256", "switches", "settings", "retired_keys"}
     ):
         if a.get(key) != b.get(key):
             differing.append(key)
@@ -247,12 +259,16 @@ def differing_keys(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
     leaves_b = _mapping(b.get("leaves"))
     for key in sorted(set(settings_a) & set(settings_b)):
         state_a, state_b = _mapping(settings_a[key]), _mapping(settings_b[key])
-        if _excluded(key, unknown) or not (state_a.get("configured") or state_b.get("configured")):
+        if (
+            _excluded(key, skipped)
+            or _per_instance(key)
+            or not (state_a.get("configured") or state_b.get("configured"))
+        ):
             continue
         if state_a.get("value") != state_b.get("value"):
             differing.append(f"setting.{key}")
     for path in sorted(set(leaves_a) | set(leaves_b)):
-        if _excluded(path, unknown):
+        if _excluded(path, skipped) or _per_instance(path):
             continue
         if leaves_a.get(path) != leaves_b.get(path):
             differing.append(f"config.{path}")
@@ -301,17 +317,22 @@ def main(
 ) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments[:1] == ["compare"]:
-        parser = argparse.ArgumentParser(prog="fingerprint.py compare")
-        parser.add_argument("a", type=Path)
-        parser.add_argument("b", type=Path)
+        parser = argparse.ArgumentParser(
+            prog="fingerprint.py compare",
+            description="Exit 0 when the candidate's and the baseline's fingerprints agree, 1 when they differ. "
+            "What the comparison leaves out: docs/RELEASING.md, S1 align.",
+        )
+        parser.add_argument("candidate", type=Path)
+        parser.add_argument("baseline", type=Path)
         parsed = parser.parse_args(arguments[1:])
-        return compare(parsed.a, parsed.b)
+        return compare(parsed.candidate, parsed.baseline)
     parser = argparse.ArgumentParser(
         description=(
             "Write a fingerprint of an Agnes instance (version, whether the regression profile is in sync, a hash "
             f"of the overlay sections the profile touches, chat provider, engine). Reads {ap.ENV_URL} and "
-            f"{ap.ENV_TOKEN} from the environment. 'fingerprint.py compare A B' exits 0 when two fingerprints "
-            "agree and 1 when they differ; build tag, version and keys unknown on either release are ignored."
+            f"{ap.ENV_TOKEN} from the environment. 'fingerprint.py compare CANDIDATE BASELINE' exits 0 when two "
+            "fingerprints agree and 1 when they differ. What the comparison leaves out: docs/RELEASING.md, "
+            "S1 align."
         )
     )
     parser.add_argument("--out", type=Path, required=True)

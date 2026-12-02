@@ -1,6 +1,6 @@
 ---
 title: "Admin guide: cloud agents through your company sign-in"
-summary: Let a cloud agent such as Grok Bot reach the MCP endpoint as the signed-in person, through an identity-aware proxy, with read-only tools and a full audit trail.
+summary: Let a cloud agent such as Grok Bot reach the MCP endpoint as the signed-in person, through an identity-aware proxy, with the tools you allow and a full audit trail.
 section: For admins
 order: 50
 audience: admin
@@ -18,14 +18,16 @@ person.
 - A request that carries a valid assertion for your proxy's audience runs as the
   {{ brand }} account with the same email address. {{ brand }} never creates an
   account this way, and never matches a service account.
-- That connection gets only the tools on your allowlist that are also read-only.
-  Admin tools stay closed, even for an admin.
+- That connection gets the same tools as any other MCP connection of that
+  person: tools that change things too, and admin tools for an admin. Your
+  allowlist narrows it: a filled list allows exactly the tools on it, an empty
+  one every tool the person may use.
 - A tool from a connected MCP source is offered when it is on the allowlist
-  under the name the agent sees, is recorded as read-only on its source's page
-  in [MCP sources](/admin/mcp-sources), and is granted to one of the person's
-  groups. Being an admin does not stand in for that grant here. For a source
-  where each person signs in with their own account, the person also has to
-  connect it in [Settings › Connections](/settings/connections) first.
+  under the name the agent sees, under the same rules as for any other MCP
+  connection of that person: it has to be granted to one of the person's
+  groups, and an admin reaches it without a grant. For a source where each person signs in with their own account, the person
+  also has to connect it in [Settings › Connections](/settings/connections)
+  first.
 - A call to any other tool is refused before it runs, as if the tool did not
   exist.
 - Every call is written to the audit log as `mcp.tool_call`, with the edge
@@ -49,12 +51,15 @@ Cloudflare Access with managed OAuth does this. From the proxy you need:
 1. Open [Instance settings](/admin/server-config) and find the *Edge identity*
    group under *Integrations*.
 2. Fill in **Signing keys address**, **Issuer**, **Audience**, **Allowed email
-   domains** and **Tools the agent may use**. Include `whoami` in the tools:
-   the checks below and the user guide use it. For Cloudflare Access, keep the
-   defaults of **Assertion header** and **Request id header**.
+   domains** and **Tools the agent may use**. Pick the tools from the list:
+   search by name or by what a tool does, and pick a group's name to add every
+   tool in it. Include `whoami`: the checks below and the user guide use it.
+   For Cloudflare Access, keep the defaults of **Assertion header** and
+   **Request id header**.
 3. Save. {{ brand }} fetches the signing keys while saving and refuses an address
    that does not answer with a usable key.
 4. Turn on **Trust an edge proxy's identity**.
+5. To keep the agent to reading, list only tools that read.
 
 For Cloudflare Access the values look like this, with your own team name and
 audience tag:
@@ -99,8 +104,8 @@ without a token.
 
 ## Tips
 
-- Keep **Tools the agent may use** short. Every tool on it must be read-only to
-  be served at all, and with the list empty the agent gets no tools.
+- Keep **Tools the agent may use** short. An empty list gives the agent every
+  tool the person may use.
 - Tell your users the connector address and point them to
   [Connect Grok Bot with your company sign-in](/documentation/grok-bot-company-sign-in).
 - People need an active {{ brand }} account with the same email address their

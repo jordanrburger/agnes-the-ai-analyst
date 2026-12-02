@@ -1,0 +1,13 @@
+{
+  "apply": [
+    "0664_revoke_orphan_credentials",
+    "0665_table_profile_owner",
+    "0666_settings_change_withdrawn",
+    "0667_facet_embeddings_per_model",
+    "0668_issue_connector_thread_url",
+    "0669_daily_budget_topups",
+    "0670_decision_offers",
+    "0671_orphan_corpus_file_grants"
+  ],
+  "stamp": "0672_data_app_signals"
+}

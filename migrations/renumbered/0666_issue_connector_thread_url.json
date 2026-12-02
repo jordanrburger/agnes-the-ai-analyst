@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0666_settings_change_withdrawn",
+    "0667_facet_embeddings_per_model"
+  ],
+  "stamp": "0668_issue_connector_thread_url"
+}

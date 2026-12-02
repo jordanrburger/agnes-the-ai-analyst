@@ -15,6 +15,7 @@ respx-like `.calls[i].request` shape for readability.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import uuid
 from datetime import UTC
@@ -344,6 +345,38 @@ def test_running_app_is_proxied(client_granted, fake_runner, respx_upstream, run
     assert respx_upstream.calls[0].request.headers["x-forwarded-prefix"] == "/apps/s"
 
 
+@pytest.mark.parametrize(
+    ("path", "host"),
+    [
+        pytest.param("/apps/s/hello", "testserver", id="path-prefix"),
+        pytest.param("/hello", "s.apps.example.com", id="subdomain"),
+    ],
+)
+def test_proxy_preserves_a_compressed_upstream_5xx(proxy_env, fake_runner, running_app, monkeypatch, path, host):
+    from app.api import data_apps_proxy
+
+    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
+    encoded = gzip.compress(b"<html><body>The hosted app is unavailable.</body></html>")
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            502,
+            headers={"content-type": "text/html", "content-encoding": "gzip", "etag": '"upstream"'},
+            stream=_AsyncByteStream([encoded[:12], encoded[12:]]),
+        )
+
+    monkeypatch.setattr(
+        data_apps_proxy, "_upstream_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    )
+    headers = {"Authorization": f"Bearer {proxy_env['owner_pat']}", "x-request-id": "agnes-809", "host": host}
+    with proxy_env["client"].stream("GET", path, headers=headers) as response:
+        assert response.status_code == 502
+        assert response.headers["x-request-id"] == "agnes-809"
+        assert response.headers["etag"] == '"upstream"'
+        assert response.headers["content-encoding"] == "gzip"
+        assert b"".join(response.iter_raw()) == encoded
+
+
 def test_proxy_strips_hop_by_hop_headers(client_granted, fake_runner, respx_upstream, running_app):
     r = client_granted.get("/apps/s/hello", headers={"connection": "close", "x-custom": "kept"})
     assert r.status_code == 200
@@ -362,11 +395,15 @@ def test_proxy_strips_caller_credentials(client_granted, fake_runner, respx_upst
     here) must never reach the proxied data-app container. Distinct from
     the hop-by-hop test above: these aren't protocol headers, they're the
     caller's own auth material."""
-    r = client_granted.get("/apps/s/hello", headers={"cookie": "access_token=whatever; other=1"})
+    r = client_granted.get(
+        "/apps/s/hello",
+        headers={"cookie": "access_token=whatever; other=1", "x-storageapi-token": "sapi-secret"},
+    )
     assert r.status_code == 200
     sent = respx_upstream.calls[0].request.headers
     assert "authorization" not in sent
     assert "cookie" not in sent
+    assert "x-storageapi-token" not in sent
 
 
 def test_proxy_keeps_app_cookies_on_the_app_host(client_granted, fake_runner, running_app, proxy_env, monkeypatch):
@@ -512,6 +549,45 @@ def test_sleeping_app_returns_holding_page_and_wakes(client_granted, fake_runner
     assert fake_runner.up_calls  # wake fired exactly once
 
 
+def test_the_waking_page_names_the_app_and_wears_the_agnes_look(client_granted, fake_runner, sleeping_app):
+    r = client_granted.get("/apps/s/", headers={"accept": "text/html"})
+    assert r.status_code == 503
+    assert "Starting S" in r.text
+    assert 'href="/static/css/design-tokens.css' in r.text
+    assert 'const APP_PAGE_URL = "/apps/detail/s";' in r.text
+
+
+def test_the_waking_page_on_a_subdomain_points_at_the_agnes_origin(
+    client_granted, fake_runner, sleeping_app, proxy_env, monkeypatch
+):
+    import app.instance_config as public_url_mod
+
+    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
+    monkeypatch.setattr(public_url_mod, "get_public_url", lambda: "https://agnes.example.com/", raising=True)
+
+    r = client_granted.get("/", headers={"accept": "text/html", "host": "s.apps.example.com"})
+    assert r.status_code == 503
+    assert 'href="https://agnes.example.com/static/css/design-tokens.css' in r.text
+    assert '"https://agnes.example.com/api/data-apps/s/readiness"' in r.text
+    assert 'const APP_PAGE_URL = "https://agnes.example.com/apps/detail/s";' in r.text
+
+
+def test_the_waking_page_on_a_subdomain_with_no_known_origin_skips_agnes_styles(
+    client_granted, fake_runner, sleeping_app, proxy_env, monkeypatch
+):
+    import app.instance_config as public_url_mod
+
+    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
+    monkeypatch.setattr(public_url_mod, "get_public_url", lambda: "", raising=True)
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+
+    r = client_granted.get("/", headers={"accept": "text/html", "host": "s.apps.example.com"})
+    assert r.status_code == 503
+    assert "/static/css/" not in r.text
+    assert "const APP_PAGE_URL = null;" in r.text
+
+
 def _grace_ms_in(page: str) -> int:
     """The give-up horizon the holding page was actually handed, in seconds."""
     import re as _re
@@ -605,7 +681,7 @@ def test_readiness_reports_a_failed_wake_as_error(client_granted, fake_runner):
 
     r = client_granted.get("/api/data-apps/wakefail/readiness")
     assert r.status_code == 200
-    assert r.json() == {"state": "error", "ready": False}
+    assert r.json() == {"state": "error", "ready": False, "checked": False}
 
 
 def test_holding_page_carries_the_servers_reachable_states(client_granted, fake_runner, sleeping_app):
@@ -642,8 +718,8 @@ def test_holding_page_bounds_each_readiness_request_and_counts_http_errors(clien
     assert "if (!r.ok) throw" in r.text
     assert 'if (j.state === "error")' in r.text
     # A terminal state must not be announced under the still-starting heading.
-    assert '"App failed to start"' in r.text
-    assert "Still starting" in r.text  # kept for the genuinely slow cases
+    assert "couldn’t start" in r.text
+    assert "is taking longer than usual" in r.text
 
 
 def test_holding_page_bounds_its_retry_on_the_servers_own_start_grace(
@@ -679,6 +755,7 @@ def test_sleeping_app_wake_fires_exactly_once_under_repeat_requests(client_grant
     """Second request lands while state is already 'deploying' (the wake
     lease + state flip from the first request) — must not fire a second
     redeploy."""
+    fake_runner._status = {"container": "running", "ready": False}
     r1 = client_granted.get("/apps/s/", headers={"accept": "application/json"})
     assert r1.status_code == 503
     r2 = client_granted.get("/apps/s/", headers={"accept": "application/json"})
@@ -953,8 +1030,24 @@ def test_readiness_flips_deploying_to_running(client_granted, fake_runner):
 
     r = client_granted.get("/api/data-apps/dep/readiness")
     assert r.status_code == 200
-    assert r.json() == {"state": "running", "ready": True}
+    assert r.json() == {"state": "running", "ready": True, "checked": True}
     assert data_apps_repo().get_by_slug("dep")["state"] == "running"
+
+
+def test_deploying_app_is_served_once_the_runner_reports_ready(client_granted, fake_runner, respx_upstream):
+    from src.repositories import data_apps_repo
+
+    _create_app_row(slug="s", state="deploying")
+    fake_runner._status = {"container": "running", "ready": True}
+
+    r = client_granted.post(
+        "/apps/s/mcp",
+        headers={"accept": "application/json, text/event-stream"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.text == "hello from app"
+    assert data_apps_repo().get_by_slug("s")["state"] == "running"
 
 
 def test_readiness_stays_deploying_when_not_ready(client_granted, fake_runner):
@@ -965,8 +1058,17 @@ def test_readiness_stays_deploying_when_not_ready(client_granted, fake_runner):
 
     r = client_granted.get("/api/data-apps/dep2/readiness")
     assert r.status_code == 200
-    assert r.json() == {"state": "deploying", "ready": False}
+    assert r.json() == {"state": "deploying", "ready": False, "checked": True}
     assert data_apps_repo().get_by_slug("dep2")["state"] == "deploying"
+
+
+def test_a_deploy_in_progress_does_not_claim_the_app_was_asleep(client_granted, fake_runner):
+    _create_app_row(slug="dep3", state="deploying")
+    fake_runner._status = {"container": "starting", "ready": False}
+
+    r = client_granted.get("/apps/dep3/", headers={"accept": "text/html"})
+    assert r.status_code == 503
+    assert "It was asleep" not in r.text
 
 
 # ---------------------------------------------------------------------------
@@ -1070,13 +1172,11 @@ def test_ws_preview_token_passes_the_same_origin_gate(proxy_env, running_app, mi
     _set_data_apps_config(proxy_env["data_dir"], allow_same_origin=False)
     tok = mint_preview("s", ttl_s=1800)
     with (
-        proxy_env["client"].websocket_connect(
-            "/apps/s/ws", headers={"cookie": f"{_session_cookie()}; {tok.cookie}"}
-        ) as ws,
         pytest.raises(WebSocketDisconnect) as excinfo,
+        proxy_env["client"].websocket_connect("/apps/s/ws", headers={"cookie": f"{_session_cookie()}; {tok.cookie}"}),
     ):
-        ws.receive_text()
-    assert excinfo.value.code == 1011
+        pass
+    assert (excinfo.value.code, excinfo.value.reason) == (1011, "upstream_unreachable")
 
 
 # ---------------------------------------------------------------------------
@@ -1427,6 +1527,66 @@ def test_a_paused_container_wakes_instead_of_latching(client_granted, fake_runne
     r = client_granted.get("/apps/s/hello")
     assert r.status_code == 503, "a paused app gets the waking page"
     assert data_apps_repo().get_by_slug("s")["state"] != "error"
+
+
+@pytest.mark.parametrize(
+    ("status", "wakes"),
+    [
+        ({"container": "stopped", "ready": False, "stopped_cleanly": True}, True),
+        ({"container": "stopped", "ready": False, "stopped_cleanly": False}, False),
+    ],
+)
+def test_a_down_container_redeploys_unless_it_crashed(
+    client_granted, fake_runner, monkeypatch, running_app, status, wakes
+):
+    from src.repositories import data_apps_repo
+
+    fake_runner._status = status
+    _refuse_connections(monkeypatch)
+
+    r = client_granted.get("/apps/s/hello")
+    assert r.status_code == (503 if wakes else 502)
+    assert bool(fake_runner.up_calls) is wakes
+    assert (data_apps_repo().get_by_slug("s")["state"] == "error") is not wakes
+
+
+@pytest.mark.parametrize(("code", "detail"), [(404, "absent"), (409, "not_paused")])
+def test_a_pause_wake_with_no_paused_container_redeploys(client_granted, fake_runner, monkeypatch, code, detail):
+    from app.api.data_apps import release_op_lease, try_acquire_op_lease
+    from src.data_apps.runner_client import RunnerError
+    from src.repositories import data_apps_repo
+
+    _create_app_row(slug="p", state="sleeping", sleep_mode="pause")
+
+    def _absent(slug):
+        fake_runner.resume_calls.append(slug)
+        raise RunnerError(code, detail)
+
+    monkeypatch.setattr(fake_runner, "resume", _absent)
+    r = client_granted.get("/apps/p/", headers={"accept": "application/json"})
+    assert r.status_code == 503
+    assert fake_runner.resume_calls == ["p"]
+    assert fake_runner.up_calls
+    assert data_apps_repo().get_by_slug("p")["state"] != "error"
+    acquired, holder = try_acquire_op_lease("p")
+    assert acquired
+    release_op_lease("p", holder)
+
+
+def test_a_pause_wake_finding_the_app_stopped_meanwhile_does_not_redeploy(client_granted, fake_runner, monkeypatch):
+    from src.data_apps.runner_client import RunnerError
+    from src.repositories import data_apps_repo
+
+    app_id = _create_app_row(slug="p", state="sleeping", sleep_mode="pause")
+
+    def _stopped_meanwhile(slug):
+        data_apps_repo().set_state(app_id, "stopped")
+        raise RunnerError(404, "absent")
+
+    monkeypatch.setattr(fake_runner, "resume", _stopped_meanwhile)
+    client_granted.get("/apps/p/", headers={"accept": "application/json"})
+    assert not fake_runner.up_calls
+    assert data_apps_repo().get_by_slug("p")["state"] == "stopped"
 
 
 def test_the_grace_window_reads_the_deploy_timestamp():
@@ -1814,7 +1974,7 @@ def test_relative_readiness_poll_still_resolves_on_the_apps_own_subdomain(client
 
     r = client_granted.get("/api/data-apps/s/readiness", headers={"host": "s.apps.example.com"})
     assert r.status_code == 200
-    assert r.json() == {"state": "running", "ready": True}
+    assert r.json() == {"state": "running", "ready": True, "checked": True}
 
 
 def test_logged_out_on_subdomain_redirects_to_the_main_host(proxy_client, running_app, proxy_env):
@@ -2150,51 +2310,84 @@ def test_holding_page_mints_nothing(monkeypatch, client_granted, fake_runner, sl
     assert r.status_code == 503  # the waking holding page
 
 
-def test_ws_handshake_carries_viewer_headers(monkeypatch, client_granted, fake_runner, running_app):
+def test_ws_handshake_carries_viewer_headers(client_granted, fake_runner, running_app, ws_upstream):
     """The WS bridge forwards no CALLER headers, but it does add the proxy's
     own viewer headers to the upstream handshake — same identity contract as
     the HTTP path, so a Streamlit/Dash app learns its viewer too."""
-    import websockets
-
     from app.auth.data_app_viewer import VIEWER_HEADER
 
     row = _set_service_token("s")
-    captured: dict = {}
+    seen = ws_upstream()
+    with client_granted.websocket_connect(
+        "/apps/s/ws", headers={"x-agnes-viewer": "forged", "cookie": "a=b", "authorization": "Bearer x"}
+    ) as ws:
+        ws.send_text("ping")
+        assert ws.receive_text() == "ping"
+    assert seen["url"] == "ws://agnes-dataapp-s:8888/ws"
+    assert set(seen["additional_headers"]) == {VIEWER_HEADER}
+    sent = seen["headers"]
+    assert _decode_assertion(sent[VIEWER_HEADER], "s", row["service_token_id"])["sub"] == "owner1"
+    assert "cookie" not in sent and "authorization" not in sent
 
-    class _FakeUpstream:
-        async def __aenter__(self):
-            return self
 
-        async def __aexit__(self, *exc):
-            return False
+def _speaks_streamlit(conn, offered):
+    return "streamlit" if "streamlit" in offered else None
 
-        def __aiter__(self):
-            return self
 
-        async def __anext__(self):
-            raise StopAsyncIteration
+@pytest.fixture
+def ws_upstream(monkeypatch):
+    import threading
 
-        async def send(self, _msg):
-            pass
+    import websockets
+    from websockets.sync.server import serve
 
-        async def close(self):
-            pass
+    seen: dict = {}
+    servers = []
+    real_connect = websockets.connect
 
-    def _fake_connect(url, **kw):
-        captured["url"] = url
-        captured.update(kw)
-        return _FakeUpstream()
+    def start(select_subprotocol=_speaks_streamlit):
+        def echo(conn):
+            seen["headers"] = conn.request.headers
+            for message in conn:
+                conn.send(message)
 
-    monkeypatch.setattr(websockets, "connect", _fake_connect)
-    try:
-        with client_granted.websocket_connect("/apps/s/ws", headers={"x-agnes-viewer": "forged"}):
-            pass
-    except WebSocketDisconnect:
-        pass  # the empty fake upstream closes the bridge immediately — fine
-    assert captured["url"] == "ws://agnes-dataapp-s:8888/ws"
-    headers = captured["additional_headers"]
-    assert set(headers) == {VIEWER_HEADER}  # only ours; the caller's forged one never reaches upstream
-    assert _decode_assertion(headers[VIEWER_HEADER], "s", row["service_token_id"])["sub"] == "owner1"
+        server = serve(echo, "127.0.0.1", 0, select_subprotocol=select_subprotocol, max_size=None)
+        servers.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.socket.getsockname()[1]
+
+        def connect(url, **kw):
+            seen["url"] = url
+            seen["additional_headers"] = kw["additional_headers"]
+            return real_connect(url.replace("agnes-dataapp-s:8888", f"127.0.0.1:{port}"), **kw)
+
+        monkeypatch.setattr(websockets, "connect", connect)
+        return seen
+
+    yield start
+    for server in servers:
+        server.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("offered", "select", "upstream_sees", "browser_gets"),
+    [
+        (["streamlit"], _speaks_streamlit, "streamlit", "streamlit"),
+        (None, _speaks_streamlit, None, None),
+        (["streamlit"], lambda conn, offered: None, "streamlit", None),
+    ],
+    ids=["streamlit", "none-offered", "upstream-refuses-all"],
+)
+def test_ws_bridge_negotiates_the_subprotocol_with_the_app(
+    client_granted, fake_runner, running_app, ws_upstream, offered, select, upstream_sees, browser_gets
+):
+    seen = ws_upstream(select_subprotocol=select)
+    with client_granted.websocket_connect("/apps/s/_stcore/stream", subprotocols=offered) as ws:
+        assert ws.accepted_subprotocol == browser_gets
+        big = b"x" * (2 * 1024 * 1024)
+        ws.send_bytes(big)
+        assert ws.receive_bytes() == big
+    assert seen["headers"].get("Sec-WebSocket-Protocol") == upstream_sees
 
 
 @pytest.mark.parametrize("mode", ["internal", "moved", "draft", "external"])
@@ -2295,13 +2488,13 @@ def test_ws_on_subdomain_with_session_cookie_reaches_the_bridge_and_is_audited(s
     from src.repositories import audit_repo
 
     with (
+        pytest.raises(WebSocketDisconnect) as excinfo,
         subdomain_ws.websocket_connect(
             "/_stcore/stream", headers={"host": "s.apps.example.com", "cookie": _session_cookie()}
-        ) as ws,
-        pytest.raises(WebSocketDisconnect) as excinfo,
+        ),
     ):
-        ws.receive_text()
-    assert excinfo.value.code == 1011
+        pass
+    assert (excinfo.value.code, excinfo.value.reason) == (1011, "upstream_unreachable")
 
     rows, _ = audit_repo().query(action="data_app.access", limit=20)
     assert [(r["user_id"], r["resource"]) for r in rows] == [("owner1", "data_app:s")]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import decimal
 import json
 import logging
 import math
@@ -16,7 +17,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from src.artifacts.queries import HARD_MAX_ROWS, NAME_RE, _sql_error
+from src.artifacts import row_cap
+from src.artifacts.errors import ArtifactError
+from src.artifacts.queries import HARD_MAX_ROWS, NAME_RE, _sql_error, decimal_type
 
 logger = logging.getLogger(__name__)
 _now = time.monotonic
@@ -109,6 +112,10 @@ def _encode(kind: str, value: Any, where: str) -> Any:
         if not isinstance(value, datetime.datetime):
             raise FetchSqlInputError(f"{where} must be a timestamp")
         return _timestamp(value)
+    if kind != "JSON":
+        if not isinstance(value, decimal.Decimal) or not value.is_finite():
+            raise FetchSqlInputError(f"{where} must be an exact decimal")
+        return format(value, "f")
     try:
         encoded = json.dumps(value, allow_nan=False, ensure_ascii=False)
     except (TypeError, ValueError):
@@ -137,7 +144,7 @@ def encode_tables(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 raise FetchSqlInputError(f"a column of table {name} must be an object")
             column_name = _identifier(column.get("name"), f"a column name of table {name}")
             kind = column.get("type")
-            if kind not in SQL_TYPES:
+            if not isinstance(kind, str) or (kind not in SQL_TYPES and decimal_type(kind) is None):
                 raise FetchSqlInputError(f"column {name}.{column_name} has an unsupported type")
             if any(c["name"] == column_name for c in declared):
                 raise FetchSqlInputError(f"column {name}.{column_name} is declared twice")
@@ -308,10 +315,11 @@ def _parse_results(raw: bytes, names: list[str], max_result_bytes: int) -> tuple
         entry = results[name]
         if not isinstance(entry, dict):
             return None
+        took = _duration(entry)
         if "error" in entry:
             if not isinstance(entry.get("error"), str) or not isinstance(entry.get("message"), str):
                 return None
-            out[name] = _failure(entry["error"], entry["message"][:_MAX_MESSAGE_CHARS])
+            out[name] = {**_failure(entry["error"], entry["message"][:_MAX_MESSAGE_CHARS]), **took}
             continue
         columns, rows = entry.get("columns"), entry.get("rows")
         if not isinstance(columns, list) or not isinstance(rows, list) or not isinstance(entry.get("truncated"), bool):
@@ -319,8 +327,15 @@ def _parse_results(raw: bytes, names: list[str], max_result_bytes: int) -> tuple
         result = {"columns": columns, "rows": rows, "row_count": len(rows), "truncated": entry["truncated"]}
         if len(json.dumps(result, allow_nan=False)) > max_result_bytes:
             result = _failure("sql_output_too_large", "the result exceeded the size limit")
-        out[name] = result
+        out[name] = {**result, **took}
     return "results", out
+
+
+def _duration(entry: dict) -> dict[str, int]:
+    value = entry.get("duration_ms")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return {}
+    return {"duration_ms": value}
 
 
 def run_child(
@@ -437,5 +452,19 @@ def run_fetch_sql(
             prepared.append({"name": name, "sql": sql, "max_rows": max_rows})
     except FetchSqlInputError as exc:
         return _all_failed(names, "fetch_sql_invalid_input", str(exc))
-    results.update(run_child(encoded, prepared, deadline=deadline, max_result_bytes=int(limits["max_result_bytes"])))
+    budget = int(limits["max_result_bytes"])
+    results.update(run_child(encoded, prepared, deadline=deadline, max_result_bytes=budget))
+    for query in prepared:
+        ran = results[query["name"]]
+        results[query["name"]] = {**_whole(query["name"], ran, query["max_rows"], budget), **_duration(ran)}
     return {name: results[name] for name in names}
+
+
+def _whole(name: str, result: dict, cap: int, budget: int) -> dict:
+    if "error" in result:
+        return result
+    try:
+        row_cap.check(name, int(result["row_count"]), bool(result["truncated"]), cap, budget)
+    except ArtifactError as exc:
+        return _failure(exc.code, exc.message)
+    return result

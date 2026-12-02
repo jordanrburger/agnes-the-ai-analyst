@@ -1,16 +1,18 @@
-import { Link } from '@keboola/design'
 import { RefreshCwIcon } from '@keboola/design/icons'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { StateView } from '../../patterns'
+import { LoadFailed, StateView } from '../../patterns'
 import { IconButton } from '../../patterns/IconButton'
 import { SidePanel } from '../../patterns/SidePanel'
+import { useConversationActive } from '../agent-conversation/host'
 import type { ChatApi, SessionFile } from './api'
 import { PublishFileDialog } from './PublishFileDialog'
 import { SessionFileRow } from './SessionFileRow'
-import { deliverablesFirst, fileErrorMessage, type FileRef } from './sessionFiles'
+import { deliverablesFirst, type FileRef } from './sessionFiles'
 import type { LibrarySaves } from './useLibrarySaves'
 import type { SessionFilesState } from './useSessionFiles'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const UNSUPPORTED =
   "Files for this conversation live in the engine's sandbox, and the engine connected to this instance doesn't expose them yet. Ask the assistant to include the content in its reply, or ask your operator about an engine upgrade."
@@ -46,9 +48,10 @@ export const SessionFilesPanel = ({
   onPreview: (file: FileRef) => void
 }) => {
   const [publishing, setPublishing] = useState<SessionFile | null>(null)
+  const active = useConversationActive()
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !active) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || overlayOpen()) return
       onOpenChange(false)
@@ -56,7 +59,7 @@ export const SessionFilesPanel = ({
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [open, onOpenChange])
+  }, [open, onOpenChange, active])
 
   const listing = files.data
   return (
@@ -70,8 +73,11 @@ export const SessionFilesPanel = ({
         subtitle={
           <>
             Files this conversation produced — deliverables first. Open one to preview it, download
-            a copy, or save it to your <Link href="/library">Library</Link> so it outlives the
-            session.
+            a copy, or save it to your{' '}
+            <AppLink href="/library" className={TEXT_LINK}>
+              Library
+            </AppLink>{' '}
+            so it outlives the session.
           </>
         }
         bar={{
@@ -90,9 +96,9 @@ export const SessionFilesPanel = ({
         {files.isPending ? (
           <StateView state="loading" message="Loading session files…" />
         ) : files.isError || !listing ? (
-          <StateView
-            state="failed"
-            message={`Could not load session files: ${fileErrorMessage(files.error, 'try again')}`}
+          <LoadFailed
+            what="the session files"
+            query={{ error: files.error, refetch: files.refresh }}
           />
         ) : !listing.supported ? (
           <StateView state="blocked" message={UNSUPPORTED} />

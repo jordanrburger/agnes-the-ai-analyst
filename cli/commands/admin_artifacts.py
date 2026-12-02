@@ -16,7 +16,8 @@ import shlex
 
 import typer
 
-from cli.client import AgnesTransportError, api_delete, api_get, api_post, api_put
+from cli.client import AdminChangeWaiting, AgnesTransportError, api_delete, api_get, api_post, api_put
+from cli.fixed_width import fixed_width_row
 
 admin_artifacts_app = typer.Typer(help="Admin: Artifacts usage, ownership, GC, store credentials", no_args_is_help=True)
 
@@ -63,11 +64,17 @@ def usage(as_json: bool = typer.Option(False, "--json")):
         f"instance: {instance.get('artifacts', 0)} artifacts, "
         f"{instance.get('versions', 0)} versions, {instance.get('bytes', 0)} bytes"
     )
-    typer.echo(f"{'OWNER':<36} {'ARTIFACTS':<14}{'VERSIONS':<10}BYTES")
+    widths = (36, 13, 9)
+    typer.echo(fixed_width_row(widths, "OWNER", "ARTIFACTS", "VERSIONS", "BYTES"))
     for owner in body.get("owners") or []:
         typer.echo(
-            f"{owner.get('owner_user_id', ''):<36} {owner.get('artifacts', 0):<14}"
-            f"{owner.get('versions', 0):<10}{owner.get('bytes', 0)}"
+            fixed_width_row(
+                widths,
+                owner.get("owner_user_id"),
+                owner.get("artifacts", 0),
+                owner.get("versions", 0),
+                owner.get("bytes", 0),
+            )
         )
 
 
@@ -193,6 +200,7 @@ def reassign_artifacts(from_id: str, to_id: str, artifact_ids: list[str] | None)
     remaining = 0
     pending = list(dict.fromkeys(artifact_ids)) if artifact_ids else None
     after: str | None = None
+    waiting_on: str | None = None
     while True:
         body: dict = {"from_user_id": from_id, "new_owner_user_id": to_id}
         if pending is not None:
@@ -201,6 +209,9 @@ def reassign_artifacts(from_id: str, to_id: str, artifact_ids: list[str] | None)
             body["after"] = after
         try:
             resp = api_post(f"{_BASE}/reassign", json=body, timeout=REASSIGN_TIMEOUT_S)
+        except AdminChangeWaiting as waiting:
+            waiting_on = waiting.request_id
+            break
         except AgnesTransportError as exc:
             typer.echo(
                 f"Error: {exc}\nThe server may still be moving artifacts; run the same command again, "
@@ -228,11 +239,17 @@ def reassign_artifacts(from_id: str, to_id: str, artifact_ids: list[str] | None)
         if not after:
             break
     unattempted = len(pending or [])
-    return {"results": results, **totals, "remaining_owned": remaining, "not_attempted": unattempted}
+    return {
+        "results": results,
+        **totals,
+        "remaining_owned": remaining,
+        "not_attempted": unattempted,
+        "waiting_on_card": waiting_on,
+    }
 
 
 def reassign_succeeded(summary: dict, explicit: bool) -> bool:
-    if summary["failed"] or summary["skipped"] or summary["not_attempted"]:
+    if summary["failed"] or summary["skipped"] or summary["not_attempted"] or summary.get("waiting_on_card"):
         return False
     return explicit or not summary["remaining_owned"]
 
@@ -248,6 +265,12 @@ def print_reassign_summary(summary: dict, explicit: bool = False) -> bool:
         f"moved {summary['moved']}, already owned {summary['already_owned']}, skipped {summary['skipped']}, "
         f"failed {summary['failed']}, still owned by the source {summary['remaining_owned']}"
     )
+    if summary.get("waiting_on_card"):
+        typer.echo(
+            f"The next batch waits for the person on a card in the chat (admin change {summary['waiting_on_card']}) "
+            "and has not run. After it is run, run the same command again: it moves what the source still owns, "
+            "and artifacts already moved are not moved twice."
+        )
     return reassign_succeeded(summary, explicit)
 
 
@@ -352,6 +375,151 @@ def gc():
         typer.echo(f"skipped: {body.get('reason')}")
         return
     typer.echo(f"queued: {body.get('jobs')}")
+
+
+_SECTIONS = ("attention", "usage", "exposure", "live_data", "reading", "services")
+
+
+def _not_measured(value) -> str:
+    return "not measured" if value is None else str(value)
+
+
+def _echo_overview(body: dict) -> None:
+    section = body.get("section")
+    typer.echo(f"{section} · last {body.get('window_days')} days · as of {body.get('as_of')}")
+    if section == "attention":
+        for row in body.get("conditions") or []:
+            count = "could not be checked" if row.get("status") != "ok" else row.get("count")
+            typer.echo(f"  {row.get('label')}: {count}")
+        return
+    if section == "usage":
+        for key, value in (body.get("tiles") or {}).items():
+            typer.echo(f"  {key}: {value}")
+        typer.echo(f"  surface coverage: {_not_measured(body.get('surface_coverage_pct'))}%")
+        typer.echo(f"{'OWNER':<36} {'KIND':<16}{'STATE':<12}{'ARTIFACTS':<10}{'BYTES':<14}SHARE")
+        for owner in body.get("owners") or []:
+            label = owner.get("email") or owner.get("name") or owner.get("user_id") or ""
+            share = owner.get("share")
+            typer.echo(
+                f"{label:<36} {owner.get('kind', ''):<16}{owner.get('state', ''):<12}"
+                f"{owner.get('artifacts', 0):<10}{owner.get('bytes', 0):<14}"
+                f"{'' if share is None else f'{share:.0%}'}{' *' if owner.get('concentrated') else ''}"
+            )
+        return
+    typer.echo(json.dumps({k: v for k, v in body.items() if k not in ("definitions",)}, indent=2, default=str))
+
+
+@admin_artifacts_app.command("overview", rich_help_panel=_PANEL_OPERATIONS)
+def overview(
+    section: str = typer.Option(
+        "attention", "--section", help="attention, usage, exposure, live_data, reading or services"
+    ),
+    window: int = typer.Option(30, "--window", help="Window in days: 7, 30 or 90"),
+    page: int = typer.Option(1, "--page", min=1, help="Page of the exposure list, 20 a page"),
+    query: str = typer.Option("", "--query", help="Search the exposure list by owner, id or title"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Instance-wide artifacts overview, one section at a time.
+
+    The same numbers as Admin > Activity > Artifacts and the MCP tool
+    `admin_artifacts_overview`. Calls `GET /api/admin/artifacts/overview`."""
+    if section not in _SECTIONS:
+        typer.echo(f"Error: --section must be one of {', '.join(_SECTIONS)}", err=True)
+        raise typer.Exit(2)
+    if window not in (7, 30, 90):
+        typer.echo("Error: --window must be 7, 30 or 90", err=True)
+        raise typer.Exit(2)
+    resp = api_get(f"{_BASE}/overview", params={"section": section, "window": window, "page": page, "q": query})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    _echo_overview(body)
+
+
+@admin_artifacts_app.command("data-approvals", rich_help_panel=_PANEL_OPERATIONS)
+def data_approvals(
+    artifact: str | None = typer.Option(None, "--artifact", help="Only this artifact"),
+    user: str | None = typer.Option(None, "--user", help="Only this person (user id or email)"),
+    state: str | None = typer.Option(None, "--state", help="valid or not_valid"),
+    limit: int = typer.Option(50, "--limit", min=1, max=50, help="Most approvals to list"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from the cursor a previous page printed"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List who was allowed which artifact's live data.
+
+    Allowing and revoking happen in the web app only. This is server-only:
+    approvals live on the server, there is no local copy to search. Output
+    ends with `source: server`.
+
+    Calls `GET /api/admin/artifact-data-approvals`."""
+    if state not in (None, "valid", "not_valid"):
+        typer.echo("Error: --state must be valid or not_valid", err=True)
+        raise typer.Exit(2)
+    given = {"artifact_id": artifact, "user_id": resolve_user_id(user) if user else None, "state": state}
+    params: dict = {"limit": limit, **{k: v for k, v in given.items() if v}}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get("/api/admin/artifact-data-approvals", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    rows = body.get("data") or []
+    if not rows:
+        typer.echo("No data approvals.")
+    for row in rows:
+        held = "valid" if row["state"] == "valid" else f"not valid ({row.get('reason')})"
+        person = row["person"].get("email") or row["person"]["user_id"]
+        ends = f", until {row['ends_at']}" if row.get("ends_at") else ""
+        title = row.get("artifact_title") or row["artifact_id"]
+        typer.echo(f"{row['id']}  {person}  {title}  {held}{ends}  by {row.get('decided_by') or '-'}")
+    _more_hint(body)
+    typer.echo("source: server")
+
+
+@admin_artifacts_app.command("public-link-off", rich_help_panel=_PANEL_OPERATIONS)
+def public_link_off(
+    artifact_id: str = typer.Argument(...),
+    reason: str = typer.Option(..., "--reason", help="Why (required; the owner sees it)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Turn off one artifact's public link.
+
+    Sharing with groups, people and guests stays.
+    The owner is notified with the reason and can turn the link back on (a new
+    link). Calls `POST /api/admin/artifacts/{id}/public-link/off`."""
+    resp = api_post(f"{_BASE}/{artifact_id}/public-link/off", json={"reason": reason})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    notified = "owner notified" if body.get("owner_notified") else "owner NOT notified"
+    typer.echo(f"{artifact_id}: public link turned off ({notified})")
+
+
+@admin_artifacts_app.command("previews-retry", rich_help_panel=_PANEL_OPERATIONS)
+def previews_retry(
+    reason: str = typer.Option(..., "--reason", help="Why (required; kept as a reference in the audit log)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Queue failed previews of current versions again, at most 500 per call.
+
+    Safe to repeat. Calls `POST /api/admin/artifacts/previews/retry-failed`."""
+    resp = api_post(f"{_BASE}/previews/retry-failed", json={"reason": reason})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"requeued: {body.get('requeued')} · failed still waiting: {body.get('remaining')}")
 
 
 _TELEMETRY_BASE = f"{_BASE}/usage-telemetry"

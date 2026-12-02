@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { onDockOpen } from './dock'
 import { HandRequestStep, isHandRequestTool } from './HandRequestStep'
 
 const computer = (fields: object) => ({
@@ -50,12 +51,15 @@ describe('HandRequestStep', () => {
   })
 
   it('offers an enabled Take control that takes control and opens the dock', async () => {
+    const opened: string[] = []
+    const stop = onDockOpen((id) => opened.push(id))
     const calls = show(OPEN)
     const take = await screen.findByRole('button', { name: /take control/i })
     expect(take).toBeEnabled()
     await userEvent.click(take)
     await waitFor(() => expect(calls.some((call) => call.endsWith('/take-control'))).toBe(true))
-    await waitFor(() => expect(window.sessionStorage.getItem('agnes.computer-dock')).toBe('c1'))
+    await waitFor(() => expect(opened).toEqual(['c1']))
+    stop()
   })
 
   it('hides the actions once the owner took control', async () => {

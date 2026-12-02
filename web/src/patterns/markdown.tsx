@@ -1,5 +1,6 @@
 import { Markdown as DesignMarkdown } from '@keboola/design'
 import { useMemo, type ComponentProps, type ReactElement } from 'react'
+import { AppLink } from './AppLink'
 import { visit, type MdNode } from './prose'
 
 type BlockProps = ComponentProps<typeof DesignMarkdown.Block>
@@ -71,8 +72,31 @@ function SameOriginImage({
   return <img src={src} {...rest} />
 }
 
+type LinkProps = ComponentProps<'a'> & { node?: unknown }
+
+const isAbsoluteHttp = (href: string | undefined): href is string =>
+  href !== undefined && /^https?:\/\//.test(href)
+
+function MarkdownLink({ node: _node, href, target: _target, children, ...rest }: LinkProps) {
+  if (isAbsoluteHttp(href)) {
+    return (
+      <AppLink href={href} external {...rest}>
+        {children}
+      </AppLink>
+    )
+  }
+  return (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  )
+}
+
 function useSameOriginImages(components?: Components, remarkPlugins?: RemarkPlugins) {
-  const guarded = useMemo(() => ({ img: SameOriginImage, ...components }), [components])
+  const guarded = useMemo(
+    () => ({ img: SameOriginImage, a: MarkdownLink, ...components }),
+    [components],
+  )
   const plugins = useMemo(() => [...(remarkPlugins ?? []), remarkLinkedImages], [remarkPlugins])
   return { components: guarded, remarkPlugins: plugins }
 }

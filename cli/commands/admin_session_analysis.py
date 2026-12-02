@@ -137,7 +137,9 @@ def status(as_json: bool = typer.Option(False, "--json")):
     """Show whether session analysis runs, its schedule and how many sessions wait.
 
     Waiting counts sessions in the session store that have been quiet for 30
-    minutes and are not yet analysed at their latest revision. Server-only:
+    minutes and are not yet analysed at their latest revision. Skipped as
+    unchanged counts new revisions recorded in the last 7 days with no AI
+    call, because they render the same prompt as the analysed one. Server-only:
     the schedule, the analysed rows and the queue live on the server, so there
     is no local copy and no --scope. Text output ends with `source: server`.
     """
@@ -165,6 +167,11 @@ def status(as_json: bool = typer.Option(False, "--json")):
             typer.echo(f"Waiting: {waiting}, the oldest for {_waiting_since(data['oldest_waiting_at'])}")
         else:
             typer.echo(f"Waiting: {waiting}")
+        skipped = data.get("skipped_unchanged_7d")
+        if skipped is not None:
+            last_skip = data.get("last_skip_at")
+            suffix = f", the last at {_plain(last_skip)}" if skipped and last_skip else ""
+            typer.echo(f"Skipped as unchanged in 7 days: {skipped}{suffix}")
         typer.echo(f"Last run: {_plain(data.get('last_analyst_run') or 'never')}")
     typer.echo("source: server")
 
@@ -533,3 +540,249 @@ def findings_dismiss(
         or (data.get("node_id") or data.get("agent_id") or "")[:8]
     )
     typer.echo(f"Dismissed: {data['id'][:8]} {data['kind']} on {subject}")
+
+
+_SA_ROOT = "/api/admin/session-analysis"
+_RANGES = ("4w", "3m", "launch", "all")
+_SNAPSHOT_LIST_HINT = "Run `agnes admin session-analysis snapshots list` to see snapshot ids."
+
+snapshots_app = typer.Typer(
+    help="Save, list, compare and export dated session analysis snapshots.", no_args_is_help=True
+)
+session_analysis_app.add_typer(snapshots_app, name="snapshots")
+
+
+def _share(row: dict) -> str:
+    rate = _rate(row.get("success_rate"))
+    return f"{rate} (small sample)" if row.get("small_sample") and row.get("success_rate") is not None else rate
+
+
+def _day(value: object) -> str:
+    return _plain(value)[:10] or "—"
+
+
+def _launch_text(launch: dict) -> str:
+    source = {"admin_set": "set by an admin", "first_conversation": "first analysed conversation"}.get(
+        launch.get("source") or "", "no conversations yet"
+    )
+    return f"{_day(launch.get('date'))} ({source})"
+
+
+@session_analysis_app.command("history")
+def history(
+    range_: str = typer.Option(
+        "4w",
+        "--range",
+        help="4w (last four weeks), 3m (13 weeks), launch (since the launch date) or all (since the first analysed conversation).",
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the instance's success rate week by week, from launch onward.
+
+    Weeks with fewer conversations than the history's minimum are marked as a small sample.
+    Server-only: analysed conversations live on the server, so there is no local copy and no
+    --scope. Text output ends with `source: server`.
+    """
+    if range_ not in _RANGES:
+        typer.echo(f"--range must be one of {', '.join(_RANGES)}.", err=True)
+        raise typer.Exit(2)
+    resp = api_get(f"{_SA_ROOT}/history", params={"range": range_})
+    if resp.status_code != 200:
+        _fail(resp, "read the session analysis history")
+    data = resp.json()
+    if as_json:
+        _echo_json(data)
+        return
+    typer.echo(f"Launch: {_launch_text(data['launch'])}")
+    for week in data.get("weeks") or []:
+        typer.echo(
+            f"  {_day(week['since'])}  {week['conversations']} conversation{'' if week['conversations'] == 1 else 's'}, "
+            f"{week['people']} {'person' if week['people'] == 1 else 'people'}, {_share(week)} succeeded"
+        )
+    totals = data["totals"]
+    typer.echo(
+        f"Total: {totals['conversations']} conversations, {totals['people']} people, {_share(totals)} succeeded"
+    )
+    typer.echo("source: server")
+
+
+def _snapshot_fail(resp, what: str) -> None:
+    try:
+        detail = resp.json().get("detail")
+    except Exception:  # noqa: BLE001
+        detail = resp.text
+    message = detail.get("message") if isinstance(detail, dict) else detail
+    typer.echo(f"Failed to {what}: {_plain(message or resp.text)}", err=True)
+    if resp.status_code == 404 and not (isinstance(detail, dict) and detail.get("code", "").endswith("_disabled")):
+        typer.echo(_SNAPSHOT_LIST_HINT, err=True)
+    raise typer.Exit(1)
+
+
+def _snapshot_line(row: dict) -> str:
+    label = f"  {_plain(row['label'])}" if row.get("label") else ""
+    backdated = f"  back-dated, Themes of {_day(row['taken_at'])}" if row.get("backdated") else ""
+    return f"{row['id'][:8]}  as of {_day(row['as_of'])}{label}{backdated}"
+
+
+def _all_snapshots() -> list[dict]:
+    rows: list[dict] = []
+    offset: int | None = 0
+    while offset is not None:
+        resp = api_get(f"{_SA_ROOT}/snapshots", params={"limit": 200, "offset": offset})
+        if resp.status_code != 200:
+            _snapshot_fail(resp, "list snapshots")
+        page = resp.json()
+        rows.extend(page["snapshots"])
+        offset = page.get("next_offset")
+    return rows
+
+
+def _resolve_snapshot(ref: str) -> str:
+    if len(ref) >= 32:
+        return ref
+    matches = [row["id"] for row in _all_snapshots() if row["id"].startswith(ref)]
+    if len(matches) == 1:
+        return matches[0]
+    problem = "matches no snapshot" if not matches else f"matches {len(matches)} snapshots; give more characters"
+    typer.echo(f"Snapshot id prefix {ref!r} {problem}.", err=True)
+    typer.echo(_SNAPSHOT_LIST_HINT, err=True)
+    raise typer.Exit(1)
+
+
+@snapshots_app.command("list")
+def snapshots_list(as_json: bool = typer.Option(False, "--json")):
+    """List saved snapshots, newest first.
+
+    Server-only: snapshots are server app-state, so there is no local copy and no --scope.
+    Text output ends with `source: server`.
+    """
+    data = {"snapshots": _all_snapshots()}
+    if as_json:
+        _echo_json(data)
+        return
+    if not data["snapshots"]:
+        typer.echo("No snapshots yet. Take one with `agnes admin session-analysis snapshots take`.")
+    for row in data["snapshots"]:
+        typer.echo(_snapshot_line(row))
+    typer.echo("source: server")
+
+
+@snapshots_app.command("take")
+def snapshots_take(
+    label: Optional[str] = typer.Option(None, "--label", help="A name for the snapshot, such as 'Two months in'."),
+    as_of: Optional[str] = typer.Option(
+        None, "--as-of", help="Count conversations up to the end of this day (YYYY-MM-DD). A past day back-dates it."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Save a dated snapshot of adoption and success by Conversation Theme.
+
+    It counts conversations since the launch date and over the four weeks before the snapshot's
+    day. A back-dated snapshot counts old conversations under today's Themes, and says so.
+    """
+    body = {key: value for key, value in (("label", label), ("as_of", as_of)) if value}
+    resp = api_post(f"{_SA_ROOT}/snapshots", json=body, timeout=120.0)
+    if resp.status_code != 201:
+        _snapshot_fail(resp, "take the snapshot")
+    data = resp.json()
+    if as_json:
+        _echo_json(data)
+        return
+    adoption = data["payload"]["adoption"]
+    typer.echo(f"Saved {_snapshot_line(data)}")
+    typer.echo(
+        f"Since launch: {adoption['conversations']} conversations, {adoption['people']} people, "
+        f"{_share(adoption)} succeeded, {len(data['payload']['themes'])} Themes"
+    )
+
+
+def _counts(row: dict | None) -> str:
+    if not row:
+        return "—"
+    return f"{row['conversations']} conv, {row['people']} people, {_share(row)}"
+
+
+@snapshots_app.command("show")
+def snapshots_show(
+    snapshot: str = typer.Argument(..., help="Snapshot id, or a unique prefix of one."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show one snapshot: adoption and success by Theme.
+
+    Server-only: snapshots are server app-state, so there is no local copy and no --scope.
+    Text output ends with `source: server`.
+    """
+    resp = api_get(f"{_SA_ROOT}/snapshots/{_resolve_snapshot(snapshot)}")
+    if resp.status_code != 200:
+        _snapshot_fail(resp, "read the snapshot")
+    data = resp.json()
+    if as_json:
+        _echo_json(data)
+        return
+    payload = data["payload"]
+    typer.echo(_snapshot_line(data))
+    typer.echo(f"Launch: {_launch_text(payload['launch'])}")
+    typer.echo(f"Since launch: {_counts(payload['adoption'])}")
+    typer.echo(f"Last 4 weeks: {_counts(payload['recent'])}")
+    for row in payload["themes"]:
+        typer.echo(f"  {_plain(row['name']) or '(unnamed)'}: {_counts(row)}; last 4 weeks {_counts(row['recent'])}")
+    typer.echo("source: server")
+
+
+@snapshots_app.command("compare")
+def snapshots_compare(
+    before: str = typer.Argument(..., help="The earlier snapshot's id or prefix."),
+    after: str = typer.Argument(..., help="The later snapshot's id or prefix."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Compare two snapshots: adoption change, and each Theme as new, gone or in both.
+
+    Themes are matched by id: a renamed Theme stays one row under its later name, a merged or
+    retired one is gone, and one split off or discovered since is new.
+    Server-only: snapshots are server app-state, so there is no local copy and no --scope.
+    Text output ends with `source: server`.
+    """
+    params = {"before": _resolve_snapshot(before), "after": _resolve_snapshot(after)}
+    resp = api_get(f"{_SA_ROOT}/snapshots/compare", params=params)
+    if resp.status_code != 200:
+        _snapshot_fail(resp, "compare the snapshots")
+    data = resp.json()
+    if as_json:
+        _echo_json(data)
+        return
+    adoption = data["adoption"]
+    typer.echo(f"From {_snapshot_line(data['before'])}")
+    typer.echo(f"To   {_snapshot_line(data['after'])}")
+    typer.echo(
+        f"Adoption: {_counts(adoption['before'])} -> {_counts(adoption['after'])} "
+        f"({adoption['conversations_change']:+d} conversations, {adoption['people_change']:+d} people)"
+    )
+    for row in data["themes"]:
+        typer.echo(
+            f"  [{row['status']}] {_plain(row['name']) or '(unnamed)'}: {_counts(row['before'])} -> {_counts(row['after'])}"
+        )
+    typer.echo("source: server")
+
+
+@snapshots_app.command("export")
+def snapshots_export(
+    snapshot: str = typer.Argument(..., help="Snapshot id, or a unique prefix of one."),
+    fmt: str = typer.Option("markdown", "--format", help="markdown or csv."),
+    output: Optional[str] = typer.Option(None, "--output", "-o", help="Write to this file instead of stdout."),
+):
+    """Export one snapshot as a Markdown report or a CSV table (counts only).
+
+    Server-only: snapshots are server app-state, so there is no local copy and no --scope.
+    """
+    if fmt not in ("markdown", "csv"):
+        typer.echo("--format must be markdown or csv.", err=True)
+        raise typer.Exit(2)
+    resp = api_get(f"{_SA_ROOT}/snapshots/{_resolve_snapshot(snapshot)}/download", params={"format": fmt})
+    if resp.status_code != 200:
+        _snapshot_fail(resp, "export the snapshot")
+    if output:
+        with open(output, "w", encoding="utf-8", newline="") as handle:
+            handle.write(resp.text)
+        typer.echo(f"Wrote {output}", err=True)
+        return
+    typer.echo(resp.text, nl=False)

@@ -1,0 +1,4 @@
+expression Server = Snowflake.Databases("wh.example.com","WH")
+	lineageTag: 11111111-1111-1111-1111-111111111111
+
+expression Db = "ANALYTICS"

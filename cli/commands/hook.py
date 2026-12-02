@@ -131,3 +131,11 @@ def session_end(client: str = typer.Option(..., "--client", callback=_client_opt
         if isinstance(cwd, str) and cwd:
             argv += ["--workspace", cwd]
     _spawn_detached(argv)
+
+
+@hook_app.command("open-items")
+def open_items() -> None:
+    """Show one open item the answer touched, to the person only."""
+    from cli.lib.open_items import run_stop_hook
+
+    run_stop_hook()

@@ -115,7 +115,7 @@ def test_session_token_defaults_typ(fresh_db):
     assert payload.get("typ") == "session"
 
 
-def test_revoked_pat_is_rejected(fresh_db, monkeypatch):
+def test_revoked_pat_is_rejected_even_after_jwt_expiry(fresh_db):
     from fastapi.testclient import TestClient
     import hashlib, uuid
     from datetime import datetime, timezone, timedelta
@@ -132,17 +132,16 @@ def test_revoked_pat_is_rejected(fresh_db, monkeypatch):
         from tests.helpers.auth import grant_admin
         grant_admin(conn, uid)
         token_id = str(uuid.uuid4())
-        raw = "secretXX" + "a" * 32
+        expiry = datetime.now(timezone.utc) - timedelta(days=1)
+        jwt_token = create_access_token(
+            user_id=uid, email="u@t", token_id=token_id, typ="pat", expires_at=expiry
+        )
         AccessTokenRepository(conn).create(
             id=token_id, user_id=uid, name="ci",
-            token_hash=hashlib.sha256(raw.encode()).hexdigest(),
-            prefix=raw[:8],
-            expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+            token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+            prefix=jwt_token[:8],
+            expires_at=expiry,
         )
-        jwt_token = create_access_token(
-            user_id=uid, email="u@t", token_id=token_id, typ="pat",
-        )
-        # Revoke
         AccessTokenRepository(conn).revoke(token_id)
     finally:
         conn.close()
@@ -154,6 +153,7 @@ def test_revoked_pat_is_rejected(fresh_db, monkeypatch):
         headers={"Authorization": f"Bearer {jwt_token}", "Accept": "application/json"},
     )
     assert resp.status_code == 401
+    assert resp.json() == {"detail": "Token revoked", "reason": "pat_revoked"}
 
 
 def test_expired_pat_is_rejected_from_db(fresh_db):
@@ -174,17 +174,16 @@ def test_expired_pat_is_rejected_from_db(fresh_db):
         from tests.helpers.auth import grant_admin
         grant_admin(conn, uid)
         tid = str(uuid.uuid4())
-        # Past-dated expiry in DB
-        AccessTokenRepository(conn).create(
-            id=tid, user_id=uid, name="stale",
-            token_hash=hashlib.sha256(b"whatever").hexdigest(), prefix=tid.replace("-","")[:8],
-            expires_at=datetime.now(timezone.utc) - timedelta(days=1),
-        )
-        # JWT with much longer TTL so signature-level `exp` would pass
         pat = create_access_token(
             user_id=uid, email="u@t",
             token_id=tid, typ="pat",
             expires_delta=timedelta(days=365),
+        )
+        AccessTokenRepository(conn).create(
+            id=tid, user_id=uid, name="stale",
+            token_hash=hashlib.sha256(pat.encode()).hexdigest(),
+            prefix=pat[:8],
+            expires_at=datetime.now(timezone.utc) - timedelta(days=1),
         )
     finally:
         conn.close()
@@ -196,6 +195,7 @@ def test_expired_pat_is_rejected_from_db(fresh_db):
         headers={"Authorization": f"Bearer {pat}", "Accept": "application/json"},
     )
     assert resp.status_code == 401
+    assert resp.json() == {"detail": "Token expired", "reason": "pat_expired"}
 
 
 def test_create_pat_returns_raw_once(fresh_db):
@@ -724,3 +724,30 @@ class TestPATMalformedToken:
         finally:
             conn.close()
             close_system_db()
+
+
+
+def test_token_name_is_bounded_plain_text_and_not_blank(seeded_app):
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    refused = [
+        "x" * 201,
+        "invoice\u202egnp.exe",
+        "laptop\u2066admin\u2069",
+        "first line\nsecond line",
+        "tab\tname",
+        "\t\n",
+        "c1\u0085name",
+        "\nLaptop\t",
+    ]
+    at_bound = "\U0001f469\u200d\U0001f4bb " + "y" * 196
+
+    statuses = {name: client.post("/auth/tokens", json={"name": name}, headers=headers) for name in refused}
+    blank = client.post("/auth/tokens", json={"name": "\u200d\u200d "}, headers=headers)
+    accepted = client.post("/auth/tokens", json={"name": f"  {at_bound}  "}, headers=headers)
+
+    assert {name: resp.status_code for name, resp in statuses.items()} == dict.fromkeys(refused, 422)
+    assert all(isinstance(resp.json()["detail"], str) for resp in statuses.values())
+    assert blank.status_code == 400, blank.text
+    assert accepted.status_code == 201, accepted.text
+    assert [row["name"] for row in client.get("/auth/tokens", headers=headers).json()] == [at_bound]

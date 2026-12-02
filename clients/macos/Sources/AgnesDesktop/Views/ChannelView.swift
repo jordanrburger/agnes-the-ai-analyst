@@ -75,8 +75,10 @@ struct ChannelView: View {
 
   private var guardedLinks: OpenURLAction {
     let webUrl = account.webUrl
+    let router = app.artifactLinkRouter
     return OpenURLAction { url in
-      WebLinkOpener.openArtifact(url.absoluteString, readerURL: nil, webUrl: webUrl)
+      if router?(url) == true { return .handled }
+      return WebLinkOpener.openArtifact(url.absoluteString, readerURL: nil, webUrl: webUrl)
         ? .handled : .discarded
     }
   }

@@ -18,11 +18,12 @@ when a reader's client-side highlight needs a server-trusted fallback.
 
 from __future__ import annotations
 
+import functools
 import html as html_lib
 import json
-from html.parser import HTMLParser
 import re
 from dataclasses import dataclass
+from html.parser import HTMLParser
 
 __all__ = [
     "MAX_BODY_CHARS",
@@ -373,7 +374,6 @@ def text_of_html(html: str) -> str:
     return _normalize(unescaped)
 
 
-_JS_STRING_LITERAL_RE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`", re.DOTALL)
 _JS_ESCAPE_RE = re.compile(r"\\(u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])")
 _SCRIPT_OPEN_TAG_REST_RE = re.compile(r"(?:[^>\"']|\"[^\"]*\"|'[^']*')*>")
 _JS_SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0", "\n": "", "\r\n": ""}
@@ -413,12 +413,52 @@ def _script_bodies(html: str):
         pos = closer.end()
 
 
+def _literal_end(body: str, start: int, quote: str) -> int:
+    cursor = start + 1
+    close = -1
+    while True:
+        if close < cursor:
+            close = body.find(quote, cursor)
+            if close == -1:
+                return -1
+        escape = body.find("\\", cursor, close)
+        if quote != "`" and body.find("\n", cursor, close if escape == -1 else escape) != -1:
+            return -2
+        if escape == -1:
+            return close + 1
+        cursor = escape + 2
+
+
+def _literal_spans(body: str):
+    upcoming = {quote: body.find(quote) for quote in "\"'`"}
+    while True:
+        found = [at for at in upcoming.values() if at != -1]
+        if not found:
+            return
+        start = min(found)
+        quote = body[start]
+        end = _literal_end(body, start, quote)
+        if end == -1:
+            upcoming[quote] = -1
+            resume = start + 1
+        elif end == -2:
+            line_end = body.find("\n", start)
+            upcoming[quote] = body.find(quote, line_end)
+            resume = start + 1
+        else:
+            yield start, end
+            resume = end
+        for other, at in upcoming.items():
+            if at != -1 and at < resume:
+                upcoming[other] = body.find(other, resume)
+
+
 def script_literal_text(html: str) -> str:
     pieces: list[str] = []
     total = 0
     for body in _script_bodies(html or ""):
-        for literal in _JS_STRING_LITERAL_RE.finditer(body):
-            decoded = _join_surrogates(_JS_ESCAPE_RE.sub(_decode_js_escape, literal.group(0)[1:-1]))
+        for start, end in _literal_spans(body):
+            decoded = _join_surrogates(_JS_ESCAPE_RE.sub(_decode_js_escape, body[start + 1 : end - 1]))
             text = _normalize(html_lib.unescape(_replace_tags_with_space(decoded)))
             if not text:
                 continue
@@ -437,12 +477,23 @@ _VISIBLE_SKIPPED = frozenset({"script", "style", "noscript", "template", "title"
 _HEAD_TAGS = frozenset({"html", "head", "title", "meta", "link", "style", "script", "noscript", "base", "template"})
 
 
+def _data_value(name: str, value: str | None) -> str:
+    if not value or not name.startswith("data-"):
+        return ""
+    text = _normalize(_replace_tags_with_space(value))
+    if text.lower().startswith(("data:", "javascript:")) or text.startswith(("{", "[")) or "://" in text:
+        return ""
+    return text
+
+
 class _VisibleText(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, *, with_attributes: bool = False) -> None:
         super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
+        self.parts: list[str | tuple[str, ...]] = []
         self.depth = dict.fromkeys(_VISIBLE_SKIPPED, 0)
         self.in_head = False
+        self.with_attributes = with_attributes
+        self.attribute_chars = 0
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
         if tag == "head":
@@ -451,6 +502,16 @@ class _VisibleText(HTMLParser):
             self.in_head = False
         if tag in self.depth:
             self.depth[tag] += 1
+        if self.with_attributes and not self.in_head and not any(self.depth.values()):
+            self._add_attributes(attrs)
+
+    def _add_attributes(self, attrs: list) -> None:
+        if self.attribute_chars >= MAX_SCRIPT_TEXT_CHARS:
+            return
+        values = tuple(text for text in (_data_value(name, value) for name, value in attrs) if text)
+        if values:
+            self.parts.append(values)
+            self.attribute_chars += sum(len(text) for text in values)
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "head":
@@ -472,11 +533,226 @@ def visible_text_of_html(html: str) -> str:
     parser = _VisibleText()
     parser.feed(html)
     parser.close()
-    return _normalize("".join(parser.parts))
+    return _normalize("".join(part for part in parser.parts if isinstance(part, str)))
+
+
+_CACHED_HTML_CHARS = 2_000_000
+
+
+@dataclass(frozen=True)
+class _AnchorIndex:
+    texts: tuple[str, ...]
+    base: str
+    slots: tuple[tuple[int, tuple[str, ...]], ...]
+    slots_by_value: dict[str, tuple[int, ...]]
+
+
+def _build_anchor_index(html: str) -> _AnchorIndex:
+    parser = _VisibleText(with_attributes=True)
+    parser.feed(html)
+    parser.close()
+    pieces: list[str] = []
+    slots: list[tuple[int, tuple[str, ...]]] = []
+    offset = 0
+    for part in parser.parts:
+        if isinstance(part, str):
+            piece = _squash(part)
+            pieces.append(piece)
+            offset += len(piece)
+            continue
+        values = tuple(dict.fromkeys(value for value in (_squash(text) for text in part) if value))
+        if values:
+            slots.append((offset, values))
+    visible = "".join(pieces)
+    scripts = _squash(script_literal_text(html))
+    slots_by_value: dict[str, list[int]] = {}
+    for index, (_, values) in enumerate(slots):
+        for value in values:
+            slots_by_value.setdefault(value, []).append(index)
+    return _AnchorIndex(
+        texts=(visible, _squash(text_of_html(html)) + scripts),
+        base=visible + scripts,
+        slots=tuple(slots),
+        slots_by_value={value: tuple(indexes) for value, indexes in slots_by_value.items()},
+    )
+
+
+_cached_anchor_index = functools.lru_cache(maxsize=8)(_build_anchor_index)
+
+
+def _anchor_index(html: str) -> _AnchorIndex:
+    html = html or ""
+    if len(html) > _CACHED_HTML_CHARS:
+        return _build_anchor_index(html)
+    return _cached_anchor_index(html)
+
+
+def _occurrence_mask(needle: str, value: str) -> int:
+    mask = 0
+    at = needle.find(value)
+    while at != -1:
+        mask |= 1 << at
+        at = needle.find(value, at + 1)
+    return mask
+
+
+def _bits(mask: int):
+    while mask:
+        low = mask & -mask
+        yield low.bit_length() - 1
+        mask ^= low
+
+
+class _QuoteMatcher:
+    def __init__(self, index: _AnchorIndex, needle: str) -> None:
+        self.index = index
+        self.needle = needle
+        self.starts: dict[str, int] = {}
+        self.ends: dict[str, int] = {}
+        self.after_char: dict[str, int] = {}
+
+    def occurrences(self, value: str) -> int:
+        mask = self.starts.get(value)
+        if mask is None:
+            mask = self.starts[value] = _occurrence_mask(self.needle, value)
+        return mask
+
+    def ending_in(self, value: str) -> int:
+        mask = self.ends.get(value)
+        if mask is None:
+            needle, mask = self.needle, 0
+            at = needle.find(value[0], max(1, len(needle) - len(value) + 1))
+            while at != -1:
+                if value.startswith(needle[at:]):
+                    mask |= 1 << at
+                at = needle.find(value[0], at + 1)
+            self.ends[value] = mask
+        return mask
+
+    def preceded_by(self, char: str) -> int:
+        mask = self.after_char.get(char)
+        if mask is None:
+            mask = 0
+            for at, current in enumerate(self.needle[:-1]):
+                if current == char:
+                    mask |= 1 << (at + 1)
+            self.after_char[char] = mask
+        return mask
+
+    def through_text(self, frontier: int, cursor: int, length: int) -> tuple[int, bool]:
+        if not length:
+            return frontier, False
+        needle, base = self.needle, self.index.base
+        reached = 0
+        for at in _bits(frontier):
+            if len(needle) - at <= length:
+                if base.startswith(needle[at:], cursor):
+                    return 0, True
+            elif base.startswith(needle[at : at + length], cursor):
+                reached |= 1 << (at + length)
+        return reached, False
+
+    def entering(self, offset: int, values: tuple[str, ...]) -> int:
+        needle, base = self.needle, self.index.base
+        seeds = 0
+        for value in values:
+            mask = self.occurrences(value)
+            seeds |= mask & 1
+            if offset and mask:
+                for at in _bits(mask & self.preceded_by(base[offset - 1])):
+                    if at <= offset and base.startswith(needle[:at], offset - at):
+                        seeds |= 1 << at
+        return seeds
+
+    def matches(self, suffix_starts: dict[str, int], candidates: list[int]) -> bool:
+        slots, base, done = self.index.slots, self.index.base, 1 << len(self.needle)
+        frontier, cursor, position = 0, 0, 0
+        slot = candidates[0]
+        while True:
+            if slot == len(slots):
+                return self.through_text(frontier, cursor, len(base) - cursor)[1]
+            offset, values = slots[slot]
+            frontier, matched = self.through_text(frontier, cursor, offset - cursor)
+            if matched:
+                return True
+            cursor = offset
+            frontier |= self.entering(offset, values)
+            consumed = 0
+            for value in values:
+                if frontier & self.ending_in(value):
+                    return True
+                consumed |= (frontier & self.occurrences(value)) << len(value)
+                consumed |= suffix_starts.get(value, 0)
+            frontier |= consumed
+            if frontier & done:
+                return True
+            if frontier:
+                slot += 1
+                continue
+            while position < len(candidates) and candidates[position] <= slot:
+                position += 1
+            if position == len(candidates):
+                return False
+            slot = candidates[position]
+
+
+def _matches_with_attributes(index: _AnchorIndex, needle: str) -> bool:
+    suffix_starts: dict[str, int] = {}
+    candidates: set[int] = set()
+    for value, slot_indexes in index.slots_by_value.items():
+        if needle in value:
+            return True
+        starts = 0
+        at = value.find(needle[0], max(1, len(value) - len(needle) + 1))
+        while at != -1:
+            if needle.startswith(value[at:]):
+                starts |= 1 << (len(value) - at)
+            at = value.find(needle[0], at + 1)
+        if starts:
+            suffix_starts[value] = starts
+        if starts or value in needle:
+            candidates.update(slot_indexes)
+    if not candidates:
+        return False
+    return _QuoteMatcher(index, needle).matches(suffix_starts, sorted(candidates))
+
+
+def quote_anchorable(selector: Selector, html: str) -> bool:
+    needle = _squash(selector.exact)
+    if not needle:
+        return False
+    index = _anchor_index(html)
+    return any(needle in text for text in index.texts) or _matches_with_attributes(index, needle)
+
+
+def resolve_anchors(selectors: dict[str, Selector], html: str) -> dict[str, str]:
+    index = _anchor_index(html)
+    states = dict.fromkeys(selectors, "missing")
+    pending = dict(selectors)
+    for text in index.texts:
+        for key, selector in list(pending.items()):
+            state = locate(selector, text, squashed=True)
+            if state == "found":
+                del pending[key]
+            if state != "missing" and states[key] == "missing" or state == "found":
+                states[key] = state
+    for key, selector in pending.items():
+        needle = _squash(selector.exact)
+        if needle and _matches_with_attributes(index, needle):
+            states[key] = "found"
+    return states
+
+
+_SQUASH_CHUNK_CHARS = 1 << 20
 
 
 def _squash(value: str) -> str:
-    return "".join((value or "").split())
+    value = value or ""
+    if len(value) <= _SQUASH_CHUNK_CHARS:
+        return "".join(value.split())
+    return "".join(
+        "".join(value[at : at + _SQUASH_CHUNK_CHARS].split()) for at in range(0, len(value), _SQUASH_CHUNK_CHARS)
+    )
 
 
 def anchor_present(selector: Selector, text: str) -> bool:
@@ -533,7 +809,3 @@ def locate(selector: Selector, text: str, *, squashed: bool = False) -> str:
     ]
     best = max(scores)
     return "found" if best > 0 and scores.count(best) == 1 else "ambiguous"
-
-
-def squash_text(text: str) -> str:
-    return _squash(text)

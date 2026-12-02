@@ -1,6 +1,9 @@
+import { foldText } from '../../patterns/quickFilter'
 import type { StatusTone } from '../../patterns/statusWords'
 import { plainDescription } from '../data-apps-index/columns'
+import { HOSTED, LINKED } from '../data-apps-index/state'
 import type { DataAppRow } from '../data-apps-index/types'
+import { isIsolatedOrigin } from '../data-app-view/model'
 import type { Place, Sort } from './state'
 import type { ArtifactRowData } from './types'
 import type { TagCount } from './TagsField'
@@ -11,8 +14,7 @@ export const APP = 'App'
 export const KINDS = [PAGE, SPACE, APP] as const
 export const LEGACY_KINDS: Record<string, string> = { Page: PAGE }
 export const NOT_PUBLISHED = 'Not published yet'
-export const HOSTED = 'Hosted'
-export const LINKED = 'Linked'
+export { HOSTED, LINKED }
 export const HOSTING = [HOSTED, LINKED] as const
 export const APP_STATES = ['Running', 'Sleeping', 'Publishing', 'Stopped', 'Failed', NOT_PUBLISHED]
 export const KIND_HINTS = {
@@ -21,15 +23,45 @@ export const KIND_HINTS = {
   [APP]: 'App: a tool you use, like a planner, form or explorer.',
 } as const
 
-const APP_PREFIX = 'app:'
+export const APP_PREFIX = 'app:'
 const ACCESS = { private: 'only_owner', shared: 'selected', workspace: 'everyone' } as const
 
 export function kindOf(row: ArtifactRowData): typeof PAGE | typeof SPACE | typeof APP {
   return row.app ? APP : row.is_space ? SPACE : PAGE
 }
 
-export function appDetailsHref(app: DataAppRow): string {
+export function appDetailsHref(app: Pick<DataAppRow, 'slug'>): string {
   return `/apps/detail/${encodeURIComponent(app.slug)}`
+}
+
+export function needsStandaloneOpen(
+  app: Pick<DataAppRow, 'reachable' | 'url' | 'my_role'> & { trashed_at?: string | null },
+): boolean {
+  return canOpenApp(app) && !isIsolatedOrigin(app.url) && app.my_role !== 'owner'
+}
+
+export function appSettingsInAgnesHref(
+  app: Pick<DataAppRow, 'slug' | 'kind' | 'reachable' | 'url' | 'my_role'> & {
+    is_draft?: boolean | null
+    trashed_at?: string | null
+  },
+  inAgnes: boolean,
+  hash?: string,
+): string | null {
+  const open = app.trashed_at ? null : appOpenHref(app, inAgnes)
+  return open && (!hash || hash === 'labels') ? `${open}?settings=about` : null
+}
+
+export function appOpenHref(
+  app: Pick<DataAppRow, 'slug' | 'kind' | 'reachable' | 'url' | 'my_role'> & {
+    is_draft?: boolean | null
+    trashed_at?: string | null
+  },
+  inAgnes: boolean,
+): string | null {
+  return inAgnes && app.kind !== 'linked' && !app.is_draft && !needsStandaloneOpen(app)
+    ? `/apps/view/${encodeURIComponent(app.slug)}`
+    : null
 }
 
 type AppLike = Pick<DataAppRow, 'kind' | 'state'> & { trashed_at?: string | null }
@@ -81,16 +113,13 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
     owner_user_id: app.owner_user_id,
     owner_email: app.owner_email,
     owner_name: app.owner_name ?? null,
-    head_summary: isUnpublished(app)
-      ? NOT_PUBLISHED
-      : app.name
-        ? plainDescription(app.effective_description) || null
-        : null,
+    head_summary: app.name ? plainDescription(app.effective_description) || null : null,
     created_at: app.created_at,
     updated_at: app.last_deploy_at ?? app.updated_at,
     opens_total: app.opens_total ?? null,
     opens_unique: app.opens_unique ?? null,
     cover_url: app.cover_url ?? null,
+    cover_source: app.cover_source ?? null,
     ...(app.trashed_at ? { status: 'trashed' as const } : {}),
     access_label: app.visibility ? ACCESS[app.visibility] : null,
     my_tags: app.my_labels ?? null,
@@ -106,21 +135,30 @@ export function appInPlace(place: Place, app: DataAppRow, me: string | null): bo
   return place === 'all' || place === 'instance'
 }
 
+export function appSearchText(app: DataAppRow): string[] {
+  return [
+    app.name,
+    app.slug,
+    app.effective_description,
+    app.owner_email,
+    app.service_account?.name ?? '',
+  ]
+}
+
 export function appMatches(app: DataAppRow, q: string | undefined): boolean {
   if (!q) return true
-  const haystack = [app.name, app.slug, app.effective_description, app.owner_email]
+  const haystack = appSearchText(app)
     .map((part) => part ?? '')
     .join(' ')
-    .toLowerCase()
-  return q
-    .toLowerCase()
+  const folded = foldText(haystack)
+  return foldText(q)
     .split(/\s+/)
     .filter(Boolean)
-    .every((term) => haystack.includes(term))
+    .every((term) => folded.includes(term))
 }
 
 function titleHasEvery(row: ArtifactRowData, terms: readonly string[]): boolean {
-  const title = (row.title ?? '').toLowerCase()
+  const title = foldText(row.title ?? '')
   return terms.every((term) => title.includes(term))
 }
 
@@ -133,7 +171,9 @@ export function mergeRows(
   if (apps.length === 0) return [...pages]
   if (sort === 'relevance') {
     const all = [...pages, ...apps]
-    const terms = (q ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+    const terms = foldText(q ?? '')
+      .split(/\s+/)
+      .filter(Boolean)
     if (terms.length === 0) return all
     return [
       ...all.filter((row) => titleHasEvery(row, terms)),

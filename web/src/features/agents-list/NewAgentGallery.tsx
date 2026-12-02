@@ -10,6 +10,7 @@ import {
   ListSearch,
   OverflowMenu,
   QUICK_FILTER_THRESHOLD,
+  LoadFailed,
   StateView,
   useFacetMenu,
   type FacetSelection,
@@ -18,7 +19,7 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { DialogShell } from '../../patterns/DialogShell'
 import { ListRow } from '../../patterns/ListRow'
 import { appliedCount } from '../../patterns/facets'
-import { BLANK_AGENT_HREF } from './AgentsWelcome'
+import { blankAgentHref } from './AgentsWelcome'
 import type { AgentsListApi } from './api'
 import { writeBuilderBrief } from './builderBrief'
 import {
@@ -139,7 +140,7 @@ function TemplateDetailBody({
       {detail.data ? (
         <TemplatePreview template={detail.data} compact={!withHead} />
       ) : detail.isError ? (
-        <StateView state="failed" message="Could not load the rest of this template." />
+        <LoadFailed what="this template" query={detail} />
       ) : (
         <StateView state="loading" message="Loading the template…" />
       )}
@@ -203,7 +204,7 @@ export function NewAgentGallery({
     e.preventDefault()
     if (!brief.trim()) return
     writeBuilderBrief(brief)
-    window.location.assign(BLANK_AGENT_HREF)
+    window.location.assign(blankAgentHref())
   }
 
   const move = (event: KeyboardEvent, index: number) => {
@@ -365,7 +366,7 @@ export function NewAgentGallery({
             Cancel
           </Button>
           <Button asChild variant="secondary">
-            <AppLink href={BLANK_AGENT_HREF}>Start blank</AppLink>
+            <AppLink href={blankAgentHref()}>Start blank</AppLink>
           </Button>
           {primary}
         </>

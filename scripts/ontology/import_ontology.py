@@ -59,6 +59,7 @@ if str(_REPO_ROOT) not in sys.path:
 from src.semantic.document_validation import SPEC_VERSION, validate_document  # noqa: E402
 from src.sql_ident import quote_ident  # noqa: E402
 from src.facts.match_keys import identity_role  # noqa: E402
+from src.facts.ontology_attrs import VOCAB_REF_KEY, resolve_vocabulary_refs  # noqa: E402
 
 _AGNES_VENDOR = "AGNES"
 
@@ -108,6 +109,8 @@ class TranslationReport:
     self_relationships: list = field(default_factory=list)
     wildcard_relationships: list = field(default_factory=list)
     glossary_terms: list = field(default_factory=list)
+    vocabulary_refs: list = field(default_factory=list)
+    unresolved_vocabulary_refs: list = field(default_factory=list)
 
     def render(self) -> str:
         lines = [
@@ -143,6 +146,19 @@ class TranslationReport:
             lines.append("  Synonyms translated into glossary entries:")
             for term in self.glossary_terms:
                 lines.append(f"    - {term}")
+        if self.vocabulary_refs:
+            lines.append("")
+            lines.append("  Attribute vocabulary references resolved to allowed values:")
+            for note in self.vocabulary_refs:
+                lines.append(f"    - {note}")
+        if self.unresolved_vocabulary_refs:
+            lines.append("")
+            lines.append(
+                "  Attribute vocabulary references with no list of values under controlled_vocabularies -- "
+                "left without allowed values, ADD the list or fix the name:"
+            )
+            for note in self.unresolved_vocabulary_refs:
+                lines.append(f"    - {note}")
         return "\n".join(lines)
 
 
@@ -193,6 +209,9 @@ def _compose_field(attr_name: str, attr_spec: dict[str, Any]) -> dict[str, Any]:
     out = dict()
     out["name"] = attr_name
     out["expression"] = _pass_through_expression(attr_name)
+    description = attr_spec.get("description")
+    if description and str(description).strip():
+        out["description"] = str(description).strip()
 
     raw_type = attr_spec.get("type")
     datatype = _DATATYPE_MAP.get(str(raw_type).strip().lower()) if raw_type else None
@@ -204,8 +223,12 @@ def _compose_field(attr_name: str, attr_spec: dict[str, Any]) -> dict[str, Any]:
         extension["ontology_type"] = raw_type
     if attr_spec.get("required"):
         extension["required"] = True
+    if attr_spec.get("list") is True:
+        extension["list"] = True
     if "enum" in attr_spec:
         extension["enum"] = list(attr_spec["enum"])
+    if attr_spec.get(VOCAB_REF_KEY):
+        extension[VOCAB_REF_KEY] = str(attr_spec[VOCAB_REF_KEY])
     role = identity_role(attr_spec.get("identity"))
     if role:
         extension["identity"] = role
@@ -323,6 +346,7 @@ def translate_ontology(ontology: dict[str, Any]) -> tuple[str, TranslationReport
     contract every semantic-source adapter follows
     (src/semantic/adapters/__init__.py)."""
     report = TranslationReport()
+    ontology, report.vocabulary_refs, report.unresolved_vocabulary_refs = resolve_vocabulary_refs(ontology)
 
     node_types = ontology.get("node_types") or dict()
     edge_types = ontology.get("edge_types") or dict()

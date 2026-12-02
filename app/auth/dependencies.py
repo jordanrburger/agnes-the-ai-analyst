@@ -8,10 +8,10 @@ from this module and ``_get_db``, which both come from here.
 import json
 import logging
 import os
-from typing import Any, Optional
+from typing import Any
 
 import duckdb
-from fastapi import Depends, HTTPException, Header, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 
 from app.auth.jwt import verify_token, verify_token_allow_expired
 from src.auth_error_literals import AUTH_DETAIL_BY_REASON, MISSING_AUTH_HEADER_DETAIL
@@ -39,7 +39,7 @@ _LOCAL_DEV_GROUPS_CACHE: tuple[str, list[dict]] | None = None
 _AUTH_DETAIL_BY_REASON = AUTH_DETAIL_BY_REASON
 
 
-def bearer_token(authorization: str) -> Optional[str]:
+def bearer_token(authorization: str) -> str | None:
     if authorization[:7].lower() != "bearer ":
         return None
     return authorization[7:] or None
@@ -59,6 +59,12 @@ def auth_detail_for_reason(reason: str | None) -> str:
     or expired token".
     """
     return _AUTH_DETAIL_BY_REASON.get(reason or "", "Invalid or expired token")
+
+
+class CredentialRefusal(HTTPException):
+    def __init__(self, reason: str) -> None:
+        super().__init__(status_code=status.HTTP_401_UNAUTHORIZED, detail=auth_detail_for_reason(reason))
+        self.reason = reason
 
 
 # X-StorageApi-Token header rejections → 401 detail. Reasons come from
@@ -162,7 +168,7 @@ def _get_db():
         conn.close()
 
 
-def _client_ip(request: Optional[Request]) -> Optional[str]:
+def _client_ip(request: Request | None) -> str | None:
     """Return the request's client IP (security audit F9).
 
     Delegates to :func:`app.auth.client_ip.trusted_client_ip`, which trusts only
@@ -176,7 +182,7 @@ def _client_ip(request: Optional[Request]) -> Optional[str]:
     return trusted_client_ip(request)
 
 
-def _get_local_dev_user(conn: Optional[duckdb.DuckDBPyConnection] = None) -> Optional[dict]:
+def _get_local_dev_user(conn: duckdb.DuckDBPyConnection | None = None) -> dict | None:
     """Return the seeded dev user when LOCAL_DEV_MODE is on, else None.
 
     ``conn`` retained for signature compat; ignored — uses the factory.
@@ -215,7 +221,7 @@ def _get_local_dev_user(conn: Optional[duckdb.DuckDBPyConnection] = None) -> Opt
     return user
 
 
-def _stash_chat_session_id_from_token(request: Optional[Request], token: str) -> None:
+def _stash_chat_session_id_from_token(request: Request | None, token: str) -> None:
     """Decode ``token`` and, if it carries ``scope=chat`` plus a
     ``chat_session_id`` claim, stash that claim on ``request.state``.
 
@@ -245,7 +251,20 @@ def _stash_chat_session_id_from_token(request: Optional[Request], token: str) ->
         pass
 
 
-def _stash_user(request: Optional[Request], user: dict) -> dict:
+def _stash_dev_bearer_session(request: Request | None, authorization: str | None) -> None:
+    token = bearer_token(authorization) if authorization else None
+    if request is None or not token:
+        return
+    try:
+        payload = verify_token(token) or {}
+    except Exception:
+        return
+    session_id = payload.get("chat_session_id")
+    if isinstance(session_id, str) and session_id:
+        request.state.chat_session_id = session_id
+
+
+def _stash_user(request: Request | None, user: dict) -> dict:
     """Park the resolved user on ``request.state.user``.
 
     Read by response-phase middleware (e.g. the unhandled-exception handler
@@ -259,8 +278,7 @@ def _stash_user(request: Optional[Request], user: dict) -> dict:
     Authorization/cookie token path all return through here) — so this is
     "the shared get_current_user return path" the F0 audit-context contract
     means by "stamp audit identity after user resolution, one place, every
-    authenticated request" (a restricted principal — SessionPrincipal /
-    AgentPrincipal — returns directly from ``get_current_user`` without
+    authenticated request" (a restricted principal — AgentPrincipal — returns directly from ``get_current_user`` without
     going through here, since it's a frozen dataclass this function's
     ``request.state.user = user`` assignment would reject anyway).
     """
@@ -284,7 +302,10 @@ def _stash_user(request: Optional[Request], user: dict) -> dict:
         # (e.g. an MCP session's own context setup) must survive the
         # generic web/cli/scheduler classification below.
         if auto_client_kind() in (None, "web"):
-            set_client_kind(client_kind_from_user(user))
+            kind = client_kind_from_user(user)
+            if kind == "cli" and request is not None and request.headers.get("x-agnes-client") == "mcp":
+                kind = "mcp"
+            set_client_kind(kind)
     except Exception:
         pass
     if request is not None:
@@ -297,7 +318,7 @@ def _stash_user(request: Optional[Request], user: dict) -> dict:
 
 def get_current_user(
     request: Request = None,
-    authorization: Optional[str] = Header(None),
+    authorization: str | None = Header(None),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """Extract and validate JWT from Authorization header or cookie. Returns user dict.
@@ -334,6 +355,7 @@ def get_current_user(
             from app.auth.pat_resolver import _stash_payload
 
             _stash_payload(request, {"typ": "session"})
+            _stash_dev_bearer_session(request, authorization)
             return _stash_user(request, user)
         # Fall through to normal auth if seed missing — surfaces the bug
         # instead of hiding it.
@@ -450,13 +472,10 @@ def get_current_user(
         # in app/api/query.py can charge the per-session budget bucket.
         _stash_chat_session_id_from_token(request, token)
         return _stash_user(request, user)
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail=auth_detail_for_reason(reason),
-    )
+    raise CredentialRefusal(reason if reason in _AUTH_DETAIL_BY_REASON else "invalid_token")
 
 
-def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> Optional[dict]:
+def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> dict | None:
     """The TARGET's user row when this request is a live read-only view-as,
     else ``None`` (the caller keeps their own identity).
 
@@ -558,9 +577,9 @@ def _attach_admin_flag(user: dict, conn: duckdb.DuckDBPyConnection) -> None:
 
 def get_optional_user(
     request: Request = None,
-    authorization: Optional[str] = Header(None),
+    authorization: str | None = Header(None),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-) -> Optional[dict]:
+) -> dict | None:
     """Like get_current_user but returns None instead of 401 if no token.
 
     Plain ``def`` (not ``async def``) so FastAPI offloads it to the anyio
@@ -573,7 +592,7 @@ def get_optional_user(
         return None
 
 
-_CHAT_SESSION_TOKEN_TYPES = frozenset({"co_session", "agent_session"})
+_CHAT_SESSION_TOKEN_TYPES = frozenset({"agent_session"})
 
 
 def _request_credential(request: Request) -> tuple[str | None, dict]:
@@ -603,7 +622,7 @@ def request_credential_token(request: Request) -> str | None:
     return token
 
 
-def non_interactive_credential_kind(request: Request) -> Optional[str]:
+def non_interactive_credential_kind(request: Request) -> str | None:
     """Name the non-interactive credential kind on ``request``, or None.
 
     Returns a short noun phrase — ``"a Storage API token"``, ``"a service
@@ -613,8 +632,7 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
     session JWT) or no credential at all.
 
     A chat-session credential is any JWT minted for a chat sandbox: the
-    broker's replay identity (``scope="chat"``, or ``typ`` ``co_session`` /
-    ``agent_session``) and the per-user runner token. It is a session JWT by
+    broker's replay identity (``scope="chat"``, or ``typ`` ``agent_session``) and the per-user runner token. It is a session JWT by
     shape, but the sandbox's agent drives it, not a person.
 
     This is the single definition of the rule ``require_session_token``
@@ -642,11 +660,11 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
     return _non_interactive_token_kind(token, payload)
 
 
-def non_interactive_token_kind(token: str) -> Optional[str]:
+def non_interactive_token_kind(token: str) -> str | None:
     return _non_interactive_token_kind(token, verify_token_allow_expired(token) or {})
 
 
-def _non_interactive_token_kind(token: Optional[str], payload: dict) -> Optional[str]:
+def _non_interactive_token_kind(token: str | None, payload: dict) -> str | None:
     if token:
         from app.auth.scheduler_token import is_scheduler_token
 
@@ -679,7 +697,7 @@ def refuse_driving_another_session(request: Request, user: Any, session_id: str)
         )
 
 
-def revocable_credential_id(request: Request) -> Optional[str]:
+def revocable_credential_id(request: Request) -> str | None:
     """Id of the revocable credential authenticating ``request``, or None.
 
     Returns the ``jti`` of a PAT-like token (``typ`` in
@@ -735,7 +753,30 @@ def is_agent_surface_credential(request: Request) -> bool:
     return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") in ("chat", "mcp-oauth"))
 
 
+def is_chat_admin_principal_credential(request: Request) -> bool:
+    from app.auth.admin_gate import ADMIN_CHANGE_CLAIM
+
+    _token, payload = _request_credential(request)
+    return bool(
+        payload.get("scope") == "chat" and (payload.get("admin_gate_closed") is True or ADMIN_CHANGE_CLAIM in payload)
+    )
+
+
+def _route_accepts_admin_change(request: Request) -> bool:
+    app = request.scope.get("app")
+    if app is None:
+        return False
+    from app.auth.admin_routes import classify
+
+    return classify(app, request.method, request.url.path).kind in ("admin", "admin_on_refusal")
+
+
 def refuse_agent_surface_credential(request: Request) -> None:
+    from app.auth.admin_gate import verified_admin_change
+
+    _token, payload = _request_credential(request)
+    if verified_admin_change(request, payload, bound=True) is not None and _route_accepts_admin_change(request):
+        return
     if is_agent_surface_credential(request):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -802,7 +843,8 @@ _STACK_SURFACE_MESSAGE = (
     "This action needs an interactive session or your own full-surface personal token. "
     "The token `agnes auth login` stores is stack-surface. Create a full-surface token on your profile's "
     "tokens page in the web UI and load it with `agnes auth import-token`. That makes this CLI credential "
-    "able to control spending: never put it in a sandbox or chat."
+    "able to control spending: never put it in a sandbox or chat. An admin can instead run `agnes auth elevate` "
+    "for one hour of full access."
 )
 
 
@@ -823,7 +865,10 @@ def _surface_refusal(surface: str, payload: dict) -> dict:
     return _credential_refusal("sandbox_credential_not_allowed", _SANDBOX_CREDENTIAL_MESSAGE)
 
 
-def require_session_or_user_pat(*, allow_stack_surface: bool = False):
+_OWN_SIGN_IN_PAT_SCOPES = frozenset({"cli-login", "general"})
+
+
+def require_session_or_user_pat(*, allow_stack_surface: bool = False, stack_surface_login_token_only: bool = False):
     """Factory for a dependency like ``require_session_token``, but ALSO
     accepting a user PAT (``typ="pat"``).
 
@@ -854,7 +899,7 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
 
     Still rejects, fail-closed, regardless of ``allow_stack_surface``:
 
-    1. **Every restricted principal** (``SessionPrincipal`` / ``AgentPrincipal``,
+    1. **Every restricted principal** (``AgentPrincipal``,
        ``PRINCIPAL_TYPES``) — neither carries a single owner identity these
        owner-scoped reads can run against, and an ``AgentPrincipal`` is the
        sandbox's own narrowed credential, which must never drive the
@@ -939,6 +984,8 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
             surface = user.get("credential_surface")
             if surface is not None and surface != "all":
                 qualifies = allow_stack_surface and surface == "stack"
+                if qualifies and stack_surface_login_token_only:
+                    qualifies = payload.get("typ") == "pat" and payload.get("scope") in _OWN_SIGN_IN_PAT_SCOPES
                 if not qualifies:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
@@ -1012,6 +1059,25 @@ def require_person_credential(request: Request, user: dict = Depends(get_current
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This endpoint requires a signed-in person's session or their own personal access token",
+        )
+    return user
+
+
+def require_person_or_their_agent_surface(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.service_accounts import is_person
+
+    payload = getattr(request.state, "token_payload", None) or {}
+    agent_surface = payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") in ("chat", "mcp-oauth")
+    acting_directly = is_person_token_payload(payload) or agent_surface
+    if isinstance(user, PRINCIPAL_TYPES) or not is_person(user) or not acting_directly:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_credential_refusal(
+                "person_credential_required",
+                "This action is reserved for a person: in the web UI, with their own token, or in their own chat. "
+                "An agent that runs with its own narrowed scope cannot do it.",
+            ),
         )
     return user
 

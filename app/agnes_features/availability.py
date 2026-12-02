@@ -131,6 +131,7 @@ RESOLVERS: dict[str, Resolver] = {
     "access_policies": _switch("access_policies"),
     "extraction_facts": _switch("extraction_facts"),
     "claude_http_mcp": _switch("claude_http_mcp"),
+    "mcp_connector_ui": _switch("mcp_connector_ui"),
     "session_analysis": _switch("session_analysis"),
 }
 CAPABILITY_KEYS = frozenset(RESOLVERS)

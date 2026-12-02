@@ -1,0 +1,23 @@
+{
+  "apply": [
+    "0577_worker_load_minutes",
+    "0578_identity_admin_notified",
+    "0579_usage_events_time_idx",
+    "0580_workflow_test_snapshots",
+    "0581_workflow_prune_indexes",
+    "0582_service_problem_posts",
+    "0583_tool_admin_read_only",
+    "0584_usage_lookup_idx",
+    "0585_claim_values",
+    "0586_session_analysis_snapshots",
+    "0587_people_section",
+    "0588_agent_units_capabilities",
+    "0589_directory_sync",
+    "0590_agent_contact_backup_only",
+    "0591_users_lower_email_index",
+    "0592_capability_evidence_asks",
+    "0593_directory_names",
+    "0594_certified_query_inputs"
+  ],
+  "stamp": "0595_session_classification"
+}

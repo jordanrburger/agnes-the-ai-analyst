@@ -114,6 +114,8 @@ html.agnes-presenting.agnes-present-scroll body {
 }
 .agnes-present-chrome[hidden] { display: none; }
 .agnes-present-chrome button {
+  flex-shrink: 0;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -136,6 +138,12 @@ html.agnes-presenting.agnes-present-scroll body {
 .agnes-present-chrome button:focus-visible { outline: 2px solid var(--agnes-present-focus); outline-offset: 1px; }
 .agnes-present-counter { min-width: 52px; text-align: center; color: var(--agnes-present-muted); font-variant-numeric: tabular-nums; }
 .agnes-present-spacer { width: 1px; height: 20px; margin: 0 4px; background: var(--agnes-present-line); }
+
+@media (max-width: 359px) {
+  .agnes-present-chrome button { padding: 0 6px; }
+  .agnes-present-counter { min-width: 40px; }
+  .agnes-present-spacer { margin: 0 2px; }
+}
 
 .agnes-present-list {
   position: fixed;
@@ -175,6 +183,46 @@ html.agnes-presenting.agnes-present-scroll body {
 }
 .agnes-present-list button[aria-selected="true"] { background: var(--agnes-present-accent-soft); color: var(--agnes-present-accent); }
 
+.agnes-present-hint {
+  position: fixed;
+  bottom: calc(max(16px, env(safe-area-inset-bottom, 0px)) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--agnes-present-line);
+  border-radius: 999px;
+  background: var(--agnes-present-panel);
+  color: var(--agnes-present-ink);
+  box-shadow: 0 8px 28px var(--agnes-present-lift);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.agnes-present-hint-icon { font-size: 16px; color: var(--agnes-present-accent); }
+.agnes-present-hint button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--agnes-present-muted);
+  font: inherit;
+  font-size: 18px;
+  cursor: pointer;
+}
+.agnes-present-hint button:hover { background: var(--agnes-present-hover); color: var(--agnes-present-ink); }
+.agnes-present-hint button:focus-visible { outline: 2px solid var(--agnes-present-focus); outline-offset: 1px; }
+
 @media (prefers-color-scheme: dark) {
   :where(:root) {
     --agnes-present-line: #2a2e40;
@@ -202,8 +250,9 @@ html.agnes-presenting.agnes-present-scroll body {
 
   var HEADING_RE = /^h[1-6]$/;
   var MIN_SCALE = 0.3;
+  var MAX_SCALE = 2;
   var RESIZE_DEBOUNCE_MS = 150;
-  var HIDE_DELAY_MS = 2500; // auto-hide the toolbar after this long without pointer/key activity
+  var HIDE_DELAY_MS = 2000;
 
   var active = false;
   var styleEl = null;
@@ -211,6 +260,8 @@ html.agnes-presenting.agnes-present-scroll body {
   var listEl = null;
   var listBtn = null;
   var fsBtn = null;
+  var fsSpacer = null;
+  var hostFull = false;
   var counterEl = null;
   var descriptors = null; // node descriptors, document order
   var elements = null;    // parallel real DOM nodes/elements (may be re-pointed to wrapper spans)
@@ -537,16 +588,11 @@ html.agnes-presenting.agnes-present-scroll body {
     });
   }
 
-  /* The depth-0 elements a slide actually shows, in the same order
-     `fitElements` should measure together — one element for "explicit"
-     (the mark itself), every kept depth-0 element for "hr"/"heading", none
-     for "single" (nothing is hidden or scaled). */
   function keptElementsFor(slide) {
     if (detection.rule === "explicit") {
       var markEl = elements[slide.nodeIndexes[0]];
       return markEl ? [markEl] : [];
     }
-    if (detection.rule === "single") { return []; }
     return slide.nodeIndexes
       .filter(function (idx) { return descriptors[idx] && descriptors[idx].depth === 0; })
       .map(function (idx) { return elements[idx]; })
@@ -569,6 +615,7 @@ html.agnes-presenting.agnes-present-scroll body {
           t.el.style.setProperty(o.prop, o.authorValue, o.authorPriority);
         }
       });
+      restoreCanvas(t);
       t.el.style.removeProperty("--agnes-present-scale");
       t.el.style.removeProperty("--agnes-present-tx");
       t.el.style.removeProperty("--agnes-present-ty");
@@ -667,12 +714,167 @@ html.agnes-presenting.agnes-present-scroll body {
 
      Returns whether the rendered union still lies outside the viewport,
      which `show()` turns into scrolling instead of clipping. */
-  function fitElements(elsArray) {
+  function pageScale(width, height) {
+    var padX = Math.max(24, window.innerWidth * 0.06);
+    var padY = Math.max(24, window.innerHeight * 0.08);
+    var grow = Math.min(MAX_SCALE, (window.innerWidth - 2 * padX) / width, (window.innerHeight - 2 * padY) / height);
+    if (grow >= 1) { return grow; }
+    if (width <= window.innerWidth && height <= window.innerHeight) { return 1; }
+    return Math.min(1, window.innerWidth / width, window.innerHeight / height);
+  }
+
+  var BOXED_TAGS = { img: true, svg: true, canvas: true, video: true, iframe: true, table: true, pre: true, input: true, button: true, select: true, textarea: true };
+
+  function contentRect(elsArray) {
+    if (typeof document.createRange !== "function") { return unionRect(elsArray); }
+    var box = { top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity };
+    var sx = window.scrollX || 0;
+    var sy = window.scrollY || 0;
+    function add(rect) {
+      if (!rect || (rect.width === 0 && rect.height === 0)) { return; }
+      if (rect.top + sy < box.top) { box.top = rect.top + sy; }
+      if (rect.bottom + sy > box.bottom) { box.bottom = rect.bottom + sy; }
+      if (rect.left + sx < box.left) { box.left = rect.left + sx; }
+      if (rect.right + sx > box.right) { box.right = rect.right + sx; }
+    }
+    function walk(node) {
+      if (node.nodeType === 3) {
+        if (!/\S/.test(node.nodeValue || "")) { return; }
+        var range = document.createRange();
+        range.selectNodeContents(node);
+        var rects = range.getClientRects();
+        for (var i = 0; i < rects.length; i++) { add(rects[i]); }
+        return;
+      }
+      if (node.nodeType !== 1 || isChromeNode(node) || SKIP_TAGS[node.tagName.toLowerCase()]) { return; }
+      if (BOXED_TAGS[node.tagName.toLowerCase()]) { add(node.getBoundingClientRect()); return; }
+      for (var k = 0; k < node.childNodes.length; k++) { walk(node.childNodes[k]); }
+    }
+    elsArray.forEach(walk);
+    return box.top === Infinity ? unionRect(elsArray) : box;
+  }
+
+  function contentOverflows(elsArray) {
+    var box = contentRect(elsArray);
+    return box.top < -1 || box.left < -1 ||
+      box.bottom > window.innerHeight + 1 || box.right > window.innerWidth + 1;
+  }
+
+  var CANVAS_WIDTH = 1280;
+  var CANVAS_MIN_WIDTH = 960;
+  var CANVAS_GUTTER = 12;
+  var CANVAS_MIN_SCALE = 0.15;
+  var CANVAS_PROPS = ["width", "max-width", "min-width", "zoom"];
+
+  function zoomValue(z) {
+    return String(Math.round(z * 10000) / 10000);
+  }
+
+  function setCanvasZoom(entry, z) {
+    entry.canvas.forEach(function (c) {
+      if (c.prop !== "zoom") { return; }
+      entry.el.style.setProperty("zoom", zoomValue(z), "important");
+      c.own = entry.el.style.getPropertyValue("zoom");
+    });
+  }
+
+  function clipsOwnContent(el, cs) {
+    var clipY = cs.overflowY === "hidden" || cs.overflowY === "clip";
+    var clipX = cs.overflowX === "hidden" || cs.overflowX === "clip";
+    return (clipY && el.scrollHeight > el.clientHeight + 1) || (clipX && el.scrollWidth > el.clientWidth + 1);
+  }
+
+  var REPLACED_TAGS = { img: true, video: true, canvas: true, svg: true, iframe: true, picture: true, object: true, embed: true };
+
+  function canvasShaped(el) {
+    if (typeof window.getComputedStyle !== "function" || REPLACED_TAGS[el.tagName.toLowerCase()]) { return false; }
+    var cs = window.getComputedStyle(el);
+    return (!!cs.aspectRatio && cs.aspectRatio !== "auto") || clipsOwnContent(el, cs);
+  }
+
+  function currentIsCanvasShaped() {
+    if (fittedTracked.some(function (t) { return !!t.canvas; })) { return true; }
+    var kept = keptElementsFor(detection.slides[current]);
+    return kept.length === 1 && zoomSupported() && canvasShaped(kept[0]);
+  }
+
+  function needsCanvasWidth(el) {
+    var viewport = window.innerWidth;
+    if (!viewport || viewport >= CANVAS_MIN_WIDTH || typeof window.getComputedStyle !== "function" || !zoomSupported()) { return false; }
+    if (!canvasShaped(el)) { return false; }
+    var width = el.getBoundingClientRect().width;
+    return width >= viewport * 0.8 && width <= viewport + 1;
+  }
+
+  function widenCanvas(entry, viewportWidth, stackZoom) {
+    var el = entry.el;
+    var ratio = Math.min(1, el.getBoundingClientRect().width / viewportWidth);
+    var maxWidth = String(window.getComputedStyle(el).maxWidth || "");
+    var authorMax = /px$/.test(maxWidth) ? parseFloat(maxWidth) : NaN;
+    var width = CANVAS_WIDTH * ratio;
+    if (authorMax > viewportWidth && authorMax < width) { width = authorMax; }
+    var target = Math.round(width) + "px";
+    var values = { "width": target, "max-width": "none", "min-width": target };
+    var footprint = Math.min(el.getBoundingClientRect().width, viewportWidth - 2 * CANVAS_GUTTER);
+    values.zoom = stackZoom ? zoomValue(footprint / Math.round(width)) : "1";
+    entry.canvas = CANVAS_PROPS.map(function (prop) {
+      var saved = { prop: prop, authorValue: el.style.getPropertyValue(prop), authorPriority: el.style.getPropertyPriority(prop), own: null };
+      el.style.setProperty(prop, values[prop], "important");
+      saved.own = el.style.getPropertyValue(prop);
+      return saved;
+    });
+  }
+
+  function restoreCanvas(entry) {
+    if (!entry.canvas) { return; }
+    entry.canvas.forEach(function (c) {
+      if (entry.el.style.getPropertyValue(c.prop) !== c.own || entry.el.style.getPropertyPriority(c.prop) !== "important") { return; }
+      if (c.authorValue) {
+        entry.el.style.setProperty(c.prop, c.authorValue, c.authorPriority);
+      } else {
+        entry.el.style.removeProperty(c.prop);
+      }
+    });
+    entry.canvas = null;
+  }
+
+  function fitCanvas(el) {
+    var availableWidth = window.innerWidth;
+    var availableHeight = window.innerHeight;
+    var entry = trackForFit(el);
+    widenCanvas(entry, availableWidth, false);
+    writeTransform(entry, 0, 0, 1);
+    var natural = el.getBoundingClientRect();
+    var scale = Math.max(CANVAS_MIN_SCALE, Math.min(1,
+      (availableWidth - 2 * CANVAS_GUTTER) / natural.width,
+      (availableHeight - 2 * CANVAS_GUTTER) / natural.height));
+    setCanvasZoom(entry, scale);
+    var zoomed = el.getBoundingClientRect();
+    var targetLeft = Math.max(0, (availableWidth - zoomed.width) / 2);
+    var targetTop = Math.max(0, (availableHeight - zoomed.height) / 2);
+    writeTransform(entry, (targetLeft - zoomed.left) / scale, (targetTop - zoomed.top) / scale, 1);
+    return unionOverflows([el]);
+  }
+
+  function trackForFit(el) {
+    var entry = { el: el, style: el.getAttribute("style"), cssText: el.style.cssText, overrides: [], canvas: null };
+    fittedTracked.push(entry);
+    el.setAttribute("data-agnes-slide-scale", "");
+    OVERRIDABLE_PROPS.forEach(function (prop) {
+      var authorValue = el.style.getPropertyValue(prop);
+      if (!authorValue) { return; }
+      entry.overrides.push({ prop: prop, authorValue: authorValue, authorPriority: el.style.getPropertyPriority(prop), own: null });
+    });
+    return entry;
+  }
+
+  function fitElements(elsArray, page) {
     restoreFit();
     if (!elsArray.length) { return false; }
-    if (!unionOverflows(elsArray)) { return false; }
+    if (elsArray.length === 1 && needsCanvasWidth(elsArray[0])) { return fitCanvas(elsArray[0]); }
+    if (!page && !unionOverflows(elsArray)) { return false; }
     elsArray.forEach(function (el) {
-      var entry = { el: el, style: el.getAttribute("style"), cssText: el.style.cssText, overrides: [] };
+      var entry = { el: el, style: el.getAttribute("style"), cssText: el.style.cssText, overrides: [], canvas: null };
       fittedTracked.push(entry);
       el.setAttribute("data-agnes-slide-scale", "");
       /* An author inline value beats the stylesheet rule, so the
@@ -696,13 +898,13 @@ html.agnes-presenting.agnes-present-scroll body {
       var r = t.el.getBoundingClientRect();
       return { left: r.left + sx, top: r.top + sy };
     });
-    var box = unionRect(elsArray);
+    var box = page ? contentRect(elsArray) : unionRect(elsArray);
     var height = box.bottom - box.top;
     var width = box.right - box.left;
     var availableHeight = window.innerHeight;
     var availableWidth = window.innerWidth;
     if (height <= 0 || width <= 0) { restoreFit(); return false; }
-    var scale = Math.max(MIN_SCALE, Math.min(1, availableHeight / height, availableWidth / width));
+    var scale = Math.max(MIN_SCALE, page ? pageScale(width, height) : Math.min(1, availableHeight / height, availableWidth / width));
     var targetLeft = width * scale > availableWidth ? 0 : (availableWidth - width * scale) / 2;
     var targetTop = height * scale > availableHeight ? 0 : (availableHeight - height * scale) / 2;
     fittedTracked.forEach(function (t, i) {
@@ -710,7 +912,7 @@ html.agnes-presenting.agnes-present-scroll body {
       var ty = targetTop - scale * box.top - (1 - scale) * origins[i].top;
       writeTransform(t, tx, ty, scale);
     });
-    return unionOverflows(elsArray);
+    return page ? contentOverflows(elsArray) : unionOverflows(elsArray);
   }
 
   /* Sets `<html>`'s presentation classes on top of whatever is there right
@@ -725,9 +927,141 @@ html.agnes-presenting.agnes-present-scroll body {
     if (scrolling) { list.add("agnes-present-scroll"); } else { list.remove("agnes-present-scroll"); }
   }
 
+  var stacked = false;
+  var hint = null;
+  var hintOffered = false;
+  var laidOutAt = 0;
+  var jumpedTo = null;
+  var hintTimer = null;
+  var HINT_MS = 6000;
+
+  function isPortraitPhone() {
+    return window.innerWidth < CANVAS_MIN_WIDTH && window.innerHeight > window.innerWidth;
+  }
+
+  function zoomSupported() {
+    var api = window.CSS;
+    return !!api && typeof api.supports === "function" && api.supports("zoom", "0.5");
+  }
+
+  function slideElement(slide) {
+    var kept = keptElementsFor(slide);
+    return kept.length === 1 ? kept[0] : null;
+  }
+
+  function canStack() {
+    if (!isPortraitPhone() || detection.rule === "single" || detection.slides.length < 2) { return false; }
+    restoreFit();
+    clearCurrent();
+    clearHidden();
+    applyHtmlClasses(false);
+    var previousBottom = -Infinity;
+    return detection.slides.every(function (slide) {
+      var slideEl = slideElement(slide);
+      if (!slideEl || !needsCanvasWidth(slideEl) || scrollsInsideBox(slideEl)) { return false; }
+      var rect = slideEl.getBoundingClientRect();
+      if (rect.height <= 0 || rect.top < previousBottom - 1) { return false; }
+      previousBottom = rect.bottom;
+      return true;
+    });
+  }
+
+  function scrollsInsideBox(el) {
+    for (var node = el.parentNode; node && node.nodeType === 1 && node !== document.body && node !== document.documentElement; node = node.parentNode) {
+      var overflowY = window.getComputedStyle(node).overflowY;
+      if (overflowY === "auto" || overflowY === "scroll" || overflowY === "hidden" || overflowY === "clip") { return true; }
+    }
+    return false;
+  }
+
+  function layoutStacked() {
+    restoreFit();
+    var viewportWidth = window.innerWidth;
+    var entries = detection.slides.map(slideElement).map(function (slideEl) {
+      return { el: slideEl, style: slideEl.getAttribute("style"), cssText: slideEl.style.cssText, overrides: [], canvas: null };
+    });
+    entries.forEach(function (entry) {
+      widenCanvas(entry, viewportWidth, true);
+      fittedTracked.push(entry);
+    });
+    stacked = true;
+    applyHtmlClasses(true);
+  }
+
+  function jumpTo(index) {
+    jumpedTo = index;
+    var slideEl = slideElement(detection.slides[index]);
+    if (!slideEl) { return; }
+    var top = slideEl.getBoundingClientRect().top + (window.scrollY || 0) - CANVAS_GUTTER;
+    window.scrollTo(0, Math.max(0, top));
+  }
+
+  function setCurrent(index) {
+    if (index === current) { return; }
+    current = index;
+    renderChrome();
+    history.replaceState(history.state, "", "#present=" + (current + 1));
+  }
+
+  function onStackedScroll() {
+    if (!active || !stacked) { return; }
+    var found = 0;
+    detection.slides.forEach(function (slide, index) {
+      var slideEl = slideElement(slide);
+      if (!slideEl) { return; }
+      var rect = slideEl.getBoundingClientRect();
+      if (rect.top <= rect.height / 2) { found = index; }
+    });
+    var page = document.documentElement;
+    var atEnd = (window.scrollY || 0) + window.innerHeight >= Math.max(page.scrollHeight || 0, document.body ? document.body.scrollHeight || 0 : 0) - 2;
+    if (atEnd && jumpedTo !== null && jumpedTo > found) { found = jumpedTo; } else { jumpedTo = null; }
+    setCurrent(found);
+  }
+
+  function hideHint() {
+    if (hintTimer) { window.clearTimeout(hintTimer); hintTimer = null; }
+    if (hint && hint.parentNode) { hint.parentNode.removeChild(hint); }
+    hint = null;
+  }
+
+  function offerRotateHint() {
+    if (hintOffered || !isPortraitPhone()) { return; }
+    hintOffered = true;
+    hint = el("div", "agnes-present-hint");
+    hint.setAttribute("data-agnes-chrome", "");
+    hint.setAttribute("role", "status");
+    var icon = el("span", "agnes-present-hint-icon", "\u21BB");
+    icon.setAttribute("aria-hidden", "true");
+    hint.appendChild(icon);
+    hint.appendChild(el("span", null, "Turn your phone for a bigger view"));
+    var close = el("button", null, "\u00D7");
+    close.type = "button";
+    close.setAttribute("aria-label", "Dismiss");
+    close.addEventListener("click", hideHint);
+    hint.appendChild(close);
+    (document.body || document.documentElement).appendChild(hint);
+    hintTimer = window.setTimeout(hideHint, HINT_MS);
+  }
+
   function show(i) {
     if (!detection || !detection.slides.length) { return; }
     current = Math.max(0, Math.min(i, detection.slides.length - 1));
+    laidOutAt = window.innerWidth;
+    if (stacked && isPortraitPhone()) {
+      jumpTo(current);
+      renderChrome();
+      history.replaceState(history.state, "", "#present=" + (current + 1));
+      return;
+    }
+    if (canStack()) {
+      layoutStacked();
+      jumpTo(current);
+      renderChrome();
+      history.replaceState(history.state, "", "#present=" + (current + 1));
+      offerRotateHint();
+      return;
+    }
+    stacked = false;
     clearHidden();
     clearCurrent();
     restoreFit();
@@ -757,6 +1091,7 @@ html.agnes-presenting.agnes-present-scroll body {
     window.scrollTo(0, 0);
     refitCurrent();
     renderChrome();
+    if (fittedTracked.some(function (t) { return !!t.canvas; })) { offerRotateHint(); }
     /* Pass the document's own `history.state` through — `null` would wipe
        whatever the author's script stored there on every slide change. */
     history.replaceState(history.state, "", "#present=" + (current + 1));
@@ -769,17 +1104,33 @@ html.agnes-presenting.agnes-present-scroll body {
   function refitCurrent() {
     if (!active || !detection) { return; }
     var slide = detection.slides[current];
-    if (detection.rule === "single") { applyHtmlClasses(true); return; }
     /* The scroll class is dropped before measuring, so a scrollbar left by
        the previous fit does not narrow the viewport being fitted to. */
     applyHtmlClasses(false);
-    applyHtmlClasses(fitElements(keptElementsFor(slide)));
+    var kept = keptElementsFor(slide);
+    var box = kept.length ? unionRect(kept) : null;
+    if (detection.rule === "single" && (!box || box.bottom - box.top > window.innerHeight)) {
+      restoreFit();
+      applyHtmlClasses(true);
+      return;
+    }
+    applyHtmlClasses(fitElements(kept, detection.rule !== "explicit"));
   }
 
   function onWindowResize() {
     if (resizeTimer) { window.clearTimeout(resizeTimer); }
     resizeTimer = window.setTimeout(function () {
       resizeTimer = null;
+      var widthChanged = window.innerWidth !== laidOutAt;
+      laidOutAt = window.innerWidth;
+      if (!isPortraitPhone()) { hideHint(); }
+      if (widthChanged && active && detection && (stacked || currentIsCanvasShaped())) {
+        stacked = false;
+        restoreFit();
+        show(current);
+        return;
+      }
+      if (stacked) { return; }
       refitCurrent();
     }, RESIZE_DEBOUNCE_MS);
   }
@@ -830,16 +1181,19 @@ html.agnes-presenting.agnes-present-scroll body {
     listBtn.setAttribute("aria-haspopup", "true");
     listBtn.setAttribute("aria-expanded", "false");
     listBtn.addEventListener("click", function () { toggleList(); });
+    if (detection.slides.length < 2) { listBtn.hidden = true; }
 
     var spacer = el("span", "agnes-present-spacer", "");
+    fsSpacer = spacer;
 
     fsBtn = el("button", null, "Full screen");
     fsBtn.type = "button";
     fsBtn.addEventListener("click", toggleFullscreen);
-    if (!document.fullscreenEnabled) { fsBtn.hidden = true; }
+    syncFullscreenButton();
 
     var exitBtn = el("button", null, "Exit");
     exitBtn.type = "button";
+    exitBtn.title = "Exit (Esc)";
     exitBtn.addEventListener("click", exit);
 
     chromeEl.appendChild(prevBtn);
@@ -848,7 +1202,7 @@ html.agnes-presenting.agnes-present-scroll body {
     chromeEl.appendChild(listBtn);
     chromeEl.appendChild(spacer);
     chromeEl.appendChild(fsBtn);
-    chromeEl.appendChild(exitBtn);
+    if (!parentEntry) { chromeEl.appendChild(exitBtn); }
 
     listEl = el("div", "agnes-present-list");
     listEl.setAttribute("data-agnes-chrome", "");
@@ -879,6 +1233,7 @@ html.agnes-presenting.agnes-present-scroll body {
     listEl = null;
     listBtn = null;
     fsBtn = null;
+    fsSpacer = null;
     counterEl = null;
     prevBtn = null;
   }
@@ -933,6 +1288,12 @@ html.agnes-presenting.agnes-present-scroll body {
      request is refused, so a reader who exits full screen with Esc/F11
      still has a button to get back in. `onFullscreenChange` keeps its
      label in sync either way. */
+  function syncFullscreenButton() {
+    if (!fsBtn) { return; }
+    fsBtn.hidden = !document.fullscreenEnabled || (hostFull && !document.fullscreenElement);
+    if (fsSpacer) { fsSpacer.hidden = fsBtn.hidden && parentEntry; }
+  }
+
   function toggleFullscreen() {
     if (document.fullscreenElement) {
       document.exitFullscreen();
@@ -1057,6 +1418,7 @@ html.agnes-presenting.agnes-present-scroll body {
     document.addEventListener("keydown", onKeydown, true);
     document.addEventListener("fullscreenchange", onFullscreenChange);
     window.addEventListener("resize", onWindowResize);
+    window.addEventListener("scroll", onStackedScroll);
     document.addEventListener("mousemove", onPointerActivity);
     document.addEventListener("pointermove", onPointerActivity);
     document.addEventListener("focusin", onChromeFocusIn);
@@ -1066,15 +1428,19 @@ html.agnes-presenting.agnes-present-scroll body {
   function exit() {
     if (!active) { return; }
     active = false;
+    hostFull = false;
     document.removeEventListener("keydown", onKeydown, true);
     document.removeEventListener("fullscreenchange", onFullscreenChange);
     window.removeEventListener("resize", onWindowResize);
+    window.removeEventListener("scroll", onStackedScroll);
     document.removeEventListener("mousemove", onPointerActivity);
     document.removeEventListener("pointermove", onPointerActivity);
     document.removeEventListener("focusin", onChromeFocusIn);
     if (resizeTimer) { window.clearTimeout(resizeTimer); resizeTimer = null; }
     if (hideTimer) { window.clearTimeout(hideTimer); hideTimer = null; }
     if (document.fullscreenElement) { document.exitFullscreen(); }
+    stacked = false;
+    hideHint();
     clearHidden();
     clearCurrent();
     restoreFit();
@@ -1113,7 +1479,13 @@ html.agnes-presenting.agnes-present-scroll body {
 
   document.addEventListener("agnes:present", function (ev) {
     var slide = ev && ev.detail && typeof ev.detail.slide === "number" ? ev.detail.slide : undefined;
+    if (!active) { hostFull = !!(ev && ev.detail && ev.detail.full === true); }
     enter(slide);
+  });
+
+  document.addEventListener("agnes:present-screen", function (ev) {
+    hostFull = !!(ev && ev.detail && ev.detail.full === true);
+    syncFullscreenButton();
   });
 
   var HASH_RE = /^#present(?:=(\d+))?$/;

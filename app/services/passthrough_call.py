@@ -6,6 +6,7 @@ import functools
 import inspect
 import json
 import logging
+import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable
 
@@ -28,12 +29,15 @@ from app.api.mcp_policy import (
     enforce_source_url_runtime_policy,
     forward_agent_id,
     note_denial,
+    passthrough_text,
     redact_pii,
     redact_response,
     source_unavailable_text,
     tool_error_text,
     upstream_failure_text,
 )
+from app.chat import slack_post_approval
+from app.services.slack_mcp import is_slack_source
 from connectors.mcp.client import (
     PerUserCredentialUnavailable,
     ReaderCredentialRequired,
@@ -42,13 +46,14 @@ from connectors.mcp.client import (
     credential_origin,
     response_size,
 )
+from src import mcp_call_timings, refresh_auth_cache
 from src.agent_credentials import AgentCredentialUnavailable
 from src.artifacts.action_dispatch import DispatchRefused, action_recheck, forward_guarded, prepare_guard
 from src.audit_helpers import log_safe
 from src.mcp_images import NO_IMAGES, ImageOutcome, effective_is_error, image_policy, screen_images
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
-from src.request_memo import without_request_memo
+from src.request_memo import operation_memo, without_request_memo
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +76,38 @@ class Attribution:
     version: Any = None
     run_id: str | None = None
 
+    @property
+    def reader_only(self) -> bool:
+        return True
+
+    @property
+    def subject(self) -> str:
+        return "an artifact"
+
+    @property
+    def budget_key(self) -> str:
+        return self.artifact_id
+
     def audit_params(self) -> dict[str, Any]:
         return {"artifact_id": self.artifact_id, "artifact_version": self.version, "run_id": self.run_id}
+
+
+@dataclass(frozen=True)
+class RunAttribution:
+    via: str
+    run_kind: str
+    subject: str
+
+    @property
+    def reader_only(self) -> bool:
+        return True
+
+    @property
+    def budget_key(self) -> str:
+        return self.via
+
+    def audit_params(self) -> dict[str, Any]:
+        return {"via": self.via, "run_kind": self.run_kind}
 
 
 @dataclass(frozen=True)
@@ -80,14 +115,15 @@ class PassthroughContext:
     authority: CallerAuthority
     agent_id: str | None = None
     reader_credential_only: bool = False
-    attribution: Attribution | None = None
+    attribution: Attribution | RunAttribution | None = None
     max_response_bytes: int | None = None
     executor: Any = None
     sessions: Any = None
+    chat_session_id: str | None = None
 
     @property
     def reader_only(self) -> bool:
-        return self.attribution is not None
+        return self.attribution is not None and self.attribution.reader_only
 
 
 @dataclass(frozen=True)
@@ -116,10 +152,13 @@ class PassthroughOutcome:
 
 
 def reader_context(
-    principal: Any, attribution: Attribution, *, max_response_bytes: int | None = None
+    principal: Any, attribution: Attribution | RunAttribution, *, max_response_bytes: int | None = None
 ) -> PassthroughContext:
     user_id = principal.get("id") if isinstance(principal, dict) else None
-    authority = caller_authority({"id": str(user_id)}) if user_id else CallerAuthority(user_id=None)
+    if isinstance(principal, CallerAuthority):
+        authority = principal
+    else:
+        authority = caller_authority({"id": str(user_id)}) if user_id else CallerAuthority(user_id=None)
     return PassthroughContext(
         authority=authority,
         reader_credential_only=True,
@@ -165,7 +204,6 @@ def source_url_refused_detail(
     if authority.is_admin:
         detail["reason"] = exc.reason
         detail["admin_report"] = exc.admin_report_hint
-        detail["switch"] = exc.switch
     return detail
 
 
@@ -180,19 +218,28 @@ def _missing_credential_text(source: dict[str, Any]) -> str:
 
 
 def _gate(
-    tool_id: str, arguments: dict[str, Any], ctx: PassthroughContext, *, consume_rate_limit: bool
+    tool_id: str,
+    arguments: dict[str, Any],
+    ctx: PassthroughContext,
+    *,
+    consume_rate_limit: bool,
+    loaded: tuple[dict[str, Any], dict[str, Any]] | None = None,
 ) -> _Plan | PassthroughOutcome:
     authority = ctx.authority
     if not authority.user_id:
         return PassthroughOutcome(FORBIDDEN, "no_owner", "not available to this token")
-    tool = tool_registry_repo().get(tool_id)
+    tool, source = loaded if loaded is not None and loaded[0].get("tool_id") == tool_id else (None, None)
+    tool = tool or refresh_auth_cache.tool(tool_registry_repo(), tool_id)
     if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
         note_denial(authority, {"tool_id": tool_id}, "tool_unavailable")
         return PassthroughOutcome(UNAVAILABLE, "tool_not_found", "passthrough tool not found")
-    if ctx.reader_only and tool.get("mutating") is not False:
+    if ctx.reader_only and ctx.attribution is not None and tool.get("mutating") is not False:
         _deny(authority, tool_id, "mutating_tool")
         return PassthroughOutcome(
-            FORBIDDEN, "mutating_tool", "this tool can change data, so an artifact cannot call it", tool=tool
+            FORBIDDEN,
+            "mutating_tool",
+            f"this tool can change data, so {ctx.attribution.subject} cannot call it",
+            tool=tool,
         )
 
     try:
@@ -205,7 +252,8 @@ def _gate(
         _deny(authority, tool_id, "rate_limited")
         return PassthroughOutcome(THROTTLED, "rate_limited", str(exc), retry_after=exc.retry_after_seconds, tool=tool)
 
-    source = mcp_sources_repo().get(tool["source_id"])
+    if source is None or source.get("id") != tool["source_id"]:
+        source = refresh_auth_cache.mcp_source(mcp_sources_repo(), tool["source_id"])
     if source is None or not source.get("enabled", True):
         note_denial(authority, tool, "source_unavailable")
         return PassthroughOutcome(
@@ -242,7 +290,8 @@ def _gate(
     except (OwnerLoginNotLent, ReaderSignInRequired, GrantDenied, MutatingNotAllowed) as exc:
         _deny(authority, tool_id, type(exc).__name__)
         return PassthroughOutcome(FORBIDDEN, "sign_in_refused", str(exc), source_id=source["id"], tool=tool)
-    forwarded_agent_id = forward_agent_id(authority, ctx.agent_id)
+    slack_post = slack_post_approval.is_slack_post(source, tool)
+    forwarded_agent_id = None if slack_post else forward_agent_id(authority, ctx.agent_id)
     try:
         enforce_per_user_credential(source, sign_in_user, agent_id=forwarded_agent_id)
     except PerUserCredentialMissing as exc:
@@ -271,6 +320,11 @@ def _gate(
     return _Plan(tool=tool, source=source, sign_in_user=sign_in_user, forwarded_agent_id=forwarded_agent_id)
 
 
+def _gate_once(*args: Any, **kwargs: Any) -> _Plan | PassthroughOutcome:
+    with operation_memo():
+        return _gate(*args, **kwargs)
+
+
 def _without_memo(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     with without_request_memo():
         return fn(*args, **kwargs)
@@ -278,15 +332,21 @@ def _without_memo(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
 
 async def _off_loop(ctx: PassthroughContext, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     context = contextvars.copy_context()
-    call = functools.partial(context.run, _without_memo, fn, *args, **kwargs)
+    call = functools.partial(context.run, mcp_call_timings.offloaded(_without_memo), fn, *args, **kwargs)
     return await asyncio.get_running_loop().run_in_executor(ctx.executor, call)
 
 
-def check_passthrough(tool_id: str, arguments: dict[str, Any], ctx: PassthroughContext) -> PassthroughOutcome:
+def check_passthrough(
+    tool_id: str,
+    arguments: dict[str, Any],
+    ctx: PassthroughContext,
+    *,
+    loaded: tuple[dict[str, Any], dict[str, Any]] | None = None,
+) -> PassthroughOutcome:
     if ctx.reader_only:
-        plan = _without_memo(_gate, tool_id, arguments, ctx, consume_rate_limit=False)
+        plan = _gate_once(tool_id, arguments, ctx, consume_rate_limit=False, loaded=loaded)
     else:
-        plan = _gate(tool_id, arguments, ctx, consume_rate_limit=False)
+        plan = _gate(tool_id, arguments, ctx, consume_rate_limit=False, loaded=loaded)
     if isinstance(plan, PassthroughOutcome):
         return plan
     return PassthroughOutcome(OK, "admitted", source_id=plan.source["id"], tool=plan.tool)
@@ -297,16 +357,21 @@ def _response_bytes(result: ToolCallResult, limit: int | None) -> int:
     if isinstance(measured, int):
         return measured
     structured = result.data if getattr(result, "structured_present", False) else None
-    return response_size(result.text or "", structured, limit)
+    embedded = getattr(result, "resource_text", "") or ""
+    return response_size(result.text or "", structured, limit) + len(embedded.encode("utf-8"))
 
 
-def _failure(exc: BaseException) -> tuple[str, str]:
+def _failure(exc: BaseException) -> tuple[str, str, float | None]:
     from src import mcp_source_health
 
     diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
+    if diag is not None and getattr(diag, "fresh_credential_refused", False):
+        return UNAVAILABLE, "upstream_auth_rejected", None
     if diag is not None and getattr(diag, "personal_credential", False):
-        return NEEDS_CONNECTION, "upstream_auth_rejected"
-    return UPSTREAM_ERROR, "upstream_failed"
+        return NEEDS_CONNECTION, "upstream_auth_rejected", None
+    if diag is not None and getattr(diag, "http_status", None) == 429:
+        return THROTTLED, "upstream_rate_limited", getattr(diag, "retry_after", None)
+    return UPSTREAM_ERROR, "upstream_failed", None
 
 
 async def call_passthrough(
@@ -317,9 +382,22 @@ async def call_passthrough(
     call: CallTool | None = None,
     before_dispatch: BeforeDispatch | None = None,
 ) -> PassthroughOutcome:
+    with mcp_call_timings.recording():
+        return await _call_passthrough(tool_id, arguments, ctx, call=call, before_dispatch=before_dispatch)
+
+
+async def _call_passthrough(
+    tool_id: str,
+    arguments: dict[str, Any],
+    ctx: PassthroughContext,
+    *,
+    call: CallTool | None,
+    before_dispatch: BeforeDispatch | None,
+) -> PassthroughOutcome:
+    started = time.monotonic()
     forward = call or call_tool_async
     if ctx.reader_only:
-        plan = await _off_loop(ctx, _gate, tool_id, arguments, ctx, consume_rate_limit=True)
+        plan = await _off_loop(ctx, _gate_once, tool_id, arguments, ctx, consume_rate_limit=True)
     else:
         plan = _gate(tool_id, arguments, ctx, consume_rate_limit=True)
     if isinstance(plan, PassthroughOutcome):
@@ -328,8 +406,20 @@ async def call_passthrough(
     tool, source = plan.tool, plan.source
     source_id = source["id"]
 
+    slack_post = slack_post_approval.is_slack_post(source, tool)
+    if slack_post:
+        try:
+            arguments = slack_post_approval.post_arguments(tool, arguments)
+        except slack_post_approval.InvalidPostArguments as exc:
+            _deny(authority, tool_id, "slack_post_invalid_arguments")
+            return PassthroughOutcome(
+                FORBIDDEN, "slack_post_invalid_arguments", str(exc), source_id=source_id, tool=tool
+            )
+
     try:
-        guard = await asyncio.to_thread(prepare_guard, authority, tool, source, arguments, action_recheck(authority))
+        guard = await asyncio.to_thread(
+            mcp_call_timings.offloaded(prepare_guard), authority, tool, source, arguments, action_recheck(authority)
+        )
     except DispatchRefused as exc:
         _deny(authority, tool_id, exc.code)
         return PassthroughOutcome(FORBIDDEN, "dispatch_refused", exc.message, source_id=source_id, tool=tool)
@@ -341,7 +431,22 @@ async def call_passthrough(
         if held is not None:
             return replace(held, source_id=held.source_id or source_id, tool=tool)
 
+    if slack_post and not await asyncio.to_thread(
+        slack_post_approval.take,
+        source,
+        tool,
+        forwarded_arguments,
+        session_id=ctx.chat_session_id,
+        user_id=plan.sign_in_user,
+        actor_user_id=authority.rate_limit_user_id,
+    ):
+        _deny(authority, tool_id, "slack_post_approval_required")
+        return PassthroughOutcome(
+            FORBIDDEN, "slack_post_approval_required", slack_post_approval.REFUSAL, source_id=source_id, tool=tool
+        )
+
     images_policy = image_policy()
+    mcp_call_timings.since("gate_ms", started)
     try:
         result = await forward_guarded(
             guard,
@@ -352,7 +457,11 @@ async def call_passthrough(
                 caller_user_id=plan.sign_in_user,
                 caller_agent_id=plan.forwarded_agent_id,
                 **({"before_call": before_call} if before_call is not None else {}),
-                **({"reader_credential_only": True} if ctx.reader_credential_only or ctx.reader_only else {}),
+                **(
+                    {"reader_credential_only": True}
+                    if ctx.reader_credential_only or ctx.reader_only or slack_post
+                    else {}
+                ),
                 **({"max_text_bytes": ctx.max_response_bytes} if ctx.max_response_bytes is not None else {}),
                 **({"sessions": ctx.sessions} if ctx.sessions is not None else {}),
             ),
@@ -378,11 +487,12 @@ async def call_passthrough(
         )
     except Exception as exc:
         logger.exception("passthrough call to %s failed", tool_id)
-        kind, reason = _failure(exc)
+        kind, reason, retry_after = _failure(exc)
         return PassthroughOutcome(
             kind,
             reason,
             upstream_failure_text(exc, source, is_admin=authority.is_admin),
+            retry_after=retry_after,
             source_id=source_id,
             tool=tool,
         )
@@ -403,10 +513,11 @@ async def call_passthrough(
             tool=tool,
         )
 
-    if ctx.reader_only:
-        shaped = await _off_loop(ctx, _shape, result, pii_fields, source, tool, authority.is_admin)
-    else:
-        shaped = _shape(result, pii_fields, source, tool, authority.is_admin)
+    with mcp_call_timings.step("normalize_ms"):
+        if ctx.reader_only or getattr(result, "resource_text", ""):
+            shaped = await _off_loop(ctx, _shape, result, pii_fields, source, tool, authority.is_admin)
+        else:
+            shaped = _shape(result, pii_fields, source, tool, authority.is_admin)
     _audit_call(ctx, tool_id, tool, source, plan, result, images)
     text, data, error_detail = shaped
     if ctx.reader_only and pii_fields and result.data is None and not result.is_error:
@@ -459,17 +570,16 @@ def _shape(
     tool: dict[str, Any],
     is_admin: bool,
 ) -> tuple[str, Any, str | None]:
-    text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
     if not result.is_error:
+        text, data = passthrough_text(result, pii_fields)
         return text, data, None
+    text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
+    scrubbed = getattr(result, "error_text", None)
     if pii_fields:
-        safe = _pii_safe_error_text(result, pii_fields)
-        detail = tool_error_text(source, tool["original_name"], safe, is_admin=is_admin, scrubbed=safe)
-        return safe, data, detail
-    detail = tool_error_text(
-        source, tool["original_name"], text, is_admin=is_admin, scrubbed=getattr(result, "error_text", None)
-    )
-    return text, data, detail
+        text = _pii_safe_error_text(result, pii_fields)
+        scrubbed = text
+    detail = tool_error_text(source, tool["original_name"], text, is_admin=is_admin, scrubbed=scrubbed)
+    return (detail if is_slack_source(source) else text), data, detail
 
 
 def _audit_call(
@@ -484,6 +594,7 @@ def _audit_call(
     authority = ctx.authority
     sign_in_user = plan.sign_in_user
     rode = credential_origin(source, caller_user_id=sign_in_user, caller_agent_id=plan.forwarded_agent_id)
+    timings = mcp_call_timings.current()
     log_safe(
         user_id=authority.user_id,
         action="mcp.passthrough_call",
@@ -501,5 +612,6 @@ def _audit_call(
             **({"agent_id": ctx.agent_id} if ctx.agent_id else {}),
             **(ctx.attribution.audit_params() if ctx.attribution is not None else {}),
             **images.audit_params(),
+            **(timings.params() if timings is not None else {}),
         },
     )

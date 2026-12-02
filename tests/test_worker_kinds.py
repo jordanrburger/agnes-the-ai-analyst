@@ -77,6 +77,7 @@ class TestRegisterAllKinds:
     #: ``webhook-deliver`` (V1b Task 6) joined this set because it's a plain
     #: outbound HTTP POST with no dependency on the chat event loop.
     _ALWAYS_REGISTERED = {
+        "document-reader-refresh",
         "data-refresh",
         "marketplaces-sync",
         "session-collector",
@@ -114,6 +115,7 @@ class TestRegisterAllKinds:
         "artifact-visits-close",
         "artifact-follow-backfill",
         "artifact-follow-maintenance",
+        "artifact-thumbs-fill",
         "issue-connector-maintenance",
         "personal-agent-provision",
         "personal-agent-wake",
@@ -125,23 +127,36 @@ class TestRegisterAllKinds:
         "personal-agent-digest",
         "personal-agent-deliver",
         "artifacts-expiry-reminders",
+        "artifacts-prepare",
+        "artifacts-prepare-pair",
+        "capability-evidence",
+        "directory-sweep",
         "computers-idle-sweep",
+        "render-sweep",
         "artifacts-access-ends",
         "certified-queries-check",
+        "certified-query-recertified",
         "artifacts-usage-telemetry-flush",
         "artifacts-usage-daily",
         "product-events-flush",
         "product-events-prune",
         "jobs-prune",
+        "extraction-runs-prune",
+        "session-sensitivity-rate",
         "product-events-unfinished-turns",
         "product-events-backfill",
         "wallet-reconcile",
         "push-deliver",
         "push-maintenance",
+        "push-inbox-drain",
         "knowledge-repository-relabel-sweep",
         "knowledge-repository-share-writeback",
         "admin-queue-notifications",
+        "memory-question-asks",
+        "new-agent-cleanup",
         "sharepoint-crawl-watch",
+        "document-source-sync",
+        "telemetry-identity-watch",
         "service-account-token-expiry",
         "data-app-jobs-due",
         "sharepoint-origin-classify",
@@ -156,6 +171,7 @@ class TestRegisterAllKinds:
         "sp-membership-part",
         "wallet-catalog-sync",
         "agent-job-deliveries",
+        "service-problem-posts",
         "agent-schedule-result-post",
         "agent-job-sweep",
         "voice-call-post",
@@ -173,7 +189,54 @@ class TestRegisterAllKinds:
         "support-sync",
         "session-topics-assign",
         "session-topics-fit",
+        "brain-pages-sync",
+        "brain-pages-settle",
+        "brain-pages-audit",
     }
+
+    def test_brain_pages_sync_kind(self, monkeypatch):
+        from app.worker.kinds import _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S, register_all_kinds
+        from app.worker.registry import JOB_KINDS, LIGHT_LANE
+
+        register_all_kinds()
+        kind = JOB_KINDS["brain-pages-sync"]
+        assert (kind.lane, kind.lease_seconds, kind.retry_in_seconds) == (
+            LIGHT_LANE,
+            _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            None,
+        )
+        seen = []
+        monkeypatch.setattr("src.brain_pages.sync.run_sync_job", lambda payload: seen.append(payload) or {"ok": 1})
+        assert kind.handler({"full": True}) == {"ok": 1}
+        assert seen == [{"full": True}]
+
+    def test_brain_pages_settle_kind(self, monkeypatch):
+        from app.worker.kinds import _DEFAULT_LIGHT_LEASE_S, register_all_kinds
+        from app.worker.registry import JOB_KINDS, LIGHT_LANE
+
+        register_all_kinds()
+        kind = JOB_KINDS["brain-pages-settle"]
+        assert (kind.lane, kind.lease_seconds, kind.retry_in_seconds) == (LIGHT_LANE, _DEFAULT_LIGHT_LEASE_S, None)
+        seen = []
+        monkeypatch.setattr("src.brain_pages.settle.run_settle_job", lambda payload: seen.append(payload) or {"ok": 1})
+        assert kind.handler({}) == {"ok": 1}
+        assert seen == [{}]
+
+    def test_brain_pages_audit_kind(self, monkeypatch):
+        from app.worker.kinds import _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S, register_all_kinds
+        from app.worker.registry import JOB_KINDS, LIGHT_LANE
+
+        register_all_kinds()
+        kind = JOB_KINDS["brain-pages-audit"]
+        assert (kind.lane, kind.lease_seconds, kind.retry_in_seconds) == (
+            LIGHT_LANE,
+            _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            None,
+        )
+        seen = []
+        monkeypatch.setattr("src.brain_pages.audit.run_audit_job", lambda payload: seen.append(payload) or {"ok": 1})
+        assert kind.handler({"limit": 5}) == {"ok": 1}
+        assert seen == [{"limit": 5}]
 
     def test_sharepoint_subtree_sweep_job_is_a_no_op(self):
         from app.worker.kinds import register_all_kinds

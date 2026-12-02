@@ -522,7 +522,7 @@ class TestBrokerAndWorkspace:
     def test_action_mode_runner_options_have_no_builtin_tools_or_extra_servers(self):
         from app.chat import runner
 
-        servers = {"agnes": {"type": "stdio"}, "agnes-delegation": {}, "agnes-foundation": {}, "agnes-wallet": {}}
+        servers = {"agnes": {"type": "stdio"}, "agnes-foundation": {}, "agnes-wallet": {}}
         options = runner._action_mode_options(servers)
         assert options["tools"] == []
         assert options["strict_mcp_config"] is True
@@ -536,16 +536,6 @@ class TestBrokerAndWorkspace:
             out = asyncio.run(runner._action_mode_hook({"tool_name": name}, "id", None))
             assert out["hookSpecificOutput"]["permissionDecision"] == "deny", name
         assert asyncio.run(runner._action_mode_hook({"tool_name": "mcp__agnes__create_x"}, "id", None)) == {}
-
-    def test_only_a_provider_that_enforces_it_may_run_an_action_session(self):
-        from app.chat.action_mode import ActionModeRefused, require_enforcing_provider
-        from app.chat.docker_provider import DockerSandboxProvider
-        from app.chat.kai_engine_provider import KaiEngineProvider
-
-        require_enforcing_provider(DockerSandboxProvider)
-        with pytest.raises(ActionModeRefused) as raised:
-            require_enforcing_provider(KaiEngineProvider)
-        assert raised.value.code == "action_mode_unsupported_provider"
 
     def test_the_action_workspace_carries_nothing_from_the_users_workspace(self, tmp_path):
         from app.chat.workdir import WorkdirManager

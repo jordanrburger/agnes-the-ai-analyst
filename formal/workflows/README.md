@@ -144,7 +144,7 @@ once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeat
 | `AgentStart`, `AgentFinish`, `AgentStop`, `AgentAck` | `Walk.do_executor`, `Walk.drain_iteration`, `Coordinator.open_step_stopped`, `AgentStepExecutor.confirm_stopped`, `live_refusal` |
 | `Lose`, `Reconcile`, `Recover` | an unknown send, `WorkflowDispatchPgRepository.reconcile`, the recovery of an accepted step in `Walk.drain_iteration` |
 | `StaleReopen` | a stale worker finishing `WorkflowApprovalGate._open_escalated`; `WorkflowApprovalsPgRepository.request` returns the existing row |
-| `SwitchOff`, `EditApprover`, `InvalidateApproval` | `rework_enabled` read at every advance and claim; `WorkflowApprovalGate._approver_drift` |
+| `EditApprover`, `InvalidateApproval` | `WorkflowApprovalGate._approver_drift` |
 | `Crash`, `CrashRetiring`, `RestartRetiring` | a restart; the escalation is read from the stored approval rows and the retiring marker from the block's step. `RestartRetiring` is the successful one: the marker survives, the cleanup runs again from its start and is idempotent |
 
 | Property | Meaning |
@@ -161,14 +161,13 @@ once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeat
 | `ConditionalPolicySatisfied` | the approver agent is asked once per stage, and a stage is satisfied by exactly one recorded path |
 | `TerminalStageNeverReopened` | a stage a person rejected is never opened again |
 | `AgentResultFenced` | no result of an agent of a retiring round is accepted |
-| `SwitchRespected` | no claim and no advance after the rework switch was turned off |
 | `PinnedApproverOnly` | an approver edited after activation neither allows nor has a stored approval consumed |
-| `NoSilentStall`, `RunSettles` | the run settles or waits for a person, a reconcile, a switch or a reactivation |
+| `NoSilentStall`, `RunSettles` | the run settles or waits for a person, a reconcile or a reactivation |
 
 | Configuration | Result |
 |---|---|
 | `WorkflowsRework.cfg` | every safety property holds, on the per-PR bounds (`MaxRepeats = 1`, one crash; about 4 s) |
-| `__slow` | the same properties on the full bounds (`MaxRepeats = 2`, 57 million states, about 2 minutes on a fast box and too long for a CI runner); runs in the nightly scheduled job (`FORMAL_SLOW=1`) |
+| `__slow` | the same properties on the full bounds (`MaxRepeats = 2`, 29 million states, about 2 minutes on a fast box and too long for a CI runner); runs in the nightly scheduled job (`FORMAL_SLOW=1`) |
 | `__liveness__slow` | the liveness check on the full bounds (about 20 minutes); nightly only |
 | `__liveness` | `RunSettles` holds under fairness of the engine. It runs on reduced bounds (`MaxRepeats = 1`, `MaxCrashes = 0`) because the fair-liveness check explores the whole state graph and took 1249 s at `MaxRepeats = 2`, over the 600 s limit CI gives each configuration; at the reduced bounds it takes about 11 s. The safety configuration keeps `MaxRepeats = 2` |
 | `__key_without_iteration` | the iteration is not in the invocation key: `ApprovalBoundToIteration` fails |
@@ -180,7 +179,6 @@ once) and adds the rounds. Two steps stand for the block's writes: `r`, a repeat
 | `__retiring_not_persisted` | a restart forgets the retiring marker: `RetiredIterationFenced` fails |
 | `__terminal_reopened` | a stale worker reopens a rejected stage: `TerminalStageNeverReopened` fails |
 | `__advance_not_atomic` | the cancel check and the advance are two steps: `CancelWinsOverRepeat` fails |
-| `__switch_unchecked` | claim and advance ignore the switch: `SwitchRespected` fails |
 | `__approver_unpinned` | an edited approver still allows: `PinnedApproverOnly` fails |
 | `__accepted_keyed_by_iteration` | an accepted write is recorded per round: `AcceptedNotRedone` fails |
 | `__fence_off` | a claim for a retiring round is accepted: `RetiredIterationFenced` fails |
@@ -196,3 +194,37 @@ human tasks (they join the cleanup when the human step executor lands), budget, 
 runs (`TestCallable` belongs to the app-action slice). A receipt that lands while a round retires is recorded and
 counted for carry-forward in `Receive`; the two-defence variants (`__accepted_not_recovered` and
 `__accepted_keyed_by_iteration` also drop the `dedupe_by` key) say so in their reason.
+
+## Run again from the failed step (`WorkflowsRerun.tla`)
+
+A third module models a failed live run and its rerun (W98). Three writes stand for the definition: `a` and `b` in
+the two branches of a fork, `c` after the join. The source run claims, lands or fails each write; a failure fails
+the run and turns every claimed write into an unknown outcome, which a person reconciles once the message has
+landed or been lost. The owner and a deputy may both ask for a rerun.
+
+    formal/run_tlc.sh formal/workflows/WorkflowsRerun.cfg
+
+| Actions | Engine |
+|---|---|
+| `Claim`, `Land`, `Fail` | `Walk.dispatch` and `Walk.record`; `Coordinator.stop_open_work` when the run fails |
+| `Reconcile` | `reconcile_invocation` in `src/workflows/reconcile.py` |
+| `Check`, `Create` | `WorkflowRunsPgRepository.create_rerun`: under the workflow and root locks it reads the source (`refuse_rerun_of`, `in_flight_in`, `rerun_of_in`) and inserts the run in the same transaction; `uq_workflow_runs_rerun_of` backs it |
+| `RerunStep` | `Walk.leaf` with `Walk.source_step` and `Walk.take_over`: a step is taken over when the source's step with the same invocation key succeeded |
+
+| Property | Meaning |
+|---|---|
+| `NoResend` | across the failed run and its rerun, every write is applied upstream at most once |
+| `OneRerun` | a failed run is run again at most once |
+| `TakenOverWasDone` | a rerun takes over only a step that succeeded in the failed run |
+
+| Configuration | Result |
+|---|---|
+| `WorkflowsRerun.cfg` | every property holds |
+| `__restart_from_failed_step` | the rerun keeps the steps before the failed step's position and runs the rest: a fork branch that had finished is sent again, `NoResend` fails |
+| `__in_flight_ignored` | a rerun starts while a send of the failed run is in flight: the rerun sends it and the first send still lands, `NoResend` fails |
+| `__second_rerun` | the check and the insert are two transactions: two requests both start a rerun, `OneRerun` fails |
+
+Not modelled: `dedupe_by` (a second defence for keyed writes), approvals, loops and switches (their decisions are
+taken over like a step's output), nested workflows and rework blocks (refused in version 1), and a person who marks
+a send not sent while it is still on its way (the same limit as any new run).
+

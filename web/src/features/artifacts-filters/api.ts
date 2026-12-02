@@ -1,6 +1,8 @@
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import { ApiError, unwrap } from '../../api/errors'
+import { currentIdentity, responseMatchesIdentity } from '../../api/identityChange'
+import { sessionFetch } from '../../api/sessionExpiry'
 import type {
   ArtifactListPage,
   ArtifactPatch,
@@ -72,10 +74,54 @@ export function isNoDefaultChannel(error: unknown): boolean {
 
 const artifactPath = (id: string) => ({ params: { path: { artifact_id: id } } as never })
 
+declare global {
+  interface Window {
+    __agnesArtifactsFirstPage?: {
+      url: string
+      identity: string
+      response: Promise<Response | null>
+    }
+  }
+}
+
+function takeFirstPage(): ((request: Request) => Promise<Response>) | undefined {
+  const first = typeof window !== 'undefined' ? window.__agnesArtifactsFirstPage : undefined
+  if (!first) return
+  delete window.__agnesArtifactsFirstPage
+  if (
+    window.location.pathname !== '/artifacts' ||
+    window.location.search ||
+    currentIdentity() !== first.identity
+  )
+    return
+
+  return async (request) => {
+    if (request.url === first.url && !request.headers.has('Authorization')) {
+      const response = await first.response
+      if (response?.ok && responseMatchesIdentity(response, first.identity)) return response
+    }
+    return sessionFetch(request)
+  }
+}
+
 export function artifactsFiltersApi(api: ApiClient) {
   return {
     list: (query: ListQuery): Promise<ArtifactListPage> =>
-      unwrap(api.GET('/api/artifacts', { params: { query } })),
+      unwrap(api.GET('/api/artifacts', { params: { query }, fetch: takeFirstPage() })),
+    prepareList: async (
+      query: ListQuery,
+      identity: string,
+      signal: AbortSignal,
+    ): Promise<ArtifactListPage> => {
+      const result = await api.GET('/api/artifacts', {
+        params: { query },
+        cache: 'no-store',
+        signal,
+      })
+      if (!responseMatchesIdentity(result.response, identity))
+        throw new Error('Artifact list identity changed')
+      return unwrap(Promise.resolve(result))
+    },
     facets: (query: FacetQuery): Promise<Facets> =>
       unwrap(api.GET('/api/artifacts/facets', { params: { query } })),
     setTags: (id: string, body: { add?: string[]; remove?: string[] }) =>

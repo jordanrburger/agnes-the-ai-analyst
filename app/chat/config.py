@@ -36,20 +36,7 @@ class SlackConfig:
 @dataclass(frozen=True)
 class ChatConfig:
     enabled: bool = False
-    # Sandbox provider id. ``kai-agent`` (the embedded kai-agent turn engine
-    # — sessions run on the engine's own agent loop + sandbox, see
-    # app/chat/kai_engine_provider.py; requires the KAI_HOST_JWT_SECRET host
-    # wiring from app/api/kai.py) and ``docker`` (self-hosted containers,
-    # driven through the apps-runner sidecar) are the production-supported
-    # values; a further variant would extend the gate in ``app/main.py``.
-    # The ``e2b`` provider was removed in 0.89.0 — a stale ``provider: e2b``
-    # boots with chat disabled and an actionable error log.
-    provider: str = "kai-agent"
-    # Where the embedded engine listens, for ``provider: kai-agent`` only.
-    # The default is the compose service name the customer-instance module
-    # materializes; the engine is loopback/compose-network-only by design,
-    # so this is never a public URL.
-    kai_agent_url: str = "http://kai-agent:3000"
+    provider: str = "docker"
     harness: str = "claude-code"
     concurrency_per_user: int = 3
     idle_ttl_seconds: int = 30 * 60
@@ -139,11 +126,6 @@ class ChatConfig:
     # Host-wide ceiling on live sandboxes, checked at spawn on top of
     # ``concurrency_per_user``.
     docker_max_total_sandboxes: int = 10
-    kai_max_total_sandboxes: int = 20
-    kai_stop_paused_after_s: int = 3600
-    sidecar_max_parts: int = 40
-    sidecar_continuation_streak_cap: int = 40
-    sidecar_progress_ttl_hours: int = 24
     replay_stream_ttl_hours: int = 24
     # Lifecycle when the last sink detaches: "pause" (snapshot, resumable)
     # or "kill" (legacy cost-minimizing behavior).
@@ -161,22 +143,6 @@ class ChatConfig:
     # explicitly, so existing configs need no changes.
     idle_grace_seconds: int = 60
     paused_ttl_seconds: int = 7 * 24 * 3600
-    # When true, the caller's RBAC-filtered marketplace skills are delivered
-    # into the agent's project scope, so a stack skill is actually invokable
-    # (`/<skill-name>`) in chat. One mechanism — the server materializes the
-    # skill directories; two placements, since the providers differ in what
-    # Agnes owns (`app.chat.skills_catalog.marketplace_delivery` is the gate):
-    #   - docker: written into the per-user chat workspace the sandbox
-    #     bind-mounts (`app/chat/workdir.py`).
-    #   - kai-agent: overlaid into the workspace tarball the engine
-    #     materializes into its own project scope (`app/api/kai.py`).
-    # ON by default since 0.87.1: with it off the composer's slash menu
-    # advertised marketplace skills the agent had never been given, so
-    # `/<skill>` came back "Unknown command" (#1552). Turning it off (the
-    # `chat_bootstrap_marketplace` switch) makes the menu stop offering
-    # marketplace skills rather than lie about them. Independent of the
-    # always-on plugin.json sanitization in the marketplace packager.
-    bootstrap_marketplace: bool = True
     # How the chat broker authenticates to Anthropic. ``api_key`` (default) uses
     # the static ``ANTHROPIC_API_KEY``. ``workload_identity`` mints a short-lived
     # token from the workload's own OIDC identity via Anthropic Workload Identity
@@ -482,6 +448,23 @@ def daily_spend_cap_for(config: ChatConfig, user_email: str) -> float:
     return 0.0 if is_check_runner(user_email) else float(config.daily_anthropic_spend_usd)
 
 
+def daily_topup_usd(user_email: str) -> float:
+    if not user_email or is_check_runner(user_email):
+        return 0.0
+    from datetime import UTC, datetime
+
+    from src.repositories import daily_budget_topups_repo
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        return float(daily_budget_topups_repo().amount_for_email(user_email, datetime.now(UTC).date()))
+    except RequiresPostgresBackend:
+        return 0.0
+    except Exception:
+        logger.warning("daily budget top-up read failed for %s; counting none", user_email, exc_info=True)
+        return 0.0
+
+
 def _effective_chat_int(config_value: int, key: str, floor: int = 1) -> int:
     fallback = max(config_value, floor)
     try:
@@ -505,18 +488,6 @@ def _effective_chat_int(config_value: int, key: str, floor: int = 1) -> int:
         logger.warning("chat.%s=%d is below the minimum of %d — keeping %d", key, value, floor, fallback)
         return fallback
     return value
-
-
-def sidecar_max_parts(config: ChatConfig) -> int:
-    return _effective_chat_int(config.sidecar_max_parts, "sidecar_max_parts")
-
-
-def sidecar_continuation_streak_cap(config: ChatConfig) -> int:
-    return _effective_chat_int(config.sidecar_continuation_streak_cap, "sidecar_continuation_streak_cap")
-
-
-def sidecar_progress_ttl_hours(config: ChatConfig) -> int:
-    return _effective_chat_int(config.sidecar_progress_ttl_hours, "sidecar_progress_ttl_hours")
 
 
 def replay_stream_ttl_seconds() -> int:
@@ -543,26 +514,9 @@ def _resolve_chat_enabled(raw: dict) -> bool:
     return coerce_flag_value(raw.get("enabled"), default=False)
 
 
-def _resolve_chat_bootstrap_marketplace(raw: dict) -> bool:
-    """``chat.bootstrap_marketplace`` resolution:
-    ``AGNES_CHAT_BOOTSTRAP_MARKETPLACE`` env > the ``bootstrap_marketplace``
-    key in the parsed ``chat:`` block > ``True``.
-
-    Same precedence convention as :func:`_resolve_chat_enabled` — and the same
-    reason for the env layer: infrastructure pins the flag durably (a fresh
-    data disk boots with no ``instance.yaml``), and ``/admin/server-config``
-    must report the value the running system actually honours rather than the
-    YAML's.
-    """
-    env = os.environ.get("AGNES_CHAT_BOOTSTRAP_MARKETPLACE")
-    if env is not None:
-        return coerce_flag_value(env, default=True)
-    return coerce_flag_value(raw.get("bootstrap_marketplace"), default=True)
-
-
 def _resolve_chat_provider(raw: dict) -> str:
     """``chat.provider`` resolution: ``AGNES_CHAT_PROVIDER`` env > the
-    ``provider`` key in the parsed ``chat:`` block > ``"kai-agent"``.
+    ``provider`` key in the parsed ``chat:`` block > ``"docker"``.
 
     The env override exists so INFRASTRUCTURE can pin the provider durably:
     the deployment env rides code-reviewed Terraform (the ``customer-instance``
@@ -576,26 +530,7 @@ def _resolve_chat_provider(raw: dict) -> str:
     env = (os.environ.get("AGNES_CHAT_PROVIDER") or "").strip()
     if env:
         return env
-    return _raw_str(raw, "provider", "kai-agent")
-
-
-def _resolve_kai_agent_url(raw: dict) -> str:
-    """``chat.kai_agent_url`` resolution: ``AGNES_CHAT_KAI_AGENT_URL`` env >
-    the ``kai_agent_url`` key > ``"http://kai-agent:3000"``.
-
-    Same precedence convention and same motivation as
-    :func:`_resolve_chat_provider` — the provider it configures is pinned from
-    the deployment env, so its endpoint has to be pinnable the same way or the
-    pair can only ever be half-configured from infrastructure. It also makes
-    the provider reachable from a laptop: the default names a compose service,
-    which does not resolve outside the compose network, and the local-dev flow
-    deliberately runs without an ``instance.yaml`` (see
-    ``docs/kai-agent-local-dev.md``).
-    """
-    env = (os.environ.get("AGNES_CHAT_KAI_AGENT_URL") or "").strip()
-    if env:
-        return env
-    return _raw_str(raw, "kai_agent_url", "http://kai-agent:3000")
+    return _raw_str(raw, "provider", "docker")
 
 
 def _main_ai_section(data: dict) -> dict:
@@ -611,11 +546,9 @@ def _main_ai_section(data: dict) -> dict:
     return _deep_merge(base, own) if isinstance(own, dict) else base
 
 
-def _llm_route(data: dict, raw: dict):
+def _llm_route(data: dict, llm: dict):
     from app.chat.llm_main import PROVIDER, chat_llm_route
 
-    value = raw.get("llm")
-    llm: dict = value if isinstance(value, dict) else {}
     following = _raw_str(llm, "provider", "anthropic").lower() == PROVIDER
     return chat_llm_route(llm, _main_ai_section(data) if following else {})
 
@@ -628,15 +561,13 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
             # infra-pinned provider — without this the first boot ran the
             # default provider regardless of the deployment env.
             provider=_resolve_chat_provider({}),
-            kai_agent_url=_resolve_kai_agent_url({}),
             approvals_enabled=_resolve_chat_approvals({}),
-            # Same reason as ``provider``: an infra-pinned flag must survive a
-            # machine that has not written its ``instance.yaml`` overlay yet.
-            bootstrap_marketplace=_resolve_chat_bootstrap_marketplace({}),
         )
     data = yaml.safe_load(instance_yaml.read_text()) or {}
     raw = data.get("chat", {}) or {}
-    route = _llm_route(data, raw)
+    value = raw.get("llm")
+    llm = value if isinstance(value, dict) else {}
+    route = _llm_route(data, llm)
     detach_linger_seconds = _raw_int(raw, "detach_linger_seconds", 60)
     max_session_tokens = _raw_int(raw, "max_session_tokens", 2_000_000)
     if 0 < max_session_tokens <= LOW_SESSION_TOKEN_BUDGET:
@@ -654,7 +585,6 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
     return ChatConfig(
         enabled=_resolve_chat_enabled(raw),
         provider=_resolve_chat_provider(raw),
-        kai_agent_url=_resolve_kai_agent_url(raw),
         harness=_raw_str(raw, "harness", "claude-code"),
         concurrency_per_user=_raw_int(raw, "concurrency_per_user", DEFAULT_CONCURRENCY_PER_USER),
         idle_ttl_seconds=_raw_int(raw, "idle_ttl_seconds", 30 * 60),
@@ -679,11 +609,6 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         docker_egress_allow_hosts=[str(h) for h in (raw.get("docker_egress_allow_hosts") or [])],
         docker_egress_proxy_url=_raw_str(raw, "docker_egress_proxy_url", "http://agnes-egress-proxy:3128"),
         docker_max_total_sandboxes=_raw_int(raw, "docker_max_total_sandboxes", 10),
-        kai_max_total_sandboxes=_raw_int(raw, "kai_max_total_sandboxes", 20),
-        kai_stop_paused_after_s=_raw_int(raw, "kai_stop_paused_after_s", 3600),
-        sidecar_max_parts=_raw_int(raw, "sidecar_max_parts", 40),
-        sidecar_continuation_streak_cap=_raw_int(raw, "sidecar_continuation_streak_cap", 40),
-        sidecar_progress_ttl_hours=_raw_int(raw, "sidecar_progress_ttl_hours", 24),
         replay_stream_ttl_hours=_raw_int(raw, "replay_stream_ttl_hours", 24),
         on_detach=_parse_on_detach(raw),
         detach_linger_seconds=detach_linger_seconds,
@@ -692,8 +617,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         # — see ChatConfig.idle_grace_seconds's docstring.
         idle_grace_seconds=_raw_int(raw, "idle_grace_seconds", detach_linger_seconds),
         paused_ttl_seconds=_raw_int(raw, "paused_ttl_seconds", 7 * 24 * 3600),
-        bootstrap_marketplace=_resolve_chat_bootstrap_marketplace(raw),
-        llm_auth=_raw_str(raw.get("llm") or {}, "auth", "api_key").lower(),
+        llm_auth=_raw_str(llm, "auth", "api_key").lower(),
         llm_provider=route.provider,
         vertex_project_id=route.vertex_project_id,
         vertex_region=route.vertex_region,
@@ -854,12 +778,6 @@ def resolved_host_scope(host: str, *, timeout: float = 2.0) -> str:
     return "private" if "private" in scopes else "public"
 
 
-def foundation_mcp_enabled() -> bool:
-    from app.instance_config import feature_enabled
-
-    return feature_enabled("chat", "foundation_mcp_enabled", default=True)
-
-
 def sandbox_rails_url(provider: str = "") -> str:
     """URL a chat sandbox uses to reach Agnes, resolved for ``provider``.
 
@@ -873,9 +791,9 @@ def sandbox_rails_url(provider: str = "") -> str:
       DNS. It can reach the app over compose DNS (``http://app:8000``) and
       nothing else, so a **container-reachable** address wins:
       ``AGNES_INTERNAL_URL`` → ``SERVER_URL`` → loopback.
-    * everything else (the embedded ``kai-agent`` engine's sandbox) — a remote
-      microVM that egresses from the public internet and cannot resolve a
-      compose service name at all, so the **public** origin wins:
+    * everything else — a remote sandbox that egresses from the public
+      internet and cannot resolve a compose service name at all, so the
+      **public** origin wins:
       ``SERVER_URL`` → ``AGNES_INTERNAL_URL`` → loopback.
 
     ``AGNES_INTERNAL_URL`` is read by nothing outside this chain (the

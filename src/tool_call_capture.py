@@ -61,8 +61,8 @@ def bare_tool_name(name: str) -> str:
     return name.removeprefix(AGNES_TOOL_PREFIX)
 
 
-def extract_tool_results(messages: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    results: list[dict[str, Any]] = []
+def extract_tool_parts(messages: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
     for message in messages:
         if not isinstance(message, dict):
             raise MalformedTranscript(f"transcript row is {type(message).__name__}, not an object")
@@ -72,9 +72,23 @@ def extract_tool_results(messages: Iterable[dict[str, Any]]) -> list[dict[str, A
         for part in parts or []:
             if not isinstance(part, dict) or part.get("type") != "tool":
                 continue
-            if part.get("state") != "output-available" or part.get("is_error"):
-                continue
             name = part.get("tool") or part.get("name")
-            if name:
-                results.append({"tool": str(name), "result": part.get("result"), "is_error": False})
-    return results
+            if not name:
+                continue
+            found.append(
+                {
+                    "tool": str(name),
+                    "args": _arguments(part) or {},
+                    "ok": part.get("state") == "output-available" and not part.get("is_error"),
+                    "result": part.get("result"),
+                }
+            )
+    return found
+
+
+def extract_tool_results(messages: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {"tool": part["tool"], "result": part["result"], "is_error": False}
+        for part in extract_tool_parts(messages)
+        if part["ok"]
+    ]

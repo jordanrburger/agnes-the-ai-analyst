@@ -14,9 +14,9 @@ import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton } from './PageSkeleton'
 import { useScrollToHash } from './scrollToHash'
-import { runReadingOn } from './runReading'
 import { useTableEdgeCue } from './tableEdgeCue'
 import type { QueryLike } from './IndexPage'
+import { pageLoadFailed } from './LoadFailed'
 import {
   CapabilityGrid,
   DiagramFigure,
@@ -272,7 +272,7 @@ function ProseMarkdown({ source, outline, layout }: ProseMarkdownProps) {
     [outline, layout],
   )
   const body = useRef<HTMLDivElement>(null)
-  useTableEdgeCue(body, source, runReadingOn())
+  useTableEdgeCue(body, source)
   return (
     <div ref={body} className={`prose-view__body prose-view__body--${layout}`}>
       <Markdown
@@ -422,10 +422,9 @@ export function ProseView<T>({
   notFound,
   title,
 }: ProseViewProps<T>) {
-  if (query.isPending) return <PageSkeleton kind="prose" label={loading} />
+  if (query.isPending) return <PageSkeleton kind="prose" nav={nav !== undefined} label={loading} />
   if (query.isError) {
-    const state = isNotFound(query.error) ? notFound : failed
-    if (state === undefined) return null
+    const state = isNotFound(query.error) ? notFound : (failed ?? pageLoadFailed(query))
     if (!title) return <>{state}</>
     return (
       <div className="prose-view">

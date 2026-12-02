@@ -15,6 +15,7 @@ import {
   formatTimestamp,
 } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
+import { LoadFailed } from '../../patterns/LoadFailed'
 import { TableDocs } from '../catalog-common/TableDocs'
 import { tableDetailApi } from '../catalog-table-detail/api'
 import type { RecipeDetail, RecipeRelatedTable } from './types'
@@ -69,7 +70,7 @@ function RecipeTables({
         ) : detail.data ? (
           <TableDocs table={detail.data} canChat={canChat} />
         ) : (
-          <StateView state="failed" message="Couldn't load this table." />
+          <LoadFailed what="this table" query={detail} />
         )}
       </SidePanel>
     </>

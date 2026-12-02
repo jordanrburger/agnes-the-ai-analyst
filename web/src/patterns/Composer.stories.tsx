@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { Database, FileText, History, Paperclip, Puzzle, Sparkles } from '@keboola/design/icons'
+import { FileText, History, Paperclip, Puzzle, Sparkles, Table2 } from '@keboola/design/icons'
 import { useState } from 'react'
 import { Composer, ComposerAttachments, type ComposerMenuItem } from './Composer'
 
@@ -13,41 +13,17 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 const ADD: ComposerMenuItem[] = [
+  { id: 'upload', label: 'Upload files', icon: <Paperclip size={16} />, onSelect: () => {} },
+  { id: 'previous', label: 'From another chat', icon: <History size={16} />, onSelect: () => {} },
+  { id: 'artifact', label: 'Artifact', icon: <FileText size={16} />, onSelect: () => {} },
   {
     id: 'data',
-    label: 'Data file',
-    hint: 'CSV, Parquet, Excel, land in your chat workspace',
-    icon: <Database size={16} />,
+    label: 'Spreadsheet to query',
+    icon: <Table2 size={16} />,
+    startsGroup: true,
     onSelect: () => {},
   },
-  {
-    id: 'skill',
-    label: 'Skill, agent or plugin',
-    hint: 'Lands in your Library; share it if you want to',
-    icon: <Puzzle size={16} />,
-    onSelect: () => {},
-  },
-  {
-    id: 'doc',
-    label: 'Image or document',
-    hint: 'Or paste or drag one into the box',
-    icon: <Paperclip size={16} />,
-    onSelect: () => {},
-  },
-  {
-    id: 'artifact',
-    label: 'Artifact',
-    hint: 'Agnes reads it with your next message',
-    icon: <FileText size={16} />,
-    onSelect: () => {},
-  },
-  {
-    id: 'previous',
-    label: 'Previous upload',
-    hint: 'Reuse a file from another conversation',
-    icon: <History size={16} />,
-    onSelect: () => {},
-  },
+  { id: 'skill', label: 'Skill, agent or plugin', icon: <Puzzle size={16} />, onSelect: () => {} },
 ]
 
 function Live(props: Partial<React.ComponentProps<typeof Composer>> & { startBusy?: boolean }) {

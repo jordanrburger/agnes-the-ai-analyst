@@ -31,8 +31,8 @@ def _make_duckdb_repo(tmp_path):
     conn.execute("INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_cc', 'cc', 'CC', 'u')")
     conn.execute(
         "INSERT INTO corpus_files "
-        "(id, corpus_id, filename, sha256, file_type) "
-        "VALUES ('cf_cc1', 'col_cc', 'doc.txt', 'abc', 'txt')"
+        "(id, corpus_id, filename, sha256, file_type, processing_status) "
+        "VALUES ('cf_cc1', 'col_cc', 'doc.txt', 'abc', 'txt', 'indexed')"
     )
     return CorpusChunksRepository(conn), conn
 
@@ -46,8 +46,8 @@ def _make_pg_repo(pg_engine_at_head, monkeypatch):
         conn.execute(
             sa.text(
                 "INSERT INTO corpus_files "
-                "(id, corpus_id, filename, sha256, file_type) "
-                "VALUES (:id, :corpus_id, :filename, :sha256, :ft)"
+                "(id, corpus_id, filename, sha256, file_type, processing_status) "
+                "VALUES (:id, :corpus_id, :filename, :sha256, :ft, 'indexed')"
             ),
             {
                 "id": "cf_cc1",
@@ -130,6 +130,23 @@ def test_ordinal_ordering_preserved(repo):
     assert rows[2]["ordinal"] == 2
 
 
+def test_chunk_window_requires_current_anchor_file_revision_and_reader_scope(repo):
+    scope = collection_scope([CORPUS_ID])
+    repo.add_many(
+        [{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": n, "text": f"text-{n}"} for n in (0, 2, 4, 6, 8)]
+    )
+    hits = repo.list_for_file(FILE_ID)
+    anchor = hits[2]["id"]
+    window = repo.chunk_window(scope, CORPUS_ID, FILE_ID, "abc", anchor)
+    assert [(p["chunk_id"], p["text"]) for p in window] == [(h["id"], h["text"]) for h in hits[1:4]]
+    assert repo.chunk_window(scope, CORPUS_ID, FILE_ID, "changed", anchor) == []
+    assert repo.chunk_window(scope, CORPUS_ID, "another-file", "abc", anchor) == []
+    assert repo.chunk_window(collection_scope([]), CORPUS_ID, FILE_ID, "abc", anchor) == []
+    repo.delete_for_file(FILE_ID)
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 4, "text": "replacement"}])
+    assert repo.chunk_window(scope, CORPUS_ID, FILE_ID, "abc", anchor) == []
+
+
 def test_embedding_column_is_none_on_read(repo):
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "no embed"}])
     rows = repo.list_for_file(FILE_ID)
@@ -173,6 +190,17 @@ def test_list_text_for_file_is_the_texts_in_ordinal_order(repo):
     repo.add_many(chunks)
     assert repo.list_text_for_file(FILE_ID) == ["First", "Second", "Third"]
     assert repo.list_text_for_file("cf_nobody") == []
+
+
+def test_file_ids_with_text_skips_blank_files_and_unreadable_collections(repo):
+    scope = collection_scope([CORPUS_ID])
+    ids = [FILE_ID, "cf_nobody"]
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": " \n\t "}])
+    assert repo.file_ids_with_text(scope, ids) == set()
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "Words"}])
+    assert repo.file_ids_with_text(scope, ids) == {FILE_ID}
+    assert repo.file_ids_with_text(collection_scope([]), ids) == set()
+    assert repo.file_ids_with_text(scope, []) == set()
 
 
 def test_list_for_corpus_returns_all_file_chunks(repo):
@@ -283,6 +311,22 @@ def test_embedding_round_trips(repo):
     assert abs(stored[1] - 0.01) < 1e-6
 
 
+def test_a_model_change_re_embeds_vectors_of_the_old_length(pg_repo, monkeypatch):
+    old = [0.01] * 384
+    pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "old", "embedding": old}])
+    assert pg_repo.list_missing_embeddings(after_id=None, limit=10) == []
+
+    monkeypatch.setattr("src.ingest.embeddings.builtin_model_key", lambda: "bge-m3")
+    with pytest.raises(ValueError, match="1024"):
+        pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "x", "embedding": old}])
+    stale = pg_repo.list_missing_embeddings(after_id=None, limit=10)
+    assert [r["text"] for r in stale] == ["old"]
+
+    assert pg_repo.set_missing_embeddings({stale[0]["id"]: [0.02] * 1024}) == 1
+    assert len(pg_repo.list_for_file(FILE_ID)[0]["embedding"]) == 1024
+    assert pg_repo.list_missing_embeddings(after_id=None, limit=10) == []
+
+
 def test_missing_embeddings_are_listed_in_id_order_and_filled_once(repo):
     vec = [0.01 * i for i in range(384)]
     repo.add_many(
@@ -356,6 +400,52 @@ def test_search_candidates_matches_lexically_and_is_bounded_by_limit(repo):
 
     capped = repo.search_candidates(collection_scope([CORPUS_ID]), "apple", limit=2)
     assert len(capped) == 2
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "query"),
+    [
+        ("Příloha ke smlouvě", "Podmínky nájmu č. 12", "smlouvě nájmu"),
+        ("Холодный квас летом", "Лучший чай зимой", "квас чай"),
+    ],
+)
+def test_search_candidates_finds_each_word_of_a_non_ascii_query(repo, first, second, query):
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": first}])
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": second}])
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 2, "text": "no overlap at all"}])
+
+    rows = repo.search_candidates(collection_scope([CORPUS_ID]), query, limit=10)
+
+    assert {r["text"] for r in rows} == {first, second}
+
+
+@pytest.mark.parametrize(
+    ("cap", "expected"),
+    [(None, {"budget memo"}), (2, {"indemnification clause"})],
+)
+def test_search_candidates_any_word_pass_uses_the_longest_words_of_the_whole_query_under_the_cap(
+    pg_repo, monkeypatch, cap, expected
+):
+    from app import instance_config
+
+    original = instance_config.get_value
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *path, **kw: (
+            cap if path == ("collections", "search_any_term_max_terms") and cap is not None else original(*path, **kw)
+        ),
+    )
+    for i, text in enumerate(["indemnification clause", "budget memo", "unrelated text"]):
+        pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": text}])
+
+    rows = pg_repo.search_candidates(
+        collection_scope([CORPUS_ID]),
+        "quarterly finance budget vendor audit invoice ledger report indemnification",
+        limit=10,
+    )
+
+    assert {r["text"] for r in rows} == expected
 
 
 def test_search_candidates_empty_when_no_lexical_match(repo):
@@ -807,11 +897,10 @@ def repo_and_files(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         repo, conn = _make_duckdb_repo(tmp_path)
 
-        def add_file(file_id: str, filename: str, path: str) -> None:
+        def add_file(file_id: str, filename: str, path: str, file_type: str | None = "md") -> None:
             conn.execute(
-                "INSERT INTO corpus_files (id, corpus_id, filename, path, sha256, file_type) "
-                "VALUES (?, ?, ?, ?, ?, 'md')",
-                [file_id, CORPUS_ID, filename, path, file_id],
+                "INSERT INTO corpus_files (id, corpus_id, filename, path, sha256, file_type) VALUES (?, ?, ?, ?, ?, ?)",
+                [file_id, CORPUS_ID, filename, path, file_id, file_type],
             )
 
         yield repo, add_file
@@ -823,15 +912,15 @@ def repo_and_files(request, tmp_path, monkeypatch):
 
         engine = db_pg.get_engine()
 
-        def add_file(file_id: str, filename: str, path: str) -> None:
+        def add_file(file_id: str, filename: str, path: str, file_type: str | None = "md") -> None:
             with engine.begin() as c:
                 c.execute(
                     sa.text(
                         "INSERT INTO corpus_files "
                         "(id, corpus_id, filename, path, sha256, file_type) "
-                        "VALUES (:id, :cid, :fn, :p, :sha, 'md')"
+                        "VALUES (:id, :cid, :fn, :p, :sha, :ft)"
                     ),
-                    {"id": file_id, "cid": CORPUS_ID, "fn": filename, "p": path, "sha": file_id},
+                    {"id": file_id, "cid": CORPUS_ID, "fn": filename, "p": path, "sha": file_id, "ft": file_type},
                 )
 
         yield repo, add_file
@@ -927,6 +1016,42 @@ def test_search_candidates_multi_term_still_scoped_to_given_corpora(repo):
     assert repo.search_candidates(collection_scope(["col_other"]), "riveron scope pods", limit=10) == []
 
 
+def test_search_candidates_include_individually_shared_file_only(repo_and_files):
+    from src.sharepoint_access.scope import ReadScope
+
+    repo, add_file = repo_and_files
+    shared_id, sibling_id = "cf_shared", "cf_sibling"
+    for file_id in (shared_id, sibling_id):
+        add_file(file_id, f"brief-{file_id}.md", f"uploads/{file_id}.md", "md")
+    repo.add_many(
+        [
+            {
+                "corpus_id": CORPUS_ID,
+                "file_id": file_id,
+                "ordinal": 0,
+                "text": "garnet invoice",
+                "embedding": [0.1] * 384,
+            }
+            for file_id in (shared_id, sibling_id)
+        ]
+    )
+    scope = ReadScope(
+        principal=None,
+        reader=None,
+        sp_enforced=False,
+        bypass=False,
+        known_readable=frozenset(),
+        direct_search_files=((shared_id, CORPUS_ID),),
+    )
+
+    body_rows = repo.search_candidates(scope, "garnet", limit=10)
+    assert [row["file_id"] for row in body_rows] == [shared_id]
+    filename_rows = repo.search_by_filename(scope, ["brief"], limit=10, path_prefix="uploads/", formats=["md"])
+    assert [row["file_id"] for row in filename_rows] == [shared_id]
+    all_chunk_ids = [row["id"] for row in repo.list_for_corpora(collection_scope([CORPUS_ID]))]
+    assert set(repo.list_embeddings_for_ids(scope, all_chunk_ids)) == {body_rows[0]["id"]}
+
+
 def test_search_candidates_path_prefix_narrows_to_one_folder(repo_and_files):
     """Corpus scoping: one collection routinely holds every client's files,
     so a caller who knows the folder must be able to search inside it."""
@@ -945,6 +1070,39 @@ def test_search_candidates_path_prefix_narrows_to_one_folder(repo_and_files):
     )
 
     assert [r["file_id"] for r in rows] == ["cf_riv"]
+
+
+def test_search_candidates_and_filename_formats_narrow_by_extension(repo_and_files):
+    repo, add_file = repo_and_files
+    add_file("cf_pdf", "brief.pdf", "a/brief.pdf", "pdf")
+    add_file("cf_up", "brief-two.PDF", "b/brief-two.PDF", None)
+    add_file("cf_doc", "brief.docx", "a/brief.docx", ".DOCX")
+    add_file("cf_tricky", "brief.pdf.md", "a/brief.pdf.md", None)
+    add_file("cf_scan", "Brief scan", "a/Brief scan", "pdf")
+    repo.add_many(
+        [
+            {"corpus_id": CORPUS_ID, "file_id": fid, "ordinal": 0, "text": "statement of work scope"}
+            for fid in ("cf_pdf", "cf_up", "cf_doc", "cf_tricky", "cf_scan")
+        ]
+    )
+    scope = collection_scope([CORPUS_ID])
+
+    def ids(rows):
+        return sorted(r["file_id"] for r in rows)
+
+    q = "statement of work scope"
+    assert ids(repo.search_candidates(scope, q, limit=10, formats=["pdf"])) == ["cf_pdf", "cf_scan", "cf_up"]
+    assert ids(repo.search_candidates(scope, q, limit=10, formats=["PDF", "docx"])) == [
+        "cf_doc",
+        "cf_pdf",
+        "cf_scan",
+        "cf_up",
+    ]
+    assert ids(repo.search_candidates(scope, q, limit=10, formats=["pdf"], path_prefix="a/")) == ["cf_pdf", "cf_scan"]
+    assert len(repo.search_candidates(scope, q, limit=10, formats=[])) == 5
+    assert ids(repo.search_candidates(scope, "statement zzznomatch", limit=10, formats=["docx"])) == ["cf_doc"]
+    assert ids(repo.search_by_filename(scope, ["brief"], limit=10, formats=["pdf"])) == ["cf_pdf", "cf_scan", "cf_up"]
+    assert ids(repo.search_by_filename(scope, ["brief"], limit=10, formats=["md"], path_prefix="a/")) == ["cf_tricky"]
 
 
 def test_search_candidates_path_prefix_matches_literally(repo_and_files):
@@ -1190,3 +1348,21 @@ def test_document_mode_scope_hides_sharepoint_origin_files_from_every_chunk_and_
     only_col_a = collection_scope([CORPUS_ID], sp_enforced=True)
     names = {r["id"] for r in files.match_filenames(only_col_a, ["doc"], extra_file_ids=["cf_sp", "cf_up"], limit=10)}
     assert names == {FILE_ID, "cf_up"}
+
+
+def test_missing_pages_are_listed_by_file_and_filled_once(repo):
+    repo.add_many(
+        [
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "has a page", "page": 1},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "no page yet"},
+        ]
+    )
+
+    assert repo.list_files_missing_pages(after_file_id=None, limit=10) == [FILE_ID]
+    assert repo.list_files_missing_pages(after_file_id=FILE_ID, limit=10) == []
+    chunks = repo.list_chunk_pages(FILE_ID)
+    assert [(c["ordinal"], c["text"], c["page"]) for c in chunks] == [(0, "has a page", 1), (1, "no page yet", None)]
+
+    assert repo.set_missing_pages({c["id"]: 7 for c in chunks}) == 1
+    assert [c["page"] for c in repo.list_chunk_pages(FILE_ID)] == [1, 7]
+    assert repo.list_files_missing_pages(after_file_id=None, limit=10) == []

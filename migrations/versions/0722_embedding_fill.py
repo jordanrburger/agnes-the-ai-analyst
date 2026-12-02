@@ -1,0 +1,33 @@
+"""embedding_fill
+
+Revision ID: 0722_embedding_fill
+Revises: 0721_conflict_items_index
+Create Date: 2026-12-01
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from alembic import op
+
+revision: str = "0722_embedding_fill"
+down_revision: str | Sequence[str] | None = "0721_conflict_items_index"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        "embedding_fill",
+        sa.Column("model", sa.String(), primary_key=True),
+        sa.Column("after_id", sa.String(), nullable=True),
+        sa.Column("found", sa.BigInteger(), nullable=False, server_default=sa.text("0")),
+        sa.Column("done", sa.Boolean(), nullable=False, server_default=sa.text("false")),
+        sa.Column("pass_started_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+    )
+
+
+def downgrade() -> None:
+    op.drop_table("embedding_fill")

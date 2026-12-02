@@ -21,8 +21,8 @@ write_files:
       apt-get update
       apt-get install -y --no-install-recommends \
           ca-certificates curl git jq gnupg openssl sudo tini \
-          xvfb openbox x11vnc websockify novnc x11-utils \
-          fonts-liberation fonts-dejavu-core fonts-noto-color-emoji
+          xvfb openbox x11vnc websockify novnc x11-utils tint2 feh python3-pil xterm \
+          fonts-liberation fonts-dejavu-core fonts-noto-color-emoji fonts-wqy-zenhei fontconfig
 
       install -m 0755 -d /etc/apt/keyrings
       curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
@@ -42,6 +42,9 @@ write_files:
       uv venv --python 3.13 --seed --allow-existing "$RUNNER/.venv"
       "$RUNNER/.venv/bin/python" -m pip --version
       uv pip install --python "$RUNNER/.venv/bin/python" -r "$SRC/runner-requirements.txt"
+      COPILOT_CLI_EXTRACT_DIR=/opt/agnes-copilot "$RUNNER/.venv/bin/python" -m copilot download-runtime
+      ln -sf "$(find /opt/agnes-copilot/prebuilds -name copilot-runtime -type f)" /opt/agnes-copilot/copilot-runtime
+      chmod -R a+rX /opt/agnes-copilot
       chmod -R a+rX "$RUNNER" /opt/uv-python
 
       if ! command -v node >/dev/null 2>&1 || [[ "$(node -p 'process.versions.node.split(".")[0]')" != "22" ]]; then
@@ -85,7 +88,8 @@ write_files:
       chown -R agent:agent "$RUNNER"
       install -d -o agent -g agent -m 0755 /work
 
-      chmod 0755 "$SRC"/desktop.sh "$SRC"/firstboot.sh "$SRC"/computer-agent.py "$SRC"/owner-browser.py "$SRC"/provision.sh
+      chmod 0755 "$SRC"/desktop.sh "$SRC"/firstboot.sh "$SRC"/computer-agent.py "$SRC"/owner-browser.py "$SRC"/wallpaper.py \
+          "$SRC"/launch.sh "$SRC"/provision.sh
       install -m 0644 "$SRC/agnes-computer-firstboot.service" /etc/systemd/system/agnes-computer-firstboot.service
       install -m 0644 "$SRC/agnes-computer-agent.service" /etc/systemd/system/agnes-computer-agent.service
       install -d -m 0700 /etc/agnes-computer
@@ -101,6 +105,9 @@ write_files:
       set -euo pipefail
 
       ENV_FILE=/etc/agnes-computer/env
+      WALLPAPER=/run/agnes-computer/wallpaper.png
+      LAUNCHER_FLAG=/etc/agnes-computer/launcher
+      PANEL=/opt/agnes-computer/tint2rc
       export DISPLAY=:99
 
       install -d -m 0700 "$(dirname "$ENV_FILE")"
@@ -122,7 +129,9 @@ write_files:
 
       rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
 
+      pids=()
       Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -ac &
+      pids+=($!)
       for _ in $(seq 1 100); do
           if xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
               break
@@ -131,12 +140,32 @@ write_files:
       done
 
       openbox &
+      pids+=($!)
       x11vnc -display "$DISPLAY" -forever -shared -nopw -localhost -rfbport 5900 -quiet -noxdamage &
+      pids+=($!)
       websockify --web /usr/share/novnc --web-auth --auth-plugin BasicHTTPAuth --auth-source "agnes:${COMPUTER_ACCESS_TOKEN}" \
           "0.0.0.0:6080" "127.0.0.1:5900" &
+      pids+=($!)
       python3 /opt/agnes-computer/computer-agent.py &
+      pids+=($!)
+      (
+          timeout 20 python3 /opt/agnes-computer/wallpaper.py "$WALLPAPER" || true
+          for socket in /tmp/.X11-unix/X*; do
+              DISPLAY=":${socket##*X}" timeout 5 feh --no-fehbg --bg-fill "$WALLPAPER" || true
+          done
+          if [[ ! -e "$LAUNCHER_FLAG" ]]; then
+              bare=/run/agnes-computer/tint2rc
+              if sed 's/^panel_items = .*/panel_items = TC/' "$PANEL" > "$bare" 2>/dev/null; then
+                  PANEL="$bare"
+              fi
+          fi
+          while true; do
+              tint2 -c "$PANEL" >/dev/null 2>&1 || true
+              sleep 2
+          done
+      ) &
 
-      wait -n || true
+      wait -n "${pids[@]}" || true
       exit 1
   - path: /opt/agnes-computer/firstboot.sh
     permissions: '0755'
@@ -248,6 +277,7 @@ write_files:
       SCREEN_SIZE = "1280x800x24"
       SCREEN_READY_SECONDS = 10
       REAP_SECONDS = 5
+      WALLPAPER = "/run/agnes-computer/wallpaper.png"
 
 
       class ScreenError(Exception):
@@ -296,6 +326,7 @@ write_files:
                           raise ScreenError(503, "screen_display_failed")
                       time.sleep(0.1)
                   spawn(["openbox"])
+                  set_wallpaper(env)
                   spawn(
                       ["x11vnc", "-display", display, "-forever", "-shared", "-nopw", "-localhost"]
                       + ["-rfbport", str(5900 + index), "-quiet", "-noxdamage"]
@@ -398,6 +429,21 @@ write_files:
 
 
       SCREENS = Screens()
+
+
+      def set_wallpaper(env) -> None:
+          try:
+              subprocess.run(
+                  ["feh", "--no-fehbg", "--bg-fill", WALLPAPER],
+                  env=env,
+                  stdin=subprocess.DEVNULL,
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+                  timeout=5,
+                  check=False,
+              )
+          except (OSError, subprocess.SubprocessError):
+              pass
 
 
       def docker_ready() -> bool:
@@ -511,7 +557,13 @@ write_files:
       EXTENSION_DIR = f"{HOME}/.agnes-owner-extension"
       CONFIG_SOURCE = f"{HOME}/.agnes-owner-extension.json"
       PROFILE = f"{HOME}/.agnes-browser/owner"
-      BROWSER_GLOBS = ("chromium-*/chrome-linux64/chrome", "chromium-*/chrome-linux/chrome")
+      PROXY_FILE = f"{HOME}/.agnes-owner-browser-proxy"
+      SAVED = "--saved"
+      BROWSER_GLOBS = (
+          "chromium-*/chrome-linux64/chrome",
+          "chromium-*/chrome-linux-arm64/chrome",
+          "chromium-*/chrome-linux/chrome",
+      )
 
 
       def browser_path():
@@ -533,8 +585,30 @@ write_files:
           return result.returncode == 0
 
 
+      def saved_proxy():
+          try:
+              with open(PROXY_FILE, encoding="utf-8") as handle:
+                  return handle.read().strip()
+          except OSError:
+              return ""
+
+
+      def remember_proxy(proxy):
+          try:
+              descriptor = os.open(PROXY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+              with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                  handle.write(proxy + "\n")
+          except OSError:
+              pass
+
+
       def main():
-          proxy = sys.argv[1] if len(sys.argv) > 1 else ""
+          argument = sys.argv[1] if len(sys.argv) > 1 else ""
+          if argument == SAVED:
+              proxy = saved_proxy()
+          else:
+              proxy = argument
+              remember_proxy(proxy)
           executable = browser_path()
           if executable is None:
               print("no_browser", file=sys.stderr)
@@ -558,7 +632,7 @@ write_files:
               "--no-first-run",
               "--no-default-browser-check",
               "--window-position=0,0",
-              "--window-size=1280,800",
+              "--window-size=1280,768",
           ]
           if proxy:
               args.append(f"--proxy-server={proxy}")
@@ -576,6 +650,276 @@ write_files:
 
       if __name__ == "__main__":
           sys.exit(main())
+  - path: /opt/agnes-computer/launch.sh
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      set -u
+
+      AGENT_USER=agent
+      AGENT_HOME=/home/agent
+      SRC=/opt/agnes-computer
+
+      agent_env=(
+          "HOME=$AGENT_HOME" "USER=$AGENT_USER" "LOGNAME=$AGENT_USER" "SHELL=/bin/bash"
+          "PATH=/usr/local/bin:/usr/bin:/bin" "DISPLAY=${DISPLAY:-:99}" "LANG=C.UTF-8" "TERM=xterm-256color"
+          "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright"
+      )
+      proxy_env=()
+      for name in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
+          if [[ -n "${!name:-}" ]]; then
+              proxy_env+=("$name=${!name}")
+          fi
+      done
+
+      as_agent() {
+          if [[ "$(id -u)" == 0 ]]; then
+              setpriv --reuid="$AGENT_USER" --regid="$AGENT_USER" --init-groups -- env -i "${agent_env[@]}" "$@"
+          else
+              env -i "${agent_env[@]}" "$@"
+          fi
+      }
+
+      cd "$AGENT_HOME" 2>/dev/null || cd /
+
+      case "${1:-}" in
+          browser)
+              if ! as_agent python3 "$SRC/owner-browser.py" --saved; then
+                  as_agent xmessage -center -title Browser -buttons OK \
+                      "The browser did not open. Hand back, then Take control again to open it." || true
+              fi
+              ;;
+          terminal)
+              agent_env+=("${proxy_env[@]}")
+              as_agent xterm -u8 -title Terminal -geometry 100x28 -fa "DejaVu Sans Mono" -fs 11 \
+                  -bg "#1b2030" -fg "#e6e9f0" -xrm "XTerm*selectToClipboard: true" -xrm "XTerm*scrollBar: false" \
+                  -e bash -l || true
+              ;;
+      esac
+      exit 0
+  - path: /opt/agnes-computer/wallpaper.py
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env python3
+      import os
+      import subprocess
+      import sys
+
+      from PIL import Image, ImageDraw, ImageFont
+
+      BRAND_FILE = "/etc/agnes-computer/brand"
+      SIZE = (1280, 800)
+      PANEL_HEIGHT = 32
+      TOP = (27, 32, 46)
+      BOTTOM = (15, 18, 27)
+      INK = (232, 235, 242)
+      MUTED = (139, 147, 167)
+      ACCENT = (104, 134, 235)
+      FONT_DIR = "/usr/share/fonts/truetype/dejavu"
+      BRAND_MAX = 48
+      LATIN_END = 0x250
+
+
+      def brand():
+          try:
+              with open(BRAND_FILE, encoding="utf-8", errors="replace") as handle:
+                  line = handle.readline()
+          except OSError:
+              return ""
+          return "".join(char for char in line if char.isprintable()).strip()[:BRAND_MAX]
+
+
+      def font(name, size):
+          try:
+              return ImageFont.truetype(name if os.path.isabs(name) else os.path.join(FONT_DIR, name), size)
+          except OSError:
+              return None
+
+
+      def covering(char):
+          try:
+              result = subprocess.run(
+                  ["fc-list", "-f", "%{file}\n", f":charset={ord(char):x}"],
+                  stdin=subprocess.DEVNULL,
+                  capture_output=True,
+                  text=True,
+                  timeout=3,
+                  check=False,
+              )
+          except (OSError, subprocess.SubprocessError):
+              return []
+          return sorted(
+              (line for line in result.stdout.splitlines() if line),
+              key=lambda file: (not file.startswith(FONT_DIR), "unifont" in file, "Bold" not in file, file),
+          )
+
+
+      def runs(text, name, size):
+          base = font(name, size) or ImageFont.load_default()
+          made = {}
+          files = {}
+          out = []
+          previous = None
+          for char in text:
+              if ord(char) < LATIN_END or char.isspace():
+                  file = None
+              else:
+                  if char not in files:
+                      files[char] = covering(char)
+                  candidates = files[char]
+                  if previous in candidates:
+                      candidates = [previous]
+                  file = None
+                  for candidate in candidates:
+                      if candidate not in made:
+                          made[candidate] = font(candidate, size)
+                      if made[candidate] is not None:
+                          file = candidate
+                          break
+                  if file is None:
+                      continue
+                  previous = file
+              face = base if file is None else made[file]
+              if char.isspace() and (not out or out[-1][1][-1].isspace()):
+                  continue
+              if out and (out[-1][0] is face or (char.isspace() and file is None)):
+                  out[-1][1] += char
+              else:
+                  out.append([face, char])
+          return out
+
+
+      def fitted(draw, text, name, size, width):
+          while True:
+              parts = runs(text, name, size)
+              total = sum(draw.textlength(chunk, font=face) for face, chunk in parts)
+              if total <= width or size <= 18:
+                  return parts, total
+              size -= 4
+
+
+      def draw_centred(draw, parts, total, middle, y, fill):
+          x = middle - total / 2
+          for face, chunk in parts:
+              draw.text((x, y), chunk, font=face, fill=fill, anchor="lm")
+              x += draw.textlength(chunk, font=face)
+
+
+      def render(path):
+          width, height = SIZE
+          image = Image.new("RGB", SIZE, BOTTOM)
+          draw = ImageDraw.Draw(image)
+          for row in range(height):
+              share = row / (height - 1)
+              draw.line(
+                  [(0, row), (width, row)],
+                  fill=tuple(round(top + (bottom - top) * share) for top, bottom in zip(TOP, BOTTOM)),
+              )
+
+          middle = width // 2
+          centre = (height - PANEL_HEIGHT) // 2
+          screen = (middle - 60, centre - 150, middle + 60, centre - 70)
+          draw.rounded_rectangle(screen, radius=10, outline=ACCENT, width=5)
+          draw.line([(middle, centre - 68), (middle, centre - 48)], fill=ACCENT, width=5)
+          draw.line([(middle - 34, centre - 46), (middle + 34, centre - 46)], fill=ACCENT, width=5)
+
+          name = brand()
+          title = f"{name} Computer" if name else "Computer"
+          parts, total = fitted(draw, title, "DejaVuSans-Bold.ttf", 46, width - 160)
+          draw_centred(draw, parts, total, middle, centre + 4, INK)
+          parts, total = fitted(draw, "Nothing is open on this screen yet", "DejaVuSans.ttf", 18, width - 160)
+          draw_centred(draw, parts, total, middle, centre + 56, MUTED)
+
+          os.makedirs(os.path.dirname(path), exist_ok=True)
+          temporary = f"{path}.{os.getpid()}.tmp"
+          image.save(temporary, "PNG")
+          os.replace(temporary, path)
+
+
+      if __name__ == "__main__":
+          render(sys.argv[1])
+  - path: /opt/agnes-computer/tint2rc
+    permissions: '0644'
+    content: |
+      rounded = 0
+      border_width = 0
+      background_color = #262c3d 100
+      border_color = #262c3d 0
+
+      rounded = 4
+      border_width = 0
+      background_color = #ffffff 8
+      border_color = #ffffff 0
+
+      rounded = 4
+      border_width = 0
+      background_color = #6886eb 45
+      border_color = #6886eb 0
+
+      panel_items = PPTC
+      panel_monitor = all
+      panel_position = bottom center horizontal
+      panel_size = 100% 32
+      panel_margin = 0 0
+      panel_padding = 8 4 8
+      panel_dock = 0
+      panel_layer = top
+      panel_background_id = 1
+      wm_menu = 0
+      strut_policy = follow_size
+      autohide = 0
+
+      taskbar_mode = single_desktop
+      taskbar_padding = 0 0 6
+      taskbar_background_id = 0
+      taskbar_active_background_id = 0
+      taskbar_name = 0
+
+      task_text = 1
+      task_icon = 1
+      task_centered = 0
+      task_tooltip = 1
+      task_maximum_size = 240 24
+      task_padding = 8 2 6
+      task_font = DejaVu Sans 9
+      task_font_color = #c9cedb 100
+      task_active_font_color = #ffffff 100
+      task_background_id = 2
+      task_active_background_id = 3
+      mouse_left = toggle_iconify
+      mouse_middle = none
+      mouse_right = none
+      mouse_scroll_up = none
+      mouse_scroll_down = none
+
+      button = new
+      button_text = Browser
+      button_tooltip = Open your browser
+      button_lclick_command = /opt/agnes-computer/launch.sh browser
+      button_font = DejaVu Sans 9
+      button_font_color = #ffffff 100
+      button_padding = 10 2
+      button_background_id = 2
+      button_centered = 1
+      button_max_icon_size = 0
+
+      button = new
+      button_text = Terminal
+      button_tooltip = Open a terminal
+      button_lclick_command = /opt/agnes-computer/launch.sh terminal
+      button_font = DejaVu Sans 9
+      button_font_color = #ffffff 100
+      button_padding = 10 2
+      button_background_id = 2
+      button_centered = 1
+      button_max_icon_size = 0
+
+      time1_format = %H:%M %Z
+      time1_font = DejaVu Sans 9
+      clock_font_color = #c9cedb 100
+      clock_padding = 8 0
+      clock_background_id = 0
+      clock_tooltip = %A %d %B %Y
   - path: /opt/agnes-computer/runner-requirements.txt
     permissions: '0644'
     content: |

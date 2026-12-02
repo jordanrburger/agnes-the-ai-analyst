@@ -62,7 +62,7 @@ def _fmt_collection(col: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("create")
+@collections_app.command("create", rich_help_panel="Manage Collections")
 def create_collection(
     name: str = typer.Option(..., "--name", help="Collection name"),
     description: str | None = typer.Option(None, "--description", "-d", help="Description"),
@@ -81,18 +81,12 @@ def create_collection(
         if as_json:
             render_typed_error(exc, as_json=True)
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
-    line = f"Created: id={body['id']}  slug={body.get('slug', '')}  name={body['name']}"
-    # Older servers don't return `visibility`; say where the upload landed
-    # only when the server said so (it may be "workspace" under
-    # library.auto_share_admin_uploads).
-    if body.get("visibility"):
-        line += f"  visibility={body['visibility']}"
-    typer.echo(line)
+    typer.echo(f"Created: id={body['id']}  slug={body.get('slug', '')}  name={body['name']}")
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +94,7 @@ def create_collection(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("edit")
+@collections_app.command("edit", rich_help_panel="Manage Collections")
 def edit_collection(
     collection_id: str = typer.Argument(..., help="Collection id (col_...) from `collections list`"),
     name: str | None = typer.Option(None, "--name", help="New display name"),
@@ -145,7 +139,7 @@ def edit_collection(
         body = api_patch_json(f"/api/collections/{collection_id}", payload)
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -161,7 +155,7 @@ def edit_collection(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("list")
+@collections_app.command("list", rich_help_panel="Find and read")
 def list_collections(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -170,7 +164,7 @@ def list_collections(
         body = api_get_json("/api/collections")
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -190,7 +184,113 @@ def list_collections(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("search")
+@collections_app.command("document-counts", rich_help_panel="Find and read")
+def document_counts(
+    collection_id: str = typer.Argument(..., help="Collection ID."),
+    name: str = typer.Argument(..., help="Filename or title prefix, ignoring the prepared extension."),
+    match: str = typer.Option("exact", help="Filename match: exact or prefix."),
+    date_from: str | None = typer.Option(None, help="Earliest date in the filename, YYYY-MM-DD (inclusive)."),
+    date_to: str | None = typer.Option(None, help="Latest date in the filename, YYYY-MM-DD (inclusive)."),
+    word: str | None = typer.Option(None, help="Count whole-word occurrences, case-insensitive."),
+    as_json: bool = typer.Option(False, "--json", help="Print counts and per-file evidence as JSON."),
+):
+    """Count matching files, distinct contents and whole-word occurrences.
+
+    Server-only: the server holds the current Collection inventory and prepared text.
+    """
+    from cli.lib.document_query import document_counts_payload, protect_document_counts
+
+    try:
+        result = api_post_json(
+            f"/api/collections/{encode_segment(collection_id)}/document-counts",
+            document_counts_payload(name, match, date_from, date_to, word),
+        )
+    except V2ClientError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    output = protect_document_counts(result)
+    if as_json:
+        typer.echo(json_lib.dumps(output, ensure_ascii=False, indent=2))
+        return
+    if result["status"] != "complete":
+        typer.echo(f"Incomplete ({result['reason']}).")
+        typer.echo("source: server")
+        return
+    typer.echo(
+        f"Matched {result['matched_files']} of {result['inventory_files']} visible files. "
+        f"Distinct contents: {result['distinct_contents']}."
+    )
+    if word is not None:
+        typer.echo(f"Occurrences: {result['total_occurrences']} in {result['files_with_word']} files.")
+    for file in output["files"]:
+        count = f"  {file['occurrences']}" if word is not None else ""
+        typer.echo(f"{file['filename']}  {file['file_id']}{count}  {file['source_url'] or ''}")
+    typer.echo("source: server")
+
+
+@collections_app.command("exhaustive-query", rich_help_panel="Find and read")
+def exhaustive_query(
+    collection_id: str = typer.Argument(..., help="Primary pilot Collection ID."),
+    operation: str = typer.Argument(..., help="list, sum, or join"),
+    table: str = typer.Option(..., help="Named evidence table."),
+    key: str = typer.Option(..., help="Unique record key in that table."),
+    field: str = typer.Option(..., help="Value to list, sum, or resolve in the other table."),
+    unit: str | None = typer.Option(None, help="Required for sum, e.g. USD."),
+    unit_field: str | None = typer.Option(None, help="Column containing the unit for sum, e.g. currency."),
+    join_table: str | None = typer.Option(None),
+    join_key: str | None = typer.Option(None),
+    join_field: str | None = typer.Option(None),
+    version_field: str | None = typer.Option(None, help="Integer record revision column."),
+    where_field: str | None = typer.Option(None, help="Column used to select records after revision resolution."),
+    where_values: list[str] | None = typer.Option(
+        None, "--where-value", help="Exact value in the selected column. Repeat for each required value."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the complete machine-readable result."),
+    additional_collection_ids: list[str] | None = typer.Option(
+        None, "--also", help="Include a second pilot Collection. Repeat as needed."
+    ),
+):
+    """Compute a cited list, sum or relationship across complete evidence tables."""
+    from cli.lib.document_query import document_query_payload, protect_document_query_result
+    from src.mcp_tooling import fence_knowledge_text
+
+    payload = document_query_payload(
+        operation,
+        table,
+        key,
+        field,
+        unit,
+        join_table,
+        join_key,
+        join_field,
+        version_field,
+        additional_collection_ids,
+        unit_field=unit_field,
+        where_field=where_field,
+        where_values=where_values or None,
+    )
+    try:
+        result = api_post_json(f"/api/collections/{encode_segment(collection_id)}/exhaustive-query", payload)
+    except V2ClientError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    if as_json:
+        typer.echo(json_lib.dumps(protect_document_query_result(result), ensure_ascii=False, indent=2))
+        return
+    if result["status"] != "complete":
+        typer.echo(f"Incomplete ({result['reason']}).")
+        return
+    if result.get("total") is not None:
+        typer.echo(f"Total: {result['total']} {result['unit']}")
+    if not result["items"]:
+        typer.echo("No matching records.")
+    for item in result["items"]:
+        values = json_lib.dumps(item["values"], ensure_ascii=False)
+        citations = ", ".join(f"{c['file_id']}:{c['line']} @ {c['revision']}" for c in item["citations"])
+        typer.echo(f"{fence_knowledge_text(values)}  {citations}")
+
+
+@collections_app.command("search", rich_help_panel="Find and read")
 def search_collections(
     query: str = typer.Argument(..., help="Search query"),
     k: int = typer.Option(10, "--k", "--limit", help="Max results"),
@@ -199,6 +299,11 @@ def search_collections(
         None,
         "--path-prefix",
         help="Restrict to files under this folder path (e.g. '00_Customers/Acme/')",
+    ),
+    formats: list[str] | None = typer.Option(
+        None,
+        "--format",
+        help="Only files of this format (extension without the dot, e.g. pdf); repeat for several",
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -217,11 +322,14 @@ def search_collections(
     prefix_clean = (path_prefix or "").strip()
     if prefix_clean:
         params["path_prefix"] = prefix_clean
+    format_clean = [f.strip() for f in (formats or []) if f and f.strip()]
+    if format_clean:
+        params["format"] = format_clean
     try:
         body = api_get_json("/api/collections/search", **params)
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
 
@@ -229,6 +337,8 @@ def search_collections(
         typer.echo(json_lib.dumps(mark_knowledge_json(body), indent=2, default=str))
         return
     results = body.get("results", [])
+    if note := (body.get("indexing") or {}).get("note"):
+        typer.echo(note, err=True)
     if not results:
         # Name the narrowing that was in effect. The command-UX standard's
         # "silent partial scope is forbidden" rule applies here even though
@@ -242,11 +352,17 @@ def search_collections(
             typer.echo("   or `agnes collections show <id> --q <term>` to see the real paths.)")
         else:
             typer.echo("No matches.")
+        if format_clean and body.get("searched_collections"):
+            listed = ", ".join(f.lstrip(".").upper() for f in format_clean)
+            typer.echo(f"  (searched only {listed} files. Drop --format to search every format.)")
         return
     lines = []
     for r in results:
         loc = r.get("filename") or r.get("file_id")
-        lines.append(f"[{r.get('score')}] {loc} #{r.get('ordinal')}: {(r.get('text') or '')[:120]}")
+        page = f" p.{r['page']}" if r.get("page") else ""
+        changed = " · ".join(str(v) for v in (str(r.get("modified_at") or "")[:10], r.get("modified_by")) if v)
+        changed = f" ({changed})" if changed else ""
+        lines.append(f"[{r.get('score')}] {loc} #{r.get('ordinal')}{page}{changed}: {(r.get('text') or '')[:120]}")
     typer.echo(fence_knowledge_text("\n".join(lines)))
 
 
@@ -255,7 +371,7 @@ def search_collections(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("show")
+@collections_app.command("show", rich_help_panel="Find and read")
 def show_collection(
     collection_id: str = typer.Argument(..., help="Collection ID (e.g. col_abc123)"),
     limit: int = typer.Option(25, "--limit", help="Max files to show in this page (server clamps to 1-200)"),
@@ -275,7 +391,7 @@ def show_collection(
         detail = api_get_json(f"/api/collections/{collection_id}")
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     # A blank `--q` means "no filter", never "match nothing" — omit it
     # entirely rather than sending `q=""` to the server.
@@ -287,7 +403,7 @@ def show_collection(
         files_page = api_get_json(f"/api/collections/{collection_id}/files", **params)
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     files = files_page.get("files", [])
     total = files_page.get("total", len(files))
@@ -342,7 +458,7 @@ def show_collection(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("upload")
+@collections_app.command("upload", rich_help_panel="Manage files")
 def upload_files(
     collection_id: str = typer.Argument(..., help="Collection ID"),
     paths: list[Path] = typer.Argument(
@@ -422,10 +538,11 @@ def upload_files(
 PREVIEW_PAGE_CHARS = 20_000
 
 
-@collections_app.command("cat")
+@collections_app.command("cat", rich_help_panel="Find and read")
 def cat_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
+    chunk_id: str | None = typer.Option(None, "--chunk-id", help="Read a search chunk and its neighbors"),
     offset: int = typer.Option(0, "--offset", min=0, help="Character offset to start reading from"),
     limit: int | None = typer.Option(
         None, "--limit", min=1, help="Print at most N characters (default: the whole file)"
@@ -435,7 +552,10 @@ def cat_file(
         False, "--raw", help="Print the text byte-exact, with no untrusted-content notice or fence (for `> file`)"
     ),
 ):
-    """Print one file's extracted text — the whole file (requires access to the collection).
+    """Read a collection file or the chunks around a search result.
+
+    Use --chunk-id with the chunk_id from collections search --json to read just
+    the matching chunk and its neighbors. Offsets then refer to that window.
 
     The companion to `collections search`: search finds a file when you know
     a word inside it, this reads one you can already name. The server hands
@@ -450,19 +570,21 @@ def cat_file(
     between them). ``--raw`` prints the text byte-exact instead, and
     ``--json`` adds ``untrusted`` and ``notice`` to the page.
     """
-    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
+    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json, require_chunk_preview
 
     path = f"/api/collections/{collection_id}/files/{file_id}/preview"
 
     def _page(at: int, want: int | None) -> dict:
         params: dict = {"offset": at}
+        if chunk_id is not None:
+            params["chunk_id"] = chunk_id
         if want is not None:
             params["limit"] = min(want, PREVIEW_PAGE_CHARS)
         try:
-            return api_get_json(path, **params)
-        except V2ClientError as exc:
+            return require_chunk_preview(api_get_json(path, **params), chunk_id)
+        except (ValueError, V2ClientError) as exc:
             typer.echo(str(exc), err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from exc
 
     if as_json:
         typer.echo(json_lib.dumps(mark_knowledge_json(_page(offset, limit)), indent=2, default=str))
@@ -517,7 +639,7 @@ def cat_file(
     if out.get("truncated"):
         nxt = out.get("next_offset")
         if nxt is not None:
-            hint = f"Re-run with `--offset {nxt}` to continue, or without `--limit` for the whole file."
+            hint = f"Re-run the same command with `--offset {nxt}` to continue, or remove `--limit`."
         else:
             # The server's own byte window on a very large plain-text file:
             # the text goes on, but not through this endpoint.
@@ -528,7 +650,7 @@ def cat_file(
         typer.echo(f"\n[truncated] Printed {printed} characters from offset {offset}. {hint}", err=True)
 
 
-@collections_app.command("download")
+@collections_app.command("download", rich_help_panel="Find and read")
 def download_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
@@ -578,7 +700,7 @@ def download_file(
         typer.echo(f"Downloaded {written:,} bytes to {dest}")
 
 
-@collections_app.command("reingest")
+@collections_app.command("reingest", rich_help_panel="Manage files")
 def reingest_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
@@ -588,7 +710,7 @@ def reingest_file(
         out = api_post_json(f"/api/collections/{collection_id}/files/{file_id}/reingest", {})
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     typer.echo(f"reingest queued: {out.get('file_id', file_id)} status={out.get('processing_status', '?')}")
 
 
@@ -617,7 +739,7 @@ def _reindex_status_line(status: dict) -> str:
     return line
 
 
-@collections_app.command("reindex-folder")
+@collections_app.command("reindex-folder", rich_help_panel="Manage files")
 def reindex_folder(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     path: str = typer.Argument(
@@ -689,26 +811,30 @@ def reindex_folder(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("rm")
+@collections_app.command("rm", rich_help_panel="Manage Collections")
 def remove_collection(
     collection_id: str = typer.Argument(..., help="Collection ID to delete"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Soft-delete a collection.
+    """Delete a collection and purge its documents.
+
+    The collection leaves the Library at once. Its text, chunks, stored files
+    and the graph claims taken from them are deleted in the background and
+    cannot be restored.
 
     Allowed for the owner, or an admin on a full-surface credential (browser
     session, regular personal access token or --as-admin workspace).
     """
     if not yes:
-        confirmed = typer.confirm(f"Delete collection {collection_id}?")
+        confirmed = typer.confirm(f"Delete collection {collection_id} and permanently remove its documents?")
         if not confirmed:
             raise typer.Abort()
     try:
         api_delete(f"/api/collections/{collection_id}")
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
-    typer.echo(f"Deleted: {collection_id}")
+        raise typer.Exit(1) from exc
+    typer.echo(f"Deleted: {collection_id} (its documents are being purged in the background)")
 
 
 # ---------------------------------------------------------------------------
@@ -716,7 +842,7 @@ def remove_collection(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("rm-file")
+@collections_app.command("rm-file", rich_help_panel="Manage files")
 def remove_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
@@ -731,5 +857,5 @@ def remove_file(
         api_delete(f"/api/collections/{collection_id}/files/{file_id}")
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     typer.echo(f"Deleted file: {file_id}")

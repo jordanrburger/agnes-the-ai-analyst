@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -15,7 +15,15 @@ from app import instance_config
 from app.api import broker
 from app.api.broker_agent_policy import usage_accumulator
 from app.chat.copilot_runtime import CopilotBridge, _model_request_handler
-from app.chat.manager import ChatManager, LiveSession, get_current_chat_manager, set_current_chat_manager
+from app.chat.manager import (
+    ChatManager,
+    LiveSession,
+    daily_spend_usd,
+    frame_spend_usd,
+    get_current_chat_manager,
+    set_current_chat_manager,
+    turn_spend_usd,
+)
 from app.chat.runner import TurnStopSignal
 from app.chat.session_status import publish_executing_turn
 from app.chat.turn_context import TurnRecord, publish_turn
@@ -138,13 +146,24 @@ def routing_app(pg_engine_with_schema, e2e_env, shared_app, monkeypatch, request
         reset_coordination_for_tests()
 
 
+def _seed_retired_executor(session_id, sandbox_id="route-sandbox", runner_pid=42, version=4):
+    with chat_session_repo()._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE chat_sessions SET sandbox_id = :sandbox, runner_pid = :pid, relay_protocol_version = :version "
+                "WHERE id = :id"
+            ),
+            {"id": session_id, "sandbox": sandbox_id, "pid": runner_pid, "version": version},
+        )
+
+
 async def _ready(session, harness="copilot", version=3, expected=None):
     from app.chat import routing
 
     manager = ChatManager.__new__(ChatManager)
     manager._repo = chat_session_repo()
     manager._config = SimpleNamespace(provider="docker", harness=harness)
-    manager._provider = SimpleNamespace(provides_own_credentials=False)
+    manager._provider = SimpleNamespace()
     manager._known_protocol_sessions = set()
 
     async def drain():
@@ -161,41 +180,8 @@ async def _ready(session, harness="copilot", version=3, expected=None):
     )
     live.owner_generation = 1
     live.expected_runner_protocol = expected
-    if expected == 4:
-        current = chat_session_repo().get_session(session.id)
-        if current.relay_protocol_version is None:
-            assert (
-                chat_session_repo().compare_and_set_runner_ref(
-                    session.id,
-                    sandbox_id="route-sandbox",
-                    runner_pid=42,
-                    expected_sandbox_id=None,
-                    expected_runner_pid=None,
-                    owner_gateway="route-gateway",
-                    owner_generation=1,
-                    new_protocol_version=0,
-                )
-                is False
-            )
-            assert chat_session_repo().compare_and_set_runner_ref(
-                session.id,
-                sandbox_id=None,
-                runner_pid=None,
-                expected_sandbox_id="route-sandbox",
-                expected_runner_pid=42,
-                owner_gateway="route-gateway",
-                owner_generation=1,
-            )
-            assert chat_session_repo().compare_and_set_runner_ref(
-                session.id,
-                sandbox_id="route-sandbox",
-                runner_pid=42,
-                expected_sandbox_id=None,
-                expected_runner_pid=None,
-                owner_gateway="route-gateway",
-                owner_generation=1,
-                new_protocol_version=0,
-            )
+    if expected == 4 and chat_session_repo().get_session(session.id).relay_protocol_version is None:
+        _seed_retired_executor(session.id, version=0)
     live.copilot_preparation_allowed = False
     original = routing.this_gateway_id
     routing.this_gateway_id = lambda: "route-gateway"
@@ -212,27 +198,30 @@ async def _ready(session, harness="copilot", version=3, expected=None):
         },
     }
     try:
-        await manager._confirm_runner_ready(live, handle, live.runner_generation, frame)
-        assert "copilot_diagnostics" not in frame
+        if version == 4:
+            _seed_retired_executor(session.id, version=4)
+        else:
+            await manager._confirm_runner_ready(live, handle, live.runner_generation, frame)
+            assert "copilot_diagnostics" not in frame
     finally:
         routing.this_gateway_id = original
     return manager, live
 
 
-@pytest.mark.parametrize("version", [2, 3, 4])
-def test_reconnecting_sinks_receive_only_current_confirmed_runtime_readiness(fixed_app, monkeypatch, version):
+@pytest.mark.parametrize("version", [2, 3])
+def test_reconnecting_sinks_receive_only_current_confirmed_runtime_readiness(copilot_app, monkeypatch, version):
     from app.chat import routing
     from app.chat.push_notify import ChatPushNotifier
     from tests.chat_fakes import FakeWS
 
-    _, session, _, engine = fixed_app
+    _, session, _, engine = copilot_app
     if version == 2:
         with engine.begin() as conn:
             conn.execute(sa.text("UPDATE agents SET model='claude-sonnet-5-5' WHERE id='route-agent'"))
     monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
 
     async def run():
-        manager, live = await _ready(session, version=version, expected=4 if version == 4 else None)
+        manager, live = await _ready(session, version=version)
         manager._live = {session.id: live}
         manager._push = ChatPushNotifier()
         manager._shutting_down = False
@@ -345,7 +334,7 @@ def _body():
 
 
 @pytest.fixture
-def fixed_app(routing_app):
+def copilot_app(routing_app):
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
     app, session, settings, engine = routing_app
@@ -369,7 +358,7 @@ def fixed_app(routing_app):
         "default",
         "main",
         "disabled",
-        "pinned",
+        "routed",
         "deleted_queued",
         "deleted_active",
         "deleted_account",
@@ -378,13 +367,13 @@ def fixed_app(routing_app):
         "deleted_child_result_race",
     ],
 )
-def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fixed_app, monkeypatch, boundary):
+def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(copilot_app, monkeypatch, boundary):
     from app.auth import jwt
     from app.chat.manager import copilot_runner_policy
     from app.chat.persistence import ChatRepository
     from src.repositories import agent_job_protocol_repo, copilot_background_runs_repo, jobs_repo
 
-    app, parent, settings, engine = fixed_app
+    app, parent, settings, engine = copilot_app
     monkeypatch.setitem(app.state._state, "chat_repo", ChatRepository(None))
     monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
     settings["features"]["agent_job_durable_runs"] = True
@@ -410,15 +399,20 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     conn.execute(sa.text("UPDATE agents SET is_default=TRUE WHERE id='route-agent'"))
         if boundary in ("ordinary", "default"):
             assert copilot_background_runs_repo().unseen_results(parent.id) == []
-        await _ready(parent, version=4, expected=4)
+        if boundary in ("current", "routed"):
+            settings["chat"]["copilot"].update(
+                background_run_model="claude-haiku-5-5" if boundary == "routed" else "claude-sonnet-5-5",
+                background_run_time_limit_seconds=120,
+            )
+        if boundary == "routed":
+            with engine.begin() as conn:
+                conn.execute(sa.text("UPDATE agents SET model='claude-sonnet-5-5' WHERE id='route-agent'"))
+        await _ready(parent)
         parent_scope = "main"
         background_path = "/api/broker/copilot-background"
         parent_headers = {}
         if boundary == "disabled":
             _select_harness(settings, "claude-code")
-        elif boundary == "pinned":
-            with engine.begin() as conn:
-                conn.execute(sa.text("UPDATE agents SET model='claude-sonnet-5-5' WHERE id='route-agent'"))
         parent_ticket = ticket_repo().mint(parent.id, parent_scope)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
 
@@ -433,7 +427,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     expected_runner_pid=42,
                     owner_gateway="route-gateway",
                     owner_generation=1,
-                    expected_protocol_version=4,
+                    expected_protocol_version=3,
                 )
                 monkeypatch.setitem(app.state._state, "chat_manager", None)
                 from decimal import Decimal
@@ -497,9 +491,12 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 elif boundary == "deleted_account":
                     from concurrent.futures import ThreadPoolExecutor
 
+                    from src.repositories.copilot_background_runs_pg import lock_root_on
                     from tests._wait import wait_until
 
-                    claim = copilot_background_runs_repo().hold_parent_root(parent.id)
+                    root_conn = engine.connect()
+                    root_tx = root_conn.begin()
+                    lock_root_on(root_conn, parent.id)
                     with ThreadPoolExecutor(max_workers=1) as pool:
                         deleting = pool.submit(users_repo().delete, "route-owner")
 
@@ -514,7 +511,8 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                         try:
                             wait_until(awaiting_privacy_lock, timeout=5)
                         finally:
-                            claim.release()
+                            root_tx.rollback()
+                            root_conn.close()
                         deleting.result(timeout=5)
                     assert users_repo().get_by_id("route-owner") is None
                 else:
@@ -588,6 +586,14 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     "_limits",
                     lambda *args, **kwargs: unlocked_external_call(original_limits, *args, **kwargs),
                 )
+                admitted_at = datetime.now(UTC).replace(microsecond=0)
+
+                class AdmissionClock(datetime):
+                    @classmethod
+                    def now(cls, tz=None):
+                        return admitted_at
+
+                admission.setattr(copilot_background_runs, "datetime", AdmissionClock)
                 receipt = await client.post(
                     background_path,
                     json={
@@ -598,13 +604,16 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     },
                     headers={"authorization": "Bearer " + parent_ticket, **parent_headers},
                 )
-            if boundary in ("disabled", "pinned"):
+            if boundary == "disabled":
                 assert receipt.status_code == 409
                 assert receipt.json()["detail"]["code"] in {"background_unavailable", "background_parent_inactive"}
                 return
             assert receipt.status_code == 200, receipt.text
             admitted = receipt.json()
             assert (admitted["status"], admitted["budget_usd"], admitted["replayed"]) == ("admitted", 0.09, False)
+            assert datetime.fromisoformat(admitted["deadline_at"]) == admitted_at + timedelta(
+                seconds=120 if boundary in ("current", "routed") else 600
+            )
             if boundary == "default":
                 owner_job = await client.get(
                     "/api/v1/jobs/" + admitted["job_id"],
@@ -711,8 +720,13 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 ),
             )
             await _ready(child)
+            if boundary == "current":
+                settings["chat"]["copilot"]["background_run_model"] = "claude-haiku-5-5"
             selected = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="api", session_id=child.id)
-            assert selected == {"model": "claude-opus-5-5", "reasoning_effort": "high"}
+            assert selected == {
+                "model": "claude-sonnet-5-5" if boundary in ("current", "routed") else "claude-opus-5-5",
+                "reasoning_effort": "high",
+            }
 
             async def provider(request):
                 payload = json.loads(request.content)
@@ -761,14 +775,16 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     assert deliver_result({"job_id": admitted["job_id"], "destination_id": parent.id}) == "permanent"
                     assert copilot_background_runs_repo().get_for_session(child.id)["run_id"] == admitted["run_id"]
                     return
+                worker_body = {**_body(), "model": "claude-sonnet-5-5"} if boundary == "routed" else _body()
                 response = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
+                    json=worker_body,
                     headers={"authorization": "Bearer " + child_ticket},
                 )
                 assert response.status_code == 200, response.text
+                worker_model = "claude-sonnet-5-5" if boundary in ("current", "routed") else "claude-opus-5-5"
                 assert (observed[0]["model"], observed[0]["output_config"], observed[0]["thinking"]) == (
-                    "claude-opus-5-5",
+                    worker_model,
                     {"effort": "high"},
                     {"type": "adaptive"},
                 )
@@ -784,11 +800,11 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                         .one()
                     )
                 assert row["job_id"] == admitted["job_id"]
-                assert row["model_response"] == "claude-opus-5-5" and row["cost_usd"] > 0
+                assert row["model_response"] == worker_model and row["cost_usd"] > 0
                 settings["chat"]["copilot"]["background_run_budget_usd"] = float(row["cost_usd"]) / 2
                 exhausted = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
+                    json=worker_body,
                     headers={"authorization": "Bearer " + child_ticket},
                 )
                 assert exhausted.status_code == 429, exhausted.text
@@ -797,7 +813,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 settings["chat"]["copilot"]["background_run_budget_usd"] = "invalid"
                 invalid = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
+                    json=worker_body,
                     headers={"authorization": "Bearer " + child_ticket},
                 )
                 assert invalid.status_code == 403 and invalid.json()["detail"]["code"] == "background_config_invalid"
@@ -809,7 +825,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     )
                 retired = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
+                    json=worker_body,
                     headers={"authorization": "Bearer " + child_ticket},
                 )
                 assert retired.status_code == 403 and len(observed) == 1
@@ -870,8 +886,6 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                         "reason": None,
                     }
                     if boundary == "default":
-                        from datetime import timedelta
-
                         from app.chat import copilot_background_runs
                         from src.repositories import chat_message_repo
 
@@ -1336,6 +1350,10 @@ def test_handler_routes_one_task_and_preserves_opaque_history_and_actual_cost(ro
         app.state.chat_config = SimpleNamespace(
             llm_provider="vertex", vertex_project_id="test-project", vertex_region="global", agent_api_utility_models=[]
         )
+        instance_config._instance_config["chat"]["llm"] = {
+            "provider": "vertex",
+            "vertex": {"project_id": "test-project", "region": "global"},
+        }
         monkeypatch.setattr("app.auth.vertex_gcp.get_vertex_access_token", lambda: "fixture-credential")
 
     async def run():
@@ -1855,7 +1873,7 @@ def test_cancelled_readiness_publication_settles_before_same_reference_replaceme
         manager = ChatManager.__new__(ChatManager)
         manager._repo = chat_session_repo()
         manager._config = SimpleNamespace(provider="docker", harness="copilot")
-        manager._provider = SimpleNamespace(provides_own_credentials=False)
+        manager._provider = SimpleNamespace()
         manager._runner_installs = set()
         old = SimpleNamespace(sandbox_id="route-sandbox", pid=42)
         replacement = SimpleNamespace(sandbox_id="route-sandbox", pid=42)
@@ -1975,23 +1993,18 @@ def test_routed_call_latencies_exclude_prior_attempts_and_backoff(routing_app, m
 
 
 @pytest.mark.parametrize("late_stream_end", ["disconnect", "eof"])
-@pytest.mark.parametrize("model_policy", ["automatic", "pinned"])
-def test_stopped_stream_usage_does_not_hydrate_next_turn(fixed_app, monkeypatch, late_stream_end, model_policy):
-    from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
+def test_stopped_stream_usage_does_not_hydrate_next_turn(copilot_app, monkeypatch, late_stream_end):
     from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 
-    app, session, _, engine = fixed_app
-    selected_model = "claude-opus-5-5" if model_policy == "pinned" else "claude-haiku-5-5"
-    if model_policy == "pinned":
-        agents_repo().update("route-agent", model=selected_model)
+    app, session, _, engine = copilot_app
+    selected_model = "claude-opus-5-5"
+    agents_repo().update("route-agent", model=selected_model)
     body = _body()
     body["model"] = selected_model
     body["messages"][0]["content"] = body["messages"][0]["content"][1:]
 
     async def run():
-        manager, live = await _ready(
-            session, version=3 if model_policy == "pinned" else 4, expected=None if model_policy == "pinned" else 4
-        )
+        manager, live = await _ready(session)
         first_started, first_finish = asyncio.Event(), asyncio.Event()
         observed = []
 
@@ -2033,7 +2046,7 @@ def test_stopped_stream_usage_does_not_hydrate_next_turn(fixed_app, monkeypatch,
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
             monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
-            ticket = ticket_repo().mint(session.id, "main" if model_policy == "pinned" else FAST_CONVERSATION_SCOPE)
+            ticket = ticket_repo().mint(session.id, "main")
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
                 headers = {"authorization": "Bearer " + ticket}
                 pending = asyncio.create_task(
@@ -2043,8 +2056,6 @@ def test_stopped_stream_usage_does_not_hydrate_next_turn(fixed_app, monkeypatch,
                     async with asyncio.timeout(5):
                         await first_started.wait()
                     live.turn_id = "route-turn"
-                    if model_policy == "automatic":
-                        live.copilot_routed_turns.add("route-turn")
                     manager._hydrate_frame_usage(live, {"type": "assistant_message", "content": "stopped"})
                     chat_turns_repo().request_stop(session.id, "route-turn", "route-owner")
                     assert chat_turns_repo().record_done(
@@ -2097,8 +2108,6 @@ def test_stopped_stream_usage_does_not_hydrate_next_turn(fixed_app, monkeypatch,
                     await asyncio.gather(pending, return_exceptions=True)
 
         live.turn_id = "next-turn"
-        if model_policy == "automatic":
-            live.copilot_routed_turns.add("next-turn")
         frame = {"type": "assistant_message", "content": "continued"}
         manager._hydrate_frame_usage(live, frame)
         assert tuple(
@@ -2123,12 +2132,8 @@ def test_stopped_stream_usage_does_not_hydrate_next_turn(fixed_app, monkeypatch,
         from src.routed_usage import routed_turn_usage
 
         current = routed_turn_usage(session.id, "next-turn")
-        if model_policy == "automatic":
-            assert current["cost_complete"] is True
-            assert current["usage"]["cache_creation_tokens"] == 51
-        else:
-            assert current is None
-            assert frame["model"] == selected_model
+        assert current is None
+        assert frame["model"] == selected_model
         with engine.connect() as conn:
             calls = conn.execute(
                 sa.text("SELECT turn_id, status, cache_creation_tokens FROM llm_calls WHERE session_id = :id"),
@@ -2245,7 +2250,8 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
     assert (frame["llm_calls"], frame["llm_duration_ms"], frame["llm_ttfb_ms"]) == (
         (2, 100, 20) if ledger_calls == 0 else (3, 900, None)
     )
-    saved = manager._repo.append_message(
+    frame["spend_usd"] = frame_spend_usd(frame)
+    manager._repo.append_message(
         session_id=session.id,
         role="assistant",
         turn_id="route-turn",
@@ -2261,13 +2267,21 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
                 "llm_calls",
                 "llm_duration_ms",
                 "llm_ttfb_ms",
+                "spend_usd",
             )
         },
     )
-    manager._record_daily_tokens(session.user_email, saved.tokens_in, saved.tokens_out, saved.cache_creation_tokens)
+    manager._record_daily_spend(session.user_email, frame["spend_usd"])
     manager._record_turn_usage(live, frame)
     assert manager._repo.session_total_tokens(session.id) == 60040
-    assert manager._daily_token_totals(session.user_email) == (60020, 20)
+    assert frame["spend_usd"] == pytest.approx(
+        turn_spend_usd("routed", tokens_in=60000, tokens_out=20, cache_read_tokens=300, cache_creation_tokens=20),
+        abs=1e-6,
+    )
+    assert daily_spend_usd(manager._repo, session.user_email) == pytest.approx(frame["spend_usd"])
+    assert [row["spend_usd"] for row in manager._repo.daily_usage_by_model(session.user_email)] == [
+        pytest.approx(frame["spend_usd"])
+    ]
     with engine.connect() as conn:
         usage_row = conn.execute(
             sa.text(
@@ -2568,6 +2582,81 @@ def test_connected_transport_rechecks_budget_before_first_provider_body(routing_
     asyncio.run(run())
 
 
+def test_routed_foreground_call_is_refused_once_parent_and_background_spend_reach_the_run_budget(
+    copilot_app, monkeypatch
+):
+    from app.chat import copilot_background_runs
+    from src.observability.llm_context import LlmCallContext
+    from src.observability.llm_record import build_record
+    from src.repositories import copilot_background_runs_repo, llm_calls_repo
+
+    app, session, settings, engine = copilot_app
+    settings["features"]["agent_job_durable_runs"] = True
+    accepted_bodies = []
+
+    def record(session_id, cost):
+        row = build_record(
+            kind="generation",
+            context=LlmCallContext(session_id=session_id, turn_id="route-turn", user_id="route-owner"),
+            provider="anthropic",
+            upstream="anthropic",
+            model_requested="claude-haiku-5-5",
+            model_response=None,
+            usage={"input_tokens": 100, "output_tokens": 10},
+            latency_ms=7,
+            status="ok",
+        ).to_row()
+        row["cost_usd"] = cost
+        llm_calls_repo().insert_batch([row])
+
+    record(session.id, 0.4)
+    record("background-child-session", 0.7)
+    monkeypatch.setattr(
+        "app.agent_execution_policy.load_effective_profile", lambda agent_id, strict=True: {"run_budget_usd": 1.0}
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO copilot_background_runs(job_id, run_id, parent_session_id, parent_turn_id, "
+                "actor_user_id, agent_id, invocation_id, goal_digest, owner_gateway, owner_generation, sandbox_id, "
+                "runner_pid, limits, current_session_id, session_ids) VALUES ('budget-job', 'budget-run', :parent, "
+                "'budget-turn', 'route-owner', 'route-agent', 'budget-invocation', repeat('0', 64), 'route-gateway', "
+                "1, 'route-sandbox', 42, '{}'::jsonb, 'background-child-session', "
+                "CAST(:sessions AS jsonb))"
+            ),
+            {"parent": session.id, "sessions": json.dumps(["background-child-session"])},
+        )
+    assert copilot_background_runs_repo().cost_sessions(session.id) == sorted([session.id, "background-child-session"])
+    assert copilot_background_runs.enabled()
+
+    async def run():
+        await _ready(session)
+        ticket = ticket_repo().mint(session.id, "main")
+
+        def upstream_handler(request):
+            accepted_bodies.append(request.content)
+            return httpx.Response(200, json={"model": "claude-haiku-5-5", "usage": {"input_tokens": 1}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(upstream_handler)) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                response = await client.post(
+                    "/api/broker/anthropic/v1/messages",
+                    json=_body(),
+                    headers={
+                        "authorization": "Bearer " + ticket,
+                        "X-Agnes-Copilot-Tier": "light",
+                        "X-Agnes-Copilot-Reason": "routine",
+                    },
+                )
+        assert response.status_code == 429, response.text
+        assert response.json()["detail"] == {"code": "run_budget_exhausted"}
+        assert response.headers["x-agnes-budget-refusal"] == "run_budget_exhausted"
+        assert accepted_bodies == []
+
+    asyncio.run(run())
+
+
 def test_body_dispatch_holds_immutable_runner_reference_only_until_bytes_are_consumed(routing_app, monkeypatch):
     app, session, _, engine = routing_app
     accepted = []
@@ -2608,6 +2697,81 @@ def test_body_dispatch_holds_immutable_runner_reference_only_until_bytes_are_con
         assert json.loads(accepted[0])["model"] == "claude-opus-5-5"
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("writer", ["auto_title", "event_loop"])
+def test_session_write_during_body_dispatch_cannot_stall_the_routed_call(routing_app, monkeypatch, writer):
+    from app.chat import auto_title, copilot_routing
+
+    app, session, _, engine = routing_app
+    monkeypatch.setattr(copilot_routing, "BODY_DISPATCH_SECONDS", 0.5)
+
+    async def titled(*_args, **_kwargs):
+        return "Greeting"
+
+    async def announced(_chat_id):
+        return True
+
+    monkeypatch.setattr(auto_title, "generate_title", titled)
+    manager = ChatManager.__new__(ChatManager)
+    manager._repo = SimpleNamespace(
+        get_first_user_message=lambda _chat_id: "ahoj", set_title_if_unset=chat_session_repo().set_title_if_unset
+    )
+    manager._config = SimpleNamespace(llm_auth=None)
+    manager.announce_title = announced
+    live = LiveSession(session.id, session.user_email, SessionState.ACTIVE, None, datetime.now(UTC), datetime.now(UTC))
+    titling = []
+
+    def title_waits_on_claim():
+        with engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                    "AND query LIKE 'UPDATE chat_sessions SET title%'"
+                )
+            ).scalar_one()
+
+    class WriterTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            async for _chunk in request.stream:
+                if writer == "auto_title":
+                    titling.append(asyncio.create_task(manager._run_auto_title(live)))
+                    async with asyncio.timeout(3):
+                        while not await asyncio.to_thread(title_waits_on_claim):
+                            pass
+                else:
+                    chat_session_repo().set_pinned(session.id, True)
+            return httpx.Response(
+                200, json={"model": "claude-opus-5-5", "usage": {"input_tokens": 8, "output_tokens": 2}}
+            )
+
+    async def run():
+        await _ready(session)
+        ticket = ticket_repo().mint(session.id, "main")
+        async with httpx.AsyncClient(transport=WriterTransport()) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                async with asyncio.timeout(5):
+                    response = await client.post(
+                        "/api/broker/anthropic/v1/messages",
+                        json=_body(),
+                        headers={
+                            "authorization": "Bearer " + ticket,
+                            "X-Agnes-Copilot-Tier": "heavy",
+                            "X-Agnes-Copilot-Reason": "verification",
+                        },
+                    )
+                    await asyncio.gather(*titling)
+        return response
+
+    response = asyncio.run(run())
+    assert response.status_code == 200, response.text
+    if writer == "auto_title":
+        assert chat_session_repo().get_session(session.id).title == "Greeting"
+    with engine.begin() as conn:
+        conn.execute(sa.text("SET LOCAL lock_timeout = 500"))
+        changed = conn.execute(sa.text("UPDATE chat_sessions SET runner_pid = 99 WHERE id = :id"), {"id": session.id})
+        assert changed.rowcount == 1
 
 
 def test_http2_flow_control_cannot_hold_routing_authority_past_body_deadline(routing_app, monkeypatch):
@@ -2785,175 +2949,7 @@ def test_response_provenance_failure_preserves_forwarded_bytes_and_metering(rout
         assert rows[0]["id"] == intents[0]["params"]["call_id"]
 
 
-def test_fixed_model_contract_is_negotiated_and_scope_isolated(fixed_app, monkeypatch):
-    from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
-
-    app, session, settings, engine = fixed_app
-    body = _body()
-    body["messages"][0]["content"] = body["messages"][0]["content"][1:]
-    observed = []
-
-    async def run():
-        await _ready(session, version=4)
-        assert chat_session_repo().get_session(session.id).relay_protocol_version is None
-        await _ready(session, version=4, expected=4)
-        assert chat_session_repo().get_session(session.id).relay_protocol_version == 4
-        for version in (2, 3, 99):
-            await _ready(session, version=version, expected=4)
-        assert chat_session_repo().get_session(session.id).relay_protocol_version == 4
-
-        async def provider(request):
-            observed.append(json.loads(request.content))
-            return httpx.Response(
-                200,
-                json={
-                    "id": "msg_fixed",
-                    "type": "message",
-                    "model": "claude-haiku-5-5",
-                    "content": [{"type": "text", "text": "37"}],
-                    "stop_reason": "end_turn",
-                    "usage": {"input_tokens": 19, "output_tokens": 3},
-                },
-            )
-
-        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
-            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
-                main = ticket_repo().mint(session.id, "main")
-                fixed = ticket_repo().mint(session.id, FAST_CONVERSATION_SCOPE)
-                for token, path in ((main, "/api/broker/anthropic/v1/messages"), (fixed, "/api/broker/agnes-api")):
-                    refused = await client.post(path, json=body, headers={"authorization": "Bearer " + token})
-                    assert refused.status_code in (401, 403)
-                for _ in range(2):
-                    fixed = ticket_repo().mint(session.id, FAST_CONVERSATION_SCOPE)
-                    response = await client.post(
-                        "/api/broker/anthropic/v1/messages", json=body, headers={"authorization": "Bearer " + fixed}
-                    )
-                    assert response.status_code == 200, response.text
-                _select_harness(settings, "claude-code")
-                refused = await client.post(
-                    "/api/broker/anthropic/v1/messages", json=body, headers={"authorization": "Bearer " + fixed}
-                )
-                assert refused.status_code == 403
-                _select_harness(settings, "copilot")
-                with engine.begin() as conn:
-                    conn.execute(sa.text("UPDATE agents SET model = 'claude-opus-5-5' WHERE id = 'route-agent'"))
-                refused = await client.post(
-                    "/api/broker/anthropic/v1/messages", json=body, headers={"authorization": "Bearer " + fixed}
-                )
-                assert refused.status_code == 403
-        assert chat_session_repo().get_session(session.id).relay_protocol_version == 4
-
-    asyncio.run(run())
-    assert observed == [{**body, "thinking": {"type": "disabled"}}] * 2
-
-
-def test_fixed_authority_refuses_quiesce_and_stop_before_provider_bytes(fixed_app, monkeypatch):
-    from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
-
-    app, session, _settings, engine = fixed_app
-    body = _body()
-    body["messages"][0]["content"] = body["messages"][0]["content"][1:]
-    observed = []
-
-    async def run():
-        await _ready(session, version=4, expected=4)
-        fixed = ticket_repo().mint(session.id, FAST_CONVERSATION_SCOPE)
-
-        async def provider(request):
-            observed.append(request.content)
-            return httpx.Response(200, json={})
-
-        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
-            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
-                with engine.begin() as conn:
-                    conn.execute(
-                        sa.text("UPDATE chat_owner SET quiesce_generation = generation WHERE chat_id = :id"),
-                        {"id": session.id},
-                    )
-                refused = await client.post(
-                    "/api/broker/anthropic/v1/messages", json=body, headers={"authorization": "Bearer " + fixed}
-                )
-                assert refused.status_code == 403
-                assert not chat_session_repo().confirm_runner_protocol(
-                    session.id,
-                    sandbox_id="route-sandbox",
-                    runner_pid=42,
-                    version=4,
-                    owner_gateway="route-gateway",
-                    owner_generation=1,
-                    require_not_quiescing=True,
-                )
-                with engine.begin() as conn:
-                    conn.execute(
-                        sa.text("UPDATE chat_owner SET quiesce_generation = NULL WHERE chat_id = :id"),
-                        {"id": session.id},
-                    )
-                    conn.execute(
-                        sa.text("UPDATE chat_turns SET stop_requested_at = now() WHERE chat_id = :id"),
-                        {"id": session.id},
-                    )
-                refused = await client.post(
-                    "/api/broker/anthropic/v1/messages", json=body, headers={"authorization": "Bearer " + fixed}
-                )
-                assert refused.status_code == 403
-        assert observed == []
-
-    asyncio.run(run())
-
-
-@pytest.mark.parametrize("thread", [None, "main", "topic"])
-def test_fixed_selection_accepts_the_first_admitted_user_message_only(fixed_app, thread):
-    from datetime import timedelta
-
-    from app.chat import early_admission
-    from app.chat.copilot_policy import fast_conversation_allowed, fast_conversation_fresh
-    from app.chat.persistence import ChatRepository
-
-    _, _, _, engine = fixed_app
-    fresh = chat_session_repo().create_session(
-        user_email="route@example.test", surface=Surface.WEB, agent_id="route-agent", origin="session"
-    )
-    with engine.begin() as conn:
-        conn.execute(
-            sa.text("UPDATE chat_sessions SET agent_thread = :thread WHERE id = :id"),
-            {"id": fresh.id, "thread": thread},
-        )
-    fresh = chat_session_repo().get_session(fresh.id)
-    repository = ChatRepository(None)
-    assert fast_conversation_allowed(fresh)
-    assert fast_conversation_fresh(fresh, repository)
-    admitted = chat_turns_repo().admit_user_turn(
-        fresh.id,
-        sender_email=fresh.user_email,
-        actor_user_id="route-owner",
-        client_msg_id="first-immediate-send",
-        content="First question",
-        request_digest=early_admission.request_digest("First question", {}),
-        admission_payload={},
-        start_deadline_at=datetime.now(UTC) + timedelta(seconds=60),
-        max_pending=4,
-        concurrency_limit=None,
-    )
-    assert admitted.status == "accepted"
-    fresh = chat_session_repo().get_session(fresh.id)
-    assert fresh.message_count == 1
-    assert fast_conversation_fresh(fresh, repository)
-    with engine.begin() as conn:
-        conn.execute(
-            sa.text(
-                "UPDATE chat_turns SET exec_state = 'reserved', generation = 1, sandbox_id = 'fresh-box' WHERE chat_id = :id"
-            ),
-            {"id": fresh.id},
-        )
-    assert fast_conversation_fresh(fresh, repository)
-    with engine.begin() as conn:
-        conn.execute(sa.text("UPDATE chat_turns SET exec_state = 'delivered' WHERE chat_id = :id"), {"id": fresh.id})
-    assert not fast_conversation_fresh(fresh, repository)
-
-
-def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fixed_app, monkeypatch, tmp_path):
+def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(copilot_app, monkeypatch, tmp_path):
     from app.chat import manager as manager_mod
     from app.chat import routing
     from app.chat.config import ChatConfig
@@ -2961,7 +2957,7 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
     from tests.chat_fakes import FakeHandle, _wait_until
     from tests.test_chat_manager import _make_workdir_mgr
 
-    _, _, settings, engine = fixed_app
+    _, _, settings, engine = copilot_app
     settings["features"]["copilot_conversation_prewarm"] = True
     monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
     fresh = chat_session_repo().create_session(
@@ -2970,30 +2966,35 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
 
     async def run():
         handle = FakeHandle()
+        handles = {}
         entered, release = asyncio.Event(), asyncio.Event()
         spawned = []
 
         async def spawn(**kwargs):
             spawned.append(kwargs)
+            if len(spawned) > 1:
+                extra = FakeHandle()
+                extra.sandbox_id = f"routed-sbx-{len(spawned)}"
+                handles[extra.sandbox_id] = extra
+                return extra
             entered.set()
             await release.wait()
-            handle.emit({"type": "runner_ready", "relay_protocol_version": 4, "harness": "copilot"})
+            handle.emit({"type": "runner_ready", "relay_protocol_version": 3, "harness": "copilot"})
             return handle
 
         async def prepare(**kwargs):
             raise AssertionError("Native preparation used the remote provider path")
 
         async def destroy(**kwargs):
-            await handle.kill()
+            await handles.get(kwargs.get("sandbox_id"), handle).kill()
 
         async def verify(**kwargs):
-            return handle.killed
+            return handles.get(kwargs.get("sandbox_id"), handle).killed
 
         repo = ChatRepository(None)
         manager = ChatManager(
             provider=SimpleNamespace(
                 can_prepare=False,
-                provides_own_credentials=False,
                 syncs_workspace=True,
                 spawn=spawn,
                 prepare=prepare,
@@ -3015,7 +3016,7 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
             await asyncio.wait_for(entered.wait(), timeout=15)
             assert repo.list_messages(fresh.id) == []
             release.set()
-            assert await _wait_until(lambda: repo.get_session(fresh.id).relay_protocol_version == 4)
+            assert await _wait_until(lambda: repo.get_session(fresh.id).relay_protocol_version == 3)
             assert len(spawned) == 1
             assert not manager.is_turn_in_flight(fresh.id)
             assert all(json.loads(frame)["type"] in {"ticket_push", "copilot_prepare"} for frame in handle._stdin_buf)
@@ -3027,129 +3028,30 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
                     == 0
                 )
             monkeypatch.setattr(manager_mod, "_PREWARM_IDLE_SECONDS", 0)
-            await manager._expire_prepared_conversation(manager._live[fresh.id])
+            manager._config = dataclasses.replace(manager.config, on_detach="kill")
+            prepared = manager._live[fresh.id]
+            await manager._expire_prepared_runtime(prepared, prepared.turn_id)
             assert fresh.id not in manager._live
             assert handle.killed
             stored = repo.get_session(fresh.id)
             assert stored.sandbox_id is None and stored.runner_pid is None
             assert stored.message_count == 0
+
+            with engine.begin() as conn:
+                conn.execute(sa.text("UPDATE agents SET model = 'claude-haiku-5-5' WHERE id = 'route-agent'"))
+            routed = chat_session_repo().create_session(
+                user_email="route@example.test", surface=Surface.WEB, agent_id="route-agent", origin="session"
+            )
+            manager._config = dataclasses.replace(manager.config, on_detach="kill")
+            assert not await manager.prepare_session(routed.id, "other@example.test")
+            assert await manager.prepare_session(routed.id, routed.user_email)
+            assert not await manager.prepare_session(routed.id, routed.user_email)
+            assert await _wait_until(lambda: len(handles) == 1)
+            assert await _wait_until(lambda: routed.id not in manager._live and handles["routed-sbx-2"].killed)
+            assert repo.list_messages(routed.id) == []
         finally:
             release.set()
             await manager.shutdown()
-
-    asyncio.run(run())
-
-
-def test_fixed_ticket_rotation_and_cold_reconstruction_keep_the_confirmed_role(fixed_app, monkeypatch):
-    from app.chat import manager as manager_mod
-    from app.chat import routing
-    from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
-
-    _, session, _, _ = fixed_app
-    frames = []
-    monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
-    monkeypatch.setattr(
-        manager_mod,
-        "copilot_runner_policy",
-        lambda *args, **kwargs: {
-            "model": "claude-opus-5-5",
-            "reasoning_effort": "high",
-            "copilot_routing": {"max_changes": 8},
-            "copilot_context": "same-context",
-        },
-    )
-
-    async def drain():
-        return None
-
-    async def run():
-        manager = ChatManager.__new__(ChatManager)
-        manager._repo = chat_session_repo()
-        manager._provider = SimpleNamespace(provides_own_credentials=False)
-        manager._config = SimpleNamespace(provider="docker", harness="copilot")
-        manager._known_protocol_sessions = set()
-        manager._copilot_contracts = {session.id: ("route-sandbox", 42, 4)}
-        initial_handle = SimpleNamespace(
-            sandbox_id="route-sandbox", pid=42, stdin=SimpleNamespace(write=frames.append, drain=drain)
-        )
-        initial = LiveSession(
-            session.id,
-            session.user_email,
-            SessionState.ACTIVE,
-            initial_handle,
-            datetime.now(UTC),
-            datetime.now(UTC),
-            agent_id="route-agent",
-            expected_runner_protocol=4,
-            copilot_preparation_allowed=True,
-        )
-        initial.owner_generation = 1
-        assert manager._repo.compare_and_set_runner_ref(
-            session.id,
-            sandbox_id=None,
-            runner_pid=None,
-            expected_sandbox_id="route-sandbox",
-            expected_runner_pid=42,
-            owner_gateway="route-gateway",
-            owner_generation=1,
-        )
-        assert manager._repo.compare_and_set_runner_ref(
-            session.id,
-            sandbox_id="route-sandbox",
-            runner_pid=42,
-            expected_sandbox_id=None,
-            expected_runner_pid=None,
-            owner_gateway="route-gateway",
-            owner_generation=1,
-            new_protocol_version=0,
-        )
-        await manager._push_ticket_frame(initial)
-        assert not initial.fixed_credentials_ready.is_set()
-        assert json.loads(frames[0])["main"] == json.loads(frames[0])["mcp"] == ""
-        await manager._confirm_runner_ready(
-            initial,
-            initial_handle,
-            initial.runner_generation,
-            {"type": "runner_ready", "harness": "copilot", "relay_protocol_version": 4},
-        )
-        assert initial.fixed_credentials_ready.is_set()
-        decoded = [json.loads(frame) for frame in frames]
-        assert [frame["type"] for frame in decoded] == ["ticket_push", "ticket_push", "copilot_prepare"]
-        assert ticket_repo().resolve(decoded[1]["main"])["scope"] == "main"
-        assert ticket_repo().resolve(decoded[1]["mcp"])["scope"] == "mcp"
-        assert ticket_repo().resolve(decoded[1]["foundation_mcp"])["scope"] == "foundation_mcp"
-        assert decoded[2]["copilot_fast_conversation"] is True
-        frames.clear()
-        for _ in range(2):
-            handle = SimpleNamespace(
-                sandbox_id="route-sandbox", pid=42, stdin=SimpleNamespace(write=frames.append, drain=drain)
-            )
-            live = LiveSession(
-                session.id,
-                session.user_email,
-                SessionState.ACTIVE,
-                handle,
-                datetime.now(UTC),
-                datetime.now(UTC),
-                agent_id="route-agent",
-            )
-            live.owner_generation = 1
-            ticket_repo().revoke_session(session.id)
-            await manager._push_ticket_frame(live)
-            assert live.fixed_credentials_ready.is_set()
-            frame = json.loads(frames[-1])
-            assert ticket_repo().resolve(frame["main"])["scope"] == "main"
-            assert ticket_repo().resolve(frame["model"])["scope"] == FAST_CONVERSATION_SCOPE
-            assert await manager._copilot_live_policy(live) == {
-                "model": "claude-haiku-5-5",
-                "reasoning_effort": "low",
-                "copilot_fast_conversation": True,
-                "copilot_context": "same-context",
-                "copilot_background_runs": True,
-            }
-            assert manager._is_current_protocol(chat_session_repo().get_session(session.id))
-        assert len(frames) == 2
-        assert json.loads(frames[0])["model"] != json.loads(frames[1])["model"]
 
     asyncio.run(run())
 
@@ -3158,19 +3060,19 @@ def test_fixed_ticket_rotation_and_cold_reconstruction_keep_the_confirmed_role(f
     "proof,verified,replacement",
     [(4, False, False), (4, None, False), (4, True, False), (4, True, True), (0, False, False)],
 )
-def test_fixed_retirement_requires_verified_termination_and_exact_current_refs(
-    fixed_app, monkeypatch, proof, verified, replacement
+def test_retired_executor_retirement_requires_verified_termination_and_exact_current_refs(
+    copilot_app, monkeypatch, proof, verified, replacement
 ):
     from app.chat import routing
 
-    _, session, _, engine = fixed_app
+    _, session, _, engine = copilot_app
     monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
 
     async def run():
         await _ready(session, version=4 if proof == 4 else 2, expected=4)
         manager = ChatManager.__new__(ChatManager)
         manager._repo = chat_session_repo()
-        manager._provider = SimpleNamespace(provides_own_credentials=False)
+        manager._provider = SimpleNamespace()
         retired = []
 
         async def terminate(sandbox_id):
@@ -3202,72 +3104,14 @@ def test_fixed_retirement_requires_verified_termination_and_exact_current_refs(
     asyncio.run(run())
 
 
-def test_pending_fast_contract_publication_is_atomic_owned_and_not_a_downgrade(routing_app):
-    _, _, _, engine = routing_app
-    session = chat_session_repo().create_session(
-        user_email="route@example.test", surface=Surface.WEB, agent_id="route-agent"
-    )
-    repo = chat_session_repo()
-    args = {
-        "sandbox_id": "pending-box",
-        "runner_pid": 1,
-        "expected_sandbox_id": None,
-        "expected_runner_pid": None,
-        "new_protocol_version": 0,
-    }
-    assert not repo.compare_and_set_runner_ref(session.id, **args)
-    generation = chat_turns_repo().acquire_owner(session.id, "route-gateway", 60)
-    assert not repo.compare_and_set_runner_ref(
-        session.id, owner_gateway="route-gateway", owner_generation=generation + 1, **args
-    )
-    with engine.begin() as conn:
-        conn.execute(
-            sa.text("UPDATE chat_owner SET quiesce_generation = generation WHERE chat_id = :id"), {"id": session.id}
-        )
-    assert not repo.compare_and_set_runner_ref(
-        session.id, owner_gateway="route-gateway", owner_generation=generation, **args
-    )
-    assert repo.get_session(session.id).sandbox_id is None
-    with engine.begin() as conn:
-        conn.execute(sa.text("UPDATE chat_owner SET quiesce_generation = NULL WHERE chat_id = :id"), {"id": session.id})
-    assert repo.compare_and_set_runner_ref(
-        session.id, owner_gateway="route-gateway", owner_generation=generation, **args
-    )
-    row = repo.get_session(session.id)
-    assert (row.sandbox_id, row.runner_pid, row.relay_protocol_version) == ("pending-box", 1, 0)
-    pending = dict(args, expected_sandbox_id="pending-box", expected_runner_pid=1, expected_protocol_version=0)
-    assert repo.compare_and_set_runner_ref(
-        session.id, owner_gateway="route-gateway", owner_generation=generation, **pending
-    )
-    assert repo.confirm_runner_protocol(
-        session.id,
-        sandbox_id="pending-box",
-        runner_pid=1,
-        version=4,
-        owner_gateway="route-gateway",
-        owner_generation=generation,
-        require_not_quiescing=True,
-    )
-    assert not repo.compare_and_set_runner_ref(
-        session.id, owner_gateway="route-gateway", owner_generation=generation, **pending
-    )
-    assert not repo.compare_and_set_runner_ref(
-        session.id,
-        owner_gateway="route-gateway",
-        owner_generation=generation,
-        **dict(pending, expected_protocol_version=4),
-    )
-    assert repo.get_session(session.id).relay_protocol_version == 4
-
-
 @pytest.mark.parametrize("case", ["idle_crash", "unconfirmed_crash", "replaced_crash", "spawn_failed", "foreign_kill"])
-def test_fixed_executor_crash_recovery_and_remote_stop_preserve_ownership(fixed_app, monkeypatch, tmp_path, case):
+def test_retired_executor_crash_recovery_and_remote_stop_preserve_ownership(copilot_app, monkeypatch, tmp_path, case):
     from app.chat import inbound, routing
     from app.chat.persistence import ChatRepository
     from tests.chat_fakes import FakeHandle, FakeProvider
     from tests.test_chat_durable_turns import _manager
 
-    _, session, _, engine = fixed_app
+    _, session, _, engine = copilot_app
     reference = "agnes-chatsbx-route"
     monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway" if case != "foreign_kill" else "observer")
     monkeypatch.setattr(routing, "owner_of", lambda chat_id: "route-gateway")
@@ -3346,16 +3190,7 @@ def test_fixed_executor_crash_recovery_and_remote_stop_preserve_ownership(fixed_
 
         async def install(current, handle, **kwargs):
             current.handle = handle
-            assert chat_session_repo().compare_and_set_runner_ref(
-                session.id,
-                sandbox_id=handle.sandbox_id,
-                runner_pid=handle.pid,
-                expected_sandbox_id=None,
-                expected_runner_pid=None,
-                owner_gateway="route-gateway",
-                owner_generation=1,
-                new_protocol_version=0,
-            )
+            _seed_retired_executor(session.id, handle.sandbox_id, handle.pid, 0)
 
         async def no_op(*args, **kwargs):
             return None
@@ -3397,8 +3232,7 @@ def test_fixed_executor_crash_recovery_and_remote_stop_preserve_ownership(fixed_
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("own_credentials", [False, True])
-def test_legacy_pg_unknown_refs_keep_the_default_off_retirement_contract(routing_app, own_credentials):
+def test_legacy_pg_unknown_refs_keep_the_default_off_retirement_contract(routing_app):
     _, session, _, _ = routing_app
     removed = []
 
@@ -3408,7 +3242,7 @@ def test_legacy_pg_unknown_refs_keep_the_default_off_retirement_contract(routing
     async def run():
         manager = ChatManager.__new__(ChatManager)
         manager._repo = chat_session_repo()
-        manager._provider = SimpleNamespace(provides_own_credentials=own_credentials, destroy=destroy)
+        manager._provider = SimpleNamespace(destroy=destroy)
         manager._config = SimpleNamespace(harness="claude-code")
         current = manager._repo.get_session(session.id)
         assert current.relay_protocol_version is None
@@ -3420,93 +3254,17 @@ def test_legacy_pg_unknown_refs_keep_the_default_off_retirement_contract(routing
     asyncio.run(run())
 
 
-def test_pending_fast_restart_and_harness_change_cannot_authorize_or_forget_the_role(fixed_app, monkeypatch):
-    from app.chat import routing
-    from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
-    from app.chat.manager import SessionRuntimeUnavailable
-
-    app, session, settings, _ = fixed_app
-    monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
-
-    async def run():
-        await _ready(session, version=2, expected=4)
-        assert chat_session_repo().get_session(session.id).relay_protocol_version == 0
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
-            for scope in ("main", "llm", FAST_CONVERSATION_SCOPE):
-                token = ticket_repo().mint(session.id, scope)
-                response = await client.post(
-                    "/api/broker/anthropic/v1/messages", json=_body(), headers={"authorization": "Bearer " + token}
-                )
-                assert response.status_code == 403
-                assert response.json()["detail"]["code"] == "copilot_model_contract_pending"
-        manager = ChatManager.__new__(ChatManager)
-        manager._repo = chat_session_repo()
-        manager._provider = SimpleNamespace(provides_own_credentials=True)
-        manager._config = SimpleNamespace(harness="claude-code")
-        _select_harness(settings, "claude-code")
-        current = manager._repo.get_session(session.id)
-        assert manager._is_current_protocol(current) is False
-
-        async def not_terminated(sandbox_id):
-            return None
-
-        monkeypatch.setattr(manager, "_terminate_within_deadline", not_terminated)
-        with pytest.raises(SessionRuntimeUnavailable):
-            await manager._destroy_old_sandbox(current)
-        after = manager._repo.get_session(session.id)
-        assert (after.sandbox_id, after.runner_pid, after.relay_protocol_version) == ("route-sandbox", 42, 0)
-
-    asyncio.run(run())
-
-
-@pytest.mark.parametrize("published", [False, True])
-def test_failed_fast_candidate_cleanup_never_targets_a_replacement_with_reused_refs(fixed_app, published):
-    _, session, _, _ = fixed_app
-    disposed = []
-
-    async def dispose(*, grace_sec):
-        disposed.append(("candidate-container", grace_sec))
-
-    async def forbidden(*args, **kwargs):
-        raise AssertionError("A replacement must never be destroyed or verified by its reused name")
-
-    async def run():
-        await _ready(session, version=4, expected=4)
-        replacement_ticket = ticket_repo().mint(session.id, "main")
-        candidate = SimpleNamespace(
-            sandbox_id="route-sandbox",
-            pid=42,
-            container_id="candidate-container",
-            dispose_unseated=dispose,
-            kill=forbidden,
-        )
-        replacement = SimpleNamespace(sandbox_id="route-sandbox", pid=42, container_id="replacement-container")
-        manager = ChatManager.__new__(ChatManager)
-        manager._repo = chat_session_repo()
-        manager._provider = SimpleNamespace(destroy=forbidden, verify_terminated=forbidden)
-        live = LiveSession(
-            session.id, session.user_email, SessionState.ACTIVE, candidate, datetime.now(UTC), datetime.now(UTC)
-        )
-        live.owner_generation = 1
-        manager._live = {session.id: SimpleNamespace(handle=replacement)}
-        await manager._cleanup_fast_candidate(live, candidate, ref_published=published)
-        assert disposed == [("candidate-container", 1.0)]
-        assert ticket_repo().resolve(replacement_ticket)["scope"] == "main"
-        assert manager._repo.get_session(session.id).relay_protocol_version == 4
-        assert manager._live[session.id].handle is replacement
-
-    asyncio.run(run())
-
-
 @pytest.mark.parametrize("expired", [False, True])
-def test_fixed_retirement_holds_owner_and_exact_refs_through_physical_teardown(fixed_app, monkeypatch, expired):
+def test_retired_executor_retirement_holds_owner_and_exact_refs_through_physical_teardown(
+    copilot_app, monkeypatch, expired
+):
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
     from app.chat import routing
     from tests._wait import wait_until
 
-    _, session, _, engine = fixed_app
+    _, session, _, engine = copilot_app
     monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -3536,7 +3294,7 @@ def test_fixed_retirement_holds_owner_and_exact_refs_through_physical_teardown(f
                 )
         manager = ChatManager.__new__(ChatManager)
         manager._repo = chat_session_repo()
-        manager._provider = SimpleNamespace(provides_own_credentials=False)
+        manager._provider = SimpleNamespace()
 
         async def terminate(sandbox_id):
             entered.set()
@@ -3575,13 +3333,13 @@ def test_fixed_retirement_holds_owner_and_exact_refs_through_physical_teardown(f
 
 
 @pytest.mark.parametrize("proof,verified", [(0, None), (4, False), (4, True)])
-def test_cold_topic_renewal_requires_verified_retirement_and_keeps_history(fixed_app, monkeypatch, proof, verified):
+def test_cold_topic_renewal_requires_verified_retirement_and_keeps_history(copilot_app, monkeypatch, proof, verified):
     from collections import OrderedDict
 
     from app.chat import routing
     from app.chat.persistence import ChatRepository
 
-    _, session, settings, _ = fixed_app
+    _, session, settings, _ = copilot_app
     settings["features"].update(agent_conversations_enabled=True, agent_topics_enabled=True)
     monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
     attempted = []
@@ -3600,7 +3358,7 @@ def test_cold_topic_renewal_requires_verified_retirement_and_keeps_history(fixed
         async def verify(*, sandbox_id):
             return verified
 
-        manager._provider = SimpleNamespace(provides_own_credentials=False, destroy=destroy, verify_terminated=verify)
+        manager._provider = SimpleNamespace(destroy=destroy, verify_terminated=verify)
         message = manager._repo.append_message(
             session_id=session.id, role="assistant", content="Keep this Topic history"
         )
@@ -3619,12 +3377,12 @@ def test_cold_topic_renewal_requires_verified_retirement_and_keeps_history(fixed
 
 
 @pytest.mark.parametrize("owner_state", ["missing", "renewed"])
-def test_fixed_retirement_refuses_missing_or_newly_renewed_owner_before_destructive_actions(
-    fixed_app, monkeypatch, owner_state
+def test_retired_executor_retirement_refuses_missing_or_newly_renewed_owner_before_destructive_actions(
+    copilot_app, monkeypatch, owner_state
 ):
     from app.chat import routing
 
-    _, session, _, engine = fixed_app
+    _, session, _, engine = copilot_app
     monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
 
     async def run():
@@ -3652,7 +3410,7 @@ def test_fixed_retirement_refuses_missing_or_newly_renewed_owner_before_destruct
             monkeypatch.setattr("app.chat.manager.chat_turns_repo", lambda: turns)
         manager = ChatManager.__new__(ChatManager)
         manager._repo = chat_session_repo()
-        manager._provider = SimpleNamespace(provides_own_credentials=False)
+        manager._provider = SimpleNamespace()
 
         async def forbidden(sandbox_id):
             raise AssertionError("Retirement without the held owner condition must not reach physical teardown")
@@ -3666,12 +3424,12 @@ def test_fixed_retirement_refuses_missing_or_newly_renewed_owner_before_destruct
     asyncio.run(run())
 
 
-def test_verified_foreign_native_retirement_keeps_the_topic_for_the_next_runtime(fixed_app, monkeypatch):
+def test_verified_foreign_native_retirement_keeps_the_topic_for_the_next_runtime(copilot_app, monkeypatch):
     from app.chat import routing
     from app.chat.persistence import ChatRepository
     from app.chat.sandbox_runner_client import SandboxRunnerClient
 
-    _, session, _, engine = fixed_app
+    _, session, _, engine = copilot_app
     monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
     calls = []
     container_id = "a" * 64
@@ -3698,7 +3456,7 @@ def test_verified_foreign_native_retirement_keeps_the_topic_for_the_next_runtime
             )
         manager = ChatManager.__new__(ChatManager)
         manager._repo = ChatRepository(None)
-        manager._provider = SimpleNamespace(provides_own_credentials=True, destroy=forbidden)
+        manager._provider = SimpleNamespace(destroy=forbidden)
         manager._config = SimpleNamespace(harness="claude-code")
         message = manager._repo.append_message(
             session_id=session.id, role="assistant", content="Same Topic after runtime switch"
@@ -3721,16 +3479,15 @@ def test_verified_foreign_native_retirement_keeps_the_topic_for_the_next_runtime
 
 
 @pytest.mark.parametrize("interruption", ["timeout", "cancel"])
-def test_fixed_retirement_intent_survives_a_remote_delete_after_local_interruption(
-    fixed_app, monkeypatch, interruption
+def test_retired_executor_retirement_intent_survives_a_remote_delete_after_local_interruption(
+    copilot_app, monkeypatch, interruption
 ):
     from app.chat import agent_run_cancel, routing
-    from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
     from app.chat.durable_turns import REASON_OWNER_LOST, DurableTurns
     from app.chat.manager import SessionRuntimeUnavailable
     from app.chat.sandbox_runner_client import SandboxRunnerClient
 
-    app, session, _, engine = fixed_app
+    app, session, _, engine = copilot_app
     sandbox = "agnes-chatsbx-delayed-delete"
     old_container = "a" * 64
     new_container = "b" * 64
@@ -3788,9 +3545,7 @@ def test_fixed_retirement_intent_survives_a_remote_delete_after_local_interrupti
         manager = ChatManager.__new__(ChatManager)
         manager._repo = chat_session_repo()
         manager._live = {}
-        manager._provider = SimpleNamespace(
-            provides_own_credentials=False, destroy=forbidden, verify_terminated=forbidden
-        )
+        manager._provider = SimpleNamespace(destroy=forbidden, verify_terminated=forbidden)
         manager._config = SimpleNamespace(provider="docker", harness="copilot")
         current = manager._repo.get_session(session.id)
         retiring = asyncio.create_task(manager._retire_fixed_refs(current))
@@ -3846,7 +3601,7 @@ def test_fixed_retirement_intent_survives_a_remote_delete_after_local_interrupti
                 provider_calls.append(request.content)
                 return httpx.Response(200, json={})
 
-            token = ticket_repo().mint(session.id, FAST_CONVERSATION_SCOPE)
+            token = ticket_repo().mint(session.id, "main")
             body = _body()
             body["messages"][0]["content"] = body["messages"][0]["content"][1:]
             async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
@@ -3856,7 +3611,7 @@ def test_fixed_retirement_intent_survives_a_remote_delete_after_local_interrupti
                         "/api/broker/anthropic/v1/messages", json=body, headers={"authorization": "Bearer " + token}
                     )
             assert response.status_code == 403
-            assert response.json()["detail"]["code"] == "copilot_routing_capability_required"
+            assert response.json()["detail"]["code"] == "copilot_model_scope_mismatch"
             assert provider_calls == []
             assert chat_turns_repo().acquire_owner(session.id, "route-gateway", 60) == 2
             owner = chat_turns_repo().get_owner(session.id)
@@ -3874,25 +3629,7 @@ def test_fixed_retirement_intent_survives_a_remote_delete_after_local_interrupti
             owner = chat_turns_repo().get_owner(session.id)
             assert (owner["quiesce_generation"], owner["quiesce_sandbox_id"]) == (None, None)
             remote.update(container="running", container_id=new_container)
-            assert manager._repo.compare_and_set_runner_ref(
-                session.id,
-                sandbox_id=sandbox,
-                runner_pid=42,
-                expected_sandbox_id=None,
-                expected_runner_pid=None,
-                owner_gateway="route-gateway",
-                owner_generation=2,
-                new_protocol_version=0,
-            )
-            assert manager._repo.confirm_runner_protocol(
-                session.id,
-                sandbox_id=sandbox,
-                runner_pid=42,
-                version=4,
-                owner_gateway="route-gateway",
-                owner_generation=2,
-                require_not_quiescing=True,
-            )
+            _seed_retired_executor(session.id, sandbox, 42, 4)
             release.set()
             await remote_tasks[0]
             assert remote == {"container": "running", "container_id": new_container}
@@ -3907,14 +3644,14 @@ def test_fixed_retirement_intent_survives_a_remote_delete_after_local_interrupti
     asyncio.run(run())
 
 
-def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_app, monkeypatch):
+def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(copilot_app, monkeypatch):
     from app.chat import agent_jobs, agent_run_cancel, copilot_background_runs, durable_turns, early_admission
     from app.chat.config import ChatConfig
     from app.chat.copilot_policy import copilot_enabled, selected_copilot
     from app.main import _chat_harness_ok
     from app.web import spa
 
-    app, session, settings, _ = fixed_app
+    app, session, settings, _ = copilot_app
     settings["features"].clear()
     assert settings["features"] == {}
     config = ChatConfig(enabled=True, provider="docker", harness="copilot")
@@ -3957,7 +3694,6 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_ap
         assert not _chat_harness_ok(config)
         settings["features"][flag] = True
     route = spa.SpaRoute(path="/chat", title="Chat", spa=True, admin=False)
-    monkeypatch.setattr("app.chat.config.foundation_mcp_enabled", lambda: True)
     from starlette.requests import Request
 
     request = Request(
@@ -3976,17 +3712,13 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_ap
     bootstrap = spa.build_bootstrap({"id": "route-owner"}, "csrf", route, [route], request=request)
     assert bootstrap["switches"]["copilot_conversation_prewarm"] is True
     assert bootstrap["switches"]["copilot_conversation_background_runs"] is True
-    monkeypatch.setattr("app.chat.config.foundation_mcp_enabled", lambda: False)
-    bootstrap = spa.build_bootstrap({"id": "route-owner"}, "csrf", route, [route], request=request)
-    assert bootstrap["switches"]["copilot_conversation_prewarm"] is False
-    assert bootstrap["switches"]["copilot_conversation_background_runs"] is True
     from app.api.mcp.foundation_tools import feature_hidden_tool_names
     from app.auth.jwt import create_access_token
 
     assert "agent_run_cancel" not in feature_hidden_tool_names()
 
     async def stop_selected_run():
-        await _ready(session, version=4, expected=4)
+        await _ready(session)
         parent_ticket = ticket_repo().mint(session.id, "main")
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
             admitted = await client.post(
@@ -4038,11 +3770,11 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_ap
     assert all((durable_turns.enabled(), agent_jobs.durable_runs_enabled(), agent_run_cancel.enabled()))
 
 
-def test_historical_gateway_reference_never_gets_native_authority_or_unverified_retirement(fixed_app, monkeypatch):
+def test_historical_gateway_reference_never_gets_native_authority_or_unverified_retirement(copilot_app, monkeypatch):
     from app.chat import routing
     from app.chat.durable_turns import DurableTurns
 
-    app, session, _settings, _engine = fixed_app
+    app, session, _settings, _engine = copilot_app
     repo = chat_session_repo()
     ref = "copilot-gateway:" + "a" * 32
     assert repo.compare_and_set_runner_ref(
@@ -4070,7 +3802,7 @@ def test_historical_gateway_reference_never_gets_native_authority_or_unverified_
     )
     manager = ChatManager.__new__(ChatManager)
     manager._repo = repo
-    manager._provider = SimpleNamespace(provides_own_credentials=False)
+    manager._provider = SimpleNamespace()
     manager._config = SimpleNamespace(provider="docker", harness="copilot")
     manager._live = {}
     manager._durable = DurableTurns(manager)
@@ -4291,9 +4023,7 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "llm.internal:8000")
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     _reset_ephemeral_key_for_tests()
-    settings["features"].update(
-        copilot_model_providers=True, llm_model_routing_enabled=True, inprocess_llm_runtime_enabled=True
-    )
+    settings["features"].update(llm_model_routing_enabled=True, inprocess_llm_runtime_enabled=True)
     messages = [{"role": "user", "content": "ping"}]
     completions = "/api/broker/openai/chat/completions"
     responses = "/api/broker/openai/responses"
@@ -4400,7 +4130,7 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
                     headers=headers,
                 )
                 assert (claude.status_code, claude.json()["detail"]["code"]) == (403, "model_not_allowed")
-                settings["features"]["copilot_model_providers"] = False
+                settings["features"]["llm_model_routing_enabled"] = False
                 switched_off = await client.post(path, json=body, headers=headers)
                 assert (switched_off.status_code, switched_off.json()["detail"]["code"]) == (
                     503,
@@ -4451,7 +4181,7 @@ def test_named_provider_tiers_pick_each_calls_model_on_the_provider_path(routing
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "llm.internal:8000")
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     _reset_ephemeral_key_for_tests()
-    settings["features"].update(copilot_model_providers=True, llm_model_routing_enabled=True)
+    settings["features"].update(llm_model_routing_enabled=True)
     settings["ai"] = {
         "providers": {
             "local": {
@@ -4531,12 +4261,12 @@ def test_named_provider_tiers_pick_each_calls_model_on_the_provider_path(routing
         _reset_ephemeral_key_for_tests()
 
 
-def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(fixed_app, monkeypatch):
+def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(copilot_app, monkeypatch):
     from app.auth import jwt
     from app.chat.manager import copilot_runner_policy
     from app.chat.persistence import ChatRepository
 
-    app, session, settings, _engine = fixed_app
+    app, session, settings, _engine = copilot_app
     monkeypatch.setitem(app.state._state, "chat_repo", ChatRepository(None))
     settings["chat"]["copilot"] = {"choice": {"models": ["claude-opus-5-5", "not-served"]}}
     path = f"/api/chat/sessions/{session.id}/model"
@@ -4556,8 +4286,6 @@ def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(fixed_app, m
                     copilot_runner_policy, "route-agent", surface="web", session_id=session.id
                 )
 
-            assert await choose("claude-opus-5-5") == (409, "model_choice_unavailable")
-            settings["features"]["copilot_model_choice"] = True
             offered = await client.get("/api/chat/models", headers=owner)
             assert offered.json() == {"models": ["claude-opus-5-5"], "cache_seconds": 300}
             assert await choose("not-served") == (422, "model_not_allowed")
@@ -4575,20 +4303,19 @@ def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(fixed_app, m
             assert await choose("claude-opus-5-5") == (409, "model_choice_locked")
             assert (await frame())["model"] == "claude-sonnet-5-5"
             agents_repo().update("route-agent", model=None)
-            settings["features"]["copilot_model_choice"] = False
-            assert (await frame()).get("copilot_routing") == {"max_changes": 8}
             assert await choose(None) == (200, None)
+            assert (await frame()).get("copilot_routing") == {"max_changes": 8}
 
     asyncio.run(run())
 
 
-def test_account_session_deletion_preserves_the_case_variant_accounts_background_binding(fixed_app):
+def test_account_session_deletion_preserves_the_case_variant_accounts_background_binding(copilot_app):
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
     from src.models.copilot_background_runs import CopilotBackgroundRun
     from src.repositories import copilot_background_runs_repo
 
-    _app, parent, _settings, engine = fixed_app
+    _app, parent, _settings, engine = copilot_app
     sibling_email = parent.user_email.replace("route", "Route")
     users_repo().create("case-sibling", sibling_email, "Case sibling")
     with engine.begin() as conn:

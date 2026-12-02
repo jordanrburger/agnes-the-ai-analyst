@@ -4,6 +4,10 @@ require_tenant
 GENPASS="$(cd "$(dirname "$0")/../../sharepoint-test-tenant/scripts" && pwd)/genpass.py"
 SKU=$(pro_sku)
 ENV="$SECRETS_DIR/personas.env"
+UNLICENSED=()
+while IFS= read -r persona; do
+  UNLICENSED+=("$persona")
+done < <(python3 "$(dirname "$0")/spec.py" unlicensed POWER_BI_PRO)
 touch "$ENV"
 for p in "${PERSONAS[@]}"; do
   upn="$p@$DOMAIN"
@@ -20,7 +24,15 @@ for p in "${PERSONAS[@]}"; do
   fi
   id=$(m365 entra user get --userName "$upn" --output json | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')
   grep -q "^${var%_PASSWORD}_ID=" "$ENV" || echo "${var%_PASSWORD}_ID=$id" >>"$ENV"
-  if m365 entra user license list --userName "$upn" --output json | grep -q "$SKU"; then
+  record users "$p" "\"$id\""
+  held=$(m365 entra user license list --userName "$upn" --output json)
+  if [[ " ${UNLICENSED[*]} " == *" $p "* ]]; then
+    if grep -q "$SKU" <<<"$held"; then
+      m365 entra user license remove --userName "$upn" --ids "$SKU" --force --output none && echo "  pro: removed (licences.except)"
+    else
+      echo "  pro: not assigned (licences.except)"
+    fi
+  elif grep -q "$SKU" <<<"$held"; then
     echo "  pro: already"
   else
     m365 entra user license add --userName "$upn" --ids "$SKU" --output none && echo "  pro: assigned"

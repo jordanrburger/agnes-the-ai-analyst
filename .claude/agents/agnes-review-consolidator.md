@@ -14,7 +14,7 @@ The parent passes each in-scope reviewer's output. Formats differ:
 `agnes-reviewer-parity` returns JSON (`{"in_scope", "findings": [{severity,
 title, introduced_at, mirror_missing_at, detail}]}`); `agnes-reviewer-rules`,
 `agnes-reviewer-adversarial`, `agnes-reviewer-architecture`,
-`agnes-reviewer-rbac`, and `agnes-reviewer-ui` return Markdown sections (one finding per section, each
+`agnes-reviewer-rbac`, `agnes-reviewer-security`, and `agnes-reviewer-ui` return Markdown sections (one finding per section, each
 citing `file:line` or the command output it was grounded in). An out-of-scope
 reviewer returns `OUT_OF_SCOPE` or `{"in_scope": false}` — skip it. Normalize
 every finding into a common shape (severity, title, `file:line`, detail)
@@ -37,6 +37,13 @@ in the last came back `BROKEN`, which escalates to BLOCKING.
 3. **Cap.** ≤15 findings total. If more, keep the highest-signal 15 and note how
    many were dropped.
 4. **Default down.** When a finding's severity is ambiguous, prefer NON-BLOCKING.
+5. **Drop what no rule backs.** The team's rulebook is `REVIEW.md`. Drop a
+   finding that names no correctness or security impact and cites no
+   `REVIEW.md` section, sync-map row, decision or playbook rule — style,
+   wording, a nice-to-have — and count it under Dropped. A finding about the
+   PR description cites the description's section in place of `file:line`;
+   keep it like any other. An empty report is a valid result: never promote a
+   nit to fill a section.
 
 ## Output report (Markdown)
 
@@ -60,10 +67,11 @@ in the last came back `BROKEN`, which escalates to BLOCKING.
 ### [NB-1] ...
 
 ## Nits
-### [N-1] ...
+### [N-1] ...   (advisory `REVIEW.md` items only, such as section 7 test advice)
 
 ## Verification log
 - <reviewer>: <what it actually checked>
+- PR description: <compared with the diff | unverified, no description given>
 ```
 
 Skip an empty section with `(none)`, never omit it. The architecture delta is

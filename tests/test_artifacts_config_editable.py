@@ -45,13 +45,11 @@ NOT_EDITABLE: dict[tuple[str, ...], str] = {
     ("limits", "max_webhooks_per_artifact"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "min_refresh_interval_s"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "query_timeout_s"): "size or rate cap not yet exposed in the admin panel",
-    ("design_systems", "font_hosts"): "design-system cap not yet exposed in the admin panel",
     ("design_systems", "max_alias_depth"): "design-system cap not yet exposed in the admin panel",
     ("design_systems", "max_bundle_bytes"): "design-system cap not yet exposed in the admin panel",
     ("design_systems", "max_component_bytes"): "design-system cap not yet exposed in the admin panel",
     ("design_systems", "max_components"): "design-system cap not yet exposed in the admin panel",
     ("design_systems", "max_description_chars"): "design-system cap not yet exposed in the admin panel",
-    ("design_systems", "max_font_links"): "design-system cap not yet exposed in the admin panel",
     ("design_systems", "max_guidance_bytes"): "design-system cap not yet exposed in the admin panel",
     ("design_systems", "max_palette"): "design-system cap not yet exposed in the admin panel",
     ("design_systems", "max_per_owner"): "design-system cap not yet exposed in the admin panel",
@@ -248,8 +246,11 @@ def test_declared_keys_are_accepted_by_the_save_validator() -> None:
         "reports": admin._ARTIFACTS_EDITABLE_REPORTS_KEYS,
         "follows": admin._ARTIFACTS_EDITABLE_FOLLOWS_KEYS,
         "engagement": admin._ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS,
+        "admin_overview": admin._ARTIFACTS_EDITABLE_ADMIN_OVERVIEW_KEYS,
         "live_cursors": admin._ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS,
         "handover": admin._ARTIFACTS_EDITABLE_HANDOVER_KEYS,
+        "readable_link": admin._ARTIFACTS_EDITABLE_READABLE_LINK_KEYS,
+        "prepared_numbers": admin._ARTIFACTS_PREPARED_NUMBERS_KEYS,
     }
     missing = []
     for path in _declared_paths():

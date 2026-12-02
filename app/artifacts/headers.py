@@ -98,11 +98,13 @@ DESCRIBED_BY_LINK = (
 )
 
 
-#: The two gate pages (sign-in, unlock): Agnes's own markup, one same-origin
-#: script (``/_static/gate.js``), inline styles, a same-origin form and one
-#: same-origin ``fetch``. Nothing inline may run and nothing external loads.
+#: The gate pages (sign-in, unlock, errors, guest sign-in): Agnes's own markup,
+#: same-origin scripts and stylesheets (the app's look), inline styles, a
+#: same-origin form and one same-origin ``fetch``. Nothing inline may run and
+#: nothing external loads.
 GATE_CSP = (
-    "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; "
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
+    "connect-src 'self'; "
     "img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 )
 

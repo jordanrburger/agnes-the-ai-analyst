@@ -15,6 +15,7 @@ from cli.config import (
     save_config,
     save_token,
 )
+from cli.elevation import DEFAULT_ELEVATION_MINUTES, MAX_ELEVATION_MINUTES, MIN_ELEVATION_MINUTES
 from cli.error_render import credential_refusal_text, refusal_sentence, super_admin_refusal_text
 from cli.lib.loopback import DEFAULT_LOGIN_TIMEOUT, MAX_LOGIN_TIMEOUT, MIN_LOGIN_TIMEOUT
 from cli.server_moved import classify_redirect, is_redirect, moved_server_message
@@ -120,8 +121,9 @@ def _store_personal_token(session_token: str, email: str) -> None:
     resp = api_post(
         "/auth/tokens",
         json={
-            "name": f"Agnes CLI ({socket.gethostname()})"[:80],
+            "name": f"Agnes CLI ({''.join(ch for ch in socket.gethostname() if ch.isprintable())})"[:80],
             "expires_in_days": _PASSWORD_LOGIN_TOKEN_DAYS,
+            "surface": "stack",
         },
         headers={"Authorization": f"Bearer {session_token}"},
     )
@@ -259,11 +261,11 @@ def browser_login(
     except TimeoutError as e:
         typer.echo(f"Login timed out: {e}", err=True)
         _manual_token_hint(server_url)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     except Exception as e:
         typer.echo(f"Browser login failed: {e}", err=True)
         _manual_token_hint(server_url)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     try:
         return exchange_cli_auth_code(
@@ -350,7 +352,7 @@ def login(
             server = validate_login_server(server)
         except ValueError as e:
             typer.echo(f"Invalid --server: {e}", err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
 
     switched_to = choose_login_profile(server, replace)
     with activated(switched_to) if switched_to else nullcontext():
@@ -366,7 +368,7 @@ def _login(server: str | None, *, password: bool, no_browser: bool, login_timeou
         validate_login_server(server_url)
     except ValueError as e:
         typer.echo(f"Refusing to sign in to {server_url}: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     if password:
         try:
@@ -375,7 +377,7 @@ def _login(server: str | None, *, password: bool, no_browser: bool, login_timeou
             raise
         except Exception as e:
             typer.echo(f"Connection error: {e}", err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
         _persist_server(server, server_url)
         return
 
@@ -413,40 +415,9 @@ def _revoke_server_token(token: str | None = None) -> bool:
     or predates PATs), or an unreachable server — so `logout` can report
     what actually happened server-side instead of assuming success.
     """
-    token = token if token is not None else get_token()
-    if not token:
-        return False
-    try:
-        import jwt as pyjwt
+    from cli.client import revoke_token
 
-        claims = pyjwt.decode(token, options={"verify_signature": False})
-        token_id = claims.get("jti")
-    except Exception:
-        return False
-    if not token_id:
-        return False
-    try:
-        from cli.client import api_delete
-
-        # The bearer is the token being revoked, passed EXPLICITLY (Devin
-        # Review on #2529). `cli.client.get_client` builds its
-        # `Authorization` header from `get_token()`, which `logout` has
-        # already cleared by the time this runs — the DELETE therefore went
-        # out unauthenticated, the server rejected it, and the credential
-        # stayed valid until expiry while the local file was gone. A
-        # per-request header wins over the client's own, and nothing here
-        # re-reads the file, so local-first ordering is unchanged.
-        resp = api_delete(
-            f"/auth/tokens/{token_id}",
-            timeout=BEST_EFFORT_TIMEOUT,
-            headers={"Authorization": f"Bearer {token}"},
-        )
-    except Exception:
-        return False
-    # Only a confirmed 204 is a revocation: a 401 (the very bug above) must
-    # be reported as `server_token_revoked: false`, never swallowed into a
-    # cheerful "Server-side token revoked."
-    return resp.status_code == 204
+    return revoke_token(token if token is not None else get_token())
 
 
 def _drop_telemetry_token(cli_token: str | None) -> str:
@@ -501,9 +472,18 @@ def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     could leave an analyst who interrupted a slow/offline revoke still
     signed in locally.
     """
-    token = get_token()
+    from cli.client import revoke_token
+    from cli.config import _read_token_file, _token_server, base_token, elevation_token
+    from cli.lib.open_items import clear_cache
+
+    token = base_token(get_token())
+    elevated = elevation_token()
+    elevated_server = _token_server(_read_token_file() or {})
     clear_token()
+    clear_cache()
     telemetry_token_state = _drop_telemetry_token(token)
+    if elevated:
+        revoke_token(elevated, server=elevated_server)
     revoked = _revoke_server_token(token)
     if as_json:
         import json as _json
@@ -594,7 +574,7 @@ def _whoami_sandbox() -> None:
         typer.echo(f"Server: {get_server_url()}")
         typer.echo("Auth: brokered session identity (chat sandbox) — no local token by design")
         typer.echo(f"Warning: could not verify with the server: {exc}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     if resp.status_code != 200:
         typer.echo(f"Email: {email} (from sandbox environment, unverified)")
         typer.echo(f"Server: {get_server_url()}")
@@ -612,8 +592,23 @@ def _whoami_sandbox() -> None:
     typer.echo("Auth: brokered session identity (chat sandbox) — per-request credential, no local token")
     if payload.get("is_admin"):
         typer.echo("Admin: yes — read-only admin commands work here; admin mutations need the /admin web UI")
+    elif _sandbox_person_is_admin():
+        typer.echo(
+            "Admin: you are an admin, but this chat acts without your admin rights; "
+            "make admin changes yourself in the web app"
+        )
     else:
         typer.echo("Admin: no")
+
+
+def _sandbox_person_is_admin() -> bool:
+    from cli.client import api_get
+
+    try:
+        resp = api_get("/api/me")
+    except Exception:
+        return False
+    return resp.status_code == 200 and bool(resp.json().get("person_is_admin"))
 
 
 def _refusal(detail: object) -> tuple[str, str | None]:
@@ -686,7 +681,9 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         _whoami_sandbox()
         return
 
-    token = get_token()
+    from cli.config import base_token
+
+    token = base_token(get_token())
     body: dict | None = None
     try:
         body = _fetch_me()
@@ -701,7 +698,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         # Some OTHER non-2xx status (a 5xx, a non-auth 4xx) — report its
         # verdict, never the stale local decode below.
         _emit_typed_error("request_failed", str(exc), as_json=as_json)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     except httpx.TransportError:
         # Genuinely unreachable (connection refused, DNS failure, timeout) —
         # the only case the offline fallback below is for.
@@ -772,9 +769,9 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
                 typer.echo(f"Linked identity: {identity['subject']} ({_identity_realm(identity)})")
             else:
                 typer.echo("Linked identity: none")
-    except (jwt.exceptions.PyJWTError, ValueError):
+    except (jwt.exceptions.PyJWTError, ValueError) as err:
         typer.echo("Invalid token. Run: agnes auth login")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from err
 
 
 def _auth_status_payload() -> dict:
@@ -800,9 +797,10 @@ def _auth_status_payload() -> dict:
     use — the server has no separate "expires_at" field on `/api/me` to
     prefer).
     """
+    from cli.config import base_token
     from cli.token_status import decode_expiry
 
-    token = get_token()
+    token = base_token(get_token())
     if not token:
         return {
             "signed_in": False,
@@ -864,7 +862,14 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     """
     from cli.profile import active_profile
 
-    payload = {**_auth_status_payload(), "profile": active_profile(), "server": resolve_server_url(None)}
+    from cli.config import elevation_status
+
+    payload = {
+        **_auth_status_payload(),
+        "profile": active_profile(),
+        "server": resolve_server_url(None),
+        "elevation": elevation_status(),
+    }
     if as_json:
         import json as _json
 
@@ -890,6 +895,171 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     typer.echo(f"Account   : {payload['account_id'] or 'unknown'}")
     typer.echo(f"Instance  : {payload['instance_id'] or 'unknown'}")
     typer.echo(f"Expires   : {payload['expires_at'] or 'never'}")
+    elevation = payload.get("elevation")
+    if elevation and elevation.get("active"):
+        typer.echo(f"Elevated  : until {_local_time(elevation['expires_at'])} (agnes auth elevate --drop ends it)")
+
+
+def _local_time(iso: str) -> str:
+    from datetime import datetime
+
+    try:
+        moment = datetime.fromisoformat(iso).astimezone()
+    except ValueError:
+        return iso
+    if moment.date() == datetime.now().astimezone().date():
+        return moment.strftime("%H:%M %Z").strip()
+    return moment.strftime("%Y-%m-%d %H:%M %Z").strip()
+
+
+def _end_elevation() -> bool:
+    from cli.client import revoke_token
+    from cli.config import _read_token_file, _token_server, clear_elevation
+
+    server = _token_server(_read_token_file() or {})
+    record = clear_elevation()
+    token = (record or {}).get("token")
+    if token:
+        revoke_token(str(token), server=server)
+    return record is not None
+
+
+def _refusal_code(resp) -> str | None:
+    detail = error_detail_object(resp)
+    code = detail.get("code") if isinstance(detail, dict) else None
+    return code if isinstance(code, str) and code.startswith("elevation_") else None
+
+
+def _confirm_elevation_in_browser(minutes: int, *, no_browser: bool, as_json: bool) -> dict:
+    import contextlib
+    import sys
+
+    from cli.lib.loopback import capture_code_via_browser
+
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            print(f"Approve {minutes} minutes of full admin access in your browser.")
+            captured = capture_code_via_browser(
+                get_server_url(), open_browser=not no_browser, extra_params={"elevate": minutes}
+            )
+    except Exception as exc:
+        _emit_typed_error("elevation_not_confirmed", f"Elevation not approved: {exc}", as_json=as_json)
+        raise typer.Exit(1) from exc
+    return {"code": captured.code, "code_verifier": captured.code_verifier}
+
+
+def _elevation_too_long(expires_at: str, minutes: int) -> bool:
+    from datetime import UTC, datetime, timedelta
+
+    try:
+        expiry = datetime.fromisoformat(expires_at)
+    except ValueError:
+        return True
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=UTC)
+    return expiry > datetime.now(UTC) + timedelta(minutes=minutes + 2)
+
+
+@auth_app.command("elevate")
+def elevate(
+    minutes: int = typer.Option(
+        DEFAULT_ELEVATION_MINUTES,
+        "--minutes",
+        min=MIN_ELEVATION_MINUTES,
+        max=MAX_ELEVATION_MINUTES,
+        help="How long the elevation lasts, 5 to 1440 minutes.",
+    ),
+    drop: bool = typer.Option(False, "--drop", help="End the elevation now and revoke its token."),
+    no_browser: bool = typer.Option(
+        False, "--no-browser", help="Print the approval link instead of opening a browser."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Use your full admin access from the CLI for a limited time.
+
+    For admins. The sign-in that agnes auth login stores reads data like an
+    analyst, so an admin-only action, such as exporting someone else's
+    artifact, is refused with 403. This adds a short-lived token with your
+    full access, one hour by default, and the CLI uses it until it expires,
+    then goes back to your normal sign-in on its own. Most servers ask you to
+    approve it in the browser first: the command opens the page, prints its
+    link, and waits. The server checks that you are an admin and records
+    every elevation in the audit log. A chat or agent sandbox and a Claude
+    connector cannot elevate. --drop ends it early.
+    """
+    import json as _json
+    import os
+
+    from cli.client import revoke_token
+    from cli.config import _with_token_override, elevation_token, save_elevation, signed_in_token
+
+    if drop:
+        ended = _end_elevation()
+        if as_json:
+            typer.echo(_json.dumps({"elevated": False, "ended": ended}))
+        else:
+            typer.echo("Elevation ended." if ended else "Not elevated.")
+        return
+    if os.environ.get("AGNES_SESSION_ID"):
+        _emit_typed_error(
+            "sandbox_credential_not_allowed",
+            "A chat or agent sandbox cannot elevate. Ask the person to do it in the web UI.",
+            as_json=as_json,
+        )
+        raise typer.Exit(1)
+    base = signed_in_token()
+    if not base:
+        _emit_typed_error("not_signed_in", "Not signed in. Run: agnes auth login", as_json=as_json)
+        raise typer.Exit(1)
+    with _with_token_override(base):
+        resp = api_post("/cli/auth/rescope-surface", json={"ttl_minutes": minutes})
+        if resp.status_code == 403 and _refusal_code(resp) == "elevation_needs_browser":
+            confirmation = _confirm_elevation_in_browser(minutes, no_browser=no_browser, as_json=as_json)
+            resp = api_post("/cli/auth/rescope-surface", json={"ttl_minutes": minutes, **confirmation})
+    if resp.status_code != 200:
+        refusal = _refusal_code(resp)
+        if refusal:
+            message = f"Elevation refused: {error_detail(resp)}"
+            code = refusal
+        elif resp.status_code == 403:
+            message = f"Elevation refused: only an admin can elevate ({error_detail(resp)})."
+            code = "elevation_refused"
+        else:
+            message = f"Elevation failed: {error_detail(resp)}"
+            code = "request_failed"
+        _emit_typed_error(code, message, as_json=as_json)
+        raise typer.Exit(1)
+    body = resp.json()
+    expires_at = str(body.get("expires_at") or "")
+    if not body.get("token_id") or _elevation_too_long(expires_at, minutes):
+        revoked = revoke_token(body["token"])
+        _emit_typed_error(
+            "elevation_unsupported",
+            "Elevation refused: this server does not support a time-limited elevation and issued a longer "
+            f"token (until {_local_time(expires_at) or 'never'}), which was "
+            + ("revoked." if revoked else "not revoked: revoke it on your profile page.")
+            + " Use a browser session for admin work on this server.",
+            as_json=as_json,
+        )
+        raise typer.Exit(1)
+    previous = elevation_token()
+    if not save_elevation(body["token"], expires_at, body.get("token_id"), for_sign_in=base):
+        revoke_token(body["token"])
+        _emit_typed_error(
+            "sign_in_changed",
+            "Elevation not saved: the CLI sign-in changed while you were approving it, so the new elevation was "
+            "revoked. Run agnes auth elevate again.",
+            as_json=as_json,
+        )
+        raise typer.Exit(1)
+    if previous and previous != body["token"]:
+        revoke_token(previous)
+    if as_json:
+        typer.echo(_json.dumps({"elevated": True, "expires_at": body.get("expires_at")}))
+        return
+    until = _local_time(expires_at)
+    typer.echo(f"Elevated: full admin access until {until}.")
+    typer.echo("After that the CLI uses your normal sign-in again. End it early: agnes auth elevate --drop")
 
 
 @auth_app.command("set-name")
@@ -988,6 +1158,15 @@ def import_token(
 
     import jwt as pyjwt
 
+    if os.environ.get("AGNES_SESSION_ID"):
+        _emit_typed_error(
+            "sandbox_credential_not_allowed",
+            "agnes auth import-token is not used in a chat sandbox: the chat signs the CLI in for you, "
+            "and no token is needed.",
+            as_json=False,
+        )
+        raise typer.Exit(1)
+
     if not token:
         token = typer.prompt("Token", hide_input=True).strip()
     if not token:
@@ -1000,7 +1179,7 @@ def import_token(
         resolved_email = resolved_email or payload.get("email")
     except Exception as e:
         typer.echo(f"Could not decode token as JWT: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     if server:
         os.environ["AGNES_SERVER"] = server
@@ -1035,13 +1214,13 @@ def import_token(
         except httpx.ConnectError as e:
             # Genuinely unreachable (bad URL / server down) — it can't be used.
             typer.echo(f"Could not reach server {verify_url}: {e}", err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
         except httpx.TransportError as e:
             # Reachable but the call didn't complete (e.g. read timeout).
             _warn_verify_unavailable(verify_url, f"request failed: {e}")
         except Exception as e:
             typer.echo(f"Could not reach server {verify_url}: {e}", err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
 
         if resp is not None:
             # A moved server answers 3xx here; `httpx.Client` without
@@ -1115,7 +1294,7 @@ def refresh_groups(
             resp = client.post("/auth/refresh-groups")
     except Exception as e:
         _emit_typed_error("server_unreachable", f"Could not reach server {server}: {e}", as_json=json_out)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     if is_redirect(resp.status_code):
         location = resp.headers.get("Location", "")

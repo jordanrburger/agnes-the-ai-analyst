@@ -36,7 +36,7 @@ router = APIRouter(
     dependencies=[Depends(require_agent_profiles_enabled), Depends(require_agent_panel_enabled)],
 )
 
-PanelTab = Literal["about", "schedules", "instructions", "handoffs"]
+PanelTab = Literal["about", "schedules", "instructions"]
 
 
 class PanelChannel(BaseModel):
@@ -94,21 +94,19 @@ def _owner_channels(agent_id: str, user_id: str) -> tuple[list[dict], int]:
     return [{"id": c["id"], "name": c["name"]} for c in mine], max(total - len(mine), 0)
 
 
-def panel_tabs(relation: str, kind: str) -> list[PanelTab]:
+def _is_chief_of_staff(agent: dict) -> bool:
+    from src.chief_of_staff.provisioning import is_chief_of_staff
+
+    return is_chief_of_staff(agent)
+
+
+def panel_tabs(relation: str, kind: str, chief_of_staff: bool = False) -> list[PanelTab]:
     tabs: list[PanelTab] = ["about"]
-    if relation == "owner" and kind != "default":
+    if relation == "owner" and (kind != "default" or chief_of_staff):
         tabs.append("schedules")
     if relation in ("owner", "recipient") and kind != "default" and standing_settings.enabled() and use_pg():
         tabs.append("instructions")
-    if relation in ("owner", "recipient") and kind != "default" and handoff_chains_enabled():
-        tabs.append("handoffs")
     return tabs
-
-
-def handoff_chains_enabled() -> bool:
-    from src.agent_handoffs.settings import chains_enabled
-
-    return chains_enabled()
 
 
 @router.get("/{agent_id}/panel", response_model=AgentPanelOut, dependencies=[Depends(request_memo_scope)])
@@ -146,10 +144,16 @@ def get_agent_panel(
         "description": agent.get("description"),
         "owner_name": owner_name,
         "can_manage": can_manage,
-        "builder_path": f"/agents/build?open={agent['id']}" if can_manage else None,
+        "builder_path": f"/agents/build?open={agent['id']}" if can_manage and not _builder_retired() else None,
         "personal_settings_path": "/me/personal-agent" if owner and kind == "personal" else None,
         "reach": reach,
         "channels": channels,
         "other_channel_count": other,
-        "tabs": panel_tabs(relation, kind),
+        "tabs": panel_tabs(relation, kind, _is_chief_of_staff(agent)),
     }
+
+
+def _builder_retired() -> bool:
+    from app.instance_config import get_agent_builder_retired
+
+    return get_agent_builder_retired()

@@ -12,6 +12,7 @@ LEASE_KEEPER = "lease_keeper"
 SHARED = "shared"
 SHARED_DIRECTORY = "shared_directory"
 RELABEL_SWEEP = "relabel_sweep"
+VECTOR_STATE = "vector_state"
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,10 @@ class RepositoryReader:
         return cls(kind=RELABEL_SWEEP)
 
     @classmethod
+    def vector_state(cls) -> RepositoryReader:
+        return cls(kind=VECTOR_STATE)
+
+    @classmethod
     def shared(cls, reader_user_id: str, owner_user_id: str, session_id: str | None = None) -> RepositoryReader:
         from src.knowledge_repository.shared import admitting_principals
 
@@ -102,7 +107,9 @@ class RepositoryReader:
 
     def require_index_read(self) -> str:
         if self.kind not in (OWNER, SESSION, SHARED) or not self.user_id:
-            raise ValueError("this index read serves its owner, their private session, or a person a note is shared with")
+            raise ValueError(
+                "this index read serves its owner, their private session, or a person a note is shared with"
+            )
         return self.user_id
 
     def require_shared_directory(self) -> str:
@@ -132,6 +139,12 @@ class RepositoryReader:
     def require_relabel_sweep(self) -> None:
         if self.kind != RELABEL_SWEEP:
             raise ValueError("this index read lists repositories to relabel for the sweep job only")
+
+    def require_vector_state(self) -> None:
+        if self.kind != VECTOR_STATE:
+            raise ValueError(
+                "this index read reports which embedding models the stored vectors use and removes the old ones, for the model switch only"
+            )
 
     def require_lease_keeper(self) -> None:
         if self.kind != LEASE_KEEPER:

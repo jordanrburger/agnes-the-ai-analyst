@@ -67,9 +67,9 @@ person's own tool grant, and their own `allow_mutating` grant for a tool that
 changes data.
 
 This applies wherever the agent's calls are forwarded: the REST passthrough
-(`POST /api/mcp/passthrough/tools/{tool_id}/call`, which the native chat
+(`POST /api/mcp/passthrough/tools/{tool_id}/call`, which the chat
 sandbox reaches through the secret broker) and the Streamable MCP transport
-that the embedded engine's `/api/kai/mcp` bridge uses. The agent is resolved
+behind the foundation bridge. The agent is resolved
 from the calling token — a scope-limited agent's session token, or, for an
 agent with every scope mode `all`, from the chat session the owner token was
 minted for.
@@ -98,7 +98,7 @@ protocol, no LFS, no REST API. `host` is `github.com` only; a new host is a
 code change, never configuration.
 
 **Who may use it.** The request carries a broker ticket, never a user token:
-scope `git` (native chat runner) or `kai_git` (embedded engine). The ticket's
+scope `git`. The ticket's
 chat session must run a **live agent** that holds a `git` credential for the
 host, and `owner/repo` must match the binding's `allowed_repos` (a literal
 `owner/repo`, or `owner/*` for a whole owner; case-insensitive). Refusals:
@@ -108,7 +108,6 @@ host, and `owner/repo` must match the binding's `allowed_repos` (a literal
 | 401 | `ticket_scope_mismatch` | a ticket of another scope (`main`, `mcp`, …) |
 | 403 | `git_credential_missing` | no agent on the session, a deleted agent, or no `git` credential for the host (always the answer on the DuckDB app-state backend) |
 | 403 | `git_repo_not_allowed` | the repository is outside `allowed_repos` |
-| 403 | `git_not_available_to_co_session` | a shared (co-)session — there is no single agent to act as |
 | 403 | `git_github_app_disabled` | the credential is a GitHub App and `features.agent_git_github_app` is off |
 | 413 | `git_request_too_large` | the request body passed the broker's cap (512 MiB) |
 | 502 | `git_app_auth_failed` | GitHub refused the App's ID and key (the key was revoked, or belongs to another App) |
@@ -201,13 +200,3 @@ so an ordinary `git clone https://github.com/org/repo` goes through the relay's
 `/git` leg (which swaps in the ticket) to the broker. The in-sandbox egress
 hook admits the rewritten host for the same reason. Sessions whose agent holds
 no git credential get none of this — no ticket, no env, no rewrite.
-
-### Embedded engine (kai)
-
-`POST /api/kai/tickets` returns an additional `git` ticket (scope `kai_git`)
-for a session whose agent holds a git credential, and the engine session JWT's
-`sandbox_profile` claim carries `git: true` under the same condition (emitted
-as `{"git": true}` alone for an agent with no execution profile). The engine
-reaches the broker at `HOST_BROKER_GIT_URL` (`<server>/api/broker/git`, set by
-the `customer-instance` module) and enables its own `insteadOf` rewrite only
-when the claim says so.

@@ -134,6 +134,7 @@ class EgressProxy:
         *,
         block_private: bool = True,
         resolver=None,
+        allow_ports: list[int] | None = None,
     ) -> None:
         self._allow_hosts = allow_hosts
         self._block_private = block_private
@@ -141,6 +142,7 @@ class EgressProxy:
             decide,
             allow_hosts=allow_hosts,
             block_private=block_private,
+            allow_ports=allow_ports,
             **({"resolver": resolver} if resolver is not None else {}),
         )
 
@@ -224,9 +226,19 @@ class EgressProxy:
         try:
             writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             await writer.drain()
+            opening = await self._tunnel_opening(host, port, reader)
+            if opening is None:
+                return
+            up_w.write(opening)
             await asyncio.gather(_pipe(reader, up_w), _pipe(up_r, writer))
         finally:
             _close_all(up_w, writer)
+
+    async def _tunnel_opening(self, host: str, port: int, reader: asyncio.StreamReader) -> bytes | None:
+        return b""
+
+    def _request_refusal(self, host: str, port: int, head: bytes) -> str | None:
+        return None
 
     async def _handle_absolute(self, method: str, target: str, head: bytes, reader, writer) -> None:
         split = urlsplit(target)
@@ -236,6 +248,13 @@ class EgressProxy:
             writer.close()
             return
         port = split.port or 80
+        refusal = self._request_refusal(split.hostname, port, head)
+        if refusal is not None:
+            logger.info("egress DENY %s:%s — %s", split.hostname, port, refusal)
+            writer.write(_deny_response(refusal))
+            await writer.drain()
+            writer.close()
+            return
         decision = await self._decide_off_loop(split.hostname, port)
         self._log(decision, split.hostname, port)
         if not decision.allowed:
@@ -318,8 +337,9 @@ async def serve(
     host: str = "0.0.0.0",
     port: int = 3128,
     block_private: bool = True,
+    allow_ports: list[int] | None = None,
 ) -> asyncio.AbstractServer:
-    proxy = EgressProxy(allow_hosts, block_private=block_private)
+    proxy = EgressProxy(allow_hosts, block_private=block_private, allow_ports=allow_ports)
     server = await asyncio.start_server(proxy.handle, host, port)
     logger.info(
         "egress proxy listening on %s:%s (allowlist: %s; block_private=%s)",
@@ -377,9 +397,13 @@ def main() -> None:
     allow = [h.strip() for h in os.environ.get("EGRESS_ALLOW_HOSTS", "").split(",") if h.strip()]
     lhost, lport = _parse_listen(os.environ.get("EGRESS_LISTEN", "0.0.0.0:3128"))
     block_private = os.environ.get("EGRESS_BLOCK_PRIVATE", "1").lower() not in ("0", "false")
+    raw_ports = [p.strip() for p in os.environ.get("EGRESS_ALLOW_PORTS", "").split(",") if p.strip()]
+    ports = [int(p) for p in raw_ports if p.isdigit()] if raw_ports else None
+    if raw_ports and not ports:
+        ports = []
 
     async def _run() -> None:
-        server = await serve(allow, host=lhost, port=lport, block_private=block_private)
+        server = await serve(allow, host=lhost, port=lport, block_private=block_private, allow_ports=ports)
         async with server:
             await server.serve_forever()
 

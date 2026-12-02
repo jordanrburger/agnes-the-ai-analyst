@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 from fastapi.routing import APIRoute
 
 from src.corporate_memory.scope import MemoryReader
@@ -88,7 +89,9 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
         ("n_shared", f"agent:{NAMED_AGENT}", SHARED),
     ):
         owner_reader = (
-            MemoryReader.notebook_of_user("analyst1") if scope.startswith("user:") else MemoryReader.notebook_of_agent(NAMED_AGENT)
+            MemoryReader.notebook_of_user("analyst1")
+            if scope.startswith("user:")
+            else MemoryReader.notebook_of_agent(NAMED_AGENT)
         )
         notes.create(
             id=note_id,
@@ -107,7 +110,11 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
         created_by="analyst1",
         reader=MemoryReader.notebook_of_user("analyst1"),
         source_kind="personal_repo",
-        source_ref={"path": "knowledge-base/topics/secret.md", "commit_sha": "c0ffee", "visibility_at_capture": "private"},
+        source_ref={
+            "path": "knowledge-base/topics/secret.md",
+            "commit_sha": "c0ffee",
+            "visibility_at_capture": "private",
+        },
         private_source=True,
     )
     closed = user_groups_repo().create("Closed group", created_by="admin1")
@@ -145,6 +152,23 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
         payload={"statement": statement, "scope": "user:analyst1", "domain_ids": []},
         created_by="admin1",
     )
+    refused = improvement_proposals_repo().create(
+        action="create",
+        subject=SECRET,
+        payload={"statement": statement, "scope": "user:analyst1", "domain_ids": []},
+        created_by="admin1",
+    )
+    with pg_engine.begin() as conn:
+        improvement_proposals_repo().mark_decided(
+            refused["id"],
+            status="rejected",
+            decided_by="admin1",
+            note=SECRET,
+            policy_decision="review",
+            payload=refused["payload"],
+            directive_findings=[],
+            conn=conn,
+        )
     signal = {
         "signal_ordinal": 0,
         "user_id": "analyst1",
@@ -209,7 +233,10 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
 
     chat = chat_session_repo().create_session(user_email="analyst@test.com", surface=Surface.WEB, title="Q3 plan")
     chat_message_repo().append_message(
-        session_id=chat.id, role="user", content=f"Note that the analyst keeps {SECRET} private.", sender_email="analyst@test.com"
+        session_id=chat.id,
+        role="user",
+        content=f"Note that the analyst keeps {SECRET} private.",
+        sender_email="analyst@test.com",
     )
     chat_message_repo().append_message(session_id=chat.id, role="assistant", content="Understood, it stays private.")
     return SimpleNamespace(
@@ -257,7 +284,10 @@ def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_it
     world = isolation_world
     client = world.client
     ticket = view_as.ViewAsTicket(
-        viewer_user_id="admin1", viewer_email="admin@test.com", target_user_id="analyst1", target_email="analyst@test.com"
+        viewer_user_id="admin1",
+        viewer_email="admin@test.com",
+        target_user_id="analyst1",
+        target_email="analyst@test.com",
     )
     viewers = (
         ("admin", world.admin),
@@ -298,7 +328,9 @@ def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_it
                 if viewer == "admin" and url.endswith(f"/agents/{NAMED_AGENT}/memories"):
                     governance_saw = SHARED in response.text
     assert OWNER_READS <= reached, f"the sweep no longer reaches {sorted(OWNER_READS - reached)}"
-    assert owner_saw == OWNER_READS, f"an owner read stopped returning the owner's notes: {sorted(OWNER_READS - owner_saw)}"
+    assert owner_saw == OWNER_READS, (
+        f"an owner read stopped returning the owner's notes: {sorted(OWNER_READS - owner_saw)}"
+    )
     assert governance_saw, "an admin no longer sees an agent's shared notes"
     assert knowledge_statuses == [200, 200, 200], knowledge_statuses
 
@@ -338,9 +370,7 @@ def test_the_owner_finds_their_own_note_labelled_and_a_session_token_gets_no_lap
     assert in_session.status_code == 200, in_session.text
     assert in_session.json()["personal"] is None
 
-    connector = {
-        "Authorization": f"Bearer {mint_mcp_oauth_token('analyst1', 'analyst@test.com')}"
-    }
+    connector = {"Authorization": f"Bearer {mint_mcp_oauth_token('analyst1', 'analyst@test.com')}"}
     searched = world.client.get("/api/knowledge/search", headers=connector, params={"q": "personal private marker"})
     assert searched.status_code == 200, searched.text
     assert SECRET not in searched.text
@@ -366,7 +396,9 @@ def test_an_admin_viewing_as_the_owner_is_refused_their_notes_and_sees_none_in_c
 
     from app.chat.config import ChatConfig
 
-    monkeypatch.setattr(world.client.app.state, "chat_config", ChatConfig(enabled=True, provider="kai-agent"), raising=False)
+    monkeypatch.setattr(
+        world.client.app.state, "chat_config", ChatConfig(enabled=True, provider="kai-agent"), raising=False
+    )
 
     def as_cookie(headers):
         return {"access_token": headers["Authorization"].removeprefix("Bearer ")}
@@ -376,7 +408,10 @@ def test_an_admin_viewing_as_the_owner_is_refused_their_notes_and_sees_none_in_c
     assert own_chat.status_code == 200 and SECRET in own_chat.text
 
     ticket = view_as.ViewAsTicket(
-        viewer_user_id="admin1", viewer_email="admin@test.com", target_user_id="analyst1", target_email="analyst@test.com"
+        viewer_user_id="admin1",
+        viewer_email="admin@test.com",
+        target_user_id="analyst1",
+        target_email="analyst@test.com",
     )
     monkeypatch.setattr(view_as, "active_ticket", lambda: ticket)
     admin = as_cookie(world.admin)
@@ -394,6 +429,10 @@ def _argument(name, world, conn):
     values = {
         "item_id": "mi_personal",
         "item_ids": ["mi_personal", "mi_agent"],
+        "item_moments": [
+            ("k1", "mi_personal", datetime.now(UTC) + timedelta(days=1)),
+            ("k2", "mi_agent", datetime.now(UTC) + timedelta(days=1)),
+        ],
         "proposal_id": world.proposal["id"],
         "proposal_ids": [world.proposal["id"]],
         "decision_ids": ["dec-secret"],
@@ -402,22 +441,28 @@ def _argument(name, world, conn):
         "thread_ids": ["t-secret"],
         "keys": [("chat", "t-secret")],
         "owner_user_id": "analyst1",
+        "decided_by": "agnes-autopilot",
+        "not_decided_by": "agnes-autopilot",
         "agent_id": world.agent["id"],
         "content_hash": "h-secret",
         "since": SINCE,
         "until": datetime.now(UTC) + timedelta(days=1),
         "now": datetime.now(UTC),
+        "conversation_end": datetime.now(UTC),
         "idle_before": datetime.now(UTC) + timedelta(days=1),
         "updated_before": datetime.now(UTC) + timedelta(days=1),
         "before": datetime.now(UTC) + timedelta(days=1),
         "limit": 100,
         "waiting_reason": "budget_exhausted",
+        "exclude_reason": "budget_exhausted",
         "no_checks_reason": "no_checks",
         "max_evaluations": 3,
         "prompt_version": 5,
+        "kinds": ["user_corrected", "user_taught", "source_gap", "knowledge_missing", "user_stated_self"],
         "people": ["analyst1"],
         "user_ids": ["analyst1", "admin1"],
         "stale_after_days": 0,
+        "not_drafted_reason": "checks_not_drafted",
         "origin": "explicit",
         "source_ref": "missing",
         "user_id": "analyst1",
@@ -445,8 +490,15 @@ def _argument(name, world, conn):
         "k": "missing",
         "domain_id": None,
         "id": "n_personal",
+        "signal_id": conn.execute(
+            sa.text("SELECT id FROM memory_signals WHERE owner_user_id IS NOT NULL OR agent_id IS NOT NULL LIMIT 1")
+        ).scalar(),
         "session_ids": ["t-secret"],
+        "target_ids": ["mi_personal", "mi_agent"],
+        "capture_id": f"artcomment:{SECRET}",
+        "capture_ids": [f"artcomment:{SECRET}"],
         "filters": ItemFilter(),
+        "status": "rejected",
     }
     return values[name]
 
@@ -542,7 +594,7 @@ def test_a_repository_derived_note_reaches_only_a_private_session_on_the_persons
     from app import switches
     from app.chat.session_memory import note_files, personal_notes_unbudgeted, searchable_notes, select_session_memory
     from app.chat.types import Surface
-    from src.repositories import chat_session_participants_repo, chat_session_repo, memory_notes_repo, users_repo
+    from src.repositories import chat_session_repo, memory_notes_repo, users_repo
 
     world = isolation_world
     capture = {"on": True}
@@ -584,14 +636,8 @@ def test_a_repository_derived_note_reaches_only_a_private_session_on_the_persons
         claimed = sessions.get_session(private.id)
         assert claimed.private_since is not None and claimed.knowledge_repository_touched_at is not None
 
-    joined = open_session("analyst@test.com", world.agent["id"])
-    chat_session_participants_repo().add_session_participant(
-        session_id=joined.id, user_email="outsider@test.com", user_id="outsider1", role="participant"
-    )
-    shared = open_session("analyst@test.com", world.agent["id"])
-    assert sessions.mark_shared(shared.id, "shared", keep=())
+    shared = open_session("analyst@test.com", world.agent["id"], origin="shared")
     refused = {
-        "a second person in the conversation": (joined, owner),
         "a shared conversation": (shared, owner),
         "a Slack direct message": (
             open_session("analyst@test.com", world.agent["id"], origin="slack_dm", surface=Surface.SLACK_DM),

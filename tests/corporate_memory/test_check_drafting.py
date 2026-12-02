@@ -191,7 +191,7 @@ def test_a_question_that_contains_most_of_its_answer_may_give_it_away(question, 
     assert gives_answer_away(question, must_state) is gives_away
 
 
-def test_fair_scoring_asks_for_questions_that_do_not_give_the_answer_away_and_keeps_every_draft():
+def test_drafting_asks_for_questions_that_do_not_give_the_answer_away_and_keeps_every_draft():
     calls = []
 
     class Recording:
@@ -200,8 +200,7 @@ def test_fair_scoring_asks_for_questions_that_do_not_give_the_answer_away_and_ke
             return _payload(question="Is bench the is_bench flag being set?")
 
     drafted = draft_checks(
-        PROPOSAL, Recording(), current={}, known_tables=set(), known_metrics=set(), timeout_s=5, fair=True
+        PROPOSAL, Recording(), current={}, known_tables=set(), known_metrics=set(), timeout_s=5
     )
     assert len(drafted) == 1 and len(calls) == 1
     assert GIVEAWAY_RULE in calls[0]["system"]
-    assert GIVEAWAY_RULE not in system_prompt()

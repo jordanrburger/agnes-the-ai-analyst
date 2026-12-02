@@ -1,6 +1,6 @@
 import { Badge, Button } from '@keboola/design'
 import { useState } from 'react'
-import { IndexBody, StatusMark, Timestamp, type Column } from '../../patterns'
+import { IndexBody, LoadFailed, Timestamp, type Column, type FailedQuery } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import type { ArtifactVersion } from './api'
 import { firstVersions, sortedVersions } from './model'
@@ -8,7 +8,7 @@ import { firstVersions, sortedVersions } from './model'
 export interface VersionsSectionProps {
   versions: ArtifactVersion[] | undefined
   loading: boolean
-  failed: string | null
+  failed: FailedQuery | null
   head: number | null | undefined
   readers?: number | null
   canManage: boolean
@@ -30,7 +30,7 @@ export function VersionsSection({
 }: VersionsSectionProps) {
   const [all, setAll] = useState(false)
   if (loading) return <StateView state="loading" message="Loading versions" />
-  if (failed) return <StateView state="failed" message={failed} />
+  if (failed) return <LoadFailed what="the versions" query={failed} />
   const rows = all ? sortedVersions(versions ?? []) : firstVersions(versions ?? [], head)
   const total = versions?.length ?? 0
   const columns: Column<ArtifactVersion>[] = [
@@ -53,7 +53,6 @@ export function VersionsSection({
         </span>
       ),
     },
-    { id: 'state', header: 'State', cell: () => <StatusMark tone="ready" label="Live" /> },
     {
       id: 'note',
       header: 'Note',

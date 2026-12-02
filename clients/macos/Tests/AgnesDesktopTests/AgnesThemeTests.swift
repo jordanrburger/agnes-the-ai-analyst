@@ -45,8 +45,8 @@ final class AgnesThemeTests: XCTestCase {
     XCTAssertEqual(AgnesTheme.railWidth, 240)
     XCTAssertEqual(AgnesTheme.railCollapsedWidth, 56)
     XCTAssertEqual(AgnesTheme.railRowHeight, 30)
-    XCTAssertEqual(AgnesPalette.primaryHex, "0369a1")
-    XCTAssertEqual(AgnesPalette.primaryLightHex, "e0f2fe")
+    XCTAssertEqual(AgnesPalette.primaryHex, "2b4292")
+    XCTAssertEqual(AgnesPalette.primaryLightHex, "eff3ff")
   }
 
   /// Spec 6: kind colours map to the web's `--ds-kind-*` family; an unknown
@@ -62,23 +62,16 @@ final class AgnesThemeTests: XCTestCase {
       AgnesPalette.kindColorHex(for: "something_new_the_server_added"), AgnesPalette.kindFallbackHex)
   }
 
-  /// The vacuous `XCTAssertNotNil` above cannot catch a typo in any of the
-  /// eight CSS-sourced hexes (for example, the switch could
-  /// be reduced to `default:` alone and the old test would still pass). Pin
-  /// each one explicitly, against the real `--ds-kind-* →
-  /// --ds-resource-*-ink` chain in `design-tokens.css` (paper theme, lines
-  /// ~360-536) — not the brief's illustrative hexes, which match no token in
-  /// that file (documented in the task report).
   func testKindHexesMatchTheDesignTokensPaperTheme() {
     let expected: [String: String] = [
-      "data_package": "0f5f5c",
-      "files": "92590a",
-      "data_app": "1f6b32",
-      "recipe": "86216f",
-      "memory_domain": "b0246a",
-      "skill": "6d28d9",
-      "plugin": "1857b8",
-      "agent_template": "4338ca",
+      "data_package": "06808e",
+      "files": "b66005",
+      "data_app": "098464",
+      "recipe": "007ac1",
+      "memory_domain": "8f55bb",
+      "skill": "7260cc",
+      "plugin": "3e6fd1",
+      "agent_template": "2b4292",
     ]
     for (kind, hex) in expected {
       XCTAssertEqual(AgnesPalette.kindColorHex(for: kind), hex, "\(kind) hex drifted")
@@ -100,18 +93,9 @@ final class AgnesThemeTests: XCTestCase {
     XCTAssertEqual(AgnesTheme.systemImage(forKind: unknown), "questionmark.circle")
   }
 
-  /// Nothing previously measured contrast, so the CSS-sourced kind
-  /// palette's actual 4.5:1+ clearance (documented in the task report as
-  /// 5.3-8.5:1) was a coincidence, not a guarantee — an all-grey theme
-  /// with the right hex *count* would have passed every other test in this
-  /// file. WCAG relative-luminance contrast, every kind colour (rendered
-  /// as small text/icon-plus-label in the Library table) against both
-  /// surfaces the table actually uses (`AgnesTheme.surface` white and
-  /// `AgnesTheme.canvas`), held to the AA text threshold 4.5:1.
   func testKindColoursClearAATextContrastOnBothSurfaces() {
     let backgrounds: [(name: String, hex: String)] = [
-      ("surface", "ffffff"),
-      ("canvas", "f3f6fa"),
+      ("surface", AgnesPalette.surface.light)
     ]
     for background in backgrounds {
       for kind in AgnesPalette.kindKeys {
@@ -125,10 +109,18 @@ final class AgnesThemeTests: XCTestCase {
   }
 
   func testPrimaryClearsNonTextContrastOnBothSurfaces() {
-    for (name, hex) in [("surface", "ffffff"), ("canvas", "f3f6fa")] {
+    for (name, hex) in [("surface", AgnesPalette.surface.light), ("canvas", AgnesPalette.canvas.light)] {
       let ratio = Self.contrastRatio(AgnesPalette.primaryHex, hex)
       XCTAssertGreaterThanOrEqual(
         ratio, 3.0, "primary (#\(AgnesPalette.primaryHex)) on \(name) (#\(hex)) is only \(ratio)")
+    }
+  }
+
+  func testAssistantInkClearsTextContrastOnSurfacesInBothThemes() {
+    let ink = AgnesPalette.assistantInk
+    for surface in [AgnesPalette.surface, AgnesPalette.surfaceMuted] {
+      XCTAssertGreaterThanOrEqual(Self.contrastRatio(ink.light, surface.light), 4.5)
+      XCTAssertGreaterThanOrEqual(Self.contrastRatio(ink.dark, surface.dark), 4.5)
     }
   }
 

@@ -161,6 +161,13 @@ export function AppArt({
   )
 }
 
+export function authorCoverUrl(app: {
+  cover_url?: string | null
+  cover_source?: 'author' | 'rendered' | null
+}): string | null {
+  return app.cover_source === 'rendered' ? null : (app.cover_url ?? null)
+}
+
 export function AppThumb({
   name,
   slug,
@@ -186,7 +193,7 @@ export function AppThumb({
       }}
     >
       {coverUrl ? (
-        <img src={coverUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        <img src={coverUrl} alt="" className="tw:w-full tw:h-full tw:object-cover" />
       ) : (
         <AppArt name={name} slug={slug} description={description} compact />
       )}

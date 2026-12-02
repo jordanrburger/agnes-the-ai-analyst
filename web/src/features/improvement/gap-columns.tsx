@@ -1,7 +1,13 @@
 import { Badge } from '@keboola/design'
-import { AppLink, Timestamp, type Column } from '../../patterns'
+import { AppLink, Timestamp, TitleCell, type Column } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
-import { GAP_KIND_LABELS, gapDestination, label, WAITING_STATUSES } from './format'
+import {
+  GAP_KIND_LABELS,
+  gapDestination,
+  label,
+  statementExcerpt,
+  WAITING_STATUSES,
+} from './format'
 import { proposalPath, QUESTIONS_PATH } from './paths'
 import type { ProposalSummary, SourceGap } from './types'
 
@@ -13,9 +19,14 @@ export const CONVERSATION_GAP_COLUMNS: Column<ProposalSummary>[] = [
   {
     id: 'title',
     header: 'Gap',
-    cell: (row) => <AppLink href={proposalPath(row.id)}>{row.title}</AppLink>,
+    cell: (row) => (
+      <TitleCell
+        href={proposalPath(row.id)}
+        title={row.title}
+        description={statementExcerpt(row.statement)}
+      />
+    ),
   },
-  { id: 'statement', header: 'What it says', cell: (row) => row.statement || '–' },
   { id: 'kind', header: 'Kind', cell: (row) => label(GAP_KIND_LABELS, row.gap_kind) },
   { id: 'goes', header: 'Went to', cell: (row) => gapDestination(row.routed_to) },
   { id: 'support', header: 'People', cell: (row) => row.support_distinct_users },
@@ -31,25 +42,25 @@ export const ROUTED_GAP_COLUMNS: Column<SourceGap>[] = [
     id: 'title',
     header: 'Gap',
     cell: (row) => (
-      <>
-        <AppLink href={proposalPath(row.gap_id)}>{row.title}</AppLink>
-        {row.suggested_merges.length > 0 && (
-          <>
-            {' '}
+      <TitleCell
+        href={proposalPath(row.gap_id)}
+        title={row.title}
+        after={
+          row.suggested_merges.length > 0 ? (
             <Badge variant="pill" color="blue-inverse">
               {row.suggested_merges.length} similar
             </Badge>
-          </>
-        )}
-      </>
+          ) : undefined
+        }
+        description={statementExcerpt(row.statement)}
+      />
     ),
   },
-  { id: 'statement', header: 'What it says', compact: 'hide', cell: (row) => row.statement || '–' },
   { id: 'kind', header: 'Kind', cell: (row) => label(GAP_KIND_LABELS, row.gap_kind) },
   {
     id: 'domain',
     header: 'Domain',
-    headTitle: 'The domain whose curators see the gap',
+    headTitle: 'The domain whose owners see the gap',
     cell: (row) =>
       row.domain ? (
         <>

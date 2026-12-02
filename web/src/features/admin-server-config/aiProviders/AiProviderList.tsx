@@ -5,7 +5,11 @@ import { AppLink } from '../../../patterns/AppLink'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import { ConnectionCard } from '../../../patterns/ConnectionCard'
 import { SectionCard } from '../../../patterns/SectionCard'
-import type { SettingsChange, SettingItem } from '../../../patterns/settingsParts'
+import {
+  SettingsConfirmationRequired,
+  type SettingsChange,
+  type SettingItem,
+} from '../../../patterns/settingsParts'
 import { StateView } from '../../../patterns/StateView'
 import { toast } from '../../../patterns/toast'
 import type { OverviewResponse, ServerConfigApi, SettingsResponse } from '../api'
@@ -17,13 +21,18 @@ import { areaHref } from '../model'
 import { isChatSetting } from './chatModels'
 import { ProviderDialog, type DialogTarget } from './ProviderDialog'
 import {
+  CHAT_GATEWAY_PROVIDER,
   CHAT_PROVIDER,
+  chatGatewayText,
   chatSwitchText,
   isOn,
   lockOf,
   providersChange,
   refusalOf,
   ROUTING_SWITCH,
+  speaksAnthropic,
+  usedByChat,
+  formatsText,
   usesText,
   withoutProvider,
   type ChatMain,
@@ -110,12 +119,68 @@ export function AiProviderList({
   const [chatTarget, setChatTarget] = useState<ChatTarget | null>(null)
   const [chatBusy, setChatBusy] = useState(false)
   const [chatError, setChatError] = useState<string | undefined>()
+  const [gatewayRow, setGatewayRow] = useState<ProviderRow | null>(null)
+  const [gatewayAsk, setGatewayAsk] = useState<{ flag: string; body: string } | null>(null)
   const routing = isOn(data, ROUTING_SWITCH)
   const namedLock = lockOf(items, 'ai.providers')
   const rows = overview.data?.ai_providers ?? null
   const chatMain: ChatMain | null = overview.data?.ai_chat_main ?? null
   const chatItem = items.find((i) => i.key === CHAT_PROVIDER)
   const chatLock = lockOf(items, CHAT_PROVIDER)
+  const gatewayItem = items.find((i) => i.key === CHAT_GATEWAY_PROVIDER)
+  const gatewayLock = lockOf(items, CHAT_GATEWAY_PROVIDER)
+  const chatGatewayName = rows?.find((r) => r.role === 'named' && usedByChat(r))?.name ?? null
+
+  const moveChatToGateway = async (row: ProviderRow, confirmations: string[]) => {
+    if (!chatItem || !gatewayItem || !row.name) return
+    setChatBusy(true)
+    setChatError(undefined)
+    let message: string
+    try {
+      message = await save(
+        [
+          { item: chatItem, before: chatItem.value, after: 'gateway', reset: false },
+          { item: gatewayItem, before: gatewayItem.value, after: row.name, reset: false },
+        ],
+        confirmations,
+      )
+    } catch (err) {
+      setChatBusy(false)
+      if (err instanceof SettingsConfirmationRequired) {
+        setGatewayAsk({ flag: err.confirmation, body: err.body })
+        return
+      }
+      setChatError(
+        refusalOf(err, 'Agnes couldn’t change where chat’s Claude calls go. Try again.').text,
+      )
+      return
+    }
+    await queryClient.invalidateQueries({ queryKey: ['server-config'] })
+    setChatBusy(false)
+    setGatewayRow(null)
+    setGatewayAsk(null)
+    toast.success(`Chat’s Claude calls will go to ${row.name}. ${message}`)
+  }
+
+  const gatewayButton = (row: ProviderRow) =>
+    canEdit && chatItem && gatewayItem && speaksAnthropic(row) && !usedByChat(row) ? (
+      <>
+        <Button
+          type="button"
+          variant="secondary"
+          size="small"
+          disabled={!!chatLock || !!gatewayLock}
+          disabledReason={chatLock ?? gatewayLock}
+          onClick={() => {
+            setChatError(undefined)
+            setGatewayAsk(null)
+            setGatewayRow(row)
+          }}
+        >
+          Send chat’s Claude calls here…
+        </Button>
+      </>
+    ) : undefined
 
   const moveChat = async (to: ChatTarget) => {
     if (!chatItem) return
@@ -267,12 +332,14 @@ export function AiProviderList({
           {byName.size > 0 && (
             <div className="connection-group">
               <NamedProviderCards
-                providers={namedProviders(data).filter((p) => byName.has(p.name))}
+                providers={namedProviders(data, chatGatewayName ? [chatGatewayName] : []).filter(
+                  (p) => byName.has(p.name),
+                )}
                 client={client}
                 overrides={(p) => {
                   const row = byName.get(p.name)
                   return {
-                    about: `${row?.kind_label ?? p.kind}. ${usesText(row?.uses ?? [])}`,
+                    about: `${row?.kind_label ?? p.kind}${formatsText(row?.formats ?? [])}. ${usesText(row?.uses ?? [])}`,
                     facts: [
                       { label: 'Models', value: p.models.join(', ') },
                       { label: 'Used by', value: <UsedBy uses={row?.uses ?? []} /> },
@@ -291,24 +358,30 @@ export function AiProviderList({
                     ) : undefined,
                     footer:
                       canEdit && row ? (
-                        <Button
-                          type="button"
-                          variant="danger"
-                          size="small"
-                          disabled={!!namedLock || row.uses.length > 0}
-                          disabledReason={
-                            namedLock ??
-                            (row.uses.length > 0
-                              ? `Still used by ${row.uses.map((u) => u.label).join(', ')}. Change those settings first.`
-                              : undefined)
-                          }
-                          onClick={() => {
-                            setRemoveError(undefined)
-                            setRemoving(row)
-                          }}
-                        >
-                          Remove provider…
-                        </Button>
+                        <>
+                          {gatewayButton(row)}
+                          {usedByChat(row) && chatMain && !chatMain.following
+                            ? chatButton('main')
+                            : undefined}
+                          <Button
+                            type="button"
+                            variant="danger"
+                            size="small"
+                            disabled={!!namedLock || row.uses.length > 0}
+                            disabledReason={
+                              namedLock ??
+                              (row.uses.length > 0
+                                ? `Still used by ${row.uses.map((u) => u.label).join(', ')}. Change those settings first.`
+                                : undefined)
+                            }
+                            onClick={() => {
+                              setRemoveError(undefined)
+                              setRemoving(row)
+                            }}
+                          >
+                            Remove provider…
+                          </Button>
+                        </>
                       ) : undefined,
                   }
                 }}
@@ -357,6 +430,26 @@ export function AiProviderList({
         error={removeError}
         onCancel={() => setRemoving(null)}
         onConfirm={() => removing && void remove(removing)}
+      />
+      <ConfirmAction
+        open={gatewayRow !== null}
+        tone="primary"
+        title={`Send chat’s Claude calls to ${gatewayRow?.name ?? 'this provider'}?`}
+        body={
+          gatewayAsk?.body ??
+          (gatewayRow ? chatGatewayText(gatewayRow.name ?? '', rows) : undefined)
+        }
+        confirmLabel={gatewayAsk ? 'Confirm and save' : 'Send chat’s Claude calls here'}
+        busyLabel="Saving…"
+        busy={chatBusy}
+        error={chatError}
+        onCancel={() => {
+          setGatewayRow(null)
+          setGatewayAsk(null)
+        }}
+        onConfirm={() =>
+          gatewayRow && void moveChatToGateway(gatewayRow, gatewayAsk ? [gatewayAsk.flag] : [])
+        }
       />
       <ConfirmAction
         open={chatTarget !== null}

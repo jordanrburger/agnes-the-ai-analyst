@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from functools import partial
 from typing import Any
 
 ORG_SCOPE = "all"
@@ -17,15 +18,17 @@ def live_owners() -> dict[str, str]:
     if not governance_on():
         return {}
     from src.repositories import metric_owners_repo, users_repo
+    from src.request_memo import memoized_read
     from src.service_accounts import is_person
 
     users = users_repo()
     owners: dict[str, str] = {}
     people: dict[str, bool] = {}
-    for row in metric_owners_repo().list_all():
+    owners_repo = metric_owners_repo()
+    for row in memoized_read(("metric_owners_all",), owners_repo.list_all, on=owners_repo):
         user_id = row["owner_user_id"]
         if user_id not in people:
-            user = users.get_by_id(user_id)
+            user = memoized_read(("user_row", user_id), partial(users.get_by_id, user_id), tables=("users",), on=users)
             people[user_id] = bool(user) and user.get("active", True) is not False and is_person(user)
         if people[user_id]:
             owners[row["metric_id"]] = user_id

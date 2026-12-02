@@ -2,6 +2,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@keboola/d
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLookNext } from '../../patterns/look'
 import { useNarrow } from '../../patterns/useNarrow'
+import { useConversationActive } from '../agent-conversation/host'
 import { useRailHold } from '../agents-list/useRailHold'
 import type { SidePaneKind } from './useSidePane'
 
@@ -30,13 +31,14 @@ export const ChatLayout = ({
   const phone = useNarrow()
   const foldRail = useNarrow(RAIL_FOLD_QUERY)
   const group = useRef<HTMLDivElement>(null)
+  const active = useConversationActive()
   const docked = phone ? null : sideKind
   const [folded, setFolded] = useState(false)
   useEffect(() => {
     if (!next || docked === null || !foldRail) setFolded(false)
     else if (PREVIEWS.has(docked)) setFolded(true)
   }, [next, docked, foldRail])
-  useRailHold(folded)
+  useRailHold(folded && active)
   return (
     <>
       <ResizablePanelGroup

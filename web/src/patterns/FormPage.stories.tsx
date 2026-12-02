@@ -130,6 +130,7 @@ function PackageSettingsPage({
               options: [
                 { value: 'eu', label: 'Europe' },
                 { value: 'us', label: 'United States' },
+                { value: 'ap', label: 'Asia Pacific', unavailable: 'Not offered on this plan' },
               ],
             },
             { kind: 'secret', name: 'token', label: 'Access token', state: 'set' },
@@ -207,8 +208,13 @@ function SourceSettingsPage() {
               options: [
                 { value: 'stdio', label: 'Local process (stdio)' },
                 { value: 'http', label: 'Streamable HTTP' },
-                { value: 'sse', label: 'Server-sent events' },
+                {
+                  value: 'sse',
+                  label: 'Server-sent events',
+                  hint: 'Needs an approval before it runs.',
+                },
               ],
+              loading: false,
             },
             {
               kind: 'text',
@@ -295,6 +301,28 @@ function OntologyDraftPage() {
       ]}
       loading={<StateView state="loading" message="Loading draft…" />}
       failed={<StateView state="failed" message="Could not load the draft." />}
+    />
+  )
+}
+
+function InlineSavePage({ onSave }: { onSave: (values: FormValues) => Promise<unknown> }) {
+  return (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={(s) => ({ eyebrow: 'Data package', title: `${s.name} settings` })}
+      sections={(s): FormSection[] => [
+        {
+          id: 'contact',
+          title: 'Contact',
+          description: 'Who analysts ask for access.',
+          inlineSubmit: true,
+          fields: [{ kind: 'text', name: 'contact', label: 'Contact email' }],
+          values: { contact: s.contact },
+          onSubmit: onSave,
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading settings…" />}
+      failed={<StateView state="failed" message="Could not load the settings." />}
     />
   )
 }
@@ -492,6 +520,7 @@ function RetentionPage() {
                   title: 'Delete runs right away?',
                   body: 'With 0 days, finished runs are deleted as soon as they end.',
                   label: 'Save anyway',
+                  tone: 'danger',
                 }
               : null,
           onSubmit: saveRetention,
@@ -571,6 +600,101 @@ export const EmbeddedHtmlSource: Story = {
   render: () => <EmbeddedHtmlDraft />,
 }
 
+const CHECKED_YAML = 'workflow: Weekly Costs\ngoal: Tell finance about cost jumps\n'
+const NO_PROBLEMS: readonly string[] = []
+
+function CheckedDefinition() {
+  const forms = useFormSections()
+  const [text, setText] = useState(CHECKED_YAML)
+  const problems = useCallback(
+    (value: string): readonly string[] =>
+      /^workflow: [a-z0-9-]+$/m.test(value)
+        ? NO_PROBLEMS
+        : ['Line 1 (workflow): the workflow name uses lowercase letters, digits and hyphens'],
+    [],
+  )
+  const [shown, setShown] = useState(() => problems(CHECKED_YAML))
+  const update = useCallback(
+    (values: FormValues) => {
+      const next = String(values.yaml ?? '')
+      setText(next)
+      setShown(problems(next))
+    },
+    [problems],
+  )
+  return forms.body(
+    {
+      id: 'checked-definition',
+      title: 'Definition',
+      fields: [
+        {
+          kind: 'code',
+          name: 'yaml',
+          label: 'Definition (YAML)',
+          help: shown.length > 0 ? 'Fix these before saving:' : 'No problems found.',
+          problems: shown,
+          compareTo: CHECKED_YAML,
+        },
+      ],
+      values: { yaml: CHECKED_YAML },
+      hideSubmit: true,
+      onValuesChange: update,
+      onSubmit: async () => text,
+    },
+    'checked-definition',
+  )
+}
+
+export const CodeProblems: Story = {
+  render: () => <CheckedDefinition />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent('Line 1 (workflow)'))
+  },
+}
+
+const BUDGET_TOO_HIGH = ['The budget is at most 50 USD for this workflow.']
+
+function CheckedStep() {
+  const forms = useFormSections()
+  const [shown, setShown] = useState<readonly string[]>(BUDGET_TOO_HIGH)
+  const check = useCallback((values: FormValues) => {
+    const usd = typeof values.usd === 'number' ? values.usd : 0
+    setShown(usd > 50 ? BUDGET_TOO_HIGH : NO_PROBLEMS)
+  }, [])
+  return forms.body(
+    {
+      id: 'checked-step',
+      title: 'Step',
+      fields: [
+        { kind: 'text', name: 'title', label: 'Title', maxLength: 80 },
+        {
+          kind: 'number',
+          name: 'usd',
+          label: 'Budget (USD)',
+          help: 'The most this step may spend.',
+          problems: shown,
+        },
+      ],
+      values: { title: 'Draft summary', usd: 80 },
+      hideSubmit: true,
+      onValuesChange: check,
+      onSubmit: async () => {},
+    },
+    'checked-step',
+  )
+}
+
+export const FieldProblems: Story = {
+  render: () => <CheckedStep />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() =>
+      expect(canvas.getByText('The budget is at most 50 USD for this workflow.')).toBeVisible(),
+    )
+  },
+}
+
 interface Synonym {
   key: string
   word: string
@@ -636,6 +760,68 @@ function CustomFieldPage() {
 
 export const CustomField: Story = {
   render: () => <CustomFieldPage />,
+}
+
+function ChoiceFieldPage({ onSubmit }: { onSubmit: (values: FormValues) => Promise<void> }) {
+  return (
+    <FormPage<{ id: string }>
+      query={loaded({ id: 'r1' })}
+      header={() => ({ eyebrow: 'Contradiction', title: 'Which is right about “Churn”?' })}
+      sections={(): FormSection[] => [
+        {
+          id: 'settle',
+          title: 'Settle it',
+          fields: [
+            {
+              kind: 'choice',
+              name: 'pick',
+              label: 'Which statement is right',
+              required: true,
+              requiredMessage: 'Pick one of the two statements.',
+              layout: 'columns',
+              options: [
+                {
+                  value: 'current',
+                  label: 'In the Brain now',
+                  body: 'Monthly churn is churned subscribers divided by active subscribers at the start of the month.',
+                  meta: 'Taught by Petr Svoboda',
+                },
+                {
+                  value: 'new',
+                  label: 'New, from Jana Nováková',
+                  body: 'Churn is counted from the contract date, not from the start of the month.',
+                  meta: 'Said 2 days ago',
+                },
+              ],
+            },
+          ],
+          values: { pick: '' },
+          submitLabel: 'Confirm',
+          onSubmit,
+        },
+      ]}
+      loading="Loading the request"
+      failed={<StateView state="failed" message="Could not load the request." />}
+    />
+  )
+}
+
+const choiceSubmitted = fn(async (_values: FormValues) => {})
+
+export const ChoiceField: Story = {
+  render: () => <ChoiceFieldPage onSubmit={choiceSubmitted} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    choiceSubmitted.mockClear()
+    await userEvent.click(await canvas.findByRole('button', { name: 'Confirm' }))
+    await canvas.findByText('Pick one of the two statements.')
+    await expect(choiceSubmitted).not.toHaveBeenCalled()
+    await userEvent.click(canvas.getByRole('radio', { name: /New, from Jana/ }))
+    await userEvent.click(canvas.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() =>
+      expect(choiceSubmitted).toHaveBeenCalledWith(expect.objectContaining({ pick: 'new' })),
+    )
+  },
 }
 
 const DATASETS = ['analytics', 'finance', 'marketing']
@@ -705,4 +891,64 @@ export const TextSuggestions: Story = {
       expect(document.getElementById(table.getAttribute('list') ?? '')?.children).toHaveLength(2),
     )
   },
+}
+
+export const InlineSave: Story = {
+  render: () => <InlineSavePage onSave={() => Promise.resolve()} />,
+  play: async ({ canvasElement }) => {
+    const contact = within(within(canvasElement).getByRole('form', { name: 'Contact' }))
+    const field = contact.getByRole('textbox', { name: /^Contact email/ })
+    await userEvent.clear(field)
+    await userEvent.type(field, 'data@example.com')
+    await expect(contact.getByRole('button', { name: 'Save' })).toBeEnabled()
+  },
+}
+
+function CollapsedSectionPage() {
+  return (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ title: 'Package settings' })}
+      sections={() => [
+        {
+          id: 'advanced',
+          title: 'Advanced',
+          collapsible: 'closed',
+          fields: [{ kind: 'text', name: 'prefix', label: 'Table prefix' }],
+          values: { prefix: '' },
+          onSubmit: () => Promise.resolve(),
+        },
+      ]}
+      loading="Loading settings…"
+    />
+  )
+}
+
+export const CollapsedSection: Story = {
+  render: () => <CollapsedSectionPage />,
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await userEvent.click(page.getByRole('button', { name: 'Advanced' }))
+    await expect(page.getByRole('textbox', { name: /^Table prefix/ })).toBeVisible()
+  },
+}
+
+export const FilterWhileEditing: Story = {
+  render: () => (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ title: 'Package settings' })}
+      viewParams={['q']}
+      sections={() => [
+        {
+          id: 'general',
+          title: 'General',
+          fields: [{ kind: 'text', name: 'prefix', label: 'Table prefix' }],
+          values: { prefix: '' },
+          onSubmit: () => Promise.resolve(),
+        },
+      ]}
+      loading="Loading settings…"
+    />
+  ),
 }

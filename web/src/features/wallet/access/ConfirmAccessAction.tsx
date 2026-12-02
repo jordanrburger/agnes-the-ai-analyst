@@ -84,6 +84,7 @@ export function ConfirmAccessAction({
   const [reason, setReason] = useState('')
   const copy = COPY[action]
   const run = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: async (text: string): Promise<AccessView | null> => {
       if (action === 'narrow')
         return client.narrowAccess(access.access_id, kept.length > 0 ? kept : ['self'], text)

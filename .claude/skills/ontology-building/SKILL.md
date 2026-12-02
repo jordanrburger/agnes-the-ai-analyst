@@ -125,13 +125,46 @@ Do not model a relationship that a foreign key on the entity already
 expresses, unless the relationship itself carries evidence or attributes —
 which, in a fact graph, it usually does.
 
+## Attribute types, allowed values and descriptions
+
+Give each attribute a `type`, a `description` when its name alone does not
+say what goes in it, and its allowed values when there is a fixed list. Two
+attributes that differ only in their lists are told apart by their lists:
+
+```yaml
+controlled_vocabularies:
+  ticket_priority: [low, medium, high, urgent]
+  ticket_channel:
+    values: [email, phone, chat, portal]
+node_types:
+  ticket:
+    attrs:
+      priority: {type: string, vocab: ticket_priority, description: Priority set by the support desk}
+      channel: {type: string, vocab: ticket_channel}
+      resolution: {type: string, enum: [fixed, duplicate, wont_fix]}
+```
+
+`enum:` lists the values on the attribute; `vocab: <name>` takes them from
+the top-level `controlled_vocabularies` block, which is either a list or a
+mapping with a `values` list. A `vocab:` name with no such list is named in
+the import report and the attribute gets no allowed values. With the
+`extraction_facts_attribute_detail` switch on, the extraction prompt and the
+builder's dry run show every attribute as
+`priority (string; one of: low | medium | high | urgent): Priority set by the support desk`,
+and a value outside the list is kept and counted per attribute as
+`facts_off_vocabulary` in the run report. A high count means either the
+list is missing values the documents use or the model is not reading it.
+
 ## Marking the attributes that identify an entity
 
 The same company, product or person reaches the graph under several names.
 With `features.graph_write_time_resolution` on, a new name joins its existing
 Node when the names match once case, punctuation, legal forms ("Ltd",
 "GmbH", "Incorporated") and a trailing type word ("Lindenhurst Orchard
-Store") are dropped. "Group", "Holding" and "Holdings" are kept, because a
+Store") are dropped. With `features.graph_word_order_key` on too, a name of
+three or more words also joins one that differs only in which word it starts
+from ("Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B"), except in a
+type with an `identity: person_name` attribute or a name with a word made only of digits. "Group", "Holding" and "Holdings" are kept, because a
 holding company and its operating company are different entities. Beyond that, the resolver uses only attributes the
 ontology marks with `identity`:
 
@@ -160,12 +193,25 @@ person:
 - `identity: person_name` — a person's name, so "Nakamura, Quinn" matches
   "Quinn Nakamura" (middle names must match too), and "Q. Nakamura" joins only
   while exactly one person has that initial and surname. A second match turns the join into a review item.
+  Mark it on every type that holds people: without it, a three-word person
+  name can also join its own words turned around ("Ana Lucia Duarte" and
+  "Duarte Ana Lucia") under the word-order match.
 
 Mark nothing you are unsure of. A wrong `identity` welds different entities;
 a missing one only leaves a duplicate for review. `scripts/facts_resolution_plan.py`
-lists attributes that look like identifiers on an existing graph, as
-suggestions to mark, and every join stays within the collections whose
-evidence the Node already holds.
+suggests Identifying Attributes on an existing graph, each with its role and the
+Nodes it would join: an identifier counts a value repeated only across name
+clusters, so a SKU-only Node beside the named one is evidence rather than a
+repeat; an alias is proposed when the values join more Nodes through their names
+than as exact values; a person name when the names look like people's and the
+person rules join more Nodes than the names alone. A type's suggestions are
+listed in the order they build on each other, each counted on top of the ones
+before it, and each shows example pairs and its conflicts: pairs of Nodes it
+matches that hold different values of an identifier, which the plan and the
+resolver keep apart instead of joining. Joining many Nodes does not
+make a suggestion right; a shared category code joins many too. Check a
+suggestion's examples with `--identity` before you mark it, and every join stays within the collections whose evidence
+the Node already holds.
 
 ## Evidence is not optional
 

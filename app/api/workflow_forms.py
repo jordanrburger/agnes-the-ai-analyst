@@ -33,6 +33,9 @@ class FormOut(BaseModel):
         description="The form as a JSON Schema object: flat properties of string, number, integer, boolean or enum."
     )
     can_submit: bool = Field(description="False while the workflow is paused.")
+    can_open_workflow: bool = Field(
+        default=False, description="True when you may open the workflow's own page; a submitter usually may not."
+    )
 
 
 class FormSubmit(BaseModel):
@@ -84,9 +87,25 @@ def show_form(artifact_id: str, user: Any = Depends(require_person_credential)) 
     """The form that starts this workflow, for its owner or a person named to submit it. Anyone else is told there is no such form."""
     person = _person(user)
     try:
-        return form_runs.show_form(caller_user_id=person, artifact_id=artifact_id)
+        form = form_runs.show_form(caller_user_id=person, artifact_id=artifact_id)
     except RunRefused as exc:
         raise _refused(exc) from exc
+    return {**form, "can_open_workflow": _can_open_workflow(user, person, artifact_id)}
+
+
+def _can_open_workflow(user: Any, person: str, artifact_id: str) -> bool:
+    from datetime import UTC
+
+    from src.repositories import artifacts_repo, workflow_authority_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None:
+        return False
+    if pub_access.effective_level(user, artifact) is not None:
+        return True
+    return artifact.get("status") != "trashed" and workflow_authority_repo().is_active_deputy(
+        artifact_id, person, datetime.now(UTC)
+    )
 
 
 @router.post(

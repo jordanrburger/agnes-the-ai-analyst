@@ -1,5 +1,5 @@
 from services.apps_runner.api import cache_volume_name
-from src.data_apps.spec import NETWORK, SLUG_RE, build_config_json, build_container_spec
+from src.data_apps.spec import NETWORK, SLUG_RE, build_config_json, build_container_spec, build_job_spec
 
 APP = {
     "id": "app_abc",
@@ -300,6 +300,21 @@ def test_container_spec_carries_slug_and_data_identity_env():
     assert spec["env"]["AGNES_DATA_IDENTITY"] == "owner"
     viewer_spec = build_container_spec({**APP, "data_identity": "viewer"}, defaults=DEFAULTS, data_dir="/data")
     assert viewer_spec["env"]["AGNES_DATA_IDENTITY"] == "viewer"
+
+
+def test_run_mode_is_platform_owned_and_job_specs_inherit_it():
+    spoofed = {**APP, "env": '{"AGNES_RUN_MODE": "live"}'}
+    draft = {**spoofed, "is_draft": True, "draft_branch": "feat", "repo_mode": "internal"}
+    job = {"name": "sync", "command": "x", "timeout_s": 60, "sha": "a" * 40}
+    assert build_container_spec(APP, defaults=DEFAULTS, data_dir="/data")["env"]["AGNES_RUN_MODE"] == "live"
+    assert build_container_spec(draft, defaults=DEFAULTS, data_dir="/data")["env"]["AGNES_RUN_MODE"] == "draft"
+    assert (
+        build_job_spec(draft, job, run_id="r1", defaults=DEFAULTS, data_dir="/data")["env"]["AGNES_RUN_MODE"] == "draft"
+    )
+    assert (
+        build_job_spec(spoofed, job, run_id="r1", defaults=DEFAULTS, data_dir="/data")["env"]["AGNES_RUN_MODE"]
+        == "live"
+    )
 
 
 def test_the_deploy_path_passes_the_service_token():

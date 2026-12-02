@@ -400,7 +400,7 @@ def test_create_one_over_the_task_limit_is_refused(env, enabled):  # noqa: F811
     assert r.status_code == 422
 
 
-@pytest.mark.parametrize("task", ["​", "​ ​", "\x00\x01"])
+@pytest.mark.parametrize("task", ["\u200b", "\u200b\u00a0\u200b", "\x00\x01"])
 def test_invisible_only_task_is_required_on_create_and_edit(env, enabled, task):  # noqa: F811
     m = _create(env)
     assert _code(_patch(env, m, task=task)) == "task_required"
@@ -417,7 +417,7 @@ def test_control_characters_are_stripped_before_storing(env, enabled):  # noqa: 
 
 def test_placeholder_with_odd_formatting_is_refused_on_create_and_edit(env, enabled):  # noqa: F811
     m = _create(env)
-    for task in ("WHAT   IT IS FOR...", "wh​at the money is for?", "  Task  "):
+    for task in ("WHAT   IT IS FOR...", "wh\u200bat the money is for?", "  Task  "):
         assert _code(_patch(env, m, task=task)) == "task_is_placeholder"
         r = env["client"].post(f"{API}/mandates", headers=env["owner"], json=_body(env, task=task))
         assert r.status_code == 422 and _code(r) == "task_is_placeholder"

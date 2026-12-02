@@ -1,0 +1,296 @@
+import { Combobox, RadioGroup, Switch } from '@keboola/design'
+import { Fragment, useMemo, useState } from 'react'
+import { DisplayMenu } from '../../patterns/DisplayMenu'
+import { matchesAllTerms } from '../../patterns/quickFilter'
+import { DEFAULT_LEVELS, MAX_LEVELS, MIN_LEVELS } from './chartLevels'
+import { GroupsControls } from './GroupsControls'
+import { flattenUnits, unitParam, type UnitNode } from './model'
+import {
+  HIGHLIGHT_LABELS,
+  effectiveHighlights,
+  forcesAgents,
+  includeAgents,
+  isLit,
+  teamShaped,
+} from './peopleScope'
+import {
+  DEFAULT_PEOPLE_WHO,
+  NOT_IN_DIRECTORY,
+  NOT_IN_DIRECTORY_PARAM,
+  PEOPLE_HIGHLIGHTS,
+  toggleHighlight,
+  type PeopleHighlight,
+  type PeopleSearch,
+  type PeopleViewId,
+} from './peopleView'
+import type { GroupsLayer } from './useGroupsLayer'
+
+interface HighlightOption {
+  label: string
+  help: string
+  adminOnly?: boolean
+}
+
+const HIGHLIGHT_OPTIONS: Record<PeopleHighlight, HighlightOption> = {
+  leads: { label: HIGHLIGHT_LABELS.leads, help: 'Everyone someone reports to.' },
+  agents: {
+    label: HIGHLIGHT_LABELS.agents,
+    help: 'The agents you can see, each under the person who answers for it.',
+  },
+  groups: {
+    label: HIGHLIGHT_LABELS.groups,
+    help: 'Colour people by the groups they belong to.',
+  },
+  questions: {
+    label: HIGHLIGHT_LABELS.questions,
+    help: 'People agents asked something in the last 7 days; a stronger tint means more.',
+  },
+  gaps: {
+    label: HIGHLIGHT_LABELS.gaps,
+    help: 'Where nobody can step in: an agent with no backup or no active owner, a person whose Responsibilities have no backup, a topic only one person holds.',
+  },
+  away: {
+    label: HIGHLIGHT_LABELS.away,
+    help: 'People who are away today, from the absences the directory imports.',
+  },
+  fixing: {
+    label: HIGHLIGHT_LABELS.fixing,
+    help: 'People whose place in the directory needs fixing: no manager, a manager the directory does not list, a loop of managers, or an account that is deactivated or no longer reported.',
+    adminOnly: true,
+  },
+}
+
+const AGENTS_FORCED = 'This highlight always shows agents.'
+
+const LEVEL_CHOICES = Array.from({ length: MAX_LEVELS - MIN_LEVELS + 1 }, (_, index) => {
+  const value = MIN_LEVELS + index
+  return { value: String(value), label: `${value} levels` }
+})
+
+type WhoChoice = 'all' | 'mine' | 'unit' | 'outside'
+
+interface UnitOption {
+  value: string
+  label: string
+}
+
+function whoLabel(search: PeopleSearch): string {
+  if (search.who === 'mine') return 'My unit'
+  if (search.who === 'unit')
+    return search.unit === NOT_IN_DIRECTORY_PARAM ? NOT_IN_DIRECTORY : (search.unit ?? 'A unit')
+  return 'Whole company'
+}
+
+const SUMMARY_NAMES_MAX = 3
+
+export function displaySummary(search: PeopleSearch, isAdmin: boolean): string {
+  const lit = effectiveHighlights(search, isAdmin)
+  const named =
+    lit.length === 0
+      ? undefined
+      : lit.length > SUMMARY_NAMES_MAX
+        ? `${lit.length} lit`
+        : lit.map((hl) => HIGHLIGHT_OPTIONS[hl].label).join(', ')
+  return [whoLabel(search), named].filter(Boolean).join(' · ')
+}
+
+export function displayChanged(search: PeopleSearch, isAdmin: boolean, chart: boolean): boolean {
+  return (
+    search.who !== DEFAULT_PEOPLE_WHO ||
+    search.agents === false ||
+    effectiveHighlights(search, isAdmin).length > 0 ||
+    (chart && (search.levels ?? DEFAULT_LEVELS) !== DEFAULT_LEVELS)
+  )
+}
+
+export const DISPLAY_DEFAULTS: Partial<PeopleSearch> = {
+  who: DEFAULT_PEOPLE_WHO,
+  unit: undefined,
+  agents: undefined,
+  hl: undefined,
+  groups: undefined,
+  levels: undefined,
+}
+
+function WhoSection({
+  search,
+  units,
+  outsideOption,
+  onChange,
+}: {
+  search: PeopleSearch
+  units: readonly UnitNode[]
+  outsideOption: boolean
+  onChange: (next: Partial<PeopleSearch>) => void
+}) {
+  const [picking, setPicking] = useState(false)
+  const outside = search.who === 'unit' && search.unit === NOT_IN_DIRECTORY_PARAM
+  const chosen: WhoChoice =
+    outside && outsideOption
+      ? 'outside'
+      : picking || search.who === 'unit'
+        ? 'unit'
+        : (search.who ?? 'all')
+  const options = useMemo<UnitOption[]>(
+    () =>
+      flattenUnits(units).map((unit) => ({
+        value: unitParam(unit.unit_path),
+        label: unitParam(unit.unit_path),
+      })),
+    [units],
+  )
+  const current = search.who === 'unit' && !outside ? search.unit : undefined
+  const selected = current
+    ? (options.find((option) => option.value === current) ?? { value: current, label: current })
+    : null
+  const forced = forcesAgents(search)
+  return (
+    <>
+      <RadioGroup<WhoChoice>
+        aria-label="Whose cards or rows to show"
+        value={chosen}
+        onValueChange={(next) => {
+          if (next === 'unit') {
+            setPicking(true)
+            return
+          }
+          setPicking(false)
+          if (next === 'outside') onChange({ who: 'unit', unit: NOT_IN_DIRECTORY_PARAM })
+          else onChange({ who: next === 'all' ? undefined : next, unit: undefined })
+        }}
+      >
+        <RadioGroup.Item value="all">Whole company</RadioGroup.Item>
+        <RadioGroup.Item value="mine">My unit</RadioGroup.Item>
+        <RadioGroup.Item value="unit">A unit…</RadioGroup.Item>
+        {outsideOption && (
+          <RadioGroup.Item value="outside" description="Accounts only">
+            {NOT_IN_DIRECTORY}
+          </RadioGroup.Item>
+        )}
+      </RadioGroup>
+      {chosen === 'unit' && (
+        <Combobox<UnitOption>
+          aria-label="Unit"
+          placeholder="Find a unit"
+          items={options}
+          value={selected}
+          allowClear={false}
+          filter={(option, query) => matchesAllTerms(option.label, query)}
+          itemToStringLabel={(option) => option.label}
+          isItemEqualToValue={(a, b) => a.value === b.value}
+          onValueChange={(next) => {
+            if (!next) return
+            setPicking(false)
+            onChange({ who: 'unit', unit: next.value })
+          }}
+        />
+      )}
+      <Switch
+        checked={includeAgents(search)}
+        disabled={forced}
+        description={forced ? AGENTS_FORCED : undefined}
+        onCheckedChange={(on: boolean) => onChange({ agents: on ? undefined : false })}
+      >
+        Include agents
+      </Switch>
+    </>
+  )
+}
+
+function LightUpSection({
+  search,
+  isAdmin,
+  layer,
+  onChange,
+}: {
+  search: PeopleSearch
+  isAdmin: boolean
+  layer: GroupsLayer
+  onChange: (next: Partial<PeopleSearch>) => void
+}) {
+  return (
+    <>
+      {PEOPLE_HIGHLIGHTS.filter((option) => isAdmin || !HIGHLIGHT_OPTIONS[option].adminOnly).map(
+        (option) => {
+          const on = isLit(search, isAdmin, option)
+          return (
+            <Fragment key={option}>
+              <Switch
+                checked={on}
+                description={on ? HIGHLIGHT_OPTIONS[option].help : undefined}
+                onCheckedChange={() => {
+                  const next = toggleHighlight(search, option)
+                  onChange({ hl: next.hl, groups: next.groups })
+                }}
+              >
+                {HIGHLIGHT_OPTIONS[option].label}
+              </Switch>
+              {option === 'groups' && on && <GroupsControls layer={layer} />}
+            </Fragment>
+          )
+        },
+      )}
+    </>
+  )
+}
+
+export function PeopleDisplay({
+  view,
+  search,
+  isAdmin,
+  units,
+  layer,
+  onChange,
+}: {
+  view: PeopleViewId
+  search: PeopleSearch
+  isAdmin: boolean
+  units: readonly UnitNode[]
+  layer: GroupsLayer
+  onChange: (next: Partial<PeopleSearch>) => void
+}) {
+  const chart = view === 'chart'
+  const levelsShown = chart && !teamShaped(search, isAdmin)
+  const levels = search.levels ?? DEFAULT_LEVELS
+  return (
+    <DisplayMenu
+      summary={displaySummary(search, isAdmin)}
+      sections={[
+        {
+          key: 'who',
+          label: 'Who',
+          content: (
+            <WhoSection
+              search={search}
+              units={units}
+              outsideOption={view === 'list'}
+              onChange={onChange}
+            />
+          ),
+        },
+        {
+          key: 'light',
+          label: 'Light up',
+          content: (
+            <LightUpSection search={search} isAdmin={isAdmin} layer={layer} onChange={onChange} />
+          ),
+        },
+      ]}
+      grouping={
+        levelsShown
+          ? {
+              label: 'Levels shown',
+              items: LEVEL_CHOICES,
+              value: String(levels),
+              onChange: (value) => {
+                const next = Number(value)
+                onChange({ levels: next === DEFAULT_LEVELS ? undefined : next })
+              },
+            }
+          : undefined
+      }
+      changed={displayChanged(search, isAdmin, chart)}
+      onReset={() => onChange(DISPLAY_DEFAULTS)}
+    />
+  )
+}

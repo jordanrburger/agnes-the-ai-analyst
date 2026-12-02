@@ -57,6 +57,7 @@ import { useFolderRows } from './FolderRows'
 import { libraryAside } from './LibraryDrawer'
 import { KnowledgeExplorer, KnowledgeMapCard, useKnowledge } from './KnowledgeMapCard'
 import { cappedGroupings } from './allSections'
+import { DocumentHits, searchDocuments } from './DocumentHits'
 import { graphEntries, isGraphEntry, useGraphMatches } from './graphMatches'
 import { LibraryDialogs } from './LibraryDialogs'
 import {
@@ -457,6 +458,10 @@ export function useLibraryPage({
   const graphOn =
     slim && knowledgeOn && (slice === null || slice === 'files') && groupingId === GROUP_KIND
   const graphFound = useGraphMatches(api, term, graphOn)
+  const insideFilesOn =
+    surface === 'library' &&
+    (slice === null || slice === 'data' || slice === 'files') &&
+    term.trim().length >= 2
   const graphRows = useMemo(
     () => (graphOn && graphFound.data ? graphEntries(graphFound.data, term) : []),
     [graphOn, graphFound.data, term],
@@ -912,8 +917,27 @@ export function useLibraryPage({
       collapsed,
       onCollapsedChange: setCollapsed,
       ...(viewUnshared ? { emptyAction: null } : {}),
-      footer: connectNote,
+      footer: insideFilesOn ? (
+        <>
+          <DocumentHits
+            search={(q, signal, narrow) => searchDocuments(api, q, undefined, signal, narrow)}
+            q={term}
+            formats={selection.format}
+            title="Found inside files"
+            emptyText={`No file you can open mentions “${term.trim()}” inside.`}
+            showCollection
+          />
+          {connectNote}
+        </>
+      ) : (
+        connectNote
+      ),
       messages: {
+        ...(insideFilesOn
+          ? {
+              nothingFound: `Nothing in this list matches “${term.trim()}”.`,
+            }
+          : {}),
         loading: `Loading ${noun}`,
         empty:
           destinationEmpty(data, emptyLibrary, user.isAdmin, primaryAction !== undefined) ??
@@ -1053,6 +1077,11 @@ export function useLibraryPage({
       {explorer}
       <LibraryDialogs
         api={api}
+        brand={brand}
+        onUploaded={(kind) => {
+          if (kind === 'plugin') change({ view: 'plugins', sel: undefined, v: undefined })
+          else if (kind === 'skill') change({ view: 'skills', sel: undefined, v: undefined })
+        }}
         client={client}
         isAdmin={user.isAdmin}
         dialog={dialog}

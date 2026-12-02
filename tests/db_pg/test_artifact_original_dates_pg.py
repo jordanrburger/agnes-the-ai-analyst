@@ -131,21 +131,43 @@ def _dated_archive(c, tok: dict) -> bytes:
     return _rewrite(archive, edit)
 
 
-def test_a_never_imported_artifact_sorts_and_shows_as_before_and_a_settings_change_bumps_it(
+def test_a_never_imported_artifact_shows_its_content_date_and_a_settings_change_bumps_only_updated_at(
     state_backend, seeded_app_both, monkeypatch, _artifacts_env
 ):
     c, tok = _setup(state_backend, seeded_app_both, monkeypatch)
     a = _artifact(c, tok)
     first = _row(c, tok, a)
     assert first["original_updated_at"] is None and first["last_edited_at"] is None
-    assert first["effective_updated_at"] == first["updated_at"]
     assert first["effective_created_at"] == first["created_at"]
     assert c.patch(f"/api/artifacts/{a}", json={"comments_open": False}, headers=tok).status_code == 200
     after = _row(c, tok, a)
     assert after["updated_at"] > first["updated_at"]
-    assert after["effective_updated_at"] == after["updated_at"]
+    assert after["effective_updated_at"] == first["effective_updated_at"]
     _switches(monkeypatch, False)
-    assert _row(c, tok, a)["effective_updated_at"] == after["updated_at"]
+    assert _row(c, tok, a)["effective_updated_at"] == first["effective_updated_at"]
+
+
+def test_the_list_orders_and_dates_by_content_edits_not_settings_changes(
+    state_backend, seeded_app_both, monkeypatch, _artifacts_env
+):
+    c, tok = _setup(state_backend, seeded_app_both, monkeypatch)
+    older = _artifact(c, tok)
+    newer = _artifact(c, tok)
+    listed = c.get("/api/artifacts?sort=updated&view=mine", headers=tok).json()["data"]
+    before = next(r for r in listed if r["id"] == older)["effective_updated_at"]
+
+    assert c.patch(f"/api/artifacts/{older}", json={"comments_open": False}, headers=tok).status_code == 200
+    listed = c.get("/api/artifacts?sort=updated&view=mine", headers=tok).json()["data"]
+    assert [r["id"] for r in listed].index(newer) < [r["id"] for r in listed].index(older)
+    assert next(r for r in listed if r["id"] == older)["effective_updated_at"] == before
+    assert _row(c, tok, older)["effective_updated_at"] == before
+
+    head = _row(c, tok, older)["head_version"]
+    published = c.post(
+        f"/api/artifacts/{older}/versions", json={"markdown": "# Plan 2", "base_version": head}, headers=tok
+    )
+    assert published.status_code == 201, published.text
+    assert _listed(c, tok).index(older) < _listed(c, tok).index(newer)
 
 
 def test_an_imported_artifact_lists_at_its_original_date_only_while_the_switch_is_on(

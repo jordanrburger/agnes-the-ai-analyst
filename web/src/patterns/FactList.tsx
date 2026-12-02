@@ -1,4 +1,5 @@
-import { Button, DropdownMenu } from '@keboola/design'
+import { Button } from '@keboola/design'
+import { DropdownMenu } from './DropdownMenu'
 import { ChevronDown } from '@keboola/design/icons'
 import type { ReactNode, Ref } from 'react'
 import { TagsEditor, type TagCount } from './TagsEditor'
@@ -36,7 +37,7 @@ export interface Fact {
 
 export interface FactListProps {
   facts: Fact[]
-  layout?: 'rows' | 'grid' | 'columns' | 'properties'
+  layout?: 'rows' | 'grid' | 'columns' | 'stacked' | 'properties'
   label?: string
   wrapLabels?: boolean
 }

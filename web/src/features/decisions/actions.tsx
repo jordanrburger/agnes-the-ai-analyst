@@ -2,6 +2,7 @@ import { Button, FormGroup, Label, TextInput, Textarea } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
+import { humanError, placeErrors } from '../../api/errorMessages'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { DecisionsClient } from './api'
@@ -13,7 +14,10 @@ export interface DecisionAction {
   body: string
   tone: 'danger' | 'primary'
   placement: 'primary' | 'menu'
-  input?: { kind: 'text'; label: 'Note' | 'Reason' } | { kind: 'date'; label: 'Next review by' }
+  input?:
+    | { kind: 'text'; label: 'Note'; field: 'note' }
+    | { kind: 'text'; label: 'Reason'; field: 'reason' }
+    | { kind: 'date'; label: 'Next review by'; field: 'review_by' }
   done: string
   submit: (value: string) => Promise<Decision>
 }
@@ -37,12 +41,20 @@ const ERROR_TEXT: Record<string, string> = {
 
 const FALLBACK_ERROR = 'Could not complete that action.'
 
-export function errorText(error: unknown): string {
-  if (!(error instanceof ApiError)) return FALLBACK_ERROR
+function knownText(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined
   const detail = error.detail
   const code =
     detail && typeof detail === 'object' && 'code' in detail ? String(detail.code) : undefined
-  return (code && ERROR_TEXT[code]) || FALLBACK_ERROR
+  return code ? ERROR_TEXT[code] : undefined
+}
+
+export function errorText(error: unknown): string {
+  return knownText(error) ?? FALLBACK_ERROR
+}
+
+function actionErrorText(error: unknown): string {
+  return knownText(error) ?? humanError(error)
 }
 
 function today(): string {
@@ -79,7 +91,7 @@ export function decisionActions(
       body: 'It stays on record as rejected and never binds. The person who recorded it sees your note.',
       tone: 'danger',
       placement: 'menu',
-      input: { kind: 'text', label: 'Note' },
+      input: { kind: 'text', label: 'Note', field: 'note' },
       done: 'Decision rejected.',
       submit: (text) => client.reject(row.id, text),
     })
@@ -91,7 +103,7 @@ export function decisionActions(
       body: 'It stays on record as withdrawn and never binds. The decider sees your note.',
       tone: 'danger',
       placement: 'menu',
-      input: { kind: 'text', label: 'Note' },
+      input: { kind: 'text', label: 'Note', field: 'note' },
       done: 'Decision withdrawn.',
       submit: (text) => client.reject(row.id, text),
     })
@@ -103,7 +115,7 @@ export function decisionActions(
       body: 'It stays binding. Pick when it should be reviewed next, or leave the date empty for no review date.',
       tone: 'primary',
       placement: 'menu',
-      input: { kind: 'date', label: 'Next review by' },
+      input: { kind: 'date', label: 'Next review by', field: 'review_by' },
       done: 'Decision reaffirmed.',
       submit: (date) => client.reaffirm(row.id, date || null),
     })
@@ -113,7 +125,7 @@ export function decisionActions(
       body: 'It stops binding at once and no agent follows it any more. It stays on record as retired.',
       tone: 'danger',
       placement: 'menu',
-      input: { kind: 'text', label: 'Reason' },
+      input: { kind: 'text', label: 'Reason', field: 'reason' },
       done: 'Decision retired.',
       submit: (text) => client.retire(row.id, text),
     })
@@ -148,7 +160,7 @@ export function useDecisionActions(
       toast.success(action.done)
       close()
     },
-    onError: (error: unknown) => toast.error(errorText(error)),
+    meta: { errorShownInline: true },
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ['decisions'] }),
@@ -160,6 +172,7 @@ export function useDecisionActions(
 
   const open = (action: DecisionAction) => {
     setValue('')
+    if (!mutation.isPending) mutation.reset()
     setAsking(action)
   }
   const actions = decisionActions(row, userId, client)
@@ -189,6 +202,9 @@ export function useDecisionActions(
   ]
 
   const input = asking?.input
+  const placed = placeErrors(mutation.error, input ? { [input.field]: [] } : {})
+  const fieldError = input ? placed.at(input.field) : undefined
+  const rest = placed.rest ? actionErrorText(mutation.error) : undefined
   const dialog = (
     <ConfirmAction
       open={asking !== null}
@@ -199,12 +215,13 @@ export function useDecisionActions(
       busy={mutation.isPending}
       confirmDisabled={input?.kind === 'text' && value.trim() === ''}
       tone={asking?.tone ?? 'primary'}
+      error={rest}
       initialFocusId={input ? 'decision-action-input' : undefined}
       onCancel={close}
       onConfirm={() => asking && mutation.mutate(asking)}
     >
       {input?.kind === 'text' && (
-        <FormGroup>
+        <FormGroup state={fieldError ? 'error' : 'default'}>
           <Label htmlFor="decision-action-input">{input.label}</Label>
           <Textarea
             id="decision-action-input"
@@ -213,10 +230,11 @@ export function useDecisionActions(
             maxLength={1000}
             disabled={mutation.isPending}
           />
+          {fieldError && <FormGroup.Error role="alert">{fieldError}</FormGroup.Error>}
         </FormGroup>
       )}
       {input?.kind === 'date' && (
-        <FormGroup>
+        <FormGroup state={fieldError ? 'error' : 'default'}>
           <Label htmlFor="decision-action-input">{input.label}</Label>
           <TextInput
             id="decision-action-input"
@@ -226,6 +244,7 @@ export function useDecisionActions(
             onValueChange={setValue}
             disabled={mutation.isPending}
           />
+          {fieldError && <FormGroup.Error role="alert">{fieldError}</FormGroup.Error>}
         </FormGroup>
       )}
     </ConfirmAction>

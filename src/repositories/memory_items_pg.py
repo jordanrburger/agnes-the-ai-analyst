@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.corporate_memory.scope import ORGANISATIONAL_KINDS, MemoryReader, Scope
-from src.models.improvement_proposals import ImprovementProposalEvidence
+from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
 from src.models.memory_items import (
     MemoryItem,
@@ -52,6 +52,22 @@ _STALE_CANDIDATES = sa.text(
     "ORDER BY i.updated_at, i.id LIMIT :limit"
 )
 _STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {_STALE_WHERE}")
+_WITHOUT_CHECKS_WHERE = (
+    "i.status = 'active' AND i.scope_kind IN ('all', 'group') "
+    "AND NOT EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
+    "AND NOT EXISTS (SELECT 1 FROM memory_check_evaluations e WHERE e.item_id = i.id AND e.trigger = 'recheck' "
+    "AND e.item_revision = i.current_revision AND e.reason = :not_drafted)"
+)
+_WITHOUT_CHECKS_ORDER = " ORDER BY i.updated_at, i.id LIMIT :limit"
+_WITHOUT_CHECKS = sa.text(
+    "SELECT i.id, i.current_revision AS revision, i.updated_at FROM memory_items i "
+    f"WHERE {_WITHOUT_CHECKS_WHERE}{_WITHOUT_CHECKS_ORDER}"
+)
+_WITHOUT_CHECKS_AFTER = sa.text(
+    "SELECT i.id, i.current_revision AS revision, i.updated_at FROM memory_items i "
+    f"WHERE {_WITHOUT_CHECKS_WHERE} AND (i.updated_at, i.id) > (CAST(:after_at AS timestamptz), :after_id)"
+    f"{_WITHOUT_CHECKS_ORDER}"
+)
 
 
 @dataclass(frozen=True)
@@ -265,7 +281,9 @@ class MemoryItemsPgRepository:
         )
         return {row.id: row.status for row in rows}
 
-    def domain_ids_for(self, item_ids: Sequence[str], *, conn: Connection, reader: MemoryReader) -> dict[str, list[str]]:
+    def domain_ids_for(
+        self, item_ids: Sequence[str], *, conn: Connection, reader: MemoryReader
+    ) -> dict[str, list[str]]:
         reader.require_organisation()
         return self._domain_map(conn, list(dict.fromkeys(item_ids)))
 
@@ -345,7 +363,29 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as own:
             return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in own.execute(stmt)]
 
-    def active_ids_from_proposals(self, proposal_ids: Sequence[str], *, conn: Connection, reader: MemoryReader) -> list[str]:
+    def revision_proposals(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, list[str]]:
+        wanted = list(dict.fromkeys(item_ids))
+        found: dict[str, list[str]] = {item_id: [] for item_id in wanted}
+        if not wanted:
+            return found
+        revisions = self._revisions
+        stmt = (
+            sa.select(revisions.c.item_id, revisions.c.proposal_id)
+            .where(
+                revisions.c.item_id.in_(wanted),
+                revisions.c.proposal_id.is_not(None),
+                reader.revision_clause(revisions),
+            )
+            .order_by(revisions.c.item_id, revisions.c.revision)
+        )
+        with self._engine.connect() as conn:
+            for item_id, proposal_id in conn.execute(stmt):
+                found[item_id].append(proposal_id)
+        return found
+
+    def active_ids_from_proposals(
+        self, proposal_ids: Sequence[str], *, conn: Connection, reader: MemoryReader
+    ) -> list[str]:
         wanted = list(dict.fromkeys(proposal_ids))
         if not wanted:
             return []
@@ -359,7 +399,11 @@ class MemoryItemsPgRepository:
         return [row[0] for row in conn.execute(stmt)]
 
     def list_items(
-        self, *, status: str | None = None, domain_id: str | None = None, limit: int | None = 50,
+        self,
+        *,
+        status: str | None = None,
+        domain_id: str | None = None,
+        limit: int | None = 50,
         reader: MemoryReader,
     ) -> list[dict]:
         stmt = (
@@ -472,6 +516,122 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return {row["id"]: row for row in self._rows(conn, stmt)}
 
+    def revisions_since(
+        self, since: datetime, *, limit: int, reader: MemoryReader, until: datetime | None = None
+    ) -> list[dict]:
+        reader.require_organisation()
+        revisions, items = self._revisions, self._items
+        recent = sa.select(revisions.c.item_id).where(revisions.c.created_at >= since)
+
+        def previous(column: Any) -> Any:
+            return sa.func.lag(column).over(partition_by=revisions.c.item_id, order_by=revisions.c.revision)
+
+        ranked = (
+            sa.select(
+                revisions.c.id,
+                revisions.c.item_id,
+                revisions.c.revision,
+                revisions.c.title,
+                revisions.c.statement,
+                revisions.c.scope,
+                revisions.c.domain_ids,
+                revisions.c.proposal_id,
+                revisions.c.created_by,
+                revisions.c.created_at,
+                previous(revisions.c.statement).label("previous_statement"),
+                previous(revisions.c.scope).label("previous_scope"),
+                previous(revisions.c.domain_ids).label("previous_domain_ids"),
+                previous(revisions.c.proposal_id).label("previous_proposal_id"),
+            )
+            .where(revisions.c.item_id.in_(recent))
+            .subquery()
+        )
+        stmt = (
+            sa.select(ranked, items.c.status.label("item_status"), items.c.private_source_at)
+            .join(items, items.c.id == ranked.c.item_id)
+            .where(
+                ranked.c.created_at >= since,
+                ranked.c.created_at <= until if until is not None else sa.true(),
+                reader.item_clause(items),
+            )
+            .order_by(ranked.c.created_at.desc(), ranked.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [
+                {
+                    **r._mapping,
+                    "domain_ids": list(r.domain_ids or []),
+                    "previous_domain_ids": list(r.previous_domain_ids or []),
+                }
+                for r in conn.execute(stmt)
+            ]
+
+    def private_source_ids(self, item_ids: Sequence[str], *, reader: MemoryReader) -> set[str]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(i for i in item_ids if i))
+        if not wanted:
+            return set()
+        items = self._items
+        stmt = sa.select(items.c.id).where(
+            items.c.id.in_(wanted), items.c.private_source_at.is_not(None), reader.item_clause(items)
+        )
+        with self._engine.connect() as conn:
+            return {str(r.id) for r in conn.execute(stmt)}
+
+    def revisions_at(
+        self, item_moments: Sequence[tuple[str, str, datetime]], *, reader: MemoryReader
+    ) -> dict[str, dict]:
+        reader.require_organisation()
+        if not item_moments:
+            return {}
+        revisions = self._revisions
+        asked = sa.values(
+            sa.column("key", sa.String),
+            sa.column("item_id", sa.String),
+            sa.column("at", sa.DateTime(timezone=True)),
+            name="asked",
+        ).data([(key, item_id, at) for key, item_id, at in item_moments])
+        found = (
+            sa.select(
+                revisions.c.revision,
+                revisions.c.statement,
+                revisions.c.scope,
+                revisions.c.domain_ids,
+            )
+            .where(
+                revisions.c.item_id == asked.c.item_id,
+                revisions.c.created_at <= asked.c.at,
+                reader.revision_clause(revisions),
+            )
+            .order_by(revisions.c.revision.desc())
+            .limit(1)
+            .lateral("found")
+        )
+        stmt = sa.select(asked.c.key, found).select_from(asked.join(found, sa.true()))
+        with self._engine.connect() as conn:
+            return {str(r.key): {**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in conn.execute(stmt)}
+
+    def retired_since(
+        self, since: datetime, *, limit: int, reader: MemoryReader, until: datetime | None = None
+    ) -> list[dict]:
+        reader.require_organisation()
+        items = self._items
+        stmt = (
+            self._select_current()
+            .add_columns(items.c.private_source_at)
+            .where(
+                items.c.status == ITEM_RETIRED,
+                items.c.retired_at >= since,
+                items.c.retired_at <= until if until is not None else sa.true(),
+                reader.item_clause(items),
+            )
+            .order_by(items.c.retired_at.desc(), items.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return self._rows(conn, stmt)
+
     def revisions_from_proposals(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict]:
         wanted = list(dict.fromkeys(i for i in proposal_ids if i))
         if not wanted:
@@ -495,7 +655,9 @@ class MemoryItemsPgRepository:
         items, revisions = self._items, self._revisions
         stmt = (
             sa.select(items.c.id, revisions.c.scope)
-            .join(revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision))
+            .join(
+                revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision)
+            )
             .where(items.c.id.in_(wanted), reader.item_clause(items))
         )
         with self._engine.connect() as conn:
@@ -508,7 +670,9 @@ class MemoryItemsPgRepository:
         items, revisions = self._items, self._revisions
         stmt = (
             sa.select(items.c.id, revisions.c.title)
-            .join(revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision))
+            .join(
+                revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision)
+            )
             .where(items.c.id.in_(wanted), reader.item_clause(items))
         )
         with self._engine.connect() as conn:
@@ -527,6 +691,123 @@ class MemoryItemsPgRepository:
         )
         with self._engine.connect() as conn:
             return self._rows(conn, stmt)
+
+    def teachers(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, frozenset[str]]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        proposals = ImprovementProposal.__table__
+        evidence = ImprovementProposalEvidence.__table__
+        found: dict[str, set[str]] = {}
+        by_proposal: dict[str, set[str]] = {}
+        with self._engine.connect() as conn:
+            admitted = {
+                str(r[0])
+                for r in conn.execute(
+                    sa.select(self._items.c.id).where(self._items.c.id.in_(wanted), reader.item_clause(self._items))
+                )
+            }
+            if not admitted:
+                return {}
+            rows = conn.execute(
+                sa.select(revisions.c.item_id, revisions.c.created_by, revisions.c.proposal_id).where(
+                    revisions.c.item_id.in_(sorted(admitted))
+                )
+            )
+            for item_id, created_by, proposal_id in rows:
+                if created_by:
+                    found.setdefault(str(item_id), set()).add(str(created_by))
+                if proposal_id:
+                    by_proposal.setdefault(str(proposal_id), set()).add(str(item_id))
+            if by_proposal:
+                ids = sorted(by_proposal)
+                people = conn.execute(
+                    sa.union(
+                        sa.select(proposals.c.id, proposals.c.created_by.label("user_id")).where(
+                            proposals.c.id.in_(ids), proposals.c.created_by.is_not(None)
+                        ),
+                        sa.select(evidence.c.proposal_id, evidence.c.user_id).where(
+                            evidence.c.proposal_id.in_(ids), evidence.c.user_id.is_not(None)
+                        ),
+                    )
+                )
+                for proposal_id, user_id in people:
+                    for item_id in by_proposal.get(str(proposal_id), ()):
+                        found.setdefault(item_id, set()).add(str(user_id))
+        return {item_id: frozenset(people) for item_id, people in found.items()}
+
+    def last_taught(
+        self,
+        item_ids: Sequence[str],
+        *,
+        reader: MemoryReader,
+        as_of: datetime | None = None,
+        upto: dict[str, int] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        proposals = ImprovementProposal.__table__
+        evidence = ImprovementProposalEvidence.__table__
+        stmt = sa.select(
+            revisions.c.item_id,
+            revisions.c.revision,
+            revisions.c.created_at,
+            revisions.c.created_by,
+            revisions.c.proposal_id,
+            revisions.c.scope,
+            revisions.c.domain_ids,
+        ).where(revisions.c.item_id.in_(wanted), revisions.c.item_id.in_(self._admitted(reader)))
+        if as_of is not None:
+            stmt = stmt.where(revisions.c.created_at <= as_of)
+        latest: dict[str, dict[str, Any]] = {}
+        with self._engine.connect() as conn:
+            for row in conn.execute(stmt).mappings():
+                key = str(row["item_id"])
+                revision = int(row["revision"])
+                cap = (upto or {}).get(key)
+                if cap and revision > cap:
+                    continue
+                if key not in latest or revision > latest[key]["revision"]:
+                    latest[key] = {**dict(row), "revision": revision}
+            proposal_ids = sorted({str(r["proposal_id"]) for r in latest.values() if r["proposal_id"]})
+            speakers: dict[str, list[str]] = {}
+            proposers: dict[str, str] = {}
+            if proposal_ids:
+                for proposal_id, user_id in conn.execute(
+                    sa.select(evidence.c.proposal_id, evidence.c.user_id)
+                    .where(
+                        evidence.c.proposal_id.in_(proposal_ids),
+                        evidence.c.user_id.is_not(None),
+                        evidence.c.withdrawn_at.is_(None),
+                    )
+                    .order_by(evidence.c.created_at.desc(), evidence.c.id)
+                ):
+                    speakers.setdefault(str(proposal_id), []).append(str(user_id))
+                for proposal_id, created_by in conn.execute(
+                    sa.select(proposals.c.id, proposals.c.created_by).where(
+                        proposals.c.id.in_(proposal_ids), proposals.c.created_by.is_not(None)
+                    )
+                ):
+                    proposers[str(proposal_id)] = str(created_by)
+        out: dict[str, dict[str, Any]] = {}
+        for item_id, row in latest.items():
+            proposal_id = str(row["proposal_id"]) if row["proposal_id"] else None
+            people = list(speakers.get(proposal_id, [])) if proposal_id else []
+            if proposal_id and proposal_id in proposers:
+                people.append(proposers[proposal_id])
+            if row["created_by"]:
+                people.append(str(row["created_by"]))
+            out[item_id] = {
+                "revision": row["revision"],
+                "changed_at": row["created_at"],
+                "people": list(dict.fromkeys(people)),
+                "scope": row["scope"],
+                "domain_ids": list(row["domain_ids"] or []),
+            }
+        return out
 
     def support_counts(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, int]:
         wanted = list(dict.fromkeys(item_ids))
@@ -548,13 +829,13 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return {item_id: int(count) for item_id, count in conn.execute(stmt)}
 
-    def request_recheck(self, item_ids: Sequence[str]) -> int:
+    def request_recheck(self, item_ids: Sequence[str], *, conn: Connection | None = None) -> int:
         wanted = list(dict.fromkeys(item_ids))
         if not wanted:
             return 0
         items = self._items
-        with self._engine.begin() as conn:
-            return conn.execute(
+        with self._conn(conn) as c:
+            return c.execute(
                 sa.update(items)
                 .where(items.c.id.in_(wanted), items.c.status == ITEM_ACTIVE)
                 .values(recheck_requested_at=sa.func.now())
@@ -592,10 +873,29 @@ class MemoryItemsPgRepository:
     def set_verification(self, item_id: str, verification: str, *, conn: Connection) -> None:
         conn.execute(sa.update(self._items).where(self._items.c.id == item_id).values(verification=verification))
 
-    def still_stale(self, item_id: str, *, stale_after_days: int, now: datetime, conn: Connection, reader: MemoryReader) -> bool:
+    def still_stale(
+        self, item_id: str, *, stale_after_days: int, now: datetime, conn: Connection, reader: MemoryReader
+    ) -> bool:
         reader.require_organisation()
         cutoff = now - timedelta(days=stale_after_days)
         return conn.execute(_STILL_STALE, {"item_id": item_id, "cutoff": cutoff}).first() is not None
+
+    def without_checks(
+        self,
+        *,
+        not_drafted_reason: str,
+        limit: int,
+        after: tuple[datetime, str] | None = None,
+        reader: MemoryReader,
+    ) -> list[dict]:
+        reader.require_organisation()
+        params: dict[str, Any] = {"not_drafted": not_drafted_reason, "limit": limit}
+        stmt = _WITHOUT_CHECKS
+        if after is not None:
+            stmt = _WITHOUT_CHECKS_AFTER
+            params.update(after_at=after[0], after_id=after[1])
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt, params)]
 
     def stale_candidates(self, *, stale_after_days: int, limit: int, now: datetime, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()

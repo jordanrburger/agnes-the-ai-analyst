@@ -27,6 +27,7 @@ import typer
 import yaml
 
 from cli.client import api_get, api_post
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import read_user_text
 from src.overlay_merge import deep_merge
 
@@ -110,12 +111,9 @@ def _scrub_secrets(value: Any, secret_patterns: list[str], warned: list[str], pa
     return value
 
 
-def _with_unexported(overlay: dict[str, Any], paths: list[str]) -> dict[str, Any]:
+def _with_unexported(overlay: dict[str, Any], paths: list[list[str]]) -> dict[str, Any]:
     out = copy.deepcopy(overlay)
-    for dotted in paths:
-        if "[" in dotted:
-            continue
-        *parents, leaf = dotted.split(".")
+    for *parents, leaf in paths:
         node = out
         for key in parents:
             child = node.setdefault(key, {})
@@ -167,12 +165,17 @@ def export_config(
     listed in a comment header (YAML output) and on stderr, so you know
     what to set on the target instance — in its settings editor, or as an
     allowlisted `${VAR}` reference in a credential field.
+
+    Stored values that fail validation (`hidden_invalid_keys`) and unknown
+    settings (`hidden_unknown_keys`) are also reported by path on stderr and
+    in YAML comments. JSON output contains only the exported settings.
     """
     resp = api_get("/api/admin/server-config/overlay")
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     sections = body.get("sections", {})
+    header_lines: list[str] = []
     omitted_keys = body.get("omitted_keys", [])
     if omitted_keys:
         typer.echo(
@@ -181,15 +184,25 @@ def export_config(
             f"{', '.join(omitted_keys)}",
             err=True,
         )
+        header_lines = [
+            f"# agnes admin config export: {len(omitted_keys)} value(s) omitted as potentially secret.",
+            "# Set these on the target (settings editor, or an allowlisted ${VAR} in a credential field):",
+        ] + [f"#   - {key}" for key in omitted_keys]
+    for category, reason in (
+        ("hidden_invalid_keys", "stored values failed validation"),
+        ("hidden_unknown_keys", "settings are not recognized"),
+    ):
+        paths = body.get(category, [])
+        if paths:
+            display_paths = [terminal_plain(path if path.isprintable() else ascii(path)[1:-1]) for path in paths]
+            typer.echo(f"Note: {category} ({reason}): {', '.join(display_paths)}", err=True)
+            header_lines.append(f"# {category}: {reason}.")
+            header_lines.extend(f"#   - {path}" for path in display_paths)
     if as_json:
         text = json.dumps(sections, indent=2, sort_keys=True) + "\n"
     else:
         text = yaml.dump(sections, default_flow_style=False, sort_keys=True)
-        if omitted_keys:
-            header_lines = [
-                f"# agnes admin config export: {len(omitted_keys)} value(s) omitted as potentially secret.",
-                "# Set these on the target (settings editor, or an allowlisted ${VAR} in a credential field):",
-            ] + [f"#   - {key}" for key in omitted_keys]
+        if header_lines:
             text = "\n".join(header_lines) + "\n" + text
     if out:
         out.write_text(text, encoding="utf-8")
@@ -326,15 +339,20 @@ def apply_config(
         _fail(overlay_resp)
     overlay_body = overlay_resp.json()
     retired_keys = overlay_body.get("retired_keys", [])
-    current_overlay = _with_unexported(
-        overlay_body.get("sections", {}),
-        [*overlay_body.get("omitted_keys", []), *overlay_body.get("hidden_retired_keys", [])],
-    )
-    for dotted in [*overlay_body.get("hidden_unknown_keys", []), *overlay_body.get("hidden_invalid_keys", [])]:
-        section, _, key = dotted.partition(".")
-        section_overlay = current_overlay.setdefault(section, {})
-        if isinstance(section_overlay, dict):
-            section_overlay.setdefault(key, _NOT_EXPORTED)
+    omitted = [
+        path.split(".")
+        for path in [*overlay_body.get("omitted_keys", []), *overlay_body.get("hidden_retired_keys", [])]
+        if "[" not in path
+    ]
+    issues = overlay_body.get("stored_issues")
+    if issues is None:
+        stored_paths = [
+            dotted.split(".", 1)
+            for dotted in [*overlay_body.get("hidden_unknown_keys", []), *overlay_body.get("hidden_invalid_keys", [])]
+        ]
+    else:
+        stored_paths = [issue["path"] for issue in issues]
+    current_overlay = _with_unexported(overlay_body.get("sections", {}), [*omitted, *stored_paths])
 
     skipped = _drop_retired_keys(sections, retired_keys)
     if skipped:
@@ -345,6 +363,11 @@ def apply_config(
     sections = {section: patch for section, patch in sections.items() if patch}
 
     if not sections:
+        if skipped and not unknown_sections and not warned:
+            typer.echo("Nothing to apply: the file holds only retired keys.", err=True)
+            if dry_run and as_json:
+                typer.echo("[]")
+            raise typer.Exit(0)
         typer.echo("Nothing to apply (no editable sections left after filtering).", err=True)
         raise typer.Exit(1)
 

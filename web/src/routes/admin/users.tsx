@@ -43,12 +43,18 @@ import {
   DeactivateAccountDialog,
   MintTokenDialog,
   useBoundApps,
+  useDirectorySourceChoice,
+  useSiteRegistrarChoice,
 } from '../../features/admin-service-account/dialogs'
 import type { MintRequest } from '../../features/admin-service-account/types'
 import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
 
 import { InvitePanel, type InviteForm } from '../../features/admin-users/InvitePanel'
-import { refusalText, syncGroupsRefusal } from '../../features/admin-users/refusals'
+import {
+  outsideDomainRefusal,
+  refusalText,
+  syncGroupsRefusal,
+} from '../../features/admin-users/refusals'
 import type {
   AdminUser,
   CreatedToken,
@@ -57,8 +63,8 @@ import type {
   TokenKind,
 } from '../../features/admin-users/types'
 import { pluralize } from '../../patterns/pluralize'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
-const SEARCH_DEBOUNCE_MS = 250
 const NO_GROUPS: string[] = []
 
 export const Route = createFileRoute('/admin/users')({
@@ -83,12 +89,12 @@ function AdminUsersRoute() {
   const accountsClient = useMemo(() => serviceAccountApi(api), [api])
   const handover = useMemo(() => handoverApi(api), [api])
   const accountsV2 = bootstrap.flags?.guards.service_accounts_v2 === true
+  const siteRegistrationOn = bootstrap.switches?.sharepoint_site_registration === true
   const jobsEnabled = bootstrap.flags?.guards.data_app_jobs === true
   const queryClient = useQueryClient()
 
-  const [searchText, setSearchText] = useState('')
-  const [accountFilter, setAccountFilter] = useState('')
-  const [search, setSearch] = useState('')
+  const { term: searchText, setTerm: setSearchText, committed: search } = useUrlSearchTerm()
+  const { term: accountFilter, setTerm: setAccountFilter } = useUrlSearchTerm('accounts_q')
   const [group, setGroup] = useState(ALL_GROUPS)
   const [writing, setWriting] = useState<readonly string[]>([])
   const [deactivating, setDeactivating] = useState<AdminUser | null>(null)
@@ -102,6 +108,10 @@ function AdminUsersRoute() {
   const [linkResult, setLinkResult] = useState<LinkResult | null>(null)
   const [inviting, setInviting] = useState(false)
   const [inviteError, setInviteError] = useState<string | null>(null)
+  const [invitingOutside, setInvitingOutside] = useState<{
+    form: InviteForm
+    message: string
+  } | null>(null)
   const [deactivatingAccount, setDeactivatingAccount] = useState<ServiceAccount | null>(null)
   const endingPerson = deactivating ?? deleting
   const personApps = useBoundApps(accountsClient.boundApps, endingPerson?.id ?? null)
@@ -110,6 +120,16 @@ function AdminUsersRoute() {
   const [creatingAccount, setCreatingAccount] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [mintAccount, setMintAccount] = useState<ServiceAccount | null>(null)
+  const siteRegistration = useSiteRegistrarChoice(
+    accountsClient.siteRegistrarConnections,
+    mintAccount?.id ?? null,
+    siteRegistrationOn,
+  )
+  const directorySources = useDirectorySourceChoice(
+    accountsClient.directorySources,
+    mintAccount !== null,
+    accountsV2,
+  )
   const [mintError, setMintError] = useState<string | null>(null)
   const [minted, setMinted] = useState<{
     token: CreatedToken
@@ -118,11 +138,6 @@ function AdminUsersRoute() {
   } | null>(null)
   const [audienceAccount, setAudienceAccount] = useState<ServiceAccount | null>(null)
   const [audienceError, setAudienceError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const handle = window.setTimeout(() => setSearch(searchText.trim()), SEARCH_DEBOUNCE_MS)
-    return () => window.clearTimeout(handle)
-  }, [searchText])
 
   const groupId = group === ALL_GROUPS ? '' : group
   const users = useQuery({
@@ -246,11 +261,12 @@ function AdminUsersRoute() {
   })
 
   const invite = useMutation({
-    mutationFn: async (form: InviteForm) => {
+    mutationFn: async ({ form, confirmOutside }: { form: InviteForm; confirmOutside: boolean }) => {
       const user = await client.invite({
         email: form.email,
         name: form.name,
         send_invite: form.sendInvite,
+        confirm_outside_domain: confirmOutside,
       })
       const missed: string[] = []
       for (const id of form.groupIds) {
@@ -265,6 +281,7 @@ function AdminUsersRoute() {
     onMutate: () => setInviteError(null),
     onSuccess: ({ user, form, missed }) => {
       setInviting(false)
+      setInvitingOutside(null)
       const joined = form.groupIds.length - missed.length
       toast(
         joined > 0
@@ -278,7 +295,6 @@ function AdminUsersRoute() {
           .join(', ')
         toast(`Not added to ${names} — do it on their page`, 'error')
       }
-      if (user.domain_warning) toast(user.domain_warning, 'error')
       if (user.invite_url) {
         setLinkResult({
           title: 'Invitation link',
@@ -292,8 +308,11 @@ function AdminUsersRoute() {
       }
       return Promise.all([invalidate('list'), invalidate('summary'), invalidate('groups')])
     },
-    onError: (e: Error, form) =>
-      setInviteError(`Could not invite ${form.email}: ${refusalText(e)}`),
+    onError: (e: Error, { form, confirmOutside }) => {
+      const outside = confirmOutside ? null : outsideDomainRefusal(e)
+      setInvitingOutside(outside ? { form, message: outside } : null)
+      if (!outside) setInviteError(`Could not invite ${form.email}: ${refusalText(e)}`)
+    },
   })
 
   const toggleAccount = useMutation({
@@ -325,6 +344,7 @@ function AdminUsersRoute() {
   })
 
   const mint = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: ({ account, request }: { account: ServiceAccount; request: MintRequest }) =>
       accountsClient.mintToken(account.id, request),
     onMutate: () => setMintError(null),
@@ -361,7 +381,7 @@ function AdminUsersRoute() {
 
   const audienceFor = (id: string) =>
     audienceQueries[(accounts.data ?? []).findIndex((a) => a.id === id)]?.data
-  const groupNames = new Map((groups.data ?? []).map((g) => [g.id, g.name]))
+  const groupNames = new Map((groups.data ?? []).map((g) => [g.id, g.display_name || g.name]))
   const audiences: Record<string, string[]> = {}
   ;(accounts.data ?? []).forEach((account, index) => {
     const ids = audienceQueries[index]?.data?.group_ids ?? []
@@ -621,11 +641,24 @@ function AdminUsersRoute() {
       <InvitePanel
         open={inviting}
         onOpenChange={setInviting}
-        groups={{ data: groups.data, isPending: groups.isPending, isError: groups.isError }}
+        groups={groups}
         busy={invite.isPending}
         error={inviteError}
-        onSubmit={(form) => invite.mutate(form)}
+        onSubmit={(form) => invite.mutate({ form, confirmOutside: false })}
         onCreateGroup={createGroup}
+      />
+      <ConfirmAction
+        open={invitingOutside !== null}
+        title="Invite someone outside your sign-in domains?"
+        body={invitingOutside?.message}
+        confirmLabel="Invite anyway"
+        busyLabel="Inviting…"
+        tone="primary"
+        busy={invite.isPending}
+        onCancel={() => setInvitingOutside(null)}
+        onConfirm={() =>
+          invitingOutside && invite.mutate({ form: invitingOutside.form, confirmOutside: true })
+        }
       />
       <CreateServiceAccountDialog
         open={creatingAccount}
@@ -633,6 +666,7 @@ function AdminUsersRoute() {
         error={createError}
         accountsV2={accountsV2}
         jobsEnabled={jobsEnabled}
+        policyWritesEnabled={bootstrap.switches?.synced_row_rules === true}
         groups={groups}
         onCancel={() => setCreatingAccount(false)}
         onSubmit={(body) => createAccount.mutate(body)}
@@ -643,12 +677,14 @@ function AdminUsersRoute() {
         error={mintError}
         minted={minted ? { token: minted.token, kind: minted.kind } : null}
         accountsV2={accountsV2}
+        siteRegistration={siteRegistration}
+        directorySources={directorySources}
         onCancel={closeMint}
         onSubmit={(request) => mintAccount && mint.mutate({ account: mintAccount, request })}
       />
       <AudienceDialog
         account={audienceAccount}
-        groups={groups.data}
+        groups={groups}
         initial={audienceInitial}
         busy={saveAudience.isPending}
         error={audienceError}

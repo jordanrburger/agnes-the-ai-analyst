@@ -265,6 +265,7 @@ function useRowActivation<T>(
       onClick: (event: ReactMouseEvent<HTMLElement>) => {
         const origin = pointerOrigin.current
         pointerOrigin.current = null
+        if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
         if (isModifiedClick(event)) {
           if (
             event.button === 0 &&

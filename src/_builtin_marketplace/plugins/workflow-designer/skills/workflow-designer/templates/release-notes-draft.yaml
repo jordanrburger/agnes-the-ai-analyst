@@ -1,0 +1,33 @@
+template:
+  title: Release notes draft
+  department: Engineering
+  summary: When you start it, reads the issues finished since the last run, drafts release notes, lets a person send the draft back with comments, and publishes the approved text.
+definition:
+  workflow: release-notes-draft
+  goal: "Every release has readable notes that a person approved, built from the issues actually finished"
+  trigger: manual
+  bindings:
+    writer: {agent: your-release-writer}
+    editor: {person: editor@example.com}
+    project: {linear_project: "Your product project"}
+    notes: {artifact: "your-release-notes-artifact-id"}
+    linear: {connection: "your-linear-connection"}
+  budget: {usd: 2}
+  do:
+    - done:
+        call: linear.read_issues
+        input: {project: $bindings.project, since: $run.previous_success}
+    - edit:
+        rework:
+          max_repeats: 2
+          do:
+            - draft:
+                agent: $bindings.writer
+                task: "Write release notes for people who use the product: what is new, what changed, what was fixed. Leave out internal work. Earlier feedback, if any: $rework.feedback.reason"
+                input: {issues: $done.output.issues}
+                output_schema: {markdown: string}
+                budget: {usd: 0.5, tokens: 60000, minutes: 10}
+            - publish:
+                call: artifact.update
+                input: {artifact: $bindings.notes, markdown: $draft.output.markdown}
+                approval: person($bindings.editor)

@@ -11,13 +11,6 @@ ours is therefore handed to ``src/_schema_eval_worker.py`` in a child process
 that does not move with the host's load, unlike the wall clock, which is only a backstop),
 caps its own memory, and can reach nothing but the two values it was given.
 
-Two callers go through here, and each phrases the outcome in its own words:
-
-* ``app/chat/structured_output.py`` — a ``response_format`` schema, written by whoever calls the
-  agent API;
-* ``connectors/mcp/bounded_session.py`` — a tool's ``outputSchema``, written by the upstream MCP
-  server the result came from.
-
 A new caller of a schema it did not write uses :func:`evaluate` / :func:`evaluate_async`; it does
 not call ``jsonschema`` itself. What the child says about the SCHEMA and the value (it matches, it
 does not, it is not a valid schema, it cannot be evaluated: it ran too long, used too much memory, or
@@ -44,6 +37,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, NamedTuple, TypeVar
 
+from src import mcp_call_timings
 from src._subprocess_runner import SubprocessJobError, run_subprocess_job
 
 logger = logging.getLogger(__name__)
@@ -70,6 +64,11 @@ EVALUATION_CPU_S = 5
 EVALUATION_WALL_CLOCK_S = 30
 
 _EVALUATOR_MODULE = "src._schema_eval_worker"
+
+
+def wall_clock_timeout() -> str:
+    return f"it did not finish within {EVALUATION_WALL_CLOCK_S} seconds"
+
 
 #: How many schemas the async callers evaluate at once, one child each: two, the CPUs the app
 #: container is given, and the memory a runaway may take is capped per child
@@ -133,7 +132,7 @@ class EvaluatorUnavailable(RuntimeError):
     """
 
 
-def evaluate(instance: Any, schema: Any) -> Verdict:
+def evaluate(instance: Any, schema: Any, ignored_paths: Any = ()) -> Verdict:
     """Decide whether ``instance`` satisfies ``schema``, in a child process, under a bound.
 
     Returns a :class:`Verdict` for everything the child says about the schema and the value, and
@@ -148,14 +147,19 @@ def evaluate(instance: Any, schema: Any) -> Verdict:
         try:
             reply = run_subprocess_job(
                 _EVALUATOR_MODULE,
-                {"instance": instance, "schema": schema, "cpu_seconds": EVALUATION_CPU_S},
+                {
+                    "instance": instance,
+                    "schema": schema,
+                    "cpu_seconds": EVALUATION_CPU_S,
+                    **({"ignored_paths": [list(path) for path in ignored_paths]} if ignored_paths else {}),
+                },
                 timeout_sec=EVALUATION_WALL_CLOCK_S,
             )
             break
         except SubprocessJobError as exc:
             if exc.exit_code is None:  # the runner's only exit_code=None failure is the wall-clock timeout
                 logger.warning("schema evaluation outlasted %ss of wall clock and was killed", EVALUATION_WALL_CLOCK_S)
-                return Verdict("unevaluable", f"it did not finish within {EVALUATION_WALL_CLOCK_S} seconds")
+                return Verdict("unevaluable", wall_clock_timeout())
             if exc.exit_code == -signal.SIGXCPU:  # the kernel stopped it at its CPU limit: the evaluation itself
                 logger.warning("schema evaluation used its %s CPU seconds and was stopped", EVALUATION_CPU_S)
                 return Verdict("unevaluable", f"it did not finish within {EVALUATION_CPU_S} seconds of CPU time")
@@ -237,6 +241,9 @@ async def run_in_pool(func: Callable[..., _T], *args: Any) -> _T:  # noqa: UP047
     return await asyncio.wrap_future(submit(func, *args))
 
 
-async def evaluate_async(instance: Any, schema: Any) -> Verdict:
+async def evaluate_async(instance: Any, schema: Any, ignored_paths: Any = ()) -> Verdict:
     """:func:`evaluate` for a caller on the event loop."""
-    return await run_in_pool(evaluate, instance, schema)
+    timed = mcp_call_timings.offloaded(evaluate, wait_key="schema_wait_ms", run_key="schema_ms", cpu=False)
+    if ignored_paths:
+        return await run_in_pool(timed, instance, schema, ignored_paths)
+    return await run_in_pool(timed, instance, schema)

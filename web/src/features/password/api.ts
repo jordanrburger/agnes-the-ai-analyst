@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../api/client'
+import { humanError } from '../../api/errorMessages'
 import { ApiError, unwrap } from '../../api/errors'
 
 export type PasswordOutcome =
@@ -27,6 +28,7 @@ export function passwordApi(api: ApiClient) {
     )
   return {
     requestReset: (email: string) => post('/auth/password/reset', { email }),
+    requestSetup: (email: string) => post('/auth/password/setup/request', { email }),
     confirmReset: (body: {
       email: string
       token: string
@@ -54,11 +56,14 @@ export function follow(outcome: PasswordOutcome): { title: string; message: stri
   return outcome
 }
 
-export function requireMatch(password: string, confirm: string, message: string) {
-  if (password !== confirm) throw new ApiError(message, 400)
+export function outcomeError(error: unknown): string {
+  if (error instanceof ApiError && error.body && typeof error.body === 'object') {
+    const message = (error.body as { message?: unknown }).message
+    if (typeof message === 'string' && message.trim()) return message
+  }
+  return humanError(error)
 }
 
-export function searchString(search: Record<string, unknown>, key: string): string {
-  const value = search[key]
-  return typeof value === 'string' ? value : ''
+export function requireMatch(password: string, confirm: string, message: string) {
+  if (password !== confirm) throw new ApiError(message, 400)
 }

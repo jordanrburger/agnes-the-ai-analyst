@@ -18,6 +18,7 @@ from app.web.semantic_layer_view import (
     warehouse_only_metric_count,
 )
 from src.semantic.dialect import is_unknown_dialect_metric, model_metrics
+from src.semantic.powerbi_context import import_notes
 from src.rbac import can_access_table
 from src.semantic.projection import (
     RegistrySnapshot,
@@ -122,6 +123,7 @@ class SemanticModelOverview(BaseModel):
     q: str
     counts: SemanticOverviewCounts
     warehouse_only_metric_count: int
+    import_notes: list[str] = []
     datasets: list[SemanticOverviewDataset]
     metrics: list[SemanticOverviewMetric]
     constraints: list[SemanticOverviewConstraint]
@@ -311,6 +313,7 @@ def build_semantic_model_overview(
         q=q,
         counts=SemanticOverviewCounts(**header["counts"]),
         warehouse_only_metric_count=header["warehouse_only_metric_count"],
+        import_notes=import_notes(view.model),
         datasets=[
             SemanticOverviewDataset(
                 name=str(d.get("name") or ""),

@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
-import { BulkBar, IndexPage, LoadMore, SectionTabs, ViewTabs } from '../../../patterns'
+import { BulkBar, IndexPage, LoadMore, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
 import { hasSemanticTarget, hasSkillTarget } from '../../../features/improvement/bulk'
@@ -15,7 +15,6 @@ import { UnsharedDomainsNote } from '../../../features/improvement/UnsharedDomai
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
 import {
   fetchFilteredPage,
-  fetchProposalsPage,
   firstCursors,
   mergePages,
   reviewKinds,
@@ -24,25 +23,20 @@ import {
 import { reviewFacets } from '../../../features/improvement/review-facets'
 import { labelledFacetCounts } from '../../../features/improvement/reviewFilters'
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
+import { autopilotOn, HELD_FOR_PEOPLE } from '../../../features/improvement/autopilot'
 import { approveHeldBack } from '../../../features/improvement/approveHeldBack'
 import {
-  fiveTabsOn,
   IMPROVEMENT_PATH,
-  improvementTabs,
   isConflictFilter,
   REVIEW_GUIDE_MENU,
-  reviewCountsOn,
   topicFindingsOn,
   reviewRoles,
-  reviewStatusOn,
   teamHintOn,
 } from '../../../features/improvement/paths'
 import {
   decidedColumns,
   decidedOrder,
   proposalTitle,
-  proposalColumns,
-  proposalFacets,
   PROPOSAL_VIEWS,
   type ProposalView,
   waitingColumns,
@@ -57,6 +51,8 @@ import {
 import type { DecisionBody, ProposalSummary } from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { curatorEmptyText } from '../../../features/improvement/curatorEmpty'
+import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 type Dialog =
   | { kind: 'approve-one'; proposal: ProposalSummary }
@@ -77,8 +73,13 @@ const SKILL_BULK_REASON =
 const SEMANTIC_BULK_REASON =
   'Semantic-layer edits need a written note each. Approve them one at a time.'
 
+const AUTOPILOT_SUBTITLE =
+  'Agnes decides memory proposals on its own. This is the log: each decision says who decided and why. Proposals held for people, such as conflicts, wait under ' +
+  HELD_FOR_PEOPLE +
+  '.'
+
 const SUBTITLE =
-  'What Agnes learned from conversations and proposes to change in corporate memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
+  'What Agnes learned from conversations and proposes to change in company memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
 
 function validateSearch(raw: Record<string, unknown>): ReviewSearch {
   return { ...listSearch(raw), ...viewSearch(raw) }
@@ -93,7 +94,7 @@ function ReviewRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const view = search.view ?? 'waiting'
   const update = useCallback(
@@ -108,31 +109,20 @@ function ReviewRoute() {
   const { term, setTerm, selection, setSelection } = useListState(search, update)
   const isAdmin = bootstrap.user.is_admin
   const roles = reviewRoles(bootstrap)
-  const statusOn = reviewStatusOn(bootstrap)
-  const checksLead = bootstrap.switches?.learned_check_results === true
+  const autopilot = autopilotOn(bootstrap)
+  const checksLead = !autopilot && bootstrap.switches?.learned_check_results === true
 
-  const serverFilters = reviewCountsOn(bootstrap)
   const status = VIEW_STATUS[view]
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
-  const awaitsDomainNames = serverFilters && (selection.domain?.length ?? 0) > 0 && !domains.data
+  const awaitsDomainNames = (selection.domain?.length ?? 0) > 0 && !domains.data
   const proposals = useInfiniteQuery({
-    queryKey: [
-      'improvement',
-      'proposals',
-      'review',
-      roles,
-      view,
-      search.q ?? '',
-      serverFilters ? selection : null,
-    ],
+    queryKey: ['improvement', 'proposals', 'review', roles, view, search.q ?? '', selection],
     queryFn: ({ pageParam }) =>
-      serverFilters
-        ? fetchFilteredPage(client, roles, status, pageParam, {
-            selection,
-            domains: domains.data ?? [],
-            query: search.q,
-          })
-        : fetchProposalsPage(client, status, pageParam, search.q),
+      fetchFilteredPage(client, roles, status, pageParam, {
+        selection,
+        domains: domains.data ?? [],
+        query: search.q,
+      }),
     initialPageParam: firstCursors(roles),
     getNextPageParam: (last) => last.next ?? undefined,
     enabled: !awaitsDomainNames,
@@ -146,35 +136,27 @@ function ReviewRoute() {
   const rows = useMemo(() => {
     if (!proposals.data) return undefined
     const merged = mergePages(proposals.data.pages)
-    return statusOn && !waiting ? merged.sort(decidedOrder) : merged
-  }, [proposals.data, statusOn, waiting])
+    return waiting ? merged : merged.sort(decidedOrder)
+  }, [proposals.data, waiting])
   const firstPage = proposals.data?.pages[0]
   const counts = firstPage?.counts
-  const stateFacet = !statusOn ? 'check' : waiting ? 'status' : 'none'
+  const stateFacet = waiting && !autopilot ? 'status' : 'none'
   const filteredHere = (selection.status?.length ?? 0) > 0
-  const total = serverFilters && !filteredHere ? firstPage?.total : undefined
+  const total = !filteredHere ? firstPage?.total : undefined
   const narrowed = Boolean(search.q) || Object.keys(selection).length > 0
   const linkFor = (row: ProposalSummary) => queuedProposalHref(row.id, search)
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
   const knownDomains = domains.data ?? []
-  const columns = !statusOn
-    ? proposalColumns(
+  const columns = waiting
+    ? waitingColumns(
         isAdmin,
         knownDomains,
         linkFor,
         topicFindingsOn(bootstrap),
         teamHintOn(bootstrap),
       )
-    : waiting
-      ? waitingColumns(
-          isAdmin,
-          knownDomains,
-          linkFor,
-          topicFindingsOn(bootstrap),
-          teamHintOn(bootstrap),
-        )
-      : decidedColumns(isAdmin, knownDomains, linkFor)
-  const conflictView = fiveTabsOn(bootstrap) && isConflictFilter(search.f)
+    : decidedColumns(isAdmin, knownDomains, linkFor)
+  const conflictView = isConflictFilter(search.f)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
 
   const cancelDialog = () => {
@@ -198,10 +180,10 @@ function ReviewRoute() {
     <IndexPage
       header={{
         title: 'Improvement',
-        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        subtitle: <UnclampedSubtitle text={autopilot ? AUTOPILOT_SUBTITLE : SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
-      tabs={<SectionTabs items={improvementTabs(bootstrap, IMPROVEMENT_PATH)} />}
+      tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={IMPROVEMENT_PATH} />}
       notice={
         waiting && rows ? (
           <UnsharedDomainsNote rows={rows} domains={domains.data ?? []} />
@@ -211,7 +193,7 @@ function ReviewRoute() {
         <ViewTabs
           views={PROPOSAL_VIEWS.map((v) => ({
             id: v.id,
-            label: v.label,
+            label: autopilot && v.id === 'waiting' ? HELD_FOR_PEOPLE : v.label,
             count: counts ? statusTotal(counts, VIEW_STATUS[v.id]) : undefined,
             href: viewHref(IMPROVEMENT_PATH, search, v.id === 'waiting' ? undefined : v.id),
           }))}
@@ -236,20 +218,18 @@ function ReviewRoute() {
       }}
       facets={{
         label: 'Filter proposals',
-        list: serverFilters
-          ? reviewFacets(
-              knownDomains,
-              reviewKinds(roles),
-              status,
-              labelledFacetCounts(firstPage?.facetSources, knownDomains, status),
-              stateFacet,
-            )
-          : proposalFacets(knownDomains, isAdmin, stateFacet),
+        list: reviewFacets(
+          knownDomains,
+          reviewKinds(roles),
+          status,
+          labelledFacetCounts(firstPage?.facetSources, knownDomains, status),
+          stateFacet,
+        ),
         selection,
         onChange: setSelection,
         noun: 'proposal',
       }}
-      display={statusOn && waiting ? waitingDisplay(search, update) : undefined}
+      display={waiting && !autopilot ? waitingDisplay(search, update) : undefined}
       query={{
         data: rows,
         isPending: proposals.isPending,
@@ -268,10 +248,8 @@ function ReviewRoute() {
                 quick: (row: ProposalSummary) => (
                   <ProposalQuickActions
                     proposal={row}
-                    domains={knownDomains}
                     onApprove={(proposal) => setDialog({ kind: 'approve-one', proposal })}
                     onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
-                    statusShown={statusOn}
                     holdApprove={checksLead && approveHeldBack(row)}
                   />
                 ),
@@ -282,7 +260,7 @@ function ReviewRoute() {
           ? {
               selected,
               onChange: setSelected,
-              label: (row) => `Select ${proposalTitle(row, statusOn)}`,
+              label: (row) => `Select ${proposalTitle(row)}`,
               selectable: (row) => row.can_decide,
             }
           : undefined,
@@ -290,12 +268,14 @@ function ReviewRoute() {
           loading: 'Loading proposals',
           empty:
             view === 'waiting'
-              ? (curatorEmptyText(roles, domains.data ?? []) ?? 'Nothing is waiting for review.')
+              ? autopilot
+                ? 'Nothing is held for people.'
+                : (curatorEmptyText(roles, domains.data ?? []) ?? 'Nothing is waiting for review.')
               : 'No proposals here yet.',
           failed: proposals.error ? 'Failed to load: ' + proposals.error.message : undefined,
         },
         footer:
-          counts && rows && (!serverFilters || proposals.hasNextPage) ? (
+          counts && rows && proposals.hasNextPage ? (
             <LoadMore
               hasMore={proposals.hasNextPage}
               busy={proposals.isFetchingNextPage}

@@ -753,13 +753,17 @@ class TestApproveAnswerArtifacts:
         seen = {}
 
         def fake_post(path, **kw):
-            seen.update(path=path, json=kw["json"])
+            seen.update(path=path, json=kw["json"], client=kw["headers"]["X-Agnes-Client"])
             return _FakeResp(202, {"delivered": False, "outcome": "failed", "reason": "unknown_request"})
 
         monkeypatch.setattr(j, "api_post", fake_post)
         h.coord.handle(j.Command("approve", "a1", {"request_id": "appr-1", "decision": "allow"}))
         h.run_answer()
-        assert seen == {"path": "/api/v1/sessions/s1/approvals/appr-1", "json": {"decision": "allow"}}
+        assert seen == {
+            "path": "/api/v1/sessions/s1/approvals/appr-1",
+            "json": {"decision": "allow"},
+            "client": "cli",
+        }
         r = h.records()[-1]
         assert r["type"] == "OP_RESULT" and r["op"] == "approve"
         assert r["result"] == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
@@ -778,13 +782,17 @@ class TestApproveAnswerArtifacts:
         seen = {}
 
         def fake_post(path, **kw):
-            seen.update(path=path, json=kw["json"])
+            seen.update(path=path, json=kw["json"], client=kw["headers"]["X-Agnes-Client"])
             return _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
 
         monkeypatch.setattr(j, "api_post", fake_post)
         h.coord.handle(j.Command("answer", "q1", {"request_id": "ques-1", "answers": {"Q": "A"}, "dismissed": False}))
         h.run_answer()
-        assert seen == {"path": "/api/v1/sessions/s1/questions/ques-1", "json": {"answers": {"Q": "A"}}}
+        assert seen == {
+            "path": "/api/v1/sessions/s1/questions/ques-1",
+            "json": {"answers": {"Q": "A"}},
+            "client": "cli",
+        }
 
     def test_answer_dismissed_posts_dismissed_payload(self, monkeypatch):
         h = _Harness()

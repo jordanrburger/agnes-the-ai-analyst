@@ -16,6 +16,7 @@ import { AppLink } from '../../patterns/AppLink'
 import type { HomeAgent, HomeApi, SetupCode } from './api'
 import { ClaudeCodeInstall } from './ClaudeCodeInstall'
 import { Code, SectionHead } from './parts'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const AGENT_KEY = 'agnes.setupAgent'
 const FOLDER_KEY = 'agnes.setupFolder'
@@ -59,13 +60,14 @@ export function AgentSetup({
 }: AgentSetupProps) {
   const origin = window.location.origin
   const defaultFolder = `~/${workspaceDir || 'Agnes'}`
+  const hasConnectors = agents.some((agent) => agent.capability === 'connector')
   const [agentId, setAgentId] = useState(() => {
     const stored = readStored(AGENT_KEY)
     return agents.some((agent) => agent.id === stored) ? (stored as string) : 'claude-code'
   })
   const [folder, setFolder] = useState(() => readStored(FOLDER_KEY) ?? defaultFolder)
   const [code, setCode] = useState<SetupCode | null>(null)
-  const [agentFilter, setAgentFilter] = useState('')
+  const { term: agentFilter, setTerm: setAgentFilter } = useUrlSearchTerm('agents_q')
   const [revealed, setRevealed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -154,8 +156,10 @@ export function AgentSetup({
             <Code>CLAUDE.local.md</Code>) are uploaded to your organization's {brand} server;
             sessions you mark private are skipped. Your agent may ask you to approve the
             installation steps — your existing permission mode is kept; afterwards the workspace
-            pre-approves <Code>agnes</Code> commands only. Agents that can't run a terminal get the
-            connector link instead.
+            pre-approves <Code>agnes</Code> commands only.
+            {hasConnectors
+              ? " Agents that can't run a terminal get the connector link instead."
+              : null}
           </>
         }
       />
@@ -174,16 +178,20 @@ export function AgentSetup({
                 </p>
                 <ClaudeCodeInstall />
               </div>
-              <p className="tw:m-0 tw:text-sm">
-                <strong>Nothing to install</strong> — use{' '}
-                <ButtonInline onClick={() => pickFromPrestep('claude-desktop')}>
-                  Claude Desktop
-                </ButtonInline>
-                ,{' '}
-                <ButtonInline onClick={() => pickFromPrestep('claude-ai')}>Claude.ai</ButtonInline>{' '}
-                or <ButtonInline onClick={() => pickFromPrestep('chatgpt')}>ChatGPT</ButtonInline>{' '}
-                with the connector URL. Picking one selects it below.
-              </p>
+              {hasConnectors ? (
+                <p className="tw:m-0 tw:text-sm">
+                  <strong>Nothing to install</strong> — use{' '}
+                  <ButtonInline onClick={() => pickFromPrestep('claude-desktop')}>
+                    Claude Desktop
+                  </ButtonInline>
+                  ,{' '}
+                  <ButtonInline onClick={() => pickFromPrestep('claude-ai')}>
+                    Claude.ai
+                  </ButtonInline>{' '}
+                  or <ButtonInline onClick={() => pickFromPrestep('chatgpt')}>ChatGPT</ButtonInline>{' '}
+                  with the connector URL. Picking one selects it below.
+                </p>
+              ) : null}
             </div>
           </Collapsible.Content>
         </Collapsible>

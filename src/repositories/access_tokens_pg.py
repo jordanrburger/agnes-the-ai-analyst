@@ -6,6 +6,7 @@ Mirrors ``src/repositories/access_tokens.py``.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -68,12 +69,17 @@ class AccessTokenPgRepository:
         return dict(row) if row else None
 
     def list_for_user(self, user_id: str, include_revoked: bool = True) -> list[dict[str, Any]]:
-        sql = "SELECT * FROM personal_access_tokens WHERE user_id = :uid"
+        return self.list_for_users([user_id], include_revoked)
+
+    def list_for_users(self, user_ids: Sequence[str], include_revoked: bool = True) -> list[dict[str, Any]]:
+        if not user_ids:
+            return []
+        sql = "SELECT * FROM personal_access_tokens WHERE user_id = ANY(CAST(:uids AS text[]))"
         if not include_revoked:
             sql += " AND revoked_at IS NULL"
         sql += " ORDER BY created_at DESC"
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(sql), {"uid": user_id}).mappings().all()
+            rows = conn.execute(sa.text(sql), {"uids": list(user_ids)}).mappings().all()
         return [dict(r) for r in rows]
 
     def list_all(self) -> list[dict[str, Any]]:
@@ -83,7 +89,9 @@ class AccessTokenPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def list_all_with_user(self, limit: int = 1000, offset: int = 0) -> list[dict[str, Any]]:
+    def list_all_with_user(
+        self, limit: int = 1000, offset: int = 0, user_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -91,10 +99,11 @@ class AccessTokenPgRepository:
                         """SELECT t.*, u.email AS user_email
                        FROM personal_access_tokens t
                        LEFT JOIN users u ON u.id = t.user_id
-                       ORDER BY t.created_at DESC
+                       WHERE CAST(:user_id AS TEXT) IS NULL OR t.user_id = :user_id
+                       ORDER BY t.created_at DESC, t.id DESC
                        LIMIT :limit OFFSET :offset"""
                     ),
-                    {"limit": limit, "offset": offset},
+                    {"limit": limit, "offset": offset, "user_id": user_id},
                 )
                 .mappings()
                 .all()
@@ -110,12 +119,13 @@ class AccessTokenPgRepository:
             rows = conn.execute(sa.text(sql), {"agent_id": agent_id}).mappings().all()
         return [dict(r) for r in rows]
 
-    def revoke(self, token_id: str) -> None:
+    def revoke(self, token_id: str) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE personal_access_tokens SET revoked_at = :now WHERE id = :id"),
+            result = conn.execute(
+                sa.text("UPDATE personal_access_tokens SET revoked_at = :now WHERE id = :id AND revoked_at IS NULL"),
                 {"now": datetime.now(UTC), "id": token_id},
             )
+        return bool(result.rowcount)
 
     def revoke_for_agent(self, agent_id: str) -> None:
         with self._engine.begin() as conn:
@@ -197,6 +207,20 @@ class AccessTokenPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE personal_access_tokens SET last_used_at = :now, last_used_ip = :ip WHERE id = :id"),
+                {"now": datetime.now(UTC), "ip": ip, "id": token_id},
+            )
+
+    def mark_repeat_use(self, token_id: str, ip: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """UPDATE personal_access_tokens SET last_used_at = :now
+                       WHERE id = (
+                           SELECT id FROM personal_access_tokens
+                           WHERE id = :id AND last_used_ip = :ip AND last_used_at < :now
+                           FOR NO KEY UPDATE SKIP LOCKED
+                       )"""
+                ),
                 {"now": datetime.now(UTC), "ip": ip, "id": token_id},
             )
 

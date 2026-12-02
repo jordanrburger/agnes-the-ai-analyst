@@ -50,7 +50,6 @@ def _session(**kw):
         "id": "s1",
         "user_email": "u1@x.com",
         "agent_id": "agent-1",
-        "is_co_session": False,
         "surface": "web",
         "origin": None,
         "profile": None,

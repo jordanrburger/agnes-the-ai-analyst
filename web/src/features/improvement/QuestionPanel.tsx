@@ -4,6 +4,7 @@ import {
   FactList,
   ListRow,
   SidePanelSection,
+  StateView,
   Timestamp,
   type Fact,
   type IndexAside,
@@ -14,12 +15,24 @@ import { decisionPath } from '../decisions/types'
 import { AskAgentLink } from '../wallet/assist/AskAgentLink'
 import { draftAnswerPrompt } from './draftPrompt'
 import { proposalPath, questionLink } from './paths'
-import type { Domain, OpenQuestion, OpenQuestionSample, OpenQuestionWording } from './types'
+import type {
+  Domain,
+  OpenQuestion,
+  OpenQuestionAskers,
+  OpenQuestionSample,
+  OpenQuestionWording,
+} from './types'
 import { pluralize } from '../../patterns/pluralize'
 
 const NO_DOMAIN = ''
 
 export type DomainChoices = Domain[] | 'loading' | 'failed'
+
+export interface DecideContext {
+  askers: OpenQuestionAskers | 'loading' | 'failed'
+  retryAskers: () => void
+  decide: (question: OpenQuestion) => void
+}
 
 export interface QuestionPanelHandlers {
   answer: (question: OpenQuestion) => void
@@ -42,7 +55,7 @@ function owners(question: OpenQuestion): string {
   if (names.length > 0) return names.join(', ')
   const curators = (question.domain.curators ?? []).map((curator) => curator.name)
   if (curators.length === 0) return 'Admins: nobody has decision rights on this domain yet'
-  return `Admins. Nobody makes company decisions for ${question.domain.name} yet; its curators (${curators.join(', ')}) review memory but can't decide this.`
+  return `Admins. Nobody makes company decisions for ${question.domain.name} yet; its domain owners (${curators.join(', ')}) review company memory but can't decide this.`
 }
 
 function domainFact(
@@ -83,11 +96,15 @@ function facts(
   question: OpenQuestion,
   domains: DomainChoices,
   handlers: QuestionPanelHandlers | null,
+  deciding: boolean,
 ): Fact[] {
   const rows: Fact[] = [
     domainFact(question, domains, handlers),
     { label: 'Who decides', value: owners(question) },
     { label: 'Asked by', value: counts(question.distinct_users, question.conversations) },
+    ...(deciding
+      ? [{ label: 'First asked', value: <Timestamp value={question.first_seen_at} /> }]
+      : []),
     { label: 'Last asked', value: <Timestamp value={question.last_seen_at} /> },
   ]
   if (question.status === 'decided' && question.decision_id) {
@@ -230,6 +247,69 @@ function DraftWithAgnes({ question, canChat }: { question: OpenQuestion; canChat
   )
 }
 
+const ASKERS_SHOWN = 6
+
+function timesAsked(times: number): string {
+  return times === 1 ? 'Asked once' : `Asked ${pluralize(times, 'time')}`
+}
+
+function WhoAsked({ context }: { context: DecideContext }) {
+  const { askers } = context
+  return (
+    <SidePanelSection
+      title="Who asked"
+      description="People you can see asking it, the six who asked most often first. They are told when it is decided."
+    >
+      {askers === 'loading' ? (
+        <StateView state="loading" message="Loading who asked" />
+      ) : askers === 'failed' ? (
+        <StateView
+          state="failed"
+          message="Couldn't load who asked."
+          action={
+            <Button type="button" variant="secondary" size="small" onClick={context.retryAskers}>
+              Try again
+            </Button>
+          }
+        />
+      ) : (
+        <>
+          {askers.named.slice(0, ASKERS_SHOWN).map((asker) => (
+            <ListRow
+              key={asker.user_id}
+              interactive={false}
+              title={asker.name}
+              sub={
+                <>
+                  {timesAsked(asker.times)} · first <Timestamp value={asker.first_asked_at} /> ·
+                  last <Timestamp value={asker.last_asked_at} />
+                </>
+              }
+            />
+          ))}
+          {askers.named.length > ASKERS_SHOWN ? (
+            <ListRow
+              interactive={false}
+              title={pluralize(askers.named.length - ASKERS_SHOWN, 'more person', 'more people')}
+              sub="Asked fewer times than the people above."
+            />
+          ) : null}
+          {askers.others > 0 ? (
+            <ListRow
+              interactive={false}
+              title={pluralize(askers.others, 'more person', 'more people')}
+              sub="Asked in a personal conversation or one kept to a team you are not in, so not named here."
+            />
+          ) : null}
+          {askers.named.length === 0 && askers.others === 0 ? (
+            <StateView state="empty" message="No person is recorded as asking it." />
+          ) : null}
+        </>
+      )}
+    </SidePanelSection>
+  )
+}
+
 function ExampleConversations({ samples }: { samples: OpenQuestionSample[] }) {
   if (samples.length === 0) return null
   return (
@@ -253,6 +333,7 @@ function bar(
   question: OpenQuestion,
   decisionsOn: boolean,
   handlers: QuestionPanelHandlers,
+  decide: DecideContext | undefined,
 ): SidePanelBar | undefined {
   if (question.status === 'decided') return undefined
   if (question.status !== 'open') {
@@ -277,9 +358,15 @@ function bar(
             <AppLink href={newRequestPath(question.question_id)}>Request a decision</AppLink>
           </Button>
         )}
-        <Button type="button" size="small" onClick={() => handlers.answer(question)}>
-          Answer
-        </Button>
+        {decide ? (
+          <Button type="button" size="small" onClick={() => decide.decide(question)}>
+            Decide
+          </Button>
+        ) : (
+          <Button type="button" size="small" onClick={() => handlers.answer(question)}>
+            Answer
+          </Button>
+        )}
       </>
     ),
     menu: [{ label: 'Dismiss', onSelect: () => handlers.dismiss(question) }],
@@ -293,9 +380,11 @@ export function questionAside(
   canChat: boolean,
   handlers: QuestionPanelHandlers,
   readOnly = false,
+  decide?: DecideContext,
 ): IndexAside {
   const grouped = (question?.wordings.length ?? 0) > 1
   const editing = readOnly ? null : handlers
+  const deciding = readOnly ? undefined : decide
   return {
     open: question !== undefined,
     label: 'Question details',
@@ -304,10 +393,14 @@ export function questionAside(
     subtitle:
       question && grouped ? `${question.wordings.length} wordings of one question` : undefined,
     focusKey: question?.question_id,
-    bar: question && !readOnly ? bar(question, decisionsOn, handlers) : undefined,
+    bar: question && !readOnly ? bar(question, decisionsOn, handlers, deciding) : undefined,
     content: question ? (
       <>
-        <FactList layout="properties" facts={facts(question, domains, editing)} />
+        <FactList
+          layout="properties"
+          facts={facts(question, domains, editing, deciding !== undefined)}
+        />
+        {deciding && <WhoAsked context={deciding} />}
         <DraftWithAgnes question={question} canChat={canChat && !readOnly} />
         <ExampleConversations samples={question.samples} />
         <LinkedGaps question={question} />

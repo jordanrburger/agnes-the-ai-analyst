@@ -1,11 +1,20 @@
-import { Button, Checkbox, FormGroup, Label, Select, Textarea } from '@keboola/design'
-import { useId, useMemo, useState } from 'react'
-import { FactList, Note, Timestamp, type Fact } from '../../patterns'
+import { Button, ButtonInline, Checkbox, FormGroup, Label, Select, Textarea } from '@keboola/design'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { FactList, Note, ReadMore, Timestamp, type Fact } from '../../patterns'
+import { ProseInline } from '../../patterns/ProseView'
 import {
   buildAnswer,
+  choiceLabels,
+  decisionAnswer,
+  decisionOf,
   initialValues,
+  takesNote,
   taskFields,
+  taskPartsOf,
+  withLineBreaks,
+  type TaskDecision,
   type TaskField,
+  type TaskPart,
   type TaskValue,
 } from './taskAnswer'
 import type { WorkflowTask } from './types'
@@ -15,16 +24,22 @@ function FieldInput({
   value,
   disabled,
   error,
+  attempt,
   onChange,
 }: {
   field: TaskField
   value: TaskValue
   disabled: boolean
   error: string | undefined
+  attempt: number
   onChange: (next: TaskValue) => void
 }) {
   const id = useId()
   const label = field.required ? field.label : `${field.label} (optional)`
+  const state = error ? 'error' : undefined
+  useEffect(() => {
+    if (attempt > 0) document.getElementById(id)?.focus()
+  }, [attempt, id])
   if (field.kind === 'boolean' && field.required) {
     return (
       <Checkbox
@@ -37,7 +52,7 @@ function FieldInput({
     )
   }
   return (
-    <FormGroup>
+    <FormGroup state={state}>
       <Label htmlFor={id}>{label}</Label>
       {field.kind === 'choice' || field.kind === 'boolean' ? (
         <Select
@@ -53,6 +68,7 @@ function FieldInput({
           ]}
           value={String(value)}
           disabled={disabled}
+          state={state}
           aria-invalid={error ? true : undefined}
           onValueChange={onChange}
         />
@@ -61,6 +77,7 @@ function FieldInput({
           id={id}
           value={String(value)}
           disabled={disabled}
+          state={state}
           maxLength={50000}
           aria-invalid={error ? true : undefined}
           onValueChange={onChange}
@@ -83,6 +100,144 @@ function FieldInput({
   )
 }
 
+function DecisionForm({
+  decision,
+  onAnswer,
+  busy,
+}: {
+  decision: TaskDecision
+  onAnswer: (answer: Record<string, unknown>) => void
+  busy: boolean
+}) {
+  const noteId = useId()
+  const [note, setNote] = useState('')
+  const [noting, setNoting] = useState(false)
+  const [chosen, setChosen] = useState<boolean | string | undefined>()
+  const decide = (value: boolean | string) => {
+    setChosen(value)
+    onAnswer(decisionAnswer(decision, value, note))
+  }
+  const labels = choiceLabels(decision.choices)
+  const options: { value: boolean | string; label: string }[] =
+    decision.kind !== 'choice'
+      ? [
+          { value: true, label: 'Approve' },
+          { value: false, label: 'Reject' },
+        ]
+      : decision.choices.map((choice, index) => ({ value: choice, label: labels[index] ?? choice }))
+  return (
+    <>
+      {takesNote(decision) && noting && (
+        <FormGroup>
+          <Label htmlFor={noteId}>Note (optional)</Label>
+          <Textarea
+            id={noteId}
+            value={note}
+            disabled={busy}
+            maxLength={10000}
+            autoFocus
+            onValueChange={setNote}
+          />
+        </FormGroup>
+      )}
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+        {options.map((option, index) => (
+          <Button
+            key={String(option.value)}
+            type="button"
+            variant={index === 0 ? 'primary' : 'secondary'}
+            size="small"
+            disabled={busy && chosen !== option.value}
+            isLoading={busy && chosen === option.value}
+            onClick={() => decide(option.value)}
+          >
+            {option.label}
+          </Button>
+        ))}
+        {takesNote(decision) && !noting && (
+          <ButtonInline color="muted" disabled={busy} onClick={() => setNoting(true)}>
+            Add a note
+          </ButtonInline>
+        )}
+      </div>
+    </>
+  )
+}
+
+const SHORT_VALUE_CHARS = 80
+
+function isShort(value: string): boolean {
+  return !value.includes('\n') && value.length <= SHORT_VALUE_CHARS
+}
+
+function PartValue({ value, crowded }: { value: string; crowded: boolean }) {
+  const body = <ProseInline source={withLineBreaks(value)} />
+  if (isShort(value)) return body
+  const lines = value.includes('\n') ? 5 : crowded ? 2 : 3
+  return <ReadMore lines={lines}>{body}</ReadMore>
+}
+
+function TaskText({ source }: { source: string }) {
+  return (
+    <ReadMore lines={8}>
+      <ProseInline source={withLineBreaks(source)} />
+    </ReadMore>
+  )
+}
+
+type PartGroup =
+  | { kind: 'text'; text: string }
+  | { kind: 'values'; parts: { label: string; value: string; key: string }[] }
+
+function groupParts(parts: TaskPart[]): PartGroup[] {
+  const groups: PartGroup[] = []
+  parts.forEach((part, index) => {
+    if ('text' in part) {
+      groups.push({ kind: 'text', text: part.text })
+      return
+    }
+    const item = { label: part.label, value: part.value, key: `${index}` }
+    const last = groups.at(-1)
+    if (last?.kind === 'values') last.parts.push(item)
+    else groups.push({ kind: 'values', parts: [item] })
+  })
+  return groups
+}
+
+function TaskQuestion({ task }: { task: WorkflowTask }) {
+  const parts = taskPartsOf(task.task_parts)
+  if (!parts) return <TaskText source={task.task} />
+  return (
+    <>
+      {groupParts(parts).map((group, index) =>
+        group.kind === 'text' ? (
+          <TaskText key={index} source={group.text} />
+        ) : (
+          <FactList
+            key={index}
+            facts={group.parts.map((part): Fact => ({
+              key: part.key,
+              label: part.label,
+              value: <PartValue value={part.value} crowded={group.parts.length > 2} />,
+            }))}
+            layout={group.parts.every((part) => isShort(part.value)) ? 'properties' : 'stacked'}
+            label="What this question is about"
+          />
+        ),
+      )}
+    </>
+  )
+}
+
+function WaitLine({ task }: { task: WorkflowTask }) {
+  return (
+    <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+      Asked <Timestamp value={task.created_at} /> · expires <Timestamp value={task.expires_at} />
+      {task.test_run ? ' · a test run you started' : ''}
+    </p>
+  )
+}
+
 export function TaskAnswerForm({
   task,
   onAnswer,
@@ -95,17 +250,17 @@ export function TaskAnswerForm({
   problem: string | undefined
 }) {
   const fields = useMemo(() => taskFields(task.answer_schema), [task.answer_schema])
+  const decision = useMemo(() => decisionOf(fields, task.step), [fields, task.step])
   const [values, setValues] = useState<Record<string, TaskValue>>(() => initialValues(fields))
-  const [local, setLocal] = useState<{ field: string; text: string } | undefined>()
-  const facts: Fact[] = [
-    { label: 'Waits since', value: <Timestamp value={task.created_at} /> },
-    { label: 'Expires', value: <Timestamp value={task.expires_at} /> },
-    ...(task.test_run ? [{ label: 'Run', value: 'A test run you started' }] : []),
-  ]
+  const [local, setLocal] = useState<{ field: string; text: string; attempt: number } | undefined>()
   const submit = () => {
     const built = buildAnswer(fields, values)
     if ('problem' in built) {
-      setLocal({ field: built.field, text: built.problem })
+      setLocal((current) => ({
+        field: built.field,
+        text: built.problem,
+        attempt: (current?.attempt ?? 0) + 1,
+      }))
       return
     }
     setLocal(undefined)
@@ -113,28 +268,38 @@ export function TaskAnswerForm({
   }
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      <p className="tw:m-0 tw:whitespace-pre-wrap">{task.task}</p>
-      <FactList facts={facts} layout="properties" label="About this task" />
-      {fields.map((field) => (
-        <FieldInput
-          key={field.name}
-          field={field}
-          value={values[field.name] ?? ''}
-          disabled={busy}
-          error={local?.field === field.name ? local.text : undefined}
-          onChange={(next) => setValues((current) => ({ ...current, [field.name]: next }))}
-        />
-      ))}
+      <TaskQuestion task={task} />
+      {decision ? (
+        <DecisionForm decision={decision} onAnswer={onAnswer} busy={busy} />
+      ) : (
+        fields.map((field) => (
+          <FieldInput
+            key={field.name}
+            field={field}
+            value={values[field.name] ?? ''}
+            disabled={busy}
+            error={local?.field === field.name ? local.text : undefined}
+            attempt={local?.field === field.name ? local.attempt : 0}
+            onChange={(next) => {
+              setValues((current) => ({ ...current, [field.name]: next }))
+              setLocal((current) => (current?.field === field.name ? undefined : current))
+            }}
+          />
+        ))
+      )}
       {problem && (
         <Note tone="warn" heading="The answer was not sent">
           {`${problem} Try again.`}
         </Note>
       )}
-      <div className="tw:flex tw:gap-2">
-        <Button type="button" variant="primary" size="small" isLoading={busy} onClick={submit}>
-          Send answer
-        </Button>
-      </div>
+      {!decision && (
+        <div className="tw:flex tw:gap-2">
+          <Button type="button" variant="primary" size="small" isLoading={busy} onClick={submit}>
+            Send answer
+          </Button>
+        </div>
+      )}
+      <WaitLine task={task} />
     </div>
   )
 }

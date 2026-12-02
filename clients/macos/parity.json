@@ -13,7 +13,8 @@
           "whoami",
           "auth status",
           "auth login",
-          "auth logout"
+          "auth logout",
+          "profile list"
         ],
         "paths": [
           "cli/client.py",
@@ -35,7 +36,7 @@
           "can_artifacts"
         ]
       },
-      "evidence": "clients/macos/README.md: CLI contract, Capabilities, Minimum CLI version"
+      "evidence": "clients/macos/README.md: CLI contract, Several servers, Capabilities, Minimum CLI version"
     },
     {
       "id": "auth.sign_in_pages",
@@ -861,7 +862,7 @@
     },
     {
       "id": "artifacts.list",
-      "title": "Artifacts views, search, status filter and sort",
+      "title": "Artifacts home: views, search, sort, Continue reading and cards with preview images",
       "current": "native",
       "intent": "native",
       "sources": {
@@ -883,7 +884,9 @@
           "artifacts"
         ],
         "openapi": [
-          "GET /api/artifacts"
+          "GET /api/artifacts",
+          "GET /api/me/recent-artifacts",
+          "GET /api/artifacts/{artifact_id}/cover"
         ],
         "vocabulary": [
           "artifacts.",
@@ -895,19 +898,18 @@
           "Artifacts page"
         ]
       },
-      "evidence": "PR #4796; README: Artifacts"
+      "evidence": "README: Artifacts"
     },
     {
       "id": "artifacts.filters",
-      "title": "Artifacts Filter menu (tags, owner, agent, live data, topic), saved views and grid previews",
-      "current": "missing",
+      "title": "Artifacts Filter menu (Space, owner, status, label, tag, live data) with counts and active chips",
+      "current": "native",
       "intent": "native",
       "sources": {
         "cli": [
           "artifact facets",
           "artifact list --tag",
-          "artifact list --owner",
-          "artifact list --agent"
+          "artifact list --owner"
         ],
         "openapi": [
           "GET /api/artifacts/facets"
@@ -916,11 +918,26 @@
           "web/src/features/artifacts-filters/"
         ]
       },
-      "evidence": "The desktop offers the four views, search, Draft/Final and sort only (README: Artifacts)"
+      "evidence": "README: Artifacts (filters from GET /api/artifacts/facets)"
+    },
+    {
+      "id": "artifacts.saved_views",
+      "title": "Artifacts saved views and the made-by-agent filter",
+      "current": "missing",
+      "intent": "native",
+      "sources": {
+        "cli": [
+          "artifact list --agent"
+        ],
+        "paths": [
+          "web/src/features/artifacts-filters/"
+        ]
+      },
+      "evidence": "The desktop home has no saved views and no agent filter (README: Artifacts)"
     },
     {
       "id": "artifacts.detail",
-      "title": "Artifact detail sheet (status, sharing, versions, Read as text, Open)",
+      "title": "Artifact Details sheet (status, sharing, versions, Read as text)",
       "current": "native",
       "intent": "native",
       "sources": {
@@ -942,11 +959,11 @@
           "artifact's page"
         ]
       },
-      "evidence": "Views/ArtifactDetailSheet.swift; README: Artifacts"
+      "evidence": "Views/ArtifactDetailSheet.swift, opened from the reader's share menu; README: Artifacts"
     },
     {
       "id": "artifacts.comments",
-      "title": "Artifact comments and replies",
+      "title": "Artifact comments: threads by status, on passages and on the document, replies, new comments and status changes",
       "current": "native",
       "intent": "native",
       "sources": {
@@ -962,9 +979,58 @@
           "artifact comments",
           "Passage comments",
           "passage comment"
+        ],
+        "openapi": [
+          "GET /api/artifacts/{artifact_id}/comments",
+          "POST /api/artifacts/{artifact_id}/comments",
+          "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}"
         ]
       },
-      "evidence": "PR #4796; README: Artifacts"
+      "evidence": "README: Reader (Comments inspector)"
+    },
+    {
+      "id": "artifacts.reader",
+      "title": "In-app artifact reader (embed, Pages, Back and Forward, links between artifacts, newer version)",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "openapi": [
+          "GET /api/artifacts/{artifact_id}",
+          "GET /api/artifacts/{artifact_id}/pages",
+          "POST /api/artifacts/{artifact_id}/embed-codes",
+          "POST /api/artifacts/{artifact_id}/opened",
+          "GET /api/artifacts/by-share/{share_id}"
+        ],
+        "paths": [
+          "web/src/features/artifact-detail/useArtifactDetailPage.tsx"
+        ],
+        "keywords": [
+          "reader host",
+          "embed code",
+          "artifact reader"
+        ]
+      },
+      "evidence": "README: Reader"
+    },
+    {
+      "id": "artifacts.spaces",
+      "title": "Spaces: the Spaces shelf, All Spaces and a Space's native index",
+      "current": "native",
+      "intent": "native",
+      "sources": {
+        "openapi": [
+          "GET /api/artifacts/{artifact_id}/space-index",
+          "GET /api/page-data/artifacts"
+        ],
+        "paths": [
+          "app/api/artifact_spaces.py"
+        ],
+        "keywords": [
+          "Space index",
+          "space reader"
+        ]
+      },
+      "evidence": "README: Reader (Spaces)"
     },
     {
       "id": "artifacts.watch",
@@ -1011,7 +1077,7 @@
     },
     {
       "id": "artifacts.authoring",
-      "title": "Create, edit, publish, share and read an artifact as laid out",
+      "title": "Create, edit, publish and share an artifact",
       "current": "browser",
       "intent": "browser",
       "sources": {
@@ -1042,7 +1108,7 @@
           "reader host"
         ]
       },
-      "evidence": "README: Browser and deferred surfaces (New artifact, Open)"
+      "evidence": "README: Browser and deferred surfaces (New artifact, Open in browser)"
     },
     {
       "id": "channels.view",
@@ -1461,8 +1527,7 @@
           "knowledge.memory"
         ],
         "rail": [
-          "nav-knowledge",
-          "/knowledge"
+          "nav-knowledge"
         ],
         "switches": [
           "knowledge"
@@ -1764,6 +1829,7 @@
         ],
         "docs": [
           "connect-your-tools",
+          "connect-cloud-assistants",
           "cli-and-claude-code",
           "using-agnes-from-codex"
         ],
@@ -2135,11 +2201,9 @@
         "paths": [
           "app/chat/manager.py",
           "app/chat/headless.py",
-          "app/api/kai.py",
-          "services/kai_engine_stub/"
+          "app/chat/docker_provider.py"
         ],
         "keywords": [
-          "kai-agent",
           "chat engine",
           "sandbox",
           "Vertex",
@@ -2295,11 +2359,11 @@
       "note": "No Call action on the desktop Agents card; the browser link to the agent's web card would cover it."
     },
     {
-      "id": "artifacts.filters_missing",
-      "feature": "artifacts.filters",
+      "id": "artifacts.saved_views_missing",
+      "feature": "artifacts.saved_views",
       "origin": "seed audit at c6d88c5129f1",
       "disposition": "open",
-      "note": "The web Artifacts page has a Filter menu with counts, saved views and a grid with previews; the desktop has none of them."
+      "note": "The web Artifacts page has saved views and a made-by-agent filter; the desktop home has the iPhone's filters with counts and preview cards but neither of these."
     },
     {
       "id": "channels.topic_rename_blocked",

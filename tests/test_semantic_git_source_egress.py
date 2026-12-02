@@ -254,7 +254,8 @@ class TestTheSecretEndpoint:
         monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
         monkeypatch.setattr("src.semantic.git_token.vault_token_enabled", lambda: True)
 
-    def test_off_by_default_is_a_409(self, seeded_app):
+    def test_switched_off_is_a_409(self, seeded_app, monkeypatch):
+        monkeypatch.setattr("src.semantic.git_token.vault_token_enabled", lambda: False)
         client, token = seeded_app["client"], seeded_app["admin_token"]
         source_id = self._create(client, token)
         r = client.put(f"/api/admin/semantic-sources/{source_id}/secret", json={"value": "tok"}, headers=_auth(token))

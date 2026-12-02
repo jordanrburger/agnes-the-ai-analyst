@@ -603,10 +603,14 @@ def _mention(app, slack_user_id: str, ts: str, thread_ts: str = "100.1"):
     return app.state.chat_manager.sessions[-1]
 
 
-def test_slack_bound_agent_answers_each_mentioner_with_their_own_access(slack_bound_agent_env):
-    from src.repositories import ticket_repo
+def test_slack_bound_agent_answers_only_with_data_everyone_can_read(slack_bound_agent_env):
+    from src.repositories import resource_grants_repo, ticket_repo, user_groups_repo
 
     env = slack_bound_agent_env
+    everyone = user_groups_repo().get_by_name("Everyone")
+    resource_grants_repo().create(
+        group_id=everyone["id"], resource_type="table", resource_id=env["t1_id"], assigned_by="test"
+    )
     app = env["slack_app"]
     mentioner_session = _mention(app, "U_MENTIONER", "100.1")
     holder_session = _mention(app, "U_HOLDER", "100.2")
@@ -631,10 +635,9 @@ def test_slack_bound_agent_answers_each_mentioner_with_their_own_access(slack_bo
 
     r = asyncio.run(_run())
 
-    assert r[("mentioner", "t2")].status_code == 403, r[("mentioner", "t2")].text
-    assert r[("mentioner", "t1")].status_code == 200, r[("mentioner", "t1")].text
-    assert r[("holder", "t2")].status_code == 200, r[("holder", "t2")].text
-    assert r[("owner", "t2")].status_code == 200, r[("owner", "t2")].text
+    for who in ("mentioner", "holder", "owner"):
+        assert r[(who, "t1")].status_code == 200, (who, r[(who, "t1")].text)
+        assert r[(who, "t2")].status_code == 403, (who, r[(who, "t2")].text)
 
 
 def test_slack_bound_agent_refuses_an_unlinked_mentioner(slack_bound_agent_env):

@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
-import { act, render, renderHook } from '@testing-library/react'
+import { act, fireEvent, render, renderHook } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
+import { TASK_WAITING_END } from '../../patterns/statusWords'
 import { toast } from '../../patterns/toast'
+import { RunCard } from '../agent-conversation/RunCard'
 import type { chatApi } from './api'
 import type { TranscriptItem } from './model'
 import { RUN_PENDING_GIVE_UP_MS, RUN_POLL_MS, type RunRow } from './runCards'
@@ -38,6 +40,7 @@ const setup = (
   const props = {
     client: { agentRuns } as unknown as ReturnType<typeof chatApi>,
     agentRef: 'agent-1',
+    scheduleAgent: null as string | null,
     sessionId: 'chat-1',
     live: true,
     admin: false,
@@ -73,6 +76,48 @@ afterEach(() => {
 })
 
 describe('useRunCards', () => {
+  it('lets the waiting run detail collapse and expand through its rendered control', async () => {
+    const item: RunRow = {
+      ...run('run_1'),
+      end_reason: TASK_WAITING_END,
+      schedule_name: 'Weekly report',
+    }
+    const { props, queryClient } = setup()
+    const Harness = () => {
+      const { detail } = useRunCards({ ...props, detailRun: item })
+      return detail ? <RunCard card={detail.card} on={detail.handlers} /> : null
+    }
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    )
+    const view = render(<Harness />, { wrapper })
+    await flush()
+    const toggle = view.getByRole('button', { name: /Weekly report/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    act(() => void fireEvent.click(toggle))
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    act(() => void fireEvent.click(toggle))
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    view.unmount()
+    queryClient.clear()
+  })
+
+  it('reads runs by the agent id and starts Run again by its slug', async () => {
+    const item = { ...run('run_1'), status: 'failed' }
+    const agentRuns = vi.fn(async () => ({ items: [item], live: true }))
+    const { hook, props } = setup(agentRuns)
+    const runNow = vi.fn(async () => ({}))
+    hook.rerender({
+      ...props,
+      client: { ...props.client, runNow } as unknown as ReturnType<typeof chatApi>,
+      scheduleAgent: 'close-checker',
+    })
+    await flush()
+    expect(agentRuns).toHaveBeenCalledWith('agent-1', 'chat-1')
+    await act(async () => hook.result.current.views[0]!.handlers.onRunAgain(item))
+    expect(runNow).toHaveBeenCalledWith('close-checker', 'schedule-1')
+  })
+
   it('shares Stop and its pending state between a run detail and the conversation card', async () => {
     const item = { ...run('run_1'), status: 'running', live: true, can_cancel: true }
     const { hook, props, queryClient } = setup(vi.fn(async () => ({ items: [item], live: true })))

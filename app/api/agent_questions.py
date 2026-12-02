@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.api.agent_tasks import _refuse, _session_run
-from app.api.agent_topics import require_posting_session
+from app.api.agent_topics import require_reporting_session
 from app.api.agents_admin import _load_agent
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_human_credential
@@ -83,9 +83,9 @@ def _owned_agent(agent_id: str, user: dict, conn: Any) -> dict:
 @router.post("/agent-tasks/ask", response_model=AskOut)
 def ask_agent_contact(
     body: AskBody,
-    principal: tuple[str, str, str] = Depends(require_posting_session),
+    principal: tuple[str, str, str] = Depends(require_reporting_session),
 ) -> dict:
-    """Ask one of the agent's contacts a question about the task this run holds, from inside a running unattended agent session. `tried` says what the agent already tried and is required. The task then waits for the answer and this run yields: every further tool and model call of the run is refused. One open question per task (`409 question_limit_reached` past the per-task cap), the contact must be on the agent's contact list and still able to run the agent (`403 contact_not_allowed`), `409 ask_requires_task` without a held task, `409 task_not_running`, `403 agent_paused`, `422 question_required|tried_required|question_too_long|tried_too_long`. A repeat from the same run returns the same question with `replayed: true`. The contact sees the question and what was tried, and nothing else from the owner's data."""
+    """Ask the agent's owner or one of its contacts a question about the task this run holds, from inside a running unattended agent session. `tried` says what the agent already tried and is required. The task then waits for the answer and this run yields: every further tool and model call of the run is refused. One open question per task (`409 question_limit_reached` past the per-task cap), the contact must be the agent's owner, who is always askable, or on the agent's contact list and still able to run the agent (`403 contact_not_allowed`), `409 ask_requires_task` without a held task, `409 task_not_running`, `403 agent_paused`, `422 question_required|tried_required|question_too_long|tried_too_long`. A repeat from the same run returns the same question with `replayed: true`. The contact sees the question and what was tried, and nothing else from the owner's data."""
     session_id, caller_user_id, _email = principal
     run_id = _session_run(session_id)
     try:
@@ -106,7 +106,7 @@ def answer_agent_question(
     body: AnswerBody,
     user: dict = Depends(require_human_credential),
 ) -> dict:
-    """Answer a question an agent asked you. Only the person the question was addressed to can answer, with their own sign-in or personal access token; an agent's or sandbox's credential is refused and any other person gets `404 question_not_found`. The question's state decides: an open question takes the answer (`accepted`) and its task continues; an expired one keeps the answer and shows it to the owner without reopening the task (`late`); an answered one ignores a second answer (`ignored`, `reason: already_answered`). The answer is shared with the agent's owner."""
+    """Answer a question an agent asked you. Only the person the question was addressed to, or a person it was handed over to when it stayed unanswered (the agent's backup, then the owner's manager line), can answer, with their own sign-in or personal access token; an agent's or sandbox's credential is refused and any other person gets `404 question_not_found`. The first answer counts and is recorded with who gave it. The question's state decides: an open question takes the answer (`accepted`) and its task continues; an expired one keeps the answer and shows it to the owner without reopening the task (`late`); an answered one ignores a second answer (`ignored`, `reason: already_answered`). The answer is shared with the agent's owner."""
     try:
         return questions.answer_question(question_id, user["id"], body.text)
     except TaskRefusal as exc:

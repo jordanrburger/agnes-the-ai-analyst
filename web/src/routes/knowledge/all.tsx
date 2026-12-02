@@ -31,6 +31,7 @@ import type { Topic } from '../../features/knowledge/topics'
 import { useTopics } from '../../features/knowledge/useTopics'
 import { layerOf, reachesWord } from '../../features/knowledge/memoryGroups'
 import { learnedChecksOn } from '../../features/knowledge/learnedChecks'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 interface AllSearch {
   q?: string
@@ -48,7 +49,7 @@ export const Route = createFileRoute('/knowledge/all')({
 interface AllRow {
   sel: string
   href?: string
-  kind: 'Definition' | 'Decision' | 'Learned' | 'Data' | 'Document'
+  kind: 'Semantic layer' | 'Decision' | 'Company memory' | 'Data' | 'Document'
   kindLabel: string
   glyph: { kind: string; tone: string }
   title: string
@@ -60,7 +61,7 @@ interface AllRow {
   needsYou: boolean
 }
 
-const KIND_ORDER = ['Definition', 'Decision', 'Learned', 'Data', 'Document'] as const
+const KIND_ORDER = ['Semantic layer', 'Decision', 'Company memory', 'Data', 'Document'] as const
 
 const DATA_SECTIONS = new Set(['data_package', 'recipe'])
 
@@ -86,7 +87,7 @@ function useRows() {
       const info = kindInfo(d.kind)
       out.push({
         sel,
-        kind: 'Definition',
+        kind: 'Semantic layer',
         kindLabel: KIND_SINGULAR[d.kind],
         glyph: { kind: info.glyph, tone: info.tone },
         title: d.name,
@@ -119,8 +120,8 @@ function useRows() {
       const sel = topicItemKey.memory(m.item.id)
       out.push({
         sel,
-        kind: 'Learned',
-        kindLabel: 'Learned',
+        kind: 'Company memory',
+        kindLabel: 'Company memory',
         glyph: { kind: 'memory', tone: 'memory' },
         title: m.title,
         summary: m.statement,
@@ -199,8 +200,8 @@ const facetsFor = (checks: boolean): Facet<AllRow>[] => [
   { key: 'kind', label: 'Kind', values: (row) => [row.kind], order: [...KIND_ORDER] },
   {
     key: 'area',
-    label: 'Subject',
-    values: (row) => (row.href ? [] : [row.area ?? 'No subject yet']),
+    label: 'Domain',
+    values: (row) => (row.href ? [] : [row.area ?? 'No domain yet']),
   },
   {
     key: 'applies',
@@ -216,7 +217,7 @@ const facetsFor = (checks: boolean): Facet<AllRow>[] => [
 ]
 
 function AllRoute() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { rows, data, api, bootstrap } = useRows()
   const [selection, setSelection] = useState<FacetSelection>({})
@@ -287,7 +288,7 @@ function AllRoute() {
           empty: {
             title: 'Nothing here yet',
             message:
-              'Definitions, decisions, memory, data and documents show up here as your company adds them.',
+              'Semantic layer, decisions, company memory, data and documents show up here as your company adds them.',
           },
           failed: 'Brain could not load. Reload the page to try again.',
         },

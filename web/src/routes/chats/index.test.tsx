@@ -32,8 +32,6 @@ function chat(id: string, title: string, agent: string, pinned: boolean, updated
     updated_iso: updated,
     pinned,
     archived: false,
-    shared: false,
-    owned: true,
     status: 'all|active',
     search: `${title} ${agent}`.toLowerCase(),
     last_message_preview: '',
@@ -47,7 +45,7 @@ const OVERVIEW = {
     chat('c', 'Stale customer tables', 'Data catalog guide', true, OLD),
     chat('d', 'Glossary for churn', 'Data catalog guide', false, NOW),
   ],
-  counts: { all: 4, active: 4, archived: 0, pinned: 3, shared: 0 },
+  counts: { all: 4, active: 4, archived: 0, pinned: 3 },
   agent_options: [
     { key: 'agnes', label: 'Agnes', n: 1 },
     { key: 'data catalog guide', label: 'Data catalog guide', n: 3 },
@@ -138,4 +136,46 @@ describe('/chats ask', () => {
     expect(screen.queryByText('Stale customer tables')).toBeNull()
     expect(screen.queryByText('Glossary for churn')).toBeNull()
   }, 20_000)
+})
+
+describe('/chats bulk actions', () => {
+  it.each([
+    ['Archive', 'PUT', null],
+    ['Delete', 'DELETE', 'Delete 2'],
+  ])(
+    '%s on a selection with the home chat acts only on the ordinary chats',
+    async (action, method, confirm) => {
+      const rows = [
+        { ...chat('h', 'Chief of Staff', 'Agnes', true, NOW), home: true },
+        chat('b', 'Revenue by region', 'Agnes', true, NOW),
+        chat('d', 'Glossary for churn', 'Agnes', false, NOW),
+      ]
+      const calls: string[] = []
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = new Request(input, init)
+        const path = new URL(req.url).pathname
+        if (req.method !== 'GET') calls.push(`${req.method} ${path}`)
+        return path === '/api/chat/overview'
+          ? json({ ...OVERVIEW, rows, counts: { all: 3, active: 3, archived: 0, pinned: 2 } })
+          : json({})
+      })
+      mount()
+      await screen.findByText('Glossary for churn', undefined, { timeout: 10_000 })
+      for (const title of ['Chief of Staff', 'Revenue by region', 'Glossary for churn']) {
+        fireEvent.click(screen.getByRole('checkbox', { name: `Select ${title}` }))
+      }
+      const bar = screen.getByRole('group', { name: 'Actions for selected chats' })
+      fireEvent.click(within(bar).getByRole('button', { name: action }))
+      if (confirm) fireEvent.click(await screen.findByRole('button', { name: confirm }))
+
+      const acted = () => calls.filter((c) => c.startsWith(method)).sort()
+      await waitFor(() => expect(acted()).toHaveLength(2))
+      const suffix = method === 'PUT' ? 'archived' : 'permanent'
+      expect(acted()).toEqual(
+        ['b', 'd'].map((id) => `${method} /api/chat/sessions/${id}/${suffix}`),
+      )
+      expect(calls.some((c) => c.includes('/sessions/h/'))).toBe(false)
+    },
+    20_000,
+  )
 })

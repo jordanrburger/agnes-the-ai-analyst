@@ -41,6 +41,9 @@
         --ds-ai-violet: var(--ln-violet);
         --ds-ai-gradient: linear-gradient(95deg, var(--ln-blue) 0%, color-mix(in oklch, var(--ln-blue), var(--ln-violet)) 55%, var(--ln-violet) 100%);
         --ds-glow: 0 18px 48px -12px color-mix(in srgb, var(--ln-blue) 35%, transparent);
+        --ai-light-a: var(--ln-blue);
+        --ai-light-b: var(--ln-violet);
+        --ai-light-c: color-mix(in oklch, var(--ln-blue) 55%, var(--ln-violet));
     }
     :root[data-look="next"][data-palette="next"][data-theme="dark"] {
         --ln-blue: color-mix(in oklch, {{ accent.primary }} 72%, white);
@@ -50,6 +53,12 @@
         --ln-blue-line: color-mix(in srgb, var(--ln-blue) 35%, transparent);
         --ds-primary: var(--ln-blue);
         --ds-glow: 0 18px 56px -12px color-mix(in srgb, var(--ln-blue) 45%, transparent);
+        --ds-ai-blue: var(--ln-blue);
+        --ds-ai-violet: var(--ln-violet);
+        --ds-ai-gradient: linear-gradient(95deg, var(--ln-blue) 0%, color-mix(in oklch, var(--ln-blue), var(--ln-violet)) 55%, var(--ln-violet) 100%);
+        --ai-light-a: var(--ln-blue);
+        --ai-light-b: var(--ln-violet);
+        --ai-light-c: color-mix(in oklch, var(--ln-blue) 55%, var(--ln-violet));
     }
 </style>
 {% endif %}

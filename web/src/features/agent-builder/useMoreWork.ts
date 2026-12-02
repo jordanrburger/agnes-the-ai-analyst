@@ -14,6 +14,7 @@ import {
   type PolicyView,
 } from './actionPolicyModel'
 import { errorCode, type FailedSection } from './autonomyModel'
+import { fetchAgentDetail } from '../agents-list/agentQueries'
 import { moreApi } from './moreApi'
 import { voiceBody, voiceError, voiceFormOf, voicePending, type VoiceForm } from './voiceModel'
 
@@ -88,13 +89,18 @@ function useVoice(client: ReturnType<typeof moreApi>, agentId: string, enabled: 
   }
 }
 
-function useActionPolicy(client: ReturnType<typeof moreApi>, agentId: string, enabled: boolean) {
+function useActionPolicy(
+  api: ApiClient,
+  client: ReturnType<typeof moreApi>,
+  agentId: string,
+  enabled: boolean,
+) {
   const queryClient = useQueryClient()
   const loaded = useQuery({
     queryKey: moreKey(agentId, 'action-policy'),
     queryFn: async () => {
       const [agent, tools] = await Promise.all([
-        client.agentRaw(agentId),
+        fetchAgentDetail(queryClient, api, agentId),
         client.actionTools(agentId),
       ])
       return { policy: parsePolicy(isRecord(agent) ? agent.action_policy : null), tools }
@@ -162,6 +168,7 @@ function useActionPolicy(client: ReturnType<typeof moreApi>, agentId: string, en
     loadError: loaded.error ? policyError(loaded.error) : '',
     loading: enabled && loaded.isPending,
     dirty,
+    saved,
     busy,
     error,
     warnings,
@@ -184,7 +191,7 @@ export function useMoreWork(api: ApiClient, agentId: string | null, voiceOn: boo
   const client = useMemo(() => moreApi(api), [api])
   const id = agentId ?? ''
   const voice = useVoice(client, id, !!agentId && voiceOn)
-  const policy = useActionPolicy(client, id, !!agentId)
+  const policy = useActionPolicy(api, client, id, !!agentId)
   const pending: FailedSection[] = [
     ...(policy.dirty ? [{ key: 'actionpolicy', title: 'Action policy' }] : []),
     ...(voice.dirty ? [{ key: 'voice', title: 'Calls' }] : []),

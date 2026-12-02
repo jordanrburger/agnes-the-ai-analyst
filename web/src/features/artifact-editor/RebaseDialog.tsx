@@ -134,7 +134,7 @@ export function RebaseDialog({
         continuePublishing: choice.continuePublishing,
       }),
     onError: () => setConfirmSwitch(false),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
 
   const finish = (choice: { markdown?: string; title?: string }, continuePublishing: boolean) =>
@@ -158,10 +158,10 @@ export function RebaseDialog({
     ? 'The version you started from was deleted'
     : 'A newer version exists'
   const lead = baseDeleted
-    ? `Your working copy was taken from a version that no longer exists. Version ${version ?? '…'} is the newest. Your text is kept as it is until you choose.`
+    ? `Your unpublished changes started from a version that no longer exists. Version ${version ?? '…'} is the newest. Your text is kept as it is until you choose.`
     : reason === 'publish'
       ? `Version ${version ?? '…'} was published while you were editing, so yours cannot go on top of it yet. Your text is kept as it is until you choose.`
-      : `Version ${version ?? '…'} was published after you started this working copy. Your text is kept as it is until you choose.`
+      : `Version ${version ?? '…'} was published after you started these changes. Your text is kept as it is until you choose.`
 
   if (view === 'parts' && analysis && !analysis.large) {
     return (
@@ -169,7 +169,7 @@ export function RebaseDialog({
         open
         size="large"
         title="Take parts of the newest version"
-        body="For each change, pick the text to use. The result replaces your working copy text, and you can keep editing it before you publish."
+        body="For each change, pick the text to use. The result replaces your unpublished text, and you can keep editing it before you publish."
         onDismiss={dismiss}
         error={
           rebase.isError && !moved && !stale && !busy
@@ -246,15 +246,7 @@ export function RebaseDialog({
             : undefined
         }
         actions={
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 8,
-              justifyContent: 'flex-end',
-              width: '100%',
-            }}
-          >
+          <div className="tw:flex tw:flex-wrap tw:gap-2 tw:justify-end tw:w-full">
             <Button type="button" variant="invisible" disabled={rebase.isPending} onClick={onClose}>
               Decide later
             </Button>
@@ -335,7 +327,7 @@ export function RebaseDialog({
         )}
         {analysis && !analysis.large && (
           <>
-            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div className="tw:flex tw:gap-4 tw:items-center tw:flex-wrap">
               <Segmented
                 type="single"
                 size="small"
@@ -351,7 +343,7 @@ export function RebaseDialog({
                 <Segmented.Item value="code">Code</Segmented.Item>
               </Segmented>
               <span style={{ fontSize: 13, color: 'var(--ds-text-secondary)' }}>
-                Your copy compared with version {version}
+                Your unpublished changes compared with version {version}
               </span>
               <ButtonInline
                 color="muted"
@@ -361,7 +353,9 @@ export function RebaseDialog({
               </ButtonInline>
             </div>
             {analysis.changes.length === 0 ? (
-              <Note tone="neutral">Your copy and version {version} read the same.</Note>
+              <Note tone="neutral">
+                Your unpublished changes and version {version} read the same.
+              </Note>
             ) : view === 'code' || !analysis.rows ? (
               <CodeDiff hunks={analysis.hunks} />
             ) : (
@@ -373,7 +367,7 @@ export function RebaseDialog({
       <ConfirmAction
         open={confirmSwitch}
         title="Switch to the new version?"
-        body={`Your changes in this working copy are discarded and replaced by version ${version ?? ''}. Published versions are not affected.`}
+        body={`Your unpublished changes are discarded and replaced by version ${version ?? ''}. Published versions are not affected.`}
         confirmLabel="Discard mine and switch"
         busyLabel="Switching…"
         busy={rebase.isPending}
@@ -403,7 +397,7 @@ function Moved({
   onReload: () => void
 }) {
   const heading = {
-    stale: 'This working copy changed meanwhile',
+    stale: 'The unpublished text changed meanwhile',
     moved: 'Another version was just published',
     busy: 'Someone is publishing right now',
   }[kind]

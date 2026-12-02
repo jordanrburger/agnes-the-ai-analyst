@@ -60,9 +60,12 @@ def _service_account(user_id: str) -> bool:
     if not user_id:
         return False
     from src.repositories import users_repo
+    from src.request_memo import memoized_read
     from src.service_accounts import is_service_account
 
-    return is_service_account(users_repo().get_by_id(str(user_id)))
+    key = str(user_id)
+    repo = users_repo()
+    return is_service_account(memoized_read(("user_row", key), lambda: repo.get_by_id(key), tables=("users",), on=repo))
 
 
 def audience_decision(user_id: str) -> tuple[bool, str | None]:

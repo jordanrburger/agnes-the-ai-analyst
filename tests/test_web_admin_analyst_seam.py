@@ -155,7 +155,13 @@ class TestNoDeadEnds:
         c = seeded_app["client"]
         error = page_refusal(c, "/catalog/p/seam-locked", headers=_auth(seeded_app["analyst_token"]))
         assert error is not None and error["code"] == 403
-        assert error["reason"] == {"kind": "not_shared", "object_kind": "data package", "name": "seam-locked"}
+        assert error["reason"] == {
+            "kind": "not_shared",
+            "object_kind": "data package",
+            "name": "seam-locked",
+            "request_destination": None,
+            "request": None,
+        }
         assert error["debug"] is None, "the machine token must not ship"
 
     def test_the_same_door_opens_for_a_memory_domain(self, seeded_app) -> None:
@@ -173,7 +179,13 @@ class TestNoDeadEnds:
             seeded_app["client"], "/memory/d/seam-locked-domain", headers=_auth(seeded_app["analyst_token"])
         )
         assert error is not None and error["code"] == 403
-        assert error["reason"] == {"kind": "not_shared", "object_kind": "memory domain", "name": "seam-locked-domain"}
+        assert error["reason"] == {
+            "kind": "not_shared",
+            "object_kind": "memory domain",
+            "name": "seam-locked-domain",
+            "request_destination": None,
+            "request": None,
+        }
         assert error["debug"] is None, "the machine token must not ship"
         api = seeded_app["client"].get(
             "/api/memory/domains/seam-locked-domain", headers=_auth(seeded_app["analyst_token"])
@@ -197,7 +209,13 @@ class TestNoDeadEnds:
             seeded_app["client"], "/apps/detail/seam-locked-app", headers=_auth(seeded_app["analyst_token"])
         )
         assert error is not None and error["code"] == 403
-        assert error["reason"] == {"kind": "not_shared", "object_kind": "data app", "name": "seam-locked-app"}
+        assert error["reason"] == {
+            "kind": "not_shared",
+            "object_kind": "data app",
+            "name": "seam-locked-app",
+            "request_destination": None,
+            "request": None,
+        }
 
     def test_a_draft_package_is_not_reachable_by_its_slug(self, seeded_app) -> None:
         """Draft means hidden from every member-facing list. The detail route

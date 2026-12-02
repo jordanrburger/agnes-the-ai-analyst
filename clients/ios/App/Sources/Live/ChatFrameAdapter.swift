@@ -11,6 +11,8 @@ enum TransportSignal: Equatable, Sendable {
   case cancelResult(outcome: String?)
   case cancelled
   case questionAnswerRefused(requestID: String, reason: String?)
+  case sessionRefused(kind: String, message: String?, clientMsgID: String?, persisted: Bool)
+  case activity(kind: String, tool: String?)
 }
 
 enum ChatFrameOutput: Equatable, Sendable {
@@ -21,6 +23,9 @@ enum ChatFrameOutput: Equatable, Sendable {
 struct ChatFrameAdapter: Equatable, Sendable {
   private static let cardRequestTypes: Set<String> = ["approval_request", "question_request"]
   private static let cardResolutionTypes: Set<String> = ["approval_resolved", "question_resolved"]
+  static let sessionRefusalKinds: Set<String> = [
+    "session_runtime_unavailable", "session_plugins_changed", "session_awaiting_import", "computer_start_failed",
+  ]
 
   private(set) var lastSeq = 0
   private(set) var turnID: String?
@@ -52,7 +57,13 @@ struct ChatFrameAdapter: Equatable, Sendable {
       return [event(.textDelta(text), ["type": .string("TEXT_MESSAGE_CONTENT"), "delta": .string(text)])]
     case "assistant_message":
       let content = frame["content"]?.stringValue ?? ""
-      return [event(.textEnd(content), ["type": .string("TEXT_MESSAGE_END"), "content": .string(content)])]
+      var raw: [String: JSONValue] = ["type": .string("TEXT_MESSAGE_END"), "content": .string(content)]
+      if let sources = frame["sources"], !sources.isNull { raw["sources"] = sources }
+      if let artifacts = frame["artifacts"], !artifacts.isNull { raw["artifacts"] = artifacts }
+      return [event(.textEnd(content), raw)]
+    case "activity":
+      guard let kind = frame["kind"]?.stringValue, !kind.isEmpty else { return [] }
+      return [.signal(.activity(kind: kind, tool: frame["tool"]?.stringValue))]
     case "tool_call":
       let name = frame["tool"]?.stringValue ?? "tool"
       let args = frame["args"]
@@ -117,7 +128,7 @@ struct ChatFrameAdapter: Equatable, Sendable {
       return [.signal(.fullRefresh)]
     case "cancel_result":
       return [.signal(.cancelResult(outcome: frame["outcome"]?.stringValue))]
-    case "question_answer_refused":
+    case "question_answer_refused", "approval_decision_refused":
       guard let requestID = frame["request_id"]?.stringValue, !requestID.isEmpty else { return [] }
       return [.signal(.questionAnswerRefused(requestID: requestID, reason: frame["reason"]?.stringValue))]
     default:
@@ -141,6 +152,12 @@ struct ChatFrameAdapter: Equatable, Sendable {
     let code = frame["code"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? frame["kind"]?.stringValue
     let message = frame["message"]?.stringValue ?? code ?? "error"
     let clientMsgID = frame["client_msg_id"]?.stringValue
+    if let code, Self.sessionRefusalKinds.contains(code) {
+      let text = frame["message"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+      return .signal(
+        .sessionRefused(
+          kind: code, message: text, clientMsgID: clientMsgID, persisted: frame["persisted"]?.boolValue ?? false))
+    }
     if let persisted = frame["persisted"]?.boolValue, clientMsgID != nil || !persisted {
       return .signal(
         .submissionRefused(

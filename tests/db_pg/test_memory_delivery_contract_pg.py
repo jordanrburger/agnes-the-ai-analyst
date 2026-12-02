@@ -26,7 +26,6 @@ def test_an_approved_item_reaches_every_consumer_with_no_vote_and_no_required_fl
     for consumer, text in texts.items():
         assert STATEMENT in text, consumer
     assert f"_Memory item {item_id}, revision 1_" in texts["sandbox"]
-    assert f"_Memory item {item_id}, revision 1_" in texts["engine"]
     assert f"_Memory item {item_id}, revision 1_" in texts["domains"]
     bundle = world.client.get("/api/memory/bundle", headers=world.headers("fin1")).json()
     assert bundle["mandatory"] == []

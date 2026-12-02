@@ -27,7 +27,14 @@ nothing. Choose the mode in **data_app_autoscaling_mode**:
   `app_failed_to_start` or `app_not_serving`, and the notification says the
   size was put back. If restoring the size fails too, the reason is
   `rollback_failed` and the App needs a person to look at it. When the runner
-  cannot be reached for the whole 90 seconds, the new size is kept.
+  cannot be reached for the whole 90 seconds, or the App does not report ready
+  in time, the new size is kept, the reason
+  is `resize_unverified_runner_unreachable` and the notification says the check
+  could not be made. A later run asks the runner again, also for an App that has since been marked
+  as failed, and only in `auto` mode: if the App answers the
+  decision is closed as `resize_verified`, if it does not answer the old size is
+  put back, and if you changed the size in the meantime nothing is touched
+  (`resize_superseded`).
 
 It runs once a day by default. Change **data_app_autoscaling_interval_minutes**
 (5 to 1440) to run it more often. **data_app_autoscaling_cooldown_minutes**
@@ -45,7 +52,8 @@ An App's owner or an Admin sets its criticality, 1 to 3, in the App's settings
 | 2 | after two runs in a row | medium |
 | 3 (default) | after three runs in a row | small |
 
-An App that runs out of memory is grown at once, whatever its criticality, as
+An App that runs out of memory, or whose process was killed inside the running
+container (its log says `terminated by SIGKILL`), is grown at once, whatever its criticality, as
 far as its largest size allows. An App that keeps far below its memory and CPU
 limits is made one step smaller in `auto` mode. A crash that is not about
 resources is reported to you and the size stays as it is. An App with a custom

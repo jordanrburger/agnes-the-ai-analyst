@@ -22,14 +22,21 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
-from src.agent_runs import UNATTENDED_TRIGGER_KINDS
+from app.version import APP_VERSION
 from src.models.agents import Agent
 from src.models.rbac import User
 from src.models.session_facets import SessionFacet
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
-from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, not_private_sql
+from src.repositories.session_taxonomy_pg import (
+    CURRENT_SIGNAL_SQL,
+    not_private_only_sql,
+    not_private_sql,
+    started_by_sql,
+)
+from src.session_analysis.reconcile import RECONCILE_VERSION
 from src.session_analysis.record import MULTI_TURN_MIN_TURNS
+from src.session_telemetry.clients import STORED_CLIENTS
 
 _DELETE_CHUNK = 1000
 
@@ -38,6 +45,11 @@ MAX_PAGE = 500
 
 
 _FEEDBACK_SIGNAL_SOURCES = frozenset({"explicit_feedback", "external_outcome"})
+
+
+def _verdict_provenance() -> dict[str, Any]:
+    return {"reconcile_version": RECONCILE_VERSION, "agnes_release": APP_VERSION}
+
 
 UNPLACED = "__unplaced__"
 
@@ -86,19 +98,6 @@ _ORPHANED_ANALYST_THREADS = sa.text(
 
 def _not_private() -> Any:
     return sa.text(not_private_sql(SessionFacet.__tablename__))
-
-
-def started_by_sql(facet: str) -> str:
-    unattended = ", ".join(f"'{kind}'" for kind in sorted(UNATTENDED_TRIGGER_KINDS))
-    return (
-        f"CASE WHEN {facet}.source <> 'chat' THEN 'person' ELSE coalesce("
-        "(SELECT CASE WHEN bool_or(r.trigger_kind IN ('chat', 'manual')) THEN 'person' "
-        f"WHEN bool_or(r.trigger_kind IN ({unattended})) THEN 'automated' "
-        "WHEN bool_or(r.trigger_kind = 'api') THEN 'api' END "
-        f"FROM agent_runs r WHERE r.session_id = {facet}.thread_id), "
-        f"(SELECT 'automated' FROM chat_sessions s WHERE s.id = {facet}.thread_id "
-        "AND s.delegated_from IS NOT NULL), 'person') END"
-    )
 
 
 def _started_by() -> Any:
@@ -212,7 +211,7 @@ class SessionFacetsPgRepository:
         ``conversation_end`` moving backwards, which no supported path does.
         """
         table = SessionFacet.__table__
-        insert = pg_insert(table).values(**row)
+        insert = pg_insert(table).values(**{**row, **_verdict_provenance()})
 
         # The VERDICT and the FACETS have different freshness clocks, and this
         # is the verdict's.
@@ -259,11 +258,19 @@ class SessionFacetsPgRepository:
             # a refused write still lower the row's recorded feedback version,
             # and the next equally-stale write would then compare as fresh.
             "feedback_seen_at",
+            "reconcile_version",
+            "agnes_release",
+        )
+        keeps_stored_brain_use = sa.and_(
+            sa.func.coalesce(sa.func.json_typeof(insert.excluded.brain_definitions), "null") != "array",
+            insert.excluded.conversation_end == table.c.conversation_end,
         )
         update_cols = {
             c.name: (
                 sa.case((keeps_stored_verdict, table.c[c.name]), else_=insert.excluded[c.name])
                 if c.name in verdict_cols
+                else sa.case((keeps_stored_brain_use, table.c[c.name]), else_=insert.excluded[c.name])
+                if c.name == "brain_definitions"
                 else insert.excluded[c.name]
             )
             for c in table.columns
@@ -395,6 +402,7 @@ class SessionFacetsPgRepository:
                 # The feedback version this verdict was computed from — what
                 # later writers order themselves against.
                 feedback_seen_at=feedback_seen_at,
+                **_verdict_provenance(),
             )
             .returning(table.c.thread_id)
         )
@@ -453,6 +461,18 @@ class SessionFacetsPgRepository:
         stmt = sa.select(table).where(sa.and_(table.c.source == source, table.c.thread_id.in_(list(thread_ids))))
         with self._engine.connect() as conn:
             return {r.thread_id: dict(r._mapping) for r in conn.execute(stmt)}
+
+    def final_answers(self, thread_ids: list[str], *, chars: int) -> dict[str, str]:
+        wanted = list(dict.fromkeys(t for t in thread_ids if t))
+        if not wanted:
+            return {}
+        stmt = sa.text(
+            "SELECT ids.sid, LEFT(m.content, :chars) FROM unnest(CAST(:ids AS text[])) AS ids(sid) "
+            "JOIN LATERAL (SELECT content FROM chat_messages WHERE session_id = ids.sid AND role = 'assistant' "
+            "AND content IS NOT NULL AND TRIM(content) <> '' ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
+        )
+        with self._engine.connect() as conn:
+            return {sid: text or "" for sid, text in conn.execute(stmt, {"ids": wanted, "chars": int(chars)})}
 
     def get_cache_keys(self, source: str, thread_ids: list[str]) -> dict[str, tuple[datetime | None, int | None]]:
         """``{thread_id: (conversation_end, prompt_version)}`` for the given threads of one corpus.
@@ -642,6 +662,34 @@ class SessionFacetsPgRepository:
                 ],
             }
 
+    def brain_use(
+        self,
+        since: datetime | None,
+        source: str | None,
+        *,
+        started_by: str | None = None,
+        user_id: str | None = None,
+        agent_id: str | None = None,
+    ) -> dict[str, Any]:
+        from src.session_analysis.brain_use import summarise
+
+        table = SessionFacet.__table__
+        stmt = sa.select(table.c.brain_definitions, table.c.task_succeeded, table.c.user_sentiment).where(
+            _not_private(),
+            table.c.is_probe.is_(False),
+            table.c.correct_refusal.isnot(True),
+            sa.func.json_typeof(table.c.brain_definitions) == "array",
+            *_audience_terms(started_by, user_id, agent_id),
+        )
+        if since is not None:
+            stmt = stmt.where(table.c.conversation_start >= since)
+        if source:
+            stmt = stmt.where(table.c.source == source)
+        with self._engine.connect() as conn:
+            return summarise(
+                (row.brain_definitions, row.task_succeeded, row.user_sentiment) for row in conn.execute(stmt)
+            )
+
     def audience(
         self,
         since: datetime | None,
@@ -701,6 +749,67 @@ class SessionFacetsPgRepository:
                     }
                     for r in conn.execute(by_agent)
                 ],
+            }
+
+    def _history_terms(self, since: datetime | None, until: datetime) -> list[Any]:
+        table = SessionFacet.__table__
+        terms = [
+            table.c.conversation_start.isnot(None),
+            table.c.conversation_start < until,
+            table.c.is_probe.is_(False),
+            table.c.correct_refusal.isnot(True),
+            _not_private(),
+        ]
+        if since is not None:
+            terms.append(table.c.conversation_start >= since)
+        return terms
+
+    def first_conversation_start(self) -> datetime | None:
+        table = SessionFacet.__table__
+        stmt = sa.select(sa.func.min(table.c.conversation_start)).where(
+            table.c.conversation_start.isnot(None),
+            table.c.is_probe.is_(False),
+            table.c.correct_refusal.isnot(True),
+            _not_private(),
+        )
+        with self._engine.connect() as conn:
+            return conn.execute(stmt).scalar()
+
+    def adoption(self, *, since: datetime | None, until: datetime) -> dict[str, int]:
+        table = SessionFacet.__table__
+        stmt = sa.select(
+            sa.func.count().label("conversations"),
+            sa.func.count(sa.distinct(table.c.user_id)).label("people"),
+            sa.func.count().filter(table.c.task_succeeded.is_(True)).label("succeeded"),
+        ).where(*self._history_terms(since, until))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).one()
+        return {"conversations": int(row.conversations), "people": int(row.people), "succeeded": int(row.succeeded)}
+
+    def weekly_history(self, *, since: datetime, until: datetime) -> dict[int, dict[str, int]]:
+        table = SessionFacet.__table__
+        bucket = sa.cast(
+            sa.func.floor(sa.extract("epoch", table.c.conversation_start - sa.literal(since)) / 604800),
+            sa.Integer,
+        ).label("bucket")
+        stmt = (
+            sa.select(
+                bucket,
+                sa.func.count().label("conversations"),
+                sa.func.count(sa.distinct(table.c.user_id)).label("people"),
+                sa.func.count().filter(table.c.task_succeeded.is_(True)).label("succeeded"),
+            )
+            .where(*self._history_terms(since, until))
+            .group_by(bucket)
+        )
+        with self._engine.connect() as conn:
+            return {
+                int(r.bucket): {
+                    "conversations": int(r.conversations),
+                    "people": int(r.people),
+                    "succeeded": int(r.succeeded),
+                }
+                for r in conn.execute(stmt)
             }
 
     def daily_trend(
@@ -977,6 +1086,7 @@ class SessionFacetsPgRepository:
         signal: str | None = None,
         memory_reached: bool = False,
         correct_refusal: bool | None = None,
+        include_held: bool = False,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -984,7 +1094,9 @@ class SessionFacetsPgRepository:
         rows is worse than one with no count at all.
         """
         table = SessionFacet.__table__
-        terms: list[Any] = [_not_private()]
+        terms: list[Any] = [
+            sa.text(not_private_only_sql(SessionFacet.__tablename__)) if include_held else _not_private()
+        ]
         if thread_id:
             terms.append(table.c.thread_id == thread_id)
         terms.extend(_audience_terms(started_by, user_id, agent_id))
@@ -1063,6 +1175,7 @@ class SessionFacetsPgRepository:
         signal: str | None = None,
         memory_reached: bool = False,
         correct_refusal: bool | None = None,
+        include_held: bool = False,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -1099,6 +1212,7 @@ class SessionFacetsPgRepository:
             signal=signal,
             memory_reached=memory_reached,
             correct_refusal=correct_refusal,
+            include_held=include_held,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -1268,6 +1382,39 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
+    def data_gap_candidates(self, since: datetime) -> list[dict[str, Any]]:
+        facet = SessionFacet.__tablename__
+        ended = sa.func.coalesce(SessionFacet.conversation_end, SessionFacet.conversation_start).label("ended_at")
+        private = sa.literal_column(f"NOT ({not_private_sql(facet)})")
+        client = sa.literal_column(
+            f"(SELECT cs.client FROM client_sessions cs WHERE {facet}.source = 'analyst' "
+            f"AND cs.client_session_id = {facet}.thread_id ORDER BY cs.first_received_at, cs.id LIMIT 1)"
+        )
+        stmt = (
+            sa.select(
+                SessionFacet.source,
+                SessionFacet.thread_id,
+                SessionFacet.user_id,
+                ended,
+                private.label("private"),
+                _started_by().label("started_by"),
+                client.label("client"),
+                sa.case((private, None), else_=SessionFacet.task_label).label("task_label"),
+                sa.case((private, None), else_=SessionFacet.task_summary).label("task_summary"),
+                SessionFacet.tools_used,
+                SessionFacet.tool_error_count_by_name,
+                SessionFacet.failure_signatures,
+                sa.exists(sa.select(User.id).where(User.id == SessionFacet.user_id)).label("known_user"),
+            )
+            .where(SessionFacet.failure_type == "capability_gap")
+            .where(SessionFacet.task_succeeded.is_(False))
+            .where(SessionFacet.correct_refusal.isnot(True))
+            .where(ended >= since)
+            .order_by(ended, SessionFacet.source, SessionFacet.thread_id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
     def rows_without_failure_signatures(
         self, source: str, after: tuple[datetime, str] | None, limit: int
     ) -> list[dict[str, Any]]:
@@ -1345,7 +1492,7 @@ class SessionFacetsPgRepository:
             )
 
     def orphaned_analyst_threads(self, *, before: datetime, limit: int, after: str = "") -> list[str]:
-        params = {"before": before, "limit": limit, "after": after, "clients": ["claude_code", "codex"]}
+        params = {"before": before, "limit": limit, "after": after, "clients": list(STORED_CLIENTS)}
         with self._engine.connect() as conn:
             return list(conn.execute(_ORPHANED_ANALYST_THREADS, params).scalars())
 

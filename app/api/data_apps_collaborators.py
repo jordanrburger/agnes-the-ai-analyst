@@ -11,6 +11,7 @@ from app.api.data_apps import (
     _require_app_editor,
 )
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
+from app.auth.group_sources import group_labels
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import log_safe
 from src.data_apps.identity import service_account_of, viewer_mode
@@ -35,6 +36,7 @@ class CollaboratorOut(BaseModel):
     id: str
     email: str | None = None
     name: str | None = None
+    label: str | None = None
     role: str
     granted_by: str
     granted_at: str | None = None
@@ -78,9 +80,11 @@ def _serialize(rows: list[dict]) -> list[dict]:
         if r["principal_type"] == "user":
             u = users.get(r["principal_id"], {})
             email, name = u.get("email"), u.get("name")
+            label = name
         else:
             g = user_groups_repo().get(r["principal_id"]) or {}
             email, name = None, g.get("name")
+            label = group_labels.group_label(g) or None
         granted_at = r.get("granted_at")
         out.append(
             {
@@ -88,6 +92,7 @@ def _serialize(rows: list[dict]) -> list[dict]:
                 "id": r["principal_id"],
                 "email": email,
                 "name": name,
+                "label": label,
                 "role": r["role"],
                 "granted_by": r["granted_by"],
                 "granted_at": granted_at.isoformat() if granted_at is not None else None,

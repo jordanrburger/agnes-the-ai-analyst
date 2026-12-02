@@ -165,7 +165,8 @@ class TestRuleThreeDestinationsAreReal:
                 # React route reads them in `validateSearch` as `raw.<param>`.
                 pattern = rf"\braw\.{re.escape(param)}\b" if spa else rf"\b{re.escape(param)}\s*[:=]"
                 reads_list_search = spa and param in LIST_SEARCH_PARAMS and "listSearch(raw)" in handler
-                if not reads_list_search and not re.search(pattern, handler):
+                reads_url_tabs = spa and re.search(rf"source=\{{\{{\s*param:\s*'{re.escape(param)}'\s*\}}\}}", handler)
+                if not reads_list_search and not reads_url_tabs and not re.search(pattern, handler):
                     unread.append((href, param))
         assert not unread, f"signal href(s) passing a filter the destination ignores: {unread}"
 

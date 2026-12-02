@@ -19,6 +19,7 @@ deliberately outside the ingest transaction.
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 
 import sqlalchemy as sa
 from sqlalchemy import Date, DateTime, ForeignKey, String, Text
@@ -143,6 +144,7 @@ class Claim(Base):
         sa.Index("idx_claims_fact_id", "fact_id"),
         sa.Index("idx_claims_edge_id", "edge_id"),
         sa.Index("idx_claims_corpus_file_id", "corpus_file_id"),
+        sa.Index("idx_claims_file_corpus", "corpus_file_id", "corpus_id"),
         sa.Index("idx_claims_corpus_audience", "corpus_id", "audience"),
         # Functional unique index — Postgres cannot express COALESCE in a
         # plain UNIQUE table constraint (spec §3); backs §7.2's union-mode
@@ -177,6 +179,49 @@ class Claim(Base):
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=sa.text("now()"), nullable=True
     )
+
+
+class ClaimValue(Base):
+    __tablename__ = "claim_values"
+    __table_args__ = (
+        sa.Index(
+            "ix_claim_values_num",
+            "key",
+            "num",
+            postgresql_include=["claim_id"],
+            postgresql_where=sa.text("num IS NOT NULL"),
+        ),
+        sa.Index(
+            "ix_claim_values_day",
+            "key",
+            "day",
+            postgresql_include=["claim_id"],
+            postgresql_where=sa.text("day IS NOT NULL"),
+        ),
+        sa.Index(
+            "ix_claim_values_at",
+            "key",
+            "at",
+            postgresql_include=["claim_id"],
+            postgresql_where=sa.text("at IS NOT NULL"),
+        ),
+        sa.Index(
+            "ix_claim_values_item",
+            "key",
+            "item",
+            postgresql_include=["claim_id"],
+            postgresql_where=sa.text("item IS NOT NULL"),
+        ),
+    )
+
+    claim_id: Mapped[str] = mapped_column(String, ForeignKey("claims.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    ord: Mapped[int] = mapped_column(sa.SmallInteger, primary_key=True)
+    num: Mapped[Decimal | None] = mapped_column(sa.Numeric, nullable=True)
+    day: Mapped[date | None] = mapped_column(Date, nullable=True)
+    at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    unit: Mapped[str | None] = mapped_column(Text, nullable=True)
+    item: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Correction(Base):

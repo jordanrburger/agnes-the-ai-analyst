@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Optional
 
 import typer
 
@@ -80,7 +79,7 @@ def _fail(resp) -> None:
 
 @admin_connection_app.command("list")
 def list_connections(
-    source_type: Optional[str] = typer.Option(None, "--source-type", help="Filter by source type (e.g. keboola)"),
+    source_type: str | None = typer.Option(None, "--source-type", help="Filter by source type (e.g. keboola)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List named source connections."""
@@ -137,9 +136,9 @@ def _spec_help(source_type: str) -> str:
 
 def _resolve_add_config(
     source_type: str,
-    config: Optional[str],
-    config_file: Optional[str],
-    stack_url: Optional[str],
+    config: str | None,
+    config_file: str | None,
+    stack_url: str | None,
 ) -> dict:
     """Build and locally pre-validate the ``config`` an ``add`` will POST.
 
@@ -252,7 +251,7 @@ def _warn_if_unreachable_without_default(source_type: str, default: bool) -> Non
     typer.echo("  Pass --default to make it the one this instance uses.", err=True)
 
 
-def _read_add_credential(token_file: Optional[str], token_env: Optional[str]) -> Optional[str]:
+def _read_add_credential(token_file: str | None, token_env: str | None) -> str | None:
     """The storage credential for ``add``, from a file or a named env var.
 
     Never from argv — that is the whole point (security playbook §7). The
@@ -288,7 +287,7 @@ def _read_add_credential(token_file: Optional[str], token_env: Optional[str]) ->
 
 @admin_connection_app.command("specs")
 def list_specs(
-    source_type: Optional[str] = typer.Option(None, "--source-type", help="Show only this source type"),
+    source_type: str | None = typer.Option(None, "--source-type", help="Show only this source type"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show what each source type's --config needs.
@@ -328,31 +327,31 @@ def add_connection(
     source_type: str = typer.Option(
         "keboola", "--source-type", help="Source type (see `agnes admin connection specs`)"
     ),
-    config: Optional[str] = typer.Option(
+    config: str | None = typer.Option(
         None,
         "--config",
         help="Connection config as a JSON object — the shape this source type's spec requires "
         "(`agnes admin connection specs --source-type <type>`)",
     ),
-    config_file: Optional[str] = typer.Option(
+    config_file: str | None = typer.Option(
         None, "--config-file", help="Read the JSON config from this file ('-' = stdin)"
     ),
-    stack_url: Optional[str] = typer.Option(
+    stack_url: str | None = typer.Option(
         None, "--stack-url", help="Keboola shorthand for --config '{\"stack_url\": ...}'"
     ),
-    token_file: Optional[str] = typer.Option(
+    token_file: str | None = typer.Option(
         None,
         "--token-file",
         help="Read the connection's storage credential from this file ('-' = stdin) "
         "and store it. The PATH is on argv; the secret never is",
     ),
-    token_env: Optional[str] = typer.Option(
+    token_env: str | None = typer.Option(
         None,
         "--token-env",
         help="NAME of an environment variable holding the connection's storage "
         "credential (e.g. --token-env KBC_TOKEN). The NAME is on argv; the value never is",
     ),
-    token: Optional[str] = typer.Option(
+    token: str | None = typer.Option(
         None,
         "--token",
         hidden=True,
@@ -502,7 +501,11 @@ def rename_connection(
     resp = api_put(f"/api/admin/source-connections/{connection_id}", json={"name": name})
     if resp.status_code != 200:
         _fail(resp)
-    typer.echo(f"Renamed connection {connection_id} to {name!r}")
+    saved = resp.json().get("name", name)
+    if saved == name:
+        typer.echo(f"Renamed connection {connection_id} to {saved!r}")
+    else:
+        typer.echo(f"Connection {connection_id} is now named {saved!r}")
 
 
 @admin_connection_app.command("mode")
@@ -573,7 +576,7 @@ def set_secret(
         "passphrase = a Snowflake key-pair private key's passphrase, stored per connection)",
     ),
     remove: bool = typer.Option(False, "--remove", help="Clear the secret instead of setting it"),
-    from_file: Optional[str] = typer.Option(
+    from_file: str | None = typer.Option(
         None,
         "--from-file",
         help="Read the secret from this file ('-' = stdin) — for multiline values "
@@ -738,7 +741,8 @@ def test_connection(
     body = resp.json()
     if body.get("ok"):
         project = body.get("project_name", "")
-        typer.echo(f"OK — project: {project}" if project else "OK")
+        detail = body.get("detail", "")
+        typer.echo(f"OK — project: {project}" if project else f"OK — {detail}" if detail else "OK")
     else:
         # `detail` is the fallback the "unsupported source type" answer uses
         # (the endpoint has no `error` to give for a probe it never ran) —

@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import require_person_credential
+from app.auth.group_sources import group_labels
+from src.corporate_memory.check_sessions import check_blocked_scopes
 from src.corporate_memory.conflict_owner import contradicted_item_ids, is_conflict, item_domains, reached_item_ids
 from src.corporate_memory.curation import curated_domain_ids, may_approve, sees_domains, sees_proposal
 from src.corporate_memory.curator_queue import open_memory_proposals
@@ -85,6 +87,11 @@ class KnowledgeMemoryItemOut(BaseModel):
     can_retire: bool
     in_my_areas: bool = Field(
         description="The viewer is an admin or curates one of the item's areas, so they may open its review page."
+    )
+    check_blocked: Literal["group_unavailable"] | None = Field(
+        None,
+        description="Why the item's checks cannot run: group_unavailable when it is shared with a group that was "
+        "deleted or has no active members. Null otherwise.",
     )
 
 
@@ -179,7 +186,7 @@ def _applies_to(scopes: set[str], viewer_id: str | None) -> dict[str, str]:
             labels[scope] = "Company"
         elif scope.startswith("group:"):
             group = user_groups_repo().get(scope.removeprefix("group:"))
-            labels[scope] = str(group.get("name")) if group and group.get("name") else "A group"
+            labels[scope] = group_labels.group_label(group) if group and group.get("name") else "A group"
         elif scope.startswith("user:"):
             owner = scope.removeprefix("user:")
             if owner == viewer_id:
@@ -210,6 +217,7 @@ def _item_row(
     decidable_ids: set[str],
     settled: dict[str, KnowledgeMemorySettledBy],
     reviewer: bool,
+    blocked: frozenset[str],
 ) -> KnowledgeMemoryItemOut:
     item_id = item["id"]
     domain_ids = [str(d) for d in item.get("domain_ids") or []]
@@ -259,6 +267,9 @@ def _item_row(
         needs_action=bool(decidable),
         can_retire=can_retire,
         in_my_areas=reviewer and (curated is None or bool(set(domain_ids) & curated)),
+        check_blocked="group_unavailable"
+        if item.get("status") == "active" and str(item.get("scope") or "all") in blocked
+        else None,
     )
 
 
@@ -330,6 +341,7 @@ def list_knowledge_memory_items(user: dict = Depends(require_person_credential))
     counts = items.conversation_counts(list(kept), reader=MemoryReader.organisation()) if kept else {}
     settled = _settled(user, list(kept)) if kept else {}
     applies = _applies_to({str(i.get("scope") or "all") for i in ordered}, user.get("id"))
+    blocked = check_blocked_scopes(str(i.get("scope") or "all") for i in ordered if i.get("status") == "active")
     return KnowledgeMemoryItemsOut(
         role=role,
         curated_domain_ids=None if curated is None else sorted(curated),
@@ -351,6 +363,7 @@ def list_knowledge_memory_items(user: dict = Depends(require_person_credential))
                 decidable_ids=decidable_ids,
                 settled=settled,
                 reviewer=reviewer,
+                blocked=blocked,
             )
             for item in ordered
         ],

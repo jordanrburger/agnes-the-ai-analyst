@@ -68,10 +68,12 @@ MAX_REPORT_ITEMS = 100
 MAX_QUERY_REPORT_ITEMS = 2000
 REPORT_MAX_BYTES = 256 * 1024
 HISTORY_CEILING = 9999
+MAX_VERSION_NUMBER = 999999
 MAX_UNSUPPORTED_SHOWN = 50
 UPLOAD_CHUNK = 1 << 20
 STATUSES = ("draft", "final", "trashed")
 PRESENTATIONS = ("off", "available", "start")
+OPEN_AS_MODES = ("viewer", "full_page")
 HEAD_MODES = ("latest", "pinned")
 SOURCE_TYPES = ("html", "markdown")
 SUMMARY_SOURCES = ("author", "llm")
@@ -147,6 +149,7 @@ REPORT_LISTS: dict[str, int] = {
     "omissions": MAX_REPORT_ITEMS,
     "source_instance_links": MAX_REPORT_ITEMS,
     "missing_static_assets": MAX_REPORT_ITEMS,
+    "parts_not_kept": MAX_REPORT_ITEMS,
 }
 
 
@@ -414,6 +417,8 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         raise ArchiveInvalid(f"unknown artifact status {art.status!r}", reason="unstorable", member="artifact.status")
     if art.presentation not in PRESENTATIONS:
         raise ArchiveInvalid("unknown presentation mode", reason="unstorable", member="artifact.presentation")
+    if art.open_as not in OPEN_AS_MODES:
+        raise ArchiveInvalid("unknown open_as mode", reason="unstorable", member="artifact.open_as")
     if home.head_mode is not None and home.head_mode not in HEAD_MODES:
         raise ArchiveInvalid("unknown head mode", reason="unstorable", member="pages[home].head_mode")
     _guard("artifact.reader_menu_hidden", normalize_reader_menu_hidden, list(art.reader_menu_hidden))
@@ -434,6 +439,10 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         )
     for revision in home_revisions:
         where = f"revisions[home:v{revision.number}]"
+        if revision.number > MAX_VERSION_NUMBER:
+            raise ArchiveInvalid(
+                f"a version number above {MAX_VERSION_NUMBER} cannot be kept", reason="unstorable", member=where
+            )
         _guard(where, Svc._check_title, revision.title)
         _guard(where, Svc._check_note, revision.note)
         _guard(where, normalize_summary, revision.summary)
@@ -443,6 +452,13 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
             raise ArchiveInvalid("a Sheet cannot be imported from an archive", reason="unsupported", member=where)
         if revision.source_type not in SOURCE_TYPES:
             raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
+    highest = max(revision.number for revision in home_revisions)
+    if art.next_version is not None and not highest < art.next_version <= MAX_VERSION_NUMBER + 1:
+        raise ArchiveInvalid(
+            f"the next version number must be above {highest} and at most {MAX_VERSION_NUMBER + 1}",
+            reason="inconsistent_manifest",
+            member="artifact.next_version",
+        )
     per_page: dict[str, int] = {}
     for revision in manifest.page_revisions():
         where = f"revisions[{revision.page_id}:v{revision.number}]"
@@ -1038,6 +1054,7 @@ class _Replay:
         return self.reader.read(version.files.queries, text=True)
 
     def versions(self) -> None:
+        keep_numbers = all(source == written for source, written in self.vmap.items())
         for version in sorted(self.manifest.home_revisions(), key=lambda v: v.number):
             if version.number in self.vmap:
                 continue
@@ -1056,6 +1073,7 @@ class _Replay:
                 created_at=_claim_time(version.finalized_at or version.reserved_at, version.provenance),
                 summary_source=version.summary_source if version.summary_source in SUMMARY_SOURCES else None,
                 queries_evidence=evidence,
+                keep_number=keep_numbers,
             )
             written = self.svc._write_version(
                 artifact_id=self.artifact_id,
@@ -1079,7 +1097,22 @@ class _Replay:
                 import_ctx=self.ctx,
                 imported=imported,
             )
+            if version.files.parts:
+                from src.artifacts.composed_publish import ComposedArtifacts
+
+                ComposedArtifacts(self.svc).attach_imported(
+                    self.artifact_id,
+                    int(written["number"]),
+                    {label: self.reader.read(ref, text=False) for label, ref in version.files.parts.items()},
+                    version.files.html.sha256,
+                    version.title,
+                )
             self.vmap[version.number] = int(written["number"])
+        source_next = self.manifest.artifact.next_version
+        if keep_numbers and source_next is not None:
+            with self.repo.engine.begin() as conn:
+                self.ctx.fence(conn)
+                self.repo.claim_version_number(conn, self.artifact_id, source_next - 1)
 
     def import_pages(self) -> list[transfer.PageEntry]:
         return sorted((p for p in self.manifest.pages if p.id != HOME_PAGE_ID), key=lambda p: (p.position, p.id))
@@ -1321,6 +1354,13 @@ class _Replay:
                     detached.setdefault((kind, system_ref), []).append(new)
             if version.files.queries is not None and not row.get("queries_key"):
                 unresolved.append({"version": new, "original": version.number, "queries": self.query_names(version)})
+        with_parts = {
+            self.vmap[version.number]: version.number for version in manifest.home_revisions() if version.files.parts
+        }
+        kept = self.composed_numbers(list(with_parts))
+        parts_not_kept = [
+            {"version": new, "original": original} for new, original in sorted(with_parts.items()) if new not in kept
+        ]
         links: list[str] = []
         missing_static: list[str] = []
         refs = [r for v in manifest.revisions for r in (v.files.html, v.files.source)]
@@ -1361,11 +1401,18 @@ class _Replay:
             "omissions": omissions,
             "source_instance_links": links,
             "missing_static_assets": missing_static,
+            "parts_not_kept": parts_not_kept,
             "source": {"base_url": manifest.source.base_url, "artifact_id": manifest.source.artifact_id},
             "notes": self.notes(),
             "provenance": PROVENANCE_NOTE,
         }
         return fit_report(scrub(report))
+
+    def composed_numbers(self, numbers: list[int]) -> set[int]:
+        from src.artifacts.composed_publish import optional_repo
+
+        repo = optional_repo()
+        return repo.composed_versions(self.artifact_id, numbers) if repo is not None and numbers else set()
 
     def query_names(self, version: transfer.RevisionEntry) -> list[str]:
         try:
@@ -1474,6 +1521,7 @@ class _Replay:
                 form_responses=art.form_responses,
                 live_cursors=art.live_cursors,
                 presentation=art.presentation,
+                open_as=art.open_as,
                 head_mode=head_mode,
                 head_version=head_version,
             )
@@ -1618,6 +1666,9 @@ def run_finalize(artifact_id: str) -> dict[str, Any]:
     if row is None:
         return {"status": "skipped"}
     svc.store.delete_object(upload_key(artifact_id))
+    from src.artifacts import thumbs
+
+    thumbs.refresh(artifact_id)
     enqueue_index(artifact_id, strict=True)
     svc._request_code_review(artifact_id, strict=True)
     return {"status": "finalized"}

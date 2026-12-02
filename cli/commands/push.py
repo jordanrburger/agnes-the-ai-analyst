@@ -337,6 +337,9 @@ def push(
     ),
 ):
     """Upload new/grown session jsonls + CLAUDE.local.md from this workspace."""
+    from cli.chat_sandbox import stop_in_chat_sandbox
+
+    stop_in_chat_sandbox("push")
     if not isinstance(client, list):
         client = None
     if not isinstance(transcript, Path):

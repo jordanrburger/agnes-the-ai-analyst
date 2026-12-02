@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import re
 import threading
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
@@ -77,6 +78,8 @@ class BqQueryTimeout(TimeoutError):
         self.timeout_s = timeout_s
         super().__init__(f"The BigQuery job did not finish within {float(timeout_s or 0):.0f}s and was cancelled.")
 
+
+SERVICE_USAGE_ROLE = "roles/serviceusage.serviceUsageConsumer"
 
 _RESPONSE_TOO_LARGE_HINT = (
     "BigQuery refused to return the result inline; the query exceeded BQ's "
@@ -163,7 +166,7 @@ def translate_bq_error(
         from google.api_core import exceptions as gax  # type: ignore
     except ImportError:
         # No google lib installed → can't classify Google errors. Re-raise.
-        raise e
+        raise e  # noqa: B904
 
     msg = str(e)
 
@@ -176,9 +179,9 @@ def translate_bq_error(
                     "billing_project": projects.billing,
                     "data_project": projects.data,
                     "hint": (
-                        "Set data_source.bigquery.billing_project in instance.yaml to a project "
-                        "where the SA has serviceusage.services.use, or grant the SA that role "
-                        "on the data project."
+                        f"Grant the SA {SERVICE_USAGE_ROLE} on the billing "
+                        f"project {projects.billing}, or set billing_project to a project where "
+                        "the SA has serviceusage.services.use."
                     ),
                 },
             )
@@ -220,9 +223,9 @@ def translate_bq_error(
                     "billing_project": projects.billing,
                     "data_project": projects.data,
                     "hint": (
-                        "Set data_source.bigquery.billing_project in instance.yaml to a project "
-                        "where the SA has serviceusage.services.use, or grant the SA that role "
-                        "on the data project."
+                        f"Grant the SA {SERVICE_USAGE_ROLE} on the billing "
+                        f"project {projects.billing}, or set billing_project to a project where "
+                        "the SA has serviceusage.services.use."
                     ),
                 },
             )
@@ -461,7 +464,7 @@ def run_bq_query_to_arrow(
     except BqQueryTimeout:
         raise
     except Exception as e:
-        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
+        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")  # noqa: B904
 
     job_info = {
         "bq_job_id": getattr(job, "job_id", None),
@@ -469,6 +472,32 @@ def run_bq_query_to_arrow(
         "bytes_billed": getattr(job, "total_bytes_billed", None),
     }
     return table, job_info
+
+
+_PARTITION_FILTER_ERROR = re.compile(r"without a filter over column\(s\) '([^']+)'")
+_PLAIN_COLUMN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def partition_filter_column(exc: BaseException) -> str | None:
+    found = _PARTITION_FILTER_ERROR.search(str(exc))
+    return found.group(1) if found else None
+
+
+def plain_partition_filter_column(exc: BaseException) -> str | None:
+    column = partition_filter_column(exc)
+    return column if column is not None and _PLAIN_COLUMN.fullmatch(column) else None
+
+
+def dry_run_rejected_statement(exc: BaseException) -> bool:
+    if not isinstance(exc, BqAccessError):
+        return False
+    if exc.kind == "bq_bad_request":
+        return True
+    try:
+        from google.api_core import exceptions as gax  # type: ignore
+    except ImportError:
+        return False
+    return isinstance(exc.__cause__ or exc.__context__, gax.NotFound)
 
 
 def dry_run_query_job(
@@ -492,7 +521,7 @@ def dry_run_query_job(
             ),
         )
     except Exception as e:  # noqa: BLE001
-        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
+        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")  # noqa: B904
 
 
 def bq_object_type(bq: BqAccess, project: str, dataset: str, table: str) -> str | None:
@@ -528,7 +557,7 @@ def _translating_batches(batches, projects):
     try:
         yield from batches
     except Exception as e:
-        raise translate_bq_error(e, projects, bad_request_status="client_error")
+        raise translate_bq_error(e, projects, bad_request_status="client_error")  # noqa: B904
 
 
 def run_bq_query_to_arrow_stream(
@@ -576,7 +605,7 @@ def run_bq_query_to_arrow_stream(
                 first.schema, _translating_batches(itertools.chain([first], batches), bq.projects)
             )
     except Exception as e:
-        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
+        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")  # noqa: B904
 
     job_info = {
         "bq_job_id": getattr(job, "job_id", None),
@@ -609,7 +638,7 @@ def _default_client_factory(projects: BqProjects):
             "bq_lib_missing",
             "google-cloud-bigquery is not installed",
             details={"original": str(e)},
-        )
+        ) from e
 
     from google.auth.exceptions import GoogleAuthError  # type: ignore
 
@@ -618,7 +647,7 @@ def _default_client_factory(projects: BqProjects):
     try:
         credentials = resolve_credentials()
     except BQMetadataAuthError as e:
-        raise _auth_failed(f"GCP credentials unavailable: {e}")
+        raise _auth_failed(f"GCP credentials unavailable: {e}") from e
 
     try:
         return bigquery.Client(
@@ -627,7 +656,7 @@ def _default_client_factory(projects: BqProjects):
             client_options=ClientOptions(quota_project_id=projects.billing),
         )
     except (GoogleAuthError, ValueError) as e:
-        raise _auth_failed(f"GCP credentials unusable: {e}")
+        raise _auth_failed(f"GCP credentials unusable: {e}") from e
 
 
 def _default_pool_size() -> int:
@@ -675,7 +704,7 @@ def _build_fresh_bq_session():
             "auth_failed",
             f"could not fetch GCP metadata token: {e}",
             details={"original": str(e)},
-        )
+        ) from e
 
     conn = _open_duckdb(":memory:")
     try:
@@ -693,7 +722,7 @@ def _build_fresh_bq_session():
             "bq_lib_missing",
             f"failed to install/load BigQuery DuckDB extension: {e}",
             details={"original": str(e)},
-        )
+        ) from e
     apply_bq_session_settings(conn)
     return conn
 
@@ -719,7 +748,7 @@ def _refresh_bq_secret(conn) -> None:
             "auth_failed",
             f"could not refresh BQ secret on pooled session: {e}",
             details={"original": str(e)},
-        )
+        ) from e
 
 
 def _is_pool_entry_alive(conn) -> bool:

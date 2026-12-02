@@ -1,16 +1,33 @@
 import { useQuery } from '@tanstack/react-query'
-import { AppLink, StateView, StatusMark, Timestamp } from '../../patterns'
-import { useProposalActions } from './actions'
+import {
+  AppLink,
+  ChatCard,
+  ChatCardActions,
+  ChatCardHead,
+  ChatCardStage,
+  ChatFold,
+  dateTime,
+  localTimeZone,
+  StateView,
+  StatusMark,
+  Timestamp,
+  WeekStrip,
+  type WeekStripRow,
+} from '../../patterns'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useAppliedRefresh, useProposalActions } from './actions'
 import {
   ACTIONS,
   actionOf,
   agentPath,
   agentSchedulesPath,
+  proposalHeading,
   proposalStatusBadge,
   type ScheduleProposal,
   type ScheduleProposalsClient,
 } from './api'
 import { ProposalChanges, ProposalStateNote } from './changes'
+import { weekRhythm } from './weekRhythm'
 
 export function useScheduleProposal(client: ScheduleProposalsClient, id: string) {
   return useQuery({
@@ -20,39 +37,66 @@ export function useScheduleProposal(client: ScheduleProposalsClient, id: string)
   })
 }
 
+const foldSummary = (row: ScheduleProposal, outcome: string) => {
+  const agent = row.agent_name ?? 'Your agent'
+  return row.status === 'applied'
+    ? `${agent} ${ACTIONS[actionOf(row)].done}`
+    : `${agent}: proposal ${outcome.toLowerCase()}`
+}
+
 function Footer({ row }: { row: ScheduleProposal }) {
   if (row.status === 'pending' && !row.stale) {
     return (
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        Expires <Timestamp value={row.expires_at} />.
+      <>
+        Expires <Timestamp value={row.expires_at} />
         {row.action === 'pause' || row.action === 'delete'
           ? ''
-          : ' Runs on its own as you, with your access.'}
-      </p>
+          : ' · runs on its own as you, with your access'}
+      </>
+    )
+  }
+  if (row.status === 'undone') {
+    return row.action === 'create' ? null : (
+      <AppLink href={agentSchedulesPath(row)}>Open the schedule</AppLink>
     )
   }
   if (row.status !== 'applied') return null
-  return (
-    <p className="tw:m-0 tw:text-sm">
-      {row.action === 'delete' ? (
-        <AppLink href={agentPath(row)}>Open the agent’s runs</AppLink>
-      ) : (
-        <AppLink href={agentSchedulesPath(row)}>Open the schedule</AppLink>
-      )}
-    </p>
+  return row.action === 'delete' ? (
+    <AppLink href={agentPath(row)}>Open the agent’s runs</AppLink>
+  ) : (
+    <AppLink href={agentSchedulesPath(row)}>Open the schedule</AppLink>
   )
 }
 
-function Frame({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <section
-      aria-label={label}
-      className="tw:flex tw:flex-col tw:gap-3 tw:border tw:border-border tw:bg-card tw:p-3"
-      style={{ borderRadius: 'var(--ds-radius-card)' }}
-    >
-      {children}
-    </section>
-  )
+const zoneName = (zone: string) => (zone.split('/').pop() ?? zone).replaceAll('_', ' ')
+
+const inZone = (time: string, zone: string) =>
+  zone === localTimeZone() ? time : `${time} ${zoneName(zone)}`
+
+function rhythmRows(row: ScheduleProposal): WeekStripRow[] | null {
+  const action = actionOf(row)
+  const now = row.before ? weekRhythm(row.before.schedule) : null
+  const next = weekRhythm(row.after?.schedule ?? row.schedule)
+  const nextZone = row.after?.timezone ?? row.timezone
+  if (action === 'update') {
+    if (!row.changed_fields.includes('schedule') || !now || !next || !row.before) return null
+    return [
+      { label: 'Now', ...now, time: inZone(now.time, row.before.timezone), was: true },
+      { label: 'New', ...next, time: inZone(next.time, nextZone) },
+    ]
+  }
+  if (action === 'create')
+    return next ? [{ label: 'Runs', ...next, time: inZone(next.time, nextZone) }] : null
+  return null
+}
+
+function rhythmSentence(row: ScheduleProposal): string {
+  const terms = row.after ?? row.before
+  const label = terms?.schedule_label ?? row.schedule_label ?? row.schedule
+  const zone = terms?.timezone ?? row.timezone
+  const first = row.next_runs[0]
+  if (!first) return `${label}.`
+  return `${label}. Next run ${dateTime(first)}${zone === localTimeZone() ? '' : ', your time'}.`
 }
 
 export function ScheduleProposalCard({
@@ -67,10 +111,11 @@ export function ScheduleProposalCard({
   const query = useScheduleProposal(client, proposalId)
   const row = query.data
   const actions = useProposalActions(client, row, 'small')
+  useAppliedRefresh(row)
 
   if (!row) {
     return (
-      <Frame label="Schedule proposal">
+      <ChatCard label="Schedule proposal">
         {query.isError ? (
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
             This schedule proposal could not be loaded.{' '}
@@ -79,31 +124,49 @@ export function ScheduleProposalCard({
         ) : (
           <StateView state="loading" message="Loading schedule proposal" />
         )}
-      </Frame>
+      </ChatCard>
     )
   }
 
   const badge = proposalStatusBadge(row)
-  return (
-    <Frame label={`Schedule proposal ${row.name}`}>
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
-        <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
-          <span className="tw:text-sm tw:text-muted-foreground">
-            {row.agent_name ?? 'Your agent'} {ACTIONS[actionOf(row)].heading}
-          </span>
-          <span className="tw:font-semibold">{row.name}</span>
-        </div>
-        <StatusMark tone={badge.tone} label={badge.label} />
-      </div>
-      <ProposalChanges row={row} />
-      <ProposalStateNote row={row} />
-      <Footer row={row} />
-      {actions.primaryAction && (
-        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-          {actions.primaryAction}
-          {actions.secondaryAction}
-        </div>
+  const rows = rhythmRows(row)
+  const card = (
+    <ChatCard label={`Schedule proposal ${row.name}`}>
+      <ChatCardHead
+        mark={<AgentAvatar seed={row.agent_id} size={28} />}
+        title={proposalHeading(row)}
+        sub={row.name}
+        status={<StatusMark tone={badge.tone} label={badge.label} />}
+      />
+      {rows && (
+        <ChatCardStage>
+          <WeekStrip rows={rows} />
+          <p className="tw:m-0 tw:text-sm">{rhythmSentence(row)}</p>
+        </ChatCardStage>
       )}
-    </Frame>
+      <ProposalChanges row={row} drawn={rows !== null} />
+      <ProposalStateNote row={row} />
+      <ChatCardActions note={<Footer row={row} />}>
+        {actions.undoAction ?? (
+          <>
+            {actions.secondaryAction}
+            {actions.primaryAction}
+          </>
+        )}
+      </ChatCardActions>
+    </ChatCard>
+  )
+  if (row.status === 'pending') return card
+  return (
+    <ChatFold
+      summary={
+        <>
+          <AgentAvatar seed={row.agent_id} size={18} />
+          <span>{`${foldSummary(row, badge.label)} · ${row.name}`}</span>
+        </>
+      }
+    >
+      {card}
+    </ChatFold>
   )
 }

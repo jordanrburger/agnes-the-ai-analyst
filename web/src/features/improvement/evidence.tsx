@@ -29,10 +29,13 @@ function evidenceColumns(isAdmin: boolean): Column<Evidence>[] {
               Learned in agent {row.agent_name}
             </Badge>
           )}
-          {row.confirmed_by_user === false && <StatusMark tone="draft" label="Not confirmed" />}
+          {row.confirmed_by_user === false && (
+            <StatusMark tone="draft" label="Not confirmed" quiet />
+          )}
           {row.withdrawn_at && (
             <span>
-              <StatusMark tone="stopped" label="Withdrawn" /> <Timestamp value={row.withdrawn_at} />
+              <StatusMark tone="unavailable" label="Withdrawn" quiet />{' '}
+              <Timestamp value={row.withdrawn_at} />
             </span>
           )}
         </>

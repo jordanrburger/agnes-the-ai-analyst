@@ -119,6 +119,34 @@ describe('rail active state', () => {
     }
   })
 
+  it('marks Brain, not Artifacts, on /artifacts?origin=brain while brain pages are on', () => {
+    const rows = activeRows(
+      nav({ knowledge_enabled: true, brain_pages: true }),
+      railPlace('/artifacts', '?origin=brain'),
+    )
+    expect([...rows]).toEqual(['knowledge'])
+  })
+
+  it('keeps Artifacts on /artifacts?origin=brain while brain pages are off', () => {
+    const rows = activeRows(
+      nav({ knowledge_enabled: true }),
+      railPlace('/artifacts', '?origin=brain'),
+    )
+    expect(rows.has('artifacts')).toBe(true)
+    expect(rows.has('knowledge')).toBe(false)
+  })
+
+  it('marks Artifacts, not Brain, on /artifacts and on other origins', () => {
+    for (const search of ['', '?origin=person', '?keyword=brain']) {
+      const rows = activeRows(
+        nav({ knowledge_enabled: true, brain_pages: true }),
+        railPlace('/artifacts', search),
+      )
+      expect(rows.has('artifacts')).toBe(true)
+      expect(rows.has('knowledge')).toBe(false)
+    }
+  })
+
   it('lights Data packages for the data view and not Library when knowledge is on', () => {
     const rows = activeRows(
       nav({ knowledge_enabled: true, rail_library_bands: true }),

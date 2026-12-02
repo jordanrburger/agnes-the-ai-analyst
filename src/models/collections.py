@@ -31,11 +31,13 @@ PG notes:
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy import REAL, BigInteger, DateTime, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
-from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -135,6 +137,11 @@ class CorpusChunk(Base):
         # migration time — see that migration's docstring for the operator
         # follow-up; the query it backs still works without it.
         sa.Index("idx_corpus_chunks_corpus_id", "corpus_id"),
+        sa.Index(
+            "idx_corpus_chunks_missing_embedding",
+            "id",
+            postgresql_where=sa.text("embedding IS NULL"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -164,6 +171,7 @@ class CorpusChunk(Base):
     # same reason. Not a GENERATED STORED column: adding one rewrites the
     # whole table under an exclusive lock — see the migration's docstring.
     tsv: Mapped[str | None] = mapped_column(TSVECTOR(), nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String, nullable=True)
     section_path: Mapped[str | None] = mapped_column(String, nullable=True)
     page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     bbox: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -201,6 +209,7 @@ class CorpusFileSource(Base):
     source_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     source_url: Mapped[str | None] = mapped_column(String, nullable=True)
     source_modified_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    source_modified_by: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class CorpusFileEvent(Base):
@@ -228,3 +237,69 @@ class CorpusFileEvent(Base):
         server_default=_text("CURRENT_TIMESTAMP"),
         nullable=False,
     )
+
+
+class DocumentSourceCollection(Base):
+    __tablename__ = "document_source_collections"
+    __table_args__ = (sa.UniqueConstraint("collection_id", "connection_id"),)
+
+    collection_id: Mapped[str] = mapped_column(ForeignKey("file_corpora.id", ondelete="CASCADE"), primary_key=True)
+    connection_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+
+
+class DocumentReaderAccess(Base):
+    __tablename__ = "document_reader_access"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["collection_id", "connection_id"],
+            ["document_source_collections.collection_id", "document_source_collections.connection_id"],
+            ondelete="CASCADE",
+        ),
+        sa.Index("ix_document_reader_access_collection", "collection_id"),
+    )
+
+    connection_id: Mapped[str] = mapped_column(
+        ForeignKey("source_connections.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    collection_id: Mapped[str] = mapped_column(ForeignKey("file_corpora.id", ondelete="CASCADE"), nullable=False)
+    subject: Mapped[str] = mapped_column(String, nullable=False)
+    refresh_id: Mapped[UUID | None] = mapped_column(sa.Uuid(), nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verified_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    evidence_verified_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    connection_config: Mapped[str | None] = mapped_column(sa.Text(), nullable=True)
+    credential_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    credential_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verified_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=_text("0"))
+    cursor: Mapped[str | None] = mapped_column(String, nullable=True)
+    authority: Mapped[dict[str, Any] | None] = mapped_column(JSONB(), nullable=True)
+
+
+class DocumentReaderFile(Base):
+    __tablename__ = "document_reader_files"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["connection_id", "user_id"],
+            ["document_reader_access.connection_id", "document_reader_access.user_id"],
+            ondelete="CASCADE",
+        ),
+        sa.Index("ix_document_reader_files_file", "file_id"),
+    )
+
+    connection_id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    file_id: Mapped[str] = mapped_column(ForeignKey("corpus_files.id", ondelete="CASCADE"), primary_key=True)
+    file_sha256: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class DocumentReaderWorkbook(Base):
+    __tablename__ = "document_reader_workbooks"
+    __table_args__ = (
+        sa.CheckConstraint("octet_length(payload) BETWEEN 1 AND 1048576", name="ck_document_reader_workbook_size"),
+    )
+
+    file_id: Mapped[str] = mapped_column(ForeignKey("corpus_files.id", ondelete="CASCADE"), primary_key=True)
+    prepared_sha256: Mapped[str] = mapped_column(String, nullable=False)
+    evidence_sha256: Mapped[str] = mapped_column(String, nullable=False)
+    payload: Mapped[str] = mapped_column(sa.Text(), nullable=False)

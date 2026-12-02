@@ -12,12 +12,12 @@ Every command runs from a checkout of this repository with its virtualenv active
   `tests/fixtures/eval/outfitters/`. No customer data, prompt, rubric or workbook is used, referenced or loaded.
 - **No secret goes into a file.** A key lives in the shell as an environment variable, and commands name only the
   variable (`--api-key-env`).
-- **No paid run starts without spend approval.** A run prints its estimate and answer count before its first call.
+- **Ask the Brain owner before a paid run estimated at more than $100.** Smaller paid runs and reruns need no approval;
+  run them when the change needs them, without waste. A run prints its estimate and answer count before its first call.
   `--max-usd` refuses a run whose estimate is over it and stops a running arm on real spend, though it can pass the cap by
   what the last answers cost (see [Running a check](#running-a-check)). `wide_company answer` differs: over its estimate it
-  warns and starts anyway, then stops at the cap with its answers kept. Paid runs go to Jordan through the brain coordinator
-  first. `--provider scripted` replaces the judge only: the answers still come from the stack, so a run is free only on a
-  stack whose chat engine is the model-free stub (`services/kai_engine_stub`). On a stack with a real model, a `--max-usd 0`
+  warns and starts anyway, then stops at the cap with its answers kept. `--provider scripted` replaces the judge only:
+  the answers still come from the stack, so a run is never free on a stack with a real model: a `--max-usd 0`
   run stops once the stack reports its first spend, about 35 s after the first answer.
 
 ## The fixture
@@ -37,18 +37,12 @@ for tests and model-free runs: ten documents, fifteen facts, a split and a saved
 
 ## The stack
 
-`run_eval check` does not start the stack. There are two:
+`run_eval check` does not start the stack. The two stacks this runbook used, the paid `scripts/bench_memory/stack.sh`
+and the free `scripts/bench_memory/stub_stack.sh` with `scripts/eval/stub_engine.py`, answered through the Kai chat
+engine and were removed together with it. The corpora, builds, scoring and reports below still work; an end-to-end run
+needs an Agnes instance whose chat runs on the docker provider, passed with `--base-url` and `--instance-dir`.
 
-- **The paid stack**, `scripts/bench_memory/stack.sh up`, runs the real engine and needs an Anthropic key. It uses the
-  `agnes-bench-*` containers and default ports unless `BENCH_PREFIX` and the `BENCH_*_PORT` variables move it, and `stack.sh reset` drops a database shared across worktrees, so
-  run `docker ps --filter name=agnes-bench` first and check nothing else is using it.
-- **The free stack**, `scripts/bench_memory/stub_stack.sh up`, runs on its own ports (8775, 5445, 3015) and in its own
-  `.bench-runs/stub/` directory, with Postgres from the virtualenv and `scripts/eval/stub_engine.py` as the engine. That
-  engine calls no model. It lists the tools the session is really offered, searches the graph when it is offered, and
-  answers with the quotes it may read, so `graph_mode` and every permission check are real. Point commands at it with
-  `--base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance`.
-
-Neither stack turns the graph on at start. `build-company` and `load-build` do, through `/api/admin/server-config`, so
+The stack does not turn the graph on at start. `build-company` and `load-build` do, through `/api/admin/server-config`, so
 other benches keep their graph-off stack.
 
 ## The wide company
@@ -115,12 +109,17 @@ prompt's size, without touching a stack or a provider. `truncated_replies` and `
 and manifest name the documents whose facts ran past extraction's output cap.
 
 **Long tables.** A lock's `extraction_table_parts` (`max_rows`, `max_chars`) has the build split a long markdown table
-through the product's own `with_table_parts`, one call per part, whatever the `extraction_facts_table_parts` switch says
-in the harness process. The manifest records the limits, `documents_in_parts` and `table_parts`, and `sample-extraction`
+through the product's own `with_table_parts`, one call per part. The manifest records the limits, `documents_in_parts` and `table_parts`, and `sample-extraction`
 refuses a pinned build split at other limits. A lock without the key never splits.
 
+**Id spellings.** A lock's `extraction_canonical_id_prefix: true` has the build rewrite a node id whose prefix spells its
+type with other separators or case (`product-category:` for `product_category`) through the product's own
+`canonicalise_id_prefixes`, before the off-ontology check. The checkpoint key and the manifest record it, with `ids_canonicalised` beside
+`off_ontology_dropped`. `sample-extraction` and the coverage second pass follow the pinned build's manifest, so they
+keep what the build kept. A lock without the key keeps today's checkpoints and drops such nodes.
+
 **Checkpoints don't see code changes.** A document's checkpoint is keyed by the extraction system prompt, the model, the
-provider and the table-part limits. A change to the quote check or to parsing leaves that key alone, so a rebuild meant to
+provider, the table-part limits and, when on, `extraction_canonical_id_prefix`. A change to the quote check or to parsing leaves that key alone, so a rebuild meant to
 measure one replays the old replies for nothing: give it a new `--cache-dir`, holding only the ontology's
 `build/ontology-<key>.json` cost file when the ontology is reused.
 
@@ -142,6 +141,10 @@ It also gives each truth fact of the document one of three outcomes: `kept`, `em
 `--table-relationships` extracts as with the `extraction_facts_table_relationships` switch on: the fingerprint is still
 checked against the build's prompt, then the table-row rule is added, and `run.json` records it, so compare it with a
 sample of the same documents without the flag, in its own `--out`.
+`--table-row-edges` and `--table-reask` (each with a `--no-` form) do the same for the
+`extraction_facts_table_row_edges` and `extraction_facts_table_reask` switches; without them the lock's
+`extraction_table_row_edges` and `extraction_table_reask` decide, and `build-company` reads only those lock keys. With
+`--table-reask` the estimate adds the most re-asks the sample may make.
 
 ```bash
 .venv/bin/python -m scripts.eval.run_eval sample-extraction --lock <pinned lock> --documents <ids.txt> --provider scripted --max-usd 0 --base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance --out <dir>
@@ -370,8 +373,8 @@ A paid run names its judge credential and a cap:
 ```
 
 - `--tier proposal` is the everyday check: at most 3 targets, the nearest regression cases and a leak probe, and a
-  cached baseline. `--tier comparison` runs the whole regression set with a second judge; it is for Tests A and B and
-  runs only on approval.
+  cached baseline. `--tier comparison` runs the whole regression set with a second judge; it is for Tests A and B. Like
+  any paid run, it needs the Brain owner's approval only when its estimate is over $100 (see [Ground rules](#ground-rules)).
 - `--kind` names the change; `run_eval check --help` lists the kinds.
 - The run writes `result.json`, `summary.md` and `answers.jsonl` to `--out`, and exits 0 only on `verified`.
 - **`--max-usd` stops on real spend, but can't stop an answer already running.** Before each answer the check reads the

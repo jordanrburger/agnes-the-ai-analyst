@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { listSearch, useUrlSearchTerm } from '../../patterns/listState'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
@@ -17,11 +18,11 @@ import {
   issueDetailSubtitle,
   issueDetailTitle,
 } from '../../features/issues/IssueDetailSheet'
-import { IssueResponderPanel } from '../../features/issues/IssueResponderPanel'
+import { useIssueResponderPanel } from '../../features/issues/useIssueResponderPanel'
 import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
-import { pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 declare global {
   interface Window {
@@ -60,12 +61,14 @@ const QUERY_BASE = ['my-issues'] as const
 
 const ISSUE_REPORTED_EVENT = 'agnes:issue-reported'
 
-type MyIssuesSearch = { report?: string; scope?: 'assigned' | 'shared' }
+type MyIssuesSearch = { report?: string; scope?: 'assigned' | 'shared'; q?: string }
 
 function validateSearch(raw: Record<string, unknown>): MyIssuesSearch {
+  const { q } = listSearch(raw)
   return {
     ...(typeof raw.report === 'string' && raw.report !== '' ? { report: raw.report } : {}),
     ...(raw.scope === 'assigned' || raw.scope === 'shared' ? { scope: raw.scope } : {}),
+    ...(q ? { q } : {}),
   }
 }
 
@@ -83,31 +86,31 @@ function MyIssuesRoute() {
   const client = useMemo(() => issuesApi(api), [api])
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
-  const routed = Route.useSearch()
-  const { report: openId, scope } = useMemo(() => validateSearch(routed), [routed])
+  const routed = useValidatedSearch(Route)
+  const { report: openId, scope, q } = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
+  const { term, setTerm } = useUrlSearchTerm()
 
   const openReport = (id: string | null) => {
     void navigate({
       resetScroll: false,
-      search: { ...(scope ? { scope } : {}), ...(id ? { report: id } : {}) },
+      search: { ...(scope ? { scope } : {}), ...(q ? { q } : {}), ...(id ? { report: id } : {}) },
       replace: true,
     })
   }
 
   const mine = useQuery({
-    queryKey: [...QUERY_BASE, status],
-    queryFn: () => client.mine(status),
+    queryKey: [...QUERY_BASE, status, q ?? ''],
+    queryFn: () => client.mine(status, q),
     refetchInterval: LIST_REFRESH_MS,
   })
   const responderQueue = mine.data?.responderQueue === true
-  const sharedWithMe = mine.data?.sharedWithMe === true
   const current: Scope = scope ?? 'mine'
   const onAssigned = current === 'assigned'
   const onShared = current === 'shared'
   const scoped = useQuery({
-    queryKey: [...QUERY_BASE, current, status],
-    queryFn: () => (onAssigned ? client.assigned(status) : client.shared(status)),
+    queryKey: [...QUERY_BASE, current, status, q ?? ''],
+    queryFn: () => (onAssigned ? client.assigned(status, q) : client.shared(status, q)),
     enabled: current !== 'mine',
     refetchInterval: LIST_REFRESH_MS,
   })
@@ -130,73 +133,6 @@ function MyIssuesRoute() {
     refetchInterval: DETAIL_REFRESH_MS,
   })
 
-  const resolve = useMutation({
-    mutationFn: ({ note, version }: { note: string; version: number }) =>
-      client.resolveAssigned(openId!, note, version),
-    onSuccess: (done) => {
-      toast('Resolved #' + (done.number ?? '') + '.', 'success')
-      return refresh()
-    },
-    onError: (e: Error) => {
-      toast(humanError(e), 'error')
-      return refresh()
-    },
-  })
-
-  const awaiting = useMutation({
-    mutationFn: ({ waiting, version }: { waiting: boolean; version: number }) =>
-      client.awaitingReporterAssigned(openId!, waiting, version),
-    onSuccess: (done, { waiting }) => {
-      toast(
-        waiting
-          ? 'Marked #' + (done.number ?? '') + ' waiting on its reporter.'
-          : '#' + (done.number ?? '') + ' is back to open.',
-        'success',
-      )
-      return refresh()
-    },
-    onError: (e: Error) => {
-      toast(humanError(e), 'error')
-      return refresh()
-    },
-  })
-
-  const reassign = useMutation({
-    mutationFn: ({ to, reason, version }: { to: string; reason: string; version: number }) =>
-      client.reassign(openId!, to, reason, version),
-    onSuccess: (done) => {
-      toast(
-        done.relinked_key
-          ? 'Sent #' + done.number + ' to support again.'
-          : 'Moved #' + done.number + ' to ' + done.responder.name + '.',
-        'success',
-      )
-      openReport(null)
-      return refresh()
-    },
-    onError: (e: Error) => {
-      toast(humanError(e), 'error')
-      return refresh()
-    },
-  })
-
-  const markDuplicate = useMutation({
-    mutationFn: ({ of, reason, version }: { of: string; reason: string; version: number }) =>
-      client.markDuplicate(openId!, of, reason, version),
-    onSuccess: (done) => {
-      const left = done.left_out.length
-      const original = done.duplicate_of.number
-      const tail =
-        left > 0 ? ` ${pluralize(left, 'person', 'people')} could not join #${original}.` : ''
-      toast(`Marked #${done.number} a duplicate of #${original}.${tail}`, 'success')
-      return refresh()
-    },
-    onError: (e: Error) => {
-      toast(humanError(e), 'error')
-      return refresh()
-    },
-  })
-
   const escalate = useMutation({
     mutationFn: () => client.escalate(openId!),
     onSuccess: (done) => {
@@ -212,6 +148,9 @@ function MyIssuesRoute() {
   const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
     openReport(null),
   )
+  const responderPanel = useIssueResponderPanel(client, detail.data, refresh, {
+    onReassigned: () => openReport(null),
+  })
 
   const composer = useCommentComposer({
     issueId: openId,
@@ -238,28 +177,34 @@ function MyIssuesRoute() {
         subtitle: SUBJECTS[current],
       }}
       views={
-        responderQueue || sharedWithMe || current !== 'mine' ? (
-          <ViewTabs
-            views={[
-              { id: 'mine', label: 'My reports', href: scopeHref('mine') },
-              ...(responderQueue || onAssigned
-                ? [{ id: 'assigned', label: 'Assigned to my teams', href: scopeHref('assigned') }]
-                : []),
-              ...(sharedWithMe || onShared
-                ? [{ id: 'shared', label: 'Shared with me', href: scopeHref('shared') }]
-                : []),
-            ]}
-            activeId={current}
-            onSelect={(id) =>
-              void navigate({
-                search: id === 'assigned' || id === 'shared' ? { scope: id } : {},
-                replace: true,
-                resetScroll: false,
-              })
-            }
-          />
-        ) : undefined
+        <ViewTabs
+          views={[
+            { id: 'mine', label: 'My reports', href: scopeHref('mine') },
+            ...(responderQueue || onAssigned
+              ? [{ id: 'assigned', label: 'Assigned to my teams', href: scopeHref('assigned') }]
+              : []),
+            { id: 'shared', label: 'Shared with me', href: scopeHref('shared') },
+          ]}
+          activeId={current}
+          onSelect={(id) =>
+            void navigate({
+              search: {
+                ...(id === 'assigned' || id === 'shared' ? { scope: id } : {}),
+                ...(q ? { q } : {}),
+              },
+              replace: true,
+              resetScroll: false,
+            })
+          }
+        />
       }
+      search={{
+        label: 'Search reports',
+        placeholder: 'Title, message or #number…',
+        value: term,
+        onChange: setTerm,
+        server: true,
+      }}
       filter={
         <ExclusiveFacetFilter
           facet={STATUS_FACET}
@@ -278,6 +223,9 @@ function MyIssuesRoute() {
         columns: issueColumns(showCategory, {
           basePath: scopeHref(current),
           viewer: onAssigned ? 'admin' : 'reporter',
+          showTeam: onAssigned,
+          showTicket:
+            issues.data?.categorizes === true || (rows ?? []).some((r) => Boolean(r.external_key)),
           onOpen: (r) => openReport(r.id),
         }),
         rowKey: (r: IssueQueueRow) => r.id,
@@ -317,31 +265,14 @@ function MyIssuesRoute() {
         <IssueDetailSheetBody
           detail={detail.data}
           loading={detail.isPending}
-          error={detail.isError ? humanError(detail.error) : null}
+          failed={detail.isError ? detail : null}
           composer={composer}
           viewer={detail.data?.triage ? 'admin' : 'reporter'}
           participantsPanel={participantsPanel}
           onOpenReport={openReport}
           onEscalate={() => escalate.mutate()}
           escalating={escalate.isPending}
-          adminPanel={
-            detail.data?.triage ? (
-              <IssueResponderPanel
-                detail={detail.data}
-                triage={detail.data.triage}
-                onReassign={(to, reason, version) => reassign.mutate({ to, reason, version })}
-                reassigning={reassign.isPending}
-                onResolve={(note, version) => resolve.mutate({ note, version })}
-                resolving={resolve.isPending}
-                onMarkDuplicate={(of, reason, version) =>
-                  markDuplicate.mutate({ of, reason, version })
-                }
-                markingDuplicate={markDuplicate.isPending}
-                onAwaitingReporter={(waiting, version) => awaiting.mutate({ waiting, version })}
-                awaitingReporterPending={awaiting.isPending}
-              />
-            ) : null
-          }
+          adminPanel={responderPanel}
           onReportNew={
             window.AgnesIssueReport
               ? () => {

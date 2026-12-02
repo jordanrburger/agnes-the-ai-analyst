@@ -176,7 +176,53 @@ def resolve_vertex_settings(vertex_cfg: dict | None) -> tuple[str, str]:
     return project_id, region
 
 
-def create_vertex_client(*, project_id: str, region: str, timeout: float | None = None):
+def _vertex_client_kwargs(
+    project_id: str, region: str, options: dict[str, Any], http_client: Any, *, pin_multi_region: bool = True
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {**options, "project_id": project_id, "region": region, "http_client": http_client}
+    if pin_multi_region and (region or "").strip().lower() in MULTI_REGIONS:
+        kwargs["base_url"] = f"{vertex_api_base(region)}/v1"
+    return kwargs
+
+
+def _labelled_http_client(anthropic: Any) -> Any:
+    from src.llm_vertex_labels import label_request
+
+    class LabelledHttpxClient(anthropic.DefaultHttpxClient):
+        def __del__(self) -> None:
+            try:
+                if not self.is_closed:
+                    self.close()
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+    return LabelledHttpxClient(event_hooks={"request": [label_request]})
+
+
+def _labelled_async_http_client(anthropic: Any) -> Any:
+    import asyncio
+
+    from src.llm_vertex_labels import label_request_async
+
+    class LabelledAsyncHttpxClient(anthropic.DefaultAsyncHttpxClient):
+        def __del__(self) -> None:
+            try:
+                if not self.is_closed:
+                    asyncio.get_running_loop().create_task(self.aclose())
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+    return LabelledAsyncHttpxClient(event_hooks={"request": [label_request_async]})
+
+
+def create_vertex_client(
+    *,
+    project_id: str,
+    region: str,
+    timeout: float | None = None,
+    max_retries: int | None = None,
+    pin_multi_region: bool = True,
+):
     """Raw ``anthropic.AnthropicVertex`` client for non-extractor call-sites
 
     (auto-title, vision OCR, readiness probes). Credentials come from
@@ -184,15 +230,22 @@ def create_vertex_client(*, project_id: str, region: str, timeout: float | None 
     """
     import anthropic  # deferred — see module __getattr__
 
-    kwargs: dict[str, Any] = {"project_id": project_id, "region": region}
+    options: dict[str, Any] = {}
     if timeout is not None:
-        kwargs["timeout"] = timeout
-    # The pinned SDK builds the `.rep` host for `us` but not for `eu`, where it
-    # still composes `eu-aiplatform.googleapis.com`. Pin both from one place
-    # rather than rely on which multi-regions a given SDK version knows.
-    if (region or "").strip().lower() in MULTI_REGIONS:
-        kwargs["base_url"] = f"{vertex_api_base(region)}/v1"
-    return anthropic.AnthropicVertex(**kwargs)
+        options["timeout"] = timeout
+    if max_retries is not None:
+        options["max_retries"] = max_retries
+    http_client = _labelled_http_client(anthropic)
+    return anthropic.AnthropicVertex(
+        **_vertex_client_kwargs(project_id, region, options, http_client, pin_multi_region=pin_multi_region)
+    )
+
+
+def create_async_vertex_client(*, project_id: str, region: str, **options: Any):
+    import anthropic
+
+    http_client = _labelled_async_http_client(anthropic)
+    return anthropic.AsyncAnthropicVertex(**_vertex_client_kwargs(project_id, region, options, http_client))
 
 
 def _is_google_auth_error(exc: BaseException) -> bool:

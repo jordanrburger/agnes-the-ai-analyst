@@ -17,7 +17,6 @@ import {
   SHARING_PENDING,
   SIGN_IN_WORDS,
   SignInStatus,
-  STATUS_WORDS,
   StatusMark,
   type CardContext,
   type Column,
@@ -220,15 +219,12 @@ function trustText(entry: Entry, showUnverified: boolean): string {
   return ''
 }
 
-const isConnected = (entry: Entry) => entry.connection?.state === 'connected'
+const isConnected = (entry: Entry) =>
+  entry.connection?.state === 'connected' ||
+  (!!entry.connection && entry.connection.scope !== 'per_user')
 
 const statusText = (entry: Entry) =>
-  entry.page.status_label ||
-  (isConnected(entry)
-    ? signInState(entry) === 'connected'
-      ? SIGN_IN_WORDS.connected
-      : STATUS_WORDS.ready
-    : '')
+  entry.page.status_label || (isConnected(entry) ? SIGN_IN_WORDS.connected : '')
 
 function facts(
   entry: Entry,
@@ -385,6 +381,7 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
         <StatusMark
           tone={entry.page.status_label ? 'needs-you' : isConnected(entry) ? 'ready' : 'draft'}
           label={text}
+          quiet
         />
       ) : null
     },

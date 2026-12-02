@@ -108,7 +108,14 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from connectors.sharepoint import fork_guard, graph_client, process_tree
+from connectors.sharepoint import failure_class, fork_guard, graph_client, process_tree, site_registration
+from connectors.sharepoint.crawl_scope import (
+    ExclusionIndex as _ExclusionIndex,
+    ScopeContext as _ScopeContext,
+    excluded_file as _excluded_file,
+    normalize_preparation_stamp as _normalize_preparation_stamp,
+    route_collection as _route_collection,
+)
 from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.drive_paths import (
     ITEM_REL_PATH_SELECT,
@@ -120,6 +127,7 @@ from connectors.sharepoint.drive_paths import (
     under_prefix,
 )
 from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
+from connectors.sharepoint import purview_labels
 from connectors.sharepoint.listing_reconcile import (
     GRAPH_STABLE_ID_PREFIX,
     SCOPE_REL_ROOT_KEY,
@@ -135,7 +143,7 @@ from connectors.sharepoint.shard_plan import (
     bundle_whole_scope_shards,
     compute_shard_plan,
 )
-from connectors.sharepoint.source_link import item_modified_at, item_source_url, sync_source_url
+from connectors.sharepoint.source_link import item_modified_at, item_source_fields, sync_source_url
 from src.repositories.extraction_runs_pg import PARTIAL_SHARD_RERUN_KEY
 
 logger = logging.getLogger(__name__)
@@ -1903,6 +1911,7 @@ def _skip_total(stats: "CrawlStats") -> int:
         + stats.permission_skips
         + stats.filtered_by_age
         + stats.skipped_doomed
+        + stats.label_skips
     )
 
 
@@ -1934,7 +1943,7 @@ def _retry_backlog_snapshot(state: Dict[str, Any]) -> Dict[str, Any]:
         (entry, reason_type)
         for entry in failed_items.values()
         if isinstance(entry, dict)
-        and (reason_type := _doomed_classification(entry.get("error_class"), int(entry.get("attempts", 0)))) is not None
+        and (reason_type := _doomed_classification(entry)) is not None
     ]
     return {
         "pending": pending,
@@ -2072,6 +2081,8 @@ class CrawlStats:
     convert_failed: int = 0
     anonymize_failed: int = 0
     excluded_subtree_skips: int = 0
+    label_skips: int = 0
+    label_reads: int = 0
     permission_skips: int = 0
     #: Files skipped by the ``extraction.crawl.min_modified`` age filter
     #: (strictly before the connection's cutoff) / kept because this crawl
@@ -2514,6 +2525,8 @@ class CrawlStats:
             # `skipped_unsupported_by_extension`'s docstring.
             "skipped_unsupported_by_extension": dict(self.skipped_unsupported_by_extension),
             "excluded_subtree_skips": self.excluded_subtree_skips,
+            "label_skips": self.label_skips,
+            "label_reads": self.label_reads,
             "permission_skips": self.permission_skips,
             "filtered_by_age": self.filtered_by_age,
             "age_unknown": self.age_unknown,
@@ -2974,9 +2987,19 @@ def convert_to_markdown(path: Path, mime: str, *, source_path: Optional[str] = N
     An ``ImportError`` propagates: with no converter there is nothing to
     ingest, so the run fails clean rather than silently indexing nothing.
     """
-    from src.ingest.convert import convert_to_markdown as _convert
+    from src.ingest.document_preparation import prepare_document
 
-    return _convert(path, mime, source_path=source_path)
+    return prepare_document(path, mime, source_path=source_path)
+
+
+def _convert_with_profile(path: Path, mime: str, source_path: str | None, profile: str) -> Any:
+    if profile == "default":
+        return convert_to_markdown(path, mime, source_path=source_path)
+    from src.ingest.document_preparation import preparation_with_docling
+
+    if profile in ("docling-cpu", "docling-cuda"):
+        return preparation_with_docling()(path, mime, source_path=source_path)
+    raise CrawlError("Unknown SharePoint document preparation profile")
 
 
 def anonymize_markdown(text: str, *, key: bytes, detector: Any = None) -> Any:
@@ -3138,17 +3161,6 @@ async def _drive_targets(transport: GraphTransport, scope: Dict[str, Any]) -> Li
         for drive in body.get("value", [])
         if drive.get("id")
     ]
-
-
-@dataclass(frozen=True)
-class _ExclusionIndex:
-
-    folder_prefixes: Tuple[str, ...] = ()
-    file_ids: "frozenset[str]" = frozenset()
-
-
-def _excluded_file(stable_id: str, index: _ExclusionIndex) -> bool:
-    return stable_id in index.file_ids
 
 
 async def _excluded_path_prefixes(transport: GraphTransport, scope: Dict[str, Any]) -> _ExclusionIndex:
@@ -3395,87 +3407,18 @@ async def _zone_routes_for_scope(
     return by_drive
 
 
-@dataclass
-class _ScopeContext:
-    """Everything the per-item pipeline needs about the scope it is in."""
-
-    connection_id: str
-    source_scope_id: str
-    collection_id: str
-    anonymize: bool
-    exclusions: _ExclusionIndex
-    zone_routes_by_drive: Dict[str, List[Tuple[str, str]]] = field(default_factory=dict)
-    #: This SCOPE's resolved :func:`resolve_min_modified` cutoff (its own
-    #: override, or the connection default it falls back to), or ``None``
-    #: for no filter at all (TCRD-296 gap #80). Resolved once per scope by
-    #: the caller — every per-item pipeline reads it straight off here.
-    min_modified: Optional[date] = None
-    #: ``stable_id -> cTag`` seed from the CONNECTION-level ``crawl`` state
-    #: row, consulted read-only when a shard's own per-delta-unit state row
-    #: has no entry yet (2026-09-03 auto-parallel-crawl design §4.2): sharding
-    #: an already-crawled drive must re-enumerate it (a shard's own state row
-    #: starts empty) without re-downloading every file that has not actually
-    #: changed. Empty for the inline (unsharded) path, where the single
-    #: connection-wide state dict already IS ``ctags`` and this would be
-    #: redundant. Never written to — only :func:`_process_item`'s "already
-    #: seen" check reads it, and only the ACTIVE state's own ``ctags`` is
-    #: ever updated on success.
-    legacy_ctags: Mapping[str, str] = field(default_factory=dict)
-    stored_ctag_matches: Optional[Callable[[str, str, str], bool]] = None
-
-    def candidate_collection_ids(self, drive_id: str) -> List[str]:
-        """This scope's own collection, then every zone collection this
-        drive routes to (deepest first) — the set a DELETED item (which
-        carries no ``parentReference`` to route by path) might have been
-        ingested into, so a deletion can find it wherever it actually
-        landed."""
-        ids = [self.collection_id]
-        ids.extend(collection_id for _prefix, collection_id in self.zone_routes_by_drive.get(drive_id, ()))
-        return ids
-
-
-def _route_collection(path: str, drive_id: str, ctx: _ScopeContext) -> str:
-    """The collection one crawled file lands in (TCRD-284): the DEEPEST
-    active permission zone whose ``rel_path`` contains ``path``
-    (component-safe — ``path == prefix or path.startswith(prefix + "/")``),
-    else the scope's own collection. ``ctx.zone_routes_by_drive`` is
-    pre-sorted deepest-prefix-first, so the first match wins.
-
-    Agreement with :mod:`connectors.sharepoint.ingest_gate` is load-bearing,
-    not incidental: that module refuses, server-side, any document whose
-    path falls under an ACTIVE zone but landed in a DIFFERENT collection
-    than that zone's own (``source_acl_zone_mismatch``) — this function is
-    what keeps a correctly-routed crawl from EVER tripping it.
-    """
-    for prefix, collection_id in ctx.zone_routes_by_drive.get(drive_id, ()):
-        if path == prefix or path.startswith(prefix + "/"):
-            return collection_id
-    return ctx.collection_id
-
-
 def _within_item_db_bound(method: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(method)
     def bounded(*args: Any, **kwargs: Any) -> Any:
-        from src.db_pg import bounded_statements
+        from src.db_pg import capped_statements
 
-        with bounded_statements(_item_timeout_seconds() * 1000):
+        with capped_statements(_item_timeout_seconds() * 1000):
             return method(*args, **kwargs)
 
     return bounded
 
 
 class _Ingestor:
-    """Writes a converted document into a collection through the SAME
-    internal path a wizard upload takes.
-
-    ``app.api.collections._upsert_corpus_file`` is the whole point: it
-    matches on ``(collection, source_stable_id)`` FIRST and ``(collection,
-    path)`` second, preserves the row id on any match, purges derived data
-    only when content actually changed, and leaves an unchanged, already
-    indexed row alone. That is what makes a re-crawl (and a resume) idempotent
-    without this module knowing anything about chunks, claims, or blobs.
-    """
-
     def __init__(self) -> None:
         # Resolved ONCE, up front: the mapping table is Postgres-only, so a
         # DuckDB-backed instance fails before a single file is downloaded
@@ -3484,6 +3427,16 @@ class _Ingestor:
         from src.repositories import corpus_file_sources_repo
 
         self._sources_repo = corpus_file_sources_repo()
+
+    @functools.cached_property
+    def _sink(self) -> Any:
+        from src.ingest.source_sync import CollectionSink
+
+        return CollectionSink(
+            sources=self._sources_repo,
+            origin="sharepoint",
+            connection_owned=True,
+        )
 
     @_within_item_db_bound
     def ingest(
@@ -3496,80 +3449,24 @@ class _Ingestor:
         markdown: str,
         source_sha256: str,
         image_count: int = 0,
-        source_url: str | None = None,
-        modified_at: datetime | None = None,
+        **source: Any,
     ) -> Tuple[str, bool]:
-        """Store + upsert + (re)ingest one converted document.
+        from src.ingest.source_sync import IncomingDocument, IngestRejected
 
-        Returns ``(file_id, was_new)``.
-
-        Raises when ``ingest_file`` itself marks the row ``rejected`` (a
-        chunking/storage-layer failure on already-converted text — e.g. a
-        PostgreSQL ``text`` column refusing a stray control character, live
-        finding 2026-09: 261 documents). ``ingest_file`` catches its own
-        failures and never raises, which is correct for the ``corpus_files``
-        row (an admin reading Collections must see WHY it is rejected), but
-        this method staying equally silent would strand the document: the
-        CALLER (``_process_item``) persists this item's cTag unconditionally
-        right after ``ingest()`` returns, and Graph's delta feed only
-        re-offers an item once it CHANGES upstream — so a rejected document
-        would never come back around on a normal re-crawl, forever, with
-        nothing wrong with the SOURCE file at all. Raising here instead
-        routes it through ``_process_item``'s existing ``ingest_failed``
-        handling: :func:`_note_retry` queues it for every future run
-        regardless of what delta reports, exactly like a download or convert
-        failure, until it either succeeds or exhausts
-        :data:`_MAX_ITEM_RETRY_ATTEMPTS`.
-
-        ``image_count`` mirrors ``src.ingest.convert.ConvertResult.
-        image_count`` (via :class:`_PreparedDocument`) — passed on to
-        ``ingest_file(..., image_count=...)`` so the picture-loss count this
-        crawl already disclosed IN the markdown also lands in the indexed
-        row's ``processing_detail.image_count`` (live finding 2026-09-09:
-        without this, the preloaded-text ingest path had no count of its
-        own to record and always wrote ``0``).
-        """
-        from app.api.collections import _upsert_corpus_file
-        from src.file_storage import store_corpus_bytes
-
-        stored = store_corpus_bytes(collection_id, filename, markdown.encode("utf-8"))
-        existed = self._sources_repo.resolve(collection_id, stable_id) is not None
-        file_id, needs_processing, _claims_purged = _upsert_corpus_file(
-            collection_id,
-            path=path,
+        document = IncomingDocument(
             stable_id=stable_id,
-            # The content hash of the ORIGINAL source bytes, not of the
-            # markdown — `corpus_files.sha256` already holds the latter.
-            source_doc_id=source_sha256[:16],
-            source_sha256_meta=source_sha256,
+            path=path,
             filename=filename,
-            sha256=stored.sha256,
-            file_type=stored.ext.lstrip(".") or None,
-            size_bytes=stored.size_bytes,
-            storage_path=stored.storage_path,
-            sources_repo=self._sources_repo,
-            sp_origin="sharepoint",
+            markdown=markdown,
+            **source,
+            image_count=image_count,
+            source_sha256=source_sha256,
         )
-        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
-        if needs_processing:
-            from src.ingest.runner import ingest_file
-
-            # Inline, not a background task: this runs inside the worker's
-            # own EXTRACTION lane slot, which is exactly where chunking is
-            # supposed to happen, and finishing each document before fetching
-            # the next keeps the crawl's memory flat. `preloaded_text=markdown`
-            # skips `ingest_file`'s own disk re-read of the SAME content
-            # `store_corpus_bytes` just wrote — a redundant full-size copy of
-            # the converted markdown, on a parent thread, that this crawl's
-            # own memory-pressure finding named as a contributor.
-            status = ingest_file(file_id, preloaded_text=markdown, image_count=image_count)
-            if status == "rejected":
-                from src.repositories import corpus_files_repo
-
-                row = corpus_files_repo().get(file_id)
-                reason = ((row or {}).get("processing_detail") or {}).get("reason", "unknown reason")
-                raise RuntimeError(f"ingest_file rejected {filename}: {reason}")
-        return file_id, not existed
+        try:
+            outcome = self._sink.ingest(collection_id, document)
+        except IngestRejected as exc:
+            raise failure_class.IngestRejected(exc.filename, exc.detail) from exc
+        return outcome.file_id, outcome.outcome == "added"
 
     @_within_item_db_bound
     def has_file(self, collection_id: str, stable_id: str) -> bool:
@@ -3586,13 +3483,12 @@ class _Ingestor:
         stable_id: str,
         path: str,
         filename: str,
-        source_url: str | None = None,
-        modified_at: datetime | None = None,
+        **source: Any,
     ) -> bool:
         file_id = self._sources_repo.resolve(collection_id, stable_id)
         if not file_id:
             return False
-        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
+        sync_source_url(self._sources_repo, corpus_file_id=file_id, **source)
         from src.repositories import corpus_files_repo
 
         repo = corpus_files_repo()
@@ -3624,18 +3520,7 @@ class _Ingestor:
         so a document deleted at the source leaves nothing behind that a
         hand delete would have cleaned up.
         """
-        from app.api.collections import _purge_file_row_with_event, _sweep_facts_orphans_after_delete
-        from src.repositories import corpus_files_repo
-
-        file_id = self._sources_repo.resolve(collection_id, stable_id)
-        if not file_id:
-            return False
-        row = corpus_files_repo().get(file_id)
-        if row is None:
-            return False
-        _purge_file_row_with_event(collection_id, row, source_stable_id=stable_id)
-        _sweep_facts_orphans_after_delete(trigger="sharepoint_crawl_delete")
-        return True
+        return self._sink.delete(collection_id, stable_id)
 
 
 #: Ingest-step transient-DB retry policy (TCRD-296 C.11 — live finding,
@@ -4161,10 +4046,12 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
             return
         if task is None:  # shutdown sentinel
             return
-        tmp_path_str, mime, source_path = task
         try:
+            tmp_path_str, mime, source_path, *profile = task
             with process_tree.converting():
-                converted = convert_to_markdown(Path(tmp_path_str), mime, source_path=source_path)
+                converted = _convert_with_profile(
+                    Path(tmp_path_str), mime, source_path, profile[0] if profile else "default"
+                )
             markdown = str(getattr(converted, "markdown", "") or "")
             rescue = str(getattr(converted, "rescue", "") or "")
             image_count = int(getattr(converted, "image_count", 0) or 0)
@@ -4472,6 +4359,7 @@ class _ConvertProcessPool:
         *,
         source_path: Optional[str] = None,
         timeout_s: Optional[float] = None,
+        preparation_profile: str = "default",
     ) -> _ConvertOutcome:
         """Blocking. Runs ``tmp_path`` through slot ``slot``'s dedicated
         worker and returns its outcome, or raises :class:`_ConvertCrashed`
@@ -4507,7 +4395,8 @@ class _ConvertProcessPool:
         effective_timeout_s = self._timeout_s if timeout_s is None else max(0.0, timeout_s)
         try:
             baseline = _child_rss_bytes(getattr(proc, "pid", None)) if self._max_rss_bytes > 0 else None
-            conn.send((str(tmp_path), mime, source_path))
+            task = (str(tmp_path), mime, source_path)
+            conn.send(task if preparation_profile == "default" else (*task, preparation_profile))
             reply = self._await_reply(slot, proc, conn, effective_timeout_s, baseline)
         except (EOFError, OSError):
             detail = self._exit_detail(proc)
@@ -4917,6 +4806,7 @@ def _prepare_document(
     detector: Any,
     convert_pool: Optional[_ConvertProcessPool] = None,
     convert_slot: int = 0,
+    preparation_profile: str = "default",
 ) -> _PreparedDocument:
     """Hash, convert and (for an anonymize-marked scope) anonymize one file —
     its BODY, and (see :func:`_anonymize_identity`) its filename and path.
@@ -5008,7 +4898,14 @@ def _prepare_document(
             except OSError:
                 tmp_size = 0
             timeout_s = conversion_budget_seconds(tmp_size, base_seconds=_item_timeout_seconds())
-            outcome = convert_pool.convert(convert_slot, tmp_path, mime, source_path=path, timeout_s=timeout_s)
+            outcome = convert_pool.convert(
+                convert_slot,
+                tmp_path,
+                mime,
+                source_path=path,
+                timeout_s=timeout_s,
+                preparation_profile=preparation_profile,
+            )
             if not outcome.ok:
                 if outcome.detail_type == "MemoryError":
                     detail = "exceeded its own memory limit"
@@ -5028,7 +4925,7 @@ def _prepare_document(
             rescue = outcome.rescue
             image_count = outcome.image_count
         else:
-            converted = convert_to_markdown(tmp_path, mime, source_path=path)
+            converted = _convert_with_profile(tmp_path, mime, path, preparation_profile)
             markdown = str(getattr(converted, "markdown", "") or "")
             rescue = str(getattr(converted, "rescue", "") or "")
             image_count = int(getattr(converted, "image_count", 0) or 0)
@@ -5233,27 +5130,10 @@ def _clear_empty(state: Dict[str, Any], stable_id: str) -> bool:
         return empty_items.pop(stable_id, None) is not None
 
 
-def _doomed_classification(error_class: Optional[str], attempts: int) -> Optional[str]:
-    """Whether ``(error_class, attempts)`` ALONE — no cTag, no
-    ``force_reprocess`` — is trusted doomed, and under which rule.
-
-    Returns a ``reason_type`` (``"doomed"`` for a
-    ``src.ingest.convert.DETERMINISTIC_ERROR_CLASSES`` member at
-    :data:`_DOOMED_SKIP_MIN_ATTEMPTS`, or ``"doomed_after_repeated_<class>"``
-    for a :data:`_REPEATED_FAILURE_ERROR_CLASSES` member — ``timeout``,
-    ``memory_kill``, ``worker_crash`` — at
-    :data:`_DOOMED_SKIP_MIN_ATTEMPTS_REPEATED`, TCRD-296 gap #74), or
-    ``None`` when neither threshold is met yet.
-
-    Shared by :func:`_doomed_skip_reason` (which adds the cTag and
-    ``force_reprocess`` gate before turning this into a live skip decision)
-    and :func:`_retry_backlog_snapshot` (the STANDING backlog view, which is
-    deliberately cTag-blind — see its own docstring): one place decides
-    "is this entry's history enough to trust", so the live skip and the
-    reported backlog count can never silently drift apart.
-    """
+def _doomed_classification(entry: Dict[str, Any]) -> Optional[str]:
     from src.ingest.convert import DETERMINISTIC_ERROR_CLASSES
 
+    error_class, attempts = failure_class.effective_error_class(entry), int(entry.get("attempts", 0))
     if error_class in DETERMINISTIC_ERROR_CLASSES:
         return "doomed" if attempts >= _DOOMED_SKIP_MIN_ATTEMPTS else None
     if error_class in _REPEATED_FAILURE_ERROR_CLASSES:
@@ -5303,7 +5183,7 @@ def _doomed_skip_reason(
         return None
     error_class = entry.get("error_class")
     attempts = int(entry.get("attempts", 0))
-    reason_type = _doomed_classification(error_class, attempts)
+    reason_type = _doomed_classification(entry)
     if reason_type is None:
         return None
     recorded_item = entry.get("item") or {}
@@ -5394,8 +5274,7 @@ async def _process_item(
     convert/anonymize/ingest section on a worker thread; at ``None`` the
     calls are inline, i.e. the pre-parallel path exactly.
     """
-    from src.ingest.convert import ERROR_CLASS_DOWNLOAD_ERROR, ERROR_CLASS_INGEST_ERROR, ERROR_CLASS_OTHER
-    from src.db_pg import exceeded_statement_bound
+    from src.ingest.convert import ERROR_CLASS_DOWNLOAD_ERROR, ERROR_CLASS_OTHER
 
     name = str(item.get("name") or "")
     stable_id = f"graph:{item['id']}"
@@ -5459,6 +5338,8 @@ async def _process_item(
     ctag = item.get("cTag") or item.get("eTag")
     if not ctag:
         raise _tagless_file_violation(item, target=target, ctx=ctx, name=name, path=path)
+    if ctx.preparation_stamp != "default":
+        ctag = f"{ctx.preparation_stamp}\n{ctag}"
     with _state_lock:
         # `ctx.legacy_ctags` (empty on the inline path) is a READ-ONLY seed
         # from the connection-level state, consulted only when THIS shard's
@@ -5467,7 +5348,7 @@ async def _process_item(
         # updates the ACTIVE `ctags` (this target's own state).
         own_ctag = ctags.get(stable_id)
         seen_ctag = own_ctag or ctx.legacy_ctags.get(stable_id)
-        already = bool(ctag) and seen_ctag == ctag and not force_reprocess
+        already = bool(seen_ctag) and _normalize_preparation_stamp(seen_ctag) == ctag and not force_reprocess
     if already:
         already = bool(await _run_blocking(pool, ingestor.has_file, collection_id, stable_id))
     if not already and not force_reprocess and ctx.stored_ctag_matches is not None:
@@ -5501,8 +5382,7 @@ async def _process_item(
                     stable_id=stable_id,
                     path=rename_path,
                     filename=rename_filename,
-                    source_url=item_source_url(item, anonymize=ctx.anonymize),
-                    modified_at=item_modified_at(item),
+                    **item_source_fields(item, anonymize=ctx.anonymize),
                 )
                 if rename_path is not None
                 else False
@@ -5549,13 +5429,6 @@ async def _process_item(
 
     name_suffix = Path(name).suffix.lower()
     if name_suffix.lstrip(".") in _unsupported_extensions():
-        # Known-in-advance dead end for the converter (see
-        # `_DEFAULT_UNSUPPORTED_EXTENSIONS`) — classified BEFORE the download
-        # that `convert_unsupported` below still pays for, so a media/BI/
-        # code file never enters the download queue OR the `failed_items`
-        # retry backlog (it would otherwise fail `markitdown` identically on
-        # every future run, forever). Same counters `convert_unsupported`
-        # uses, never `errors`/`convert_failed`.
         stats.note_skipped_unsupported(
             path=None if ctx.anonymize else path,
             item_id=str(item.get("id") or ""),
@@ -5566,13 +5439,10 @@ async def _process_item(
         logger.info("sharepoint crawl: skipping %s — unsupported file type, no download attempted", path)
         return
 
+    if await purview_labels.screen(item, target, ctx, transport, ingestor, pool, stats, state):
+        return
+
     mime = str((item.get("file") or {}).get("mimeType") or "")
-    # In flight from here to the end of the function — the download/convert/
-    # ingest span, i.e. the part slow enough to be worth SHOWING an admin
-    # watching live (owner-frustration fix, 2026-09-01). `outcome_label`
-    # names how it ended for the `activity.recent` list; the `finally`
-    # guarantees exactly one `exit_item_activity` per `enter_item_activity`,
-    # whatever branch below returns or raises.
     activity_token = stats.enter_item_activity(path)
     outcome_label = "error"
     #: Which conversion-rescue-chain rung succeeded for THIS item, if any —
@@ -5633,6 +5503,7 @@ async def _process_item(
                 name=name,
                 anonymize=ctx.anonymize,
                 anonymization_key=anonymization_key,
+                preparation_profile=ctx.preparation_profile,
                 detector=detector,
                 convert_pool=convert_pool,
                 convert_slot=convert_slot,
@@ -5747,8 +5618,7 @@ async def _process_item(
                 markdown=prepared.markdown,
                 source_sha256=prepared.source_sha256,
                 image_count=prepared.image_count,
-                source_url=item_source_url(item, anonymize=ctx.anonymize),
-                modified_at=item_modified_at(item),
+                **item_source_fields(item, anonymize=ctx.anonymize),
             )
         except Exception as exc:  # noqa: BLE001 — one file's ingest, not the run
             status_code = getattr(exc, "status_code", None)
@@ -5770,7 +5640,7 @@ async def _process_item(
                 target=target,
                 item=item,
                 path=path,
-                error_class=ERROR_CLASS_OTHER if exceeded_statement_bound(exc) else ERROR_CLASS_INGEST_ERROR,
+                error_class=failure_class.ingest_error_class(exc),
                 detail=detail,
                 content_sha=prepared.source_sha256,
             )
@@ -6182,7 +6052,7 @@ async def _retry_failed_items(
     failed_items: Dict[str, Any] = state.setdefault("failed_items", {})
     pending = [
         (stable_id, entry)
-        for stable_id, entry in failed_items.items()
+        for stable_id, entry in sorted(failed_items.items(), key=lambda pair: pair[1].get("last_failed_at") or "")
         if entry.get("state_key") == target.state_key
         and isinstance(entry.get("item"), dict)
         and (include_given_up or not entry.get("given_up"))
@@ -6424,6 +6294,9 @@ async def _crawl_drive(
     governor = governor or _ConcurrencyGovernor(1)
     delta_links: Dict[str, Any] = state["delta_links"]
     base = f"{target.delta_url}?$top={_DELTA_PAGE_SIZE}"
+    previous_stamp = state.get("preparation_profiles", {}).get(ctx.source_scope_id, {}).get(target.state_key, "default")
+    profile_changed = _normalize_preparation_stamp(previous_stamp) != ctx.preparation_stamp
+    force_reprocess = force_reprocess or profile_changed
     url: Optional[str] = base if force_reprocess else (delta_links.get(target.state_key) or base)
     resynced = False
     stats.add(drives=1)
@@ -6587,6 +6460,10 @@ async def _crawl_drive(
             # enforced by the lock, not by an argument about who is running.
             with _state_lock:
                 delta_links[target.state_key] = _require_graph_url(str(delta_link))
+                if profile_changed:
+                    state.setdefault("preparation_profiles", {}).setdefault(ctx.source_scope_id, {})[target.state_key] = (
+                        ctx.preparation_stamp
+                    )
                 _save()
             url = None
             reached_delta_link = True
@@ -7186,13 +7063,12 @@ def _enqueue_streamed_facts_pass(connection_id: str) -> None:
     """
     from connectors.sharepoint.facts_extraction import (
         enqueue_facts_extraction_passes,
-        facts_extraction_readiness,
         streamed_pass_suppressed_by_provider_limit,
     )
+    from connectors.sharepoint.facts_gate import streamed_pass_ready
 
     try:
-        usable, _error = facts_extraction_readiness()
-        if not usable:
+        if not streamed_pass_ready():
             logger.debug(
                 "sharepoint crawl: connection %s — extraction.facts.stream_every is set but facts extraction "
                 "is not usable yet — not enqueueing a streamed pass",
@@ -7385,14 +7261,6 @@ async def _run_crawl_async(
     run_generation: Optional[int] = None,
 ) -> Dict[str, Any]:
     connection_id = str(connection["id"])
-    # The stale-stop clear used to happen HERE, but that only ever covered
-    # the inline path — a large site's auto-parallel planner (2026-09-03
-    # design §4.3) never calls this function at all, so its own trigger
-    # never cleared anything. It now happens exactly ONCE, in
-    # `run_builtin_crawl` (`_clear_stale_stop_for_trigger`), before the
-    # inline-vs-sharded decision is even made, so both paths are covered by
-    # the same call — never repeated here.
-    #
     # `run_generation` is what that same trigger CLAIMED (issue #2333).
     # Carrying it into the watcher is what stops THIS handler once a newer
     # trigger claims the connection — an inline crawl has no shard children
@@ -7498,6 +7366,7 @@ async def _run_crawl_async(
                 for target in targets:
                     if target.root_item_id == source_scope_id:
                         _remember_scope_rel_root(connection_id, scope, target.root_path)
+                site_registration.remember_site_drive_ids(connection_id, scope, targets)
 
                 min_modified, _min_modified_source = resolve_min_modified(connection, scope=scope)
                 ctx = _ScopeContext(
@@ -7505,6 +7374,8 @@ async def _run_crawl_async(
                     source_scope_id=source_scope_id,
                     collection_id=str(scope["collection_id"]),
                     anonymize=bool(scope.get("anonymize")),
+                    preparation_profile=scope.get("preparation_profile") or "default",
+                    preparation_revision=scope.get("preparation_revision") or "",
                     exclusions=exclusions,
                     zone_routes_by_drive=zone_routes,
                     min_modified=min_modified,
@@ -7551,6 +7422,8 @@ async def _run_crawl_async(
             # processes before the (potentially long) facts stage below runs,
             # rather than leaving them idle for its whole duration.
             convert_pool.shutdown()
+
+        site_check = await site_registration.check_revoked_after_crawl(connection, scopes, scope_errors)
 
         # `extraction.facts.stream_every`'s tail flush — once more, right as
         # enumeration finishes, so a remainder of ingested files smaller than
@@ -7623,6 +7496,7 @@ async def _run_crawl_async(
     report = stats.report(max_file_mb=max_file_mb)
     report["connection_id"] = connection_id
     report["scope_errors"] = scope_errors
+    report.update(site_registration.report_fields(site_check))
     report["retry_backlog"] = _retry_backlog_snapshot(state)
     # Both LLM stages' numbers ride in the SAME report and the SAME
     # `extraction_runs` row: one run, one set of counters. `ner_usage` and
@@ -7983,6 +7857,7 @@ def run_builtin_crawl(payload: dict) -> dict:
 
     if payload.get("resync"):
         _apply_resync(str(connection_id), job_id=payload.get("job_id"))
+    site_registration.sweep_purged_site_leftovers(str(connection_id))
 
     # Exactly ONCE per top-level trigger (before the inline-vs-sharded
     # decision, so both branches of `_plan_or_run_inline` are covered by the
@@ -8544,13 +8419,10 @@ async def _plan_or_run_inline(
         try:
             targets = await _drive_targets(transport, scope)
         except (CrawlError, SharePointGraphError) as exc:
-            # One scope's misconfiguration (or a Graph outage) is exactly
-            # the case the inline path's own per-scope isolation already
-            # handles (`scope_errors`) — a half-built plan missing one
-            # scope's coverage would be worse than falling all the way back.
             recorder.finish_planning_as_inline_fallback(reason=f"scope resolution failed: {exc}")
             return await _inline()
         targets_of_scope[str(scope.get("source_scope_id"))] = list(targets)
+        site_registration.remember_site_drive_ids(connection_id, scope, targets)
         for target in targets:
             all_targets.append(target)
             scope_of_state_key[target.state_key] = scope
@@ -8602,7 +8474,7 @@ async def _plan_or_run_inline(
         # superseded planner must NOT be treated as "a Graph error mid-plan"
         # and answered with a whole INLINE crawl of the connection.
         recorder.finish_planning_as_stopped(reason=str(planning_abort[0]))
-        raise planning_abort[0]
+        raise planning_abort[0]  # noqa: B904
     except (CrawlError, SharePointGraphError) as exc:
         recorder.finish_planning_as_inline_fallback(reason=f"Graph error while planning: {exc}")
         return await _inline()
@@ -9054,6 +8926,8 @@ async def crawl_scopes(
                 source_scope_id=str(scope.get("source_scope_id") or ""),
                 collection_id=str(scope["collection_id"]),
                 anonymize=bool(scope.get("anonymize")),
+                preparation_profile=scope.get("preparation_profile") or "default",
+                preparation_revision=scope.get("preparation_revision") or "",
                 exclusions=_exclusion_index_with_extra_prefixes(base_exclusions, extra_exclude_prefixes),
                 zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
                 min_modified=min_modified,
@@ -9347,6 +9221,8 @@ _AGGREGATE_COUNTER_FIELDS = (
     "permission_skips",
     "delta_resyncs",
     "excluded_subtree_skips",
+    "label_skips",
+    "label_reads",
     "filtered_by_age",
     "age_unknown",
     "item_retry_given_up",

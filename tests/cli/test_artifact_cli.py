@@ -128,6 +128,83 @@ def test_cli_share_user_adds_without_touching_groups(runner, api):
     assert api.calls[-1][2]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
 
 
+def _outcome(uid: str, disposition: str, data: str, level: str | None) -> dict:
+    return {
+        "email": f"{uid}@example.com",
+        "user_id": uid,
+        "disposition": disposition,
+        "data": data,
+        "effective_level": level,
+    }
+
+
+def test_cli_share_names_the_people_left_out(runner, api):
+    state = {"group_ids": [], "levels": {}, "users": [], "share_generation": 4}
+    api.route("GET", "/api/sharing/artifact/p1", httpx.Response(200, json=state))
+    saved = {
+        **state,
+        "outcomes": [
+            _outcome("ann", "apply", "will_see_data", "read"),
+            _outcome("bob", "skip", "needs_data_approval", None),
+            _outcome("cy", "skip", "needs_data_approval", "read"),
+        ],
+        "not_added": ["bob"],
+        "blockers": [],
+    }
+    api.route("PUT", "/api/sharing/artifact/p1", httpx.Response(200, json=saved))
+    args = ["artifact", "share", "p1", "--skip-uncovered"]
+    for uid in ("ann", "bob", "cy"):
+        args += ["--user", f"{uid}@example.com"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    body = api.calls[-1][2]["json"]
+    assert body["skip_uncovered"] is True and body["expected_share_generation"] == 4
+    assert "Sharing saved in part" in result.output
+    assert "bob@example.com  needs data approval; not added" in result.output
+    assert "cy@example.com  needs data approval; keeps Reader" in result.output
+
+
+@pytest.mark.parametrize("verb", ["list", "approve"])
+def test_cli_access_requests_say_what_approving_gives(runner, api, verb, monkeypatch):
+    import cli.commands.artifact_access as access_mod
+
+    monkeypatch.setattr(access_mod, "api_get", api.get)
+    monkeypatch.setattr(access_mod, "api_post", api.post)
+    row = {
+        "id": "r1",
+        "status": "pending",
+        "requester": {"name": "Ann", "email": "ann@example.com"},
+        "data_outcome": {"data": "needs_data_approval", "approvable": False, "blockers": []},
+    }
+    api.route("GET", "/api/artifacts/access-requests", httpx.Response(200, json={"items": [row]}))
+    api.route(
+        "POST",
+        "/api/artifacts/access-requests/r1/decision",
+        httpx.Response(409, json={"detail": {"error": "audience_exceeded", "message": "not covered"}}),
+    )
+    result = runner.invoke(app, ["artifact", "access-requests", verb, *(["r1"] if verb == "approve" else [])])
+    assert result.exit_code == (1 if verb == "approve" else 0)
+    assert "live data: needs data approval; approving is refused" in result.output
+
+
+def test_cli_share_check_saves_nothing(runner, api):
+    state = {"group_ids": ["g1"], "levels": {}, "users": [], "share_generation": 4}
+    api.route("GET", "/api/sharing/artifact/p1", httpx.Response(200, json=state))
+    checked = {
+        "share_generation": 4,
+        "shared_data": True,
+        "refused": None,
+        "people": [_outcome("ann", "apply", "blocked", "read")],
+        "blockers": [{"kind": "group", "id": "g1", "name": "Operations"}],
+    }
+    api.route("POST", "/api/sharing/artifact/p1/outcome", httpx.Response(200, json=checked))
+    result = runner.invoke(app, ["artifact", "share", "p1", "--user", "ann@example.com", "--check"])
+    assert result.exit_code == 0, result.output
+    assert [c[0] for c in api.calls if c[0] == "PUT"] == []
+    assert api.calls[-1][2]["json"] == {"users": [{"email": "ann@example.com", "level": "read"}]}
+    assert "ann@example.com  data is blocked" in result.output and "Operations" in result.output
+
+
 def test_cli_remove_group_sends_remove_group_ids(runner, api):
     """``--remove G`` names the group explicitly, so a group an Admin added
     outside the caller's own groups is removed, not preserved (PR #2969)."""
@@ -240,6 +317,76 @@ def test_update_always_sends_require_head_and_no_require_head_sends_false(runner
     assert api.calls[-1][2]["json"]["require_head"] is False
 
 
+class _Server:
+    def __init__(self) -> None:
+        self.routes: dict[tuple[str, str], object] = {}
+        self.posted: list[dict] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            self.posted.append(json.loads(request.content))
+        handler = self.routes.get((request.method, request.url.path))
+        if handler is None:
+            return httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such route"}})
+        return handler(request) if callable(handler) else handler
+
+
+@pytest.fixture
+def server(monkeypatch, tmp_path) -> _Server:
+    fake = _Server()
+    real_client = httpx.Client
+
+    class _Client(real_client):
+        def __init__(self, *args, **kwargs) -> None:
+            kwargs["transport"] = httpx.MockTransport(fake)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", _Client)
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("AGNES_SERVER", "http://agnes.test")
+    monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
+    return fake
+
+
+def test_update_refusal_lists_each_finding_and_json_keeps_the_detail(runner, server, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    detail = {
+        "error": "invalid_queries",
+        "message": "2 queries in this artifact cannot be published",
+        "findings": [
+            {"index": 0, "name": "by_country", "error": "at most 20 parameters are allowed"},
+            {"index": 1, "error": "names a remote table"},
+        ],
+    }
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(422, json={"detail": detail})
+    base = ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"]
+    result = runner.invoke(app, base)
+    assert result.exit_code == 1
+    assert "  by_country: at most 20 parameters are allowed" in result.stderr.splitlines()
+    assert "  #1: names a remote table" in result.stderr.splitlines()
+    result = runner.invoke(app, [*base, "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {**detail, "status": 422}
+    unavailable = {"error": "requires_postgres_backend", "feature": "artifacts", "detail": "Needs Postgres"}
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(501, json=unavailable)
+    result = runner.invoke(app, [*base, "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {
+        "error": "requires_postgres_backend",
+        "feature": "artifacts",
+        "message": "Needs Postgres",
+        "status": 501,
+    }
+    invalid = [{"loc": ["body", "title"], "msg": "String should have at most 500 characters"}]
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(422, json={"detail": invalid})
+    result = runner.invoke(app, base)
+    assert result.exit_code == 1
+    assert "  body.title: String should have at most 500 characters" in result.stderr.splitlines()
+    result = runner.invoke(app, [*base, "--json"])
+    assert json.loads(result.stdout)["errors"] == invalid
+
+
 def test_data_shows_manifest(runner, api):
     api.route(
         "GET",
@@ -258,7 +405,10 @@ def test_data_shows_manifest(runner, api):
     result = runner.invoke(app, ["artifact", "data", "p1"])
     assert result.exit_code == 0, result.output
     assert "data_mode=shared" in result.output
-    assert "rev" in result.output
+    assert "rev — refreshed_at=2026-09-22T00:00:00Z rows=3" in result.output
+    assert api.calls[-1][2]["params"] == {"rows": "false"}
+    assert runner.invoke(app, ["artifact", "data", "p1", "--json"]).exit_code == 0
+    assert api.calls[-1][2]["params"] is None
 
 
 def test_data_settings_public_snapshot_switch(runner, api):
@@ -958,3 +1108,54 @@ def test_create_sends_the_queries_file_and_never_drops_fetches(runner, api, tmp_
     result = runner.invoke(app, ["artifact", "create", "--markdown", str(page), "--queries", str(bundle)])
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["json"]["queries"] == sent
+
+
+def test_query_repeats_a_param_into_a_list_and_list_colon_sends_an_empty_one(runner, api):
+    api.route(
+        "POST",
+        "/api/artifacts/p1/data/q1/runs",
+        httpx.Response(200, json={"status": "ready", "columns": ["n"], "rows": [[1]], "error": None}),
+    )
+    repeated = runner.invoke(
+        app,
+        ["artifact", "query", "p1", "q1", "--param", "accounts=B", "--param", "accounts=A", "--param", "ids=int:7"],
+    )
+    assert repeated.exit_code == 0, repeated.output
+    assert api.calls[-1][2]["json"] == {"params": {"accounts": ["B", "A"], "ids": 7}}
+    emptied = runner.invoke(app, ["artifact", "query", "p1", "q1", "--param", "accounts=list:"])
+    assert emptied.exit_code == 0, emptied.output
+    assert api.calls[-1][2]["json"] == {"params": {"accounts": []}}
+    mixed = runner.invoke(app, ["artifact", "query", "p1", "q1", "--param", "a=list:", "--param", "a=x"])
+    assert mixed.exit_code != 0 and "list:" in mixed.output
+    prefixed = runner.invoke(app, ["artifact", "query", "p1", "q1", "--param", "tag=list:active"])
+    assert prefixed.exit_code == 0, prefixed.output
+    assert api.calls[-1][2]["json"] == {"params": {"tag": "list:active"}}
+
+
+def test_data_status_prints_the_servers_withheld_and_failed_lists(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/live-data-status",
+        httpx.Response(
+            200,
+            json={
+                "mode": "shared",
+                "version": 2,
+                "scope": "shared",
+                "reason": None,
+                "queries": [{"name": "rev", "state": "withheld"}, {"name": "tickets", "state": "ready"}],
+                "withheld": ["rev"],
+                "failed_updates": ["tickets"],
+                "not_computed": [],
+                "last_error": {"query": "tickets", "code": "refresh_failed", "message": "The last refresh failed."},
+                "refresh": {"state": "running"},
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "data-status", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "withheld: rev" in result.output
+    assert "failed updates: tickets" in result.output
+    assert "last error: tickets: The last refresh failed." in result.output
+    assert "refresh: running" in result.output
+    assert result.output.rstrip().endswith("source: server")

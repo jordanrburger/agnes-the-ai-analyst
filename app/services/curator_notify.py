@@ -95,16 +95,13 @@ def _domain_names() -> dict[str, str]:
 
 def run_curator_notifications(admin_ids: set[str]) -> dict[str, Any]:
     from app.services.rolling_notify import announce_count
-    from src.corporate_memory.curation import curator_tools_on
     from src.corporate_memory.curator_queue import open_memory_proposals, tally_by_domain
     from src.corporate_memory.delivery import delivery_enabled
     from src.corporate_memory.who_decides import curated_domains_by_person
     from src.repositories import notifications_inbox_repo
 
-    from app.instance_config import get_knowledge_enabled
-
     open_items = notifications_inbox_repo().open_target_pairs(KIND, TARGET_TYPE)
-    if not ((curator_tools_on() or get_knowledge_enabled()) and delivery_enabled()):
+    if not delivery_enabled():
         for user_id, domain_id in open_items:
             _close(user_id, domain_id, SWITCHED_OFF)
         return {"status": "off", "closed": len(open_items)}
@@ -134,7 +131,7 @@ def _role_payload(domain_id: str, name: str, group_id: str, in_knowledge: bool =
         "event_key": role_event_key(domain_id, group_id),
         "title": f"You now curate {name}"[:200],
         "body": f"Proposals for {name} will wait for you in "
-        + ("Brain → Learned." if in_knowledge else "Improvement → Review."),
+        + ("Brain → Company memory." if in_knowledge else "Improvement → Review."),
         "url": KNOWLEDGE_REVIEW_URL if in_knowledge else review_url(name),
         "target_type": TARGET_TYPE,
         "target_id": domain_id,
@@ -143,12 +140,9 @@ def _role_payload(domain_id: str, name: str, group_id: str, in_knowledge: bool =
 
 def notify_new_curators(domain_id: str, group_id: str) -> int:
     from app.notifications import publish_notification
-    from src.corporate_memory.curation import curator_tools_on
     from src.repositories import memory_domains_repo, user_group_members_repo
     from src.service_accounts import is_person
 
-    if not curator_tools_on():
-        return 0
     domain = memory_domains_repo().get(domain_id)
     if domain is None:
         return 0

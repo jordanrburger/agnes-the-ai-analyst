@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
+    inputs:
+      post_to_slack:
+        description: Send the report to Slack (the scheduled run always does)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +20,7 @@ concurrency:
 jobs:
   report:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 300
     permissions:
       contents: read
       actions: read
@@ -96,6 +101,7 @@ jobs:
           && python3 scripts/rc/scan_secrets.py "$RUNNER_TEMP/recall-slack.json"
 
       - name: Send the message to Slack
+        if: ${{ github.event_name == 'schedule' || inputs.post_to_slack }}
         env:
           CI_NIGHTLY_SLACK_WEBHOOK: ${{ secrets.CI_NIGHTLY_SLACK_WEBHOOK }}
         run: >-

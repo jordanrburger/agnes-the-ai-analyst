@@ -95,6 +95,14 @@ class TestBareRepo:
         assert result == first_sha
         assert resolve_ref("pinned", "agnes-live") == first_sha
 
+        moved = fast_forward_live("pinned", sha="main")
+        assert len(moved) == 40 and moved != first_sha
+        assert moved == resolve_ref("pinned", "main") == resolve_ref("pinned", "agnes-live")
+        assert fast_forward_live("pinned", sha=first_sha[:8]) == first_sha
+        assert resolve_ref("pinned", "agnes-live") == first_sha
+        with pytest.raises(ValueError, match="not found"):
+            fast_forward_live("pinned", sha="no-such-branch")
+
 
 def test_ensure_and_delete_branch(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -333,7 +341,101 @@ def data_apps_git_env(e2e_env, monkeypatch, shared_app):
     }
 
 
+def _receive_pack_commands(*refs: str) -> bytes:
+    zero, sha = "0" * 40, "1" * 40
+    out = b""
+    for i, ref in enumerate(refs):
+        line = f"{zero} {sha} {ref}".encode()
+        if i == 0:
+            line += b"\x00report-status side-band-64k"
+        out += f"{len(line) + 4:04x}".encode() + line
+    return out + b"0000"
+
+
 class TestDataAppsGitHttp:
+    def test_push_to_agnes_live_is_refused(self, data_apps_git_env, monkeypatch):
+        from app.api import data_apps_git
+
+        called = []
+
+        async def _backend(env, body):
+            called.append(1)
+            raise AssertionError("backend must not run")
+
+        monkeypatch.setattr(data_apps_git, "_run_git_http_backend", _backend)
+        c = data_apps_git_env["client"]
+        r = c.post(
+            "/data-apps.git/sales/git-receive-pack",
+            headers={
+                "Authorization": _basic("x", data_apps_git_env["owner_pat"]),
+                "Content-Type": "application/x-git-receive-pack-request",
+            },
+            content=_receive_pack_commands("refs/heads/agnes-live"),
+        )
+        assert r.status_code == 200
+        assert b"ng refs/heads/agnes-live live moves only through a deploy" in r.content
+        assert not called
+
+    def test_unreadable_and_signed_pushes_are_refused_without_the_backend(self, data_apps_git_env, monkeypatch):
+        from app.api import data_apps_git
+
+        called = []
+
+        async def _backend(env, body):
+            called.append(1)
+            raise AssertionError("backend must not run")
+
+        monkeypatch.setattr(data_apps_git, "_run_git_http_backend", _backend)
+        cert = b"push-cert\x00report-status\n"
+        cert = f"{len(cert) + 4:04x}".encode() + cert + b"0000"
+        headers = {
+            "Authorization": _basic("x", data_apps_git_env["owner_pat"]),
+            "Content-Type": "application/x-git-receive-pack-request",
+        }
+        c = data_apps_git_env["client"]
+        for body in (cert, b"zzzz-not-a-pkt-line", _receive_pack_commands("refs/heads/AGNES-LIVE")):
+            r = c.post("/data-apps.git/sales/git-receive-pack", headers=headers, content=body)
+            assert r.status_code in (200, 403)
+            assert b"ok refs/" not in r.content
+        assert not called
+
+    def test_push_to_a_draft_branch_reloads_that_draft(self, data_apps_git_env, monkeypatch):
+        from app.api import data_apps_git
+        from app.chat import data_app_edit_notes
+        from app.services import data_app_code
+        from src.repositories import data_apps_repo
+
+        repo = data_apps_repo()
+        parent = repo.get_by_slug("sales")
+        repo.create_draft(parent_app_id=parent["id"], slug="sales-d1", branch="d1", owner_user_id="owner1")
+        repo.create_draft(parent_app_id=parent["id"], slug="sales-d2", branch="d2", owner_user_id="owner1")
+
+        async def _backend(env, body):
+            async def _stream():
+                yield b"0000"
+
+            return 200, [("Content-Type", "application/x-git-receive-pack-result")], _stream()
+
+        reloaded = []
+        monkeypatch.setattr(data_apps_git, "_run_git_http_backend", _backend)
+        monkeypatch.setattr(
+            data_app_edit_notes, "landed_branches", lambda slug, body: {"d1": "a" * 40, "main": "b" * 40}
+        )
+        monkeypatch.setattr(
+            data_app_code, "reload_draft", lambda row, actor_id: reloaded.append((row["slug"], actor_id))
+        )
+        c = data_apps_git_env["client"]
+        r = c.post(
+            "/data-apps.git/sales/git-receive-pack",
+            headers={
+                "Authorization": _basic("x", data_apps_git_env["owner_pat"]),
+                "Content-Type": "application/x-git-receive-pack-request",
+            },
+            content=_receive_pack_commands("refs/heads/d1", "refs/heads/main"),
+        )
+        assert r.status_code == 200
+        assert reloaded == [("sales-d1", "owner1")]
+
     def test_requires_auth(self, data_apps_git_env):
         c = data_apps_git_env["client"]
         r = c.get("/data-apps.git/sales/info/refs?service=git-upload-pack")

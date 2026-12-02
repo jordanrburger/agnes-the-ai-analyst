@@ -157,9 +157,25 @@ from cli.commands.agent_contact import contact_app, question_app  # noqa: E402
 agent_app.add_typer(contact_app, name="contact", rich_help_panel=_SECTION_ACCESS)
 agent_app.add_typer(question_app, name="question", rich_help_panel=_SECTION_RUNS)
 
-from cli.commands.agent_exchange import exchange_app
+from cli.commands.agent_flag import flag_app  # noqa: E402
+
+agent_app.add_typer(flag_app, name="flag", rich_help_panel=_SECTION_RUNS)
+
+from cli.commands.agent_sharing_rules import exchange_app
 
 agent_app.add_typer(exchange_app, name="exchange", rich_help_panel=_SECTION_RUNS)
+
+from cli.commands.agent_approval_level import approval_level_app  # noqa: E402
+
+agent_app.add_typer(approval_level_app, name="approval-level", rich_help_panel=_SECTION_ACCESS)
+
+from cli.commands.agent_settings_change import settings_change_app  # noqa: E402
+
+agent_app.add_typer(settings_change_app, name="settings-change", rich_help_panel=_SECTION_AGENTS)
+
+from cli.commands.agent_connection import connection_app  # noqa: E402
+
+agent_app.add_typer(connection_app, name="connection", rich_help_panel=_SECTION_ACCESS)
 
 credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right.")
 agent_app.add_typer(credential_app, name="credential", rich_help_panel=_SECTION_ACCESS)
@@ -744,6 +760,49 @@ def _scope_lists(knowledge: list[str], plugins: list[str], connections: list[str
     return out
 
 
+def _place_changes(
+    parent_agent: str | None,
+    clear_parent_agent: bool,
+    unit: str | None,
+    clear_unit: bool,
+    backup: str | None,
+    clear_backup: bool,
+    leads_unit: str | None,
+    clear_leads_unit: bool,
+) -> dict:
+    changes: dict = {}
+    if parent_agent is not None:
+        if not parent_agent.strip():
+            typer.echo("Error: --parent-agent needs an agent id or name; --clear-parent-agent clears it.", err=True)
+            raise typer.Exit(2)
+        changes["parent_agent_id"] = parent_agent.strip()
+    if unit is not None:
+        path = [part.strip() for part in unit.split("/") if part.strip()]
+        if not path:
+            typer.echo("Error: --unit needs a unit path; --clear-unit clears it.", err=True)
+            raise typer.Exit(2)
+        changes["unit_path"] = path
+    if backup is not None:
+        if not backup.strip():
+            typer.echo("Error: --backup needs an account id; --clear-backup clears it.", err=True)
+            raise typer.Exit(2)
+        changes["backup_user_id"] = backup.strip()
+    if leads_unit is not None:
+        if not leads_unit.strip():
+            typer.echo("Error: --leads-unit needs a unit name; --clear-leads-unit removes the unit.", err=True)
+            raise typer.Exit(2)
+        changes["leads_unit"] = leads_unit.strip()
+    for clear, key in (
+        (clear_parent_agent, "parent_agent_id"),
+        (clear_unit, "unit_path"),
+        (clear_backup, "backup_user_id"),
+        (clear_leads_unit, "leads_unit"),
+    ):
+        if clear:
+            changes[key] = None
+    return changes
+
+
 def _read_prompt_file(prompt_file: str) -> str:
     if prompt_file == "-":
         return sys.stdin.read().strip()
@@ -876,6 +935,24 @@ def update_agent(
     clear_knowledge: bool = typer.Option(False, "--clear-knowledge", help="Remove all knowledge"),
     clear_plugins: bool = typer.Option(False, "--clear-plugins", help="Remove all plugins"),
     clear_connections: bool = typer.Option(False, "--clear-connections", help="Remove all connections"),
+    parent_agent: str | None = typer.Option(
+        None, "--parent-agent", help="Put the agent under another agent of yours, by its id or exact name"
+    ),
+    clear_parent_agent: bool = typer.Option(
+        False, "--clear-parent-agent", help="Take the agent out from under its parent agent"
+    ),
+    unit: str | None = typer.Option(
+        None, "--unit", help='Place the agent in a directory unit, e.g. "Finance / Treasury"'
+    ),
+    clear_unit: bool = typer.Option(False, "--clear-unit", help="Clear the unit the agent is placed in"),
+    backup: str | None = typer.Option(None, "--backup", help="Account id of the colleague who backs the agent up"),
+    clear_backup: bool = typer.Option(False, "--clear-backup", help="Remove the agent's backup"),
+    leads_unit: str | None = typer.Option(
+        None, "--leads-unit", help="Make the agent lead an agent-led unit of this name"
+    ),
+    clear_leads_unit: bool = typer.Option(
+        False, "--clear-leads-unit", help="Remove the agent-led unit the agent leads"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Update an agent's settings. Changes save at once.
@@ -883,8 +960,20 @@ def update_agent(
     Works with an interactive session or your own personal token.
     Sign-in modes and the action policy have their own commands:
     `agnes agent sign-ins` and `agnes agent action-policy`.
+
+    Where the agent sits (--parent-agent, --unit, --backup, --leads-unit and
+    their --clear- forms) is changed only by its owner and only while the
+    People section is on. An agent under another agent follows that agent's
+    unit. `agnes directory person EMAIL --json` shows a colleague's account id.
     """
-    for value, clear, option in ((model, clear_model, "model"), (budget, clear_budget, "budget")):
+    for value, clear, option in (
+        (model, clear_model, "model"),
+        (budget, clear_budget, "budget"),
+        (parent_agent, clear_parent_agent, "parent-agent"),
+        (unit, clear_unit, "unit"),
+        (backup, clear_backup, "backup"),
+        (leads_unit, clear_leads_unit, "leads-unit"),
+    ):
         if value is not None and clear:
             typer.echo(f"Error: --{option} and --clear-{option} cannot be used together.", err=True)
             raise typer.Exit(2)
@@ -927,13 +1016,19 @@ def update_agent(
         payload["token_budget_monthly"] = None
     if prompt_file is not None:
         payload["system_prompt"] = _read_prompt_file(prompt_file)
+    payload.update(
+        _place_changes(
+            parent_agent, clear_parent_agent, unit, clear_unit, backup, clear_backup, leads_unit, clear_leads_unit
+        )
+    )
     if not payload and not surface:
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
             "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime, --run-review, "
             "--instructions, --knowledge, --plugin, --connection, --surface, --clear-knowledge, --clear-plugins, "
-            "--clear-connections.",
+            "--clear-connections, --parent-agent, --clear-parent-agent, --unit, --clear-unit, --backup, "
+            "--clear-backup, --leads-unit, --clear-leads-unit.",
             err=True,
         )
         raise typer.Exit(2)
@@ -971,7 +1066,8 @@ def delete_agent(
     """Delete an agent and revoke its access tokens.
 
     The default agent cannot be deleted — the server rejects that with
-    `default_agent_undeletable`.
+    `default_agent_undeletable` — and neither can your personal agent
+    (`chief_of_staff_undeletable` or `personal_agent_undeletable`).
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
@@ -1047,7 +1143,11 @@ def _scalar(raw: str):
 @agent_app.command("action-policy", rich_help_panel=_SECTION_ACCESS)
 def agent_action_policy(
     slug: str = typer.Argument(..., help="Agent slug"),
-    tool: list[str] = typer.Option([], "--tool", help="Passthrough tool id this agent may call in an action"),
+    tool: list[str] = typer.Option(
+        [],
+        "--tool",
+        help="Connection tool id this agent may call; with a policy it can call only these connection tools, everywhere",
+    ),
     fixed: list[str] = typer.Option(
         [], "--fixed", help="TOOL_ID:ARG=VALUE, the argument must always have exactly this value"
     ),
@@ -1058,9 +1158,11 @@ def agent_action_policy(
     list_tools: bool = typer.Option(False, "--list-tools", help="List the MCP tools this agent can reach"),
     as_json: bool = typer.Option(False, "--json", help="With --list-tools, print JSON"),
 ):
-    """Show or set which tools and argument values the agent may use in actions.
+    """Show or set which tools and argument values the agent may use.
 
-    Show or set which MCP tools this agent may call in an action, and which argument values it may use.
+    Show or set which MCP tools this agent may call, and which argument values it may use. A saved policy
+    limits the agent's connection tools to these everywhere (chats, schedules and report actions), not only
+    in actions. Built-in tools are not affected.
     """
     row = _resolve_agent(slug)
     if list_tools:
@@ -1097,10 +1199,29 @@ def agent_action_policy(
                 policy.setdefault(tool_id, {})[arg] = {
                     key: [_scalar(v) for v in value.split(",")] if split else _scalar(value)
                 }
+        reach = None
+        if policy:
+            reach_resp = api_get(f"/api/v1/agents/{row['id']}/action-tools")
+            if reach_resp.status_code == 200:
+                reach = reach_resp.json().get("tools", [])
+        before = row.get("action_policy") or {}
         resp = api_put(f"/api/v1/agents/{row['id']}", json={"action_policy": policy})
         if resp.status_code != 200:
             _fail(resp)
         row = resp.json()
+        if reach is not None:
+            now = [t for t in reach if not before or t["tool_id"] in before]
+            lost = [
+                "".join(ch for ch in str(t.get("name") or t["tool_id"]) if ch.isprintable())
+                for t in now
+                if t["tool_id"] not in policy and not t.get("mutating")
+            ]
+            if lost:
+                shown = ", ".join(lost[:5]) + (f" and {len(lost) - 5} more" if len(lost) > 5 else "")
+                typer.echo(
+                    f"Saved. The agent's connection tools are now limited to {len(policy)} in chats, schedules "
+                    f"and report actions. It no longer reaches {len(lost)} tool(s) that read data: {shown}."
+                )
     current = row.get("action_policy") or {}
     if not current:
         typer.echo(f"{slug}: no action policy; the agent cannot run in action mode.")
@@ -1855,13 +1976,13 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
         except AgnesTransportError as exc:
             resp = None
             last_error = str(exc)
-        except KeyboardInterrupt:
+        except KeyboardInterrupt as err:
             typer.echo(
                 f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
                 f"Check it later with: agnes agent job {job_id} --wait",
                 err=True,
             )
-            raise typer.Exit(130)
+            raise typer.Exit(130) from err
         if resp is not None:
             if resp.status_code != 200:
                 _fail(resp)
@@ -1874,13 +1995,13 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
         if attempt < max_attempts - 1:
             try:
                 time.sleep(_POLL_INTERVAL_S)
-            except KeyboardInterrupt:
+            except KeyboardInterrupt as err:
                 typer.echo(
                     f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
                     f"Check it later with: agnes agent job {job_id} --wait",
                     err=True,
                 )
-                raise typer.Exit(130)
+                raise typer.Exit(130) from err
     if last_error:
         typer.echo(f"The last status check failed: {last_error}", err=True)
     waited = (
@@ -2148,9 +2269,9 @@ def agent_file(
         raise typer.Exit(1)
     try:
         written = api_get_stream(download_path, str(target), overwrite=force, path=path)
-    except FileExistsError:
+    except FileExistsError as err:
         typer.echo(refusal, err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from err
     except V2ClientError as exc:
         _fail_stream(exc)
         return
@@ -3437,7 +3558,7 @@ agent_app.add_typer(computer_app, name="computer", rich_help_panel=_SECTION_RUNS
 _COMPUTER_SOURCES = {
     "own": "its own computer",
     "shared": "shared with other agents of yours",
-    "owner_default": "your My computer, until its first run creates its own",
+    "owner_default": "your My computer, shared with your other agents",
     "none": "none",
 }
 
@@ -3494,7 +3615,7 @@ def agent_computer_start(
     slug: str = typer.Argument(..., help="Agent slug"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Start the computer an agent works on, creating its own first when it has none."""
+    """Start the computer an agent works on, or your My computer when it has none."""
     resp = api_post(f"{_agent_computer_path(slug)}/start", timeout=180.0)
     if resp.status_code != 200:
         _fail_computer(resp)
@@ -3520,7 +3641,7 @@ def agent_computer_assign(
         None, "--computer", help="A computer of yours, as `agnes computer list` prints it"
     ),
     own: bool = typer.Option(False, "--own", help="The agent's own computer, created when it has none"),
-    none: bool = typer.Option(False, "--none", help="No assignment: the agent's next run gives it its own"),
+    none: bool = typer.Option(False, "--none", help="No assignment: the agent works on your My computer"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Choose the computer an agent works on."""

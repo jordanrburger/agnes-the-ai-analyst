@@ -5,7 +5,13 @@ export type LoopbackRequest = {
   state: string
   code_challenge: string
   code_challenge_method: 'S256'
-} & ({ port: number; redirect?: undefined } | { redirect: 'ios'; port?: undefined })
+} & (
+  | { port: number; redirect?: undefined; elevate_minutes?: number }
+  | { redirect: 'ios'; port?: undefined; elevate_minutes?: undefined }
+)
+
+const MIN_ELEVATE_MINUTES = 5
+const MAX_ELEVATE_MINUTES = 1440
 
 export type LoopbackParse =
   | { kind: 'ready'; request: LoopbackRequest }
@@ -16,6 +22,19 @@ export function cliAuthApi(api: ApiClient) {
   return {
     authorize: (request: LoopbackRequest): Promise<{ redirect_url: string }> =>
       unwrap(api.POST('/cli/auth/start', { body: request })),
+  }
+}
+
+export function validateLoopbackSearch(raw: Record<string, unknown>) {
+  const text = (value: unknown) => (typeof value === 'string' || value === undefined ? value : null)
+  const numeric = (value: unknown) => (typeof value === 'number' ? value : text(value))
+  return {
+    port: numeric(raw.port),
+    redirect: text(raw.redirect),
+    state: text(raw.state),
+    code_challenge: text(raw.code_challenge),
+    code_challenge_method: text(raw.code_challenge_method),
+    elevate: numeric(raw.elevate),
   }
 }
 
@@ -39,8 +58,18 @@ export function parseLoopbackRequest(search: Record<string, unknown>): LoopbackP
   }
   if (search.code_challenge_method !== 'S256') return { kind: 'invalid' }
   const base = { state, code_challenge: challenge, code_challenge_method: 'S256' as const }
-  return {
-    kind: 'ready',
-    request: hasRedirect ? { ...base, redirect: 'ios' } : { ...base, port },
+  if (hasRedirect) {
+    if (search.elevate !== undefined) return { kind: 'invalid' }
+    return { kind: 'ready', request: { ...base, redirect: 'ios' } }
   }
+  if (search.elevate === undefined) return { kind: 'ready', request: { ...base, port } }
+  const minutes = Number(search.elevate)
+  if (
+    !Number.isInteger(minutes) ||
+    minutes < MIN_ELEVATE_MINUTES ||
+    minutes > MAX_ELEVATE_MINUTES
+  ) {
+    return { kind: 'invalid' }
+  }
+  return { kind: 'ready', request: { ...base, port, elevate_minutes: minutes } }
 }

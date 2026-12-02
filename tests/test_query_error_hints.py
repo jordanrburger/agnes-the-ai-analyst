@@ -98,6 +98,26 @@ class TestColumnNotFoundViaAlias:
         assert column_not_found_hint('Parser Error: syntax error at or near "selct"', "selct 1") is None
 
 
+class TestColumnNotFoundListsRealColumns:
+    ERROR = 'Binder Error: Table "o" does not have a column named "amount"'
+    SQL = "SELECT o.amount FROM orders o"
+
+    def test_lists_the_columns_the_caller_can_see(self):
+        hint = column_not_found_hint(
+            self.ERROR, self.SQL, lambda table: ["id", "total_amount"] if table == "orders" else None
+        )
+        assert hint == "Hint: `orders` (aliased `o`) has no column named 'amount'. Its columns: id, total_amount."
+
+    def test_falls_back_to_schema_when_the_lookup_fails(self):
+        def refuses(table: str) -> list[str]:
+            raise PermissionError(table)
+
+        hint = column_not_found_hint(self.ERROR, self.SQL, refuses)
+        assert hint is not None
+        assert "schema orders" in hint
+        assert "Its columns" not in hint
+
+
 class TestColumnNotFoundInFromClause:
     def test_single_table_names_it_directly(self):
         error = (

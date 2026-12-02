@@ -4,17 +4,20 @@ from src.corporate_memory.knowledge_scope import author_scope, load_knowledge_gr
 from src.corporate_memory.policy import OUTSIDE_LISTED_GROUPS_KEY
 from src.corporate_memory.scope import MemoryReader
 
+import json
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
 from src.corporate_memory.check_budget import CHECK_WORKLOAD, budget_status
-from src.corporate_memory.check_recovery import recovery_on
+from src.corporate_memory.fast_path_report import fast_path_report
 from src.corporate_memory.checks import BUDGET_REASON, check_queue
 from src.corporate_memory.neighbour_checks import HOLD_RECHECK_PENDING, neighbour_hold
-from src.corporate_memory.policy import fair_scoring
+from src.company_decisions.offers import loop_health as decision_offer_health
+from src.corporate_memory.question_asks import loop_health as question_offer_health
 from src.corporate_memory.review import auto_apply_verdict, evidence_withdrawn
 from src.repositories import (
+    audit_repo,
     improvement_proposals_repo,
     jobs_repo,
     llm_calls_repo,
@@ -25,7 +28,13 @@ from src.repositories import (
 from src.repositories.improvement_proposals_pg import STATUS_VERIFIED
 from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
 
-STAGE_KINDS = ("session-facets", "corporate-memory-improve", "corporate-memory-check", "corporate-memory-recheck")
+STAGE_KINDS = (
+    "session-facets",
+    "brain-fast-path",
+    "corporate-memory-improve",
+    "corporate-memory-check",
+    "corporate-memory-recheck",
+)
 RECENT_RUNS = 10
 UNBACKED_LISTED = 100
 PERSON = "waiting_on_person"
@@ -34,14 +43,13 @@ STUCK_UNCHECKED = "stuck_unchecked"
 STUCK_NEIGHBOUR = "stuck_on_neighbour_recheck"
 _MACHINE_KINDS = frozenset({"checking"})
 LEXICAL_FALLBACK = "lexical"
+QUESTION_ASK_WINDOW = timedelta(days=7)
 
 
 def _summary(result: Any) -> dict[str, int | str]:
     if not isinstance(result, Mapping):
         return {}
-    return {
-        str(k): v for k, v in result.items() if isinstance(v, (int, str)) and not isinstance(v, bool)
-    }
+    return {str(k): v for k, v in result.items() if isinstance(v, (int, str)) and not isinstance(v, bool)}
 
 
 def _in_window(job: Mapping, since: datetime) -> bool:
@@ -68,9 +76,9 @@ def _stage(kind: str, counts: Mapping[str, Mapping[str, int]], since: datetime) 
 
 
 def _embeddings() -> dict:
-    from src.ingest.embeddings import embedding_capability
+    from src.ingest.embeddings import builtin_capability
 
-    available = bool(embedding_capability())
+    available = bool(builtin_capability())
     return {"available": available, "fallback": None if available else LEXICAL_FALLBACK}
 
 
@@ -146,15 +154,12 @@ def review_work(config: Mapping | None = None) -> dict:
     rows = improvement_proposals_repo().open_review_rows(
         target_kinds=_review_kinds(), reader=MemoryReader.organisation()
     )
-    fair = fair_scoring(dict(config or {}))
-    buckets: dict[str, list[Mapping]] = {PERSON: [], STUCK_BUDGET: [], STUCK_UNCHECKED: []}
-    if fair:
-        buckets[STUCK_NEIGHBOUR] = []
+    buckets: dict[str, list[Mapping]] = {PERSON: [], STUCK_BUDGET: [], STUCK_UNCHECKED: [], STUCK_NEIGHBOUR: []}
     by_kind: dict[str, int] = {}
     for row in rows:
         by_kind[row["target_kind"]] = by_kind.get(row["target_kind"], 0) + 1
         group = _review_group(row)
-        if group == PERSON and fair and _awaiting_neighbour_recheck(row):
+        if group == PERSON and _awaiting_neighbour_recheck(row):
             group = STUCK_NEIGHBOUR
         if group is not None:
             buckets[group].append(row)
@@ -162,8 +167,41 @@ def review_work(config: Mapping | None = None) -> dict:
         "open": len(rows),
         "open_by_kind": by_kind,
         **{group: _bucket(members, group) for group, members in buckets.items()},
-        **({} if fair else {STUCK_NEIGHBOUR: None}),
     }
+
+
+REREAD_ACTIONS = {"memory.evidence_kept": "kept", "memory.evidence_superseded": "withdrawn"}
+REREAD_PAGE = 500
+
+
+def _params(row: Mapping) -> Mapping:
+    value = row.get("params")
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, Mapping) else {}
+
+
+def reread_evidence(since: datetime) -> dict[str, int]:
+    out = {"kept": 0, "withdrawn": 0}
+    cursor = None
+    while True:
+        rows, cursor = audit_repo().query(action_in=list(REREAD_ACTIONS), since=since, cursor=cursor, limit=REREAD_PAGE)
+        for row in rows:
+            field = REREAD_ACTIONS.get(str(row.get("action")))
+            count = _params(row).get(field) if field else None
+            if isinstance(count, int) and not isinstance(count, bool):
+                out[field] += count
+        if cursor is None:
+            return out
+
+
+def _question_asks(now: datetime) -> dict | None:
+    from src.corporate_memory.question_inbox import health
+
+    return health(since=now - QUESTION_ASK_WINDOW)
 
 
 def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
@@ -176,7 +214,11 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         "days": days,
         "stages": [_stage(kind, counts, since) for kind in STAGE_KINDS],
         "cost": [
-            {"purpose": row.get("key"), "calls": int(row.get("calls") or 0), "cost_usd": float(row.get("cost_usd") or 0)}
+            {
+                "purpose": row.get("key"),
+                "calls": int(row.get("calls") or 0),
+                "cost_usd": float(row.get("cost_usd") or 0),
+            }
             for row in cost
         ],
         "check_budget_usd": budget["budget_usd"],
@@ -192,11 +234,16 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
             since=since, until=now, reader=MemoryReader.organisation()
         )["open"],
         "judgement": improvement_proposals_repo().judgement_since(since, reader=MemoryReader.organisation()),
-        "review_work": review_work(config) if recovery_on() else None,
+        "review_work": review_work(config),
         "embeddings": _embeddings(),
         "kai": signals.external_counts(source=KAI_MEMORY_SOURCE, reader=MemoryReader.organisation()),
         "captures": signals.capture_health(since=since, reader=MemoryReader.organisation()),
+        "reread_evidence": reread_evidence(since),
         "unbacked_evidence": improvement_proposals_repo().unbacked_evidence(
             limit=UNBACKED_LISTED, reader=MemoryReader.organisation()
         ),
+        "question_offers": question_offer_health(since=since),
+        "decision_offers": decision_offer_health(since=since),
+        "question_asks": _question_asks(now),
+        "fast_path": fast_path_report(days=days, now=now),
     }

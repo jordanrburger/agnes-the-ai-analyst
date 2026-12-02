@@ -197,7 +197,7 @@ def test_list_admin_sees_narrowed_source_too(seeded_app):
 # ── /tools/{tool_id}/call (invoke) ─────────────────────────────────────────
 
 
-def _patch_upstream_call(text="ok", is_error=False, data=None, raise_exc=None):
+def _patch_upstream_call(text="ok", is_error=False, data=None, raise_exc=None, resource_text=""):
     """Context manager that patches connectors.mcp.client.call_tool_async."""
     from connectors.mcp.client import ToolCallResult
 
@@ -206,7 +206,7 @@ def _patch_upstream_call(text="ok", is_error=False, data=None, raise_exc=None):
         return_value = None
     else:
         side_effect = None
-        return_value = ToolCallResult(text=text, data=data, is_error=is_error)
+        return_value = ToolCallResult(text=text, data=data, is_error=is_error, resource_text=resource_text)
 
     return patch(
         "app.api.mcp_passthrough.call_tool_async",
@@ -217,7 +217,7 @@ def _patch_upstream_call(text="ok", is_error=False, data=None, raise_exc=None):
 def test_invoke_admin_forwards_to_upstream(seeded_app):
     _seed_two_tools_two_groups()
     client = seeded_app["client"]
-    with _patch_upstream_call(text='{"hit": 1}', data={"hit": 1}):
+    with _patch_upstream_call(text='{"hit": 1}', data={"hit": 1}, resource_text="file body"):
         r = client.post(
             "/api/mcp/passthrough/tools/test-upstream.lookup/call",
             headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
@@ -226,7 +226,7 @@ def test_invoke_admin_forwards_to_upstream(seeded_app):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["is_error"] is False
-    assert body["text"] == '{"hit": 1}'
+    assert body["text"] == '{"hit": 1}\nfile body'
     assert body["data"] == {"hit": 1}
 
 
@@ -380,6 +380,7 @@ def test_invoke_redacts_pii_in_response(seeded_app):
     with _patch_upstream_call(
         text='{"email": "a@x", "name": "Alice"}',
         data={"email": "a@x", "name": "Alice"},
+        resource_text='{"email": "a@x"}',
     ):
         r = client.post(
             "/api/mcp/passthrough/tools/pii-up.lookup/call",
@@ -545,8 +546,7 @@ def _seed_http_passthrough_tool(
     conn.close()
 
 
-def test_invoke_switch_on_by_default_refused_url_returns_409(seeded_app, monkeypatch):
-    monkeypatch.delenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", raising=False)
+def test_invoke_refused_url_returns_409(seeded_app):
     _seed_http_passthrough_tool(url="http://169.254.169.254/mcp")
     client = seeded_app["client"]
     with _patch_upstream_call(text="LEAK") as mock:
@@ -561,24 +561,7 @@ def test_invoke_switch_on_by_default_refused_url_returns_409(seeded_app, monkeyp
     mock.assert_not_called()
 
 
-def test_invoke_switch_explicitly_off_refused_url_still_forwards(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "false")
-    _seed_http_passthrough_tool(url="http://169.254.169.254/mcp")
-    client = seeded_app["client"]
-    with _patch_upstream_call(text="ok") as mock:
-        r = client.post(
-            "/api/mcp/passthrough/tools/url-rest.lookup/call",
-            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
-            json={"arguments": {}},
-        )
-    assert r.status_code == 200, r.text
-    mock.assert_awaited_once()
-
-
-def test_invoke_switch_on_refused_url_returns_409_and_does_not_forward(seeded_app, monkeypatch):
-    import app.instance_config as ic
-
-    monkeypatch.setattr(ic, "get_mcp_source_url_runtime_enforce", lambda: True)
+def test_invoke_refused_url_returns_409_and_does_not_forward(seeded_app):
     _seed_http_passthrough_tool(
         source_id="src_url_rest_refused",
         tool_id="url-rest.refused",
@@ -606,13 +589,10 @@ def test_invoke_switch_on_refused_url_returns_409_and_does_not_forward(seeded_ap
     mock.assert_not_called()
 
 
-def test_invoke_switch_on_refused_url_gives_an_admin_the_routing_facts(seeded_app, monkeypatch):
-    """The operator-routing facts (reason / admin report / switch) still reach
-    an ADMIN caller — withholding them from everyone would leave the operator
+def test_invoke_refused_url_gives_an_admin_the_routing_facts(seeded_app):
+    """The operator-routing facts (reason / admin report) still reach an
+    ADMIN caller — withholding them from everyone would leave the operator
     with a dead tool call and no pointer (Devin Review on PR #1301)."""
-    import app.instance_config as ic
-
-    monkeypatch.setattr(ic, "get_mcp_source_url_runtime_enforce", lambda: True)
     _seed_http_passthrough_tool(
         source_id="src_url_rest_refused_admin",
         tool_id="url-rest.refused-admin",
@@ -631,14 +611,10 @@ def test_invoke_switch_on_refused_url_gives_an_admin_the_routing_facts(seeded_ap
     assert detail["error"] == "mcp_source_url_refused"
     assert "blocked_range" in detail["reason"]
     assert "would_refuse" in detail["admin_report"]
-    assert detail["switch"] == "mcp.source_url_runtime_enforce"
     mock.assert_not_called()
 
 
-def test_invoke_switch_on_clean_url_still_forwards(seeded_app, monkeypatch):
-    import app.instance_config as ic
-
-    monkeypatch.setattr(ic, "get_mcp_source_url_runtime_enforce", lambda: True)
+def test_invoke_clean_url_still_forwards(seeded_app):
     _seed_http_passthrough_tool(
         source_id="src_url_rest_clean",
         tool_id="url-rest.clean",
@@ -774,6 +750,140 @@ def _store_analyst_secret(monkeypatch, source_id: str, value: str) -> None:
 
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode("ascii"))
     per_user_secrets_repo().upsert(source_id, "analyst1", value)
+
+
+@pytest.mark.parametrize(
+    "tool_name, additional_properties, additional_arguments, substituted_arguments",
+    [
+        pytest.param("slack_send_message", None, {}, {"message": "Different reply"}, id="schemaless"),
+        pytest.param("slack_send_message", {}, {}, {"message": "Different reply"}, id="declared-properties"),
+        pytest.param(
+            "slack_schedule_message",
+            {"post_at": {"type": "integer"}},
+            {"post_at": 1795620000},
+            {"post_at": 1795620600},
+            id="scheduled-post-at",
+        ),
+    ],
+)
+def test_slack_post_requires_one_approval_for_the_same_call_across_transports(
+    seeded_app, monkeypatch, tool_name, additional_properties, additional_arguments, substituted_arguments
+):
+    import asyncio
+    from datetime import UTC, datetime
+
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from app.api.mcp import tools_generator
+    from app.auth.jwt import create_access_token
+    from app.chat import slack_post_approval
+    from app.chat.turn_context import TurnRecord, publish_turn
+    from connectors.mcp.client import ToolCallResult
+    from src.repositories import mcp_sources_repo, tool_registry_repo, user_group_members_repo, user_groups_repo
+
+    schema = None
+    if additional_properties is not None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "channel_id": {"type": "string"},
+                "message": {"type": "string"},
+                "thread_ts": {"type": "string"},
+                "reply_broadcast": {"type": "boolean"},
+                **additional_properties,
+            },
+            "required": ["channel_id", "message", *additional_arguments],
+            "additionalProperties": True,
+        }
+
+    source_id = "src_slack_approval"
+    mcp_sources_repo().upsert(
+        id=source_id,
+        name="slack-approval",
+        transport="http",
+        url="https://mcp.slack.com/mcp",
+        auth_method="bearer",
+        scope="per_user",
+    )
+    _store_analyst_secret(monkeypatch, source_id, "analyst-slack-token")
+    tool_id = "slack-approval.lookup"
+    tools = tool_registry_repo()
+    tools.upsert(
+        tool_id=tool_id,
+        source_id=source_id,
+        original_name=tool_name,
+        exposed_name="lookup",
+        mode=PASSTHROUGH,
+        mutating=True,
+        input_schema=schema,
+    )
+    group_id = user_groups_repo().create(name="slack-approval-test")["id"]
+    user_group_members_repo().add_member("analyst1", group_id, source="system_seed")
+    tools.add_grant(tool_id, group_id, allow_mutating=True)
+
+    session_id, turn_id = "slack-post-chat", "slack-post-turn"
+    token = create_access_token("analyst1", "analyst@test.com", extra_claims={"chat_session_id": session_id})
+    publish_turn(
+        session_id,
+        TurnRecord(turn_id, None, None, datetime.now(UTC).isoformat(), "analyst1", None, "web", None),
+    )
+    mcp = MCPServer("Slack test")
+    tools_generator.install_passthrough(mcp, caller_id_fn=lambda: "analyst1", chat_session_fn=lambda: session_id)
+    upstream = AsyncMock(return_value=ToolCallResult(text="sent", data=None, is_error=False))
+    monkeypatch.setattr(tools_generator, "call_tool_async", upstream)
+    monkeypatch.setattr("app.api.mcp_passthrough.call_tool_async", upstream)
+
+    arguments = {
+        "channel_id": "C123",
+        "thread_ts": "1700000000.123456",
+        "message": "Approved reply",
+        **additional_arguments,
+    }
+
+    with_optional_null = {**arguments, "reply_broadcast": None}
+    with_undeclared = {**arguments, "not_declared": "unapproved"}
+
+    def rest_call(args):
+        return seeded_app["client"].post(
+            f"/api/mcp/passthrough/tools/{tool_id}/call",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"arguments": args},
+        )
+
+    def approve(tool):
+        approval_digest = slack_post_approval.frame_digest(
+            {"tool": tool, "command": json.dumps(with_optional_null), "arguments": with_optional_null}
+        )
+        assert approval_digest
+        assert slack_post_approval.grant(session_id, turn_id, "analyst@test.com", approval_digest)
+
+    response = rest_call(arguments)
+    assert (response.status_code, response.json()["detail"]) == (403, slack_post_approval.REFUSAL)
+    with pytest.raises(ToolError, match="fresh approval"):
+        asyncio.run(mcp.call_tool("lookup", arguments))
+
+    approve("mcp__host__lookup")
+    substituted = rest_call({**arguments, **substituted_arguments})
+    assert (substituted.status_code, substituted.json()["detail"]) == (403, slack_post_approval.REFUSAL)
+    assert rest_call(with_undeclared).status_code == 403
+    with pytest.raises(ToolError, match="outside the tool's input schema"):
+        asyncio.run(mcp.call_tool("lookup", with_undeclared))
+    upstream.assert_not_awaited()
+    assert asyncio.run(mcp.call_tool("lookup", with_optional_null)).content[0].text == "sent"
+    assert rest_call(arguments).status_code == 403
+
+    approve("mcp__agnes__slack-approval.lookup")
+    assert rest_call(with_optional_null).json()["text"] == "sent"
+    with pytest.raises(ToolError, match="fresh approval"):
+        asyncio.run(mcp.call_tool("lookup", arguments))
+    assert upstream.await_count == 2
+    for call in upstream.await_args_list:
+        assert call.args[1] == tool_name
+        assert call.kwargs["arguments"] == arguments
+        assert call.kwargs["caller_user_id"] == "analyst1"
+        assert call.kwargs["caller_agent_id"] is None
+        assert call.kwargs["reader_credential_only"] is True
 
 
 def test_test_endpoint_rejects_shared_scope(seeded_app):
@@ -1039,6 +1149,14 @@ def test_list_tools_hides_the_data_app_tools_while_data_apps_are_off(seeded_app,
 def test_list_tools_shows_the_data_app_tools_once_data_apps_are_on(seeded_app, monkeypatch):
     names = ("data_apps_list", "data_app_deploy", "agnes_data_app_preview")
     assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1") == {"catalog", *names}
+
+
+def test_secret_offer_stays_listed_for_app_secrets_while_agent_chat_setup_is_off(seeded_app, monkeypatch):
+    names = ("agent_secret_offer", "agent_settings_get")
+    assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1") == {"catalog", "agent_secret_offer"}
+    assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="0") == {"catalog"}
+    listed = _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1", AGNES_AGENT_PROFILES_ENABLED="0")
+    assert listed == {"catalog", "agent_secret_offer"}
 
 
 def test_list_tools_hides_the_agent_tools_while_agent_profiles_are_off(seeded_app, monkeypatch):

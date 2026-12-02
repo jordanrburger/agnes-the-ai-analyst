@@ -21,7 +21,7 @@ Routes (all Postgres-only — a DuckDB-backed instance answers the typed
 in an audit row. Rotation is write-only.
 
 **Human-witnessed only.** Every route refuses a restricted principal (an
-agent-session or co-session token), a view-as session, and any token that
+agent-session token), a view-as session, and any token that
 carries a ``chat_session_id`` claim — the plain owner JWT the secret broker
 mints for a passthrough agent's sandbox passes ``require_session_token``, so
 without that last check an agent could write (or enumerate) its own

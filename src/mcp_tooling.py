@@ -22,16 +22,22 @@ budget:
 
 from __future__ import annotations
 
+import difflib
 import inspect
 import json
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
-from typing import Any
+from typing import Any, Literal
 
+import pydantic
 import pydantic_core
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult, ContentBlock, ImageContent, TextContent
+
+from src.group_refs import AmbiguousGroup, match_group
+from src.group_refs import describe as describe_groups
+from src.query_error_hints import query_truncation_hint
 
 DEFAULT_MAX_OUTPUT_CHARS = 100_000
 MAX_OUTPUT_CHARS_ENV = "AGNES_MCP_MAX_OUTPUT_CHARS"
@@ -68,15 +74,19 @@ def ensure_output_size(
     computes over a silently-incomplete result.
     """
     effective = max_output_chars() if cap is None else cap
-    if effective <= 0:
-        return payload
-    size = len(json.dumps(payload, default=str))
-    if size > effective:
-        raise MCPOutputTooLarge(
-            f"{tool_name} response is ~{size:,} chars, over the {effective:,}-char "
-            f"output cap. Narrow the request: {hint}."
-        )
+    _checked_output_size(payload, tool_name, effective, hint=hint)
     return payload
+
+
+def _checked_output_size(payload: Any, tool_name: str, cap: int, *, hint: str = QUERY_NARROW_HINT) -> int:
+    if cap <= 0:
+        return 0
+    size = len(json.dumps(payload, default=str))
+    if size > cap:
+        raise MCPOutputTooLarge(
+            f"{tool_name} response is ~{size:,} chars, over the {cap:,}-char output cap. Narrow the request: {hint}."
+        )
+    return size
 
 
 # How many advisory warnings survive the shrink in
@@ -105,11 +115,24 @@ def ensure_query_output_size(payload: Any) -> Any:
     Shared by both MCP query surfaces (HTTP foundation + CLI stdio) so a
     borderline result cannot fail on one transport and succeed on the other.
     """
+    cap = max_output_chars()
+    output, size = _fit_query_output(payload, cap)
+    if isinstance(output, dict) and (hint := query_truncation_hint(output)):
+        note = {"truncation_note": hint}
+        if cap <= 0 or size + len(json.dumps(note)) <= cap:
+            return {**output, **note}
+    return output
+
+
+def _fit_query_output(payload: Any, cap: int) -> tuple[Any, int]:
+    def fit(candidate: Any) -> tuple[Any, int]:
+        return candidate, _checked_output_size(candidate, "query", cap)
+
     if not isinstance(payload, dict) or not isinstance(payload.get("semantic_validation"), dict):
-        return ensure_output_size(payload, "query")
+        return fit(payload)
     advisory: dict = payload["semantic_validation"]
     try:
-        return ensure_output_size(payload, "query")
+        return fit(payload)
     except MCPOutputTooLarge:
         pass
 
@@ -134,12 +157,12 @@ def ensure_query_output_size(payload: Any) -> Any:
         ),
     }
     try:
-        return ensure_output_size({**payload, "semantic_validation": shrunk}, "query")
+        return fit({**payload, "semantic_validation": shrunk})
     except MCPOutputTooLarge:
         pass
     # The rows are what is big. Drop the advisory entirely and let the
     # pre-existing guard speak about the result itself.
-    return ensure_output_size({**payload, "semantic_validation": None}, "query")
+    return fit({**payload, "semantic_validation": None})
 
 
 # ── search-result compaction ───────────────────────────────────────────────────
@@ -174,6 +197,8 @@ SEARCH_ENVELOPE_FIELDS: tuple[str, ...] = ("query", "hint", "note")
 #: the response still does not fit, whole hits are dropped from the tail
 #: instead — ten unreadable stubs are worth less than five readable prefixes.
 SEARCH_TEXT_FLOOR = 200
+SEARCH_WHOLE_HITS = 2
+SEARCH_WHOLE_REST_FLOOR = 400
 
 #: Appended to every shortened field, so the cut is visible inline as well as
 #: in the hit's ``truncated_fields``.
@@ -211,7 +236,9 @@ def _shorten(value: str, cap: int) -> str:
     return value[:cap].rstrip() + SEARCH_TRUNCATED_MARK
 
 
-def _apply_cap(hits: list[Any], cap: int, *, text_fields: tuple[str, ...] = SEARCH_TEXT_FIELDS) -> list[Any]:
+def _apply_cap(
+    hits: list[Any], cap: int, *, text_fields: tuple[str, ...] = SEARCH_TEXT_FIELDS, whole: int = 0
+) -> list[Any]:
     """Every prose field (:data:`SEARCH_TEXT_FIELDS` by default, or a
     caller-supplied ``text_fields`` for a non-search listing —
     :func:`compact_listing`) longer than ``cap`` becomes a marked prefix.
@@ -220,8 +247,8 @@ def _apply_cap(hits: list[Any], cap: int, *, text_fields: tuple[str, ...] = SEAR
     shorter cap re-cuts the full text and the mark is appended exactly once.
     """
     out: list[Any] = []
-    for hit in hits:
-        if not isinstance(hit, dict):
+    for index, hit in enumerate(hits):
+        if not isinstance(hit, dict) or index < whole:
             out.append(hit)
             continue
         fields = [f for f in text_fields if isinstance(hit.get(f), str) and len(hit[f]) > cap]
@@ -387,10 +414,9 @@ def compact_nested_lists(
 #: shortened SEARCH hit came from. ``compact_listing`` callers supply their
 #: own ``next_step`` instead (command-ux.md: the hint must fit the tool).
 _SEARCH_HIT_NEXT_STEP = (
-    "To read the document a shortened hit came from, call "
-    "collection_file_read(collection_id=<hit.corpus_id>, file_id=<hit.file_id>) "
-    "and follow its next_offset past the first page; "
-    "otherwise narrow the query or lower `k`."
+    "For a document hit with a read action, call collection_file_read with its arguments. "
+    "Omit chunk_id to start at the beginning of the file. Follow next_offset to continue the selected read. "
+    "Otherwise narrow the query or lower k."
 )
 
 #: Default English for the two disclosure lines below — the search-tool
@@ -454,7 +480,16 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
                 **hit,
                 **{
                     field: fence_untrusted(hit[field])
-                    for field in (*SEARCH_TEXT_FIELDS, "filename", "section_path", "section", "title", "name")
+                    for field in (
+                        *SEARCH_TEXT_FIELDS,
+                        "filename",
+                        "path",
+                        "section_path",
+                        "section",
+                        "title",
+                        "name",
+                        "modified_by",
+                    )
                     if isinstance(hit.get(field), str) and hit[field]
                 },
             }
@@ -464,6 +499,11 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
         ]
     elif isinstance(payload.get("text"), str) and payload["text"]:
         protected["text"] = fence_untrusted(payload["text"])
+    if payload.get("source") == "chunk":
+        protected["chunks"] = [
+            {**part, "section_path": fence_untrusted(part["section_path"])} if part.get("section_path") else part
+            for part in payload.get("chunks", [])
+        ]
     return protected
 
 
@@ -471,6 +511,16 @@ def fence_knowledge_text(text: str) -> str:
     from src.artifacts.agent_access import fence_untrusted
 
     return f"{KNOWLEDGE_CONTENT_NOTICE}\n{fence_untrusted(text)}"
+
+
+def require_chunk_preview(page: dict, chunk_id: str | None) -> dict:
+    if chunk_id is None:
+        return page
+    if page.get("kind") == "none" and page.get("text") is None:
+        return {"kind": "none", "text": None, "reason": page.get("reason")}
+    if page.get("source") != "chunk" or page.get("chunk_id") != chunk_id:
+        raise ValueError("The server did not return the requested chunk.")
+    return page
 
 
 def mark_knowledge_json(payload: dict) -> dict:
@@ -554,7 +604,10 @@ def protect_graph_content(payload: dict) -> dict:
     for field in ("rows", "groups"):
         if isinstance(payload.get(field), list):
             protected[field] = [
-                {**entry, **{key: _fence_strings(entry[key]) for key in ("aliases", "group") if entry.get(key)}}
+                {
+                    **entry,
+                    **{key: _fence_strings(entry[key]) for key in ("aliases", "group", "attributes") if entry.get(key)},
+                }
                 for entry in payload[field]
             ]
     if isinstance(payload.get("facets"), dict):
@@ -631,6 +684,10 @@ def compact_aggregate_result(
                 )
         return wire_size(finish(candidate)) <= effective
 
+    while not fits() and len(rows) > 1:
+        rows.pop()
+    while not fits() and len(groups) > 1:
+        groups.pop()
     while not fits() and rows:
         rows.pop()
     while not fits() and groups:
@@ -638,12 +695,48 @@ def compact_aggregate_result(
     return finish(candidate)
 
 
+def _with_document_read(hit: Any, tool_name: str) -> dict | None:
+    if not isinstance(hit, dict) or (tool_name == "knowledge_search" and hit.get("type") != "chunk"):
+        return None
+    if not all(isinstance(hit.get(key), str) and hit[key] for key in ("corpus_id", "file_id", "chunk_id")):
+        return None
+    args = {"collection_id": hit["corpus_id"], "file_id": hit["file_id"]}
+    if hit.get("matched_on") != "filename":
+        args["chunk_id"] = hit["chunk_id"]
+    return {
+        "read": {"tool": "collection_file_read", "arguments": args},
+        **{k: v for k, v in hit.items() if k != "read"},
+    }
+
+
 def compact_search_results(payload: Any, tool_name: str, *, budget: int | None = None) -> Any:
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         return payload
-    return _compact_search_results(
-        payload, tool_name, budget=budget, finalize=lambda result: protect_knowledge_content(result, search=True)
-    )
+    first_document = len(payload["results"])
+    if tool_name in {"knowledge_search", "collections_search"} and payload.get("source") != "local":
+        hits = []
+        for index, hit in enumerate(payload["results"]):
+            with_read = _with_document_read(hit, tool_name)
+            if with_read is not None:
+                first_document = min(first_document, index)
+                hit = with_read
+            hits.append(hit)
+        payload = {**payload, "results": hits}
+
+    def protect(result: dict) -> dict:
+        protected = protect_knowledge_content(result, search=True)
+        if len(result["results"]) > first_document:
+            protected["notice"] += (
+                " For same-title files, call collections_document_counts with collection_id=hit.corpus_id, "
+                'match="exact" and name set to the plain requested title or the filename inside its fences '
+                "minus its final prepared extension. On complete, matched_files and distinct_contents cover the Collection. "
+                "For a folder total, count only matching file IDs whose paths you verify in the complete inventory. "
+                "Equal sha256 confirms identical prepared text. Different hashes alone cannot establish independent "
+                "sources. Cite source_url when available, else file_id."
+            )
+        return protected
+
+    return _compact_search_results(payload, tool_name, budget=budget, finalize=protect)
 
 
 def _compact_search_results(
@@ -706,9 +799,15 @@ def _compact_search_results(
     hits = list(results)
     total = len(hits)
 
-    def _candidate(kept: list[Any], cap: int) -> dict:
+    def _candidate(kept: list[Any], cap: int, whole: int = 0) -> dict:
         return finish(
-            _with_results(_cap_envelope(payload, cap), tool_name, _apply_cap(kept, cap), total=total, budget=effective)
+            _with_results(
+                _cap_envelope(payload, cap),
+                tool_name,
+                _apply_cap(kept, cap, whole=whole),
+                total=total,
+                budget=effective,
+            )
         )
 
     def _fits(candidate: dict) -> bool:
@@ -726,18 +825,25 @@ def _compact_search_results(
         {len(h[f]) for h in hits if isinstance(h, dict) for f in SEARCH_TEXT_FIELDS if isinstance(h.get(f), str)}
         | {len(payload[f]) for f in SEARCH_ENVELOPE_FIELDS if isinstance(payload.get(f), str)}
     )
-    bounds = [SEARCH_TEXT_FLOOR] + [n for n in lengths if n > SEARCH_TEXT_FLOOR]
-    for j in range(len(bounds) - 2, -1, -1):
-        lo, hi = bounds[j], bounds[j + 1] - 1
-        if not _fits(_candidate(hits, lo)):
-            continue
-        while lo < hi:
-            mid = (lo + hi + 1) // 2
-            if _fits(_candidate(hits, mid)):
-                lo = mid
-            else:
-                hi = mid - 1
-        return _candidate(hits, lo)
+
+    def _largest_cap(whole: int, floor: int) -> dict | None:
+        bounds = [floor] + [n for n in lengths if n > floor]
+        for j in range(len(bounds) - 2, -1, -1):
+            lo, hi = bounds[j], bounds[j + 1] - 1
+            if not _fits(_candidate(hits, lo, whole)):
+                continue
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if _fits(_candidate(hits, mid, whole)):
+                    lo = mid
+                else:
+                    hi = mid - 1
+            return _candidate(hits, lo, whole)
+        return None
+
+    for whole, floor in ((SEARCH_WHOLE_HITS, SEARCH_WHOLE_REST_FLOOR), (0, SEARCH_TEXT_FLOOR)):
+        if (fitted := _largest_cap(whole, floor)) is not None:
+            return fitted
 
     # Even the floor does not fit: drop lowest-ranked hits until it does.
     kept = hits
@@ -1183,18 +1289,52 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "collections_document_counts": "Get Exact Document And Word Counts",
+    "collections_prepare_calculation": "Show A Private Document Calculation Card",
+    "data_app_notify": "Send Data App Notification",
+    "artifact_render": "Create A Browser Render Of A Page",
+    "brain_page": "Read A Brain Page",
+    "monitoring_sets": "List Indicator Sets",
+    "admin_scheduled_jobs": "List Built-in Jobs",
+    "monitoring_set_get": "Read An Indicator Set",
+    "monitoring_set_save": "Update An Indicator Set",
+    "monitoring_set_delete": "Delete An Indicator Set",
+    "monitoring_indicator_save": "Update A Monitored Indicator",
+    "monitoring_indicator_delete": "Delete A Monitored Indicator",
+    "monitoring_selection": "Read Followed Indicators",
+    "monitoring_follow": "Update Followed Indicators",
+    "monitoring_brief": "Read Indicator Assessments",
+    "monitoring_evaluate": "Run An Indicator Evaluation",
+    "monitoring_evaluation": "Read An Indicator Evaluation",
+    "monitoring_findings": "List Indicator Findings",
+    "monitoring_acknowledge": "Update Finding Acknowledgement",
+    "monitoring_snooze": "Update Finding Snooze",
+    "monitoring_delivered": "Update Finding Delivery Receipts",
     "connection_offer": "Show A Connection Card In Chat",
+    "package_access_offer": "Show A Package Access Card In Chat",
     "connections_list": "List Connections For This Chat",
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
+    "artifact_review": "List Artifacts For Clean-up Review",
+    "artifact_review_trash": "Move Artifacts To The Trash",
     "artifact_page_convert_media": "Update Inline Media Of An Artifact Page",
+    "artifact_edit": "Update An Artifact With Edit Operations",
+    "artifact_outline": "Read The Editable Text Of An Artifact Version",
+    "artifact_part_read": "Read One Part Of A Composed Artifact Version",
+    "artifact_lock": "Update The Look Lock Of A Composed Artifact",
+    "artifact_working_copy_get": "Read The Caller's Working Copy Of An Artifact",
+    "artifact_working_copy_publish": "Publish The Caller's Working Copy Of An Artifact",
+    "artifact_working_copy_discard": "Delete The Caller's Working Copy Of An Artifact",
+    "artifact_working_copy_restore": "Restore A Revision Of The Caller's Working Copy",
     "artifact_page_reserve_ids": "Get Reserved Ids For New Artifact Pages",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",
     "workflow_deactivate": "Deactivate A Workflow",
     "workflow_pause": "Pause A Workflow",
     "workflow_resume": "Resume A Workflow",
+    "workflow_consent_request": "Show What A Workflow Asks You To Lend",
     "workflow_consent_grant": "Grant A Workflow Consent",
+    "workflow_consent_ask": "Ask Lenders For A Workflow",
     "workflow_consent_revoke": "Revoke A Workflow Consent",
     "workflow_runs_summary": "Show A Workflow Runs Summary",
     "workflow_deputy_set": "Name A Workflow Deputy",
@@ -1203,10 +1343,51 @@ TITLE_OVERRIDES: dict[str, str] = {
     "workflow_form": "Show A Workflow Form",
     "workflow_form_submit": "Run A Workflow From Its Form",
     "workflow_form_runs": "List Workflow Form Submissions",
+    "workflow_run_offer": "Show A Run Card For A Workflow In Chat",
     "admin_data_app_transfer": "Update App Owner",
     "admin_data_apps_gc": "List Or Delete Idle Apps",
     "directory_person": "Read A Person's Place In The Directory",
     "directory_unit": "Read A Unit Of The Directory",
+    "admin_directory_sync_status": "Read The Directory Sync Status",
+    "admin_directory_sync_run": "Run The Directory Sync Now",
+    "directory_search": "Search People, Agents And Absences In The Directory",
+    "directory_units": "Read The Units Of The Directory",
+    "directory_reporting_lines": "Read The Reporting Lines",
+    "directory_groups": "List The Groups In The Directory",
+    "directory_group": "Read A Group And Its People",
+    "directory_route": "Find Directory Route",
+    "directory_resolve": "Find Directory Role Holder",
+    "directory_changes": "List Directory Changes",
+    "directory_job_description": "Read Your Job Description",
+    "directory_job_description_set": "Set Your Job Description",
+    "directory_correction_report": "Report A Wrong Place In The Directory",
+    "directory_correction_confirm": "Confirm A Correction Report About Your Team",
+    "admin_directory_corrections": "List The Directory Correction Reports",
+    "admin_directory_correction_decide": "Apply Or Decline A Directory Correction Report",
+    "admin_directory_orphans": "List Agents Whose Owner Was Deactivated",
+    "admin_directory_person_set": "Set A Person's Admin Edits In The Directory",
+    "admin_directory_person_release": "Remove A Person's Admin Edit In The Directory",
+    "admin_directory_differences": "List Admin Edits That Differ From The Sources",
+    "admin_directory_main_source": "Read The Directory's Main Source",
+    "admin_directory_only_in_provider": "List People Only An Identity Provider Lists",
+    "admin_directory_provider_notices": "List People A Provider Reports As Left But The Directory Keeps",
+    "admin_directory_person_get": "Read One Person's Directory Record With Aliases And Links",
+    "admin_directory_unmatched": "List Directory Sync Records Waiting For A Decision",
+    "admin_directory_link": "Link An Account Or A Provider Record To A Person",
+    "admin_directory_unlink": "Undo The Link Of An Account Or A Provider Record",
+    "admin_directory_alias_add": "Add An Alias Address To A Person",
+    "admin_directory_alias_remove": "Remove An Alias Address From A Person",
+    "admin_directory_departed": "List People The Identity Providers Report As Having Left",
+    "admin_directory_source_rank": "Move A Directory Source In The Source Order",
+    "admin_directory_sources": "List The Directory Sources In Source Order",
+    "admin_directory_import_plan": "Create An Import Plan For A Directory Source",
+    "admin_directory_import_apply": "Apply An Import Plan To The Directory",
+    "admin_directory_import_revert": "Create A Plan To Undo A Directory Import",
+    "admin_directory_import_get": "Read A Directory Import Plan",
+    "admin_directory_import_history": "List The Imports Of A Directory Source",
+    "admin_directory_source_update": "Update The Settings Of A Directory Source",
+    "admin_directory_source_remove": "Remove A Directory Source",
+    "admin_directory_absences_import": "Set The Absences Of A Directory Source",
     "notification_mark_unread": "Update Notification As Unread",
     "collection_folder_reindex": "Reindex A Collection Folder",
     "agent_builder_propose": "Update The Agent Builder Draft",
@@ -1237,23 +1418,18 @@ TITLE_OVERRIDES: dict[str, str] = {
     "wallet_access_share": "Update Purchased Access Sharing",
     "wallet_access_usage": "Get Purchased Access Usage",
     "post_to_conversation": "Report To A Person's Conversation",
+    "message_agent": "Send A Message To Another Agent",
     "task_continue": "Open Or Continue A Task For A Subject",
     "agent_task_list": "List My Agent's Tasks",
-    "ask_colleague_agent": "Ask Another Person's Agent",
     "colleagues_find": "Find A Colleague In Agnes",
-    "channel_reply_propose": "Propose A Reply To Another Person's Agent",
-    "channel_reply_send": "Answer Another Person's Agent",
-    "channel_thread_wait": "Wait For A New Message In A Channel Thread",
     "my_sharing_rules_get": "Read What I May Share With Other People's Agents",
     "my_sharing_rules_set": "Set What I May Share With Other People's Agents",
-    "agent_exchanges_list": "List Questions Between My Agents And Others'",
-    "agent_exchange_get": "Read A Question Between Agents",
-    "agent_exchange_answer": "Approve Or Decline A Reply To Another Person's Agent",
-    "agent_exchange_reply": "Send My Owner's Answer To Another Person's Agent",
-    "agent_exchange_withdraw": "Withdraw A Question I Asked Another Person's Agent",
-    "hand_off_to_agent": "Hand Work To Another Of My Owner's Agents",
-    "agent_handoffs_list": "List Work Handed Between My Owner's Agents",
+    "approval_level_get": "Get How Much My Agents May Do Without Asking",
     "ask_contact": "Ask A Contact A Question About My Task",
+    "flag_raise": "Add A Flag For A Person",
+    "flag_resolve": "Close A Flag I Raised",
+    "flags_list": "List Agent Flags",
+    "flag_get": "Get An Agent Flag",
     "task_wait": "Pause My Task Until A Later Time",
     "my_schedules_list": "List My Agent's Own Schedules",
     "my_schedule_set": "Set One Of My Agent's Own Schedules",
@@ -1264,7 +1440,11 @@ TITLE_OVERRIDES: dict[str, str] = {
     "my_settings_undo": "Apply The Previous Version Of My Agent's Setup",
     "agent_settings_update": "Update An Agent's Settings For Its Owner",
     "agent_settings_undo": "Restore An Agent's Settings Before A Change Made In This Chat",
+    "agent_settings_withdraw": "Withdraw A Settings Change Proposed In This Chat",
+    "agent_creation_undo": "Delete An Agent Just Made In This Chat",
     "agent_settings_get": "Read An Agent's Settings And What Each Accepts",
+    "agent_responsibilities_propose": "Propose What This Agent Answers For",
+    "capability_propose": "Propose A Capability Of This Agent",
     "agent_secret_offer": "Show A Card That Opens A Secure Form For An Agent's Secret",
     "remember_standing_instruction": "Add A Standing Instruction To Remember",
     "apify_search_actors": "Search Apify Actors",
@@ -1279,7 +1459,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",
     "agent_schedules": "List Your Scheduled Runs",
-    "agent_schedule_propose": "Propose A Schedule Change For The Owner To Apply",
+    "agent_schedule_propose": "Create Or Change This Agent's Schedules",
     "agent_schedule_list": "List This Agent's Schedules And Proposals",
     "agent_computer": "Show The Computer An Agent Works On",
     "computer_request_person": "Ask Your Owner To Take Over The Computer",
@@ -1325,6 +1505,14 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_request_list": "List Data Requests",
     "data_request_get": "Get Data Request",
     "data_request_resolve": "Close Data Request",
+    "record_help": "Record That You Helped Someone",
+    "help_records_list": "List Help Records",
+    "help_record_decide": "Confirm Or Hide A Help Record",
+    "find_capability": "Find Who Can Help With Something",
+    "capabilities_list": "List Your Capabilities",
+    "capability_declare": "Declare A Capability",
+    "capability_confirm": "Confirm That Someone Helped You",
+    "data_request_start": "Start Data Request",
     "decision_request_file": "Open Decision Request Draft",
     "semantic_feedback_resolve": "Close Semantic Layer Issue Report",
     "apply_semantic_model": "Apply Semantic Model Document",
@@ -1336,11 +1524,21 @@ TITLE_OVERRIDES: dict[str, str] = {
     "admin_store_lint_findings": "List Store Lint Findings",
     "admin_session_taxonomy": "Read The Conversation Taxonomy",
     "admin_session_analysis_status": "Check Session Analysis Status",
+    "session_ratings": "List Your Session Ratings",
+    "admin_session_sensitivity_backfill_estimate": "Get A Sensitivity Backfill Estimate",
+    "admin_session_analysis_history": "Read Session Analysis History And Snapshots",
     "agent_usage": "Get Agent Usage",
     "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",
     "data_app_usage": "Get Data App Usage",
     "data_app_query_cost": "Get Data App Query Cost",
+    "data_app_views_list": "List Data App Views",
+    "data_app_view_read": "Read Data App View",
+    "data_app_action_call": "Run A Data App Action",
+    "data_app_ui_command": "Run A Data App Screen Step",
+    "data_app_action_read": "Read Through A Data App Action",
+    "data_app_ui_step": "Run A Safe Data App Screen Step",
+    "data_app_agent_info": "Get Data App Agent Info",
     "data_app_secret_unset": "Remove Data App Secret",
     "data_app_readiness": "Check Data App Readiness",
     "data_app_stop": "Stop Data App",
@@ -1396,16 +1594,199 @@ def title_from_name(name: str) -> str:
     return " ".join(part.capitalize() for part in name.split("_") if part)
 
 
+def _registered_tool(mcp: Any, name: str) -> Any:
+    manager = getattr(mcp, "_tool_manager", None)
+    return manager.get_tool(name) if manager is not None else None
+
+
+TOOL_ERROR_LIMIT = 600
+_ECHOED_NAME_LIMIT = 64
+_ECHOED_NAMES_SHOWN = 5
+_TAKES_MIN_BUDGET = 160
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else f"{text[: max(limit - 1, 0)]}…"
+
+
+def _listed(names: list[str], separator: str = ", ", limit: int = _ECHOED_NAME_LIMIT) -> str:
+    shown = separator.join(_clip(name, limit) for name in names[:_ECHOED_NAMES_SHOWN])
+    hidden = len(names) - _ECHOED_NAMES_SHOWN
+    return f"{shown} and {hidden} more" if hidden > 0 else shown
+
+
+def schema_is_closed(schema: Any) -> bool:
+    return (
+        isinstance(schema, dict)
+        and isinstance(schema.get("properties"), dict)
+        and schema.get("additionalProperties") in (None, False)
+        and not schema.get("patternProperties")
+    )
+
+
+def _schema_is_closed(tool: Any) -> bool:
+    if not schema_is_closed(getattr(tool, "parameters", None)):
+        return False
+    try:
+        signature = inspect.signature(tool.fn)
+    except (TypeError, ValueError):
+        return False
+    return not any(p.kind is inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values())
+
+
+def _tool_takes(schema: Mapping[str, Any], budget: int) -> str:
+    properties = list(schema.get("properties") or {})
+    required = set(schema.get("required") or [])
+    entries = [f"{_clip(key, _ECHOED_NAME_LIMIT)} (required)" for key in properties if key in required]
+    entries += [_clip(key, _ECHOED_NAME_LIMIT) for key in properties if key not in required]
+    if not entries:
+        return "It takes no arguments."
+    shown = 1
+    while shown < len(entries):
+        rest = len(entries) - shown - 1
+        candidate = f"It takes {', '.join(entries[: shown + 1])}{f' and {rest} more' if rest else ''}."
+        if len(candidate) > budget:
+            break
+        shown += 1
+    hidden = len(entries) - shown
+    return f"It takes {', '.join(entries[:shown])}{f' and {hidden} more' if hidden else ''}."
+
+
+def missing_arguments_message(names: list[str]) -> str:
+    return _clip(f"missing required argument(s): {_listed(names)}", TOOL_ERROR_LIMIT)
+
+
+def unknown_arguments_message(tool_name: str, schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> str | None:
+    properties = schema.get("properties") or {}
+    unknown = [str(key) for key in arguments if key not in properties]
+    if not unknown:
+        return None
+    required = schema.get("required") or []
+    missing = [key for key in required if key in properties and key not in arguments]
+    open_names = [key for key in properties if key not in arguments]
+    guesses: dict[str, str] = {}
+    if len(missing) == 1 and len(unknown) == 1:
+        guesses[unknown[0]] = missing[0]
+    for key in unknown[:_ECHOED_NAMES_SHOWN]:
+        if key in guesses or len(key) > _ECHOED_NAME_LIMIT:
+            continue
+        close = difflib.get_close_matches(key, [n for n in open_names if n not in guesses.values()], n=1)
+        if close:
+            guesses[key] = close[0]
+    name = _clip(tool_name, _ECHOED_NAME_LIMIT)
+    head = f"{name} does not take: {_listed(unknown)}."
+    hint = ""
+    if guesses:
+        pairs = [f"{right} instead of {wrong}" for wrong, right in guesses.items()]
+        hint = f" Did you mean {_listed(pairs, ' and ', limit=TOOL_ERROR_LIMIT)}?"
+    takes = _tool_takes(schema, max(TOOL_ERROR_LIMIT - len(head) - len(hint) - 1, _TAKES_MIN_BUDGET))
+    if len(head) + 1 + len(takes) + len(hint) > TOOL_ERROR_LIMIT:
+        hint = ""
+    return f"{_clip(head, TOOL_ERROR_LIMIT - len(takes) - 1)} {takes}{hint}"
+
+
+_BUILT_IN_ERROR_TYPES = frozenset(
+    {
+        "missing",
+        "literal_error",
+        "enum",
+        "too_short",
+        "too_long",
+        "string_too_short",
+        "string_too_long",
+        "string_pattern_mismatch",
+        "extra_forbidden",
+        "int_from_float",
+        "finite_number",
+        "multiple_of",
+    }
+)
+
+
+def _validation_reason(item: Mapping[str, Any]) -> str:
+    kind = str(item.get("type") or "")
+    built_in = (
+        kind in _BUILT_IN_ERROR_TYPES
+        or kind.endswith(("_type", "_parsing"))
+        or kind.startswith(("greater_than", "less_than", "union_tag_"))
+    )
+    return _clip(str(item.get("msg")), 120) if built_in else "invalid value"
+
+
+def _invalid_arguments_message(tool: Any, error: pydantic.ValidationError) -> str:
+    missing: list[str] = []
+    invalid: list[str] = []
+    for item in error.errors(include_url=False):
+        where = ".".join(str(part) for part in item.get("loc") or ()) or "arguments"
+        if item.get("type") == "missing" and len(item.get("loc") or ()) == 1:
+            missing.append(where)
+        else:
+            invalid.append(f"{_clip(where, _ECHOED_NAME_LIMIT)} ({_validation_reason(item)})")
+    name = _clip(tool.name, _ECHOED_NAME_LIMIT)
+    parts = []
+    if missing:
+        parts.append(f"{name} is missing {_listed(missing)}.")
+    if invalid:
+        parts.append(f"{name} got an invalid value for {_listed(invalid, '; ', limit=TOOL_ERROR_LIMIT)}.")
+    head = " ".join(parts)
+    takes = _tool_takes(tool.parameters, max(TOOL_ERROR_LIMIT - len(head) - 1, _TAKES_MIN_BUDGET))
+    return f"{_clip(head, TOOL_ERROR_LIMIT - len(takes) - 1)} {takes}"
+
+
+def _argument_model_name(tool: Any) -> str | None:
+    model = getattr(getattr(tool, "fn_metadata", None), "arg_model", None)
+    return model.__name__ if model is not None else None
+
+
+_NOT_FOUND_CODE = re.compile(r"\b([a-z][a-z0-9_]{0,63}?)_not_found\b")
+_LISTED_BY = {"table": "catalog"}
+
+
+def _list_tool_candidates(subject: str) -> list[str]:
+    candidates = [_LISTED_BY.get(subject, ""), f"{subject}_list", f"{subject}s_list"]
+    if subject.endswith("y"):
+        candidates.append(f"{subject[:-1]}ies_list")
+    return [candidate for candidate in candidates if candidate]
+
+
+def not_found_next_step(mcp: Any, tool_name: str, message: str) -> str | None:
+    for match in _NOT_FOUND_CODE.finditer(message):
+        for candidate in _list_tool_candidates(match.group(1)):
+            if candidate != tool_name and _registered_tool(mcp, candidate) is not None:
+                return f"Call {candidate} to see which ones exist and use an id or name it returns."
+    return None
+
+
+def _with_next_step(mcp: Any, tool_name: str, message: str) -> str:
+    step = not_found_next_step(mcp, tool_name, message)
+    return f"{message} {step}" if step else message
+
+
 def surface_tool_failure_reasons(mcp: Any) -> None:
     base_call_tool = mcp.call_tool
 
     async def call_tool(name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        tool = _registered_tool(mcp, name)
+        checked = tool is not None and _schema_is_closed(tool)
+        if checked and isinstance(arguments, Mapping):
+            refusal = unknown_arguments_message(name, tool.parameters, arguments)
+            if refusal:
+                raise ToolError(refusal)
         try:
             return await base_call_tool(name, arguments, context)
         except UnexpectedToolError as exc:
             if exc.__cause__ is None:
                 raise
-            raise ToolError(f"Error executing tool {name}: {exc.__cause__}") from exc.__cause__
+            reason = _with_next_step(mcp, name, f"Error executing tool {name}: {exc.__cause__}")
+            raise ToolError(reason) from exc.__cause__
+        except ToolError as exc:
+            cause = exc.__cause__
+            if isinstance(cause, pydantic.ValidationError) and cause.title == _argument_model_name(tool):
+                raise ToolError(_invalid_arguments_message(tool, cause)) from cause
+            reason = _with_next_step(mcp, name, str(exc))
+            if reason == str(exc):
+                raise
+            raise ToolError(reason) from cause
 
     mcp.call_tool = call_tool
 
@@ -1437,6 +1818,9 @@ def progressive_tool(
         open_world: True when the tool reaches systems outside Agnes, so its
             effects cannot be enumerated up front.
         title: Override the auto-derived human-readable title.
+        content_origin: Where the tool's result text comes from. ``agnes`` is
+            Agnes's own data; ``web``, ``exchange`` and ``connector`` are
+            content written outside Agnes.
     """
 
     def tool(
@@ -1446,8 +1830,12 @@ def progressive_tool(
         idempotent: bool | None = None,
         open_world: bool = False,
         title: str | None = None,
+        content_origin: Literal["agnes", "web", "exchange", "connector"] | None = None,
     ) -> Callable[[Callable], Callable]:
         def decorate(fn: Callable) -> Callable:
+            TOOL_CONTENT_ORIGIN[fn.__name__] = content_origin or ("web" if open_world else "agnes")
+            if open_world and content_origin is None:
+                OPEN_WORLD_WITHOUT_ORIGIN.add(fn.__name__)
             full = inspect.cleandoc(fn.__doc__ or "").strip()
             summary, has_more = summarize_docstring(full)
             description = summary or fn.__name__
@@ -1473,16 +1861,16 @@ def progressive_tool(
     return tool
 
 
+TOOL_CONTENT_ORIGIN: dict[str, str] = {}
+OPEN_WORLD_WITHOUT_ORIGIN: set[str] = set()
+
 DEFAULT_PASSTHROUGH_MAX_CHARS = 100_000
 MIN_PASSTHROUGH_MAX_CHARS = 1_000
 
 
 def passthrough_max_chars() -> int:
     from app.instance_config import get_value
-    from app.switches import switch_value
 
-    if not switch_value("mcp_passthrough_cap"):
-        return 0
     try:
         configured = int(get_value("mcp", "passthrough_max_chars", default=DEFAULT_PASSTHROUGH_MAX_CHARS))
     except (TypeError, ValueError):
@@ -1694,19 +2082,29 @@ def require_path_segment(value: object, label: str = "value") -> str:
 
 def resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
     by_id = {g["id"] for g in available}
-    by_name = {g["name"].lower(): g["id"] for g in available}
     resolved: list[str] = []
     unknown: list[str] = []
+    ambiguous: list[str] = []
+    clashing: dict[str, Mapping[str, Any]] = {}
     for raw in names:
-        if raw in by_id:
-            resolved.append(raw)
-        elif raw.strip().lower() == _EVERYONE_SENTINEL and _EVERYONE_SENTINEL in by_id:
+        if raw.strip().lower() == _EVERYONE_SENTINEL and _EVERYONE_SENTINEL in by_id:
             resolved.append(_EVERYONE_SENTINEL)
-        elif raw.lower() in by_name:
-            resolved.append(by_name[raw.lower()])
-        else:
+            continue
+        try:
+            match = match_group(raw, available)
+        except AmbiguousGroup as exc:
+            ambiguous.append(raw)
+            clashing.update({str(g["id"]): g for g in exc.matches})
+            continue
+        if match is None:
             unknown.append(raw)
+        else:
+            resolved.append(match)
+    if ambiguous:
+        raise ValueError(
+            f"group name(s) {ambiguous} match more than one group; use an id instead: "
+            f"{describe_groups(clashing.values())}"
+        )
     if unknown:
-        known = ", ".join(f"{g['name']} (id {g['id']})" for g in sorted(available, key=lambda g: g["name"]))
-        raise ValueError(f"unknown group(s) {unknown}; use one of these names or ids: {known}")
+        raise ValueError(f"unknown group(s) {unknown}; use one of these names or ids: {describe_groups(available)}")
     return resolved

@@ -85,3 +85,13 @@ class PoliciedRowDistributionError(RuntimeError):
             "with server_only=false. Clear the access policy first if the table is really meant "
             "to be distributed."
         )
+
+
+class HelpRateLimited(Exception):
+    def __init__(self, scope: str) -> None:
+        super().__init__(scope)
+        self.scope = scope
+
+
+class CapabilityNameTaken(Exception):
+    pass

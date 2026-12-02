@@ -172,6 +172,8 @@ the streams. Emit the `NODES` header even when you have no nodes, and the
 
 TABLE_RELATIONSHIPS_SWITCH = "extraction_facts_table_relationships"
 
+ATTRIBUTE_DETAIL_SWITCH = "extraction_facts_attribute_detail"
+
 TABLE_ROW_RELATIONSHIPS_RULE = """\
 **Relationships stated by table rows.** A markdown table states facts row by
 row: its header row names what each column holds, and each row below it is
@@ -205,13 +207,78 @@ a table because its rows are short or repetitive.
 """
 
 
+TABLE_ROW_EDGES_SWITCH = "extraction_facts_table_row_edges"
+
+TABLE_ROW_EDGES_RULE = """\
+**Relationships stated by table rows.** A markdown table states facts row by
+row: its header row names what each column holds, and each row below it is
+one statement. Read every table in the document to its last row; never skip
+a table because its rows are short or repetitive.
+
+- Every cell that names an entity of an ontology entity type yields that
+  node, in every row, quoting the cell or the row verbatim.
+- The ontology lists every relationship type as `name: source -> target`.
+  When one row names an entity of a relationship type's source type and, in
+  another cell, an entity of that type's target type, and the column headers
+  are consistent with that relationship, the row states the relationship.
+  Emit the edge from the source entity to the target entity for EVERY row of
+  the table that states it — not only the first row. A cell naming several
+  entities states one edge to each.
+- A column header that names only the kind of entity its column holds is
+  consistent with every relationship type between those entity types. Such
+  a header never makes a row's relationship uncertain on its own.
+- This is not the mere co-occurrence of names the rules above drop: the
+  header row is what states the relationship, and the row is its evidence.
+- The evidence quote is the row itself, copied verbatim from its first
+  cell's text through the last cell the edge needs, with the `|` separators
+  exactly as they appear. When that span is longer than 240 characters,
+  quote the span from the first endpoint's cell through the second
+  endpoint's cell.
+- Some relationship types record something negative, ended, trialled,
+  rejected, former, replaced, proposed, alternative, competing or compared.
+  Use such a type for a row only when the row, its column header or the
+  document's own words about that row say exactly that. Without those
+  words, the row does not state it.
+- Setting those types aside, when exactly one relationship type joins the
+  row's source and target types, the row states it: emit that edge. When
+  two or more remain and the column header does not say which one applies,
+  emit no edge. Never fall back to the closest type, and emit no edge when
+  the row does not name both endpoints itself.
+- Before you finish, check every table row again: a row that states a
+  relationship needs its edge in the EDGES stream, not only its nodes.
+"""
+
+
 def table_relationships_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(TABLE_RELATIONSHIPS_SWITCH))
 
 
-def build_system_prompt(prompt_text: str, ontology_text: str, *, table_relationships: bool = False) -> str:
+def attribute_detail_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(ATTRIBUTE_DETAIL_SWITCH))
+
+
+def table_row_edges_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(TABLE_ROW_EDGES_SWITCH))
+
+
+def system_prompt_in_force(prompt_text: str, ontology_text: str) -> str:
+    return build_system_prompt(
+        prompt_text,
+        ontology_text,
+        table_relationships=table_relationships_enabled(),
+        table_row_edges=table_row_edges_enabled(),
+    )
+
+
+def build_system_prompt(
+    prompt_text: str, ontology_text: str, *, table_relationships: bool = False, table_row_edges: bool = False
+) -> str:
     """The system message: rules, then the ontology, in that order.
 
     Byte-identical for every document of a run, which is the shape a prompt
@@ -219,7 +286,9 @@ def build_system_prompt(prompt_text: str, ontology_text: str, *, table_relations
     :func:`connectors.sharepoint.facts_extraction._create` for the breakpoint.
     """
     rules = prompt_text.strip()
-    if table_relationships:
+    if table_row_edges:
+        rules += "\n\n" + TABLE_ROW_EDGES_RULE.strip()
+    elif table_relationships:
         rules += "\n\n" + TABLE_ROW_RELATIONSHIPS_RULE.strip()
     return (
         rules + "\n\n---\n\nThe ontology (authoritative, do not deviate):\n\n```\n" + ontology_text.strip() + "\n```\n"

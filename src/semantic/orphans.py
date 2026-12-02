@@ -65,9 +65,7 @@ def _bound_table_names(metric: dict[str, Any]) -> set[str]:
 _HAND_AUTHORED_METRIC_SOURCES = frozenset({"manual", "yaml_import", "web_upload"})
 
 
-def find_orphaned_metrics(
-    metrics: list[dict[str, Any]], known_table_names: set[str]
-) -> list[dict[str, Any]]:
+def find_orphaned_metrics(metrics: list[dict[str, Any]], known_table_names: set[str]) -> list[dict[str, Any]]:
     """``metric_definitions`` rows bound to a table name no live
     ``table_registry`` row carries.
 
@@ -104,9 +102,23 @@ def find_orphaned_metrics(
     return orphans
 
 
-def find_orphaned_columns(
-    columns: list[dict[str, Any]], known_table_ids: set[str]
-) -> list[dict[str, Any]]:
+def _live_dataset_table_ids() -> set[str]:
+    from src.repositories import semantic_model_repo
+    from src.semantic.projection import column_table_key
+
+    keys: set[str] = set()
+    for row in semantic_model_repo().list_all():
+        document = row.get("document_json")
+        if row.get("status") != "valid" or not isinstance(document, dict):
+            continue
+        for model in document.get("semantic_model") or []:
+            for dataset in (model.get("datasets") or []) if isinstance(model, dict) else []:
+                if isinstance(dataset, dict):
+                    keys.add(column_table_key(dataset, row.get("source") or "", row.get("id")))
+    return keys
+
+
+def find_orphaned_columns(columns: list[dict[str, Any]], known_table_ids: set[str]) -> list[dict[str, Any]]:
     """``column_metadata`` rows whose ``table_id`` names no live
     ``table_registry.id``.
 
@@ -142,5 +154,5 @@ def find_orphaned_table_bindings() -> dict[str, list[dict[str, Any]]]:
 
     return {
         "orphaned_metrics": find_orphaned_metrics(metrics, known_table_names),
-        "orphaned_columns": find_orphaned_columns(columns, known_table_ids),
+        "orphaned_columns": find_orphaned_columns(columns, known_table_ids | _live_dataset_table_ids()),
     }

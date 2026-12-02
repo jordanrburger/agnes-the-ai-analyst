@@ -49,6 +49,7 @@ import logging
 import secrets
 import time
 import uuid
+from datetime import datetime
 from urllib.parse import quote, urlparse
 
 from mcp.server.auth.provider import (
@@ -131,6 +132,7 @@ _AUTH_CODE_TTL = 300  # 5 minutes
 _ACCESS_TOKEN_TTL = 3600 * 8  # 8 hours
 # Refresh-token lifetime (optional rotation).
 _REFRESH_TOKEN_TTL = 3600 * 24 * 30  # 30 days
+_REFRESH_REUSE_GRACE_SECONDS = 60
 
 # Session key used to stash pending authorization state during the
 # login-redirect round-trip.
@@ -173,9 +175,7 @@ _RBAC_CAPABILITY = "Never do more than your own {brand} permissions allow"
 # revocation handler only revokes when the loaded token's ``client_id`` equals
 # the id of the client that authenticated the revoke request.
 AGNES_PAT_CLIENT_ID = "agnes-pat"
-KAI_BROKER_CLIENT_ID = "kai-agent-broker"
 NATIVE_SANDBOX_BROKER_CLIENT_ID = "native-sandbox-broker"
-_BROKER_CLIENT_IDS = frozenset({KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID})
 AGENT_SESSION_SUBJECT_PREFIX = "agent-session:"
 
 # The coarse scope the streamable transport requires of every credential
@@ -322,8 +322,18 @@ def _active_subject(subject: str | None) -> dict | None:
     return user
 
 
+def _session_ended(subject: str | None, issued_at: datetime | None) -> bool:
+    if not subject:
+        return False
+    from app.auth.pat_resolver import session_revoked
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(subject)
+    return bool(user) and session_revoked(user, issued_at)
+
+
 def _subject_may_connect(client_id: str, subject: str | None) -> bool:
-    if client_id in _BROKER_CLIENT_IDS and subject and subject.startswith(AGENT_SESSION_SUBJECT_PREFIX):
+    if client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID and subject and subject.startswith(AGENT_SESSION_SUBJECT_PREFIX):
         return True
     return _active_subject(subject) is not None
 
@@ -336,6 +346,8 @@ def _verified_access_token(token: str) -> AccessToken | None:
         return _access_token_from_pat(token)
     access = _live_access_token(token, row)
     if access is None or not _subject_may_connect(access.client_id, access.subject):
+        return None
+    if _session_ended(access.subject, row.get("created_at")):
         return None
     return access
 
@@ -368,6 +380,40 @@ def _refresh_token_for_revocation(client_id: str, token: str) -> RefreshToken | 
         scopes=row["scopes"],
         expires_at=row.get("expires_at"),
         subject=row.get("subject"),
+    )
+
+
+def _record_refresh_reuse(client_id: str, token: str) -> None:
+    from app.switches import switch_value
+    from src.audit_helpers import log_safe
+    from src.repositories import oauth_clients_repo
+
+    try:
+        ends_grant = bool(switch_value("mcp_refresh_reuse_ends_grant"))
+        reuse = oauth_clients_repo().claim_refresh_token_reuse(
+            token, client_id, _REFRESH_REUSE_GRACE_SECONDS, ends_grant
+        )
+    except Exception:
+        logger.exception("failed to handle reuse of a rotated-out MCP refresh token")
+        return
+    if reuse is None:
+        return
+    log_safe(
+        user_id=reuse["subject"],
+        action="mcp_oauth.refresh_reuse",
+        resource=f"oauth_client:{client_id}",
+        params={"grant_ended": ends_grant, "seconds_since_rotation": reuse["seconds_since_rotation"]},
+        client_kind="mcp",
+    )
+
+
+def issued_access_token_digest_is_live(token_digest: str) -> bool:
+    from app.auth.public_url import canonical_mcp_resource
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_access_token_by_hash(token_digest)
+    return (
+        row is not None and _access_token_row_is_live(row) and canonical_mcp_resource(row.get("resource")) is not None
     )
 
 
@@ -626,12 +672,15 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         from src.repositories import oauth_clients_repo
 
         row = oauth_clients_repo().get_refresh_token(refresh_token)
-        if row is None or row.get("revoked_at") is not None:
+        if row is None or row["client_id"] != client.client_id:
             return None
-        if row["client_id"] != client.client_id:
+        if row.get("revoked_at") is not None:
+            await run_in_threadpool(_record_refresh_reuse, client.client_id, refresh_token)
             return None
         exp = row.get("expires_at")
         if exp is not None and exp < int(time.time()):
+            return None
+        if await run_in_threadpool(_session_ended, row.get("subject"), row.get("created_at")):
             return None
         return RefreshToken(
             # RAW token, not row["token"] (the stored digest): the SDK passes it
@@ -794,7 +843,7 @@ async def _consent_page(request: Request) -> Response:
         return _finished_or_expired_response(pending)
 
     # Check if the user is logged in (Agnes session cookie / header).
-    user = _get_session_user(request)
+    user = await run_in_threadpool(_get_session_user, request)
     if user is None:
         # Not logged in — redirect to Google/email login then come back.
         login_url = _login_url(request, pending)
@@ -842,7 +891,7 @@ async def _consent_submit(request: Request) -> Response:
     # Both outcomes are the user's decision about their own pending
     # authorization, and deny is now destructive (it burns the link), so the
     # session check covers the whole branch — not just allow.
-    user = _get_session_user(request)
+    user = await run_in_threadpool(_get_session_user, request)
     if user is None:
         return HTMLResponse("<h2>Not authenticated.</h2>", status_code=401)
 
@@ -859,7 +908,7 @@ async def _consent_submit(request: Request) -> Response:
 
     if action != "allow":
         # User denied — burn the link and redirect with error.
-        _record_consent_outcome(pending, action="deny", client_name=client_name)
+        _record_consent_outcome(pending, decision="deny", client_name=client_name)
         oauth_clients_repo().delete_auth_code(pending)
         sep = "&" if "?" in redirect_uri else "?"
         deny_url = f"{redirect_uri}{sep}error=access_denied"
@@ -880,7 +929,7 @@ async def _consent_submit(request: Request) -> Response:
         subject=user["id"],
         resource=pending_row.get("resource"),
     )
-    _record_consent_outcome(pending, action="allow", client_name=client_name)
+    _record_consent_outcome(pending, decision="allow", client_name=client_name)
     oauth_clients_repo().delete_auth_code(pending)
 
     sep = "&" if "?" in redirect_uri else "?"
@@ -943,7 +992,7 @@ def _get_session_user(request: Request) -> dict | None:
        this function handed the ``Authorization: Bearer`` header straight to
        ``resolve_token_to_user``, which happily accepts a plain PAT and
        returns a user dict carrying ``"id"`` — so the only filter here (the
-       ``"id" not in user`` co-session exclusion) passed it through, and a
+       ``"id" not in user`` exclusion) passed it through, and a
        stolen PAT could mint a refresh token that survived revoking it.
     2. ``credential_surface`` — a credential resolved onto a NARROWED
        data-read surface (``'stack'``) is an AGENT credential, not a person
@@ -987,7 +1036,6 @@ def _get_session_user(request: Request) -> dict | None:
     user, _ = resolve_token_to_user(None, token, request)
     if user is None:
         return None
-    # SessionPrincipal has no "id" key; exclude co-session tokens.
     if not isinstance(user, dict) or "id" not in user:
         return None
     surface = user.get("credential_surface")
@@ -1073,7 +1121,7 @@ def _client_display_name(client_id: str) -> str:
     return (row or {}).get("client_name") or client_id
 
 
-def _record_consent_outcome(pending: str, *, action: str, client_name: str) -> None:
+def _record_consent_outcome(pending: str, *, decision: str, client_name: str) -> None:
     """Remember how a consent ended, so a replay of the page can explain itself.
 
     Stored as an ordinary auth-code row under the ``consent_outcome_`` prefix
@@ -1100,7 +1148,7 @@ def _record_consent_outcome(pending: str, *, action: str, client_name: str) -> N
             expires_at=time.time() + _CONSENT_OUTCOME_TTL,
             subject=None,
             resource=None,
-            state=action,
+            state=decision,
         )
     except Exception:  # pragma: no cover - a marker is never worth failing consent over
         logger.warning("failed to record MCP consent outcome", exc_info=True)

@@ -193,11 +193,14 @@ def read_blob(slug: str, ref: str, path: str, *, max_bytes: int) -> Optional[str
 
 
 def fast_forward_live(slug: str, sha: Optional[str] = None) -> str:
-    target = sha or resolve_ref(slug, "main") or resolve_ref(slug, "HEAD")
-    if not target:
-        raise ValueError(f"app repo {slug} has no commits to deploy")
-    if sha and not resolve_ref(slug, sha):
-        raise ValueError(f"commit {sha!r} not found in app repo {slug}")
+    if sha:
+        target = resolve_ref(slug, sha)
+        if not target:
+            raise ValueError(f"commit {sha!r} not found in app repo {slug}")
+    else:
+        target = resolve_ref(slug, "main") or resolve_ref(slug, "HEAD")
+        if not target:
+            raise ValueError(f"app repo {slug} has no commits to deploy")
     subprocess.run(["git", "-C", str(repo_path(slug)), "update-ref", LIVE_REF, target], check=True, capture_output=True)
     return target
 
@@ -212,10 +215,18 @@ def ensure_branch(slug: str, branch: str, base: str = "main") -> None:
     subprocess.run(["git", "-C", str(p), "update-ref", f"refs/heads/{branch}", target], check=True, capture_output=True)
 
 
-def delete_branch(slug: str, branch: str) -> None:
+def delete_branch(slug: str, branch: str, expected: str | None = None) -> bool:
     if branch in ("main", "agnes-live"):
         raise ValueError(f"refusing to delete protected branch {branch!r}")
     p = repo_path(slug)  # validates slug
     if resolve_ref(slug, branch) is None:
-        return
-    subprocess.run(["git", "-C", str(p), "update-ref", "-d", f"refs/heads/{branch}"], check=True, capture_output=True)
+        return True
+    cmd = ["git", "-C", str(p), "update-ref", "-d", f"refs/heads/{branch}"]
+    if expected:
+        cmd.append(expected)
+    done = subprocess.run(cmd, capture_output=True)
+    if done.returncode == 0:
+        return True
+    if expected and resolve_ref(slug, branch) not in (None, expected):
+        return False
+    raise subprocess.CalledProcessError(done.returncode, cmd, done.stdout, done.stderr)

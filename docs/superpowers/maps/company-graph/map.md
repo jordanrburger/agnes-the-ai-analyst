@@ -56,9 +56,9 @@ each artifact publishes its entities and connections as part of publishing.
 - **Document mode is ready for source anchors (ticket 13).** #6703, #6705 and #6704 have merged. #6704's switch,
   `graph_source_anchors_document_mode`, is off by default. Turning it on for an instance is Jordan's call, and only once #6705 is
   released there.
-- **Exact answers (ticket 14): slices 0 and 1 are done, and a bounded second hop is being built.** Slice 1 answered all 84 runs
-  of its 7 questions exactly and ships off by default. Jordan chose a bounded second hop next, for questions 10, 11, 12 and 15,
-  which customers asked for directly. Slice 3 is undecided. The frontier query lists ticket 14, but nobody should pick it up
+- **Exact answers (ticket 14): slices 0, 1 and 2 are done.** Slice 1 answered all 84 runs of its 7 questions exactly. Slice 2, a
+  bounded second hop for questions 10, 11, 12 and 15, which customers asked for directly, merged on 16 Nov (#6689) with 48 of 48
+  exact. Both sit behind `graph_exact_answers`, off by default. Slice 3 is undecided. The frontier query lists ticket 14, but nobody should pick it up
   unasked.
 - **Rulings on order (Jordan, 5 Nov)** are in ticket 10: the record route waits for the next weekly cut, and `<instance>`'s
   re-extraction waits for the cheaper-model work.
@@ -79,6 +79,10 @@ each artifact publishes its entities and connections as part of publishing.
   - **Fill and view are separate today.** Jordan sees the Map as disconnected from how the graph gets filled. The largest instance's
     graph reads as small unconnected clusters. The Map's sampling can do that to a connected graph (ticket 18), but how much of it
     explains that instance hasn't been compared. One-hop data and duplicates may be part of it too.
+- **CRM seeding waits on guards and a real count (25 Nov).** The namesake test (TEAG-2771) showed list-first matching is unsafe in
+  two cases, so TEAG-2877 adds guards first (ticket 05). The real collision rate, a free read-only count, decides when
+  `graph_record_organisations` goes on for internal. It needs an instance with a list configured and a review the Knowledge Graph
+  Coordinator can read, which it hadn't found on 25 Nov.
 - **Ticket 20 builds the common-word gate** and waits on legal clearing wordfreq's licence, not on a ticket, so the frontier
   query lists it, but nobody should pick it up before legal answers.
 - **Tickets 18 and 19 wait for that conversation.** They carry recommendations for when Jordan, Zena and Michal talk next, so the frontier
@@ -100,7 +104,7 @@ each artifact publishes its entities and connections as part of publishing.
 - [02 — Does the verbatim gate apply to declared and record evidence?](issues/02-declared-and-record-evidence-trust.md) — Recommended: the declared route ships second and narrow: "this artifact is about that entity", no attributes, no entity-to-entity. Jordan moved these "about" links up to right after organisations (ticket 10). On 9 Nov he replaced them with artifact mentions of organisations, labelled as mentions, because neither keywords nor text gives a real "about" link. A curated list gave 99% right company but low recall. On 13 Nov Jordan chose the whole CRM table with a common-word gate instead: 98.7% right with no list, vendor links kept as mentions. Its word list, wordfreq, needs a legal check before it's built in. A gate that reads common words from the instance's own text needs no list, at 97.3% right, mostly lost to one first name. Graph tool results need untrusted marking first.
 - [03 — What is in the core ontology?](issues/03-core-ontology-and-company-extension.md) — Ruled by Jordan: a small core of product objects plus organisation. Customer, vendor and partner are company relationships, not types. People and teams are named only through objects the caller can read.
 - [04 — How does adding a type avoid re-extracting everything?](issues/04-adding-a-type-without-reextraction.md) — Records, entity lists and memory are free. Since #6508 an ontology edit marks nothing stale, and a re-read is a choice an admin makes.
-- [05 — How do entities resolve across sources?](issues/05-entity-resolution-across-sources.md) — Ruled by Jordan: organisations merge automatically only through an admin-named entity list, keyed by row id. Since 13 Nov that list is the whole CRM account table behind a common-word gate. Ambiguous names stay unlinked for review, and existing duplicates use the reviewed merge in PR #6288.
+- [05 — How do entities resolve across sources?](issues/05-entity-resolution-across-sources.md) — Ruled by Jordan: organisations merge automatically only through an admin-named entity list, keyed by row id. Since 13 Nov that list is the whole CRM account table behind a common-word gate. Ambiguous names stay unlinked for review, and existing duplicates use the reviewed merge in PR #6288. A namesake test (TEAG-2771, #8190) found the list links to the wrong row when an off-list organisation shares a row's core name, or a former name is another row's current name, so guards come first: TEAG-2877, with one optional setting for extra list columns that Jordan accepted on 25 Nov.
 - [06 — What stays out of the shared graph?](issues/06-what-stays-out-of-the-shared-graph.md) — Ruled by Jordan: personal memory, chats and sensitive categories stay out. Table rows enter only as names and ids from an admin-named entity list on a table with no access policy.
 - [07 — Which questions must the graph answer first, and how do we measure that?](issues/07-first-questions-and-how-to-measure.md) — Ruled by Jordan: Agnes must answer questions about real-world things, such as customers, across sources. Record route first, on anchored claims from the start. The measure is the five questions rerun. Rerun of questions 1 to 3 on 9 Nov: 2 of 6 pass and 4 partly as first worded. Jordan then narrowed questions 1 and 2 to what records hold, which makes it 4 of 6; question 2 still needs answers to say data apps are unknown.
 - [08 — What is the token budget model?](issues/08-token-budget-model.md) — Ruled by Jordan: records never call a model. Extraction is off by default, an admin approves each run with the cost shown, and a daily cap applies. A failed question only makes a suggestion.

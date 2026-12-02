@@ -459,7 +459,11 @@ spot-check shows pseudonyms, not names.
   dropped. A webhook dispatch does not touch `config.extraction.last_run_at`, so
   it never pushes the scheduled sweep back. The `webhook.sharepoint_received`
   audit row records `subscription_ids`, `resources`, `change_types`, the
-  `decision` (`in_scope`, `out_of_scope` or `unknown`), its `reasons` and `cursor_held`.
+  `decision` (`in_scope`, `out_of_scope`, `unknown` or `unmanaged_drive`), its `reasons` and `cursor_held`;
+  an `unmanaged_drive` row carries `drive_ids` instead of `reasons` and `cursor_held`.
+  On a connection in document mode that already has a managed drive, a notification for a drive that has no first
+  load yet queues no crawl at all: it is recorded as `unmanaged_drive` with the drive ids, because a crawl of the
+  whole connection to load one library is what stalls the drives that are already in sync.
 
 ### Keeping a site current
 
@@ -568,6 +572,88 @@ target owns that the listing did not return. The run report counts them as
   connection that feeds the same Collection has crawled at least once (that
   crawl stores its Scopes' `rel_root`).
 
+### Registering sites by API
+
+A tenant that grants the app one site at a time (`Sites.Selected`) cannot let
+Agnes find the sites it was granted: Graph's site search and `getAllSites`
+need `Sites.Read.All`, and reading a site's grants needs
+`Sites.FullControl.All`. The client's own onboarding script tells Agnes
+instead, with a token that can only manage one connection's sites. Behind
+`features.sharepoint_site_registration`, off by default.
+
+**Setting it up (admin).**
+
+1. Create a service account (`agnes admin service-account create`).
+2. Name it as a Site registrar on the connection, with the groups each new
+   site's collection is granted:
+   `agnes admin sharepoint site registration <connection-id> --service-account <id> --group <group-id>`
+   (`PUT /api/admin/sharepoint/connections/{id}/site-registration`). The call
+   replaces both lists; the groups apply to sites registered from then on.
+3. Mint its token on **Admin → Users**: the service account's **Mint token**
+   dialog has the kind **SharePoint site registration** while the switch is
+   on, listing the connections that name the account. It calls
+   `POST /api/admin/sharepoint/connections/{id}/site-registration/tokens`
+   (`{"service_account_id": "...", "expires_in_days": 90}`), which needs an
+   interactive admin session like every route that mints a durable token, so
+   `agnes admin sharepoint site token` works only from a session, not a PAT.
+   The token carries only `write:sharepoint-sites:<connection-id>`, works on
+   that one connection's sites routes, and is refused everywhere
+   else.
+
+**What the token does.** All three routes also accept an admin.
+
+- `POST /api/sharepoint/connections/{id}/sites` with `{"site_url": "..."}`
+  resolves the site with Graph. A refusal (403 or 404) answers
+  `409 site_not_granted`, so the token can never reach a site the app is not
+  granted. A connection with no existing preset group answers
+  `409 no_preset_groups`: a site only admins could see is never created. A
+  new site becomes a site Scope (every library on the site) with its own
+  collection, named after the site and granted to the preset groups, and
+  answers `201`; a site
+  that is already a Scope on the connection answers `200` and changes
+  nothing. No crawl starts: the next scheduled run (`POST /extraction/run-due`)
+  crawls it.
+- `DELETE /api/sharepoint/connections/{id}/sites?site_url=...` (or
+  `?site_id=...`) removes a site registered through this API and purges it.
+  It makes no Graph call, so it works after the grant is gone.
+- `GET /api/sharepoint/connections/{id}/sites` lists the sites registered
+  through this API.
+
+**The purge.** Removing a site deletes its Scope, revokes every grant on its
+collection and soft-deletes it, then deletes each of its files through the
+same path a single-file delete uses: the text, chunks, blobs, derived tables,
+and the claims on it, followed by the fact-graph sweep of subjects left with
+no claims. It also drops the crawl's delta links and retry queues for the
+site's libraries, so the site crawls in full if it is registered again. A
+site whose collection another Scope also feeds is refused
+(`409 site_collection_shared`) rather than purged in part. A purged site that
+is registered again gets a fresh collection; only a collection that was never
+purged (a site unticked in the wizard) is re-adopted.
+
+Each site gets its own collection rather than sharing one: the crawler stores
+documents by their path inside a library, and a collection holds one document
+per path, so two sites' `Proposal.docx` at their library roots would replace
+each other in a shared collection.
+
+A crawl that is running when a site is removed can still write a few of the
+site's documents afterwards. Each purged collection is therefore listed in
+the connection's crawl state for seven days, and every crawl of the
+connection purges whatever reached it since.
+
+**Revoked grants.** When a crawl cannot reach a registered site, it looks the
+site up again by its URL with a fresh token. Only a 403 or 404 from that
+lookup purges the site, the same way as removing it. A timeout, a 5xx, a
+throttled call, a token failure or a lookup that succeeds keeps the site and
+its documents, and the next crawl tries again. If every registered site on
+the connection is refused in the same run (and there is more than one), the
+crawl purges none of them and records `sharepoint_site.revoked_purge_held`:
+that pattern points at the app's consent or credentials, not at single
+grants. The run report lists what it purged, held and kept under
+`site_purges`.
+
+Sites an admin confirmed in the wizard are not affected: a revoked grant on
+them is still only recorded in `scope_errors`.
+
 ### Folder Reindex (any reader, one folder)
 
 A reader of a Collection can reindex one of its folders from the Library
@@ -661,17 +747,16 @@ works while the connection's crawl is running, queued or hung.
   retried. A request deduplicated onto a running job does not add its
   caller: the notice goes to whoever started the job.
 
-## 6. Optional LLM stages (each a cost switch, default off)
+## 6. Optional LLM stages (cost switches; scan OCR is on where a model credential exists)
 
 | Stage | Switch | What it buys | Cost order |
 |---|---|---|---|
 | LLM name detection | `extraction.anonymization.detector: "llm"` | recall on names regex can't pattern-match | ~$5 / 1 000 docs (Haiku) |
-| Scan OCR | `extraction.scan_ocr.enabled` | text from image-only PDFs | ~$0.006 / page (triaged — see below) |
+| Scan OCR | `extraction.scan_ocr.enabled` (default on with a model credential) | text from image-only PDFs | about $0.001 / page at Haiku 5.5 list price (about 2.2k image tokens in, 1.5k out; triaged — see below) |
 | Facts extraction | `extraction.facts.enabled` (+ `graph.enabled`) | knowledge-graph facts with verbatim evidence | ~$0.05 / doc (Haiku), measured live — see `config/instance.yaml.example`'s `facts` block |
 
-Scan OCR also reads an image-only PDF uploaded to a collection when the
-rollout switch `library_upload_scan_ocr` is on as well, with the same
-settings, triage and cost. For an upload the path patterns below match the
+Scan OCR also reads an image-only PDF uploaded to a collection, with the
+same settings, triage and cost. For an upload the path patterns below match the
 file name, as an upload has no folder path.
 
 **Scan OCR triages a document before paying to transcribe all of it**
@@ -791,7 +876,10 @@ failure (a conversion crash, a transient download error), including ones
 already given up on after repeated attempts — replayed by `POST
 …/connections/{id}/extract` with `{"retry_failed": true}`
 (`agnes admin sharepoint extract <connection_id> --retry-failed`) BEFORE
-the run's ordinary incremental delta walk. The source card's **Not
+the run's ordinary incremental delta walk. A SharePoint content-delta run
+(document mode) stops that replay after `extraction.retry_replay_budget_s`
+(900 s by default) and reads the feed; the next replay starts with the
+files tried longest ago. The source card's **Not
 indexed** panel shows one action per non-zero category (`Retry failed`,
 `Retry with OCR`); its own **Run now ▾** popover offers `Retry files that
 failed (N)`/`Retry files that came back empty (N)` as checkboxes
@@ -945,8 +1033,11 @@ delete fails its shard rather than advancing past an unconfirmed delete.
 Cancellation (`57014`) and lock-timeout (`55P03`) errors are not in the
 transient family above, so they are not retried within the run. Waiting for
 a pooled connection happens before a transaction begins, so it is bounded
-by the pool's own checkout timeout (30 s by default), not by this setting. The bound
-is a per-call context (`src.db_pg.bounded_statements`), so no other
+by the pool's own checkout timeout (30 s by default), not by this setting. The
+bound is a cap on each statement, not a deadline for the whole document: time
+an item spends outside the database (converting, embedding a large document's
+chunks) does not shrink the time its later statements are allowed. It is a
+per-call context (`src.db_pg.capped_statements`), so no other
 Postgres caller in the process is affected. On the DuckDB app-state backend
 it has no effect.
 
@@ -988,6 +1079,10 @@ pass does not compare them.
 | Type removed | Stay. Re-reading adds nothing; new documents stop producing it, and its existing Claims remain. |
 | Model changed, or the default moved at an upgrade | Stay. New and changed documents use the new model. |
 | Default prompt changed in a release | Stay. A better default reaches them only through a re-read. |
+
+One exception: a document the model found nothing in (ledger status
+`empty_reply`) is read again by the next normal pass once the model or the
+prompt fingerprint differs, and an ontology change changes the fingerprint.
 
 The source card and `GET …/extraction/status` show the standing count
 (`facts_older_version_documents`). Edit responses carry it too: `reread_notice`
@@ -1035,8 +1130,8 @@ retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
   `interrupted_reason: spend_cap`, manual triggers answer `409
   facts_spend_cap_reached` and streamed enqueues skip; nothing restarts by
   itself. If the ledger cannot be read, or the amount is not a usable number, the pass stops with
-  `spend_cap_unreadable`. On with no amount caps nothing, and
-  `facts_spend_cap.status` says `no_cap_set`. It can overshoot by the calls in
+  `spend_cap_unreadable`. With no amount set the cap is 50 US dollars a day; an
+  amount of 0 caps nothing, and `facts_spend_cap.status` says `no_cap_set`. It can overshoot by the calls in
   flight, and batch results count only once collected, so the document limit is
   what bounds a batch pass.
 
@@ -1062,8 +1157,7 @@ one that means an operator should intervene.
 One call per document caps a document's facts at what fits in one reply
 (16,000 output tokens). A price list of a few hundred rows needs more than
 that, so the reply is cut off or the model stops early, and most rows
-produce no facts. The `extraction_facts_table_parts` switch (off by
-default) reads such a table in parts:
+produce no facts. Extraction reads such a table in parts:
 
 - A markdown table with more than `extraction.facts.table_part_rows` rows
   (default 50), or more than `extraction.facts.table_part_chars` characters
@@ -1151,6 +1245,104 @@ The rule is part of the system prompt, so it applies with an admin prompt
 override too, and switching it changes the prompt fingerprint: new and
 changed documents get it, and documents already done are read again only by
 a run an admin starts. The switch is read on every pass.
+
+#### The revised table row rule
+
+With the rule above on, Test B's two builds still lost 709 table facts. The
+cached replies showed why: the ontology there has two relationship types
+between a product and a material, one for the adopted material and one for
+a material trialled and not adopted. A `| Product | Material |` header names
+neither, and "never fall back to the closest type" left the model no
+sanctioned choice. It emitted no edge on 108 and 121 sheets, every one of them
+without trial wording, and typed every row as the not-adopted type on others.
+
+The `extraction_facts_table_row_edges` switch (off by default,
+`extraction.facts.table_row_edges_enabled`) replaces that rule with a revised
+one, whether or not `extraction_facts_table_relationships` is on:
+
+- A column header that names only the kind of entity its column holds fits
+  every relationship type between those entity types.
+- A relationship type that records something negative, ended, trialled,
+  rejected, former, replaced, proposed, alternative, competing or compared is
+  used for a row only when the row, its header or the document's own words
+  about that row say exactly that.
+- Setting those aside, when exactly one relationship type joins the row's
+  entity types, the row states it. When two or more remain, such as a
+  project's lead and a project's members, and the header does not choose,
+  the model emits no edge, as before.
+
+Off, the prompt and its fingerprint are byte-identical to before.
+
+#### Short table replies asked again
+
+A table part whose reply was not empty but covered 1 of its 50 rows was never
+asked again, and a table too short to split had no check at all. The
+`extraction_facts_table_reask` switch (off by default,
+`extraction.facts.table_reask_enabled`)
+widens the empty-part retry:
+
+- A table can state a fact when its header names, by the ontology's own type
+  and attribute names, the source and target entity types of a relationship
+  type, or an entity type and one of its attributes. Other tables are never
+  the reason for a re-ask.
+- A row is tied when one kept fact names two of its cells, as the coverage
+  manifest measures it, so an entity with its attribute value ties a row as
+  an edge does.
+- A part whose reply ties under half the rows of those tables (and at least
+  two rows) is asked once more, with a note saying how many rows yielded
+  facts. A document whose tables fit in one part is checked the same way: its
+  first call is the same message with the same cache key, and nothing more
+  is sent unless the check fires. A document long enough for the empty reply
+  guard keeps that guard instead.
+- At most `extraction.facts.table_reask_max_per_document` (default 2) parts
+  of a document and `extraction.facts.table_reask_max_per_run` (default 200)
+  parts of a pass are asked again, and every call counts toward the pass's
+  own spend limits. The run report counts `table_parts_reasked` and
+  `table_reasks_capped`.
+
+The read-only coverage replay estimates the re-ask rate of a corpus before
+the switch is turned on: `python -m scripts.eval.coverage_check replay
+--table-reask` adds a `table_reask_dry_run` block to its summary.
+
+### Attribute types and allowed values
+
+The ontology block of the prompt used to list a type's attributes by name
+only (`attrs: priority, channel, resolution`), so attributes that differ
+only in their allowed values looked alike to the model. With the
+`extraction_facts_attribute_detail` switch on (off by default,
+`extraction.facts.attribute_detail_enabled`, read on every pass), each
+attribute gets its own line with its type, its allowed values and its
+description:
+
+```
+  - ticket: A support request
+      attrs:
+        - priority (string; one of: low | medium | high | urgent): Priority set by the support desk
+        - channel (string; one of: email | phone | chat | portal)
+```
+
+- The type is the attribute's datatype, or the ontology's own type name when
+  it has no datatype equivalent. The allowed values are the attribute's
+  `enum`, or the list its `vocab: <name>` names under the ontology's
+  `controlled_vocabularies` (the importer copies that list onto the
+  attribute). The description is the attribute's own `description`, which
+  the importer now keeps.
+- A vocabulary shown at an attribute leaves the "conventions and rules"
+  block, so its values are not sent twice; a vocabulary no attribute names
+  stays there.
+- A relationship type's attributes get the same lines under it. An
+  attribute the ontology marks `list: true` reads `tags (list of string, as
+  a JSON array)`, which asks the model for a JSON array.
+- The builder's dry run uses the same per-attribute line.
+- At ingest each attribute value outside its allowed values is kept and
+  counted under `facts_off_vocabulary` in the run report, keyed
+  `Type.attribute`; a JSON-array value is counted element by element.
+  Matching ignores case and surrounding whitespace.
+
+Switching it changes the prompt fingerprint. New and changed documents get
+the new prompt; documents already done are read again only by a run an
+admin starts. With the switch off the prompt and its fingerprint are the
+same as before, byte for byte.
 
 ### Coverage manifest
 
@@ -1311,8 +1503,7 @@ The model sometimes answers a long, dense document with the `NODES` and
 the document done with no facts, is cached for every later pass at the same
 version, and, because ingest replaces a document's claims, deletes the facts
 an earlier pass found on every copy of the document. The
-`extraction_facts_empty_reply_guard` switch (off by default) treats it as a
-failure instead:
+extraction treats it as a failure instead:
 
 - A reply whose facts name nothing beyond the document's own node, on a
   document of at least `extraction.facts.empty_reply_min_chars` characters
@@ -1415,6 +1606,30 @@ passes running, 1,400 docs/h, ETA ~40m" — computed from documents ingested
 in the trailing 10 minutes (`graph_ingest_runs`) for the connection's own
 collections. A connection whose backlog never needs more than one partition
 shows nothing extra.
+
+### Scan OCR daily spend cap (TEAG-3005)
+
+`extraction.scan_ocr.daily_spend_cap_usd` caps what scan OCR may spend in one UTC
+day. The figure is the sum of `llm_calls` for workload `ocr`, purposes `scan_ocr`
+and `scan_ocr_retry` (the page transcriptions and the triage call), read at most
+every 5 seconds, and on every document once today's spend passes 80% of the cap. An empty value means 25 US dollars; `0` means no scan OCR; a value
+that is not a number of 0 or more stops scan OCR until it is fixed, and so does a
+ledger that cannot be read, so a failure never turns into unlimited spend. The
+check is made before each document, so documents already in flight finish and the
+overshoot is bounded by the crawl's parallel documents.
+
+At the cap the run pauses the way a permanent provider refusal does: no render and
+no call for the rest of the run, every skipped document lands in the ordinary
+`convert_empty` backlog, never `convert_failed`, and `extraction/retry-empty`
+replays it. The pause is reported as `daily_spend_cap` (or
+`daily_spend_cap_unreadable`) in the run's `scan_ocr` block. It does not record a
+fleet-level `provider_limit` condition: that condition also holds back fact
+extraction, which the OCR cap must not do. An
+interactive upload that hits the cap fails with the cap message, since an upload
+has no backlog to replay from. The cap needs the Postgres app-state backend. On DuckDB
+scan OCR is not capped while the setting is empty, and stops with
+`daily_spend_cap_unreadable` once an amount is set, since a cap that cannot be
+enforced must not read as one.
 
 ### Provider limits (TCRD-296 synthesis F.25)
 
@@ -1778,6 +1993,14 @@ have (`for_client:acme`, which ingest would otherwise create as a node of
 type `for_client`) is dropped and counted as `facts_dropped_off_ontology`
 in the pass report. The extraction prompt already asks for this; the check
 makes it hold when the model ignores it.
+
+A node whose id prefix
+spells its own type with other separators or case
+(`product-category:rain-shell` on a `product_category` node) is kept: its
+id is rewritten to `product_category:rain-shell` before the check, the
+reply's edges to the old id follow it, and the pass report counts the
+rewritten ids as `facts_ids_canonicalised`. A node whose type is not an
+ontology type, or whose prefix is a different word, is still dropped.
 
 ## Parent folder suggestion
 

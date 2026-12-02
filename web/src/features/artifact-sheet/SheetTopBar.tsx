@@ -1,4 +1,5 @@
-import { Button, DropdownMenu, Truncated } from '@keboola/design'
+import { Button, Truncated } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import {
   ArrowLeftIcon,
   DownloadIcon,

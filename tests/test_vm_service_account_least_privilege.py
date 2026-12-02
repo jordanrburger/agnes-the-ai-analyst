@@ -260,14 +260,15 @@ EXPECTED_DEFINITIONS = {
     (".", "local.dispatcher_secrets"): "${local.dispatcher_any_enabled ? "
     "toset(compact([var.dispatcher_key_secret, "
     "var.dispatcher_vertex_sa_secret])) : toset([])}",
-    (".", "local.kai_agent_any_enabled"): "${anytrue([for inst in local.all_instances : inst.kai_agent_enabled])}",
-    (".", "local.kai_agent_secrets"): "${local.kai_agent_any_enabled ? "
-    "setsubtract(toset(compact([var.kai_agent_jwt_secret])), "
+    (".", "local.kai_agent_secrets"): "${setsubtract(toset(compact([var.kai_agent_jwt_secret])), "
     "setunion(toset(keys(var.runtime_secret_env)), "
     "toset(keys(var.runtime_secret_env_multiline)), "
     "toset(var.runtime_secrets), local.dispatcher_secrets, "
-    "local.per_instance_oauth_secrets)) : toset([])}",
-    (".", "local.otel_collector_any_enabled"): "${anytrue([for inst in local.all_instances : inst.otel_collector_enabled])}",
+    "local.per_instance_oauth_secrets))}",
+    (
+        ".",
+        "local.otel_collector_any_enabled",
+    ): "${anytrue([for inst in local.all_instances : inst.otel_collector_enabled])}",
     (".", "local.otel_collector_secrets"): "${local.otel_collector_any_enabled ? "
     "setsubtract(toset(compact([var.otel_collector.token_secret])), "
     "setunion(toset(keys(var.runtime_secret_env)), "
@@ -296,55 +297,57 @@ EXPECTED_DEFINITIONS = {
     (".", "var.datadog_api_key_secret"): {"default": "", "type": "string"},
     (".", "var.otel_collector"): {
         "default": {},
-        "type": "${object({endpoint = optional(string, \"\"), token_secret = "
+        "type": '${object({endpoint = optional(string, ""), token_secret = '
         'optional(string, ""), headers = optional(map(string), {})})}',
     },
     (".", "var.dev_instances"): {
         "default": [],
         "type": "${list(object({name = string, machine_type = optional(string, "
         '"e2-small"), disk_size_gb = optional(number, 30), data_disk_gb = '
-        'optional(number, 20), image_tag = optional(string, "dev"), tls_mode = '
-        'optional(string, "none"), domain = optional(string, ""), '
-        "deletion_protection = optional(bool, false), capacity_reservation = "
-        "optional(bool, false), domain_alias = "
+        'optional(number, 20), computers_disk_gb = optional(number, 0), image_tag = optional(string, "dev"), '
+        'tls_mode = optional(string, "none"), domain = optional(string, '
+        '""), deletion_protection = optional(bool, false), '
+        "capacity_reservation = optional(bool, false), domain_alias = "
         'optional(string, ""), ui_layout = optional(string, ""), theme = '
-        'optional(string, ""), role = optional(string, "dev"), app_mem_limit = '
-        'optional(string, "auto"), scheduler_mem_limit = optional(string, '
-        '"auto"), postgres_mem_limit = optional(string, ""), '
-        'caddy_mem_limit = optional(string, ""), app_cpus = '
-        'optional(string, "2.0"), scheduler_cpus = '
-        'optional(string, "1.0"), dispatcher_enabled = optional(bool, false), '
-        "data_apps_enabled = optional(bool, false), data_apps_subdomain_base = "
-        'optional(string, ""), artifacts_host = optional(string, ""), '
-        "kai_agent_enabled = optional(bool, false), kai_sandbox_backend = "
-        'optional(string, "e2b"), kai_sandbox_gateway_enabled = '
-        "optional(bool), kai_sandbox_warm_pool = optional(number, 0), "
-        'kai_agent_image = optional(string, ""), kai_agent_mem_limit = '
-        'optional(string, "2g"), kai_agent_cpus = optional(string, "1.0"), '
-        'kai_agent_pg_mem_limit = optional(string, "1g"), '
-        "kai_agent_broker_mcp_enabled = optional(bool, false), "
-        "kai_agent_broker_otlp_enabled = optional(bool, false), deployment_env "
-        '= optional(string, ""), otel_collector_enabled = optional(bool, false), '
-        "runtime_secret_env = optional(map(string), "
+        'optional(string, ""), role = optional(string, "dev"), '
+        'app_mem_limit = optional(string, "auto"), scheduler_mem_limit = '
+        'optional(string, "auto"), postgres_mem_limit = optional(string, '
+        '""), caddy_mem_limit = optional(string, ""), app_cpus = '
+        'optional(string, "2.0"), scheduler_cpus = optional(string, '
+        '"1.0"), dispatcher_enabled = optional(bool, false), '
+        "data_apps_enabled = optional(bool, false), "
+        'data_apps_subdomain_base = optional(string, ""), artifacts_host = '
+        'optional(string, ""), '
+        'deployment_env = optional(string, ""), otel_collector_enabled = '
+        "optional(bool, false), runtime_secret_env = optional(map(string), "
         "{}), extraction_worker_enabled = optional(bool, false), "
         'extraction_worker_mem_limit = optional(string, "auto"), '
         'extraction_worker_cpus = optional(string, "2.0"), '
         "extraction_worker_replicas = optional(number, 1), chat_provider = "
-        'optional(string, ""), upgrade_schedule = optional(string, "*/5 * * * '
-        '*"), upgrade_max_defer_seconds = optional(string, ""), display_name = '
-        'optional(string, ""), logo_svg = optional(string, ""), brand = '
-        'optional(string, ""), brand_short = optional(string, ""), subtitle = '
-        'optional(string, ""), copyright = optional(string, ""), favicon = '
-        'optional(string, ""), theme_colors = optional(object({primary = '
-        "optional(string), primary_dark = optional(string), primary_light = "
-        "optional(string), background = optional(string), surface = "
-        "optional(string), border = optional(string), text_primary = "
-        "optional(string), text_secondary = optional(string), success = "
-        "optional(string), warning = optional(string), error = "
-        "optional(string), font_primary = optional(string), radius = "
-        "optional(string)}), {}), custom_scripts = optional(list(object({name "
-        "= string, enabled = bool, placement = string, html = string})), "
-        "[])}))}",
+        'optional(string, ""), upgrade_schedule = optional(string, "*/5 * '
+        '* * *"), upgrade_max_defer_seconds = optional(string, ""), '
+        'display_name = optional(string, ""), logo_svg = optional(string, '
+        '""), brand = optional(string, ""), brand_short = optional(string, '
+        '""), subtitle = optional(string, ""), copyright = '
+        'optional(string, ""), favicon = optional(string, ""), '
+        'instance_slug = optional(string, ""), llm_vertex = '
+        "optional(object({project_id = string, region = string, model = "
+        'optional(string, ""), background_model = optional(string, ""), '
+        "chat_enabled = optional(bool, false)})), search_models = "
+        "optional(object({embeddings_url = string, embeddings_model = "
+        "string, dimensions = optional(number), reranker_url = "
+        'optional(string, ""), reranker_model = optional(string, ""), '
+        "reranker_prompt_template = optional(string), timeout_ms = "
+        "optional(number)})), theme_colors = "
+        "optional(object({primary = optional(string), primary_dark = "
+        "optional(string), primary_light = optional(string), background = "
+        "optional(string), surface = optional(string), border = "
+        "optional(string), text_primary = optional(string), text_secondary "
+        "= optional(string), success = optional(string), warning = "
+        "optional(string), error = optional(string), font_primary = "
+        "optional(string), radius = optional(string)}), {}), "
+        "custom_scripts = optional(list(object({name = string, enabled = "
+        "bool, placement = string, html = string})), [])}))}",
     },
     (".", "var.dispatcher_key_secret"): {"default": "", "type": "string"},
     (".", "var.dispatcher_vertex_sa_secret"): {"default": "", "type": "string"},
@@ -354,49 +357,52 @@ EXPECTED_DEFINITIONS = {
     (".", "var.kai_agent_jwt_secret"): {"default": "", "type": "string"},
     (".", "var.oauth_secret_name_template"): {"default": "", "type": "string"},
     (".", "var.prod_instance"): {
-        "type": '${object({name = string, machine_type = optional(string, "e2-small"), '
-        "disk_size_gb = optional(number, 30), data_disk_gb = optional(number, "
-        "50), deletion_protection = optional(bool, false), capacity_reservation = "
-        "optional(bool, false), image_tag = "
-        'optional(string, "stable"), upgrade_mode = optional(string, "auto"), '
-        'upgrade_schedule = optional(string, "*/5 * * * *"), '
+        "type": "${object({name = string, machine_type = optional(string, "
+        '"e2-small"), disk_size_gb = optional(number, 30), data_disk_gb = '
+        "optional(number, 50), computers_disk_gb = optional(number, 0), deletion_protection = optional(bool, "
+        "false), capacity_reservation = optional(bool, false), image_tag = "
+        'optional(string, "stable"), upgrade_mode = optional(string, '
+        '"auto"), upgrade_schedule = optional(string, "*/5 * * * *"), '
         'upgrade_max_defer_seconds = optional(string, ""), tls_mode = '
         'optional(string, "caddy"), domain = optional(string, ""), '
         'domain_alias = optional(string, ""), ui_layout = optional(string, '
-        '""), theme = optional(string, ""), app_mem_limit = optional(string, '
-        '"auto"), scheduler_mem_limit = optional(string, "auto"), '
-        'postgres_mem_limit = optional(string, ""), caddy_mem_limit = '
-        'optional(string, ""), app_cpus = '
-        'optional(string, "2.0"), scheduler_cpus = optional(string, "1.0"), '
-        "dispatcher_enabled = optional(bool, false), data_apps_enabled = "
-        "optional(bool, false), data_apps_subdomain_base = optional(string, "
-        '""), artifacts_host = optional(string, ""), kai_agent_enabled = '
-        'optional(bool, false), kai_sandbox_backend = optional(string, "e2b"), '
-        "kai_sandbox_gateway_enabled = optional(bool), kai_sandbox_warm_pool = "
-        'optional(number, 0), kai_agent_image = optional(string, ""), '
-        'kai_agent_mem_limit = optional(string, "2g"), kai_agent_cpus = '
-        'optional(string, "1.0"), kai_agent_pg_mem_limit = optional(string, '
-        '"1g"), kai_agent_broker_mcp_enabled = optional(bool, false), '
-        "kai_agent_broker_otlp_enabled = optional(bool, false), deployment_env "
-        '= optional(string, ""), otel_collector_enabled = optional(bool, false), '
-        "runtime_secret_env = optional(map(string), "
+        '""), theme = optional(string, ""), app_mem_limit = '
+        'optional(string, "auto"), scheduler_mem_limit = optional(string, '
+        '"auto"), postgres_mem_limit = optional(string, ""), '
+        'caddy_mem_limit = optional(string, ""), app_cpus = '
+        'optional(string, "2.0"), scheduler_cpus = optional(string, '
+        '"1.0"), dispatcher_enabled = optional(bool, false), '
+        "data_apps_enabled = optional(bool, false), "
+        'data_apps_subdomain_base = optional(string, ""), artifacts_host = '
+        'optional(string, ""), '
+        'deployment_env = optional(string, ""), otel_collector_enabled = '
+        "optional(bool, false), runtime_secret_env = optional(map(string), "
         "{}), extraction_worker_enabled = optional(bool, false), "
         'extraction_worker_mem_limit = optional(string, "auto"), '
         'extraction_worker_cpus = optional(string, "2.0"), '
         "extraction_worker_replicas = optional(number, 1), chat_provider = "
-        'optional(string, ""), display_name = optional(string, ""), logo_svg = '
-        'optional(string, ""), brand = optional(string, ""), brand_short = '
-        'optional(string, ""), subtitle = optional(string, ""), copyright = '
-        'optional(string, ""), favicon = optional(string, ""), theme_colors = '
+        'optional(string, ""), display_name = optional(string, ""), '
+        'logo_svg = optional(string, ""), brand = optional(string, ""), '
+        'brand_short = optional(string, ""), subtitle = optional(string, '
+        '""), copyright = optional(string, ""), favicon = optional(string, '
+        '""), instance_slug = optional(string, ""), llm_vertex = '
+        "optional(object({project_id = string, region = string, model = "
+        'optional(string, ""), background_model = optional(string, ""), '
+        "chat_enabled = optional(bool, false)})), search_models = "
+        "optional(object({embeddings_url = string, embeddings_model = "
+        "string, dimensions = optional(number), reranker_url = "
+        'optional(string, ""), reranker_model = optional(string, ""), '
+        "reranker_prompt_template = optional(string), timeout_ms = "
+        "optional(number)})), theme_colors = "
         "optional(object({primary = optional(string), primary_dark = "
         "optional(string), primary_light = optional(string), background = "
         "optional(string), surface = optional(string), border = "
-        "optional(string), text_primary = optional(string), text_secondary = "
-        "optional(string), success = optional(string), warning = "
+        "optional(string), text_primary = optional(string), text_secondary "
+        "= optional(string), success = optional(string), warning = "
         "optional(string), error = optional(string), font_primary = "
-        "optional(string), radius = optional(string)}), {}), custom_scripts = "
-        "optional(list(object({name = string, enabled = bool, placement = "
-        "string, html = string})), [])})}"
+        "optional(string), radius = optional(string)}), {}), "
+        "custom_scripts = optional(list(object({name = string, enabled = "
+        "bool, placement = string, html = string})), [])})}"
     },
     (".", "var.runtime_secret_env"): {"default": {}, "type": "${map(string)}"},
     (".", "var.runtime_secret_env_multiline"): {"default": {}, "type": "${map(string)}"},

@@ -74,6 +74,8 @@ VIEWER_TOKEN_TYP = "data_app_viewer"
 VIEWER_TOKEN_LINEAGE_CLAIM = "parent_token_ids"
 
 VIEWER_ASSERTION_TTL_S = 300
+SCREENSHOT_SUBJECT = "agnes:screenshot"
+SCREENSHOT_VIA = "screenshot"
 VIEWER_TOKEN_TTL_S = 600
 
 #: Key-derivation label — bump the version on any change to the derivation.
@@ -177,6 +179,10 @@ def data_app_role(user_id: str, row: Mapping[str, Any]) -> str:
     return "viewer"
 
 
+def can_manage_data_app(user_id: str, row: Mapping[str, Any]) -> bool:
+    return data_app_role(user_id, row) in ("owner", "admin")
+
+
 def viewer_groups(user_id: str) -> list[str]:
     """Sorted live group names of ``user_id``, cached ``_GROUPS_CACHE_TTL_S``
     seconds per user so an app fetching thirty assets per page load does not
@@ -217,7 +223,12 @@ def viewer_via(user: Mapping[str, Any], via_preview: bool) -> str:
     return "pat" if user.get("token_type") == "pat" else "session"
 
 
-def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: str) -> str | None:
+def mint_viewer_assertion(
+    row: Mapping[str, Any],
+    user: Mapping[str, Any],
+    via: str,
+    identity_headers: Mapping[str, str] | None = None,
+) -> str | None:
     """The per-app-signed identity assertion, or ``None`` when the row has no
     ``service_token_id`` yet (a never-deployed app — cannot be ``running``,
     so this is defensive; there is no secret the container could hold).
@@ -249,6 +260,8 @@ def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: 
     }
     if user.get("name"):
         payload["name"] = user["name"]
+    if identity_headers:
+        payload["hdr"] = dict(identity_headers)
     if len(groups) > _MAX_GROUPS_IN_ASSERTION:
         payload["groups_truncated"] = True
     return jwt.encode(payload, derive_viewer_secret(slug, token_id), algorithm=ALGORITHM)
@@ -351,6 +364,30 @@ def build_viewer_headers(
     return headers
 
 
+def build_screenshot_viewer_headers(row: Mapping[str, Any]) -> dict[str, str]:
+    import jwt
+
+    from app.auth.jwt import ALGORITHM
+
+    token_id = row.get("service_token_id") or ""
+    slug = row.get("slug") or ""
+    if not token_id or not slug:
+        return {}
+    now = int(time.time())
+    payload: dict[str, Any] = {
+        "sub": SCREENSHOT_SUBJECT,
+        "email": "",
+        "typ": VIEWER_ASSERTION_TYP,
+        "aud": f"data-app:{slug}",
+        "iat": now,
+        "exp": now + VIEWER_ASSERTION_TTL_S,
+        "via": SCREENSHOT_VIA,
+        "purpose": SCREENSHOT_VIA,
+        "groups": [],
+    }
+    return {VIEWER_HEADER: jwt.encode(payload, derive_viewer_secret(slug, token_id), algorithm=ALGORITHM)}
+
+
 def refuse_viewer_data_for_a_refused_session(chat_session_id: str | None, user: Any) -> None:
     from src.source_access import modes
     from src.source_access.principal import is_view_as, refuse_view_as
@@ -442,6 +479,8 @@ def resolve_viewer_principal(
     owner = users_repo().get_by_id(row.get("owner_user_id") or "")
     if not owner:
         return None, "invalid_token"
+    if owner.get("active") is False:
+        return None, "data_app_owner_deactivated"
     if not can_view_data_app(viewer["id"], row):
         return None, "pat_scope_forbidden"
 

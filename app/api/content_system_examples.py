@@ -224,4 +224,18 @@ def example_link_for(slug: str, viewer: Any) -> str | None:
     return _service().reader_urls(artifact).get("url") or f"/artifacts/{artifact['id']}"
 
 
-__all__ = ["example_artifact_for", "example_link_for", "router"]
+def showcase_link_for(style: str, viewer: Any) -> str | None:
+    artifact = _openable_example("showcase", viewer)
+    if artifact is None:
+        return None
+    try:
+        html = _service().read_html_text(artifact["id"])
+    except Exception:
+        return None
+    if 'data-style="' + style + '"' not in html:
+        return None
+    url = _service().reader_urls(artifact).get("url") or f"/artifacts/{artifact['id']}"
+    return f"{url}#style={style}"
+
+
+__all__ = ["example_artifact_for", "example_link_for", "router", "showcase_link_for"]

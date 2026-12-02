@@ -18,8 +18,7 @@
     "Acceptance criteria",
     "Out of scope",
     "Open questions",
-    "Related",
-    "Feature switch"
+    "Related"
   ],
   "expected": {
     "C1-title-format": "fail",
@@ -42,7 +41,7 @@
     "F2-ears": "fail",
     "F3-no-solution-lockin": "fail",
     "F4-feature-label": "fail",
-    "F5-feature-switch": "fail"
+    "F5-feature-switch": "n/a"
   },
   "reasons": {
     "C1-title-format": "Title is 74 characters, over 72 (8 words after the colon).",
@@ -60,7 +59,6 @@
     "F1-why": "No Why section; the Problem names the gap, but no user role and no evidence (report, metric or ask).",
     "F2-ears": "The Acceptance list is prose, not EARS.",
     "F3-no-solution-lockin": "Scope fixes the migration, the ladder order and the endpoint shape in the issue rather than leaving them to the linked spec.",
-    "F4-feature-label": "Belongs to autonomous-coding-agents (epic #2762) but has no feature:autonomous-coding-agents label.",
-    "F5-feature-switch": "No '## Feature switch' section; the issue was filed before the rule."
+    "F4-feature-label": "Belongs to autonomous-coding-agents (epic #2762) but has no feature:autonomous-coding-agents label."
   }
 }

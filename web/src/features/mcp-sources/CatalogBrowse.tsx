@@ -80,7 +80,7 @@ function CatalogCard({
       <div className="tw:flex tw:items-center tw:gap-2">
         <McpIcon slug={entry.slug} hasIcon={entry.has_icon} name={entry.name} size={36} />
         <div className="tw:min-w-0">
-          <div style={{ fontWeight: 600 }}>{entry.name}</div>
+          <div className="tw:font-semibold">{entry.name}</div>
           <div style={MUTED}>{entry.category}</div>
         </div>
       </div>

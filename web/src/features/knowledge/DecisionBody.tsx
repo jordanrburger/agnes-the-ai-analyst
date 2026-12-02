@@ -18,7 +18,7 @@ import {
   requestPath,
   type DecisionRequest,
 } from '../decisions/requests'
-import { newDecisionPath, type Decision } from '../decisions/types'
+import { deciderLabel, newDecisionPath, type Decision } from '../decisions/types'
 import {
   NO_AREA,
   decisionKey,
@@ -47,6 +47,7 @@ const day = (value: string) => formatAbsolute(value, { dateOnly: true })
 const SOURCE_LABELS: Record<string, string> = {
   open_question: 'An open knowledge question',
   decision_request: 'A decision request',
+  decision_offer: 'A decision card in a conversation',
   memory_item: 'A memory item',
   memory_proposal: 'A memory proposal',
   artifact_decision: 'A decision in an artifact',
@@ -76,10 +77,10 @@ function list(names: readonly string[]): string {
 
 export function requestWaiting(row: DecisionRequest, viewerId: string | null): string | null {
   if (row.status === 'draft' && row.can_confirm) {
-    return 'Your agent drafted this request. Confirm it to send it to the people who decide for this area.'
+    return 'Your agent drafted this request. Confirm it to send it to the people who decide for this domain.'
   }
   if (requestNeedsYou(row, viewerId)) {
-    return 'You decide for this area. Record the decision, or decline the request with a note.'
+    return 'You decide for this domain. Record the decision, or decline the request with a note.'
   }
   return null
 }
@@ -198,7 +199,7 @@ export function DecisionPanelBody({ row, ctx }: { row: Decision; ctx: DecisionPa
       : [
           {
             label: 'Decided by',
-            value: `${ctx.viewerId !== null && row.decided_by_user_id === ctx.viewerId ? 'You' : row.decided_by_name}, ${day(row.decided_at)}`,
+            value: `${deciderLabel(row, ctx.viewerId)}, ${day(row.decided_at)}`,
           },
         ]),
     row.review_by
@@ -254,7 +255,7 @@ export function RequestPanelBody({
   ctx: DecisionPanelContext
 }) {
   const routed = row.unowned
-    ? 'Admins decide, nobody holds decision rights for this area'
+    ? 'Admins decide, nobody holds decision rights for this domain'
     : row.decider_names.length > 0
       ? list(
           row.decider_names.map((name, i) =>

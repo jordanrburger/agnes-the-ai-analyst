@@ -54,7 +54,7 @@ function readiness(
     enabled: true,
     anthropic_api_key_source: key.set ? 'page' : 'unset',
     anthropic_api_key_server_fallback: false,
-    provider: 'kai-agent',
+    provider: 'docker',
     llm_provider: 'anthropic',
     follows_main: false,
     runs_without_claude: false,
@@ -365,14 +365,14 @@ describe('AreaConnections', () => {
       chatReadiness: vi
         .fn()
         .mockResolvedValue(
-          readiness({ missing: ['kai_host_jwt_secret'] }, { set: true, required: true }),
+          readiness({ missing: ['apps_runner_token'] }, { set: true, required: true }),
         ),
     })
     renderIn(
       <AreaConnections api={{} as never} data={settings('keboola')} area="chat" client={c} />,
     )
     expect(await screen.findByText('Chat is missing something')).toBeInTheDocument()
-    expect(screen.getByText(/the chat engine secret on the server/)).toBeInTheDocument()
+    expect(screen.getByText(/the sandbox runner token on the server/)).toBeInTheDocument()
   })
 
   it('runs chat through the LLM gateway and stores the key it needs there', async () => {
@@ -382,7 +382,6 @@ describe('AreaConnections', () => {
           llm_provider: 'gateway',
           secrets: {
             anthropic_api_key: { set: false, required: false },
-            chat_llm_gateway_switch: { set: true, required: true },
             chat_gateway_base_url: { set: true, required: true },
             chat_gateway_api_key: { set: keySet, required: true },
           },
@@ -405,7 +404,9 @@ describe('AreaConnections', () => {
       <AreaConnections api={{} as never} data={settings('keboola')} area="chat" client={c} />,
     )
     await userEvent.type(await screen.findByLabelText('LLM gateway key'), 'gateway-secret')
-    await userEvent.click(screen.getByRole('button', { name: /Save key/ }))
+    const [saveGatewayKey] = screen.getAllByRole('button', { name: /Save key/ })
+    if (!saveGatewayKey) throw new Error('the gateway key has no Save key button')
+    await userEvent.click(saveGatewayKey)
     await waitFor(() => expect(saveChatGatewayKey).toHaveBeenCalledWith('gateway-secret'))
     expect(saveChatKey).not.toHaveBeenCalled()
     await waitFor(() => expect(testChatKey).toHaveBeenCalledWith(true))

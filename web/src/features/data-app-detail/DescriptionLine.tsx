@@ -17,7 +17,7 @@ export function DescriptionLine({
     return app.effective_description ? <ProseInline source={app.effective_description} /> : null
   }
   return (
-    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, width: '100%' }}>
+    <div className="tw:flex tw:items-start tw:gap-1.5 tw:w-full">
       {app.effective_description ? (
         <div style={{ flex: '1 1 0', minWidth: 0 }}>
           <ProseInline source={app.effective_description} />

@@ -3,7 +3,7 @@
 Thin client over ``GET|PUT /api/v1/agents/{agent_id}/execution-profile``
 (``app/api/agent_execution_profile.py``; §E of
 ``docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md``):
-sandbox template, extra egress hosts (kai engine only), max turns, per-tool
+sandbox template, extra egress hosts, max turns, per-tool
 timeout and a per-run USD budget, each bounded by the operator's
 ``agents.execution`` policy.
 
@@ -27,6 +27,7 @@ import typer
 
 from cli.client import api_get, api_put
 from cli.error_render import render_error
+from cli.lib.numbers import FiniteFloat
 
 profile_app = typer.Typer(help="Show or set an agent's execution profile: sandbox, egress and limits.")
 
@@ -126,11 +127,13 @@ def profile_set(
         None, "--template", help="Sandbox template (agents.execution.allowed_templates)"
     ),
     egress_host: list[str] | None = typer.Option(
-        None, "--egress-host", help="Extra egress host (repeatable; replaces the list; kai engine only)"
+        None, "--egress-host", help="Extra egress host (repeatable; replaces the list)"
     ),
     max_turns: int | None = typer.Option(None, "--max-turns", help="Agent-loop turn cap per message"),
     tool_timeout: int | None = typer.Option(None, "--tool-timeout", help="Per-tool-call timeout, seconds"),
-    run_budget_usd: float | None = typer.Option(None, "--run-budget-usd", help="Per-run (chat session) USD cap"),
+    run_budget_usd: float | None = typer.Option(
+        None, "--run-budget-usd", parser=FiniteFloat(), help="Per-run (chat session) USD cap"
+    ),
     max_run_minutes: int | None = typer.Option(
         None, "--max-run-minutes", help="How long one agent API or schedule run may take, minutes"
     ),

@@ -31,6 +31,7 @@ class QueryRunner(Protocol):
         timeout_s: int,
         shared_identity: bool = False,
         http_request: Any = None,
+        inputs: Any = None,
     ) -> Any:  # pragma: no cover - protocol
         ...
 
@@ -55,14 +56,19 @@ class CatalogRunner:
         timeout_s: int,
         shared_identity: bool = False,
         http_request: Any = None,
+        inputs: Any = None,
     ):
         from app.api.query import run_catalog_query
+        from src.request_memo import isolated_request_memo
 
-        return run_catalog_query(
-            sql,
-            user=user,
-            max_rows=max_rows,
-            timeout_s=timeout_s,
-            shared_identity=shared_identity,
-            http_request=http_request,
-        )
+        with isolated_request_memo():
+            return run_catalog_query(
+                sql,
+                user=user,
+                max_rows=max_rows,
+                timeout_s=timeout_s,
+                shared_identity=shared_identity,
+                http_request=http_request,
+                inputs=inputs,
+                semantic_advisory=False,
+            )

@@ -482,3 +482,17 @@ class TestCoordinationReadinessMetrics:
 
         after = _counter_value("agnes_metrics_collector_errors_total", collector="coordination")
         assert after == before + 1.0
+
+
+def test_open_workflow_runs_and_unknown_outcomes_are_sampled_at_scrape_time(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    oldest = datetime.now(timezone.utc) - timedelta(hours=2)
+    stats = {"runs": [{"state": "blocked", "runs": 4, "oldest": oldest}], "unknown_outcomes": 2}
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr("src.repositories.workflow_engine_repo", lambda: SimpleNamespace(open_run_stats=lambda: stats))
+    assert _counter_value("agnes_workflow_runs_open", state="blocked") == 4
+    assert _counter_value("agnes_workflow_runs_open", state="queued") == 0
+    assert _counter_value("agnes_workflow_runs_oldest_open_age_seconds", state="blocked") >= 7200
+    assert _counter_value("agnes_workflow_outcomes_unknown") == 2

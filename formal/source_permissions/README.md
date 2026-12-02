@@ -67,8 +67,8 @@ code.
 ## Where a passthrough result goes (`SessionFlow.tla`)
 
 A chat session in which the starter's delegated credential reads rows, and
-the people who could drive or read that session: a co-drive participant, an
-invitee, the shared agent's owner and its agent PAT, plus one `@delegate`
+the people who could drive or read that session: a foreign driver, the
+shared agent's owner and its agent PAT, plus one `@delegate`
 child: the child's agent owner reads the child while it is not private, and
 the child's answer lands in the parent. The model notes below map each action to the
 code.
@@ -76,9 +76,8 @@ code.
 | Config | Verdict | What it pins |
 |---|---|---|
 | `SessionFlow.cfg` | clean | the code: a session is claimed private before its first delegated read, a private session is the starter's alone, it delegates only to the starter's own agent into a private child, and a child reads only under a parent private to the same starter (`NoForeignRequester`, `NoResultLeak`) |
-| `SessionFlow__codrive.cfg` | `EXPECT: violation NoForeignRequester` | pre-fix: a web co-drive participant's turn read under the starter's credential |
+| `SessionFlow__foreign_drive.cfg` | `EXPECT: violation NoForeignRequester` | pre-fix: a foreign driver's turn (the API drive path) read under the starter's credential |
 | `SessionFlow__owner_reads.cfg` | `EXPECT: violation NoResultLeak` | pre-fix: the agent owner or its agent PAT read a grantee's transcript |
-| `SessionFlow__join_after_read.cfg` | `EXPECT: violation NoResultLeak` | pre-fix: someone invited after the read saw the rows in the shared transcript |
 | `SessionFlow__delegation.cfg` | `EXPECT: violation NoResultLeak` | pre-fix: a private session delegated its rows to another person's agent, or a child on the starter's own agent read rows into a parent on someone else's agent |
 | `SessionFlow__memory.cfg` | `EXPECT: violation NoResultLeak` | accepted limit: an agent memory note carries rows to the agent's next caller, private session or not |
 
@@ -141,27 +140,25 @@ is checked by `formal/run_tlc.sh` to fail with exactly that invariant.
 
 ```text
 Where a passthrough result goes after the read. Person s starts a chat
-session and BigQuery lets s read the rows; person p (a co-drive
-participant, an invitee, or the owner of the shared agent) is denied
+session and BigQuery lets s read the rows; person p (a foreign driver,
+an invitee, or the owner of the shared agent) is denied
 them.
 
 Action -> code (files under app/ and src/)
   Drive(u)    a turn submitted by u. API drive by a non-starter:
               api/agent_sessions.py require_driving_session_principal
-              marks the origin foreign_driver; a web co-drive turn
-              (api/chat.py ws_join) does too: CoDriveEscalates. Once
+              marks the origin foreign_driver: CoDriveEscalates. Once
               the session is private, require_session_principal answers
               404 to anyone but the starter: Private. The foreign_driver
               escalation is itself conditional on private_since IS NULL
               (chat_sessions_pg escalate_origin, unless_private), so a
               drive racing the first delegated read is refused
               session_private: Drive's guard is one atomic step.
-  Join(u)     api/chat_copresence.py invite / join-ticket / ws_join.
-              invite runs session_audience.mark_shared (origin shared,
-              WHERE private_since IS NULL), refused on a private one.
+  Join(u)     retained as a conservative over-approximation: the web
+              invite / join path that mapped here is removed.
   StartRead   connectors/bigquery/delegated.py user_bq_access ->
               session_audience.claim_private: one UPDATE ... RETURNING
-              that needs an allowed origin and no other participant,
+              that needs an allowed origin,
               and sets private_since once the token is in hand, before
               any job starts.
   FinishRead  run_user_query_to_arrow: the rows land in the transcript

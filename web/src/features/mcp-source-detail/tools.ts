@@ -1,4 +1,6 @@
 import type { RowValues } from '../../patterns'
+import { ApiError } from '../../api/errors'
+import { errorMessage } from '../mcp-sources/api'
 import type {
   CreateToolRequest,
   MCPMaterializeResult,
@@ -206,4 +208,65 @@ export function materializeMessage(result: MCPMaterializeResult): {
       ? `${table.table}: upstream returned no rows — table reset to 0 rows`
       : `${table.table}: ${table.rows} rows materialized`,
   }
+}
+
+export type ToolAccess = 'writes' | 'server-read-only' | 'admin-read-only'
+
+export function toolAccess(tool: MCPToolSummary): ToolAccess | null {
+  if (tool.mode !== 'passthrough') return null
+  if (tool.mutating) return 'writes'
+  return tool.admin_read_only ? 'admin-read-only' : 'server-read-only'
+}
+
+export const TOOL_ACCESS_TEXT: Record<
+  ToolAccess,
+  { label: string; title: string; color: 'amber-inverse' | 'blue-inverse' | null }
+> = {
+  writes: {
+    label: 'Writes',
+    title:
+      'Changes data in the connected service. A group calls it only through a tool grant that allows mutating tools, and chat asks for approval unless another grant allows the call.',
+    color: 'amber-inverse',
+  },
+  'server-read-only': {
+    label: 'Read-only',
+    title:
+      'Registered as read-only, usually from its server’s own hint, but no admin confirmed it. Chat asks for approval unless another grant allows the call, and workflows cannot read with it.',
+    color: null,
+  },
+  'admin-read-only': {
+    label: 'Marked read-only',
+    title:
+      'An admin marked it read-only. Workflows may read with it, and it runs in chat without an approval card, also in runs nobody watches.',
+    color: 'blue-inverse',
+  },
+}
+
+export const READ_ONLY_MARK_NEEDS_POSTGRES =
+  'Marking a tool read-only needs the Postgres app-state backend. This instance still runs the DuckDB one, so it is unavailable here; whoever runs the instance can migrate it.'
+
+export function readOnlyMarkAction(
+  tool: MCPToolSummary,
+  marksStored: boolean,
+): 'mark' | 'unmark' | null {
+  if (!marksStored) return null
+  const access = toolAccess(tool)
+  if (access === 'server-read-only') return 'mark'
+  if (access === 'admin-read-only') return 'unmark'
+  return null
+}
+
+export function readOnlyMarkSaved(tool: MCPToolSummary, marked: boolean): string {
+  const name = tool.exposed_name || tool.original_name || tool.tool_id
+  return marked ? `${name} is marked read-only` : `${name} no longer has the read-only mark`
+}
+
+export function readOnlyMarkError(error: unknown): string {
+  if (error instanceof ApiError && error.code === 'requires_postgres_backend') {
+    return READ_ONLY_MARK_NEEDS_POSTGRES
+  }
+  if (error instanceof ApiError && error.status === 409) {
+    return 'This tool writes, so it cannot be marked read-only. Reload the page to see its current state.'
+  }
+  return `Could not change the read-only mark: ${errorMessage(error, 'unknown error')}. Reload the page and try again.`
 }

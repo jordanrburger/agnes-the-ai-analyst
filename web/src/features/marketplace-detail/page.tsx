@@ -10,6 +10,7 @@ import {
   ConfirmAction,
   FactList,
   ListRow,
+  LoadFailed,
   Note,
   StatusMark,
   Timestamp,
@@ -497,11 +498,11 @@ export function useMarketplaceDetailPage({
     failed:
       query.error instanceof ApiError && query.error.status === 403 ? (
         <StateView
-          state="failed"
+          state="blocked"
           message="You do not have access to this plugin. Ask your admin to grant your group access."
         />
       ) : (
-        <StateView state="failed" message={`Failed to load this ${noun}.`} />
+        <LoadFailed what={`this ${noun}`} query={query} />
       ),
     notFound: (
       <StateView state="not_found" message="This item no longer exists in the marketplace." />

@@ -19,6 +19,13 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 
+_SELECT_KEYS = sa.text("SELECT grant_key FROM agent_tool_approvals WHERE agent_id = :a ORDER BY grant_key")
+
+
+class AgentToolApprovalsChanged(Exception):
+    pass
+
+
 class AgentToolApprovalsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -26,11 +33,7 @@ class AgentToolApprovalsPgRepository:
     def list_keys(self, agent_id: str) -> list[str]:
         """The agent's approved grant keys, sorted."""
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text("SELECT grant_key FROM agent_tool_approvals WHERE agent_id = :a ORDER BY grant_key"),
-                {"a": agent_id},
-            ).all()
-        return [r[0] for r in rows]
+            return list(conn.execute(_SELECT_KEYS, {"a": agent_id}).scalars())
 
     def list_for_agent(self, agent_id: str) -> list[dict[str, Any]]:
         """Rows with who approved each key and when."""
@@ -52,7 +55,9 @@ class AgentToolApprovalsPgRepository:
             for r in rows
         ]
 
-    def replace(self, agent_id: str, keys: list[str], *, actor_id: str) -> list[str]:
+    def replace(
+        self, agent_id: str, keys: list[str], *, actor_id: str, expected_keys: set[str] | None = None
+    ) -> list[str]:
         """Make the agent's approval set exactly ``keys``; returns it sorted.
 
         One transaction: keys no longer listed are deleted, new ones are
@@ -61,6 +66,11 @@ class AgentToolApprovalsPgRepository:
         """
         wanted = sorted(set(keys))
         with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT id FROM agents WHERE id = :a FOR NO KEY UPDATE"), {"a": agent_id})
+            if expected_keys is not None:
+                current = set(conn.execute(_SELECT_KEYS, {"a": agent_id}).scalars())
+                if current != expected_keys:
+                    raise AgentToolApprovalsChanged
             if wanted:
                 conn.execute(
                     sa.text("DELETE FROM agent_tool_approvals WHERE agent_id = :a AND NOT (grant_key = ANY(:keys))"),

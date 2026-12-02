@@ -9,8 +9,8 @@ export PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 apt-get update
 apt-get install -y --no-install-recommends \
     ca-certificates curl git jq gnupg openssl sudo tini \
-    xvfb openbox x11vnc websockify novnc x11-utils \
-    fonts-liberation fonts-dejavu-core fonts-noto-color-emoji
+    xvfb openbox x11vnc websockify novnc x11-utils tint2 feh python3-pil xterm \
+    fonts-liberation fonts-dejavu-core fonts-noto-color-emoji fonts-wqy-zenhei fontconfig
 
 install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
@@ -30,6 +30,9 @@ install -d -m 0755 "$RUNNER"
 uv venv --python 3.13 --seed --allow-existing "$RUNNER/.venv"
 "$RUNNER/.venv/bin/python" -m pip --version
 uv pip install --python "$RUNNER/.venv/bin/python" -r "$SRC/runner-requirements.txt"
+COPILOT_CLI_EXTRACT_DIR=/opt/agnes-copilot "$RUNNER/.venv/bin/python" -m copilot download-runtime
+ln -sf "$(find /opt/agnes-copilot/prebuilds -name copilot-runtime -type f)" /opt/agnes-copilot/copilot-runtime
+chmod -R a+rX /opt/agnes-copilot
 chmod -R a+rX "$RUNNER" /opt/uv-python
 
 if ! command -v node >/dev/null 2>&1 || [[ "$(node -p 'process.versions.node.split(".")[0]')" != "22" ]]; then
@@ -73,7 +76,8 @@ chown -R agent: /home/agent
 chown -R agent:agent "$RUNNER"
 install -d -o agent -g agent -m 0755 /work
 
-chmod 0755 "$SRC"/desktop.sh "$SRC"/firstboot.sh "$SRC"/computer-agent.py "$SRC"/owner-browser.py "$SRC"/provision.sh
+chmod 0755 "$SRC"/desktop.sh "$SRC"/firstboot.sh "$SRC"/computer-agent.py "$SRC"/owner-browser.py "$SRC"/wallpaper.py \
+    "$SRC"/launch.sh "$SRC"/provision.sh
 install -m 0644 "$SRC/agnes-computer-firstboot.service" /etc/systemd/system/agnes-computer-firstboot.service
 install -m 0644 "$SRC/agnes-computer-agent.service" /etc/systemd/system/agnes-computer-agent.service
 install -d -m 0700 /etc/agnes-computer

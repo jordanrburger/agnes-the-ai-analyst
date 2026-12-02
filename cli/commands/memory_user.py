@@ -206,10 +206,19 @@ def notes_suggest(
     client: str | None = typer.Option(None, "--client", help="claude-code or codex, with --session"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Suggest a fact for everyone. A reviewer decides; nothing uses it until they approve it."""
+    """Suggest a fact for everyone. It is checked before anyone gets it, automatically or by a reviewer."""
     data = _write_note(content, "organization", _source(session, client), as_json)
-    if not as_json:
-        typer.echo(f"Suggested for everyone as note {_plain(data['id'])}. A reviewer decides whether everyone gets it.")
+    if as_json:
+        return
+    note = _plain(data["id"])
+    if data.get("checked_by") == "agnes":
+        typer.echo(
+            f"Sent to the Brain as note {note}. It is checked within a few minutes and either added for "
+            "everyone or turned down; nobody has to approve it. If it disagrees with what the Brain says now, "
+            "the people behind each version are asked to pick."
+        )
+    else:
+        typer.echo(f"Suggested for everyone as note {note}. A reviewer decides whether everyone gets it.")
 
 
 @notes_app.command("remove")
@@ -219,6 +228,134 @@ def notes_remove(note_id: str = typer.Argument(..., help="Note id"), as_json: bo
     if resp.status_code != 204:
         _fail_note(resp, "remove the note")
     typer.echo(_json.dumps({"id": note_id, "status": "archived"}) if as_json else f"Removed {_plain(note_id)}.")
+
+
+asks_app = typer.Typer(help="Open questions you were asked because you may know the answer.", no_args_is_help=True)
+memory_app.add_typer(asks_app, name="asks")
+
+
+def _ask_fail(resp, what: str) -> None:
+    typer.echo(f"Failed to {what}: {error_detail(resp)}", err=True)
+    raise typer.Exit(1)
+
+
+def _ask_line(ask: dict) -> str:
+    state = ask.get("outcome") or "waiting"
+    return f"{_plain(ask.get('ask_id'))}  {state:<9}  {_plain(ask.get('subject'))}"
+
+
+def _ask_result(resp, what: str, as_json: bool) -> None:
+    if resp.status_code != 200:
+        _ask_fail(resp, what)
+    data = resp.json()
+    typer.echo(_json.dumps(data, indent=2) if as_json else _ask_line(data))
+
+
+@asks_app.command("list")
+def asks_list(as_json: bool = typer.Option(False, "--json")):
+    """List the questions waiting for your answer."""
+    resp = api_get("/api/memory/question-asks")
+    if resp.status_code != 200:
+        _ask_fail(resp, "list your questions")
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(data, indent=2))
+        return
+    asks = data.get("asks") or []
+    if not asks:
+        typer.echo("No questions are waiting for you.")
+        return
+    for ask in asks:
+        typer.echo(_ask_line(ask))
+
+
+@asks_app.command("show")
+def asks_show(ask_id: str = typer.Argument(..., help="Ask id"), as_json: bool = typer.Option(False, "--json")):
+    """Show a question you were asked, with the questions worded like it."""
+    resp = api_get(f"/api/memory/question-asks/{ask_id}")
+    if resp.status_code != 200:
+        _ask_fail(resp, "show the question")
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(data, indent=2))
+        return
+    typer.echo(_ask_line(data))
+    for other in data.get("lookalikes") or []:
+        typer.echo(f"    looks like {_plain(other.get('question_id'))}  {_plain(other.get('subject'))}")
+
+
+@asks_app.command("answer")
+def asks_answer(
+    ask_id: str = typer.Argument(..., help="Ask id"),
+    answer: str = typer.Option(..., "--answer", help="Your answer"),
+    merge: list[str] = typer.Option([], "--merge", help="A look-alike question id that is the same question"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Answer a question you were asked.
+
+    Look-alikes named with --merge are merged into it first, so one answer closes them all.
+    """
+    resp = api_post(f"/api/memory/question-asks/{ask_id}/answer", json={"answer": answer, "merge_question_ids": merge})
+    _ask_result(resp, "answer the question", as_json)
+
+
+@asks_app.command("not-me")
+def asks_not_me(ask_id: str = typer.Argument(..., help="Ask id"), as_json: bool = typer.Option(False, "--json")):
+    """Pass a question on to the next person likely to know.
+
+    You are not asked this question again.
+    """
+    _ask_result(api_post(f"/api/memory/question-asks/{ask_id}/not-me"), "pass the question on", as_json)
+
+
+@memory_app.command("waiting")
+def waiting(as_json: bool = typer.Option(False, "--json")):
+    """List what waits on you as a curator or Decision Owner.
+
+    Questions you were asked, proposals you may decide and decision requests for your domains. Server only:
+    review assignments live on the server and are never pulled locally, so there is no --scope.
+    """
+    from cli.config import conversation_link
+
+    resp = api_get("/api/memory/owner-digest")
+    if resp.status_code != 200:
+        _ask_fail(resp, "list what waits on you")
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps({**data, "origin": "server"}, indent=2))
+        return
+    items = data.get("data") or []
+    if not items:
+        typer.echo("Nothing waits on you.")
+    for item in items:
+        mark = "passed on · " if item.get("passed_on") else ""
+        typer.echo(f"{mark}{item['title']} ({item['people']} asked) {conversation_link(item['url'], None) or ''}")
+    typer.echo("source: server")
+
+
+@asks_app.command("ask-owners")
+def asks_ask_owners(
+    ask_id: str = typer.Argument(..., help="Ask id"),
+    reason: str = typer.Option(..., "--reason", help="Why the Decision Owners should decide it (280 characters)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Ask the Decision Owners of the question's domain to decide it.
+
+    Only a curator of that domain can do this.
+    """
+    resp = api_post(f"/api/memory/question-asks/{ask_id}/decision-owners", json={"reason": reason})
+    _ask_result(resp, "ask the Decision Owners", as_json)
+
+
+@asks_app.command("dismiss")
+def asks_dismiss(
+    ask_id: str = typer.Argument(..., help="Ask id"),
+    note: str = typer.Option(None, "--note", help="Why it is not worth answering"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Dismiss a question that is not a real question. It closes for everyone."""
+    resp = api_post(f"/api/memory/question-asks/{ask_id}/dismissal", json={"note": note} if note else {})
+    _ask_result(resp, "dismiss the question", as_json)
 
 
 @memory_app.command("search-conversations")
@@ -249,3 +386,36 @@ def search_conversations(
         f"[server] searched {int(data.get('searched_turns') or 0)} turns in "
         f"{int(data.get('searched_conversations') or 0)} conversations"
     )
+
+
+@memory_app.command("page")
+def page_read(
+    ref: str = typer.Argument("", help="A Brain page id or title; empty lists the pages you may read"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read a Brain page (company memory written up per subject), or list them."""
+    resp = api_get("/api/brain-pages/read", params={"ref": ref})
+    if resp.status_code == 404:
+        typer.echo("Brain pages are not delivered to conversations on this instance.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        typer.echo(f"Failed to read the Brain page: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(data, indent=2))
+        return
+    page = data.get("page")
+    if page:
+        if page.get("url"):
+            typer.echo(_plain(page["url"]))
+        typer.echo(str(page.get("text") or ""))
+        return
+    pages = data.get("pages") or []
+    if ref:
+        typer.echo(f"No Brain page matches {_plain(ref)!r}.", err=True)
+    if not pages:
+        typer.echo("You may read no Brain pages.")
+        return
+    for entry in pages:
+        typer.echo(f"{_plain(entry.get('id'))}  {_plain(entry.get('title'))}")

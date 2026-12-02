@@ -19,7 +19,7 @@ import {
 } from '../../features/decisions/form'
 import { DECISIONS_PATH, decisionPath, type Decision } from '../../features/decisions/types'
 import { improvementApi } from '../../features/improvement/api'
-import { AppLink, Note, StateView, foldText } from '../../patterns'
+import { AppLink, LoadFailed, Note, StateView, foldText } from '../../patterns'
 import {
   decideRequestPath,
   decisionRequestsApi,
@@ -28,6 +28,7 @@ import {
 import { FormPage, type FormSection, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import { knowledgeOn, useKnowledgeBack } from '../../features/knowledge/tabs'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 interface NewDecisionSearch {
   supersedes?: string
@@ -116,7 +117,7 @@ function NewDecisionRoute() {
   const memory = useMemo(() => improvementApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const { supersedes, area, about, topic } = Route.useSearch()
+  const { supersedes, area, about, topic } = useValidatedSearch(Route)
   const superseding = supersedes !== undefined
   const requests = useMemo(() => decisionRequestsApi(api), [api])
 
@@ -267,12 +268,14 @@ function NewDecisionRoute() {
       sections={(data) => [section(data)]}
       loading="Loading the decision form"
       failed={
-        <StateView
-          state="failed"
-          message={
-            superseding
-              ? 'The decision to supersede does not exist or you cannot see it.'
-              : 'Failed to load the decision form.'
+        <LoadFailed
+          what={superseding ? 'the decision to supersede' : 'the decision form'}
+          query={query}
+          notFound={
+            <StateView
+              state="not_found"
+              message="The decision to supersede does not exist or you cannot see it."
+            />
           }
         />
       }

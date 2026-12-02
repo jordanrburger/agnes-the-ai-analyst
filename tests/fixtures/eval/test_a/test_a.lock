@@ -1,0 +1,138 @@
+protocol: test-a
+version: test-a-lock-1
+seed_rule:
+  from: 20261115
+  takes: the first seeds whose company generates and passes `wide_company check`
+  failed:
+    20261115: no case fits shape 8 in tier medium
+    20261116: no case fits shape 14 in tier medium
+    20261117: no case fits shape 8 in tier medium
+    20261118: no case fits shape 8 in tier medium
+    20261119: no case fits shape 8 in tier medium
+    20261120: no case fits shape 8 in tier medium
+    20261121: no case fits shape 2 in tier narrow
+    20261122: no case fits shape 2 in tier narrow
+    20261124: no case fits shape 8 in tier medium
+    20261125: no case fits shape 14 in tier medium
+    20261126: no case fits shape 2 in tier narrow
+    20261127: no case fits shape 8 in tier medium
+    20261128: no case fits shape 14 in tier medium
+    20261129: no case fits shape 8 in tier medium
+    20261130: no case fits shape 8 in tier medium
+    20261131: no case fits shape 14 in tier medium
+    20261132: no case fits shape 8 in tier medium
+    20261133: no case fits shape 8 in tier medium
+    20261134: no case fits shape 8 in tier medium
+worlds:
+- seed: 20261123
+  lock: worlds/20261123/protocol.lock
+  lock_sha256: d602cee7dd34bf6fcc6a16ea91345b081b840632ff7f0745ded2b93d7e3268cc
+- seed: 20261135
+  lock: worlds/20261135/protocol.lock
+  lock_sha256: 193cfd87f36d7de1be3237f581771669ecf69a851fe3a4565d5066927037461e
+cases:
+  headline:
+  - 20261123/layer/01-store-net-sales
+  - 20261123/layer/02-region-net-sales
+  - 20261123/layer/03-team-active-budget
+  - 20261123/layer/04-category-list-price
+  - 20261123/layer/05-renamed-store-net-sales
+  - 20261123/layer/06-merged-team-active-budget
+  - 20261123/layer/07-replacement-price
+  - 20261123/layer/08-supplier-projects-active-budget
+  - 20261123/layer/09-low-rated-stores-net-sales
+  - 20261123/layer/10-material-products-list-price
+  - 20261123/wide/01-count/wide
+  - 20261123/wide/02-count-union/medium
+  - 20261123/wide/02-count-union/wide
+  - 20261123/wide/03-node-average/medium
+  - 20261123/wide/03-node-average/wide
+  - 20261123/wide/04-project-average/medium
+  - 20261123/wide/05-edge-average/medium
+  - 20261123/wide/05-edge-average/wide
+  - 20261123/wide/06-complete-list/medium
+  - 20261123/wide/06-complete-list/wide
+  - 20261123/wide/07-period-benchmark/medium
+  - 20261123/wide/07-period-benchmark/wide
+  - 20261123/wide/08-intersection/medium
+  - 20261123/wide/08-intersection/wide
+  - 20261123/wide/09-filter-relationship/medium
+  - 20261123/wide/09-filter-relationship/wide
+  - 20261123/wide/10-group-by/medium
+  - 20261123/wide/10-group-by/wide
+  - 20261123/wide/11-median-range/medium
+  - 20261123/wide/11-median-range/wide
+  - 20261123/wide/12-range-join/medium
+  - 20261123/wide/12-range-join/wide
+  - 20261123/wide/13-latest-or-range/medium
+  - 20261123/wide/13-latest-or-range/wide
+  - 20261123/wide/14-latest-three-hops/medium
+  - 20261123/wide/14-latest-three-hops/wide
+  - 20261123/wide/15-filtered-list/medium
+  - 20261123/wide/15-filtered-list/wide
+  - 20261123/wide/16-negation/medium
+  - 20261123/wide/16-negation/wide
+  - 20261135/layer/01-store-net-sales
+  - 20261135/layer/02-region-net-sales
+  - 20261135/layer/03-team-active-budget
+  - 20261135/layer/04-category-list-price
+  - 20261135/layer/05-renamed-store-net-sales
+  - 20261135/layer/06-merged-team-active-budget
+  - 20261135/layer/07-replacement-price
+  - 20261135/layer/08-supplier-projects-active-budget
+  - 20261135/layer/09-low-rated-stores-net-sales
+  - 20261135/layer/10-material-products-list-price
+  - 20261135/wide/01-count/wide
+  - 20261135/wide/02-count-union/medium
+  - 20261135/wide/02-count-union/wide
+  - 20261135/wide/03-node-average/medium
+  - 20261135/wide/03-node-average/wide
+  - 20261135/wide/04-project-average/medium
+  - 20261135/wide/05-edge-average/medium
+  - 20261135/wide/05-edge-average/wide
+  - 20261135/wide/06-complete-list/medium
+  - 20261135/wide/06-complete-list/wide
+  - 20261135/wide/07-period-benchmark/medium
+  - 20261135/wide/07-period-benchmark/wide
+  - 20261135/wide/08-intersection/medium
+  - 20261135/wide/08-intersection/wide
+  - 20261135/wide/09-filter-relationship/medium
+  - 20261135/wide/09-filter-relationship/wide
+  - 20261135/wide/10-group-by/medium
+  - 20261135/wide/10-group-by/wide
+  - 20261135/wide/11-median-range/medium
+  - 20261135/wide/11-median-range/wide
+  - 20261135/wide/12-range-join/medium
+  - 20261135/wide/12-range-join/wide
+  - 20261135/wide/13-latest-or-range/medium
+  - 20261135/wide/13-latest-or-range/wide
+  - 20261135/wide/14-latest-three-hops/medium
+  - 20261135/wide/14-latest-three-hops/wide
+  - 20261135/wide/15-filtered-list/medium
+  - 20261135/wide/15-filtered-list/wide
+  - 20261135/wide/16-negation/medium
+  - 20261135/wide/16-negation/wide
+  guard:
+  - 20261123/wide/04-project-average/narrow
+  - 20261123/wide/05-edge-average/narrow
+  - 20261123/wide/06-complete-list/narrow
+  - 20261123/wide/07-period-benchmark/narrow
+  - 20261123/wide/10-group-by/narrow
+  - 20261135/wide/03-node-average/narrow
+  - 20261135/wide/05-edge-average/narrow
+  - 20261135/wide/06-complete-list/narrow
+  - 20261135/wide/09-filter-relationship/narrow
+  - 20261135/wide/10-group-by/narrow
+files:
+  protocol:
+    path: protocol.yaml
+    sha256: ff234ad3856e6bf1c5d8ff2735593d05d3e295fec0f0fa254009140bbe31f924
+  plain_arm:
+    path: plain_arm.yaml
+    sha256: 1f1a24d68068d7f0af2ed1eef1c9f3098c970820025186b581fec9c30c7ca8e7
+  world_20261123:
+    path: worlds/20261123/protocol.lock
+    sha256: d602cee7dd34bf6fcc6a16ea91345b081b840632ff7f0745ded2b93d7e3268cc
+  world_20261135:
+    path: worlds/20261135/protocol.lock
+    sha256: 193cfd87f36d7de1be3237f581771669ecf69a851fe3a4565d5066927037461e

@@ -1,5 +1,6 @@
 import {
   Button,
+  ButtonInline,
   Checkbox,
   FileUpload,
   FormGroup,
@@ -9,7 +10,7 @@ import {
   Textarea,
 } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AppLink,
   EditableRows,
@@ -20,6 +21,7 @@ import {
   type NoteItem,
   PanelSteps,
   SidePanelSection,
+  LoadFailed,
   StateView,
   type PanelStep,
 } from '../../patterns'
@@ -29,7 +31,7 @@ import { GroupPicker } from '../linked-apps/GroupPicker'
 import type { AdminDataSourcesClient } from './api'
 import {
   EMPTY_SP_FORM,
-  SP_CREDENTIALS,
+  spCredentials,
   SP_SEARCH_MODES,
   checkSpForm,
   connectSharePoint,
@@ -39,6 +41,9 @@ import {
   parentScopeProposalOn,
   parentScopeProposals,
   PEM_ACCEPT,
+  checkSpIdentity,
+  completeSpIdentity,
+  hasSpIdentity,
   pemCheck,
   anonymizationText,
   scopeBody,
@@ -53,7 +58,14 @@ import {
   type SpSearchMode,
 } from './sharepoint'
 import { ConnectionSaveError } from './snowflake'
-import type { SpScope, SpTreeItem } from './types'
+import { DocumentPreparationHelp } from './DocumentSourceFields'
+import {
+  LEGACY_GPU_PREPARATION,
+  PREPARATION_PROFILES,
+  configuredPreparationProfile,
+  preparationProfile,
+} from './documentSources'
+import type { SpScope, SpScopeBody, SpTreeItem } from './types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type SharePointEntry = { kind: 'new' } | { kind: 'scope' | 'share'; connectionId: string }
@@ -63,24 +75,72 @@ export interface SharePointPanelProps {
   onOpenChange: (open: boolean) => void
   client: AdminDataSourcesClient
   entry: SharePointEntry
+  documentPreparation?: boolean
 }
 
 const NEW_CONNECTION = '__new__'
+const NO_SERVER_CERTIFICATE: string[] = []
 
 const detailOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+function IdentityFields({
+  form,
+  set,
+}: {
+  form: SpForm
+  set: (key: 'tenantId' | 'clientId') => (value: string) => void
+}) {
+  return (
+    <>
+      <FormGroup>
+        <Label htmlFor="sp-tenant">Tenant ID</Label>
+        <TextInput
+          id="sp-tenant"
+          value={form.tenantId}
+          onValueChange={set('tenantId')}
+          placeholder="11111111-1111-1111-1111-111111111111"
+          autoComplete="off"
+          spellCheck={false}
+          required
+        />
+        <FormGroup.Help>The Entra tenant this app registration belongs to.</FormGroup.Help>
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor="sp-client">Client (application) ID</Label>
+        <TextInput
+          id="sp-client"
+          value={form.clientId}
+          onValueChange={set('clientId')}
+          placeholder="App registration client ID"
+          autoComplete="off"
+          spellCheck={false}
+          required
+        />
+      </FormGroup>
+    </>
+  )
+}
 
 function ConnectBody({
   form,
   onForm,
   existing,
+  needsIdentity,
   chosen,
   onChosen,
+  serverCertificateEnvs,
+  serverCredentialsFailed,
+  onRetryServerCredentials,
 }: {
   form: SpForm
   onForm: (form: SpForm) => void
   existing: { id: string; name: string }[]
+  needsIdentity: boolean
   chosen: string
   onChosen: (id: string) => void
+  serverCertificateEnvs: string[]
+  serverCredentialsFailed: boolean
+  onRetryServerCredentials: () => void
 }) {
   const set =
     (key: 'name' | 'tenantId' | 'clientId' | 'pem' | 'envName' | 'secret') => (value: string) =>
@@ -102,6 +162,15 @@ function ConnectBody({
           />
         </FormGroup>
       )}
+      {needsIdentity && (
+        <>
+          <Note tone="warn">
+            This connection has no tenant ID or client ID yet. Enter them to continue; the stored
+            credential is kept.
+          </Note>
+          <IdentityFields form={form} set={set} />
+        </>
+      )}
       {chosen === NEW_CONNECTION && (
         <>
           <FormGroup>
@@ -114,42 +183,35 @@ function ConnectBody({
               autoComplete="off"
             />
           </FormGroup>
-          <FormGroup>
-            <Label htmlFor="sp-tenant">Tenant ID</Label>
-            <TextInput
-              id="sp-tenant"
-              value={form.tenantId}
-              onValueChange={set('tenantId')}
-              placeholder="11111111-1111-1111-1111-111111111111"
-              autoComplete="off"
-              spellCheck={false}
-              required
-            />
-            <FormGroup.Help>The Entra tenant this app registration belongs to.</FormGroup.Help>
-          </FormGroup>
-          <FormGroup>
-            <Label htmlFor="sp-client">Client (application) ID</Label>
-            <TextInput
-              id="sp-client"
-              value={form.clientId}
-              onValueChange={set('clientId')}
-              placeholder="App registration client ID"
-              autoComplete="off"
-              spellCheck={false}
-              required
-            />
-          </FormGroup>
+          <IdentityFields form={form} set={set} />
           <FormGroup>
             <Label htmlFor="sp-credential">Credential</Label>
             <Select
               id="sp-credential"
-              items={SP_CREDENTIALS.map((c) => ({ value: c.value, label: c.label }))}
+              items={spCredentials(serverCertificateEnvs.length > 0).map((c) => ({
+                value: c.value,
+                label: c.label,
+              }))}
               value={form.credential}
               onValueChange={(value) =>
-                value && onForm({ ...form, credential: value as SpCredential })
+                value &&
+                onForm({
+                  ...form,
+                  credential: value as SpCredential,
+                  envName:
+                    value === 'env' && !serverCertificateEnvs.includes(form.envName.trim())
+                      ? (serverCertificateEnvs[0] ?? '')
+                      : form.envName,
+                })
               }
             />
           </FormGroup>
+          {serverCredentialsFailed && (
+            <Note tone="warn" actions={[{ label: 'Try again', onClick: onRetryServerCredentials }]}>
+              Could not check whether the server provides a certificate, so Server certificate is
+              not listed.
+            </Note>
+          )}
           {form.credential === 'upload' && (
             <>
               <FormGroup>
@@ -185,17 +247,15 @@ function ConnectBody({
           {form.credential === 'env' && (
             <FormGroup>
               <Label htmlFor="sp-env">Environment variable</Label>
-              <TextInput
+              <Select
                 id="sp-env"
+                items={serverCertificateEnvs.map((name) => ({ value: name, label: name }))}
                 value={form.envName}
-                onValueChange={set('envName')}
-                placeholder="SHAREPOINT_CERT_PRIVATE_KEY (default)"
-                autoComplete="off"
-                spellCheck={false}
+                onValueChange={(value) => value && onForm({ ...form, envName: String(value) })}
               />
               <FormGroup.Help>
-                The server reads the certificate from this variable. A new value only takes effect
-                after the server process is recreated.
+                The server variables that hold a usable certificate. The server reads the
+                certificate from the one you pick.
               </FormGroup.Help>
             </FormGroup>
           )}
@@ -225,6 +285,18 @@ const ANONYMIZE_COLUMNS: EditableColumn[] = [
   { id: 'anonymize', kind: 'toggle', header: 'Anonymize' },
 ]
 
+const PREPARATION_COLUMNS: EditableColumn[] = [
+  ...ANONYMIZE_COLUMNS,
+  {
+    id: 'preparation_profile',
+    kind: 'select',
+    header: 'Document preparation',
+    options: PREPARATION_PROFILES,
+  },
+]
+
+type ScopeSettingsPatch = Pick<Partial<SpScopeBody>, 'anonymize' | 'preparation_profile'>
+
 function CollectionChip({ scope }: { scope: SpScope }) {
   return scope.collection ? (
     <ResourceChip kind="collection" name={scope.collection.name} size="sm" />
@@ -234,18 +306,29 @@ function CollectionChip({ scope }: { scope: SpScope }) {
 function ScopeRows({
   scopes,
   busy,
-  onAnonymize,
+  documentPreparation,
+  onSettings,
 }: {
   scopes: readonly SpScope[]
   busy: boolean
-  onAnonymize: (scope: SpScope, on: boolean) => void
+  documentPreparation: boolean
+  onSettings: (scope: SpScope, patch: ScopeSettingsPatch) => void
 }) {
   if (scopes.length === 0) return null
+  const hasLegacyProfile =
+    documentPreparation &&
+    scopes.some((scope) => scope.preparation_profile === LEGACY_GPU_PREPARATION)
   return (
     <SidePanelSection
       title="Confirmed scopes"
       description="Each confirmed site, library or folder is indexed into its own collection."
     >
+      {documentPreparation && (
+        <Note tone="neutral">
+          <DocumentPreparationHelp sharePoint />
+          {hasLegacyProfile && ' The saved GPU setting maps to Docling on CPU.'}
+        </Note>
+      )}
       <EditableRows<SpScope>
         label="Confirmed scopes"
         rows={scopes}
@@ -256,16 +339,45 @@ function ScopeRows({
           cell: (s) => (
             <>
               {s.display_path ?? s.source_scope_id} <CollectionChip scope={s} />
+              {documentPreparation && s.preparation_profile === LEGACY_GPU_PREPARATION && (
+                <span className="tw:block tw:text-sm tw:text-muted-foreground">
+                  Saved GPU setting
+                </span>
+              )}
             </>
           ),
         }}
-        columns={ANONYMIZE_COLUMNS}
-        initial={(s) => ({ anonymize: s.anonymize ? 'true' : 'false' })}
+        columns={documentPreparation ? PREPARATION_COLUMNS : ANONYMIZE_COLUMNS}
+        initial={(s) => ({
+          anonymize: s.anonymize ? 'true' : 'false',
+          preparation_profile: preparationProfile(s.preparation_profile).value,
+        })}
         disabled={busy}
+        rowActions={{
+          quick: (scope) =>
+            documentPreparation && scope.preparation_profile === LEGACY_GPU_PREPARATION ? (
+              <ButtonInline
+                disabled={busy}
+                aria-label={`Save ${scope.display_path ?? scope.source_scope_id ?? 'scope'} as Docling on CPU`}
+                onClick={() => onSettings(scope, { preparation_profile: 'docling-cpu' })}
+              >
+                Save as Docling on CPU
+              </ButtonInline>
+            ) : null,
+        }}
         onChange={(entries) => {
           for (const { row, values } of entries) {
             const on = values.anonymize === 'true'
-            if (on !== row.anonymize) onAnonymize(row, on)
+            const patch: ScopeSettingsPatch = {}
+            if (on !== row.anonymize) patch.anonymize = on
+            const profile = configuredPreparationProfile(values.preparation_profile)
+            if (
+              documentPreparation &&
+              profile &&
+              profile.value !== preparationProfile(row.preparation_profile).value
+            )
+              patch.preparation_profile = profile.value
+            if (Object.keys(patch).length) onSettings(row, patch)
           }
         }}
       />
@@ -273,12 +385,19 @@ function ScopeRows({
   )
 }
 
-export function SharePointPanel({ open, onOpenChange, client, entry }: SharePointPanelProps) {
+export function SharePointPanel({
+  open,
+  onOpenChange,
+  client,
+  entry,
+  documentPreparation = false,
+}: SharePointPanelProps) {
   const queryClient = useQueryClient()
   const [form, setForm] = useState<SpForm>(EMPTY_SP_FORM)
   const [chosen, setChosen] = useState(NEW_CONNECTION)
   const [connectionId, setConnectionId] = useState<string | null>(null)
   const [credentialPending, setCredentialPending] = useState(false)
+  const [pendingCredential, setPendingCredential] = useState<SpCredential | null>(null)
   const [createdId, setCreatedId] = useState<string | null>(null)
   const writes = useRef<Promise<unknown>>(Promise.resolve())
   const drives = useRef(new Map<string, string>())
@@ -303,6 +422,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       setChosen(NEW_CONNECTION)
       setConnectionId(entry.kind === 'new' ? null : entry.connectionId)
       setCredentialPending(false)
+      setPendingCredential(null)
       setCreatedId(null)
       drives.current = new Map()
       setSiteUrl('')
@@ -324,7 +444,26 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     queryFn: () => client.connections('sharepoint'),
     enabled: open,
   })
+  const serverCredentials = useQuery({
+    queryKey: ['admin-data-sources', 'sharepoint-server-credentials'],
+    queryFn: client.spServerCredentials,
+    enabled: open,
+    refetchOnWindowFocus: false,
+  })
+  const serverCredentialsSettled =
+    serverCredentials.isSuccess && serverCredentials.fetchStatus === 'idle'
+  const serverCertificateEnvs = serverCredentialsSettled
+    ? serverCredentials.data.certificateEnvs
+    : NO_SERVER_CERTIFICATE
+  const envUnavailable =
+    form.credential === 'env' && !serverCertificateEnvs.includes(form.envName.trim())
+  useEffect(() => {
+    if (serverCredentialsSettled && envUnavailable)
+      setForm((f) => ({ ...f, credential: 'upload', envName: '' }))
+  }, [serverCredentialsSettled, envUnavailable])
   const existing = (connections.data ?? []).map((c) => ({ id: c.id, name: c.name }))
+  const picked = connections.data?.find((c) => c.id === chosen)
+  const needsIdentity = picked !== undefined && !hasSpIdentity(picked)
   const row = connections.data?.find((c) => c.id === connectionId)
 
   const scopesKey = ['admin-data-sources', 'sp-scopes', connectionId] as const
@@ -344,6 +483,17 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
 
   const connect = async (): Promise<string | null> => {
     if (chosen !== NEW_CONNECTION) {
+      if (needsIdentity) {
+        const invalid = checkSpIdentity(form)
+        if (invalid) return invalid
+        try {
+          await completeSpIdentity(client, chosen, form)
+        } catch (error) {
+          return detailOf(error)
+        } finally {
+          void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+        }
+      }
       setConnectionId(chosen)
       return null
     }
@@ -351,6 +501,10 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       setConnectionId(createdId)
       return null
     }
+    if (createdId && pendingCredential && form.credential !== pendingCredential)
+      return 'This connection already exists with a different credential. Use that credential again, or delete the connection under Data sources and connect again.'
+    if (form.credential === 'env' && (!serverCredentialsSettled || envUnavailable))
+      return 'The server certificate is not available right now. Pick it again or use another credential.'
     const invalid = checkSpForm(form)
     if (invalid) return invalid
     try {
@@ -364,6 +518,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         if (error.connectionId) {
           setCreatedId(error.connectionId)
           setCredentialPending(true)
+          setPendingCredential(form.credential)
         }
         return error.message
       }
@@ -447,15 +602,29 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     }
   }
 
+  const parentProfile = (proposal: ParentScopeProposal) => {
+    const profiles = new Set(
+      proposal.picked.map(
+        (pick) =>
+          preparationProfile(
+            scopeList.find((scope) => scope.source_scope_id === pick.node.id)?.preparation_profile,
+          ).value,
+      ),
+    )
+    return profiles.size === 1 ? [...profiles][0] : undefined
+  }
   const proposals =
     parentScopeProposalOn() && !scopeBusy
-      ? parentScopeProposals(levels, scopeIds).filter((p) => !notNow.has(p.parent.node.id))
+      ? parentScopeProposals(levels, scopeIds).filter(
+          (p) => !notNow.has(p.parent.node.id) && parentProfile(p),
+        )
       : []
 
   const swapToParent = async (proposal: ParentScopeProposal) => {
     if (!connectionId) return
     const name = proposal.parent.node.name
     setScopeBusy(true)
+    const profile = parentProfile(proposal)
     const parentId = proposal.parent.node.id
     const driveId = proposal.parent.trail[1]?.id ?? drives.current.get(parentId)
     const anonymize = proposal.picked.some(
@@ -468,6 +637,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           connectionId,
           scopeBody(parentId, proposal.parent.path, undefined, {
             anonymize,
+            ...(profile && profile !== 'default' ? { preparation_profile: profile } : {}),
             ...(driveId ? { drive_id: driveId } : {}),
           }),
         ),
@@ -529,17 +699,26 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     }
   })
 
-  const anonymize = async (scope: SpScope, on: boolean) => {
+  const updateScopeSettings = async (scope: SpScope, patch: ScopeSettingsPatch) => {
     if (!connectionId || !scope.source_scope_id) return
+    setScopeNote(null)
     setScopeBusy(true)
     try {
       const id = scope.source_scope_id
       await serially(() =>
-        client.spConfirmScope(
-          connectionId,
-          scopeBody(id, scope.display_path ?? '', scope, { anonymize: on }),
-        ),
+        client.spConfirmScope(connectionId, scopeBody(id, scope.display_path ?? '', scope, patch)),
       )
+      if (
+        patch.preparation_profile &&
+        patch.preparation_profile !== preparationProfile(scope.preparation_profile).value
+      ) {
+        setScopeNote(
+          <Note tone="neutral" role="status">
+            All documents in {scope.display_path || 'this scope'} will be prepared again on the next
+            scheduled crawl.
+          </Note>,
+        )
+      }
     } catch (error) {
       setScopeNote(<Note tone="danger">{`Could not confirm that scope: ${detailOf(error)}`}</Note>)
     } finally {
@@ -644,17 +823,23 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     body: connections.isPending ? (
       <StateView state="loading" message="Loading SharePoint connections…" />
     ) : connections.isError ? (
-      <StateView
-        state="failed"
-        message={`Could not load the SharePoint connections: ${detailOf(connections.error)}. Close and try again.`}
-      />
+      <LoadFailed what="the SharePoint connections" query={connections} />
     ) : (
       <ConnectBody
         form={form}
         onForm={setForm}
         existing={existing}
+        needsIdentity={needsIdentity}
         chosen={chosen}
-        onChosen={setChosen}
+        onChosen={(id) => {
+          setChosen(id)
+          setForm((f) => ({ ...f, tenantId: '', clientId: '' }))
+        }}
+        serverCertificateEnvs={serverCertificateEnvs}
+        serverCredentialsFailed={
+          serverCredentials.isError && serverCredentials.fetchStatus === 'idle'
+        }
+        onRetryServerCredentials={() => void serverCredentials.refetch({ cancelRefetch: false })}
       />
     ),
     submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',
@@ -692,15 +877,13 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         {scopes.isPending ? (
           <StateView state="loading" message="Loading confirmed scopes…" />
         ) : scopes.isError ? (
-          <StateView
-            state="failed"
-            message={`Could not load the confirmed scopes: ${detailOf(scopes.error)}`}
-          />
+          <LoadFailed what="the confirmed scopes" query={scopes} />
         ) : (
           <ScopeRows
             scopes={scopeList}
             busy={scopeBusy}
-            onAnonymize={(s, on) => void anonymize(s, on)}
+            documentPreparation={documentPreparation}
+            onSettings={(s, patch) => void updateScopeSettings(s, patch)}
           />
         )}
         {scopeNote}
@@ -761,7 +944,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         />
       </>
     ) : (
-      <StateView state="failed" message="Connect SharePoint first." />
+      <StateView state="empty" message="Go back and connect SharePoint first." />
     ),
     submitLabel: 'Continue to share',
   }
@@ -782,10 +965,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       scopes.isPending || groups.isPending ? (
         <StateView state="loading" message="Loading scopes and groups…" />
       ) : scopes.isError || groups.isError ? (
-        <StateView
-          state="failed"
-          message={`Could not load the share preview: ${detailOf(scopes.error ?? groups.error)}`}
-        />
+        <LoadFailed what="the share preview" query={scopes.isError ? scopes : groups} />
       ) : scopeList.length === 0 ? (
         <Note tone="neutral">
           No scopes are confirmed yet. Go back to Scope and pick at least one.

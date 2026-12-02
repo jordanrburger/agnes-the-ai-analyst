@@ -1,0 +1,32 @@
+template:
+  title: Churn risk review
+  department: Customer success
+  summary: Every Monday, finds accounts whose usage dropped, has an agent explain each drop, asks the customer success lead to confirm the list and posts the confirmed risks.
+definition:
+  workflow: churn-risk-review
+  goal: "Customer success reviews every account whose usage dropped sharply, every week, before it is too late"
+  trigger: {schedule: "cron 0 8 * * 1"}
+  bindings:
+    analyst: {agent: your-cs-analyst}
+    lead: {person: cs-lead@example.com}
+    channel: {slack_channel: "#your-customer-success-channel"}
+    slack: {connection: "your-slack-connection"}
+  budget: {usd: 1}
+  do:
+    - drops:
+        call: agnes.query
+        input: {sql: "SELECT account_name, owner, usage_this_month, usage_last_month FROM your_account_usage_table WHERE usage_this_month < usage_last_month * 0.7 ORDER BY usage_last_month DESC LIMIT 30"}
+    - explain:
+        agent: $bindings.analyst
+        task: "For each account give the drop in percent, the most likely reason and one action for its owner."
+        input: {accounts: $drops.output.rows}
+        output_schema: {summary: string}
+        budget: {usd: 0.5, tokens: 40000, minutes: 5}
+    - confirm:
+        human: $bindings.lead
+        task: "Read the churn risk list and say which accounts to raise with the team: $explain.output.summary"
+        output_schema: {accounts_to_raise: string}
+    - post:
+        call: slack.post_message
+        input: {channel: $bindings.channel, text: "Churn risks this week: $confirm.output.accounts_to_raise"}
+        approval: none

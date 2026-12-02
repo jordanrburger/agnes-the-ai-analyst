@@ -152,3 +152,43 @@ class TestMaterializedHintTakesPriority:
         detail = str(r.json().get("detail", "")).lower()
         assert "materialized" in detail
         assert "source-system" not in detail
+
+
+class TestColumnNotFoundListsVisibleColumns:
+    def test_lists_the_callers_columns_and_never_a_hidden_one(self, seeded_app, mock_extract_factory, monkeypatch):
+        from app.api import v2_schema
+        from app.auth.jwt import create_access_token
+        from src.repositories import table_registry_repo, users_repo
+        from tests.conftest import grant_table_via_package
+
+        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+        v2_schema._schema_cache.clear()
+        mock_extract_factory(
+            "keboola",
+            [{"name": "orders", "data": [{"id": "1", "unit": "TeamA", "secret": "s1", "amount": "100"}]}],
+        )
+        SyncOrchestrator(analytics_db_path=seeded_app["env"]["analytics_db"]).rebuild()
+        registry = table_registry_repo()
+        registry.register(id="orders", name="orders", source_type="keboola", query_mode="local", server_only=True)
+        registry.set_access_policy(
+            "orders",
+            sql="SELECT * EXCLUDE (secret) FROM orders WHERE list_contains($user_groups, unit)",
+            note="unit filter",
+            updated_by="admin",
+        )
+        users_repo().create(id="u_team_a", email="team-a@example.com", name="Team A")
+        grant_table_via_package(None, "orders", "u_team_a", group_name="TeamA")
+
+        r = seeded_app["client"].post(
+            "/api/query",
+            json={"sql": "SELECT o.amont FROM orders o"},
+            headers=_auth(create_access_token("u_team_a", "team-a@example.com")),
+        )
+        v2_schema._schema_cache.clear()
+
+        assert r.status_code == 400, r.json()
+        hint = str(r.json().get("detail", "")).rsplit("\n\n", 1)[-1]
+        assert hint.startswith("Hint: `orders`"), hint
+        assert "Its columns: " in hint
+        assert "amount" in hint
+        assert "secret" not in hint

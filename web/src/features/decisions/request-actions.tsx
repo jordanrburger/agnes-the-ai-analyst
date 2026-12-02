@@ -57,7 +57,7 @@ export function requestActions(
     acts.push({
       label: 'Confirm and send',
       title: 'Send this request?',
-      body: 'Your agent drafted it. Once you confirm, it goes to the people who decide for its area, or adds your vote to an open request that asks the same.',
+      body: 'Your agent drafted it. Once you confirm, it goes to the people who decide for its domain, or adds your vote to an open request that asks the same.',
       tone: 'primary',
       placement: 'primary',
       done: 'Request sent.',

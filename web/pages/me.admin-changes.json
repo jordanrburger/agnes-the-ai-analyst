@@ -1,0 +1,16 @@
+{
+  "path": "/me/admin-changes",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Admin changes by your chats",
+    "chrome": "app",
+    "guard": "chat_admin_writes",
+    "admin": false
+  },
+  "gate": {
+    "skip": "Redirects away unless admin changes from a chat are available; the gate server runs the default config."
+  }
+}

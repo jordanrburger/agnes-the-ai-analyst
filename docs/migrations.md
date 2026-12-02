@@ -388,8 +388,15 @@ head of a branch and cannot be written from a pull request.
 `scripts/ci/renumber_proven.py` follows it back from the head through every
 push by the `migration-renumber` bot to the last head someone else pushed, and
 checks each bot push: it is a merge whose first parent is the previous head
-and whose second parent is on `main`, and it changes no file outside
-`migrations/` that neither `main` nor the branch changed. Two places use it:
+and whose second parent is on `main`, and outside `migrations/` it differs
+from that `main` commit only in files the branch itself changed. A rename
+counts for both its old and its new path, so a file moved into `migrations/`
+still counts as gone from where it was. A file the branch changed and `main`
+then renamed counts under its new name; that is the one case that reads
+`main`'s side of the merge, and only when the first check found a stray path.
+Both file lists are as small as the pull request, so a branch far behind
+`main` stays under the compare API's 300-file cap; a list that reaches the cap
+refuses the proof. Two places use it:
 
 - The Devin approval bridge (`devin-clean-approves.yml`) keeps an approval it
   gave on one of those earlier heads instead of withdrawing it until Devin
@@ -587,8 +594,17 @@ way, so read its log for the warning.
 The comparison has limits. Check constraints, views, triggers, functions and
 sequences are not in the models, so a guarded revision that stops early can still
 leave one of them missing. A name a revision builds at run time is not seen. A
-revision that deliberately skips an index on a large table leaves a gap the
-comparison counts, so that repair refuses until the index exists.
+revision that deliberately skips an index on a large table declares it: a
+module-level `deferred_indexes(bind) -> set[str]` that applies the revision's own
+skip rule to the database, returns the index names it leaves for an operator, and is
+what its `upgrade()` uses (`migrations/versions/0642_inbox_push.py`). While the repair
+replays the revision it records what `deferred_indexes` returned when that `upgrade()`
+called it, so the record is the decision the replay made, with no second count, and writes the names into the
+pending-check comment on `alembic_version`, beside the repaired ids. The comparison reads that
+recorded set and never re-evaluates the rule, so a table pruned below the threshold
+after the replay does not turn a deferred index into a gap. It does not count a
+missing index in that set, and still counts every other gap. A revision that skips
+an index without declaring it makes that repair refuse until the index exists.
 
 **When the boot refuses after a repair.** Only a database whose `alembic_version`
 holds a key of `RENUMBERED_REVISION_REPAIRS`, or whose comment records one, can
@@ -722,6 +738,12 @@ release  R ─ F
 No revision id changes, so nothing goes into `migrations/renumbered/` and
 `scripts/dev/renumber_migration.py` is not used: it re-parents a branch's own
 revisions onto a moved head, the opposite of what the lift needs.
+An existing record in `migrations/renumbered/` is the exception. Check every
+record whose `stamp` changes its meaning with the lift: a lone `F` no longer
+implies the revisions between `R` and `P`, so such a record keeps its `apply`
+entries, appends `C` and stamps `C`; with `M` instead of `C`, its entries must
+already bring both lines and it stamps `M`. A record that stamps a revision
+whose ancestry the lift does not change stays as it is.
 
 After the lift, `F` and the revisions between `R` and `P` sit on two sibling
 lines, so they run in either order: the patched database runs `F` first, one
@@ -738,6 +760,8 @@ to `(P, F)` with the application stopped, in one transaction:
 `BEGIN; DELETE FROM alembic_version; INSERT INTO alembic_version VALUES ('<P>'), ('<F>'); COMMIT;`.
 Never restamp a database the patch migrated: it is also at `F` but lacks those
 revisions. A database at any other revision upgrades without help.
+
+A build from before a lift names `F` with its old parents, so the lifted file gives the same id a different ancestry. To roll back from inside the image to such a build whose head is `F` itself, or a revision before `C`, pass both lines as the target, repeating `--target-rev` for `P` and for `F` (for the `0708_drop_data_app_signals` lift: `--target-rev 0707_chat_message_copied_from --target-rev 0708_drop_data_app_signals`), and check the dry run reverts only the empty merge. A lone `F` makes the helper revert everything on the main line that the release does not have. When the build's head is `C` or later, its own head id is enough, because `C` descends from both lines.
 
 The full procedure, with the commands for the pick and its checks, is the fleet's
 [hotfix reference](https://github.com/keboola/agnes-fleet/blob/main/.claude/skills/agnes-release/references/hotfix.md#a-patch-that-carries-a-migration).
@@ -899,7 +923,10 @@ above what a fresh/lightly-loaded instance has and comfortably below the
 scale that made the migration necessary in the first place, and above it
 SKIP the build with a `logger.warning(...)` naming the EXACT `CREATE INDEX
 CONCURRENTLY IF NOT EXISTS …` statement an operator must run out-of-band,
-once, off-peak. Whatever the index accelerates must still WORK without it —
+once, off-peak. Put the skip rule in a module-level `deferred_indexes(bind)`
+that `upgrade()` calls, so a renumbered-revision repair that replays the revision
+records the skipped index as deferred (see `0642_inbox_push.py`). Whatever the index
+accelerates must still WORK without it —
 just slower (a sequential scan) — so a deployment that hits the skip branch
 degrades, it does not break. Unit-test both branches by faking `alembic.op`
 (`op.get_bind()` returning a stub whose `.scalar()` reports a controlled row
@@ -988,6 +1015,58 @@ These run on every PR and protect against the most dangerous mistakes:
   - `test_no_model_migration_drift` — `Base.metadata` matches `head`
     schema, no extras on either side. Catches forgotten migrations and
     model/SQL drift.
+
+## The People and Directory downgrade stash
+
+Rolling back to `0586_session_analysis_snapshots`, or to any revision between it and
+`0614_agent_responsibilities`, keeps what people and admins wrote. Each of these
+downgrades copies every row and value it drops or rewrites into the table
+`directory_downgrade_stash (field, key, value jsonb)`, and the matching upgrade
+restores them with the same ids:
+
+- `0587`–`0593`: job descriptions, help records, directory corrections,
+  Capabilities and their evidence and asks, agent units, agent placement
+  (`unit_path`, `parent_agent_id`), the contact flags and the correction field
+  `name`;
+- `0606`: the per-source rows, the admin edits, the stable person ids and the
+  source settings;
+- `0607`: the import history;
+- `0608`: linked unmatched records and the aliases an admin added;
+- `0609`: HR and SCIM sources with their headers, their source rows, unmatched
+  records, SCIM resources, webhook events, vendor identities and the people only
+  those sources held;
+- `0613`: the managers' confirmations of corrections (`confirmed_by`,
+  `confirmed_at`);
+- `0614`: the agents' approved Responsibilities, with who proposed and who
+  approved each line.
+
+References such as `directory_admin_edits.report_id` and
+`help_records.capability_id` come back with them. A row whose user, agent or
+holder was deleted while the database was rolled back is skipped. A downgrade
+with nothing to keep leaves no stash table behind, and each upgrade drops it once
+it is empty. Main's code at `0586` runs on a rolled-back database that still
+holds the stash table.
+
+A rollback below `0608_directory_identity_sync` keeps the aliases an admin added
+(stashed as `admin_alias`, restored by the `0608` upgrade once `0606` has rebuilt
+`directory_identities`) and drops provider data that the next full read brings
+back: the sync rows' `manager_external_id`, `aliases` and `account_status`, the
+sync cursors and `last_sweep_at`, and the photo cache.
+
+A rollback below `0618_directory_person_read_error` drops the last per-person
+read error, which the next read records again.
+
+`0623_artifact_previews_4x3` marks every finished artifact screenshot
+`superseded`, so the preview sweep takes each one again in the 4:3 shape at the
+`render.previews.backfill_per_hour` pace; cards show the page sheet until then.
+Its downgrade does nothing: the screenshots taken after it stay valid.
+
+Pattern for a new revision: a `STASH_DOWNGRADE` that runs first in
+`downgrade()` and a `DROP_STASH_IF_EMPTY` at its end, a `RESTORE_FROM_STASH` and
+a `DROP_STASH_IF_EMPTY` that run last in `upgrade()`, no import from `src.` or
+`app.` (freeze any app logic in the migration, as `0606` does with its
+re-derive), and a round-trip test on data named after what it keeps, such as
+`tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py`.
 
 ## DuckDB → Postgres data migration
 

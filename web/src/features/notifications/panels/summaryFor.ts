@@ -24,6 +24,8 @@ const ACTION_LABELS: Record<string, string> = {
   template_share_decision: 'Open template',
   template_share_declined: 'Change sharing',
   artifact_watch: 'Open the chat',
+  chat_approval: 'Open the chat',
+  chat_question: 'Open the chat',
   store_submission: 'Open the store',
   store_verification: 'Open the store',
   artifact_mention: 'Open the document',
@@ -39,7 +41,12 @@ function actionFor(item: SummaryItem): SummaryAction | null {
   return null
 }
 
+const TITLED_KINDS = new Set(['chat_approval', 'chat_question', 'certified_query_recertified'])
+
 export function summaryFor(item: SummaryItem): SummaryView {
+  if (TITLED_KINDS.has(item.kind)) {
+    return { headline: item.title, detail: item.body ?? null, action: actionFor(item) }
+  }
   const { event, details } = bodyParts(item.body)
   return {
     headline: event || item.title,

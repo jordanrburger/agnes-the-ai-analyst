@@ -57,12 +57,13 @@ from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Seque
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src import graph_document_status, source_anchors as source_records, url_safety
+from src import graph_document_status, graph_typed_values, source_anchors as source_records, url_safety
 from src.db_pg import exceeded_statement_bound
 from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.repositories import graph_resolution_pg as graph_resolution
-from src.sharepoint_access import acl_facets, attr_projection, fact_counts, graph_aggregate, name_search
+from src.sharepoint_access import acl_facets, attr_projection, fact_counts, graph_aggregate, name_search, typed_search
+import src.sharepoint_access.collection_stats as collection_stats
 from src.sharepoint_access.scope import (
     ReadScope,
     Sql,
@@ -1051,6 +1052,7 @@ class GraphPgRepository:
                     corpus_file_id=corpus_file_id,
                     new_claim_id=claim_id,
                 )
+                graph_typed_values.write_for_claim(c, claim_id=claim_id, fact_id=fact_id, edge_id=edge_id, attrs=attrs)
         return claim_id if result.rowcount else None
 
     # ------------------------------------------------------------------
@@ -1132,6 +1134,8 @@ class GraphPgRepository:
         _bump_corpus_graph_version(corpus_id)
         try:
             with conn.begin_nested():
+                if collection_stats.skip_bump(conn, new_claim_id):
+                    return
                 self._bump_collection_stats_impl(
                     conn,
                     fact_id=fact_id,
@@ -1536,18 +1540,7 @@ class GraphPgRepository:
         collections in sync after a bulk mutation.
 
         Returns ``{"collections_rebuilt": n}``."""
-        if corpus_ids is None:
-            with self._engine.connect() as conn:
-                touched = conn.execute(sa.text("SELECT DISTINCT corpus_id FROM claims")).scalars().all()
-                stale = conn.execute(sa.text("SELECT corpus_id FROM graph_collection_stats")).scalars().all()
-            targets = sorted({*touched, *stale})
-        else:
-            targets = sorted(set(corpus_ids))
-
-        for corpus_id in targets:
-            with self._engine.begin() as conn:
-                self._rebuild_one_collection_stats(conn, corpus_id)
-        return {"collections_rebuilt": len(targets)}
+        return collection_stats.rebuild(self._engine, self._rebuild_one_collection_stats, corpus_ids)
 
     def _rebuild_one_collection_stats(self, conn: Connection, corpus_id: str) -> None:
         """The scoped recompute for ONE collection — see
@@ -1994,7 +1987,9 @@ class GraphPgRepository:
         return {r["subject_id"]: dict(r) for r in rows}
 
     @staticmethod
-    def _projection_cte_sql(*, with_aliases: bool, alias_readable: Sql, with_status: bool = False) -> str:
+    def _projection_cte_sql(
+        *, with_aliases: bool, alias_readable: Sql, with_status: bool = False, with_attrs: bool = True
+    ) -> str:
         """The per-key latest-document_date-wins attrs projection (spec
         §12), factored out of ``search()`` so ``neighbors()`` can serve
         the SAME projected shape on its nodes/edges without duplicating
@@ -2024,7 +2019,7 @@ class GraphPgRepository:
         whose ``corpus_id`` the caller can read — same bypass as attrs: a
         ``revealed`` subject (``target_ids.revealed``) serves every alias
         it carries regardless of grants (spec §4)."""
-        parts = attr_projection.attr_ctes(with_status=with_status)
+        parts = attr_projection.attr_ctes(with_status=with_status) if with_attrs else []
         if with_aliases:
             parts.append(
                 f"""aliases AS (
@@ -2216,7 +2211,7 @@ class GraphPgRepository:
         vis = scope.claim_visible("c")
         best_variant = scope.best_variant("c")
         vis_ec = scope.claim_visible("ec")
-        any_evidence = scope.any_evidence_sql(vis_ec)
+        any_evidence, narrowed = scope.search_evidence(vis_ec, type, bool(filters) and not (q or "").strip())
         vis_c3 = scope.claim_visible("c3")
         is_revealed_sql = "cand.subject_id IN (SELECT subject_id FROM revealed_ids)"
         revealed_or = scope.revealed_or(is_revealed_sql, "c")
@@ -2237,20 +2232,21 @@ class GraphPgRepository:
             else None
         )
 
-        filter_clauses = []
         params: Dict[str, Any] = {
             "type": type,
             "limit_plus_one": limit + 1,
             **merge_params(vis, best_variant, alias_readable, projection_alias_readable),
         }
-        for i, (fkey, fval) in enumerate(filters.items()):
-            params[f"fkey{i}"] = str(fkey)
-            params[f"fval{i}"] = json.dumps(fval)
-            filter_clauses.append(
-                f"EXISTS (SELECT 1 FROM attr_proj ap WHERE ap.subject_id = v.subject_id "
-                f"AND ap.key = :fkey{i} AND ap.n_distinct = 1 AND ap.single_value = CAST(:fval{i} AS JSONB))"
-            )
-        filter_sql = ("AND " + " AND ".join(filter_clauses)) if filter_clauses else ""
+        with_status = graph_document_status.enabled()
+        plan = typed_search.plan(
+            filters,
+            subject_type=type,
+            params=params,
+            with_status=with_status,
+            projection=lambda with_attrs: self._projection_cte_sql(
+                with_aliases=True, alias_readable=projection_alias_readable, with_status=with_status, with_attrs=with_attrs
+            ),
+        )
 
         type_sql = "(CAST(:type AS TEXT) IS NULL OR f.type = :type)"
         withheld_sql = """NOT EXISTS (
@@ -2292,21 +2288,20 @@ class GraphPgRepository:
                 LIMIT :candidate_cap_plus_one
             )"""
         else:
-            candidate_visibility = scope.node_visible("f.id") if not filters else Sql(withheld_sql)
-            params.update(candidate_visibility.params)
+            source, candidate_visibility = scope.search_candidates(len(filters), withheld_sql, narrowed, plan.exact_indexes)
+            params.update(merge_params(source, candidate_visibility))
             page_sql = "" if filters else "ORDER BY f.id LIMIT :limit_plus_one"
             candidates_sql = f"""
             candidates AS MATERIALIZED (
                 SELECT f.id AS subject_id, f.type AS subject_type,
                        CAST(NULL AS INTEGER) AS match_tier, CAST(NULL AS INTEGER) AS alias_len
-                FROM nodes f
+                FROM {source} f
                 WHERE {type_sql}
-                  AND {candidate_visibility}
+                  AND {candidate_visibility}{plan.narrowing}
                 {page_sql}
             )"""
 
         status = graph_document_status.provisional_sql("c")
-        with_status = graph_document_status.enabled()
         status_select = f", {status} AS provisional" if with_status else ""
         params.update(status.params)
         sql = sa.text(
@@ -2339,7 +2334,7 @@ class GraphPgRepository:
                     SELECT 1 FROM corrections co
                     WHERE co.subject_kind = 'edge' AND co.subject_id = e.id
                       AND co.verdict IN ('wrong', 'restricted')
-                )
+                ) {any_evidence.endpoint_filter}
             ),
             {any_evidence.cte}visible AS (
                 SELECT cand.subject_id, cand.subject_type, cand.match_tier, cand.alias_len,
@@ -2367,23 +2362,7 @@ class GraphPgRepository:
                         )
                    )
             ),
-            target_ids AS (
-                SELECT subject_id, is_revealed AS revealed FROM visible
-            ),
-            {self._projection_cte_sql(with_aliases=True, alias_readable=projection_alias_readable, with_status=with_status)},
-            results AS (
-                SELECT v.subject_id, v.subject_type, v.is_revealed, v.match_tier, v.alias_len,
-                       COALESCE(cnt.claim_count, 0) AS claim_count,
-                       COALESCE(al.aliases, '[]'::jsonb) AS aliases,
-                       COALESCE(sa.attrs, '{{}}'::jsonb) AS attrs
-                FROM visible v
-                LEFT JOIN counts cnt ON cnt.subject_id = v.subject_id
-                LEFT JOIN aliases al ON al.subject_id = v.subject_id
-                LEFT JOIN subject_attrs sa ON sa.subject_id = v.subject_id
-                WHERE TRUE {filter_sql}
-                ORDER BY COALESCE(v.match_tier, 3), COALESCE(v.alias_len, 0), v.subject_id
-                LIMIT :limit_plus_one
-            )
+            {plan.page}
             -- The aggregate always yields exactly one row, so the candidate
             -- count reaches Python even when `results` is empty (a capped
             -- selection none of whose members passed visibility/filters is
@@ -5279,7 +5258,9 @@ class GraphPgRepository:
             raise IngestBatchTooLarge({"reason": "too_many_claims", "count": total_claims, "cap": MAX_INGEST_CLAIMS})
 
         from src.repositories import corpus_chunks_repo, corpus_file_sources_repo, corpus_files_repo
+        from src.sharepoint_access.graph_ingest import require_supported_corpora, resolve_ordinary_document
 
+        require_supported_corpora(documents)
         cf_repo = corpus_files_repo()
         sources_repo = corpus_file_sources_repo()
         chunks_repo = corpus_chunks_repo()
@@ -5498,8 +5479,7 @@ class GraphPgRepository:
                 every doc_id already resolves" replay flow (spec §7.2).
                 Tier 3 here is the SOLE resolution mechanism by design
                 (dozens of existing callers depend on it), so it still
-                resolves via an unrestricted, deterministically ordered
-                global scan, unchanged from before this review.
+                resolves via a deterministically ordered scan of non-managed Collections.
             """
             if not doc_id:
                 return None
@@ -5510,17 +5490,7 @@ class GraphPgRepository:
                     return doc_id_resolution[key]
 
             if batch_corpus_ids:
-                row = conn.execute(
-                    sa.text(
-                        "SELECT cfs.corpus_id, cfs.corpus_file_id "
-                        "FROM corpus_file_sources cfs "
-                        "JOIN corpus_files cf ON cf.id = cfs.corpus_file_id "
-                        "WHERE cfs.corpus_id = ANY(:corpus_ids) AND cfs.source_doc_id = :doc_id "
-                        "ORDER BY cfs.corpus_id, (cf.processing_status = 'indexed') DESC, cfs.corpus_file_id "
-                        "LIMIT 1"
-                    ),
-                    {"corpus_ids": list(batch_corpus_ids), "doc_id": doc_id},
-                ).first()
+                row = resolve_ordinary_document(conn, doc_id, batch_corpus_ids)
                 if row is not None:
                     doc_id_resolution[(row[0], doc_id)] = row[1]
                     doc_id_to_corpus[doc_id] = row[0]
@@ -5528,25 +5498,11 @@ class GraphPgRepository:
                 # Not anchored in any corpus this batch declared. Probe
                 # (read-only, no write) whether it resolves at all, purely
                 # to pick the rejection reason — never resolve or write it.
-                probe = conn.execute(
-                    sa.text("SELECT 1 FROM corpus_file_sources WHERE source_doc_id = :doc_id LIMIT 1"),
-                    {"doc_id": doc_id},
-                ).first()
-                if probe is not None:
+                if resolve_ordinary_document(conn, doc_id) is not None:
                     ambiguous_doc_ids.add(doc_id)
                 return None
 
-            row = conn.execute(
-                sa.text(
-                    "SELECT cfs.corpus_id, cfs.corpus_file_id "
-                    "FROM corpus_file_sources cfs "
-                    "JOIN corpus_files cf ON cf.id = cfs.corpus_file_id "
-                    "WHERE cfs.source_doc_id = :doc_id "
-                    "ORDER BY cfs.corpus_id, (cf.processing_status = 'indexed') DESC, cfs.corpus_file_id "
-                    "LIMIT 1"
-                ),
-                {"doc_id": doc_id},
-            ).first()
+            row = resolve_ordinary_document(conn, doc_id)
             if row is None:
                 return None
             doc_id_resolution[(row[0], doc_id)] = row[1]

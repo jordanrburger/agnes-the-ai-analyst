@@ -6,15 +6,25 @@ import json
 import logging
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import IO
 
 import duckdb
 import pyarrow as pa
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
 
-from app.api.access_policy_http import assert_no_empty_policy_mapping, policied_remote_surfaces_enabled
-from app.api.v2_arrow import CONTENT_TYPE, arrow_to_ipc_bytes_capped
+from app.api.access_policy_http import assert_no_empty_policy_mapping
+from app.api.spooled_response import (
+    SpooledResponse,
+    SpoolSink,
+    SpoolStorageError,
+    discard_spool,
+    new_spool,
+    rewind_spool,
+)
+from app.api.v2_arrow import CONTENT_TYPE, write_ipc_capped
 from app.api.v2_quota import (
     KIND_DAILY_BYTES,
     KIND_DAILY_ESTIMATES,
@@ -39,9 +49,8 @@ from src.access_policy import (
     policy_fingerprint,
     row_scope_payload,
 )
-from src.access_policy_udf import register_policy_udfs
-from src.audit_helpers import client_kind_from_user, identity_for_audit
-from src.db import _open_duckdb
+from src.audit_helpers import client_kind_from_user, identity_for_audit, log_safe
+from src.db import _open_duckdb, get_analytics_db_readonly
 from src.identifier_validation import validate_identifier
 from src.rbac import can_access_table
 from src.repositories import (
@@ -187,14 +196,14 @@ def _assert_scan_policy_supported(row: dict, table_id: str, user) -> None:
     """
     if not _executes_on_databricks(row):
         return
-    if policied_remote_surfaces_enabled() and _databricks_attach_enabled():
+    if _databricks_attach_enabled():
         return
     try:
         relation = policied_relation(table_id, user)
     except PolicyIdentityUnresolvable as identity_exc:
-        raise HTTPException(status_code=403, detail=identity_exc.detail())
+        raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
     except PolicyError as exc:
-        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
     if not relation.policied:
         return
     raise HTTPException(
@@ -223,14 +232,12 @@ def _databricks_attach_enabled() -> bool:
 def _policied_remote_relation(row: dict, table_id: str, user, *, use_bq: bool):
     if not (use_bq or _executes_on_databricks(row)) or not row.get("access_policy_sql"):
         return None
-    if not policied_remote_surfaces_enabled():
-        return None
     try:
         relation = policied_relation(table_id, user)
     except PolicyIdentityUnresolvable as identity_exc:
-        raise HTTPException(status_code=403, detail=identity_exc.detail())
+        raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
     except PolicyError as exc:
-        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
     return relation if relation.policied else None
 
 
@@ -249,25 +256,47 @@ def _build_policied_remote_sql(row: dict, req: ScanRequest, safe_where: str | No
     return sql
 
 
+@contextmanager
+def _owned_spool() -> Iterator[IO[bytes]]:
+    spool = new_spool()
+    try:
+        yield spool
+    except BaseException:
+        discard_spool(spool)
+        raise
+
+
+def _spool_ipc(table, job_info: dict | None, spool: IO[bytes]) -> IO[bytes]:
+    truncated, rows_written = write_ipc_capped(table, _max_result_bytes(), SpoolSink(spool))
+    rewind_spool(spool)
+    if job_info is not None:
+        job_info["rows_written"] = rows_written
+        if truncated:
+            job_info["truncated"] = True
+    return spool
+
+
 def _materialize_remote_select(
     conn, user, sql: str, *, bq: BqAccess, quota: QuotaTracker, job_info: dict | None
-) -> bytes:
+) -> IO[bytes]:
     from app.api.query import run_remote_select_to_arrow
 
     policy_info: dict = {}
-
-    def _serialize(table) -> bytes:
-        ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
-        if job_info is not None:
-            job_info["rows_written"] = rows_written
-            if truncated:
-                job_info["truncated"] = True
-        return ipc
-
-    ipc = run_remote_select_to_arrow(conn, user, sql, bq=bq, quota=quota, policy_info=policy_info, consume=_serialize)
-    if job_info is not None and policy_info.get("policied_table_ids"):
-        job_info["policied_table_ids"] = policy_info["policied_table_ids"]
-    return ipc
+    with _owned_spool() as spool:
+        written = run_remote_select_to_arrow(
+            conn,
+            user,
+            sql,
+            bq=bq,
+            quota=quota,
+            policy_info=policy_info,
+            consume=lambda table: _spool_ipc(table, job_info, spool),
+        )
+        if written is not spool:
+            raise RuntimeError("remote select returned without writing the scan spool")
+        if job_info is not None and policy_info.get("policied_table_ids"):
+            job_info["policied_table_ids"] = policy_info["policied_table_ids"]
+        return spool
 
 
 def _estimate_remote_select(conn, user, sql: str, *, bq: BqAccess):
@@ -540,7 +569,7 @@ def _build_bq_sql(
 
 
 def estimate(conn, user, raw_request: dict, *, bq: BqAccess) -> dict:
-    if isinstance(raw_request, dict) and raw_request.get("from_query") and policied_remote_surfaces_enabled():
+    if isinstance(raw_request, dict) and raw_request.get("from_query"):
         return _estimate_from_query(conn, user, raw_request, bq=bq)
     req = _parse_scan_request(raw_request)
     repo = table_registry_repo()
@@ -705,9 +734,9 @@ def _estimate_databricks(req: ScanRequest, row: dict, schema: dict, safe_where: 
                 "limit": exc.limit,
                 "retry_after_seconds": exc.retry_after_seconds,
             },
-        )
+        ) from exc
     except DatabricksRemoteError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail())
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 
     matched = int(rows[0][0]) if rows and rows[0] and rows[0][0] is not None else 0
     if req.limit:
@@ -850,19 +879,19 @@ def scan_estimate_endpoint(
             raise HTTPException(
                 status_code=400,
                 detail={"error": "validator_rejected", "kind": exc.kind, "details": exc.detail or {}},
-            )
+            ) from exc
         if isinstance(exc, PermissionError):
             from src.rbac import deny_table
 
-            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.estimate", conn=conn)
+            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.estimate", conn=conn) from exc
         if isinstance(exc, FileNotFoundError):
-            raise HTTPException(status_code=404, detail=f"table {exc!s} not found")
+            raise HTTPException(status_code=404, detail=f"table {exc!s} not found") from exc
         if isinstance(exc, ValueError):
-            raise HTTPException(status_code=400, detail=str(exc))
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(exc.kind, 500),  # type: ignore[union-attr]
             detail={"error": exc.kind, "message": exc.message, "details": exc.details},  # type: ignore[union-attr]
-        )
+        ) from exc
 
 
 # `_build_quota_tracker` lives in `app.api.v2_quota` so /api/query (issue #160)
@@ -910,12 +939,6 @@ def _databricks_scan_timeout_s() -> float | None:
     A snapshot fetch is a materialize — the analyst expects it to take a while
     — so it gets its own, longer budget, and the byte cap remains the control
     that bounds size.
-
-    `0` disables the deadline, the same meaning the sibling materialize knob
-    `statement_timeout_seconds` carries in `app/api/sync.py` — an operator who
-    sets it wants an unbounded fetch, not a silent snap back to 900. A
-    non-numeric value warns and uses the default: a typo must not be the thing
-    that removes the deadline.
     """
     raw = get_value("data_source", "databricks", "scan_timeout_seconds", default=900)
     try:
@@ -965,8 +988,9 @@ def run_scan(
     bq: BqAccess,
     quota: QuotaTracker,
     job_info: dict | None = None,
-) -> bytes:
-    """Validate → quota → execute → serialize. Returns Arrow IPC bytes.
+) -> IO[bytes]:
+    """Validate → quota → execute → serialize. Returns the Arrow IPC stream
+    as an anonymous temporary file positioned at its start; the caller closes it.
 
     ``job_info``, if provided, is populated in place with the billable BQ
     job's ``bq_job_id`` / ``bytes_scanned`` / ``bytes_billed`` (see
@@ -1032,7 +1056,7 @@ def run_scan(
             conn, user, _build_policied_remote_sql(row, req, safe_where), bq=bq, quota=quota, job_info=job_info
         )
 
-    with quota.acquire(user=user_id):
+    with quota.acquire(user=user_id), _owned_spool() as spool:
         if _executes_on_databricks(row):
             from connectors.databricks.remote import DatabricksRemoteError, execute_scan_to_arrow
 
@@ -1052,7 +1076,7 @@ def run_scan(
                     timeout_s=_databricks_scan_timeout_s(),
                 )
             except DatabricksRemoteError as exc:
-                raise HTTPException(status_code=exc.status, detail=exc.detail())
+                raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
         elif not use_bq:
             # Local execution: query the parquet directly. Covers non-BQ
             # sources AND `query_mode='materialized'` BQ rows — their parquet
@@ -1088,9 +1112,9 @@ def run_scan(
             try:
                 relation = policied_relation(req.table_id, user)
             except PolicyIdentityUnresolvable as identity_exc:
-                raise HTTPException(status_code=403, detail=identity_exc.detail())
+                raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
             except PolicyError as exc:
-                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
             # #2147: an empty/never-synced `policy_mapping` dependency
             # (§15.1) must fail closed here too -- before the parquet is
             # even read -- the same guard `POST /api/query` applies.
@@ -1103,17 +1127,10 @@ def run_scan(
             if relation.policied and job_info is not None:
                 job_info["policied_table_ids"] = [relation.table_id]
 
-            local = _open_duckdb(":memory:")
+            local = get_analytics_db_readonly() if relation.policied else _open_duckdb(":memory:")
             try:
                 projection = ", ".join(quote_ident(c) for c in req.select) if req.select else "*"
                 if relation.policied:
-                    # `agnes_hmac` (the `pseudonymize_keyed` mask) is registered
-                    # by Agnes on the connection a policy body runs on. This
-                    # throwaway :memory: DB is one of them -- it is NOT
-                    # `get_analytics_db_readonly()`, whose registration covers
-                    # /api/query -- so without this the mask would 500 here (fail
-                    # closed, but broken) on a table it serves correctly elsewhere.
-                    register_policy_udfs(local)
                     # The parquet path is server-resolved, never user
                     # input, so it is safe to splice as an escaped literal
                     # — it must NOT be a `?` placeholder: the policy binds
@@ -1136,7 +1153,7 @@ def run_scan(
                         ]
                         assert_unique_output_columns(_out_cols, relation.table_id)
                     except PolicyError as exc:
-                        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
                     sql = f"SELECT {projection} FROM {from_sql}"
                     bind_params: dict | list = dict(relation.params)
                 else:
@@ -1196,9 +1213,9 @@ def run_scan(
                 try:
                     bq_relation = policied_relation(req.table_id, user)
                 except PolicyIdentityUnresolvable as identity_exc:
-                    raise HTTPException(status_code=403, detail=identity_exc.detail())
+                    raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
                 except PolicyError as exc:
-                    raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                    raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
                 if bq_relation.policied:
                     raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": req.table_id})
             bq_sql = _build_bq_sql(row, bq.projects.data, req, safe_where=safe_where)
@@ -1210,15 +1227,11 @@ def run_scan(
         # Enforce max_result_bytes guard (spec §3.4 step 8). Streams with the
         # cap applied, so a RecordBatchReader (duckdb>=1.5 `.arrow()`) is
         # never fully materialized on an over-cap result.
-        ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
-        if job_info is not None:
-            job_info["rows_written"] = rows_written
-            if truncated:
-                job_info["truncated"] = True
+        _spool_ipc(table, job_info, spool)
 
         # Record bytes for daily quota
-        quota.record_bytes(user=user_id, n=len(ipc))
-        return ipc
+        quota.record_bytes(user=user_id, n=rewind_spool(spool))
+        return spool
 
 
 @router.post("/scan")
@@ -1235,33 +1248,9 @@ def scan_endpoint(
     snapshot_name = raw.get("as") if isinstance(raw, dict) else None
     resource = (f"table:{table_id}:as:{snapshot_name}" if snapshot_name else f"table:{table_id}")[:256]
     job_info: dict = {}
+    spool: IO[bytes] | None = None
     try:
-        ipc = run_scan(conn, user, raw, bq=bq, quota=quota, job_info=job_info)
-        # Row count as counted while serializing -- never by decoding `ipc`
-        # again, which cost a second full copy of the result (up to
-        # `api.scan.max_result_bytes`) per snapshot.
-        # bytes_scanned / bytes_billed / bq_job_id come from job_info,
-        # populated by _run_bq_scan for BigQuery-source scans (#752); stay
-        # None for local-table scans and the from_query streaming path.
-        rows_written = job_info.get("rows_written")
-        try:
-            audit_repo().log(
-                user_id=identity_for_audit(user)[0],
-                action="snapshot.create",
-                resource=resource,
-                params={
-                    "rows_written": rows_written,
-                    "bytes_scanned": job_info.get("bytes_scanned"),
-                    "bytes_billed": job_info.get("bytes_billed"),
-                    "bq_job_id": job_info.get("bq_job_id"),
-                    "snapshot_name": snapshot_name,
-                    "duration_ms": int((time.monotonic() - t0) * 1000),
-                },
-                result="success",
-                client_kind=client_kind_from_user(user),
-            )
-        except Exception:
-            logger.exception("audit_log write failed for snapshot.create; continuing")
+        spool = run_scan(conn, user, raw, bq=bq, quota=quota, job_info=job_info)
         # Task 11 (§10): this endpoint returns raw Arrow IPC bytes -- no JSON
         # body to carry `row_scope` -- so disclose via a response header
         # instead, built from whichever branch of `run_scan` populated
@@ -1325,7 +1314,24 @@ def scan_endpoint(
                     )
                 else:
                     response_headers["X-Agnes-Policy-Table-Id"] = policied_id
-        return Response(content=ipc, media_type=CONTENT_TYPE, headers=response_headers or None)
+        response = SpooledResponse(spool, media_type=CONTENT_TYPE, headers=response_headers)
+        log_safe(
+            user_id=identity_for_audit(user)[0],
+            action="snapshot.create",
+            resource=resource,
+            params={
+                "rows_written": job_info.get("rows_written"),
+                "bytes_scanned": job_info.get("bytes_scanned"),
+                "bytes_billed": job_info.get("bytes_billed"),
+                "bq_job_id": job_info.get("bq_job_id"),
+                "snapshot_name": snapshot_name,
+                "duration_ms": int((time.monotonic() - t0) * 1000),
+            },
+            result="success",
+            client_kind=client_kind_from_user(user),
+        )
+        spool = None
+        return response
     except SourceAccessRefusal as refusal:
         _audit_refusal("snapshot.create", user, resource, refusal, t0)
         raise
@@ -1385,7 +1391,7 @@ def scan_endpoint(
             )
         except Exception:
             logger.exception("audit_log write failed on policy path for snapshot.create; continuing")
-        raise HTTPException(status_code=status_code, detail=detail)
+        raise HTTPException(status_code=status_code, detail=detail) from exc
     except (
         WhereValidationError,
         QuotaExceededError,
@@ -1393,6 +1399,7 @@ def scan_endpoint(
         PermissionError,
         ValueError,
         BqAccessError,
+        SpoolStorageError,
     ) as exc:
         try:
             if isinstance(exc, PermissionError):
@@ -1403,6 +1410,8 @@ def scan_endpoint(
                 status_code = 429
             elif isinstance(exc, (WhereValidationError, ValueError)):
                 status_code = 400
+            elif isinstance(exc, SpoolStorageError):
+                status_code = 500
             else:
                 status_code = BqAccessError.HTTP_STATUS.get(exc.kind, 500)  # type: ignore[union-attr]
             audit_repo().log(
@@ -1419,7 +1428,7 @@ def scan_endpoint(
             raise HTTPException(
                 status_code=400,
                 detail={"error": "validator_rejected", "kind": exc.kind, "details": exc.detail or {}},
-            )
+            ) from exc
         if isinstance(exc, QuotaExceededError):
             raise HTTPException(
                 status_code=429,
@@ -1430,16 +1439,21 @@ def scan_endpoint(
                     "limit": exc.limit,
                     "retry_after_seconds": exc.retry_after_seconds,
                 },
-            )
+            ) from exc
         if isinstance(exc, FileNotFoundError):
-            raise HTTPException(status_code=404, detail="table not found")
+            raise HTTPException(status_code=404, detail="table not found") from exc
         if isinstance(exc, PermissionError):
             from src.rbac import deny_table
 
-            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.create", conn=conn)
+            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.create", conn=conn) from exc
         if isinstance(exc, ValueError):
-            raise HTTPException(status_code=400, detail=str(exc))
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if isinstance(exc, SpoolStorageError):
+            raise HTTPException(status_code=500, detail={"error": "temporary_storage_error"}) from exc
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(exc.kind, 500),  # type: ignore[union-attr]
             detail={"error": exc.kind, "message": exc.message, "details": exc.details},  # type: ignore[union-attr]
-        )
+        ) from exc
+    finally:
+        if spool is not None:
+            discard_spool(spool)

@@ -34,7 +34,8 @@ from sqlalchemy.engine import Connection, Engine
 
 _COLS = (
     "artifact_id, query_name, generation, version_number, queries_hash, object_key, row_count, bytes, "
-    "columns, refreshed_at, refreshed_by, last_error, truncated, last_attempt_at, data_generation, source_bases, result_id, evidence"
+    "columns, refreshed_at, refreshed_by, last_error, truncated, last_attempt_at, data_generation, source_bases, result_id, evidence, "
+    "source_tables, result_duration_ms, last_attempt_duration_ms, last_attempt_status"
 )
 
 
@@ -108,6 +109,10 @@ class ArtifactDataPgRepository:
         source_bases: list[Any] | None = None,
         result_id: str | None = None,
         evidence: dict[str, Any] | None = None,
+        source_tables: list[str] | None = None,
+        result_duration_ms: int | None = None,
+        last_attempt_duration_ms: int | None = None,
+        last_attempt_status: str | None = None,
     ) -> dict[str, Any]:
         """Write one query's current snapshot, in the caller's transaction.
 
@@ -138,11 +143,14 @@ class ArtifactDataPgRepository:
                     INSERT INTO artifact_data_snapshots
                       (artifact_id, query_name, generation, version_number, queries_hash, object_key,
                        row_count, bytes, columns, refreshed_at, refreshed_by, last_error, truncated,
-                       last_attempt_at, data_generation, source_bases, result_id, evidence)
+                       last_attempt_at, data_generation, source_bases, result_id, evidence, source_tables,
+                       result_duration_ms, last_attempt_duration_ms, last_attempt_status)
                     VALUES
                       (:pid, :name, :gen, :ver, :qh, :key, :rows, :bytes, CAST(:cols AS JSONB),
                        CASE WHEN CAST(:ok AS BOOLEAN) THEN current_timestamp END, :by, :err, :trunc,
-                       current_timestamp, :sg, CAST(:bases AS JSONB), :rid, CAST(:evidence AS JSONB))
+                       current_timestamp, :sg, CAST(:bases AS JSONB), :rid, CAST(:evidence AS JSONB),
+                       CAST(:tables AS JSONB), CASE WHEN CAST(:ok AS BOOLEAN) THEN CAST(:result_ms AS INTEGER) END,
+                       :attempt_ms, :attempt_status)
                     ON CONFLICT (artifact_id, query_name) DO UPDATE SET
                        generation = EXCLUDED.generation,
                        version_number = EXCLUDED.version_number,
@@ -164,7 +172,16 @@ class ArtifactDataPgRepository:
                        data_generation = EXCLUDED.data_generation,
                        source_bases = EXCLUDED.source_bases,
                        result_id = EXCLUDED.result_id,
-                       evidence = EXCLUDED.evidence
+                       evidence = EXCLUDED.evidence,
+                       source_tables = EXCLUDED.source_tables,
+                       result_duration_ms = CASE
+                           WHEN CAST(:ok AS BOOLEAN) THEN EXCLUDED.result_duration_ms
+                           WHEN EXCLUDED.object_key <> ''
+                                AND EXCLUDED.object_key = artifact_data_snapshots.object_key
+                           THEN artifact_data_snapshots.result_duration_ms
+                       END,
+                       last_attempt_duration_ms = EXCLUDED.last_attempt_duration_ms,
+                       last_attempt_status = EXCLUDED.last_attempt_status
                     RETURNING """
                     + _COLS
                 ),
@@ -186,6 +203,10 @@ class ArtifactDataPgRepository:
                     "bases": json.dumps(source_bases) if source_bases is not None else None,
                     "rid": result_id,
                     "evidence": json.dumps(evidence) if evidence is not None else None,
+                    "tables": json.dumps(source_tables) if source_tables is not None else None,
+                    "result_ms": result_duration_ms,
+                    "attempt_ms": last_attempt_duration_ms,
+                    "attempt_status": last_attempt_status,
                 },
             )
             .mappings()

@@ -3,13 +3,21 @@ import type { ReactNode } from 'react'
 import type { Bootstrap } from '../../bootstrap'
 import { PageSkeleton, SideNav, SideNavPage, type SideNavItem } from '../../patterns'
 
-export type SettingsArea = 'profile' | 'notifications' | 'connections' | 'memory' | 'access' | 'api'
+export type SettingsArea =
+  | 'profile'
+  | 'notifications'
+  | 'connections'
+  | 'memory'
+  | 'computers'
+  | 'access'
+  | 'api'
 
 export const SETTINGS_HREF: Record<SettingsArea, string> = {
   profile: '/settings/profile',
   notifications: '/settings/notifications',
   connections: '/settings/connections',
   memory: '/settings/memory',
+  computers: '/computers',
   access: '/settings/access',
   api: '/settings/api',
 }
@@ -18,15 +26,30 @@ const LABELS: Record<SettingsArea, string> = {
   profile: 'Profile',
   notifications: 'Notifications',
   connections: 'Connections',
-  memory: 'Memory',
+  memory: 'My memory',
+  computers: 'Computers',
   access: 'Access',
   api: 'API & CLI',
 }
 
-const ORDER: SettingsArea[] = ['profile', 'notifications', 'connections', 'memory', 'access', 'api']
+const ORDER: SettingsArea[] = [
+  'profile',
+  'notifications',
+  'connections',
+  'memory',
+  'computers',
+  'access',
+  'api',
+]
+
+function shownArea(bootstrap: Bootstrap, area: SettingsArea): boolean {
+  if (area === 'memory') return bootstrap.settings?.memory === true
+  if (area === 'computers') return bootstrap.nav?.can.can_computers === true
+  return true
+}
 
 export function settingsNav(bootstrap: Bootstrap, current: SettingsArea): ReactNode {
-  const shown = ORDER.filter((area) => area !== 'memory' || bootstrap.settings?.memory === true)
+  const shown = ORDER.filter((area) => shownArea(bootstrap, area))
   const items: SideNavItem[] = shown.map((area) => ({
     id: area,
     label: LABELS[area],
@@ -46,7 +69,7 @@ export function SettingsPending() {
   const { pathname } = useLocation()
   return (
     <SideNavPage nav={settingsNav(bootstrap, areaOf(pathname))}>
-      <PageSkeleton kind="detail" />
+      <PageSkeleton kind="detail" single />
     </SideNavPage>
   )
 }

@@ -13,8 +13,6 @@ The per-session dir becomes ``/work`` and the user's workspace is mounted at the
 *same absolute path* the gateway sees, so the session dir's symlinks (``.claude``,
 ``CLAUDE.md``, ``snapshots``, …) resolve natively inside the container. No
 100 MB cap, no per-spawn tar.gz, and files the agent writes persist on the host.
-Ephemeral co-drive sessions get the ephemeral dir and nothing else, so SR-6
-("never persist back into a personal workspace") holds structurally.
 
 **Pause is ``docker pause``, not a memory snapshot.** Process memory survives
 while the daemon does; it does not survive a daemon restart or host reboot.
@@ -38,6 +36,7 @@ import hashlib
 import logging
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -45,15 +44,16 @@ from urllib.parse import urlparse
 
 # Module-level so unit tests can ``patch("app.chat.docker_provider.SandboxRunnerClient")``.
 from app.chat.config import sandbox_can_reach_directly
-from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
 
 # Reused rather than re-implemented: the queue-backed reader is the exact
 # StreamReader shim ChatManager's pump expects, and its readline() buffering is
 # subtle enough that a second copy would drift.
 from app.chat.provider import RUNNER_UNREACHABLE_RC, SANDBOX_WORKDIR, SandboxCapacityError, _StreamReaderAdapter
 from app.chat.sandbox_runner_client import SandboxRunnerClient, SandboxRunnerError, SandboxRunnerUnavailable
-from app.chat.sandbox_staging import SANDBOX_WHEEL_DIR, AgnesWheelMount, validate_agnes_wheel_mount
 from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES
+from services.apps_runner.step_network import PROXY_PORT as STEP_PROXY_PORT
+from services.apps_runner.step_network import network_name as step_network_name
+from services.apps_runner.step_network import proxy_name as step_proxy_name
 from src.agent_runs import COMPLETION_EXECUTOR_END
 
 logger = logging.getLogger(__name__)
@@ -204,7 +204,6 @@ class DockerSandboxHandle:
     stderr: _StreamReaderAdapter
     _client: SandboxRunnerClient
     container_id: str | None = None
-    mounted_cli_wheel: AgnesWheelMount | None = None
     _stream: Any = None
     _pump_task: asyncio.Task | None = None
     _exit_event: asyncio.Event = field(default_factory=asyncio.Event)
@@ -322,6 +321,40 @@ class DockerSandboxHandle:
         )
 
 
+_PROXY_ENV_KEYS = frozenset({"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY"})
+
+
+def _step_network_spec(
+    name: str, env: dict[str, str], step_network: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, str]]:
+    server = urlparse(env.get("AGNES_SERVER", ""))
+    host = (server.hostname or "").lower()
+    if server.scheme not in ("http", "https") or not host:
+        raise RuntimeError("AGNES_SERVER missing from sandbox env — refusing to spawn a confined workflow step")
+    if float(step_network["expires_at"]) <= time.time():
+        raise RuntimeError("the workflow step's network lease has ended — refusing to start its sandbox again")
+    port = server.port or (443 if server.scheme == "https" else 80)
+    proxy = f"http://{step_proxy_name(name)}:{STEP_PROXY_PORT}"
+    sandbox_env = {key: value for key, value in env.items() if key.upper() not in _PROXY_ENV_KEYS}
+    no_proxy = "127.0.0.1,localhost"
+    sandbox_env.update(
+        {
+            "HTTP_PROXY": proxy,
+            "HTTPS_PROXY": proxy,
+            "http_proxy": proxy,
+            "https_proxy": proxy,
+            "NO_PROXY": no_proxy,
+            "no_proxy": no_proxy,
+        }
+    )
+    spec = {
+        "hosts": [str(h) for h in step_network.get("hosts") or []],
+        "expires_at": float(step_network["expires_at"]),
+        "agnes": {"host": host, "port": port},
+    }
+    return spec, sandbox_env
+
+
 class DockerSandboxProvider:
     """SandboxProvider implementation backed by local Docker containers.
 
@@ -353,7 +386,7 @@ class DockerSandboxProvider:
 
     syncs_workspace: bool = True  # the workspace is bind-mounted, not pushed
     enforces_action_mode: bool = True
-    mounts_cli_wheel: bool = True
+    confines_step_network: bool = True
 
     def __init__(
         self,
@@ -455,9 +488,8 @@ class DockerSandboxProvider:
 
         ``WorkdirManager`` lays sessions out as
         ``<data>/users/<safe_email>/sessions/<chat_id>`` with symlinks into
-        ``<data>/users/<safe_email>/workspace``. Co-drive sessions live under
-        ``<data>/ephemeral_sessions/<chat_id>`` and have no personal workspace
-        at all — the ``sessions`` parent check is what keeps SR-6 structural.
+        ``<data>/users/<safe_email>/workspace``. The ``sessions`` parent check is what keeps
+        SR-6 structural.
         """
         if workdir.parent.name != "sessions":
             return None
@@ -595,14 +627,10 @@ class DockerSandboxProvider:
         env: dict[str, str],
         argv: list[str],
         sandbox_template: str | None = None,
-        cli_wheel: AgnesWheelMount | None = None,
+        step_network: dict[str, Any] | None = None,
     ) -> DockerSandboxHandle:
         if not self._image:
             raise RuntimeError("chat.docker_image missing — refusing to spawn chat sandbox")
-        # An agent execution profile's template picks its image from
-        # ``chat.docker_images``; an unmapped template (possibly meant for the
-        # kai engine only) runs the default image — there is still a sandbox
-        # to run. The sidecar's image-prefix allowlist applies either way.
         image = self._images.get(sandbox_template, self._image) if sandbox_template else self._image
         if sandbox_template and sandbox_template not in self._images:
             logger.info(
@@ -613,16 +641,6 @@ class DockerSandboxProvider:
         if not chat_id:
             raise RuntimeError("AGNES_SESSION_ID missing from sandbox env — refusing to spawn chat sandbox")
         name = container_name(chat_id)
-        if cli_wheel is not None:
-            if env.get("AGNES_HARNESS") != "copilot":
-                raise ValueError("A CLI wheel mount requires the lightweight Copilot contract")
-            for flag, expected in (
-                ("--expected-relay-protocol", str(FAST_CONVERSATION_PROTOCOL_VERSION)),
-                ("--expected-cli-wheel-sha256", cli_wheel.sha256),
-            ):
-                if argv.count(flag) != 1 or argv[-1] == flag or argv[argv.index(flag) + 1] != expected:
-                    raise ValueError("CLI wheel mount does not match the captured runner contract")
-            await asyncio.to_thread(validate_agnes_wheel_mount, cli_wheel)
 
         if self._max_total_sandboxes > 0:
             # Count LIVE sandboxes only — the knob is documented as a ceiling
@@ -651,22 +669,24 @@ class DockerSandboxProvider:
             self._stage_runner(workdir)
 
         mounts = self._mounts(workdir)
-        if cli_wheel is not None:
-            mounts.append(
-                {"source": str(cli_wheel.source), "target": f"{SANDBOX_WHEEL_DIR}/{cli_wheel.filename}", "mode": "ro"}
-            )
+        network = self._network_name()
+        sandbox_env = {**self._egress_env(env), **dict(env)}
+        step_spec = None
+        if step_network is not None:
+            step_spec, sandbox_env = _step_network_spec(name, env, step_network)
+            network = step_network_name(name)
         spec = {
             "name": name,
             "image": image,
             "labels": {OWNER_LABEL: "1", SESSION_LABEL: chat_id, INSTANCE_LABEL: self._owner_instance()},
-            "network": self._network_name(),
+            "network": network,
             "owner_network": self._network,
             "max_total_sandboxes": self._max_total_sandboxes,
-            "internal_network": self._egress_mode in ("none", "allowlist"),
+            "internal_network": step_spec is not None or self._egress_mode in ("none", "allowlist"),
             # Passed through verbatim — see the module docstring. The
             # allowlist-mode proxy vars ride along; the spawn env stays
             # secret-free either way (guard-pinned).
-            "env": {**self._egress_env(env), **dict(env)},
+            "env": sandbox_env,
             "cmd": list(argv),
             "working_dir": SANDBOX_WORKDIR,
             "user": self._container_user(workdir),
@@ -675,21 +695,32 @@ class DockerSandboxProvider:
             "pids_limit": self._pids_limit,
             "mounts": mounts,
         }
+        if step_spec is not None:
+            spec["step_network"] = step_spec
         capability = await self._client.status(name)
         if "container_id" not in capability:
             raise RuntimeError("Sandbox sidecar identity protocol is required before starting a runner")
         if "metadata_guarded" not in capability:
             raise RuntimeError("Sandbox sidecar metadata guard protocol is required before starting a runner")
+        if step_spec is not None and capability.get("step_network") is not True:
+            raise RuntimeError("Sandbox sidecar cannot confine a workflow step's network; update apps-runner")
         try:
             created = await self._client.up(name, spec)
         except SandboxRunnerError as exc:
             if exc.status_code == 503 and exc.detail == "sandbox_capacity_exceeded":
                 raise SandboxCapacityError("docker_max_total_sandboxes reached") from exc
+            if exc.status_code == 503 and exc.detail == "host_memory_capacity_exceeded":
+                raise SandboxCapacityError("host memory admission is full") from exc
             if exc.status_code == 503 and exc.detail == "sandbox_metadata_reachable":
                 raise RuntimeError(
                     "refusing to start a chat sandbox: the cloud metadata server stayed reachable from it "
                     f"after the blackhole routes were installed; block it with scripts/ops/agnes-metadata-harden.sh "
                     f"{self._network_name()} (docs/cloud-chat.md, Egress)"
+                ) from exc
+            if exc.status_code == 503 and exc.detail == "step_network_failed":
+                raise RuntimeError(
+                    "refusing to start a workflow step: apps-runner could not create the step's own network and "
+                    "egress proxy"
                 ) from exc
             if exc.status_code == 503 and exc.detail == "sandbox_metadata_guard_failed":
                 raise RuntimeError(
@@ -704,7 +735,6 @@ class DockerSandboxProvider:
             # replay=True: the runner can emit `runner_ready` (or a whole first
             # frame) in the milliseconds between container start and this attach.
             handle = await self._attach(name, pid=1, replay=True, container_id=identity)
-            handle.mounted_cli_wheel = cli_wheel
             return handle
         except BaseException:
             # The container exists but no handle ever reaches ChatManager, so
@@ -835,7 +865,7 @@ class DockerSandboxProvider:
                         "update apps-runner and check sandbox network attachments before spawning"
                     )
                 continue
-            if owned_networks.intersection(networks):
+            if owned_networks.intersection(networks) or step_network_name(str(row.get("name") or "")) in networks:
                 owned.append(row)
         return owned
 

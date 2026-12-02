@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { ApprovalDecisionView } from './ApprovalDecisionView'
 import {
   approvalChoice,
   clarifyAction,
@@ -30,6 +33,39 @@ describe('quick choice keys', () => {
     expect(approvalChoice(quickKey(press('Enter', 'Enter')))).toBeNull()
     expect(approvalChoice(quickKey(press('1', 'Digit1', { metaKey: true })))).toBeNull()
     expect(approvalChoice(quickKey(press('1', 'Digit1', { repeat: true })))).toBeNull()
+  })
+
+  it('puts asking for something else after deny when the card takes a change', () => {
+    expect(approvalChoice(quickKey(press('3', 'Digit3')), false, true)).toBe('change')
+    expect(approvalChoice(quickKey(press('2', 'Digit2')), false, true)).toBe('deny')
+    expect(approvalChoice(quickKey(press('4', 'Digit4')), true, true)).toBe('change')
+    expect(approvalChoice(quickKey(press('3', 'Digit3')), true, true)).toBe('deny')
+  })
+
+  it('denies a tool call with the change typed on its quick card', async () => {
+    const onDecide = vi.fn()
+    render(
+      <ApprovalDecisionView
+        card={{
+          kind: 'approval',
+          requestId: 'r1',
+          tool: 'mcp__agnes-foundation__query',
+          command: 'query sales_2024',
+          plan: '',
+          preview: undefined,
+          decision: null,
+          sending: false,
+        }}
+        brand="Agnes"
+        quick
+        onDecide={onDecide}
+      />,
+    )
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Something else' }),
+      'use the 2025 table instead{Enter}',
+    )
+    expect(onDecide).toHaveBeenCalledWith('deny', 'use the 2025 table instead')
   })
 
   it('offers 2 for this chat and moves deny to 3 when the card allows it', () => {

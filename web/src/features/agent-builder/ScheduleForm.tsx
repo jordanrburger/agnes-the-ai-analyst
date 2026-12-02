@@ -11,8 +11,9 @@ import {
 } from '@keboola/design'
 import { useId, type Ref } from 'react'
 import { Note } from '../../patterns'
-import { CadenceEditor } from './CadenceEditor'
-import { zoneWords, type Cadence } from './cadence'
+import { CadenceEditor } from '../../patterns/CadenceEditor'
+import { zoneWords, type Cadence } from '../../patterns/cadence'
+import { cadencePreview } from './cadence'
 import {
   NAME_MAX,
   SCHEDULE_LIMIT,
@@ -61,6 +62,7 @@ export interface ScheduleFormProps {
   onSkill: (key: string) => void
   onSave: () => void
   onCancel: () => void
+  cancelable?: boolean
 }
 
 export function ScheduleForm({
@@ -81,6 +83,7 @@ export function ScheduleForm({
   onSkill,
   onSave,
   onCancel,
+  cancelable = false,
 }: ScheduleFormProps) {
   const ids = { name: useId(), skill: useId(), prompt: useId(), cadence: useId() }
   const editing = draft.editing !== null
@@ -109,13 +112,21 @@ export function ScheduleForm({
         <FormGroup.Help>In your time zone {zoneWords(zone)}.</FormGroup.Help>
         <CadenceEditor
           cadence={draft.cadence}
-          schedule={draft.schedule}
-          timezone={draft.timezone}
+          custom={draft.schedule}
           zone={zone}
           now={now}
           disabled={busy}
+          preview={cadencePreview(draft.cadence, draft.timezone, zone, now)}
+          customHelp={
+            <>
+              Formats: <code>every 30m</code> / <code>every 2h</code> · <code>daily 07:00</code>{' '}
+              (comma-separate several times) · <code>cron 0 7 * * 1-5</code>, with the word{' '}
+              <code>cron</code> first. Custom times are{' '}
+              {draft.timezone ? `in ${draft.timezone}` : 'UTC'}.
+            </>
+          }
           onCadence={onCadence}
-          onSchedule={(schedule) => set({ schedule })}
+          onCustom={(schedule) => set({ schedule })}
         />
       </FormGroup>
       <FormGroup>
@@ -169,17 +180,24 @@ export function ScheduleForm({
             </Button>
           </>
         ) : (
-          <Button
-            type="button"
-            variant="primary"
-            disabled={busy}
-            disabledReason={
-              atLimit ? `An agent can have at most ${SCHEDULE_LIMIT} schedules.` : undefined
-            }
-            onClick={onSave}
-          >
-            {atLimit ? `Limit reached (${SCHEDULE_LIMIT})` : 'Add schedule'}
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={busy}
+              disabledReason={
+                atLimit ? `An agent can have at most ${SCHEDULE_LIMIT} schedules.` : undefined
+              }
+              onClick={onSave}
+            >
+              {atLimit ? `Limit reached (${SCHEDULE_LIMIT})` : 'Add schedule'}
+            </Button>
+            {cancelable ? (
+              <Button type="button" variant="invisible" onClick={onCancel}>
+                Cancel
+              </Button>
+            ) : null}
+          </>
         )}
       </div>
       <FormGroup.Help>

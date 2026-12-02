@@ -29,6 +29,7 @@ rejected would be the drift this module exists to prevent.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Iterable
 from typing import Any, Dict, List, Optional
 
 #: Verbs that make a tool name write-shaped. Kept character-for-character in
@@ -93,6 +94,52 @@ def input_schema_problem(schema: Any) -> Optional[str]:
     if missing:
         return f"input_schema `required` names {', '.join(map(repr, missing))}, which is not in `properties`"
     return None
+
+
+_PASSTHROUGH_NAME = re.compile(r"[A-Za-z0-9_-]+")
+_NOT_IN_PASSTHROUGH_NAME = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def passthrough_name_problem(name: Any) -> Optional[str]:
+    if isinstance(name, str) and _PASSTHROUGH_NAME.fullmatch(name):
+        return None
+    return (
+        f"exposed_name {name!r} of a passthrough tool may only contain letters, digits, '_' and '-', "
+        "because chat models do not accept other characters in a tool name"
+    )
+
+
+def passthrough_name(*parts: str) -> str:
+    return "_".join(_NOT_IN_PASSTHROUGH_NAME.sub("_", part) for part in parts if part)
+
+
+_TOOL_NAME_MAX = 64
+
+
+def numbered_name(base: str, number: int) -> str:
+    suffix = f"_{number}"
+    return f"{base[: _TOOL_NAME_MAX - len(suffix)]}{suffix}"
+
+
+def passthrough_renames(
+    rows: Iterable[tuple[str, str]], is_reserved: Callable[[str], bool] = lambda _name: False
+) -> Dict[str, str]:
+    listed = list(rows)
+    taken = {name for _tool_id, name in listed}
+    renames: Dict[str, str] = {}
+    for tool_id, name in listed:
+        if passthrough_name_problem(name) is None:
+            continue
+        base = passthrough_name(name) or "tool"
+        candidate, number = base, 2
+        while candidate in taken or is_reserved(candidate):
+            candidate, number = numbered_name(base, number), number + 1
+        taken.add(candidate)
+        renames[tool_id] = candidate
+    return renames
+
+
+OPEN_ARGUMENTS_SCHEMA: dict[str, Any] = {"type": "object", "additionalProperties": True}
 
 
 def passthrough_schema_problem(schema: Any) -> Optional[str]:

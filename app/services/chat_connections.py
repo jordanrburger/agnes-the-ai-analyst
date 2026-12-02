@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import quote
+
+T = TypeVar("T")
 
 CONNECTED = "connected"
 SIGN_IN_NEEDED = "sign_in_needed"
@@ -10,6 +13,7 @@ NO_ACCESS = "no_access"
 REQUESTED = "requested"
 
 REGISTER_HREF = "/admin/mcp-sources"
+ADMIN_MODE_HREF = "/settings/access#admin-mode"
 MEMBERSHIP_SOURCE = "admin"
 
 
@@ -18,13 +22,14 @@ class ChatContext:
     session_id: str
     user: dict[str, Any]
     agent: dict[str, Any] | None
+    own_credential: bool = False
 
     @property
     def owns_agent(self) -> bool:
         return self.agent is not None and str(self.agent.get("owner_user_id")) == str(self.user["id"])
 
 
-def chat_context(session_id: str, user: dict[str, Any]) -> ChatContext | None:
+def chat_context(session_id: str, user: dict[str, Any], *, own_credential: bool = False) -> ChatContext | None:
     from src.repositories import agents_repo, chat_session_repo
 
     session = chat_session_repo().get_session(session_id)
@@ -34,7 +39,7 @@ def chat_context(session_id: str, user: dict[str, Any]) -> ChatContext | None:
     agent = agents_repo().get_by_id(agent_id) if agent_id else None
     if agent is not None and agent.get("deleted_at") is not None:
         agent = None
-    return ChatContext(session_id=session_id, user=user, agent=agent)
+    return ChatContext(session_id=session_id, user=user, agent=agent, own_credential=own_credential)
 
 
 def conversation_path(session_id: str) -> str:
@@ -54,10 +59,50 @@ def display_name(source: dict[str, Any]) -> str:
     return source_display_name(source, source_catalog_entry(source))
 
 
+def logo(source: dict[str, Any]) -> str | None:
+    from app.services.connection_popularity import source_logo
+
+    return source_logo(source)
+
+
 def is_admin(user: dict[str, Any]) -> bool:
     from app.api.mcp_policy import caller_authority
 
     return caller_authority(user).is_admin
+
+
+def person_is_admin(user: dict[str, Any]) -> bool:
+    from app.auth.admin_gate import person_is_admin as is_admin_person
+
+    return is_admin_person(str(user.get("id") or ""))
+
+
+def _can_approve_now(user: dict[str, Any]) -> bool:
+    from app.auth.admin_gate import run_with_gate_state
+    from app.auth.elevation import elevation_paused
+
+    return person_is_admin(user) and not run_with_gate_state(None, elevation_paused, str(user["id"]))
+
+
+def _chat_closes_admin_gate() -> bool:
+    from app.auth.run_identity import DOCKER_BROKER, run_shape
+
+    return run_shape(None, None, DOCKER_BROKER).admin_gate_closed
+
+
+def as_the_chat(user: dict[str, Any], compute: Callable[[], T]) -> T:
+    from app.auth.admin_gate import closed_subject, run_with_gate_state
+    from src.request_memo import without_request_memo
+
+    user_id = str(user["id"])
+    if closed_subject() == user_id or not _chat_closes_admin_gate():
+        return compute()
+
+    def without_admin_rights() -> T:
+        with without_request_memo():
+            return compute()
+
+    return run_with_gate_state(user_id, without_admin_rights)
 
 
 def _registered_sources() -> list[dict[str, Any]]:
@@ -100,11 +145,11 @@ def reachable_source_ids(user: dict[str, Any]) -> set[str] | None:
     return reachable
 
 
-def _states(user: dict[str, Any], sources: list[dict[str, Any]]) -> dict[str, tuple[str, str]]:
+def _states(user: dict[str, Any], sources: list[dict[str, Any]], only: str | None = None) -> dict[str, tuple[str, str]]:
     from app.services.per_user_connections import connection_statuses
 
     reachable = reachable_source_ids(user)
-    statuses = {status["id"]: status for status in connection_statuses(user, is_admin=is_admin(user))}
+    statuses = {status["id"]: status for status in connection_statuses(user, is_admin=is_admin(user), only=only)}
     states: dict[str, tuple[str, str]] = {}
     for source in sources:
         if reachable is not None and source["id"] not in reachable:
@@ -117,9 +162,9 @@ def _states(user: dict[str, Any], sources: list[dict[str, Any]]) -> dict[str, tu
     return states
 
 
-def connection_offers(context: ChatContext) -> list[dict[str, Any]]:
-    sources = _registered_sources()
-    states = _states(context.user, sources)
+def connection_offers(context: ChatContext, only: str | None = None) -> list[dict[str, Any]]:
+    sources = [source for source in _registered_sources() if only is None or source["id"] == only]
+    states = as_the_chat(context.user, lambda: _states(context.user, sources, only))
     pending = _pending_requests(str(context.user["id"]))
     attached = _attached_ids(context.agent)
     offers: list[dict[str, Any]] = []
@@ -132,6 +177,7 @@ def connection_offers(context: ChatContext) -> list[dict[str, Any]]:
             {
                 "source_id": source["id"],
                 "name": display_name(source),
+                "logo": logo(source),
                 "state": state,
                 "sign_in": auth_kind if auth_kind in ("oauth", "secret") else "none",
                 "attached": reachable and (attached is None or source["id"] in attached),
@@ -155,25 +201,79 @@ def find_offer(offers: list[dict[str, Any]], source_id: str, service: str) -> di
 
 
 def connect_href(source_id: str, auth_kind: str, session_id: str) -> str:
-    from app.services.per_user_connections import library_connection_href
+    from app.services.per_user_connections import connection_fix_href
 
     if auth_kind == "oauth":
         return f"/api/mcp/sources/{quote(source_id, safe='')}/oauth/authorize?origin=chat&session={quote(session_id, safe='')}"
-    return library_connection_href(source_id)
+    return connection_fix_href(source_id)
+
+
+def _is_oauth(source: dict[str, Any]) -> bool:
+    return (source.get("auth_method") or "").lower() == "oauth"
+
+
+def oauth_setup_href(context: ChatContext, source_id: str) -> str | None:
+    if not person_is_admin(context.user):
+        return None
+    if context.own_credential and not _can_approve_now(context.user):
+        return None
+    from src.mcp_catalog import match_catalog_entry, normalize_endpoint
+
+    sources = _registered_sources()
+    source = next((row for row in sources if row["id"] == source_id), None)
+    if source is None or _is_oauth(source):
+        return None
+    endpoint = normalize_endpoint(source.get("url"))
+    if not endpoint:
+        return None
+    sibling = next(
+        (
+            row
+            for row in sources
+            if row["id"] != source_id and _is_oauth(row) and normalize_endpoint(row.get("url")) == endpoint
+        ),
+        None,
+    )
+    if sibling is not None:
+        return f"{REGISTER_HREF}/{quote(sibling['id'], safe='')}"
+    entry = match_catalog_entry(source.get("url"))
+    if entry is not None and entry.get("auth_type") == "oauth":
+        return f"{REGISTER_HREF}/{quote(source_id, safe='')}"
+    return None
+
+
+def agent_display_name(agent: dict[str, Any] | None) -> str | None:
+    if agent is None:
+        return None
+    if agent.get("is_default"):
+        from app.instance_config import get_instance_brand_short
+
+        return get_instance_brand_short()
+    return agent.get("name")
 
 
 def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> dict[str, Any]:
     agent = context.agent or {}
-    base = {"agent_id": agent.get("id"), "agent_name": agent.get("name"), "session_id": context.session_id}
+    base = {
+        "agent_id": agent.get("id"),
+        "agent_name": agent_display_name(context.agent),
+        "session_id": context.session_id,
+    }
     if offer is None:
         return {
             **base,
             "kind": "not_registered",
             "name": service.strip() or "This service",
-            "admin": is_admin(context.user),
+            "admin": person_is_admin(context.user),
             "href": REGISTER_HREF,
         }
-    common = {**base, "source_id": offer["source_id"], "name": offer["name"], "owner": context.owns_agent}
+    common = {
+        **base,
+        "source_id": offer["source_id"],
+        "name": offer["name"],
+        "logo": offer.get("logo"),
+        "owner": context.owns_agent,
+    }
     if offer["state"] == SIGN_IN_NEEDED:
         return {
             **common,
@@ -181,6 +281,9 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
             "attach": context.owns_agent and not offer["attached"],
             "href": connect_href(offer["source_id"], offer["sign_in"], context.session_id),
             "redirect": offer["sign_in"] == "oauth",
+            "oauth_setup_href": (
+                oauth_setup_href(context, offer["source_id"]) if offer["sign_in"] == "secret" else None
+            ),
         }
     if offer["state"] == CONNECTED:
         if offer["attached"]:
@@ -188,7 +291,56 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
         return {**common, "kind": "attach" if context.owns_agent else "not_in_agent"}
     if offer["state"] == REQUESTED:
         return {**common, "kind": "requested"}
+    if person_is_admin(context.user) and not approvable(offer["source_id"]):
+        if context.own_credential and not _can_approve_now(context.user):
+            return {**common, "kind": "setup_needed", "href": ADMIN_MODE_HREF}
+        setup = f"{REGISTER_HREF}/{quote(offer['source_id'], safe='')}"
+        return {**common, "kind": "setup_needed", "admin": True, "href": setup}
+    if context.own_credential and _can_approve_now(context.user):
+        return {**common, "kind": "request_access", "admin": True}
     return {**common, "kind": "request_access"}
+
+
+STATE_IN_WORDS = {
+    CONNECTED: "works now",
+    SIGN_IN_NEEDED: "the person has to sign in first",
+    NO_ACCESS: "not shared with the person",
+    REQUESTED: "the person asked for it and an admin has not decided",
+}
+
+
+def what_to_say(shown: dict[str, Any]) -> str:
+    name = shown["name"]
+    agent = shown.get("agent_name") or "this chat"
+    kind = shown["kind"]
+    if kind == "connect":
+        sign_in = f"The card is where the person signs in to {name} with their own account."
+        if not shown.get("owner"):
+            return sign_in
+        if not shown.get("attach") or shown.get("redirect"):
+            return f"{sign_in} {agent} can use it right after."
+        return f"{sign_in} Back in this chat the card then lets {agent} use it."
+    if kind == "attach":
+        return f"{name} is connected for the person; the card lets {agent} use it."
+    if kind == "ready":
+        return f"{name} works in this chat now."
+    if kind == "not_in_agent":
+        return f"{name} is connected for the person, but {agent} does not use it and only its owner can add it."
+    if kind == "requested":
+        return f"The person already asked for {name} and an admin has not decided yet."
+    if kind == "setup_needed":
+        return (
+            f"{name} is registered but not shared with the person, and no card can share it until its setup is "
+            "finished. The person is an admin and the card leads them to that setup. Nobody has to approve anything."
+        )
+    if kind == "not_registered":
+        if shown.get("admin"):
+            return f"{name} is not registered here. The person is an admin and the card opens the place to add it."
+        return f"{name} is not registered here and only an admin can add it."
+    return (
+        f"{name} is not shared with the person yet. Nothing was asked or sent: the person asks for it themselves "
+        "with the button on the card. Say only that, not who decides or how fast."
+    )
 
 
 def attach(context: ChatContext, source_id: str) -> bool:
@@ -231,7 +383,7 @@ def grants_access(source_id: str, user: dict[str, Any]) -> bool:
     from src.request_memo import clear
 
     clear()
-    reachable = reachable_source_ids(user)
+    reachable = as_the_chat(user, lambda: reachable_source_ids(user))
     return reachable is None or source_id in reachable
 
 

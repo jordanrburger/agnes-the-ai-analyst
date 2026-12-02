@@ -30,6 +30,7 @@ enum AgnesTheme {
   static let assistantHover = Color(AgnesPalette.assistantHover)
   static let assistantSoft = Color(AgnesPalette.assistantSoft)
   static let assistantLine = Color(AgnesPalette.assistantLine)
+  static let assistantInk = Color(AgnesPalette.assistantInk)
   static let userBubble = Color(AgnesPalette.userBubble)
 
   static let hoverWash = text.opacity(0.055)

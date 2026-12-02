@@ -191,7 +191,7 @@ def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
     pytest.importorskip("mcp", reason="mcp package not installed")
     from mcp.server.mcpserver import MCPServer
 
-    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES, register_foundation_tools
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, register_foundation_tools
     from app.chat import runner
 
     mcp = MCPServer("probe")
@@ -201,12 +201,12 @@ def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
         t.name
         for t in tools
         if t.name in FOUNDATION_TOOL_NAMES
-        and t.name not in ADMIN_TOOL_NAMES
         and t.annotations is not None
         and t.annotations.read_only_hint is True
         and not t.annotations.open_world_hint
     }
-    assert expected == set(runner._READ_ONLY_FOUNDATION_MCP_TOOLS), (
+    declaration_checked = {"data_app_action_read", "data_app_ui_step"}
+    assert expected | declaration_checked == set(runner._READ_ONLY_FOUNDATION_MCP_TOOLS), (
         "app/chat/runner.py::_READ_ONLY_FOUNDATION_MCP_TOOLS drifted from the foundation tools' "
         "readOnlyHint annotations — the sandbox's approval gate reads the copy"
     )
@@ -216,10 +216,14 @@ def test_the_gate_lets_a_foundation_read_through_and_asks_for_everything_else():
     from app.chat import runner
 
     assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__whoami")
+    assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__certified_query_run")
     assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__data_app_deploy")
-    assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__admin_config_surface")
+    assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__admin_config_surface")
+    assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__admin_job_enqueue")
     assert not runner._mcp_tool_is_read_only("mcp__some-plugin__whoami")
     assert not runner._mcp_tool_is_read_only("mcp__agnes__whoami")
+    assert runner._tool_runs_ungated("mcp__agnes-foundation__report_cant_answer")
+    assert not runner._tool_runs_ungated("mcp__agnes-foundation__report_issue")
 
 
 def _foundation_ticket_push():
@@ -275,7 +279,7 @@ def _ticket(session_id: str, scope: str) -> dict:
     return {"Authorization": f"Bearer {ticket_repo().mint(session_id, scope, ttl_seconds=300)}"}
 
 
-@pytest.mark.parametrize("scope", ["main", "mcp", "data_apps", "git", "llm", "kai_mcp", "kai_session", "kai_otlp"])
+@pytest.mark.parametrize("scope", ["main", "mcp", "data_apps", "git", "llm"])
 def test_no_other_scope_opens_the_foundation_route(seeded_app, scope):
     session_id = _native_session()
     resp = seeded_app["client"].post(FOUNDATION_PATH, headers=_ticket(session_id, scope), content=b"{}")
@@ -298,7 +302,6 @@ def test_the_foundation_route_needs_a_ticket(seeded_app):
         ("/api/broker/agnes-mcp", {"method": "GET", "path": "/api/catalog"}),
         ("/api/broker/data-apps", {"method": "GET", "path": "/api/data-apps"}),
         ("/api/broker/anthropic/v1/messages", {}),
-        ("/api/broker/otlp/v1/traces", {}),
         ("/api/broker/data-apps.git/some-app/info/refs", {}),
         ("/api/broker/git/github.com/o/r/info/refs", {}),
     ],
@@ -367,6 +370,7 @@ def test_a_foundation_ticket_reaches_the_foundation_transport_as_the_chat_user(s
     assert sent[0]["url"] == "/api/mcp/http/"
     assert sent[0]["content"] == b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
     assert "x-forwarded-for" not in {k.lower() for k in sent[0]["headers"]}
+    assert sent[0]["headers"]["x-request-id"] == resp.headers["x-request-id"]
 
     token = sent[0]["headers"]["Authorization"].removeprefix("Bearer ")
     claims = verify_token(token)
@@ -374,41 +378,6 @@ def test_a_foundation_ticket_reaches_the_foundation_transport_as_the_chat_user(s
     assert claims["chat_session_id"] == session_id
     assert claims["scope"] == "chat"
     assert claims["typ"] == "session"
-
-
-@pytest.fixture
-def foundation_switch_off(monkeypatch):
-    from app import instance_config
-
-    real_get_value = instance_config.get_value
-
-    def get_value(*keys, default=None):
-        if keys == ("chat", "foundation_mcp_enabled"):
-            return False
-        return real_get_value(*keys, default=default)
-
-    monkeypatch.setattr(instance_config, "get_value", get_value)
-
-
-def test_the_foundation_route_refuses_cleanly_when_the_switch_is_off(seeded_app, forwarded, foundation_switch_off):
-    session_id = _native_session()
-    resp = seeded_app["client"].post(FOUNDATION_PATH, headers=_ticket(session_id, "foundation_mcp"), content=b"{}")
-    assert resp.status_code == 404
-    assert resp.json()["detail"] == "foundation_mcp_disabled"
-    assert [c for c in forwarded if "method" in c] == []
-
-
-def test_the_switch_does_not_soften_the_scope_check(seeded_app, foundation_switch_off):
-    session_id = _native_session()
-    resp = seeded_app["client"].post(FOUNDATION_PATH, headers=_ticket(session_id, "main"), content=b"{}")
-    assert resp.status_code == 401
-    assert resp.json()["detail"] == "ticket_scope_mismatch"
-
-
-def test_the_manager_mints_no_foundation_ticket_when_the_switch_is_off(e2e_env, foundation_switch_off):
-    frame = _foundation_ticket_push()
-    assert "foundation_mcp" not in frame
-    assert set(frame) >= {"main", "mcp", "data_apps"}
 
 
 def test_the_brokered_token_is_registered_for_the_foundation_transport_and_labelled_native(seeded_app):
@@ -436,7 +405,7 @@ def test_the_brokered_token_resolves_to_the_chat_user_on_the_stack_surface_with_
     assert user["admin_gate_closed"] is True
 
 
-def test_an_admin_chat_user_reaches_no_require_admin_route_through_the_brokered_token(seeded_app):
+def test_an_admin_chat_user_reaches_no_require_admin_route_through_the_brokered_token(seeded_app, chat_admin_reads_off):
     from app.api import sandbox_foundation as foundation
 
     client = seeded_app["client"]
@@ -447,10 +416,6 @@ def test_an_admin_chat_user_reaches_no_require_admin_route_through_the_brokered_
     token = foundation._mint_mcp_access_token(session_id, native_sandbox=True)
     refused = client.get(admin_route, headers={"Authorization": f"Bearer {token}"})
     assert refused.status_code == 403
-    from app.api import kai as kai_mod
-
-    kai_token = kai_mod._mint_mcp_access_token(session_id)
-    assert client.get(admin_route, headers={"Authorization": f"Bearer {kai_token}"}).status_code == 200
 
 
 def _make_user():
@@ -497,27 +462,6 @@ def test_a_scope_limited_agent_session_gets_the_restricted_principal_not_the_own
     assert isinstance(user, AgentPrincipal)
     assert user.agent_id == agent_id
     assert user.owner_user_id == owner_id
-
-
-def test_a_foundation_ticket_on_a_co_session_is_refused(seeded_app, monkeypatch):
-    from fastapi import HTTPException
-
-    from app.api import sandbox_foundation as foundation
-
-    session_id = _native_session()
-    real = chat_session_repo().get_session(session_id)
-
-    class _CoSession:
-        user_email = real.user_email
-        is_co_session = True
-        agent_id = None
-
-    monkeypatch.setattr(
-        foundation, "chat_session_repo", lambda: type("R", (), {"get_session": staticmethod(lambda _s: _CoSession())})()
-    )
-    with pytest.raises(HTTPException) as exc:
-        foundation._mint_mcp_access_token(session_id, native_sandbox=True)
-    assert (exc.value.status_code, exc.value.detail) == (403, "mcp_not_available_to_co_session")
 
 
 def test_a_deleted_session_cuts_the_foundation_route_off(seeded_app, forwarded):
@@ -575,7 +519,7 @@ def test_the_live_foundation_surface_is_served_to_a_native_ticket(live_foundatio
         assert "analyst@test.com" in payload, "the tool must run as the chat's own user"
 
 
-def test_the_live_foundation_surface_refuses_admin_tools_to_an_admin_chat_user(live_foundation_stack):
+def test_the_live_foundation_surface_refuses_admin_tools_to_an_admin_chat_user(live_foundation_stack, chat_admin_reads_off):
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
 
     with live_foundation_stack["client"] as client:
@@ -609,7 +553,7 @@ def test_an_admin_gate_that_cannot_be_resolved_reads_as_closed():
     assert _admin_gate_is_closed(_boom) is True
 
 
-def test_the_brokered_token_reads_as_no_admin_anywhere_not_only_on_require_admin_routes(seeded_app):
+def test_the_brokered_token_reads_as_no_admin_anywhere_not_only_on_require_admin_routes(seeded_app, chat_admin_reads_off):
     from app.api import sandbox_foundation as foundation
 
     client = seeded_app["client"]
@@ -642,13 +586,13 @@ def test_the_admin_closure_is_subject_scoped_and_ends_with_the_request(seeded_ap
 
 
 def test_a_token_without_the_claim_leaves_the_admin_gate_open(seeded_app):
-    from app.middleware.admin_gate_closed import _closed_subject
+    from app.middleware.admin_gate_closed import closed_subject_of
 
-    assert _closed_subject(seeded_app["admin_token"]) is None
-    assert _closed_subject("not-a-jwt") is None
+    assert closed_subject_of(seeded_app["admin_token"]) is None
+    assert closed_subject_of("not-a-jwt") is None
 
 
-def test_the_bearer_scheme_is_read_the_same_way_by_the_gate_and_by_authentication(seeded_app):
+def test_the_bearer_scheme_is_read_the_same_way_by_the_gate_and_by_authentication(seeded_app, chat_admin_reads_off):
     from app.api import sandbox_foundation as foundation
 
     client = seeded_app["client"]
@@ -661,41 +605,181 @@ def test_the_bearer_scheme_is_read_the_same_way_by_the_gate_and_by_authenticatio
 
 
 @pytest.fixture
-def kai_enabled(monkeypatch):
-    monkeypatch.setenv("KAI_HOST_JWT_SECRET", "k" * 48)
-    monkeypatch.setenv("KAI_HOST_JWT_ISSUER", "agnes-test")
-    monkeypatch.setenv("KAI_HOST_JWT_AUDIENCE", "kai-agent-test")
-    monkeypatch.setenv("KAI_TENANT_ID", "tenant-test")
-    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "1")
+def chat_admin_reads_off(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_broker_admin_reads" else real(name))
 
 
-def test_a_foundation_ticket_cannot_reach_the_kai_surface(seeded_app, kai_enabled):
-    session_id = _native_session()
-    headers = _ticket(session_id, "foundation_mcp")
-    refused = seeded_app["client"].post("/api/kai/mcp", headers=headers, content=b"{}")
-    assert refused.status_code == 401
-    assert refused.json()["detail"] == "ticket_scope_mismatch"
-    for path in ("/api/kai/tickets", "/api/kai/workspace"):
-        method = seeded_app["client"].post if path.endswith("tickets") else seeded_app["client"].get
-        assert method(path, headers=headers).status_code in (401, 403)
+def _chat_bearer(email: str, agent_id: str | None = None) -> dict:
+    from app.api import sandbox_foundation as foundation
+
+    token = foundation._mint_mcp_access_token(_native_session(email, agent_id=agent_id), native_sandbox=True)
+    return {"Authorization": f"Bearer {token}"}
 
 
-def test_the_kai_tool_ticket_cannot_open_the_foundation_route(seeded_app, kai_enabled):
-    from app.api import kai as kai_mod
+def test_switch_off_an_admin_chat_says_the_person_is_admin_and_the_chat_acts_without_admin_rights(seeded_app, chat_admin_reads_off):
+    client = seeded_app["client"]
+    auth = _chat_bearer("admin@test.com")
+    me = client.get("/api/me", headers=auth).json()
+    assert (me["is_admin"], me["person_is_admin"]) == (False, True)
+    refused = client.get("/api/admin/server-config", headers=auth)
+    assert refused.status_code == 403
+    assert refused.json()["detail"].startswith("Admin access required.")
+    assert "acts without your admin rights" in refused.json()["detail"]
 
-    assert kai_mod._EGRESS_SCOPES["mcp"] == "kai_mcp"
-    assert "foundation_mcp" not in kai_mod._EGRESS_SCOPES.values()
+    analyst = client.get("/api/me", headers=_chat_bearer("analyst@test.com")).json()
+    assert (analyst["is_admin"], analyst["person_is_admin"]) == (False, False)
 
 
-def test_kai_and_native_tokens_for_one_session_never_share_a_cache_entry(seeded_app):
-    from app.api import kai as kai_mod
+def test_switch_off_a_feature_refusal_in_an_admin_chat_names_the_chat_not_the_account(seeded_app):
+    from app.api.data_apps import _AUTHORING_RESOURCE_ID
+    from app.auth.access import access_denied_detail
+    from app.auth.admin_gate import close_for_request, reset_for_request
+    from app.resource_types import ResourceType
+    from src.repositories import users_repo
 
-    kai_mod._mcp_token_cache.clear()
-    session_id = _native_session()
-    native = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
-    kai = kai_mod._mint_mcp_access_token(session_id)
-    assert native != kai
-    assert verify_token(kai).get("admin_gate_closed") is None
-    assert verify_token(kai)["scope"] == "mcp-oauth"
-    assert verify_token(native)["admin_gate_closed"] is True
-    assert kai_mod._mint_mcp_access_token(session_id, native_sandbox=True) != kai
+    def detail_for(email: str) -> str:
+        token = close_for_request(users_repo().get_by_email(email)["id"])
+        try:
+            return access_denied_detail(ResourceType.DATA_APP_AUTHORING, _AUTHORING_RESOURCE_ID)
+        finally:
+            reset_for_request(token)
+
+    assert "acts without your admin rights" in detail_for("admin@test.com")
+    assert "not enabled for your account" in detail_for("analyst@test.com")
+    assert "not enabled for your account" in access_denied_detail(
+        ResourceType.DATA_APP_AUTHORING, _AUTHORING_RESOURCE_ID
+    )
+
+
+def test_switch_on_an_admins_own_web_chat_reads_with_admin_rights_and_still_writes_without(
+    seeded_app
+):
+    client = seeded_app["client"]
+    auth = _chat_bearer("admin@test.com")
+    me = client.get("/api/me", headers=auth).json()
+    assert (me["is_admin"], me["person_is_admin"]) == (True, True)
+    assert client.get("/api/me/effective-access", headers=auth).json()["is_admin"] is True
+    assert client.get("/api/admin/server-config", headers=auth).status_code == 200
+    write = client.post("/api/admin/server-config", headers=auth, json={})
+    assert write.status_code == 403
+    assert "acts without your admin rights" in write.json()["detail"]
+
+
+def test_switch_on_the_sandbox_cli_and_the_tools_agree(seeded_app):
+    session_id = _native_session("admin@test.com")
+    replayed = seeded_app["client"].post(
+        "/api/broker/agnes-api", headers=_ticket(session_id, "main"), json={"method": "GET", "path": "/api/me"}
+    )
+    assert replayed.status_code == 200
+    assert replayed.json()["is_admin"] is True
+
+
+def test_switch_on_a_non_admin_chat_is_unchanged(seeded_app):
+    client = seeded_app["client"]
+    auth = _chat_bearer("analyst@test.com")
+    me = client.get("/api/me", headers=auth).json()
+    assert (me["is_admin"], me["person_is_admin"]) == (False, False)
+    assert client.get("/api/admin/server-config", headers=auth).status_code == 403
+
+
+def test_switch_on_an_admins_scoped_agent_session_stays_restricted(seeded_app):
+    from src.repositories import users_repo
+
+    admin_id = users_repo().get_by_email("admin@test.com")["id"]
+    agent_id = _make_agent(admin_id, tables_mode="selected")
+    auth = _chat_bearer("admin@test.com", agent_id=agent_id)
+    assert seeded_app["client"].get("/api/me", headers=auth).json()["is_admin"] is False
+    assert seeded_app["client"].get("/api/admin/server-config", headers=auth).status_code == 403
+
+
+def _fake_session(**overrides):
+    from types import SimpleNamespace
+
+    fields = dict(
+        user_email="admin@test.com",
+        surface=Surface.WEB,
+        is_co_session=False,
+        channel_thread_id=None,
+        delegated_from=None,
+        delegation_depth=0,
+        profile=None,
+        agent_id=None,
+    )
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
+
+
+@pytest.mark.parametrize(
+    "overrides,expected",
+    [
+        ({}, True),
+        ({"is_co_session": True}, False),
+        ({"channel_thread_id": "thread-1"}, False),
+        ({"delegated_from": "parent-1"}, False),
+        ({"delegation_depth": 1}, False),
+        ({"surface": Surface.SLACK_DM}, False),
+        ({"surface": Surface.API}, False),
+        ({"user_email": "analyst@test.com"}, False),
+    ],
+)
+def test_only_the_persons_own_single_person_web_chat_is_in_scope(seeded_app, monkeypatch, overrides, expected):
+    import src.repositories as repositories
+    from app.auth.admin_gate import is_own_web_chat
+    from src.repositories import users_repo
+
+    session = _fake_session(**overrides)
+    monkeypatch.setattr(
+        repositories, "chat_session_repo", lambda: type("R", (), {"get_session": staticmethod(lambda _s: session)})()
+    )
+    admin_id = users_repo().get_by_email("admin@test.com")["id"]
+    assert is_own_web_chat("s1", admin_id) is expected
+
+
+def test_the_opening_needs_a_read_a_chat_identity_token_and_the_switch(monkeypatch):
+    import app.auth.admin_gate as admin_gate
+    from app import switches
+
+    monkeypatch.setattr(admin_gate, "is_own_web_chat", lambda _s, _u: True)
+    chat = {"admin_gate_closed": True, "scope": "chat", "typ": "session", "chat_session_id": "s1", "sub": "admin1"}
+    real = switches.switch_value
+    assert admin_gate.chat_admin_reads_open(chat, "GET") is True
+    assert admin_gate.chat_admin_reads_open(chat, "HEAD") is True
+    for method in ("POST", "PUT", "PATCH", "DELETE", ""):
+        assert admin_gate.chat_admin_reads_open(chat, method) is False
+    assert admin_gate.chat_admin_reads_open({**chat, "scope": "mcp-oauth"}, "GET") is False
+    assert admin_gate.chat_admin_reads_open({**chat, "typ": "agent_session"}, "GET") is False
+    assert admin_gate.chat_admin_reads_open({**chat, "typ": "co_session"}, "GET") is False
+    assert admin_gate.chat_admin_reads_open({k: v for k, v in chat.items() if k != "chat_session_id"}, "GET") is False
+    assert admin_gate.chat_admin_reads_open({**chat, "admin_gate_closed": False}, "GET") is False
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_broker_admin_reads" else real(name))
+    assert admin_gate.chat_admin_reads_open(chat, "GET") is False
+
+
+def test_switch_on_an_admins_own_chat_lists_and_runs_admin_read_tools_but_no_admin_write_tool(
+    live_foundation_stack
+):
+    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, TOOL_DOCS
+
+    with live_foundation_stack["client"] as client:
+        headers = _ticket(_native_session("admin@test.com"), "foundation_mcp")
+        tools = _rpc_result(_rpc(client, headers, "tools/list"))["result"]["tools"]
+        listed_admin = {t["name"] for t in tools} & set(ADMIN_TOOL_NAMES)
+        read_only = {t["name"] for t in tools if (t.get("annotations") or {}).get("readOnlyHint") is True}
+        assert "admin_config_surface" in listed_admin
+        assert listed_admin <= read_only
+        called = _rpc_result(
+            _rpc(client, headers, "tools/call", {"name": "admin_config_surface", "arguments": {}}, rpc_id=2),
+        )
+        assert called["result"].get("isError") is not True
+        write = sorted((set(ADMIN_TOOL_NAMES) & set(TOOL_DOCS)) - read_only - {t["name"] for t in tools})[0]
+        docs = {
+            name: _rpc_result(
+                _rpc(client, headers, "tools/call", {"name": "tool_docs", "arguments": {"tool_name": name}}, rpc_id=3)
+            )["result"].get("isError")
+            is True
+            for name in ("admin_config_surface", write)
+        }
+        assert docs == {"admin_config_surface": False, write: True}

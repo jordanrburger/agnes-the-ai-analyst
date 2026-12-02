@@ -1,0 +1,32 @@
+template:
+  title: Month-end close status
+  department: Finance
+  summary: On the first working days of the month, reads the open reconciliation items, writes a close status page and tells the team where it stands.
+definition:
+  workflow: month-end-close-status
+  goal: "During the close the finance team always has an up-to-date page of what is still open and who owns it"
+  trigger: {schedule: "cron 0 9 1-5 * *"}
+  bindings:
+    analyst: {agent: your-finance-analyst}
+    status_page: {artifact: "your-close-status-artifact-id"}
+    channel: {slack_channel: "#your-finance-channel"}
+    slack: {connection: "your-slack-connection"}
+  budget: {usd: 1}
+  do:
+    - open_items:
+        call: agnes.query
+        input: {sql: "SELECT account, owner, amount, status FROM your_reconciliation_table WHERE status <> 'done' ORDER BY amount DESC LIMIT 200"}
+    - status:
+        agent: $bindings.analyst
+        task: "Write a Markdown close status: a table of open items by owner, the three largest risks, and what is done. Use only the rows given."
+        input: {items: $open_items.output.rows}
+        output_schema: {markdown: string, headline: string}
+        budget: {usd: 0.5, tokens: 50000, minutes: 5}
+    - publish:
+        call: artifact.update
+        input: {artifact: $bindings.status_page, markdown: $status.output.markdown}
+        approval: none
+    - tell:
+        call: slack.post_message
+        input: {channel: $bindings.channel, text: "Close status updated: $status.output.headline"}
+        approval: none

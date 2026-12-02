@@ -24,6 +24,8 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
+from src.artifacts.link_words import normalize
+
 #: An id or share id: ``secrets.token_urlsafe`` output (and nothing that
 #: could smuggle a path segment or a query into an API URL).
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -49,6 +51,11 @@ def parse_artifact_ref(ref: str) -> tuple[str, str]:
     if parts.scheme not in ("http", "https"):
         raise ArtifactRefError(f"{raw!r} is not an http(s) link")
     segments = [s for s in parts.path.split("/") if s]
+    if len(segments) == 2 and segments[0] == "a":
+        words = normalize(segments[1])
+        if words is None:
+            raise ArtifactRefError(f"{raw!r} is not a readable artifact link")
+        return "words", words
     # A reader link: /p/<share_id>[/...]. The reader host also answers under
     # an internal prefix (/_pub/p/...), so look for the `p` segment rather
     # than requiring it first.
@@ -63,9 +70,26 @@ def parse_artifact_ref(ref: str) -> tuple[str, str]:
     ):
         return "id", segments[1]
     raise ArtifactRefError(
-        f"{raw!r} is not an artifact link — expected https://<reader host>/p/<share_id> "
-        "or https://<agnes>/artifacts/<id>"
+        f"{raw!r} is not an artifact link — expected https://<agnes>/a/<four-words>, "
+        "https://<reader host>/p/<share_id> or https://<agnes>/artifacts/<id>"
     )
 
 
-__all__ = ["ArtifactRefError", "parse_artifact_ref"]
+def parse_argument_ref(ref: str) -> tuple[str, str]:
+    """:func:`parse_artifact_ref` for an artifact argument; bare link words are ``words``."""
+    kind, token = parse_artifact_ref(ref)
+    if kind == "bare":
+        words = normalize(token)
+        if words is not None:
+            return "words", words
+    return kind, token
+
+
+def link_origin(ref: str) -> str:
+    parts = urlsplit((ref or "").strip())
+    if not parts.scheme or not parts.netloc:
+        return ""
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+
+
+__all__ = ["ArtifactRefError", "link_origin", "parse_argument_ref", "parse_artifact_ref"]

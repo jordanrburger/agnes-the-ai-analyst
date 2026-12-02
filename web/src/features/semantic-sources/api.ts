@@ -3,6 +3,8 @@ import { unwrap } from '../../api/errors'
 import type {
   CreateSemanticSourceRequest,
   SemanticSource,
+  SemanticPreviewRequest,
+  SemanticSourcePreview,
   SemanticSourceSyncReport,
   UpdateSemanticSourceRequest,
 } from './types'
@@ -38,6 +40,8 @@ export function semanticSourcesApi(api: ApiClient) {
           params: { path: { source_id } },
         }),
       ),
+    preview: (body: SemanticPreviewRequest): Promise<SemanticSourcePreview> =>
+      unwrap(api.POST('/api/admin/semantic-sources/preview', { body })),
     sync: (source_id: string): Promise<SemanticSourceSyncReport> =>
       unwrap(
         api.POST('/api/admin/semantic-sources/{source_id}/sync', {

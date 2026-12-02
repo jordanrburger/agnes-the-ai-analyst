@@ -74,7 +74,8 @@ def harness(seeded_app):
 
     def _client_factory(*args, **kwargs):
         kwargs.setdefault("transport", httpx.ASGITransport(app=app))
-        kwargs.setdefault("event_hooks", {"request": [_record]})
+        hooks = kwargs.setdefault("event_hooks", {})
+        hooks["request"] = [*hooks.get("request", []), _record]
         return real_client(*args, **kwargs)
 
     mcp = MCPServer("test")

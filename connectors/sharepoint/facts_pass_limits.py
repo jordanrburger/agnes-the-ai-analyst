@@ -12,6 +12,7 @@ from connectors.sharepoint.document_dates import now_iso as _now_iso
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_DOCUMENTS_PER_PASS = 1000
+DEFAULT_DAILY_SPEND_CAP_USD = 50.0
 FACTS_SPEND_PURPOSES = ("facts_extraction", "facts_retry", "facts_batch", "facts_second_pass")
 FACTS_COST_HISTORY_DAYS = 30
 _SPEND_CHECK_INTERVAL_S = 5.0
@@ -37,22 +38,50 @@ def _utc_day_start(now: datetime) -> datetime:
     return now.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def facts_spend_cap_state() -> Dict[str, Any]:
+def _off_state(message: str) -> Dict[str, Any]:
+    return {
+        "status": "off",
+        "cap_usd": None,
+        "spent_usd": None,
+        "resets_at": None,
+        "blocks_extraction": False,
+        "message": message,
+    }
+
+
+_spend_reading: Optional[Tuple[float, str, float]] = None
+
+
+def _spent_today(now: datetime, *, cached: bool) -> float:
+    global _spend_reading
+    from src.repositories import llm_calls_repo
+
+    day = _utc_day_start(now).isoformat()
+    reading = _spend_reading
+    if cached and reading is not None and reading[1] == day and time.monotonic() - reading[0] < _SPEND_CHECK_INTERVAL_S:
+        return reading[2]
+    spent = llm_calls_repo().cost_usd_since(
+        workload="extraction", purposes=FACTS_SPEND_PURPOSES, since=_utc_day_start(now)
+    )
+    _spend_reading = (time.monotonic(), day, spent)
+    return spent
+
+
+def facts_spend_cap_state(*, cached: bool = False) -> Dict[str, Any]:
     from app.instance_config import get_value
     from app.switches import switch_value
 
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return _off_state(
+            "The daily spend cap needs the Postgres app-state backend. Extraction spending is not capped."
+        )
     if not switch_value("extraction_facts_spend_cap"):
-        return {
-            "status": "off",
-            "cap_usd": None,
-            "spent_usd": None,
-            "resets_at": None,
-            "blocks_extraction": False,
-            "message": "The daily spend cap is off. Extraction spending is not capped.",
-        }
+        return _off_state("The daily spend cap is off. Extraction spending is not capped.")
     raw = get_value("extraction", "facts", "daily_spend_cap_usd", default=None)
     try:
-        cap = float(raw) if raw is not None and raw != "" else 0.0
+        cap = float(raw) if raw is not None and raw != "" else DEFAULT_DAILY_SPEND_CAP_USD
     except (TypeError, ValueError):
         cap = math.nan
     if not math.isfinite(cap) or cap < 0:
@@ -79,11 +108,7 @@ def facts_spend_cap_state() -> Dict[str, Any]:
     now = datetime.now(timezone.utc)
     resets_at = (_utc_day_start(now) + timedelta(days=1)).isoformat()
     try:
-        from src.repositories import llm_calls_repo
-
-        spent = llm_calls_repo().cost_usd_since(
-            workload="extraction", purposes=FACTS_SPEND_PURPOSES, since=_utc_day_start(now)
-        )
+        spent = _spent_today(now, cached=cached)
     except Exception as exc:  # noqa: BLE001 - any failure to read the ledger stops spending
         logger.warning("facts extraction: could not read today's spend (%s) — stopping", type(exc).__name__)
         return {

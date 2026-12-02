@@ -35,7 +35,7 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
-from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal
 from app.resource_types import ResourceType
 
 
@@ -45,15 +45,6 @@ def _agent_principal(**intersection) -> AgentPrincipal:
         agent_id="agent-1",
         owner_user_id="owner-1",
         owner_email="owner@example.com",
-        intersection={k: frozenset(v) for k, v in intersection.items()},
-    )
-
-
-def _session_principal(**intersection) -> SessionPrincipal:
-    return SessionPrincipal(
-        session_id="chat_co_seam",
-        participant_user_ids=["u1", "u2"],
-        participant_emails=["a@example.com", "b@example.com"],
         intersection={k: frozenset(v) for k, v in intersection.items()},
     )
 
@@ -116,17 +107,14 @@ def test_deny_principal_denies_agent_principal():
     with pytest.raises(HTTPException) as exc:
         deny_principal(_agent_principal())
     assert exc.value.status_code == 403
-    # co-session behaviour unchanged
-    with pytest.raises(HTTPException):
-        deny_principal(_session_principal())
     assert deny_principal({"id": "u1"}) is None
 
 
 def test_stack_management_rejects_agent_principal():
-    from app.api.stack import _reject_co_session
+    from app.api.stack import _reject_principal
 
     with pytest.raises(HTTPException) as exc:
-        _reject_co_session(_agent_principal())
+        _reject_principal(_agent_principal())
     assert exc.value.status_code == 403
 
 
@@ -169,11 +157,14 @@ def test_get_accessible_tables_never_returns_all_for_agent_principal():
 
 
 def test_get_accessible_tables_returns_intersection_for_agent_principal():
-    from connectors.internal.access import INTERNAL_TABLES, is_switch_gated
+    from connectors.internal.access import INTERNAL_TABLES, is_people_table, is_switch_gated
     from src.rbac import can_access_table, get_accessible_tables
 
-    per_user = {t.registry_id for t in INTERNAL_TABLES if not is_switch_gated(t.registry_id)}
-    aggregate = {t.registry_id for t in INTERNAL_TABLES if is_switch_gated(t.registry_id)}
+    withheld = {
+        t.registry_id for t in INTERNAL_TABLES if is_switch_gated(t.registry_id) or is_people_table(t.registry_id)
+    }
+    per_user = {t.registry_id for t in INTERNAL_TABLES} - withheld
+    aggregate = withheld
     principal = _agent_principal(table={"t1"} | aggregate)
     result = get_accessible_tables(principal)
     assert "t1" in result
@@ -357,7 +348,6 @@ def test_marketplace_serve_path_does_not_crash_on_principal(marketplace_stub):
     p = _agent_principal(marketplace_plugin={"mk/p1"})
 
     assert resolve_user_groups(None, p) == []
-    assert resolve_user_groups(None, _session_principal()) == []
 
     info = packager.build_info(None, p)
     # Diagnostic identity is the owner; authority still came from the
@@ -366,11 +356,6 @@ def test_marketplace_serve_path_does_not_crash_on_principal(marketplace_stub):
     assert info["email"] == "owner@example.com"
     assert info["groups"] == []
     assert [e["original_name"] for e in info["plugins"]] == ["p1"]
-
-    # A co-session names no single participant.
-    co_info = packager.build_info(None, _session_principal())
-    assert co_info["user_id"] is None
-    assert co_info["email"] is None
 
 
 def test_marketplace_agent_cannot_exceed_owner_served_set(marketplace_stub):

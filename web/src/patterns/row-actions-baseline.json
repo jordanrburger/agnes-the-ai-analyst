@@ -4,7 +4,6 @@
     "features/admin-user-detail/sections.tsx",
     "features/library-classic/DraftsGroup.tsx",
     "features/library/DraftsGroup.tsx",
-    "features/mcp-source-detail/sections.tsx",
     "features/metrics/useCertificationQueue.tsx",
     "features/store-submission-detail/sections.tsx",
     "features/wallet/access/AccessPanel.tsx",

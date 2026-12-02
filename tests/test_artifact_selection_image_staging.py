@@ -7,7 +7,7 @@ import pytest
 
 from app.chat import artifact_selection_images as staging_mod
 from app.chat.artifact_selection_images import SelectionImageStaging
-from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager, link_session_uploads, session_dir_for
+from app.chat.workdir import WorkdirManager, link_session_uploads, session_dir_for
 
 EMAIL = "reader@example.com"
 CHAT = "chat_0123abcd"
@@ -174,17 +174,6 @@ def test_stage_writes_scopes_and_names_each_image(tmp_path, uploads):
     assert staging.names == [p.split("/", 1)[1] for p in paths]
 
 
-def test_the_engine_provider_ships_a_staged_image_on_the_next_turn(tmp_path, uploads):
-    from app.chat.sandbox_uploads import pending_turn_uploads, visible_upload_names
-    from app.chat.workdir import user_uploads_dir
-
-    paths = SelectionImageStaging(EMAIL, CHAT).stage([PNG])
-    ship, too_big = pending_turn_uploads(user_uploads_dir(EMAIL), {}, visible_names=visible_upload_names(EMAIL, CHAT))
-    assert [e.name for e in ship] == [paths[0].split("/", 1)[1]] and too_big == []
-    other = pending_turn_uploads(user_uploads_dir(EMAIL), {}, visible_names=visible_upload_names(EMAIL, "chat_other"))
-    assert other == ([], [])
-
-
 def test_a_running_docker_session_sees_a_staged_image_at_once(tmp_path, uploads):
     sdir = _manager(tmp_path).prepare_session_dir(EMAIL, CHAT)
     paths = SelectionImageStaging(EMAIL, CHAT).stage([PNG])
@@ -205,7 +194,7 @@ def test_an_exposure_failure_takes_every_copy_back_and_reports_the_images_failed
     assert staging.stage([PNG, PNG + b"2"]) == [None, None]
     assert uploads.rows == {}
     assert [p.name for p in _workspace_uploads(tmp_path).iterdir()] == []
-    assert [p.name for p in (sdir / "uploads").iterdir()] == [UPLOADS_SYNC_MARKER]
+    assert [p.name for p in (sdir / "uploads").iterdir()] == []
     assert staging.names == []
 
 
@@ -246,7 +235,7 @@ def test_close_discards_what_was_staged_unless_kept(tmp_path, uploads):
     dropped.close()
     assert uploads.rows == {}
     assert list(_workspace_uploads(tmp_path).iterdir()) == []
-    assert [p.name for p in (sdir / "uploads").iterdir()] == [UPLOADS_SYNC_MARKER]
+    assert [p.name for p in (sdir / "uploads").iterdir()] == []
     dropped.close()
 
     kept = SelectionImageStaging(EMAIL, CHAT)

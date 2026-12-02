@@ -33,7 +33,7 @@ def test_blocked_keyword_carries_keyword_in_details():
         assert exc.error_type == "query_error", exc.error_type
         assert exc.details, "blocked_keyword raise must populate details"
         assert "blocked_keyword" in exc.details
-        assert exc.details["blocked_keyword"] == "drop "
+        assert exc.details["blocked_keyword"] == "drop"
     else:
         raise AssertionError("expected RemoteQueryError")
 

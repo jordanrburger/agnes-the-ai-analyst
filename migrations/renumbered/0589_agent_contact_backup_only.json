@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0586_session_analysis_snapshots"
+  ],
+  "stamp": "0590_agent_contact_backup_only"
+}

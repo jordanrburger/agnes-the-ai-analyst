@@ -82,7 +82,6 @@ _VERBS = frozenset(
 _VERB_PATH_ALLOWLIST = frozenset(
     {
         "/api/admin/product-events/export",
-        "/api/v1/agent-exchanges/send",
         "/api/v1/computers/{computer_id}/reset",
         "/api/artifacts/{artifact_id}/sheet/import",
         "/api/artifacts/{artifact_id}/sheet/reset",
@@ -99,6 +98,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/admin/session-analysis/run",
         # State transitions on governance resources
         "/api/metric-approvals/{metric_id}/revoke",
+        "/api/admin/artifact-data-approvals/{approval_id}/revoke",
         "/api/certified-queries/{query_id}/certification/revoke",
         # Memory-domain suggestion lifecycle — pending → approved/rejected
         # state-machine. Approve also creates the real memory_domains row as
@@ -166,6 +166,8 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/artifacts/{artifact_id}/data/refresh",
         # Cache warmup — manual trigger (idempotent fire-and-forget)
         "/api/admin/cache-warmup/run",
+        "/api/admin/directory/sync/run",
+        "/api/certified-queries/{query_id}/run",
         # Registry rebuild — fire-and-forget; rebuilds the extract + master
         # views once. Companion to register-table's defer_rebuild (bulk onboarding).
         "/api/admin/registry/rebuild",
@@ -259,6 +261,11 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # call retries. An admin has to see WHICH, and a bodyless 204 cannot
         # say. response_model=SubscriptionTeardownResult.
         "/api/admin/sharepoint/connections/{connection_id}/subscriptions",
+        "/api/admin/directory/sources/{source}",
+        "/api/sharepoint/connections/{connection_id}/sites",
+        "/api/admin/directory/people/{person}/edits/{field}",
+        "/api/admin/directory/people/{person}/link",
+        "/api/admin/directory/people/{person}/aliases/{email}",
         # Library membership remove returns the row's authoritative,
         # post-removal `access` block (spec §5.2: "never the request's own
         # optimistic guess") — the same reason `agnes library remove` prints
@@ -266,6 +273,7 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # 204 cannot report that.
         "/api/library/{kind}/{item_id}/membership",
         "/api/upload/sessions/{filename}",
+        "/api/directory/me/capabilities/{capability_id}",
     }
 )
 
@@ -309,6 +317,10 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # resource id a client would GET back) since before this rule
         # existed. GET on the same path lists the caller's own uploads.
         "/api/chat/uploads",
+        "/api/chat/{chat_id}/question-offer",
+        "/api/data-apps/{slug}/ui-commands",
+        "/api/v1/agent-flags",
+        "/api/chat/{chat_id}/decision-offer",
         "/api/admin/semantic-coverage/drafter-access",
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",
@@ -440,6 +452,9 @@ _PUBLIC_ADMIN_MUTATING: frozenset[str] = frozenset(
 )
 
 
+_RESOURCE_GRANT_GATED_ADMIN_PATHS: frozenset[str] = frozenset({"/api/admin/data-packages/access-requests/decision"})
+
+
 def test_admin_endpoints_all_require_admin(shared_app):
     from fastapi.routing import APIRoute
 
@@ -473,6 +488,8 @@ def test_admin_endpoints_all_require_admin(shared_app):
         if not route.path.startswith("/api/admin/"):
             continue
         if route.path in _PUBLIC_ADMIN_MUTATING and route.methods.isdisjoint({"GET", "HEAD", "OPTIONS"}):
+            continue
+        if route.path in _RESOURCE_GRANT_GATED_ADMIN_PATHS:
             continue
         gates = _ADMIN_GATES + _READ_ONLY_GATES if route.methods <= {"GET", "HEAD"} else _ADMIN_GATES
         if not _has_require_admin(route.dependant, gates):

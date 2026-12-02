@@ -21,21 +21,18 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import datetime
 
 from connectors.internal.access import (
     INTERNAL_TABLES,
     SHARED_USAGE_TABLE_IDS,
     InternalTable,
-    is_aggregate_table,
     is_switch_gated,
 )
-from src.grant_sources import SYSTEM_SEED
 from src.repositories import (
     data_packages_repo,
-    resource_grants_repo,
     table_registry_repo,
     use_pg,
-    user_groups_repo,
 )
 
 logger = logging.getLogger(__name__)
@@ -62,6 +59,7 @@ PG_ONLY_INTERNAL_TABLE_IDS: frozenset[str] = frozenset(
         "agnes_llm_calls",
         "agnes_issues",
         "agnes_issue_comments",
+        "agnes_absences",
     }
 )
 
@@ -87,7 +85,12 @@ USAGE_PACKAGE_LONG_DESCRIPTION = (
     "Self-service usage analytics over your own Agnes activity, plus (admins "
     "only) the extraction pipelines' own operational history. Nine tables: "
     "`agnes_sessions` (one row per Claude Code or chat session — activity "
-    "counters plus summed input/output/cache tokens), `agnes_turns` (one row "
+    "counters plus summed input/output/cache tokens; a session's tokens sit "
+    "on its row whatever the date window, so on Postgres-backed instances "
+    "total a date window by summing `agnes_turns` by `occurred_at`, and take "
+    "a session from its row instead when its turns do not add up to its row "
+    "or one of them has no `occurred_at`), "
+    "`agnes_turns` (one row "
     "per assistant turn with exact token usage incl. prompt cache; "
     "Postgres-backed instances only), `agnes_telemetry` (one row per "
     "tool/skill/sub-agent/MCP event), `agnes_audit` (server-side audit "
@@ -146,16 +149,10 @@ USAGE_PACKAGE_EXAMPLE_QUESTIONS = [
 ]
 USAGE_PACKAGE_TAGS = ["usage", "tokens", "telemetry", "audit", "extraction", "facts", "issues"]
 
-OPS_PACKAGE_SLUG = "agnes-ops"
+PEOPLE_PACKAGE_SLUG = "agnes-people"
+PEOPLE_TABLE_IDS: frozenset[str] = frozenset({"agnes_absences"})
 
-MAINTAINER_GROUP = "Maintainer"
-MAINTAINER_GROUP_DESCRIPTION = (
-    "System: people who operate this instance. Holds the agnes-ops package of aggregate "
-    "operating numbers and nothing else; add members from Access."
-)
-SEED_ACTOR = "system:seed"
-
-SYSTEM_PACKAGE_SLUGS = (USAGE_PACKAGE_SLUG, OPS_PACKAGE_SLUG)
+SYSTEM_PACKAGE_SLUGS = (USAGE_PACKAGE_SLUG, PEOPLE_PACKAGE_SLUG)
 
 
 @dataclass(frozen=True)
@@ -168,6 +165,7 @@ class _PackageSpec:
     when_not_to_use: list[str]
     example_questions: list[str]
     tags: list[str]
+    grant_everyone: bool = False
 
 
 USAGE_PACKAGE = _PackageSpec(
@@ -181,61 +179,32 @@ USAGE_PACKAGE = _PackageSpec(
     tags=USAGE_PACKAGE_TAGS,
 )
 
-OPS_PACKAGE = _PackageSpec(
-    slug=OPS_PACKAGE_SLUG,
-    name="Agnes Ops",
-    description=(
-        "Instance-wide operating numbers for the people who run this Agnes: LLM spend and errors, "
-        "session outcomes, tool and action counts, extraction runs, issue counts, people counts, "
-        "analysed-conversation outcomes and the memory loop. Mostly daily totals, plus lists of the most recent "
-        "calls, sessions and failures with opaque ids; no account, e-mail, prompt or message column. "
-        "On a one-person instance they are that person's numbers. Granted to the Maintainer group; "
-        "admins can grant it to any other group."
-    ),
+PEOPLE_PACKAGE = _PackageSpec(
+    slug=PEOPLE_PACKAGE_SLUG,
+    name="Agnes People",
+    description="Who is away and when: every approved absence from the directory, as the People page shows it.",
     long_description=(
-        "Aggregate operating numbers over the whole instance, mostly one row per UTC day over the last 90 days "
-        "(analysed-conversation tables cover 30 days). Every table is named `agnes_ops_<name>`: "
-        "`llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, "
-        "`extraction_runs_daily`, `issues_daily`, `turn_outcomes_daily` and `users_summary` are totals; `llm_errors_recent`, "
-        "`llm_error_links_recent`, `llm_calls_recent`, `turn_outcomes_recent`, `audit_errors_recent` and "
-        "`sessions_recent` list the most recent calls, failures, chat turns and sessions with their opaque call, "
-        "turn, session, trace and correlation ids; `facets_daily`, "
-        "`facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment` and `facets_by_source` count "
-        "analysed conversations; `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent` "
-        "and `memory_checks_active` describe corporate memory without its text; `memory_jobs_daily`, "
-        "`memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, "
-        "`memory_capture_status_daily`, `memory_delivered_daily` and `memory_health` are the memory loop's health. "
-        "They carry no account id, e-mail, prompt, message, title, body or query-text column; text labels pass a "
-        "short identifier-like filter, and on a one-person instance they are that person's numbers. They are not "
-        'scoped to the caller. All tables are server-side only: query them with `agnes query "SELECT …"`; '
-        "they never appear in `agnes pull`."
+        "Live, read-only tables over Agnes's own directory. `agnes_absences` lists each approved absence with "
+        "the person's email and name, the first and last day and the half-day flags. Rows are read from the "
+        "directory on every query, so there is nothing to refresh. People hidden from the People page or "
+        "departed are left out, and the table is empty while the People section is switched off. Agnes "
+        "grants this package to Everyone when it creates it; narrow it on the Access page if you need to."
     ),
     when_to_use=[
-        "Checking an instance's LLM spend, error rate and latency by day, model or workload",
-        "Seeing how many sessions, tool calls and MCP calls ran, and how many failed",
-        "Counting active people, new accounts and people who pulled data recently",
-        "Watching extraction run outcomes and the issue-report backlog without opening any report",
+        "Listing everyone who is away in a date range, for example to fill a shared calendar.",
+        "Checking who is out before planning a meeting or a release.",
     ],
     when_not_to_use=[
-        "Anything about one person, session, conversation or document — these tables hold no such row",
-        "Your own usage — use the agnes-usage package, which is scoped to you",
-        "History beyond 90 days — each table holds the last 90 UTC days only",
+        "Reasons, notes or leave balances: the directory does not keep them.",
+        "Org structure or reporting lines: use the directory tools.",
     ],
     example_questions=[
-        "How much did LLM calls cost per day over the last 30 days, by model?",
-        "Which workload has the highest error rate this week?",
-        "How many distinct people were active each day this month?",
-        "Which MCP tools error most often?",
-        "How many extraction runs failed this week?",
+        "Who is away next week?",
+        "List every absence in December with names and dates.",
     ],
-    tags=["ops", "usage", "spend", "errors", "aggregate"],
+    tags=["people", "absences", "directory"],
+    grant_everyone=True,
 )
-
-
-def maintainer_ops_enabled() -> bool:
-    from app.switches import switch_value
-
-    return use_pg() and bool(switch_value("maintainer_ops"))
 
 
 def usage_visible_to_everyone() -> bool:
@@ -245,8 +214,6 @@ def usage_visible_to_everyone() -> bool:
 
 
 def _served_by_backend(table_id: str) -> bool:
-    if is_aggregate_table(table_id):
-        return maintainer_ops_enabled()
     return table_id not in PG_ONLY_INTERNAL_TABLE_IDS or use_pg()
 
 
@@ -312,7 +279,8 @@ def ensure_internal_tables_registered() -> set[str]:
         # refresh (it even resets `registered_at`). "Did the row exist?" is
         # the only durable first-seen signal available without new schema.
         try:
-            existed = repo.get(table.registry_id) is not None
+            prior = repo.get(table.registry_id)
+            existed = prior is not None
         except Exception:
             # Can't tell — assume it existed. Being wrong this way skips a
             # package member; being wrong the other way would re-add one an
@@ -322,6 +290,8 @@ def ensure_internal_tables_registered() -> set[str]:
                 table.registry_id,
             )
             existed = True
+            prior = None
+        stamp = (prior or {}).get("registered_at")
         try:
             repo.register(
                 id=table.registry_id,
@@ -341,6 +311,7 @@ def ensure_internal_tables_registered() -> set[str]:
                 query_mode="internal",
                 profile_after_sync=False,
                 registered_by="system_seed",
+                registered_at=stamp if isinstance(stamp, datetime) else None,
             )
         except Exception:
             # Logged but not fatal — startup must continue even if the
@@ -413,14 +384,10 @@ def ensure_internal_package_seeded(*, newly_registered: Collection[str] | None =
     """
     fresh = set(newly_registered or ())
     registrable = registrable_internal_tables()
-    _seed_package(USAGE_PACKAGE, tuple(t for t in registrable if not is_aggregate_table(t.registry_id)), fresh)
-    if not maintainer_ops_enabled():
-        return
-    ops_package_id = _seed_package(
-        OPS_PACKAGE, tuple(t for t in registrable if is_aggregate_table(t.registry_id)), fresh
-    )
-    if ops_package_id is not None:
-        _seed_maintainer_group(ops_package_id)
+    _seed_package(USAGE_PACKAGE, tuple(t for t in registrable if t.registry_id not in PEOPLE_TABLE_IDS), fresh)
+    people = tuple(t for t in registrable if t.registry_id in PEOPLE_TABLE_IDS)
+    if people:
+        _seed_package(PEOPLE_PACKAGE, people, fresh)
 
 
 def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: set[str]) -> str | None:
@@ -435,9 +402,11 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
             if pkg_id is None:
                 return None
             member_ids = [t.registry_id for t in tables]
+            created = True
         else:
             pkg_id = pkg["id"]
             member_ids = [t.registry_id for t in tables if t.registry_id in fresh]
+            created = False
         for table_id in member_ids:
             try:
                 repo.add_table(pkg_id, table_id, added_by="system_seed")
@@ -448,6 +417,8 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
                     table_id,
                     spec.slug,
                 )
+        if created and spec.grant_everyone:
+            _grant_everyone(pkg_id, spec.slug)
         return pkg_id
     except Exception:
         logger.exception(
@@ -457,40 +428,29 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
         return None
 
 
-def _seed_maintainer_group(ops_package_id: str) -> None:
-    from src.db_pg import get_engine
+def _grant_everyone(pkg_id: str, slug: str) -> None:
+    from app.resource_types import ResourceType
+    from src.grant_scopes import EVERYONE, carrier_group_id
+    from src.grant_sources import SYSTEM_PACKAGE_SEED
+    from src.repositories import resource_grants_repo
 
-    groups = user_groups_repo()
+    group_id = carrier_group_id()
+    if group_id is None:
+        logger.warning("ensure_internal_package_seeded: no Everyone group; '%s' is not granted to anyone", slug)
+        return
     try:
-        with get_engine().begin() as conn:
-            existing = groups.get_by_name(MAINTAINER_GROUP, conn=conn)
-            if existing is not None:
-                if not (existing.get("is_system") and existing.get("created_by") == SEED_ACTOR):
-                    logger.warning(
-                        "ensure_internal_package_seeded: a group named '%s' already exists and was not created by "
-                        "the seed; not granting it the '%s' package",
-                        MAINTAINER_GROUP,
-                        OPS_PACKAGE_SLUG,
-                    )
-                return
-            group_id = groups.create_if_absent(
-                MAINTAINER_GROUP, MAINTAINER_GROUP_DESCRIPTION, SEED_ACTOR, True, conn=conn
-            )
-            if group_id is None:
-                return
-            resource_grants_repo().create(
-                group_id=group_id,
-                resource_type="data_package",
-                resource_id=ops_package_id,
-                assigned_by=SEED_ACTOR,
-                requirement="required",
-                source=SYSTEM_SEED,
-                conn=conn,
-            )
+        resource_grants_repo().ensure_grant(
+            group_id=group_id,
+            resource_type=ResourceType.DATA_PACKAGE.value,
+            resource_id=pkg_id,
+            assigned_by="system_seed",
+            source=SYSTEM_PACKAGE_SEED,
+            scope=EVERYONE,
+        )
     except Exception:
         logger.exception(
-            "ensure_internal_package_seeded: seeding the '%s' group failed; the next boot retries",
-            MAINTAINER_GROUP,
+            "ensure_internal_package_seeded: could not grant '%s' to Everyone; grant it from /admin/access",
+            slug,
         )
 
 

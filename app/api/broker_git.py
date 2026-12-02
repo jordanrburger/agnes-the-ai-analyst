@@ -1,8 +1,7 @@
 """Git broker for agents — ``/api/broker/git/{host}/{owner}/{repo}/{path}``.
 
 §D of ``docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md``.
-A chat sandbox (native runner via its loopback relay's ``/git`` prefix, or the
-embedded kai engine via ``HOST_BROKER_GIT_URL``) reaches a git host over
+A chat sandbox (the native runner via its loopback relay's ``/git`` prefix) reaches a git host over
 smart-HTTP through this route, carrying only a broker ticket. The agent's own
 ``git`` credential (``agent_credentials``, kind ``git``, ref = host alias) is
 attached here, server-side, and never crosses into the sandbox.
@@ -15,12 +14,11 @@ Contract:
 - **Three paths only**: ``info/refs`` (GET, ``service=git-upload-pack`` or
   ``git-receive-pack``), ``git-upload-pack`` (POST), ``git-receive-pack``
   (POST). The dumb protocol, LFS and the REST API are not reachable.
-- **``.git`` is optional** on the repository segment: the kai engine's
+- **``.git`` is optional** on the repository segment: the sandbox's
   ``insteadOf`` rewrite turns ``https://github.com/o/r`` into
   ``…/github.com/o/r/info/refs``. Upstream always gets ``o/r.git``.
 - **Identity**: the ticket's chat session must run a LIVE agent that holds a
   ``git/<host>`` credential whose ``allowed_repos`` covers ``owner/repo``.
-  A co-session is refused — it has no single agent to act as.
 - **Streamed both ways**, bounded by :data:`MAX_GIT_REQUEST_BYTES` on the way
   up (``413``). No redirects are followed; a 3xx or an upstream auth failure
   is a ``502`` rather than something the git client would try to act on.
@@ -48,9 +46,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
+from app.middleware.request_id import preserve_error_body
 from src import github_app
 from src.agent_credentials import BINDING_GIT, GITHUB_APP_CONFIG_KEY, repo_allowed
 from src.audit_helpers import log_safe
+from src.source_access.outside_text import session_id_is_outside_text
 from src.repositories import chat_session_repo
 
 logger = logging.getLogger(__name__)
@@ -156,8 +156,6 @@ def _resolve_git_access(row: dict[str, Any], host: str, owner: str, repo: str) -
     session = chat_session_repo().get_session(session_id) if session_id else None
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
-    if getattr(session, "is_co_session", False):
-        raise HTTPException(status_code=403, detail="git_not_available_to_co_session")
     agent_row, caller_user_id = _agent_and_caller_for_ticket(row, session)
     if agent_row is None or agent_row.get("deleted_at") is not None:
         raise HTTPException(status_code=403, detail="git_credential_missing")
@@ -249,10 +247,22 @@ async def relay_git(host: str, owner: str, repo: str, path: str, request: Reques
     """Relay one git smart-HTTP call to ``host`` with the agent's credential."""
     from app.api.broker import _require_scope
 
-    _require_scope(row, "git", "kai_git")
+    _require_scope(row, "git")
     name, service = _parse_target(host, owner, repo, path, request.method, request.query_params.get("service"))
     action = _ACTION_FOR_SERVICE[service]
     repo_full = f"{owner}/{name}"
+    if service == _RECEIVE_PACK and await asyncio.to_thread(session_id_is_outside_text, row.get("session_id")):
+        await asyncio.to_thread(
+            _audit,
+            action,
+            user_id=None,
+            agent_id=None,
+            host=host,
+            repo=repo_full,
+            result="denied",
+            reason="outside_text_run",
+        )
+        raise HTTPException(status_code=403, detail="outside_text_run")
 
     try:
         access = await asyncio.to_thread(_resolve_git_access, row, host, owner, name)
@@ -275,8 +285,8 @@ async def relay_git(host: str, owner: str, repo: str, path: str, request: Reques
         try:
             if int(declared) > MAX_GIT_REQUEST_BYTES:
                 return _too_large()
-        except ValueError:
-            raise HTTPException(status_code=400, detail="invalid_content_length")
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail="invalid_content_length") from err
 
     auth_extra: dict[str, Any] = {}
     token = access.secret
@@ -342,7 +352,7 @@ async def relay_git(host: str, owner: str, repo: str, path: str, request: Reques
             status=502,
             **auth_extra,
         )
-        raise HTTPException(status_code=502, detail="git_upstream_unreachable")
+        raise HTTPException(status_code=502, detail="git_upstream_unreachable") from exc
     except BaseException:
         # Ownership of `client` only transfers to the response/`_close` below
         # once `send()` returns — an `asyncio.CancelledError` from a client
@@ -386,12 +396,13 @@ async def relay_git(host: str, owner: str, repo: str, path: str, request: Reques
         finally:
             await _close()
 
-    return StreamingResponse(
+    response = StreamingResponse(
         _body(),
         status_code=upstream.status_code,
         headers=out_headers,
         background=BackgroundTask(_close),
     )
+    return preserve_error_body(request.scope, response)
 
 
 def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
@@ -426,10 +437,6 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
             git_broker,
             methods=[method],
             operation_id=f"broker_git_{method.lower()}",
-            # Git smart-HTTP, not JSON: without this FastAPI's default
-            # response class advertises `application/json` on the success
-            # response, which the body never is (a pack stream or a refs
-            # advertisement) — same fix as `kai_workspace`'s tarball route.
             response_class=StreamingResponse,
             responses={
                 200: {

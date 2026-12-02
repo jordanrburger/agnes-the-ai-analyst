@@ -38,7 +38,7 @@ invent its own. You can make this explicit:
 - "Is there a registered metric for churn? Show me its rules."
 
 You can browse the definitions yourself on the
-[Definitions](/semantic-layer) page — its [metrics](/semantic-layer?tab=all_metrics)
+[Semantic layer](/semantic-layer) page — its [metrics](/semantic-layer?tab=all_metrics)
 and [glossary](/semantic-layer?tab=all_glossary) views list every metric and
 business term your organization has recorded. More in
 [Metrics, definitions and the glossary](/documentation/metrics-and-definitions).
@@ -61,7 +61,7 @@ lists:
   see it.
 
 Each source is a chip you can click — a table opens its page, a metric or
-term opens it in Definitions, an artifact opens the published page. A
+term opens it in the Semantic layer, an artifact opens the published page. A
 corporate-memory item's chip only names the item; it does not open anything.
 {{ brand }} checks each listed source against
 what it actually ran during that answer: a source that nothing in the answer
@@ -111,7 +111,7 @@ clear, complete question often gives a cleaner answer.
 | "…as a slide deck" / "a Word summary" | A document file, also delivered as a download. |
 
 Files appear in the conversation's **Files** panel (on the Agents page, the
-agent panel's **Files** tab). See
+agent panel's **Outputs** card). See
 [Chats, files and sharing](/documentation/chats) for details.
 
 ## When it says it cannot see something
@@ -147,8 +147,8 @@ report, a decision or an email:
   tell you it is a best match.
 - **Say when something is wrong.** Tell {{ brand }} in the conversation — it
   can offer to report a wrong answer or a missing definition so it gets
-  fixed. You can also rate an answer with the **Good answer** / **Bad
-  answer** buttons under it.
+  fixed. You can also react to the message with 👍 or 👎 (hover it, or
+  right-click it), which rates the answer too.
 
 ## Good and weak questions
 

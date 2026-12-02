@@ -152,10 +152,15 @@ def finalize(
         undecided_wakes = 0
     elif unfinished and deferral is None:
         undecided_wakes += 1
+    not_judged: list[int] = []
     if unfinished and deferral is None and undecided_wakes >= MAX_UNDECIDED_WAKES:
+        not_judged = unfinished
         for position in unfinished:
             dispositions[position] = "unimportant"
         unfinished = []
+        log.warning(
+            "personal agent: batch %s recorded %d events unimportant without a decision", batch_id, len(not_judged)
+        )
     state = "deferred" if unfinished else "done"
     effective = deferral or Deferral("caps", moment + timedelta(minutes=int(setting("batch_window_minutes"))))
     run_status = "failed" if summary.error else "succeeded"
@@ -207,13 +212,16 @@ def finalize(
                 conn,
                 summary.run_id,
                 run_status,
-                summary=f"{len(members)} events: " + ", ".join(f"{n} {k}" for k, n in sorted(counts.items())),
+                summary=f"{len(members)} events: "
+                + ", ".join(f"{n} {k}" for k, n in sorted(counts.items()))
+                + (f" ({len(not_judged)} not judged after {MAX_UNDECIDED_WAKES} wakes)" if not_judged else ""),
                 outcome={
                     "batch_id": batch_id,
                     "dispositions": counts,
                     "deferred": effective.reason if unfinished else None,
                     "model_calls": summary.model_calls,
                     "tool_calls": summary.tool_calls,
+                    "not_judged": len(not_judged),
                 },
                 error_code=summary.error,
                 tokens_input=summary.tokens_input,

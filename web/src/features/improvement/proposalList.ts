@@ -29,7 +29,7 @@ export interface FacetSource {
 }
 
 const reviews = (roles: ReviewRoles, kind: Kind): boolean => {
-  if (kind === 'memory') return roles.curator
+  if (kind === 'memory') return roles.curator || roles.decisionOwner === true
   if (kind === 'skill') return roles.isAdmin && roles.skillProposals === true
   return roles.isAdmin || roles.metricOwner
 }
@@ -89,27 +89,6 @@ export async function fetchKind(
     rows: page.proposals,
     counts: page.status_counts ?? {},
     next: page.next_cursor ?? null,
-  }
-}
-
-export async function fetchProposalsPage(
-  client: ImprovementApi,
-  status: Status,
-  cursors: KindCursors,
-  query?: string,
-): Promise<ProposalsPage> {
-  const pages = await Promise.all(
-    KINDS.flatMap((kind) => {
-      const cursor = cursors[kind]
-      return cursor === undefined ? [] : [fetchKind(client, kind, status, cursor, query)]
-    }),
-  )
-  const next: KindCursors = {}
-  for (const page of pages) if (page.next !== null) next[page.kind] = page.next
-  return {
-    rows: pages.flatMap((page) => page.rows).sort(queueOrder),
-    counts: sumCounts(pages.map((page) => page.counts)),
-    next: Object.keys(next).length > 0 ? next : null,
   }
 }
 

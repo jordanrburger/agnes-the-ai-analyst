@@ -75,7 +75,7 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     else:
         typer.echo(f"  Issuer:          {cfg['issuer']}")
     typer.echo(f"  Client ID:       {cfg['client_id']}")
-    typer.echo(f"  Provider name:   {cfg['display_name']} (shown as “Sign in with {cfg['display_name']}”)")
+    typer.echo(f"  Provider name:   {cfg['display_name']} (shown as “Continue with {cfg['display_name']}”)")
     typer.echo(f"  Allowed domains: {', '.join(cfg['allowed_email_domains'])}")
     typer.echo(f"  Client secret:   {'stored' if cfg['has_client_secret'] else 'MISSING'}")
     typer.echo(f"  Vault key:       {'configured' if cfg['vault_key_configured'] else 'MISSING (AGNES_VAULT_KEY)'}")
@@ -111,7 +111,7 @@ def set_config(
     display_name: str | None = typer.Option(
         None,
         "--display-name",
-        help="Provider name, shown on the login page as “Sign in with <name>” — give the name only, e.g. Okta",
+        help="Provider name, shown on the login page as “Continue with <name>” — give the name only, e.g. Okta",
     ),
     domains: str | None = typer.Option(
         None, "--domains", help="Comma-separated allowed email domains (the customer's own domains only)"

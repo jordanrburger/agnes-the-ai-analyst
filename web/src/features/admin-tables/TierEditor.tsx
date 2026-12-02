@@ -1,15 +1,28 @@
 import { Button, Combobox, MultiCombobox } from '@keboola/design'
 import { ArrowDown, ArrowUp } from '@keboola/design/icons'
-import { Note, SidePanelSection, matchesAllTerms, type EditableChoice } from '../../patterns'
+import {
+  Note,
+  SidePanelSection,
+  matchesAllTerms,
+  multiPicker,
+  type EditableChoice,
+} from '../../patterns'
 import type { PolicyColumn } from './policyApi'
-import { moveTier, newTier, tierProblem, tierRevealOptions, type Tier } from './policyModel'
+import {
+  GROUPS_FAILED,
+  moveTier,
+  newTier,
+  tierProblem,
+  tierRevealOptions,
+  type Tier,
+} from './policyModel'
 
 export interface TierEditorProps {
   column: string
   info: PolicyColumn | undefined
   remote: boolean
   tiers: readonly Tier[]
-  groups: readonly string[]
+  groups: readonly EditableChoice[]
   groupsLoading: boolean
   groupsFailed: boolean
   lockedReason: string | undefined
@@ -28,6 +41,7 @@ export function TierEditor({
   onChange,
 }: TierEditorProps) {
   const disabled = lockedReason !== undefined
+  const picker = multiPicker(groups)
   const reveals = tierRevealOptions(info, remote)
   const problem = tierProblem(tiers, reveals)
   const update = (index: number, patch: Partial<Tier>) =>
@@ -37,12 +51,7 @@ export function TierEditor({
       title={`Tiers for ${column}`}
       description="The first tier whose groups the caller is in decides what they see, top to bottom. Everyone else gets what the mask's Everyone else column says."
     >
-      {groupsFailed ? (
-        <Note tone="neutral">
-          Couldn't load this instance's groups. Type a group name, or close the panel and open it
-          again to pick from the list.
-        </Note>
-      ) : null}
+      {groupsFailed ? <Note tone="neutral">{GROUPS_FAILED}</Note> : null}
       <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
         {tiers.map((tier, index) => {
           const name = `tier ${index + 1} of ${column}`
@@ -50,15 +59,13 @@ export function TierEditor({
             <li key={index} className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
               <div className="tw:min-w-48 tw:flex-1">
                 <MultiCombobox<string>
+                  {...picker}
                   aria-label={`Groups for ${name}`}
                   placeholder="Add a group"
-                  items={groups}
                   value={tier.groups}
                   isLoading={groupsLoading}
                   disabled={disabled}
-                  allowCreate
-                  queryToCreateValue={(query) => query.trim()}
-                  itemToStringLabel={(group) => group}
+                  allowCreate={!groupsLoading}
                   onValueChange={(next) => update(index, { groups: next })}
                 />
               </div>

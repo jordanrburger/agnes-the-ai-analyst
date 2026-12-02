@@ -42,6 +42,7 @@ const BASE_PACKAGE: DataPackageDetail = {
   when_to_use: ['Computing MRR'],
   when_not_to_use: ['Ad-hoc marketing spend analysis'],
   publisher_kind: 'internal',
+  quality_reports_shown: false,
   category: 'Finance',
   tags: ['finance'],
   owner_name: 'Jamie Chen',
@@ -144,9 +145,9 @@ describe('CatalogPackageDetail — loading and error states', () => {
     expect(await screen.findByText('This package no longer exists.')).toBeInTheDocument()
   })
 
-  it('renders failed for any other error status', async () => {
+  it('renders no access for a 403', async () => {
     mount(PATH, failWith(403))
-    expect(await screen.findByText('Failed to load this package.')).toBeInTheDocument()
+    expect(await screen.findByText("You don't have access to this package.")).toBeInTheDocument()
   })
 })
 
@@ -236,6 +237,27 @@ describe('CatalogPackageDetail — header', () => {
     await screen.findByRole('heading', { name: 'Revenue Core' })
     expect(seen).toBe('browse')
   })
+
+  it.each(['from=123&source=123', 'from=admin&from=admin&source=browse&source=browse'])(
+    'uses the default back link and telemetry source for %s',
+    async (search) => {
+      const requests: string[] = []
+      mount(
+        `${PATH}?${search}`,
+        (request) => {
+          requests.push(new URL(request.url).search)
+          return json(pkg())
+        },
+        true,
+      )
+      await screen.findByRole('heading', { name: 'Revenue Core' })
+      expect(document.querySelector('.page-header__back')).toHaveAttribute(
+        'href',
+        '/library?section=data_package',
+      )
+      expect(requests).toEqual([''])
+    },
+  )
 
   it('re-reads the detail with the new source when only the source changes', async () => {
     const seen: (string | null)[] = []

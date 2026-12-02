@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -30,7 +31,17 @@ def _activity(text: str = "hello", activity_id: str = "act-1") -> events.TeamsAc
 
 @pytest.fixture
 def outbox(monkeypatch):
-    box = SimpleNamespace(sent=[], to=[], typing=[], cards=[], accept_cards=None, posted=[], updated=[], deleted=[])
+    box = SimpleNamespace(
+        sent=[],
+        to=[],
+        typing=[],
+        typing_seen=asyncio.Event(),
+        cards=[],
+        accept_cards=None,
+        posted=[],
+        updated=[],
+        deleted=[],
+    )
 
     async def send_text(service_url, conversation_id, text):
         box.sent.append(text)
@@ -39,6 +50,7 @@ def outbox(monkeypatch):
 
     async def send_typing(service_url, conversation_id):
         box.typing.append(conversation_id)
+        box.typing_seen.set()
         return True
 
     async def send_activity(service_url, conversation_id, activity):
@@ -438,6 +450,8 @@ class FakeManager:
     async def create_session(self, *, user_email, surface, **kw):
         self.created.append((user_email, surface))
         if self.outbox is not None:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.outbox.typing_seen.wait(), timeout=5)
             self.typing_before_create.append(len(self.outbox.typing))
         return ChatSession(
             id="sess-1" if surface == Surface.TEAMS_DM else f"sess-{len(self.created)}",

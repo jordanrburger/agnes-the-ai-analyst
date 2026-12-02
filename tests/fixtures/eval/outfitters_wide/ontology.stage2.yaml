@@ -1,0 +1,181 @@
+name: Outdoor Gear Product, Supply and Operations Ontology
+node_types:
+  product:
+    description: A sellable product (a named model or a SKU-coded item) in the company's
+      catalogue.
+    attrs:
+      sku:
+        description: The SKU code of the product, when one is stated.
+      list_price_usd:
+        description: List price of the product in USD, as stated for one fiscal year.
+      list_price_fiscal_year:
+        description: The fiscal year the stated list price applies to.
+  product_category:
+    description: A product category such as Rain Shell, Camp Stove or Trail Pack.
+    attrs:
+      name:
+        description: Name of the category.
+  material:
+    description: A raw material or material grade, including its weight/denier or
+      grade variant (e.g. Carbon Composite Lite, Waxed Canvas Heavy, Silicone Coating
+      70D).
+    attrs:
+      name:
+        description: Material name as written, including variant or grade.
+      variant:
+        description: The grade, weight or denier variant of the material (Lite, Heavy,
+          Grade-A, 70D, 210D, 420D and similar).
+  supplier:
+    description: An external company that supplies materials or is evaluated as a
+      potential supplier.
+    attrs:
+      name:
+        description: Current legal or trading name of the supplier.
+      former_name:
+        description: A previous name of the supplier, when a name change is recorded.
+      name_change_date:
+        description: Effective date of a recorded name change.
+      country:
+        description: Country the supplier is based in.
+      headcount:
+        description: Number of people the supplier employs.
+      tier:
+        description: Supplier rating tier (1, 2 or 3).
+      tier_as_of_date:
+        description: Date the stated tier rating applies from.
+  store:
+    description: A retail store location.
+    attrs:
+      name:
+        description: Store name.
+      region:
+        description: Region the store is in (Northern, Coastal, Lakes, Highland, Prairie,
+          Delta).
+      sales_usd:
+        description: The store's annual sales in USD, as stated for one fiscal year.
+      sales_fiscal_year:
+        description: The fiscal year the stated sales apply to.
+      rating:
+        description: The store's review rating, as stated for one fiscal year.
+      rating_fiscal_year:
+        description: The fiscal year the stated rating applies to.
+  project:
+    description: A sourcing, cost-study, durability, material-review, supplier-trial
+      or range-refresh project.
+    attrs:
+      project_code:
+        description: The project code, e.g. P-0398.
+      name:
+        description: Project name.
+      budget_usd:
+        description: Project budget in USD.
+      status:
+        description: Project status (active, completed or cancelled).
+      start_date:
+        description: Date the project started.
+      close_date:
+        description: Date the project closed.
+      end_reason:
+        description: Reason the project ended.
+  incident:
+    description: A product incident report with a cost and a cause.
+    attrs:
+      incident_id:
+        description: The incident identifier, e.g. IR-2021-0186.
+      incident_date:
+        description: Date the incident was logged.
+      cost_usd:
+        description: Cost of the incident in USD.
+      cause:
+        description: Cause of the incident (e.g. zip separation, frame bending, strap
+          fraying).
+  person:
+    description: A staff member.
+    attrs:
+      name:
+        description: Full name of the person.
+  team:
+    description: An internal department or team (e.g. Product Design, Quality, Retail
+      Operations).
+    attrs:
+      name:
+        description: Team name.
+  certification:
+    description: A professional certification a person can hold (e.g. Lean Sourcing,
+      Supplier Audit).
+    attrs:
+      name:
+        description: Certification name.
+  document:
+    description: A source document such as a contract, review, brief, spec sheet or
+      report.
+    attrs:
+      title:
+        description: Document title.
+      doc_date:
+        description: Date of the document.
+      doc_status:
+        description: Document status, e.g. Final or DRAFT (draft figures are provisional
+          and not approved).
+      owner_team:
+        description: Team that owns the document.
+edge_types:
+  belongs_to_category:
+    src: product
+    dst: product_category
+    description: The product belongs to this product category.
+  made_of:
+    src: product
+    dst: material
+    description: The product uses this material in its adopted specification.
+  trialled_not_adopted:
+    src: product
+    dst: material
+    description: The material was trialled for the product and not adopted.
+  supplies:
+    src: supplier
+    dst: material
+    description: The supplier provides this material to the company; may carry yearly
+      cost per fiscal year (cost_usd, fiscal_year) as edge attributes, with amendments
+      replacing earlier figures.
+  evaluated_material:
+    src: project
+    dst: material
+    description: The project evaluated this material.
+  evaluated_supplier:
+    src: project
+    dst: supplier
+    description: The project evaluated this supplier.
+  led_by:
+    src: project
+    dst: person
+    description: The person leads the project.
+  worked_on_by:
+    src: project
+    dst: person
+    description: The person works on the project.
+  incident_concerns_product:
+    src: incident
+    dst: product
+    description: The incident concerns this product.
+  member_of_team:
+    src: person
+    dst: team
+    description: The person is in this team.
+  holds_certification:
+    src: person
+    dst: certification
+    description: The person holds this certification.
+  sold_at:
+    src: product
+    dst: store
+    description: The product is sold at the store (use only where a document states
+      it).
+  documented_in:
+    src: product
+    dst: document
+    description: The product is described or priced in this document.
+  supplier_documented_in:
+    src: supplier
+    dst: document
+    description: The supplier is the subject of or named in this document.

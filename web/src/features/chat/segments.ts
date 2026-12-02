@@ -1,3 +1,5 @@
+import { isMessageCall } from './messageCall'
+import { notConnectedTarget } from './toolText'
 import type { MessagePart, ToolPart } from './model'
 
 export type Segment =
@@ -17,7 +19,20 @@ const SILENT_TOOLS: ReadonlySet<string> = new Set([
   'agnes_data_app_credentials',
 ])
 
-export const isSilentTool = (tool: string) => SILENT_TOOLS.has(bareTool(tool))
+const READINESS_TOOLS: ReadonlySet<string> = new Set([
+  'server_info',
+  'whoami',
+  'get_me',
+  'crm_whoami',
+  'linear_whoami',
+  'gh_get_me',
+  'github_get_me',
+])
+
+const isReadinessTool = (tool: string) => READINESS_TOOLS.has(bareTool(tool))
+
+export const isSilentTool = (tool: string) =>
+  SILENT_TOOLS.has(bareTool(tool)) || isReadinessTool(tool)
 
 type Draft = Segment | { kind: 'gap'; key: string }
 
@@ -32,8 +47,18 @@ export const segmentsOf = (parts: readonly MessagePart[]): Segment[] =>
         ]
       }
       if (part.type === 'tool') {
+        if (
+          isReadinessTool(part.tool) &&
+          part.state !== 'output-error' &&
+          notConnectedTarget(part.result) === null
+        )
+          return last?.kind === 'text' ? [...out, { kind: 'gap', key: `gap-${index}` }] : out
         if (isSilentTool(part.tool)) return [...out, { kind: 'gap', key: `gap-${index}` }]
-        if (last?.kind === 'steps')
+        if (
+          last?.kind === 'steps' &&
+          !isMessageCall(part) &&
+          !last.parts.some((earlier) => isMessageCall(earlier))
+        )
           return [...out.slice(0, -1), { ...last, parts: [...last.parts, part] }]
         return [...out, { kind: 'steps', key: `steps-${index}`, parts: [part] }]
       }
@@ -43,6 +68,19 @@ export const segmentsOf = (parts: readonly MessagePart[]): Segment[] =>
       return [...out, { kind: 'text', key: `text-${index}`, text: part.text }]
     }, [])
     .flatMap((segment) => (segment.kind === 'gap' ? [] : [segment]))
+
+export const resultSegments = (segments: readonly Segment[]): Segment[] => {
+  const lastSteps = segments.reduce(
+    (last, segment, index) => (segment.kind === 'steps' ? index : last),
+    -1,
+  )
+  const lastText = segments.reduce(
+    (last, segment, index) => (segment.kind === 'text' ? index : last),
+    -1,
+  )
+  const keep = lastText > lastSteps ? lastSteps : lastText - 1
+  return segments.filter((segment, index) => segment.kind !== 'text' || index > keep)
+}
 
 export const messageText = (parts: readonly MessagePart[]) =>
   parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('')

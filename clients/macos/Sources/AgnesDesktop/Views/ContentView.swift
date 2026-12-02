@@ -1,3 +1,4 @@
+import AgnesCore
 import AppKit
 import SwiftUI
 
@@ -15,6 +16,9 @@ struct ContentView: View {
   @ObservedObject private var agentConversations: AgentConversationsModel
   @ObservedObject private var inbox: InboxModel
   @ObservedObject private var artifacts: ArtifactsModel
+  @ObservedObject private var artifactsHome: ArtifactsHomeModel
+  @ObservedObject private var reader: ArtifactReaderModel
+  @ObservedObject private var readerComments: ReaderCommentsModel
   @ObservedObject private var channels: ChannelsModel
   @ObservedObject private var channel: ChannelModel
   @StateObject private var coordinator: RefreshCoordinator
@@ -37,6 +41,9 @@ struct ContentView: View {
     agentConversations = workspace.agentConversations
     inbox = workspace.inbox
     artifacts = workspace.artifacts
+    artifactsHome = workspace.artifactsHome
+    reader = workspace.reader
+    readerComments = workspace.readerComments
     channels = workspace.channels
     channel = workspace.channel
     // Spec 3.9: one coordinator owns every refresh trigger (foreground, the
@@ -48,7 +55,8 @@ struct ContentView: View {
         account: account, library: workspace.library, agents: workspace.agents,
         chats: workspace.chats, dashboard: workspace.dashboard, chat: chat, app: model,
         agentConversations: workspace.agentConversations, inbox: workspace.inbox,
-        artifacts: workspace.artifacts, channels: workspace.channels, channel: workspace.channel))
+        artifacts: workspace.artifacts, artifactsHome: workspace.artifactsHome, reader: workspace.reader,
+        channels: workspace.channels, channel: workspace.channel))
   }
 
   var body: some View {
@@ -71,6 +79,7 @@ struct ContentView: View {
           VStack(spacing: 0) {
             AccountStatusBanner(account: account, executable: model.executableURL)
             detail
+              .environment(\.openURL, OpenURLAction { url in reader.openLink(url) ? .handled : .systemAction })
           }
         }
       }
@@ -90,6 +99,7 @@ struct ContentView: View {
       artifacts.onAuthenticationFailure = { error in account.handle(error) }
       channels.onAuthenticationFailure = { error in account.handle(error) }
       channel.onAuthenticationFailure = { error in account.handle(error) }
+      wireArtifactReading()
       coordinator.attach()
       await model.bootstrap()
       await account.bootstrap(
@@ -101,6 +111,8 @@ struct ContentView: View {
       coordinator.startTimer(executableProvider: { model.executableURL })
     }
     .onDisappear { coordinator.stopTimer() }
+    .task(id: account.activeProfile) { await reader.prepare() }
+    .onChange(of: account.activeProfile) { _, _ in invalidateArtifactReading() }
     // Spec 3.9: "after a browser jump returns focus" is the same signal as
     // the app becoming active again — macOS does not distinguish the two.
     // The timer restarts here too (it must not keep sweeping while the app
@@ -133,6 +145,31 @@ struct ContentView: View {
     }
   }
 
+  private func wireArtifactReading() {
+    let provider: @MainActor () -> AgnesRESTClient? = { account.restClient() }
+    let report: @MainActor (Error, String) -> Void = { error, profile in account.handleREST(error, profile: profile) }
+    artifactsHome.clientProvider = provider
+    artifactsHome.onRESTError = report
+    reader.clientProvider = provider
+    reader.onRESTError = report
+    readerComments.clientProvider = provider
+    readerComments.onRESTError = report
+    reader.artifactsEnabled = { account.identity?.features.state(.canArtifacts) == .on }
+    reader.onShow = { model.selectedDestination = .artifacts }
+    model.artifactLinkRouter = { url in reader.openLink(url) }
+    model.artifactsHomeRequested = { reader.close() }
+    coordinator.onCachesInvalidated = {
+      invalidateArtifactReading()
+      Task { await reader.prepare() }
+    }
+  }
+
+  private func invalidateArtifactReading() {
+    artifactsHome.invalidate()
+    reader.invalidate()
+    readerComments.invalidate()
+  }
+
   private func isMainWindow(_ notification: Notification) -> Bool {
     guard let window = notification.object as? NSWindow else { return false }
     return window === mainWindow
@@ -158,7 +195,9 @@ struct ContentView: View {
         model: inbox, app: model, chat: chat, account: account,
         agentConversations: agentConversations)
     case .artifacts:
-      ArtifactsView(model: artifacts, app: model, account: account)
+      ArtifactsView(
+        model: artifacts, home: artifactsHome, reader: reader, comments: readerComments, app: model,
+        account: account)
     case .channel:
       ChannelView(model: channel, app: model, account: account)
     }

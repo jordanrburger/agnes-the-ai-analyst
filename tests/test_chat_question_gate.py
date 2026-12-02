@@ -18,6 +18,7 @@ import pytest
 from app.chat.runner import (
     MAX_CONSECUTIVE_HUMAN_TIMEOUTS,
     QUESTION_DISMISSED_MESSAGE,
+    QUESTION_SKIPPED_ANSWER,
     UNATTENDED,
     QuestionGate,
     TurnStopSignal,
@@ -68,6 +69,21 @@ def test_an_answer_that_lands_while_the_request_is_being_emitted_is_not_dropped(
     asyncio.run(_run())
 
 
+def test_a_question_the_user_skipped_reaches_the_model_as_skipped_while_the_card_keeps_only_answers():
+    async def _run():
+        emitted: list[dict] = []
+        gate = QuestionGate(emitted.append, timeout_seconds=5)
+        tool_input = {"questions": [*_tool_input()["questions"], *_tool_input("Which size?")["questions"]]}
+        task = asyncio.create_task(gate.ask(tool_input))
+        assert await _wait_until(lambda: bool(emitted))
+        gate.resolve(emitted[0]["request_id"], {"Which color?": "Red"})
+
+        assert await task == ("answered", {"Which color?": "Red", "Which size?": QUESTION_SKIPPED_ANSWER})
+        assert emitted[-1]["answers"] == {"Which color?": "Red"}
+
+    asyncio.run(_run())
+
+
 def test_a_question_whose_emit_fails_leaves_nothing_pending():
     """Registering before emitting must not leak a future nobody can resolve —
     `awaiting_answer()` pins the turn watchdog open while it is there."""
@@ -105,9 +121,7 @@ def test_an_unanswered_question_tells_the_model_to_stop_not_to_guess():
     assert "1800s" in timeout
     # The dismissal keeps the opposite instruction, deliberately.
     assert "best judgment" in QUESTION_DISMISSED_MESSAGE.lower()
-    # And what the USER is shown when the turn is cut: their own ask —
-    # "no answer provided, type continue for the agent to ask again".
-    assert "no answer provided" in turn_stopped_no_answer_message().lower()
+    assert "didn't answer" in turn_stopped_no_answer_message().lower()
     assert "continue" in turn_stopped_no_answer_message().lower()
 
 

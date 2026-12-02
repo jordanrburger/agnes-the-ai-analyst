@@ -30,6 +30,7 @@ from __future__ import annotations
 import functools
 import logging
 import re
+from collections.abc import Callable
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -40,9 +41,7 @@ logger = logging.getLogger(__name__)
 AGNES_MCP_SERVER = "agnes"
 FOUNDATION_MCP_SERVER = "agnes-foundation"
 
-#: The server name the kai engine's sandbox registers the host (Agnes) MCP
-#: under (``packages/kai-agent-sandbox/src/tools.ts::HOST_MCP_SERVER_NAME``).
-KAI_HOST_MCP_SERVER = "host"
+HOST_MCP_SERVER = "host"
 
 GRANT_KINDS = ("tool", "source", "agnes")
 
@@ -86,8 +85,8 @@ def approvable_agnes_tool_names(engine: bool = False) -> frozenset[str]:
       asks for every tool outside ``_READ_ONLY_AGNES_MCP_TOOLS`` (pinned equal
       to that server's ``readOnlyHint`` annotations by
       ``tests/test_chat_approval_gate.py``);
-    - kai engine: ``/api/kai/mcp`` serves the HTTP foundation surface, and the
-      engine asks only for a tool whose ``readOnlyHint`` is not true.
+    - in-process tools runtime: the HTTP foundation surface, where only a tool
+      whose ``readOnlyHint`` is not true asks.
 
     Any failure to enumerate a surface is the empty set — nothing is
     approvable, so every card falls through to the unattended deny.
@@ -122,12 +121,6 @@ def approvable_native_foundation_tool_names() -> frozenset[str]:
         return frozenset()
 
 
-def native_foundation_approvals_available() -> bool:
-    from app.chat.config import foundation_mcp_enabled
-
-    return foundation_mcp_enabled()
-
-
 def _is_foundation_namespace_name(name: str) -> bool:
     from app.api.mcp.foundation_tools import is_reserved_tool_name
 
@@ -142,6 +135,7 @@ def _passthrough_index() -> list[dict[str, Any]]:
     from src.repositories import mcp_sources_repo, tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
     from src.wallet.access_classify import SourceClassificationUnavailable, without_purchased
+    from src.workflows.rights import marked_read_only
 
     try:
         sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
@@ -160,9 +154,42 @@ def _passthrough_index() -> list[dict[str, Any]]:
                 "source_name": source.get("name") or "",
                 "exposed_name": tool.get("exposed_name") or "",
                 "mutating": bool(tool.get("mutating")),
+                "read_only": marked_read_only(tool),
             }
         )
     return out
+
+
+def _read_only_match(tool_name: Any, index: list[dict[str, Any]]) -> str | None:
+    if not isinstance(tool_name, str):
+        return None
+    parts = tool_name.split("__", 2)
+    if len(parts) != 3 or parts[0] != "mcp" or not parts[2]:
+        return None
+    server, rest = parts[1], parts[2]
+    if server == AGNES_MCP_SERVER and "." in rest:
+        matches = {t["tool_id"]: t for t in index if rest == f"{t['source_name']}.{t['exposed_name']}"}
+    elif server == FOUNDATION_MCP_SERVER and not _is_foundation_namespace_name(rest):
+        matches = {t["tool_id"]: t for t in index if t["exposed_name"] == rest}
+    else:
+        return None
+    if len(matches) != 1:
+        return None
+    (tool,) = matches.values()
+    if not tool["read_only"]:
+        return None
+    from app.chat.approval_level import is_critical
+
+    return None if is_critical(tool_name, None) else tool["tool_id"]
+
+
+def read_only_tool_for_frame(tool_name: Any) -> str | None:
+    return _read_only_match(tool_name, _passthrough_index())
+
+
+def read_only_frame_resolver() -> Callable[[Any], str | None]:
+    index = _passthrough_index()
+    return lambda name: _read_only_match(name, index)
 
 
 def _approved_keys(agent_id: str) -> set[str]:
@@ -176,7 +203,7 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
     most specific first — ``[]`` when the name maps to nothing or to more
     than one thing.
 
-    ``engine`` selects the kai engine's naming (``mcp__host__<name>``);
+    ``engine`` selects the in-process runtime's naming (``mcp__host__<name>``);
     otherwise only the native ``mcp__agnes__…`` shapes count. The server
     segment is always checked, so a same-named tool on another MCP server
     never inherits an approval.
@@ -190,7 +217,7 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
     passthrough: dict[str, dict[str, Any]] = {}
     foundation: str | None = None
     if engine:
-        if server != KAI_HOST_MCP_SERVER:
+        if server != HOST_MCP_SERVER:
             return []
         if _is_foundation_namespace_name(rest):
             if rest in approvable_agnes_tool_names(True):
@@ -207,8 +234,6 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
         elif rest in approvable_agnes_tool_names(False):
             foundation = rest
     elif server == FOUNDATION_MCP_SERVER:
-        if not native_foundation_approvals_available():
-            return []
         if _is_foundation_namespace_name(rest):
             if rest in approvable_native_foundation_tool_names():
                 foundation = rest

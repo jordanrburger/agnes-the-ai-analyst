@@ -1,4 +1,6 @@
 import type { ApiClient } from './api/client'
+import { builderRetiredIn } from './features/agents-list/retired'
+import { dropGateAnswer, readArtifactForGate } from './artifactOpen'
 import {
   type Bootstrap,
   type FeatureOffInfo,
@@ -6,13 +8,15 @@ import {
   PageErrorSchema,
   routeEntryFor,
 } from './bootstrap'
+import { appDetailPage } from './features/data-app-detail/paths'
+import { NOT_FOUND } from './features/error-page/notFound'
 import { foldText } from './patterns/quickFilter'
 import { templateParams } from './routePattern'
 
 export type Gate =
   | { state: 'open' }
   | { state: 'off'; off: FeatureOffInfo }
-  | { state: 'not_found' }
+  | { state: 'not_found'; error?: PageError }
   | { state: 'forbidden'; error?: PageError }
   | { state: 'leave'; href: string }
 
@@ -23,11 +27,13 @@ type Params = Record<string, string>
 type Answer = Promise<{ response: Response; data?: unknown }>
 
 interface EntityCheck {
-  get: (api: ApiClient, p: Params, search: URLSearchParams) => Answer
+  get: (api: ApiClient, p: Params, search: URLSearchParams, viewer?: boolean) => Answer
   exists?: (data: unknown, p: Params) => boolean
   allowed?: (data: unknown) => boolean
   forbiddenIsNotFound?: boolean
+  notFound?: (p: Params) => PageError
   searchKeys?: string[]
+  moved?: (data: unknown, p: Params, search: URLSearchParams) => string | null
 }
 
 const path = <T extends Params>(values: T) => ({ params: { path: values } })
@@ -63,8 +69,11 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       api.GET('/api/admin/data-packages/{pkg_id}', path({ pkg_id: p.package_id ?? '' })),
   },
   artifact: {
-    get: (api, p) =>
-      api.GET('/api/artifacts/{artifact_id}', path({ artifact_id: p.artifact_id ?? '' })),
+    get: (api, p, _search, viewer = false) => readArtifactForGate(api, p.artifact_id ?? '', viewer),
+    notFound: (p) => ({
+      ...NOT_FOUND,
+      reason: { kind: 'artifact_unavailable', share: p.artifact_id ?? '' },
+    }),
   },
   artifact_ask: {
     get: (api, p, search) =>
@@ -75,6 +84,22 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
         },
       }),
     searchKeys: ['v'],
+  },
+  decision_offer: {
+    get: (api, p) =>
+      api.GET('/api/decision-offers/{offer_id}', path({ offer_id: p.offer_id ?? '' })),
+  },
+  decision_item: {
+    get: (api) => api.GET('/api/decision-offers'),
+  },
+  directory_person: {
+    get: (api, p) => api.GET('/api/directory/person', { params: { query: { email: p.id ?? '' } } }),
+  },
+  people_group: {
+    get: (api, p) =>
+      api.GET('/api/directory/groups/{group_id}', {
+        params: { path: { group_id: p.id ?? '' }, query: { limit: 1 } },
+      }),
   },
   studio_domain: {
     get: (api, p) => api.GET('/api/studio/domains/{slug}', path({ slug: p.domain ?? '' })),
@@ -271,12 +296,24 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       api.GET('/api/workflow-approvals/{approval_id}', path({ approval_id: p.approval_id ?? '' })),
     forbiddenIsNotFound: true,
   },
+  workflow_consent_request: {
+    get: (api, p) =>
+      api.GET(
+        '/api/workflows/{artifact_id}/consent-request',
+        path({ artifact_id: p.artifact_id ?? '' }),
+      ),
+    forbiddenIsNotFound: true,
+  },
   workflow_run: {
     get: (api, p) => api.GET('/api/workflow-runs/{run_id}', path({ run_id: p.run_id ?? '' })),
     forbiddenIsNotFound: true,
   },
   data_app: {
     get: (api, p) => api.GET('/api/data-apps/{slug}', path({ slug: p.slug ?? '' })),
+    moved: (data, p, search) =>
+      (data as { opens_in_admin?: boolean | null } | undefined)?.opens_in_admin === true
+        ? `${appDetailPage(p.slug ?? '', true)}${search.size ? `?${search}` : ''}`
+        : null,
   },
   chat_channel: {
     get: (api, p) =>
@@ -384,18 +421,34 @@ export function offFor(
   return named ? { ...off, ...named[1] } : off
 }
 
+export function retiredBuilderTarget(search: URLSearchParams): string {
+  if (search.get('open')) {
+    const kept = new URLSearchParams()
+    for (const key of ['open', 'schedule'])
+      if (search.get(key)) kept.set(key, search.get(key) ?? '')
+    return `/agents?${kept.toString()}`
+  }
+  return '/agents'
+}
+
 export function clientRedirect(
   bootstrap: Bootstrap,
   entry: RouteEntry,
   search: URLSearchParams,
   pathname: string,
 ): string | null {
+  const retired = builderRetiredIn(bootstrap.switches)
   if (entry.redirect === 'agents_builder') {
+    if (retired) {
+      if (search.get('open') && search.get('section')) return retiredBuilderTarget(search)
+      return search.get('new') || search.get('template') ? '/agents' : null
+    }
     const opens =
       (search.get('open') && search.get('section')) ||
       AGENTS_BUILDER_KEYS.some((key) => search.get(key))
     return opens ? `/agents/build?${search.toString()}` : null
   }
+  if (entry.redirect === 'agent_builder' && retired) return retiredBuilderTarget(search)
   if (entry.redirect === 'library_named') {
     return libraryMoves(bootstrap, search) ? `${pathname}?${search.toString()}` : null
   }
@@ -419,9 +472,22 @@ export function featureGate(bootstrap: Bootstrap, entry: RouteEntry, pathname: s
   return OPEN
 }
 
-export function gateForStatus(status: number, check: EntityCheck, href: string): Gate {
+export function pageOpens(bootstrap: Bootstrap, path: string): boolean {
+  const entry = routeEntryFor(bootstrap, path)
+  return !entry || featureGate(bootstrap, entry, path).state === 'open'
+}
+
+export function gateForStatus(
+  status: number,
+  check: EntityCheck,
+  href: string,
+  params: Params = {},
+): Gate {
   if (status === 401) return { state: 'leave', href }
-  if (status === 404) return { state: 'not_found' }
+  if (status === 404)
+    return check.notFound
+      ? { state: 'not_found', error: check.notFound(params) }
+      : { state: 'not_found' }
   if (status === 403)
     return check.forbiddenIsNotFound ? { state: 'not_found' } : { state: 'forbidden' }
   return OPEN
@@ -432,18 +498,22 @@ export async function entityGate(
   entry: RouteEntry,
   pathname: string,
   search: URLSearchParams,
+  viewer = false,
 ): Promise<Gate> {
   const check = entry.entity ? ENTITY_CHECKS[entry.entity] : undefined
   const params = check ? templateParams(entry.path, pathname) : null
   if (!check || !params) return OPEN
   try {
-    const { response, data } = await check.get(api, params, search)
+    const { response, data } = await check.get(api, params, search, viewer)
     if (response.ok && check.exists && !check.exists(data, params)) return { state: 'not_found' }
+    const moved = response.ok && entry.redirect && check.moved?.(data, params, search)
+    if (moved) return { state: 'leave', href: moved }
     if (response.ok && check.allowed && !check.allowed(data)) return { state: 'forbidden' }
     return gateForStatus(
       response.status,
       check,
       loginHref(pathname, search.size ? `?${search}` : ''),
+      params,
     )
   } catch {
     return OPEN
@@ -491,6 +561,7 @@ export async function clientGate(
 ): Promise<Gate> {
   const serverRedirected = memory.firstLoad
   memory.firstLoad = false
+  dropGateAnswer(api)
   const entry = routeEntryFor(bootstrap, pathname)
   if (!entry?.spa) return OPEN
   const search = new URLSearchParams(searchStr)
@@ -501,7 +572,13 @@ export async function clientGate(
   if (feature.state !== 'open') return feature
   const key = gateKey(entry, pathname, search)
   if (memory.key === key) return memory.gate
-  const checked = await entityGate(api, entry, pathname, search)
+  const checked = await entityGate(
+    api,
+    entry,
+    pathname,
+    search,
+    entry.path === '/artifacts/{artifact_id}' && bootstrap.switches?.artifact_viewer === true,
+  )
   const gate =
     checked.state === 'forbidden' ? await explainRefusal(api, pathname, searchStr) : checked
   memory.key = key

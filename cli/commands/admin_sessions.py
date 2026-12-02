@@ -112,7 +112,7 @@ def list_sessions(
     model: str | None = typer.Option(
         None,
         "--model",
-        help="Filter by primary model name (e.g. 'claude-sonnet-4-6')",
+        help="Filter by primary model name (e.g. 'claude-sonnet-5-5')",
     ),
     source: str | None = typer.Option(
         None,
@@ -148,6 +148,12 @@ def list_sessions(
         "'reviewed', or 'unreviewed' (nobody has looked). Needs Postgres.",
     ),
     rating: str | None = typer.Option(None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."),
+    identity: str | None = typer.Option(
+        None,
+        "--identity",
+        help="Only telemetry sessions of this client identity, an id that agnes admin telemetry identities "
+        "lists. Needs Postgres.",
+    ),
     limit: int = typer.Option(50, "--limit", help="Rows per page (1–200)"),
     offset: int = typer.Option(0, "--offset", help="Rows to skip (up to 50000)"),
     cursor: str | None = typer.Option(
@@ -201,6 +207,8 @@ def list_sessions(
         params["review"] = review
     if rating:
         params["rating"] = rating
+    if identity:
+        params["identity_id"] = identity
 
     resp = api_get("/api/admin/sessions/list", params=params)
     _handle_error(resp, "sessions list")
@@ -540,6 +548,8 @@ def show_transcript(
             f"{summary.get('tool_errors') or 0} errors"
         )
         typer.echo(f"# Model:    {summary.get('primary_model') or '—'}")
+        if data.get("identity_id"):
+            typer.echo(f"# Identity: {data['identity_id']} ({data.get('identity_kind') or '—'})")
         typer.echo("")
     else:
         typer.echo(f"# Session: {username}/{session_file}  (no summary row — UsageProcessor hasn't run)")

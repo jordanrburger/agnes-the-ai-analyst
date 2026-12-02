@@ -3,8 +3,10 @@ import type { RailConversation } from '../chat/api'
 import type { PastTurn, QuickSources } from './api'
 import {
   agentItems,
+  askItem,
   conversationItems,
   messageItems,
+  pageItems,
   moveHighlight,
   quickGroups,
   snippet,
@@ -107,5 +109,50 @@ describe('quick search', () => {
       moveHighlight(0, -1, 3),
       moveHighlight(0, 1, 0),
     ]).toEqual([0, 2, 0, 2, -1])
+  })
+
+  it('offers asking the question as a new chat after every search result', () => {
+    const ask = askItem('  what is our MRR?  ', 'Agnes')
+    expect(ask).toMatchObject({
+      title: 'Ask Agnes: what is our MRR?',
+      href: '/chat?q=what%20is%20our%20MRR%3F',
+    })
+    expect(quickGroups('revenue', local, [], ask).map((group) => group.kind)).toEqual([
+      'agent',
+      'conversation',
+      'ask',
+    ])
+    expect(quickGroups('nothing like this', local, [], ask).map((group) => group.kind)).toEqual([
+      'ask',
+    ])
+  })
+})
+
+describe('pageItems', () => {
+  it('lists the pages of an app menu section, the menu name as context', () => {
+    const page = (tab: string, label: string) => ({
+      tab_id: tab,
+      label,
+      path: `/app/${tab}`,
+      href: `/apps/view/finance?tab=${tab}`,
+    })
+    const items = pageItems({
+      agents: [],
+      conversations: [],
+      pages: [
+        {
+          app_slug: 'finance',
+          app_name: 'Finance app',
+          label: 'Financial',
+          items: [page('income', 'Income statement')],
+          more: [page('adjust', 'Manual adjustments')],
+        },
+      ],
+    })
+    expect(items.map((item) => [item.title, item.sub, item.href])).toEqual([
+      ['Income statement', 'Financial · Finance app', '/apps/view/finance?tab=income'],
+    ])
+    const groups = quickGroups('income', { agents: [], conversations: [], pages: items }, [])
+    expect(groups.map((group) => [group.label, group.items.length])).toEqual([['Pages', 1]])
   })
 })

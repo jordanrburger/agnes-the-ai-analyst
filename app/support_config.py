@@ -490,7 +490,7 @@ def inbound_pulls() -> bool:
     try:
         from app.switches import switch_value
 
-        return bool(switch_value("support_pull_inbound")) and switch_value("support_inbound") == "pull"
+        return switch_value("support_inbound") == "pull"
     except Exception:
         return False
 

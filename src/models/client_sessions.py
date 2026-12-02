@@ -47,6 +47,7 @@ class ClientSession(Base):
     events: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     projected_revision: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     os_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    organization_id: Mapped[str | None] = mapped_column(String, nullable=True)
     folder: Mapped[str | None] = mapped_column(String, nullable=True)
     last_telemetry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     projection_dirty_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -56,6 +57,7 @@ class ClientSession(Base):
         UniqueConstraint("client", "client_session_id", name="uq_client_sessions_client_session"),
         Index("ix_client_sessions_owner_last", "owner_user_id", "last_received_at"),
         Index("ix_client_sessions_identity", "identity_id"),
+        Index("ix_client_sessions_last_received", "last_received_at"),
     )
 
 
@@ -99,6 +101,7 @@ class ClientSessionEvent(Base):
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
     source: Mapped[str] = mapped_column(String, nullable=False)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    telemetry_row: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (
         Index("ix_client_session_events_order", "session_id", "occurred_at", "rank", "seq"),
@@ -118,6 +121,10 @@ class ClientIdentity(Base):
     assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    hint_user_email: Mapped[str | None] = mapped_column(String, nullable=True)
+    hint_agnes_user: Mapped[str | None] = mapped_column(String, nullable=True)
+    hint_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (UniqueConstraint("kind", "value", name="uq_client_identities_kind_value"),)
 

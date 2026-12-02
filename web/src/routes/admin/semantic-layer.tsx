@@ -26,6 +26,8 @@ import {
 import {
   coverageColumns,
   coverageSearchText,
+} from '../../features/admin-semantic-layer/coverageColumns'
+import {
   FEEDBACK_COLUMNS,
   feedbackSearchText,
   FINDING_COLUMNS,
@@ -46,6 +48,8 @@ import type {
   UnreadableTable,
 } from '../../features/admin-semantic-layer/types'
 import { humanError } from '../../api/errorMessages'
+import { termParams, useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const KEY = ['admin-semantic-layer'] as const
 const LENSES: readonly Lens[] = ['coverage', 'health', 'mute', 'feedback']
@@ -56,6 +60,7 @@ interface SemanticLayerSearch {
   status?: string
   tag_source?: string
   tag_type?: string
+  unreadable_q?: string
 }
 
 function validateSearch(raw: Record<string, unknown>): SemanticLayerSearch {
@@ -71,6 +76,7 @@ function validateSearch(raw: Record<string, unknown>): SemanticLayerSearch {
     ...(status && { status }),
     ...(tagSource && { tag_source: tagSource }),
     ...(tagType && { tag_type: tagType }),
+    ...termParams(raw, ['unreadable_q']),
   }
 }
 
@@ -115,7 +121,7 @@ function AdminSemanticLayerRoute() {
   const client = useMemo(() => semanticLayerApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const lens: Lens = search.tab ?? 'coverage'
   const filterText = search.q ?? ''
@@ -126,7 +132,7 @@ function AdminSemanticLayerRoute() {
   const [muting, setMuting] = useState(false)
   const [resolving, setResolving] = useState<FeedbackItem | null>(null)
   const [granting, setGranting] = useState<UnreadableTable | null>(null)
-  const [unreadableFilter, setUnreadableFilter] = useState('')
+  const { term: unreadableFilter, setTerm: setUnreadableFilter } = useUrlSearchTerm('unreadable_q')
 
   useEffect(() => {
     document.title = `Semantic layer health — ${bootstrap.instance.name}`

@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0628_decision_idempotency",
+    "0629_notification_visibility",
+    "0630_corpus_files_name_trgm"
+  ],
+  "stamp": "0632_nav_pins"
+}

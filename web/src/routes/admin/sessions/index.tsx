@@ -39,6 +39,7 @@ import {
 import { describeView, fmtN } from '../../../features/admin-sessions/format'
 import { SessionsIntro } from '../../../features/admin-sessions/intro'
 import { humanError } from '../../../api/errorMessages'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 type Search = Partial<SessionsFilters> & { page?: number }
 
@@ -97,7 +98,7 @@ function SessionsRoute() {
   const client = useMemo(() => sessionsApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const filters: SessionsFilters = { ...DEFAULT_FILTERS, ...search }
   const page = search.page ?? 1
@@ -260,7 +261,7 @@ function SessionsRoute() {
         <SessionsIntro
           filters={filters}
           kpis={kpis.data}
-          kpisFailed={kpis.isError}
+          kpisFailed={kpis.isError ? kpis : undefined}
           search={found}
           onWindow={(window) => update({ window })}
         />

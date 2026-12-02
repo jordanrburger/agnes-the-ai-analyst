@@ -60,7 +60,9 @@ _DISPATCH_STATEMENT_TIMEOUT_MS = 2000
 ADMISSION_MAX_BYTES = 16384
 ADMISSION_MAX_PENDING = 8
 ADMISSION_START_SECONDS = 120
-ADMISSION_DISPATCH_KEYS = frozenset({"response_format", "artifacts", "selection", "reply_to_run_id", "about"})
+ADMISSION_DISPATCH_KEYS = frozenset(
+    {"response_format", "artifacts", "selection", "reply_to_run_id", "about", "working_copy", "reply_to"}
+)
 PENDING_REFUSAL_REASONS = frozenset(
     {
         "agent_access_revoked",
@@ -72,6 +74,7 @@ PENDING_REFUSAL_REASONS = frozenset(
         "runner_not_ready",
         "message_missing",
         "admission_disabled",
+        "computer_start_failed",
     }
 )
 
@@ -128,16 +131,7 @@ def _admission_actor(conn: sa.engine.Connection, chat_id: str, actor_user_id: st
         return None
     if str(session["user_email"]).casefold() == str(user["email"]).casefold():
         return str(user["email"])
-    if session["private_since"] is not None:
-        return None
-    participant = conn.execute(
-        sa.text(
-            "SELECT 1 FROM chat_session_participants WHERE session_id = :chat_id AND user_id = :actor "
-            "AND lower(user_email) = lower(:email) AND left_at IS NULL FOR SHARE"
-        ),
-        {"chat_id": chat_id, "actor": actor_user_id, "email": user["email"]},
-    ).first()
-    return str(user["email"]) if participant is not None else None
+    return None
 
 
 def _admission_capacity(
@@ -146,21 +140,23 @@ def _admission_capacity(
     sender_email: str,
     limit: int | None,
     other_active_chat_ids: tuple[str, ...],
+    awaiting_answer_chat_ids: tuple[str, ...],
 ) -> bool:
     if limit is None or limit <= 0:
         return True
-    rows = (
-        conn.execute(
-            sa.text(
-                "SELECT DISTINCT chat_id FROM chat_turns WHERE lower(user_email) = lower(:email) "
-                "AND exec_state IN ('pending', 'reserved', 'delivered', 'ambiguous')"
-            ),
-            {"email": sender_email},
-        )
-        .scalars()
-        .all()
-    )
-    active = set(rows) | set(other_active_chat_ids)
+    rows = conn.execute(
+        sa.text(
+            "SELECT t.chat_id, count(*) AS open_turns, bool_or(t.exec_state = 'pending') AS queued "
+            "FROM chat_turns t WHERE lower(t.user_email) = lower(:email) "
+            "AND (t.exec_state = 'pending' OR (t.exec_state IN ('reserved', 'delivered', 'ambiguous') "
+            "AND EXISTS (SELECT 1 FROM chat_owner o WHERE o.chat_id = t.chat_id "
+            "AND o.generation = t.generation AND o.lease_expires_at > now()))) GROUP BY t.chat_id"
+        ),
+        {"email": sender_email},
+    ).all()
+    awaiting = set(awaiting_answer_chat_ids) - {chat_id}
+    active = {row.chat_id for row in rows if row.chat_id not in awaiting or row.queued or row.open_turns > 1}
+    active |= set(other_active_chat_ids)
     return chat_id in active or len(active) < limit
 
 
@@ -338,6 +334,7 @@ class ChatTurnsPgRepository:
         max_pending: int,
         concurrency_limit: int | None,
         other_active_chat_ids: tuple[str, ...] = (),
+        awaiting_answer_chat_ids: tuple[str, ...] = (),
     ) -> Admission:
         now = datetime.now(UTC)
         if (
@@ -434,7 +431,9 @@ class ChatTurnsPgRepository:
             ).scalar_one()
             if queued >= max_pending:
                 return Admission("queue_full")
-            if not _admission_capacity(conn, chat_id, actor_email, concurrency_limit, other_active_chat_ids):
+            if not _admission_capacity(
+                conn, chat_id, actor_email, concurrency_limit, other_active_chat_ids, awaiting_answer_chat_ids
+            ):
                 return Admission("concurrency_cap")
             seq = int(
                 conn.execute(
@@ -1026,6 +1025,7 @@ class ChatTurnsPgRepository:
         *,
         concurrency_limit: int | None = None,
         other_active_chat_ids: tuple[str, ...] = (),
+        awaiting_answer_chat_ids: tuple[str, ...] = (),
     ) -> Reservation:
         with self._engine.begin() as conn:
             _bound(conn, _DISPATCH_STATEMENT_TIMEOUT_MS)
@@ -1075,7 +1075,9 @@ class ChatTurnsPgRepository:
                 "user_email": user_email,
             }
             if existing is None:
-                if not _admission_capacity(conn, chat_id, user_email, concurrency_limit, other_active_chat_ids):
+                if not _admission_capacity(
+                    conn, chat_id, user_email, concurrency_limit, other_active_chat_ids, awaiting_answer_chat_ids
+                ):
                     return Reservation(RESERVATION_CONCURRENCY_CAP)
                 conn.execute(
                     sa.text(

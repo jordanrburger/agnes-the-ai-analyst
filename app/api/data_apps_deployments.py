@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import anyio
 import duckdb
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -55,6 +56,10 @@ class DeploymentApproveRequest(BaseModel):
     note: str | None = None
 
 
+class DeploymentRollbackRequest(BaseModel):
+    approve: bool = False
+
+
 class DataAppDeploymentsOut(BaseModel):
     deployments: list[DataAppDeploymentOut]
     count: int
@@ -103,6 +108,30 @@ async def get_data_app_deployment(slug: str, deployment_id: str, user: dict = De
     return deployments.serialize(item, full=True)
 
 
+def _approve_for_rollback(row: dict, slug: str, deployment_id: str, user: dict) -> None:
+    approved = data_app_deployments_repo().approve(row["id"], deployment_id, None)
+    if approved is None:
+        raise HTTPException(status_code=409, detail="rollback_target_not_deployed")
+    log_safe(
+        user_id=user["id"],
+        action="data_app.deployment_approve",
+        resource=f"data_app:{slug}",
+        params={"deployment_id": deployment_id, "sha": approved["sha"], "with_rollback": True},
+    )
+
+
+def _take_back_rollback_approval(row: dict, slug: str, deployment_id: str, user: dict) -> None:
+    revoked = data_app_deployments_repo().unapprove(row["id"], deployment_id)
+    if revoked is None:
+        return
+    log_safe(
+        user_id=user["id"],
+        action="data_app.deployment_unapprove",
+        resource=f"data_app:{slug}",
+        params={"deployment_id": deployment_id, "sha": revoked["sha"], "reason": "rollback_failed"},
+    )
+
+
 @router.post(
     "/{slug}/deployments/{deployment_id}/rollback",
     dependencies=[Depends(reject_keboola_header_credential)],
@@ -112,6 +141,7 @@ async def get_data_app_deployment(slug: str, deployment_id: str, user: dict = De
 async def rollback_data_app_deployment(
     slug: str,
     deployment_id: str,
+    payload: DeploymentRollbackRequest | None = Body(default=None),
     user: dict = Depends(require_data_app_authoring),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -125,21 +155,30 @@ async def rollback_data_app_deployment(
         raise HTTPException(status_code=409, detail="rollback_target_not_prod")
     if target["state"] not in ("succeeded", "superseded"):
         raise HTTPException(status_code=409, detail="rollback_target_not_deployed")
-    if target["approval_state"] != "final":
+    approving = target["approval_state"] != "final"
+    if approving and not (payload is not None and payload.approve):
         raise HTTPException(status_code=409, detail="rollback_target_not_approved")
     sha = target["sha"]
     if not sha or not await run_in_threadpool(resolve_ref, slug, sha):
         raise HTTPException(status_code=409, detail="rollback_sha_unavailable")
-    return await run_recorded_deploy(
-        slug,
-        DeployRequest(sha=sha),
-        user,
-        conn,
-        row,
-        trigger="rollback",
-        rollback_of=deployment_id,
-        audit_action="data_app.rollback",
-    )
+    if approving:
+        await run_in_threadpool(_approve_for_rollback, row, slug, deployment_id, user)
+    try:
+        return await run_recorded_deploy(
+            slug,
+            DeployRequest(sha=sha),
+            user,
+            conn,
+            row,
+            trigger="rollback",
+            rollback_of=deployment_id,
+            audit_action="data_app.rollback",
+        )
+    except BaseException:
+        if approving:
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(_take_back_rollback_approval, row, slug, deployment_id, user)
+        raise
 
 
 @router.post(

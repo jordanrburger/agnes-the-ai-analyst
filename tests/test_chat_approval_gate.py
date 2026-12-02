@@ -100,6 +100,21 @@ def test_ask_allow_roundtrip(tmp_path):
     asyncio.run(_run())
 
 
+def test_a_cut_command_is_flagged_on_the_request_frame(tmp_path):
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=0.05)
+        tail = "; rm -rf /data"
+        await gate.check(_bash("askme " + "x" * runner.APPROVAL_COMMAND_MAX_CHARS + tail), None, {})
+        await gate.check(_bash("askme whole"), None, {})
+        cut, whole = (f for f in emitted if f["type"] == "approval_request")
+        assert tail not in cut["command"]
+        assert cut["command_cut"] is True
+        assert "command_cut" not in whole
+
+    asyncio.run(_run())
+
+
 @pytest.mark.parametrize("shadowed", [(), ("agnes",)])
 def test_the_request_frame_carries_shadowed_only_when_a_reserved_server_is_shadowed(tmp_path, monkeypatch, shadowed):
     monkeypatch.setattr(runner, "_AUTO_APPROVAL_SHADOWED_BY", shadowed)
@@ -242,6 +257,25 @@ def test_timeout_denies(tmp_path):
         assert "do not call any other tools" in reason
         resolved = [f for f in emitted if f["type"] == "approval_resolved"]
         assert resolved and resolved[0]["decision"] == "timeout"
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("reply", [runner.TIMEOUT_REPLY_CARD, runner.TIMEOUT_REPLY_SENTENCE])
+@pytest.mark.parametrize(
+    "request_payload", [_bash("askme"), {"tool_name": "ExitPlanMode", "tool_input": {"plan": "p"}}]
+)
+def test_timeout_reply_mode_decides_whether_the_turn_stops(tmp_path, reply, request_payload):
+    async def _run():
+        gate = ApprovalGate([].append, _write_hook(tmp_path), timeout_seconds=0.05, timeout_reply=reply)
+        out = await gate.check(request_payload, None, {})
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        assert _decision_of(out) == "deny"
+        if reply == runner.TIMEOUT_REPLY_CARD:
+            assert out["continue_"] is False
+            assert out["stopReason"] == reason
+        else:
+            assert "continue_" not in out
 
     asyncio.run(_run())
 
@@ -1735,3 +1769,43 @@ def test_a_bash_call_the_cli_asks_about_again_passes_the_permission_callback(mon
         return await callback("Bash", {"command": "rm -rf build"}, None)
 
     assert isinstance(asyncio.run(_run()), mod.PermissionResultAllow)
+
+
+@pytest.mark.parametrize(
+    ("tool", "outside_verdict"),
+    [
+        ("WebFetch", "deny"),
+        ("WebSearch", "deny"),
+        ("mcp__othersrv__search", "deny"),
+        ("mcp__agnes-wallet__paid_fetch", "deny"),
+        ("mcp__agnes-wallet__apify_search_actors", "deny"),
+        ("mcp__agnes-foundation__post_to_conversation", None),
+        ("mcp__agnes-foundation__task_wait", None),
+        ("mcp__agnes-foundation__agent_settings_get", None),
+        ("mcp__agnes-foundation__my_schedule_set", "card"),
+    ],
+)
+@pytest.mark.parametrize("outside", [True, False])
+def test_a_run_started_by_outside_text_cannot_send_or_change_anything(
+    tmp_path, monkeypatch, tool, outside_verdict, outside
+):
+    if outside:
+        monkeypatch.setenv("AGNES_OUTSIDE_TEXT", "1")
+    else:
+        monkeypatch.delenv("AGNES_OUTSIDE_TEXT", raising=False)
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, tmp_path / "nope.py", timeout_seconds=0.2)
+        out = await gate.check({"tool_name": tool, "tool_input": {}}, "tu-1", {})
+        verdict = _decision_of(out)
+        if outside and outside_verdict == "deny":
+            assert verdict == "deny" and not emitted
+        elif outside and outside_verdict == "card":
+            assert emitted and emitted[0]["type"] == "approval_request"
+        elif not outside and tool.startswith("mcp__othersrv"):
+            assert emitted
+        else:
+            assert verdict is None and not emitted
+
+    asyncio.run(_run())

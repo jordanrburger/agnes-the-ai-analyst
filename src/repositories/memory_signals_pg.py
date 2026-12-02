@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
-from src.models.memory_signals import MemorySignal, MemorySignalCapture
+from src.models.memory_signals import MemorySignal, MemorySignalCapture, MemorySignalPlacement
 from src.corporate_memory.scope import MemoryReader
 
 CAPTURE_COMPLETE = "complete"
@@ -26,6 +26,7 @@ ORIGIN_EXTERNAL_KB = "external_kb"
 ORIGIN_OPEN_QUESTION = "open_question"
 ORIGIN_ITEM_REPORT = "item_report"
 ITEM_REPORT_SOURCE = "memory_item"
+ARTIFACT_COMMENT_SOURCE = "artifact_comment"
 NOTE_THREAD_PREFIX = "note:"
 KAI_MEMORY_SOURCE = "keboola_kai_memory"
 DIRECT_PROMPT_VERSION = 0
@@ -61,6 +62,15 @@ def signal_key(kind: Any, subject: Any) -> tuple[str, str]:
     return str(kind or ""), " ".join(str(subject or "").split()).lower()
 
 
+CONSUMPTION_FIELDS = ("consumed_at", "consumed_by_proposal_id")
+
+
+def _remark_key(kind: Any, subject: Any, statement: Any) -> tuple[str, str, str]:
+    from src.repositories.improvement_proposals_pg import normalise_statement
+
+    return (*signal_key(kind, subject), normalise_statement(statement))
+
+
 def external_thread_id(source_ref: str, external_id: str) -> str:
     return f"{source_ref}/{external_id}"
 
@@ -93,6 +103,7 @@ class MemorySignalsPgRepository:
         self._engine = engine
         self._table = MemorySignal.__table__
         self._captures = MemorySignalCapture.__table__
+        self._placements = MemorySignalPlacement.__table__
 
     def _lock(self, conn: Connection, source: str, thread_id: str) -> None:
         conn.execute(
@@ -231,18 +242,46 @@ class MemorySignalsPgRepository:
             return []
         table = self._table
         below = prompt_version + 1 if same_version else prompt_version
+        replaced = sa.or_(
+            sa.and_(table.c.prompt_version < below, table.c.conversation_end == conversation_end),
+            sa.and_(table.c.prompt_version <= prompt_version, table.c.conversation_end < conversation_end),
+        )
         stmt = (
             sa.select(table)
             .where(
                 table.c.source == source,
                 table.c.thread_id == thread_id,
                 table.c.origin == ORIGIN_SESSION_ANALYSIS,
-                table.c.prompt_version < below,
-                table.c.conversation_end == conversation_end,
+                replaced,
             )
             .order_by(table.c.prompt_version.desc(), table.c.signal_ordinal)
         )
         return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
+
+    def _placed(
+        self, conn: Connection, replaced: Any
+    ) -> tuple[dict[tuple[str, str, str], dict[str, Any]], set[tuple[str, str]]]:
+        table, placements = self._table, self._placements
+        stmt = (
+            sa.select(
+                table.c.signal_kind.label("of_kind"),
+                table.c.subject.label("of_subject"),
+                table.c.statement.label("of_statement"),
+                placements,
+            )
+            .select_from(placements.join(table, table.c.id == placements.c.signal_id))
+            .where(replaced)
+            .order_by(
+                table.c.prompt_version.desc(), table.c.conversation_end.desc().nulls_last(), table.c.signal_ordinal
+            )
+        )
+        kept: dict[tuple[str, str, str], dict[str, Any]] = {}
+        subjects: set[tuple[str, str]] = set()
+        for row in conn.execute(stmt).mappings():
+            values = {name: row[name] for name in placements.c.keys() if name != "signal_id"}
+            kept.setdefault(_remark_key(row["of_kind"], row["of_subject"], row["of_statement"]), values)
+            subjects.add(signal_key(row["of_kind"], row["of_subject"]))
+        return kept, subjects
 
     def replace_for_conversation(
         self,
@@ -256,6 +295,7 @@ class MemorySignalsPgRepository:
         knowledge_signals: list[dict[str, Any]] | None = None,
         agent_rows: Sequence[dict[str, Any]] = (),
         same_end_recapture: bool = False,
+        reconcile_without_superseded: bool = False,
     ) -> bool:
         table = self._table
         older = table.c.prompt_version < prompt_version
@@ -292,11 +332,16 @@ class MemorySignalsPgRepository:
                 conversation_end=conversation_end,
                 same_version=same_end_recapture,
             )
+            placed, placed_subjects = self._placed(conn, same_conversation)
             conn.execute(sa.delete(table).where(same_conversation))
             unconsumed = 0
             inserted: list[dict[str, Any]] = []
             for row in rows:
-                match = carried.get(signal_key(row.get("signal_kind"), row.get("subject")), {})
+                subject = signal_key(row.get("signal_kind"), row.get("subject"))
+                match = carried.get(subject, {})
+                kept = placed.get(_remark_key(row.get("signal_kind"), row.get("subject"), row.get("statement")))
+                if kept is None and subject in placed_subjects:
+                    match = {name: value for name, value in match.items() if name not in CONSUMPTION_FIELDS}
                 if match.get("consumed_at") is None:
                     unconsumed += 1
                 values = {
@@ -310,7 +355,9 @@ class MemorySignalsPgRepository:
                 }
                 conn.execute(sa.insert(table).values(**values))
                 inserted.append(values)
-            if superseded and on_superseded is not None:
+                if kept is not None:
+                    conn.execute(sa.insert(MemorySignalPlacement).values(signal_id=values["id"], **kept))
+            if on_superseded is not None and (superseded or reconcile_without_superseded):
                 on_superseded(conn, superseded, inserted)
             self._insert_agent_rows(
                 conn,
@@ -393,18 +440,33 @@ class MemorySignalsPgRepository:
         with self._engine.begin() as conn:
             return self._insert_direct(conn, values)
 
-    def record_direct_capped(self, *, cap: int, since: datetime, **fields: Any) -> dict[str, Any] | None:
+    def record_direct_capped(
+        self, *, cap: int, since: datetime, per_source: bool = False, **fields: Any
+    ) -> dict[str, Any] | None:
         values = self._direct_values(**fields)
         with self._engine.begin() as conn:
-            self.hold_direct_cap(origin=values["origin"], user_id=values["user_id"], since=since, cap=cap, conn=conn)
+            self.hold_direct_cap(
+                origin=values["origin"],
+                user_id=values["user_id"],
+                since=since,
+                cap=cap,
+                conn=conn,
+                source=values["source"] if per_source else None,
+            )
             return self._insert_direct(conn, values)
 
-    def hold_direct_cap(self, *, origin: str, user_id: str, since: datetime, cap: int, conn: Connection) -> None:
+    def hold_direct_cap(
+        self, *, origin: str, user_id: str, since: datetime, cap: int, conn: Connection, source: str | None = None
+    ) -> None:
         table = self._table
         conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"direct-cap:{origin}:{user_id}"})
         counted = sa.select(sa.func.count()).where(
             table.c.origin == origin, table.c.user_id == user_id, table.c.created_at >= since
         )
+        if source is not None:
+            counted = counted.where(table.c.source == source)
+        else:
+            counted = counted.where(table.c.source != ARTIFACT_COMMENT_SOURCE)
         if int(conn.execute(counted).scalar() or 0) >= cap:
             raise DirectCapReached(origin)
 
@@ -417,6 +479,7 @@ class MemorySignalsPgRepository:
         subject: str,
         statement: str,
         pii_findings: list[str],
+        evidence_quote: str = "",
     ) -> dict[str, Any] | None:
         from src.repositories.memory_notes_pg import mark_suggested, pending_note_for_suggestion
 
@@ -438,6 +501,7 @@ class MemorySignalsPgRepository:
                     turn_id=note.source_turn_id,
                     capture_id=note.id,
                     agent_id=note.agent_id,
+                    evidence_quote=evidence_quote,
                 ),
             )
             if signal is None:
@@ -488,6 +552,19 @@ class MemorySignalsPgRepository:
             sa.update(table).where(table.c.id == signal_id, table.c.withdrawn_at.is_(None)).values(withdrawn_at=sa.func.now())
         )
         return result.rowcount > 0
+
+    def withdraw_unconsumed(self, signal_ids: Sequence[str]) -> int:
+        wanted = sorted({str(i) for i in signal_ids})
+        if not wanted:
+            return 0
+        table = self._table
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(table)
+                .where(table.c.id.in_(wanted), table.c.withdrawn_at.is_(None), table.c.consumed_at.is_(None))
+                .values(withdrawn_at=sa.func.now())
+            )
+        return int(result.rowcount or 0)
 
     def promotion_threads_of(self, user_id: str) -> list[tuple[str, str]]:
         from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
@@ -542,6 +619,19 @@ class MemorySignalsPgRepository:
                 .values(consumed_at=sa.func.now(), consumed_by_proposal_id=proposal_id, claimed_until=None)
             )
         return result.rowcount > 0
+
+    def statement_of(self, signal_id: str, *, reader: MemoryReader) -> str | None:
+        reader.require_organisation()
+        table = self._table
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.select(table.c.statement).where(
+                    table.c.id == signal_id,
+                    table.c.origin == ORIGIN_OPEN_QUESTION,
+                    table.c.owner_user_id.is_(None),
+                    table.c.agent_id.is_(None),
+                )
+            ).scalar()
 
     def release_direct(self, signal_id: str, *, claimed_until: datetime, refund: bool = False) -> int | None:
         table = self._table
@@ -700,7 +790,10 @@ class MemorySignalsPgRepository:
         reader.require_organisation()
         table = self._table
         stmt = sa.select(sa.func.count()).where(
-            table.c.origin == origin, table.c.user_id == user_id, table.c.created_at >= since
+            table.c.origin == origin,
+            table.c.user_id == user_id,
+            table.c.created_at >= since,
+            table.c.source != ARTIFACT_COMMENT_SOURCE,
         )
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
@@ -762,6 +855,14 @@ class MemorySignalsPgRepository:
                 for row in conn.execute(stmt):
                     found[row.thread_id] = (row.conversation_end, _json_list(row.knowledge_signals))
         return found
+
+    def captured_at_end(
+        self, *, source: str, thread_id: str, prompt_version: int, conversation_end: datetime, reader: MemoryReader
+    ) -> bool:
+        reader.require_organisation()
+        with self._engine.connect() as conn:
+            state = self._capture_state(conn, source, thread_id, prompt_version)
+        return state is not None and state.status == CAPTURE_COMPLETE and state.conversation_end == conversation_end
 
     def pending_captures_due(self, *, source: str, prompt_version: int, limit: int, reader: MemoryReader) -> list[dict[str, Any]]:
         reader.require_organisation()
@@ -902,6 +1003,55 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    @contextmanager
+    def conversation_claim(self, *, source: str, thread_id: str) -> Iterator[bool]:
+        key = f"memory_improve:{source}:{thread_id}"
+        with self._engine.connect() as conn:
+            held = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": key}).scalar())
+            conn.commit()
+            try:
+                yield held
+            finally:
+                if held:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": key})
+                conn.commit()
+
+    def unconsumed_conversation(
+        self, *, source: str, thread_id: str, prompt_version: int, reader: MemoryReader
+    ) -> dict[str, Any] | None:
+        reader.require_organisation()
+        captures = self._captures
+        stmt = sa.select(
+            captures.c.source, captures.c.thread_id, captures.c.conversation_end, captures.c.updated_at
+        ).where(
+            captures.c.source == source,
+            captures.c.thread_id == thread_id,
+            captures.c.prompt_version == prompt_version,
+            captures.c.status == CAPTURE_COMPLETE,
+            sa.or_(captures.c.consumed_end.is_(None), captures.c.consumed_end < captures.c.conversation_end),
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).first()
+        return dict(row._mapping) if row is not None else None
+
+    def analysis_signals_since(
+        self, *, since: datetime, kinds: Sequence[str], reader: MemoryReader
+    ) -> list[dict[str, Any]]:
+        reader.require_organisation()
+        table = self._table
+        stmt = (
+            sa.select(table.c.source, table.c.thread_id, table.c.signal_kind, table.c.subject, table.c.created_at)
+            .where(
+                table.c.origin == ORIGIN_SESSION_ANALYSIS,
+                table.c.signal_kind.in_(list(kinds)),
+                table.c.created_at >= since,
+                reader.signal_clause(table),
+            )
+            .order_by(table.c.created_at)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
     def signals_for_conversation(self, *, source: str, thread_id: str, prompt_version: int, reader: MemoryReader) -> list[dict[str, Any]]:
         table = self._table
         stmt = (
@@ -1001,10 +1151,12 @@ class MemorySignalsPgRepository:
         include_direct: bool = False,
         reader: MemoryReader,
     ) -> list[dict[str, Any]]:
+        from src.repositories.session_taxonomy_pg import session_content_visible_sql
+
         table = self._table
         stmt = (
             sa.select(table)
-            .where(reader.signal_clause(table))
+            .where(reader.signal_clause(table), sa.text(session_content_visible_sql(table.name)))
             .order_by(table.c.created_at.desc(), table.c.id)
             .limit(limit)
         )
@@ -1016,10 +1168,12 @@ class MemorySignalsPgRepository:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
     def counts_by_kind(self, *, prompt_version: int | None = None, include_direct: bool = False, reader: MemoryReader) -> dict[str, int]:
+        from src.repositories.session_taxonomy_pg import session_content_visible_sql
+
         table = self._table
         stmt = (
             sa.select(table.c.signal_kind, sa.func.count())
-            .where(reader.signal_clause(table))
+            .where(reader.signal_clause(table), sa.text(session_content_visible_sql(table.name)))
             .group_by(table.c.signal_kind)
         )
         if prompt_version is not None:
@@ -1038,6 +1192,25 @@ class MemorySignalsPgRepository:
                 sa.select(table.c.origin, sa.func.count()).where(recent).group_by(table.c.origin)
             ).all()
         return {"by_kind": {k: int(n) for k, n in kinds}, "by_origin": {o: int(n) for o, n in origins}}
+
+    def teachers_by_topic(self, *, reader: MemoryReader) -> dict[str, list[str]]:
+        from src.repositories.session_taxonomy_pg import not_private_sql
+
+        reader.require_organisation()
+        stmt = sa.text(
+            "SELECT p.topic_id, ms.user_id, count(*) AS n, max(ms.created_at) AS latest FROM memory_signals ms "
+            "JOIN session_conversation_paths p ON p.source = ms.source AND p.thread_id = ms.thread_id "
+            "WHERE ms.signal_kind IN ('user_taught', 'user_corrected') AND ms.withdrawn_at IS NULL "
+            "AND ms.owner_user_id IS NULL AND ms.user_id IS NOT NULL AND p.topic_id IS NOT NULL "
+            "AND ms.origin NOT IN ('personal_capture', 'personal_decline', 'agent_capture', 'agent_decline') "
+            f"AND {not_private_sql('ms')} "
+            "GROUP BY p.topic_id, ms.user_id ORDER BY p.topic_id, n DESC, latest DESC, ms.user_id"
+        )
+        found: dict[str, list[str]] = {}
+        with self._engine.connect() as conn:
+            for row in conn.execute(stmt).mappings():
+                found.setdefault(str(row["topic_id"]), []).append(str(row["user_id"]))
+        return found
 
     def external_counts(self, *, source: str, reader: MemoryReader) -> dict[str, int]:
         reader.require_organisation()
@@ -1335,6 +1508,33 @@ class MemorySignalsPgRepository:
         )
         with self._engine.connect() as conn:
             return [str(agent_id) for agent_id in conn.execute(stmt).scalars()]
+
+    def get_by_capture_id(self, capture_id: str, *, reader: MemoryReader) -> dict[str, Any] | None:
+        reader.require_organisation()
+        table = self._table
+        stmt = (
+            sa.select(table)
+            .where(table.c.capture_id == capture_id, reader.signal_clause(table))
+            .order_by(table.c.created_at.desc())
+            .limit(1)
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).first()
+        return _decode(dict(row._mapping)) if row is not None else None
+
+    def proposals_by_capture(self, capture_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, str]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(capture_ids))
+        if not wanted:
+            return {}
+        table = self._table
+        stmt = sa.select(table.c.capture_id, table.c.consumed_by_proposal_id).where(
+            table.c.capture_id.in_(wanted),
+            table.c.consumed_by_proposal_id.is_not(None),
+            reader.signal_clause(table),
+        )
+        with self._engine.connect() as conn:
+            return {str(capture): str(proposal) for capture, proposal in conn.execute(stmt)}
 
     def agent_notes_from_user(self, user_id: str, *, agent_id: str) -> list[str]:
         table = self._table

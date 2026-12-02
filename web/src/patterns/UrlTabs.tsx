@@ -110,6 +110,7 @@ export function UrlTabs({
     <Tabs
       aria-label={label}
       triggers={tabs.map((tab) => ({ value: tab.id, title: tab.title }))}
+      activationMode="manual"
       value={active}
       onValueChange={select}
     >

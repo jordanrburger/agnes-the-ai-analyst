@@ -1,0 +1,90 @@
+protocol: company-brain-change-check
+seed: 20261135
+repo_commit: null
+version: test-a-world-1
+eval_agent: eval-agent
+answer_model: claude-sonnet-5-5
+judge_model: claude-sonnet-5-5
+second_judge_model: claude-opus-5-5
+extraction_model: claude-haiku-5-5
+ontology_model: claude-sonnet-5-5
+runs_per_case: 3
+margin: 0.2
+thresholds:
+  regression_drop: 0.05
+  judge_agreement: 0.8
+  judge_sample: 0.2
+  graph_tool_use:
+    min_candidate_share: 0.25
+  test_b:
+    yes_gap: 0.15
+    no_below: 0.2
+    room_check: 0.7
+    narrow_guard: 0.1
+estimate:
+  answer_input_tokens: 20000
+  answer_cache_read_tokens: 60000
+  answer_output_tokens: 1500
+  judge_input_tokens: 1500
+  judge_output_tokens: 120
+  extraction_output_tokens: 1500
+  extraction_retry_share: 0.15
+  ontology_output_tokens: 3000
+  score_input_tokens: 2000
+  score_output_tokens: 600
+answer_time_limit_s: 900
+extraction_table_parts:
+  max_rows: 50
+  max_chars: 10000
+judge_prompt_sha256: a1c9a0af54fca2092cfed93b179c31b8e11518863e0363911a30fb9659e0256d
+tiers:
+  narrow:
+  - 1
+  - 2
+  medium:
+  - 5
+  - 20
+  wide:
+  - 50
+  - 5000
+list_cap: 100
+files:
+  documents:
+    path: generated/documents
+    sha256: 8fa1a1a0d17cdcd6365078699d1f21836c75b9ad0568d51cd73a00d9c9089c0a
+  document_index:
+    path: generated/documents.jsonl
+    sha256: 08d989444ecac023a994e4d5321ae16e66bbf2e4a68863bc974077c2dfda7cf2
+  facts:
+    path: generated/facts.jsonl
+    sha256: 11c9a56c5ce9e49f62021df303d09661ec2e87e06c264d2c8daea63f64b3f8a1
+  split:
+    path: generated/split.json
+    sha256: 07e32ab74a5fc076e5965c63449eda9fece8adf0e05dae91b025d6baf144016e
+  truth:
+    path: generated/truth
+    sha256: 13403bfafe852cfcf1e21a80d31fb8e1d949d2864c79f414da1ca69e69b39a46
+  evidence:
+    path: generated/case_evidence.jsonl
+    sha256: 63d0ce38c870b3b9d6af3ca90b76ec2c898959c1145f576b7f71bbf4ea015df9
+  cases:
+    path: cases.yaml
+    sha256: fccca67e4859d099333661f011fa0ce570158ef72824f9bd762697943af034c9
+  shapes:
+    path: shapes.yaml
+    sha256: bff3bdeeb8e46423ee5785f30c4ead16d96b1c11f26732672ab4b7d419a160ec
+  layer_tables:
+    path: generated/layer/tables
+    sha256: 7ef7a146d13d132ff3d4855657fe7ea29db7ebd60163eaa92dcb1277a62fdac1
+  metrics:
+    path: generated/layer/metrics.yaml
+    sha256: 076de0466222f326361aebcad820ab2133b36c856bccbba33a62d0b68a25496a
+  memory:
+    path: generated/layer/memory.yaml
+    sha256: 5327356ee3a213e00f38a052c8b2077ddab57b243bc0821adb534cda842f39ff
+  layer_evidence:
+    path: generated/layer/evidence.jsonl
+    sha256: ed54a20c1e3cac78f5e215cab6e53590ec414c7729f594b087c553dfd90078ec
+  layer_cases:
+    path: layer_cases.yaml
+    sha256: cc4123a18be707d8cf84787b99ec89adacb121d83f59d0958e32e8fc14d6f44b

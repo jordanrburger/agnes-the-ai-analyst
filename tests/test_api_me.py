@@ -69,6 +69,7 @@ def test_body_is_the_spec_shape(client):
         "first_name",
         "email",
         "is_admin",
+        "person_is_admin",
         "is_super_admin",
         "admin_elevated",
         "credential",
@@ -98,6 +99,7 @@ def test_body_is_the_spec_shape(client):
         "can_wallet",
         "can_user_memory",
         "can_review_memory",
+        "can_people",
         "can_computers",
     }
     assert all(isinstance(value, bool) for value in body["features"].values())

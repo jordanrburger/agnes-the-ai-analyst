@@ -91,19 +91,25 @@ export function libraryApi(api: ApiClient) {
         }),
       )
     },
-    createCollection: async (name: string): Promise<CreatedCollection> =>
-      (await unwrap(api.POST('/api/collections', { body: { name } }))) as CreatedCollection,
+    createCollection: async (name: string, isFolder = false): Promise<CreatedCollection> =>
+      (await unwrap(
+        api.POST('/api/collections', { body: { name, is_folder: isFolder } }),
+      )) as CreatedCollection,
     uploadFiles: async (
       collectionId: string,
       files: File[],
       folder?: string,
+      targetIsFolder = false,
     ): Promise<{ rejected: boolean }> => {
       const paths =
         folder === undefined
           ? []
           : files.map((file) => (folder ? `${folder}/${file.name}` : file.name))
       const result = await api.POST('/api/collections/{collection_id}/files', {
-        params: { path: { collection_id: collectionId } },
+        params: {
+          path: { collection_id: collectionId },
+          query: { target_is_folder: targetIsFolder || undefined },
+        },
         body: { files: files as unknown as string[] },
         bodySerializer: () => formBody(paths.length ? { files, paths } : { files }),
       })
@@ -115,7 +121,7 @@ export function libraryApi(api: ApiClient) {
       await unwrap(
         api.POST('/api/collections/{collection_id}/files/{file_id}/move', {
           params: { path: { collection_id: sourceId, file_id: fileId } },
-          body: { target_collection_id: targetId },
+          body: { target_collection_id: targetId, target_is_folder: true },
         }),
       )
     },

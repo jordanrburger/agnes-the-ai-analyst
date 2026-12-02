@@ -98,15 +98,14 @@ directions — it catches fixes you would have missed, and it catches "fixed"
 code that does not actually work.
 
 Know what that harness can and cannot show you. It signs every request in as
-one admin user and has no working turn engine (the stub engine speaks the SSE
-contract, it does not answer questions). So it verifies **page rendering and
+one admin user and has no working chat provider (no LLM key, no sandbox, so no turn is answered). So it verifies **page rendering and
 request handling as an admin** — nothing else:
 
 | The report is about… | Verify it with… |
 |---|---|
 | a page, a form, a 4xx/5xx, a rendering defect | the local harness |
 | what a non-admin sees or is refused | view-as at `/admin/access?user=<id>`, or a second user with that role, on a real instance |
-| an answer's content, a tool call, a model's behavior | an instance with real LLM credentials — the stub cannot reproduce it |
+| an answer's content, a tool call, a model's behavior | an instance with real LLM credentials — the harness cannot reproduce it |
 | Slack, Telegram, CLI, MCP, a scheduled job | that surface's own test harness or a real instance; the web harness never exercises them |
 
 Write down which path you used. "Verified locally" without the path is the

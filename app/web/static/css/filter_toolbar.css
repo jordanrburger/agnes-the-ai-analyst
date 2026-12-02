@@ -29,14 +29,6 @@
 }
 @media (max-width: 760px) { .fbar { flex-wrap: wrap; } }
 
-/* `--center` — for a bar whose SEARCH lives somewhere else (the Library keeps it
-   in the page header, level with the title). Search is the only flex-grow child,
-   so without it the remaining pills collapse to their content and pack against
-   the left edge of a full-width band, reading as leftovers in the corner rather
-   than as the page's control row. Centring restores a balanced strip. Opt-in, so
-   every bar that still owns its search is untouched. */
-.fbar--center { justify-content: center; }
-
 /* Search — the dominant control. The `>` child combinators below target only
    the legacy bare `<svg>` + `<input>` markup (both always direct children of
    `.fbar__search` in every Jinja template). The React SPA archetypes
@@ -59,20 +51,11 @@
    `<input>` used to via `width: 100%` above. */
 .fbar__search-input { width: 100%; }
 
-/* Segmented control — fixed width, never shrinks (labels would clip). */
-.fbar-seg { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; padding: 3px; background: var(--ds-surface-sunken); border: 1px solid transparent; border-radius: var(--ds-radius-lg); }
 .fbar-seg__btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; font: inherit; font-size: var(--fs-13, 13px); line-height: var(--lhr-13); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); background: transparent; border: none; border-radius: 8px; cursor: pointer; white-space: nowrap; }
 .fbar-seg__btn:hover { color: var(--ds-text-primary); background: var(--ds-state-hover); }
 .fbar-seg__btn.is-active { background: var(--ds-surface-raised); color: var(--ds-text-primary); box-shadow: var(--ds-shadow-sm); }
 .fbar-seg__n { font-size: var(--fs-11, 11px); line-height: var(--lhr-11); font-weight: var(--fw-700, 700); color: var(--ds-text-muted); }
 .fbar-seg__btn.is-active .fbar-seg__n { color: var(--ds-text-secondary); }
-
-/* Native <select> filters — --ds- chrome + a CSS chevron so no data-URI hex
-   sneaks past the design-system contract guard. */
-.fbar-select { flex: 0 0 auto; position: relative; display: inline-flex; align-items: center; }
-.fbar-select::after { content: "▾"; position: absolute; right: 11px; top: 50%; transform: translateY(-50%); font-size: var(--fs-11, 11px); line-height: var(--lhr-11); color: var(--ds-text-muted); pointer-events: none; }
-.fbar-select select { height: 38px; padding: 0 30px 0 12px; font: inherit; font-size: var(--fs-13, 13px); line-height: var(--lhr-13); font-weight: var(--fw-500, 500); color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); cursor: pointer; -webkit-appearance: none; appearance: none; }
-.fbar-select select:focus { outline: none; border-color: var(--ds-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 20%, transparent); }
 
 /* =====================================================================
    Faceted filter menu + applied-filter chips (the hybrid model)
@@ -86,17 +69,6 @@
    keyboard. Ownership segments + Sort stay inline (they're scope + ordering,
    not filters), so they are NOT folded into this menu. */
 .fbar-filter { flex: 0 0 auto; position: relative; }
-.fbar-filter__btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 12px; font: inherit; font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500); line-height: var(--lh-12, 16px); color: var(--ds-text-primary); background: transparent; border: 1px solid transparent; border-radius: var(--ds-radius-btn); cursor: pointer; white-space: nowrap; transition: background-color .15s, color .15s, border-color .15s; }
-.fbar-filter__btn:hover { background: var(--ds-state-hover); }
-.fbar-filter__btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
-.fbar-filter__btn svg { width: 16px; height: 16px; flex-shrink: 0; color: currentColor; }
-.fbar-filter__btn.is-active, .fbar-filter__btn.is-on { color: var(--ds-primary); }
-/* Nothing to filter (every facet needs two values to exist, so a new instance
-   has none) — the control stays in the bar and stops being a door. Muted ink
-   rather than a low opacity: at .5 the border and the glyph fade too, and the
-   button reads as a rendering artifact instead of an unavailable control. The
-   `title` on it carries the reason (see library.html). */
-.fbar-filter__btn:disabled, .fbar-filter__btn:disabled:hover { color: var(--ds-text-muted); background: transparent; border-color: transparent; cursor: default; }
 .fbar-filter__n { min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; font-size: var(--fs-11, 11px); line-height: var(--lhr-11); font-weight: var(--fw-700, 700); color: var(--ds-text-inverse); background: var(--ds-primary); border-radius: var(--ds-radius-pill); }
 /* The badge is `hidden` at zero; the `display: inline-grid` above is an author
    rule and beats the UA `[hidden]` one, so without this a "0" badge showed on
@@ -105,8 +77,6 @@
 
 .fbar-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 264px; max-height: 60vh; overflow-y: auto; background: var(--ds-surface-float); border: 1px solid var(--ds-border-float); border-radius: var(--ds-radius-xl); box-shadow: var(--ds-shadow-float, var(--ds-shadow-md)); padding: 6px; }
 .fbar-menu[hidden] { display: none; }
-.fbar-menu__group + .fbar-menu__group { border-top: 1px solid var(--ds-border); margin-top: 4px; padding-top: 4px; }
-.fbar-menu__title { font-size: var(--fs-11, 11px); line-height: var(--lhr-11); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, 0.05em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); padding: 8px 10px 4px; }
 .fbar-menu__opt { display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 8px; font-size: var(--fs-13-5, 13.5px); line-height: var(--lhr-13-5); color: var(--ds-text-primary); cursor: pointer; }
 .fbar-menu__opt:hover { background: var(--ds-state-hover); }
 .fbar-menu__opt input { accent-color: var(--ds-accent); width: 15px; height: 15px; flex-shrink: 0; }
@@ -120,14 +90,6 @@
    `break-word`) is what breaks a single unspaced token. */
 .fbar-menu__opt-text { min-width: 0; overflow-wrap: anywhere; }
 .fbar-menu__opt-n { margin-left: auto; flex: none; padding-left: 6px; font-size: var(--fs-11-5, 11.5px); line-height: var(--lhr-11-5); color: var(--ds-text-muted); }
-/* The "search facets" typeahead (round 3 of the 2026-09-03 incident):
-   reaches a value past the server's own top-N cut without ever inlining the
-   full vocabulary — see GET /library/facets/{facet}. Sits above the
-   category's own bounded option list, inside the same popover. */
-.fbar-menu__search { padding: 2px 4px 6px; }
-.fbar-menu__search-input { width: 100%; box-sizing: border-box; height: 30px; padding: 0 9px; font: inherit; font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 7px; }
-.fbar-menu__search-input:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
-.fbar-menu__search-input::placeholder { color: var(--ds-text-muted); }
 .fbar-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 12px; font: inherit; font-size: var(--fs-13, 13px); line-height: var(--lhr-13); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); cursor: pointer; white-space: nowrap; }
 .fbar-toggle:hover { border-color: var(--ds-text-muted); }
 .fbar-toggle svg { width: 15px; height: 15px; color: var(--ds-text-secondary); }
@@ -149,10 +111,6 @@
 
 .fbar-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
 .fbar-chips[hidden] { display: none; }
-/* Pairs with `.fbar--center`: the chips are row 2 of the same toolbar, so they
-   follow the bar's alignment — a chip should sit under the control it came from,
-   not across the page from it. */
-.fbar-chips--center { justify-content: center; }
 /* One chip per filter CATEGORY, reading "Source: Generated, Uploaded". The chip
    is its own edit affordance: the label+values part is a button that reopens
    that category's options popover, and the × clears the category outright. Long
@@ -217,22 +175,6 @@
 .fbar-chips__clear:hover { color: var(--ds-accent-text); text-decoration: underline; }
 
 /* =====================================================================
-   Table ⇄ grid view toggle (sits last in the bar, right of Sort)
-   =====================================================================
-   Promoted out of /stack's page-local .stk-view into the shared component so
-   /library and /stack render the identical control instead of two drifting
-   copies. Same visual grammar as .stk-view was: a single bordered pair of
-   icon buttons, active state on the --ds-primary tint. The pressed state is
-   carried by aria-pressed (not colour alone) so it survives a
-   high-contrast/forced-colours pass. */
-.fbar-view { flex: 0 0 auto; display: inline-flex; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); overflow: hidden; }
-.fbar-view__btn { display: inline-grid; place-items: center; width: 38px; height: 38px; border: none; background: var(--ds-surface); color: var(--ds-text-muted); cursor: pointer; }
-.fbar-view__btn + .fbar-view__btn { border-left: 1px solid var(--ds-border); }
-.fbar-view__btn:hover { color: var(--ds-text-primary); }
-.fbar-view__btn.is-active { background: var(--ds-primary-light); color: var(--ds-primary); }
-.fbar-view__btn svg { width: 17px; height: 17px; }
-
-/* =====================================================================
    .fbar--ranked — the control row with rank
    =====================================================================
    Opt-in on the `.fbar` itself. Used by /library and /chats, which are the two
@@ -291,657 +233,12 @@
    so it stays muted text rather than gaining a pill. */
 .fbar--ranked .fbar-toggle__n { font-weight: var(--fw-600, 600); }
 
-/* Sort is the design system's `ds-dropdown` (the native <select> beside it is
-   the accessible source of truth and is visually hidden), so the height that
-   matters is the BUTTON's, not the select's. `min-width: 180px` goes too: a
-   sort label does not need a 180px slot in a row of content-sized controls. */
-.fbar--ranked .fbar-select .ds-dropdown-btn {
-  height: 32px; min-width: 0; font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); padding: 0 8px 0 10px;
-  background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent);
-  border-color: transparent;
-}
-.fbar--ranked .fbar-select .ds-dropdown-btn:hover { background: var(--ds-state-hover); }
-
-/* View switcher: same weight as its neighbours, no box of its own. */
-.fbar--ranked .fbar-view { border: 0; border-radius: 8px; overflow: hidden; }
-.fbar--ranked .fbar-view__btn { width: 30px; height: 32px; background: transparent; }
-.fbar--ranked .fbar-view__btn + .fbar-view__btn { border-left: 0; }
-.fbar--ranked .fbar-view__btn:hover { background: var(--ds-state-hover); }
-.fbar--ranked .fbar-view__btn svg { width: 16px; height: 16px; }
-
 /* Narrow viewports: search goes back to growing rather than being squeezed to a
    slot too small to type in. The fixed 300px above buys rank on a wide row; at
    this width there is no free space for it to have been swallowing. */
 @media (max-width: 900px) {
   .fbar--ranked .fbar__search { flex: 1 1 180px; }
 }
-
-/* =====================================================================
-   .fbar-dock — the floating toolbar dock
-   =====================================================================
-   NOT CURRENTLY USED BY ANY PAGE. /library moved its toolbar to the head of
-   the list (#1751) and /chats followed (TCRD-280), which were the only two
-   callers; /stack always rendered the plain in-flow bar. Kept rather than
-   deleted because the veil below is the non-obvious part — a three-layer
-   progressive blur whose derivation is worth more than the lines cost — and
-   because a page that genuinely wants a bottom dock should find it here
-   instead of rebuilding it. If nothing has claimed it by the next sweep of
-   this file, delete the whole section including `body:has(.fbar-dock) footer`.
-
-   Why both pages left: the dock floats over the FOOT of the page, so it cost
-   the last rows on every screen and put the controls below the list they
-   narrow. The reason it was bought — controls reachable at row 200 as much as
-   at row 1 — is real, and both pages gave it up knowingly rather than replacing
-   it: their toolbars sit in the flow and scroll away. The judgement is that
-   narrowing happens on arrival, so the controls belong where a caller first
-   reaches for them, and scrolling up is cheaper than every screen losing its
-   last rows.
-
-   Two reasons a scrolling index wanted this. The controls that narrow a list
-   are wanted at row 200 as much as at row 1, and a bar parked under the header
-   scrolls away exactly when the list is long enough to need it. And on a page
-   whose group bands are already sticky, a second sticky layer at the top edge
-   would have to queue behind them — pinning to the bottom sidesteps that.
-
-   Three elements, deliberately:
-     `.fbar-dock`        a full-width fixed FRAME that only centres. It is
-                         `pointer-events: none`, so the empty strip either side
-                         of the card doesn't eat clicks on the rows beneath.
-     `.fbar-dock__veil`  the frosted band behind it, which positions itself
-                         against the VIEWPORT rather than the frame (see below).
-     `.fbar-dock__card`  the visible surface, which turns pointer events back
-                         on for itself.
-
-   Centring is `left/right` + flex, never `translateX`: a transform here would
-   make the frame the containing block for the `position: fixed` category
-   popovers inside it, and filter_toolbar.js places those with plain viewport
-   arithmetic (see `placeSubmenu`). Under the rail layout the frame starts at
-   the rail's edge so the card centres on the CONTENT, not the window; at the
-   rail's own breakpoint the rail unpins and the offset goes with it.
-
-   That edge is `--rail-clearance` (published by rail.css beside the `body`
-   padding that encodes the same number), never a literal. It used to be
-   `left: 240px` under a `html[data-ui-layout="rail"]` selector, which was the
-   EXPANDED rail's width and nothing else: once the rail could be collapsed to
-   56px the frame still started at 240, so the card centred 184px right of the
-   content it belongs to and the veil's blur began 184px in — visibly sliced off
-   its left end, over a strip of page it should have been frosting. Zero for
-   topnav layouts, which is why no layout-conditional rule is needed here now.
-   `transition` so the toolbar travels with the rail on a collapse instead of
-   teleporting mid-animation; rail.css owns the duration token. */
-.fbar-dock {
-  --fbar-dock-inset: 26px;   /* gap between the card and the viewport floor */
-  --fbar-dock-reach: 48px;   /* how far the veil's fade extends above the card */
-  --fbar-dock-card: 62px;    /* the card's resting height, one control row tall */
-  position: fixed;
-  left: var(--rail-clearance, 0px); right: 0; bottom: var(--fbar-dock-inset);
-  transition: left var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
-  /* Above the rail (40) and the sticky group bands (3–4), below row-level
-     popovers (60) and modals (100) — a control that is always on screen must
-     never be the thing covering a dialog. */
-  z-index: 55;
-  display: flex; justify-content: center;
-  padding: 0 16px;
-  pointer-events: none;
-}
-
-/* The rail's width jumps rather than animates with motion reduced (rail.css),
-   so a toolbar that still slid would arrive after the column it belongs to.
-   Declared once for the frame and the veil together. */
-@media (prefers-reduced-motion: reduce) {
-  .fbar-dock,
-  .fbar-dock__veil { transition: none; }
-}
-
-/* ── The frosted veil ──
-   A band of progressive blur across the foot of the viewport, strongest at the
-   very bottom and dissolving to nothing as it rises. The card sits inside it,
-   so content approaching the toolbar softens instead of colliding with its edge.
-
-   ── Where the visible edge came from, twice ──
-   1. The ramp SATURATED ON SCREEN. The band used to end at the card's top edge,
-      which meant full-strength blur below that line and none above it, with
-      live rows either side of the card showing exactly where the boundary was.
-      The band is now anchored to the viewport FLOOR (`position: fixed`, not
-      against the frame) and reaches full strength there — off the bottom of the
-      screen, where there is nothing beside it to compare against. Its only
-      on-screen transition is the long dissolve at the top.
-   2. Fading one masked layer's OPACITY. A single `backdrop-filter` element
-      samples its whole region at ONE radius; masking then fades that
-      uniformly-blurred result's alpha, compositing a fully blurred copy at
-      partial opacity over the sharp page beneath. The eye reads that as
-      ghosting, and the point where it saturates as a line.
-
-   Fading the RADIUS needs more than one radius. Three layers share the band,
-   each a stronger blur admitted over a shorter distance, so they overlap into a
-   true gradient: at the top only the weakest is present and already at zero; at
-   the floor all three compound. Radii add in quadrature, so 1.4 + 2.8 + 3.6
-   lands at ≈4.8px against the floor — properly glassy where the card sits,
-   and still nothing at all by the top of the band.
-
-   Every ramp is a SMOOTHSTEP, shallow at both ends. The ends are the whole
-   point: a ramp arriving steeply at either end has a slope discontinuity, and
-   over a short distance that is precisely what reads as a drawn line. An earlier
-   back-loaded ease put 90% of its alpha into 2.5px and looked like one.
-
-   The stops are PERCENTAGES of the band here, not lengths: the band's height is
-   a formula (fade + gap + card + chips row), so proportional stops keep the
-   dissolve's shape when the chips row makes the card taller.
-
-   `position: fixed` on the veil, never `backdrop-filter` on the frame or the
-   card: the filter, like a transform, makes an element the containing block for
-   `position: fixed` descendants, and the Filter menu's category popovers are
-   fixed. A self-positioned sibling of the card carries it without them noticing.
-   Under the rail layout the band starts at the rail's edge — the dock's stacking
-   context sits above the rail, so a band at `left: 0` would blur the sidebar.
-   Same `--rail-clearance` the frame uses, for the same reason (see there): the
-   band and the card it sits behind have to agree on where the content starts, so
-   they must read that edge from one place. */
-.fbar-dock__veil {
-  position: fixed;
-  left: var(--rail-clearance, 0px); right: 0; bottom: 0;
-  transition: left var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
-  /* Tall enough for the dissolve to have room, and it needs it: the fade is what
-     keeps a band this size imperceptible. Most of the height is behind the card
-     and the gap below it; `--fbar-dock-reach` is the part that shows above. */
-  height: calc(var(--fbar-dock-reach) + var(--fbar-dock-inset)
-             + var(--fbar-dock-card) + var(--fbar-dock-chips, 0px));
-  z-index: 0;
-  pointer-events: none;
-  /* Layer 1 — the whole band at the weakest radius, and the only layer carrying
-     a tint. The wash is what makes the band read as a soft ground for the card
-     rather than only as a loss of focus, and it carries most of the "the page
-     recedes here" impression: blur alone softens without settling anything.
-
-     The wash is `--ds-bg` — the PAGE CANVAS, the same grey the detail pages sit
-     on. That choice is what bounds it: the strongest thing the band can do is
-     resolve a row toward the colour the page already is, so it cannot read as a
-     dark overlay however far the gradient runs. Over the canvas itself it is a
-     no-op, and over a white row it settles the row back toward the page. Ink was
-     tried here and read as a shadow cast up the list; the sunken surface was
-     tried and, being a near-white, only made a light band lighter.
-
-     It also needs no per-theme handling: `--ds-bg` is the dark canvas under the
-     dark theme, so the band recedes in the same direction there. */
-  background: linear-gradient(to bottom,
-    transparent 0,
-    color-mix(in srgb, var(--ds-bg) 12%, transparent) 35%,
-    color-mix(in srgb, var(--ds-bg) 34%, transparent) 68%,
-    color-mix(in srgb, var(--ds-bg) 60%, transparent) 100%);
-  -webkit-backdrop-filter: blur(1.4px);
-          backdrop-filter: blur(1.4px);
-  -webkit-mask-image: linear-gradient(to bottom,
-            transparent 0,
-            color-mix(in srgb, black 8%, transparent) 30%,
-            color-mix(in srgb, black 45%, transparent) 60%,
-            color-mix(in srgb, black 88%, transparent) 85%,
-            black 100%);
-          mask-image: linear-gradient(to bottom,
-            transparent 0,
-            color-mix(in srgb, black 8%, transparent) 30%,
-            color-mix(in srgb, black 45%, transparent) 60%,
-            color-mix(in srgb, black 88%, transparent) 85%,
-            black 100%);
-}
-
-.fbar-dock__veil::before,
-.fbar-dock__veil::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-/* Layer 2 — mid radius, absent from the top third, then its own smoothstep. */
-.fbar-dock__veil::before {
-  -webkit-backdrop-filter: blur(2.8px);
-          backdrop-filter: blur(2.8px);
-  -webkit-mask-image: linear-gradient(to bottom,
-            transparent 0,
-            transparent 35%,
-            color-mix(in srgb, black 25%, transparent) 60%,
-            color-mix(in srgb, black 80%, transparent) 85%,
-            black 100%);
-          mask-image: linear-gradient(to bottom,
-            transparent 0,
-            transparent 35%,
-            color-mix(in srgb, black 25%, transparent) 60%,
-            color-mix(in srgb, black 80%, transparent) 85%,
-            black 100%);
-}
-
-/* Layer 3 — the full radius, only in the bottom half, where the card is. This
-   is what makes the ramp a change in blur STRENGTH rather than in opacity. */
-.fbar-dock__veil::after {
-  -webkit-backdrop-filter: blur(3.6px);
-          backdrop-filter: blur(3.6px);
-  -webkit-mask-image: linear-gradient(to bottom,
-            transparent 0,
-            transparent 55%,
-            color-mix(in srgb, black 30%, transparent) 76%,
-            color-mix(in srgb, black 85%, transparent) 92%,
-            black 100%);
-          mask-image: linear-gradient(to bottom,
-            transparent 0,
-            transparent 55%,
-            color-mix(in srgb, black 30%, transparent) 76%,
-            color-mix(in srgb, black 85%, transparent) 92%,
-            black 100%);
-}
-
-/* Callers who ask for less transparency get the readability without the glass:
-   no blur, and the tint alone on the one layer that has one, lifted enough to
-   carry it. Its gradient still dissolves upward, so it gains no edge. */
-@media (prefers-reduced-transparency: reduce) {
-  .fbar-dock__veil {
-    -webkit-backdrop-filter: none;
-            backdrop-filter: none;
-    background: linear-gradient(to bottom,
-      transparent 0,
-      color-mix(in srgb, var(--ds-bg) 45%, transparent) 55%,
-      color-mix(in srgb, var(--ds-bg) 88%, transparent) 100%);
-  }
-  .fbar-dock__veil::before,
-  .fbar-dock__veil::after { display: none; }
-}
-
-/* ── The card ──
-   Chips row on top (state), controls below (machinery): in a bottom-anchored
-   card the row nearer the list is the one that describes it. The chips row is
-   `hidden` until a facet is applied, so the card is a single row at rest and
-   grows upward, never pushing the controls off the bottom.
-
-   The hairline is the page's own `--ds-border` — the same line every card in the
-   list wears. It briefly ran a notch darker, from when the veil was faint enough
-   that the edge had to carry itself; now that the band is properly glassy behind
-   the card, a heavier line just reads as a drawn outline around a floating
-   object. Elevation does the separating; the hairline only closes the shape.
-
-   It HUGS its contents — no definite width, no auto margins, no padded arms. A
-   definite width was tried, with the page-level controls pushed onto the card's
-   edges to keep the list controls on its centre line; what that produced was a
-   fixed-width card with a hole in it, because the auto margins had ~300px of
-   free space to absorb. A floating card has no column grid to align to and
-   nothing beside it to line up with, so there is no centre line to hold. */
-.fbar-dock__card {
-  pointer-events: auto;
-  position: relative;              /* containing block for the Filter menu */
-  z-index: 1;                      /* above the frosted shelf behind it */
-  display: flex; flex-direction: column; gap: 10px;
-  max-width: 100%;
-  padding: 10px 14px;
-  /* NOT `--ds-surface`. The rows this card floats over are `--ds-surface`
-     themselves, so a card of the same fill is white-on-white with the very
-     content it must read against, and no shadow can fully fix a zero-contrast
-     edge. A ~1.5% pull toward the page canvas gives the card its own, slightly
-     cool surface — the Linear/Arc/Raycast move: the floating layer is a
-     *different* white. It also brings the two inset highlights and the white
-     control fills inside the card to life; over a pure-white fill both were
-     mathematically inert. Derived from tokens, so each theme resolves its own
-     version of "just off the surface". */
-  background: color-mix(in srgb, var(--ds-bg) 30%, var(--ds-surface));
-  /* The hairline: defined, not heavy. Full `--ds-border` read as part of the
-     page's own grid of card outlines; a muted-ink notch over it is enough for
-     the edge to be readable on its own if the shadow were gone, without the
-     drawn-outline weight the earlier 30% mix had. */
-  border: 1px solid color-mix(in srgb, var(--ds-text-muted) 9%, var(--ds-border));
-  border-radius: var(--ds-radius-card);
-  /* ── Elevation ──
-     Four layers, each with one job. The previous stack tried to do the whole
-     lift with three increasingly dark blurs, topping out at 30% ink, and that
-     is what made it read as a stock drop shadow: the darkness announced the
-     shadow instead of the height.
-
-     The principle here is the opposite — a LOT of spread at very little
-     opacity. A wide, soft, barely-there penumbra is what the eye reads as
-     distance; a tight dark one reads as a border that bled. So the widest layer
-     carries the height at 7% and the deepest tone in the stack is 9%, less than
-     a third of where it was.
-
-     ASYMMETRY is the other half. A surface lit from above throws its shadow
-     DOWN and casts almost nothing upward, so every layer is offset by roughly
-     half its own blur: the penumbra gathers below the card and the top rim stays
-     clear. A vertically centred shadow — equal above and below — is the Material
-     tell, and it reads as a plate lying on the page rather than an object
-     hovering over it. These offsets put the card at ~14px of height.
-
-     Bottom to top:
-       1. ambient — 40px down, 80px blur, negative spread, 6%. Distance, not
-          darkness: pushing the offset well past what an in-flow card would use
-          is what puts the surface at height, and the blur is wide enough that
-          its own edge is never findable. The spread pulls it in so it never
-          puddles out past the card's silhouette.
-       2. mid — 14px down, 28px, 5%. Bridges the ambient wash and the contact
-          line so the falloff stays continuous rather than reading as two
-          discrete clouds.
-       3. contact — 3px down, 6px, tight spread, 8%. The separation layer: a
-          short, close shadow directly beneath the card is what reads as a GAP
-          between two surfaces, and it is what stops the card's own edge
-          dissolving into a row of the same colour under it.
-       4. top highlight — a 1px inset semi-transparent white along the top edge
-          only (`inset 0 1px 0`). Light comes from above, so the upper rim of a
-          raised surface catches it: the cue that says "raised" without spending
-          any darkness. Note what it can and cannot do — the card's fill is
-          `--ds-surface`, which is pure white in the light themes, so there the
-          line is a deliberate no-op and the three shadow layers carry the lift
-          alone. It earns its keep under the dark theme, where the surface is a
-          navy and the rim is what stops the card melting into the frosted band
-          behind it. Semi-transparent rather than a solid mix, so it can never
-          out-light the surface it sits on whatever that surface becomes.
-       5. inner rim — the same white at a quarter strength, all the way round
-          (`inset 0 0 0 1px`). It sits just inside the hairline and is what lets
-          that hairline step back: inert on a light theme like the top highlight,
-          and on dark it turns the border into a soft bevel rather than a line.
-
-     Ink, not black: `--ds-text-primary` is the navy-tinted near-black the page's
-     own shadow tokens use, so this reads as the same light source as everything
-     else rather than as a grey wash. In dark mode it resolves pale, which is
-     why the ambient layers stay this faint — at these opacities a pale halo is
-     imperceptible rather than wrong. */
-  box-shadow:
-    0 40px 80px -24px color-mix(in srgb, var(--ds-shadow-color) 6%, transparent),
-    0 14px 28px -12px color-mix(in srgb, var(--ds-shadow-color) 5%, transparent),
-    0 3px 6px -2px color-mix(in srgb, var(--ds-shadow-color) 8%, transparent),
-    inset 0 1px 0 color-mix(in srgb, white 55%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, white 22%, transparent);
-}
-.fbar-dock__card .fbar,
-.fbar-dock__card .fbar-chips { margin: 0; max-width: 100%; }
-
-/* An input has no useful content width, so in the dock search takes a
-   shrinkable basis rather than the in-flow bar's grow-to-fill; every other
-   control is content-sized and the card ends where they do. Below the bar's
-   wrap breakpoint search takes the first line to itself instead of sharing it
-   at a squeezed basis. */
-.fbar-dock__card .fbar__search { flex: 0 1 240px; min-width: 0; max-width: none; }
-@media (max-width: 760px) {
-  .fbar-dock__card .fbar__search { flex: 1 1 100%; }
-}
-
-/* Everything the dock opens, opens UPWARD. The base `.fbar-menu` hangs below
-   its button (`top: calc(100% + 6px)`), which from a card at the bottom of the
-   viewport renders off-screen.
-
-   It stays anchored to its BUTTON, because the row is centred and the button
-   therefore has no fixed x in the card. So the offset has to clear the chips
-   row on its own: `--fbar-dock-chips` is the chips row's height plus the card's
-   row gap, published by the page's dock script whenever the row appears,
-   disappears or rewraps, and 0 while there are no chips. Without it a menu
-   measured from the button opens straight into the chips and covers the very
-   state it is about to change.
-
-   The category popovers beside it need no rule — they are `position: fixed` and
-   filter_toolbar.js already clamps them into the viewport, which from down here
-   resolves upward on its own.
-
-   `.ds-dropdown-menu` (#1055's custom-dropdown component) rides the same rule:
-   it opens downward by default (ds_dropdown.css), which inside this
-   bottom-pinned, fixed-position dock puts its options below the viewport
-   floor with no way to reach them — same problem this rule already exists
-   to solve for `.fbar-menu`. */
-.fbar-dock .fbar-menu,
-.fbar-dock .ds-dropdown-menu {
-  top: auto;
-  bottom: calc(100% + 8px + var(--fbar-dock-chips, 0px));
-}
-
-/* ── Footer clearance ──
-   The dock floats over everything, so the page has to end above it — and "the
-   page" includes the site FOOTER, not just the host page's list. Clearance on
-   the list alone leaves the footer as the one element that still slides under
-   the card and stays there, unreachable, at the bottom of the scroll. The
-   margin lives on the footer (the document's last element), so the whole page
-   scrolls naturally behind the dock's reserved space and the footer settles
-   fully visible above the card. Sized for the card's tallest resting state
-   (controls + chips row) plus the viewport inset, with room to spare.
-
-   `body:has()` so the rule ships with the component: any page that renders a
-   dock gets the clearance, and no page that doesn't is touched. */
-body:has(.fbar-dock) footer { margin-bottom: 140px; }
-
-/* Controls fade in rather than appearing mid-animation, so a card that is
-   growing (grid's sort select arriving, the first chip) isn't also popping new
-   pills into existence at full opacity. `@starting-style` is what makes that
-   possible for something arriving from `display: none`; browsers without it get
-   the instant swap, which is the same thing minus the polish. */
-@media (prefers-reduced-motion: no-preference) {
-  .fbar-dock__card > * > * { transition: opacity 160ms var(--ds-ease-standard, ease); }
-  @starting-style {
-    .fbar-dock__card > * > * { opacity: 0; }
-  }
-}
-
-/* =====================================================================
-   .fbar-bulk — contextual actions for a SELECTION
-   =====================================================================
-   A bar pinned to the foot of the viewport, revealed only while rows are
-   ticked. It lives beside the toolbar in this sheet because it answers the
-   toolbar's other half: `.fbar` narrows a list, this acts on what you picked
-   out of it. Neither belongs INSIDE the other — bulk verbs are meaningless
-   with nothing selected, and a toolbar carrying five permanently-disabled
-   buttons is worse than a toolbar that never mentions them.
-
-   Bottom-anchored for the reason the dock is: a selection is made at row 200
-   as readily as at row 1, and a bar parked above the list leaves the reader
-   holding a selection they cannot act on. It does NOT replace the toolbar
-   where the toolbar is in-flow (an admin surface): search and Filter stay
-   usable while a selection stands, and swapping one in-flow bar for another
-   moves the table under the pointer that just ticked a row. On a page whose
-   toolbar is itself a floating dock the two would stack in one spot, so
-   there the page hides the dock while a selection lasts — see
-   `.ch-section.has-selection` in chats.css.
-
-   Three-part anatomy, same as `.fbar-dock`: a full-width `pointer-events:
-   none` frame that only centres, and a card that turns pointer events back
-   on for itself. Centring via left/right + flex, never `translateX` — a
-   transform would make the frame the containing block for any
-   `position: fixed` child. The left edge is `--rail-clearance` (rail.css),
-   so the card centres on the CONTENT under either rail width and travels
-   with a collapse instead of jumping.
-
-   The page owes it floor clearance (`padding-bottom` on the list, or the
-   shared `body:has(.fbar-bulk) footer` rule below), reserved
-   unconditionally: adding it at the moment a row is ticked would shift the
-   list under the pointer that ticked it.
-
-   chats.css's `.ch-bulk` is this same object, written first and still
-   private to that page. It should fold into this class next time /chats is
-   touched. TODO(#admin-redesign): one bulk bar. */
-.fbar-bulk {
-  position: fixed;
-  left: var(--rail-clearance, 0px); right: 0; bottom: 20px;
-  transition: left var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
-  /* Above the rail (40) and the table, below row-level popovers (which are
-     body-appended portals and must be able to cover this) and modals. */
-  z-index: 55;
-  display: flex; justify-content: center;
-  padding: 0 16px;
-  pointer-events: none;
-}
-/* The rail's width jumps rather than animates with motion reduced (rail.css),
-   so a bar that still slid would arrive after the column it belongs to. */
-@media (prefers-reduced-motion: reduce) { .fbar-bulk { transition: none; } }
-.fbar-bulk[hidden] { display: none; }
-
-.fbar-bulk__card {
-  pointer-events: auto;
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  max-width: 100%;
-  padding: 9px 12px 9px 16px;
-  /* The same off-white surface + defined hairline as `.fbar-dock__card`: a
-     floating layer is a *different* white from the rows it floats over, or
-     no shadow can fix a zero-contrast edge. */
-  background: color-mix(in srgb, var(--ds-bg) 30%, var(--ds-surface));
-  border: 1px solid color-mix(in srgb, var(--ds-text-muted) 9%, var(--ds-border));
-  border-radius: var(--ds-radius-pill);
-  /* Three layers: a hairline contact shadow so the card's edge reads against
-     a row of the same surface colour directly under it, a mid ambient layer
-     for the body of the lift, and a wide spread-in bottom layer that does the
-     "this is off the page" work. */
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--ds-shadow-color) 5%, transparent),
-    0 4px 12px color-mix(in srgb, var(--ds-shadow-color) 10%, transparent),
-    0 18px 40px -12px color-mix(in srgb, var(--ds-shadow-color) 26%, transparent);
-}
-/* The tally. Tabular so it doesn't jitter as rows are ticked. */
-.fbar-bulk__n {
-  font-size: var(--fs-13, 13px);
-  line-height: var(--lhr-13); font-weight: var(--fw-700, 700); color: var(--ds-text-primary);
-  font-variant-numeric: tabular-nums; white-space: nowrap;
-}
-.fbar-bulk__sep { width: 1px; align-self: stretch; margin: 2px 4px; background: var(--ds-border); }
-/* Bare pills, not `.btn`s: inside a card this small a row of outlined buttons
-   is a second frame drawn around every verb. Hover is the affordance. */
-.fbar-bulk__btn {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 32px; padding: 0 12px;
-  font: inherit; font-size: var(--fs-13, 13px); line-height: var(--lhr-13); font-weight: var(--fw-600, 600); color: var(--ds-text-primary);
-  background: transparent; border: 1px solid transparent;
-  border-radius: var(--ds-radius-pill); cursor: pointer; white-space: nowrap;
-}
-.fbar-bulk__btn:hover { background: var(--ds-state-hover); }
-.fbar-bulk__btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
-.fbar-bulk__btn[hidden] { display: none; }
-.fbar-bulk__btn:disabled { opacity: .5; cursor: default; }
-.fbar-bulk__btn:disabled:hover { background: transparent; }
-/* The irreversible verb is the only one that spends colour — and only its
-   ink, at rest. */
-.fbar-bulk__btn.is-danger { color: var(--ds-accent-danger-ink); }
-.fbar-bulk__btn.is-danger:hover { background: var(--ds-accent-danger-bg); }
-.fbar-bulk__clear {
-  font: inherit; font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); font-weight: var(--fw-600, 600); color: var(--ds-text-muted);
-  background: none; border: none; padding: 0 8px; cursor: pointer; white-space: nowrap;
-}
-.fbar-bulk__clear:hover { color: var(--ds-text-primary); }
-.fbar-bulk__clear:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
-
-/* Footer clearance, for the same reason the dock has it: the bar floats over
-   everything, so the document's last element has to end above it or it sits
-   under the card, unreachable, at the bottom of the scroll. `body:has()` so
-   the rule ships with the component and no page that lacks a bulk bar is
-   touched. */
-body:has(.fbar-bulk) footer { margin-bottom: 96px; }
-
-/* Card grid — the grid-view container a FilterToolbar `view` config projects
-   into. Cards are built from the (filtered, sorted) table rows, so the table
-   stays the single source of truth. */
-/* ── Card grid ──────────────────────────────────────────────────────
-   ONE compact card anatomy in two variants — an individual ITEM and a
-   COLLECTION — so a grid of mixed kinds reads as one system:
-
-     ┌ head ───────────────┐   icon tile + title
-     │ body                │   description (2 lines) · metadata (1) ·
-     │                     │   tags (1, collapses when there are none)
-     ├ foot ───────────────┤   sharing (left) · stack control (right)
-     └─────────────────────┘
-
-   Dense, not cramped: every block is sized to the content it actually holds
-   (one line of metadata is one line tall, not a padded band), and the card's
-   whitespace lives in ONE place — the 13px inline padding every block shares —
-   so the icon, the description, the tags and the footer all sit on the same
-   two vertical rules.
-
-   Every body block is a RESERVED height, so cards line up across the whole grid
-   and not merely within a row: a short description can't raise its footer above
-   its neighbours'. Head and foot are full-bleed (the card itself has no padding;
-   each block carries its own), which is what lets the collection variant tint
-   them edge to edge. */
-.fbar-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  align-items: stretch;
-}
-@media (max-width: 1180px) { .fbar-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 720px)  { .fbar-grid { grid-template-columns: minmax(0, 1fr); } }
-.fbar-grid[hidden] { display: none; }
-
-.fbar-card {
-  position: relative; display: flex; flex-direction: column; min-width: 0;
-  padding: 0; overflow: hidden;
-  background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card);
-  transition: border-color var(--ds-motion-fast, .14s) ease, box-shadow var(--ds-motion-fast, .14s) ease;
-}
-/* The card IS the link to its detail page, so it must say so before it is
-   clicked — but with elevation alone, not a warmed border: the card lifts off
-   the page and its frame stays put. Same treatment as `.ag-card` on /agents, so
-   a grid of cards hovers identically on both surfaces. A border that changes
-   colour under the pointer also redraws the grid's own lines, which reads as
-   the layout twitching rather than as one card responding. */
-.fbar-card:hover {
-  box-shadow: var(--ds-shadow-md);
-}
-/* Keyboard focus lands on the title link; the whole card shows it, so tabbing
-   through a grid is as legible as pointing at it. */
-.fbar-card:focus-within { border-color: var(--ds-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 18%, transparent); }
-@media (prefers-reduced-motion: reduce) { .fbar-card { transition: none; } }
-
-/* Head — icon tile + title. min-height keeps a one-line title's card the same
-   height as a two-line one. */
-/* `margin-top` is the strip a collection's folder tab occupies (see
-   library.html, where the collection variant reserves the same 8px as the
-   card's OUTER margin instead, because its tab hangs outside the card box).
-   BOTH variants reserve it, so the two are the same height and a mixed grid
-   lines up — the collection variant only adds a tint and the tab.
-   `min-height` reserves TWO title lines (the clamp's maximum) so a title that
-   wraps at a narrow column can't make its row taller than its neighbours';
-   `align-items: center` then centres a one-line title in the same box.
-   `box-sizing` matters here: the reserve is the WHOLE head, padding included,
-   so shrinking the padding actually shrinks the card instead of being added
-   back on top of the min-height. And like the body's reserve below, 53px is the
-   CEILING of what two title lines actually measure (16 padding + 36.4 for two
-   14px/1.3 lines = 52.4), not a round guess — at 52 a two-line title overflowed
-   by 0.4px and its card stood a hair taller than its one-line neighbours. The
-   30px icon (46px with padding) clears it comfortably either way. */
-.fbar-card__head {
-  display: flex; align-items: center; gap: 10px;
-  box-sizing: border-box; min-height: 53px; min-width: 0;
-  margin-top: 8px; padding: 8px 13px;
-}
-.fbar-card__head .cc-icon { flex: none; }
-.fbar-card__title {
-  margin: 0; font-weight: var(--fw-650, 650); font-size: var(--fs-14, 14px); line-height: var(--lhr-14, 1.3); color: var(--ds-text-primary);
-  min-width: 0; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-}
-.fbar-card__title a { color: inherit; text-decoration: none; }
-.fbar-card:hover .fbar-card__title { color: var(--ds-primary); }
-.fbar-card__title a:focus-visible { outline: none; text-decoration: underline; text-underline-offset: 2px; }
-
-/* Body — the three reserved blocks. `flex: 1` pins the footer to the bottom. */
-/* The body's height is RESERVED (2-line description + metadata + tags + gaps),
-   which is what keeps every footer on the same line across the grid. The
-   reserve INCLUDES a tag row, so a card with tags is exactly as tall as one
-   without and a grid holding both stays even. That in turn frees the tags row to
-   collapse when an item has none — an always-rendered empty row read as a hole.
-   Sharing is no longer a body block: it moved into the footer beside the stack
-   control (see `.fbar-card__foot`), which is what took ~a third off the card's
-   height. The reserve below is the sum of what remains, not a round number:
-   35 (desc, two clamped lines) + 18 (meta) + 20 (tags) + 12 (two 6px gaps)
-   + 10 (bottom padding) = 95, plus a pixel of slack. It must be the CEILING of
-   that sum, not an estimate of it: undershoot by even a fraction and a card
-   with tags outgrows the reserve while one without stays pinned to it, so the
-   grid ends up a pixel out of true row by row. Measured, not guessed — `meta`
-   is an ~18px line box, not the 1.35em its own min-height floors it at. */
-.fbar-card__body { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 0 13px 10px; min-width: 0; min-height: 96px; }
-/* Exactly two lines, always — reserved whether or not there is a description,
-   which is what keeps every footer on the same line. */
-.fbar-card__desc {
-  margin: 0; font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5, 1.4); color: var(--ds-text-secondary);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-  min-height: calc(2 * 1.4em);
-}
-/* Exactly one line of metadata (type · details · added), ellipsised. */
-.fbar-card__meta { margin: 0; font-size: var(--fs-11-5, 11.5px); line-height: var(--lhr-11-5); color: var(--ds-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.35em; }
-
-/* Tags — compact filled chips behind a tag glyph, overflowing to "+N". The row
-   COLLAPSES when an item has none (the reserve lives on the body above, so the
-   grid stays even without rendering an empty band that reads as a hole). */
-.fbar-card__tags { display: flex; align-items: center; gap: 5px; min-height: 20px; min-width: 0; overflow: hidden; }
-.fbar-card__tags:empty { display: none; }
-.fbar-card__tags svg { flex: none; width: 13px; height: 13px; color: var(--ds-text-muted); }
-.fbar-card__tag { flex: none; max-width: 11ch; padding: 1px 7px; font-size: var(--fs-11, 11px); line-height: var(--lhr-11); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); background: color-mix(in srgb, var(--ds-text-primary) 7%, transparent); border-radius: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fbar-card__tag--more { color: var(--ds-text-muted); background: none; padding-left: 2px; }
 
 /* Access state — the footer's LEFT half. `flex: 0 1 auto` + the ellipsis on the
    label let a long state ("Shared with you") give way to the stack control rather
@@ -952,57 +249,6 @@ body:has(.fbar-bulk) footer { margin-bottom: 96px; }
 button.fbar-card__access { cursor: pointer; }
 button.fbar-card__access:focus-visible { outline: var(--ds-focus-outline); outline-offset: 2px; }
 
-/* CHANGEABLE vs NOT is carried by the BOX, not by the ink:
-     `--editable` (opens the dialog that changes access) → a bordered chip with a
-       chevron, the same anatomy as the table's `.lib-vis--editable` badge;
-     `--fixed`    (nothing to change — "Shared with you", or a store entity whose
-       access follows from its review state) → bare text, no box, no chevron.
-
-   Ink used to carry it — primary blue at rest, no box, no chevron — and that
-   could not work on this card: `.fbar-card:hover` already turns the title primary
-   and `:focus-within` draws a primary ring, so "this is a control" was competing
-   with the card's own ambient "the pointer is here". Beside a filled, semibold
-   `Add to stack` pill, blue 12px/400 text with no container read as coloured
-   metadata; and the entire hover response was primary → primary-dark, one step of
-   the same hue, invisible at that size and quieter than the card-level hover it was
-   supposed to stand out from.
-
-   OUTLINED rather than filled like the table's badge: there, the chip owns a
-   column and a tint reads as one item's state. Here it shares a 40px bar with the
-   primary action, and two primary-light fills 10px apart is the wall of blue this
-   is fixing. Three levels in one glance: filled = the action, outlined = a state
-   you can change, bare text = a state you cannot.
-
-   26px tall, matching `.lib-stackpill`, so the two controls sit on one box height
-   and the target clears WCAG 2.2 SC 2.5.8 (the old 20px did not, and the 26px
-   pill 10px away denied it the spacing exemption). */
-/* `color` is restated rather than left to the base rule so that both variants name
-   the token explicitly — the read-only one below already did, and having one
-   variant inherit while its sibling declares is the kind of asymmetry that makes a
-   later theme change land on only half the control. Not a fix for a known bug:
-   inheriting resolved correctly under every theme when checked. */
-.fbar-card__access--editable {
-  box-sizing: border-box; min-height: 26px; padding: 0 7px;
-  color: var(--ds-text-secondary);
-  border-color: var(--ds-border); border-radius: var(--ds-radius-btn);
-  transition: background var(--ds-motion-fast, .14s) ease, border-color var(--ds-motion-fast, .14s) ease, color var(--ds-motion-fast, .14s) ease;
-}
-.fbar-card__access--editable .fbar-card__access-caret { width: 12px; height: 12px; margin-left: -1px; opacity: .75; }
-/* Hover/focus answers with a FILL — a different channel from the card's own
-   elevation hover, so a local response can't be mistaken for the ambient one, and
-   it is perceptible peripherally in a way a hue nudge is not. This is also where
-   the blue finally means something: "you are on the control". */
-button.fbar-card__access--editable:hover,
-button.fbar-card__access--editable:focus-visible {
-  color: var(--ds-primary);
-  background: var(--ds-primary-light);
-  border-color: color-mix(in srgb, var(--ds-primary) 35%, transparent);
-}
-button.fbar-card__access--editable:hover svg,
-button.fbar-card__access--editable:focus-visible svg { color: var(--ds-primary); }
-button.fbar-card__access--editable:hover .fbar-card__access-caret { opacity: 1; }
-@media (prefers-reduced-motion: reduce) { .fbar-card__access--editable { transition: none; } }
-
 /* Not changeable: bare text. `help` matches what it offers — a tooltip naming who
    controls access — and the explains-only store-entity button keeps its pointer
    through the more specific `button.fbar-card__access` rule above. */
@@ -1012,24 +258,6 @@ button.fbar-card__access--editable:hover .fbar-card__access-caret { opacity: 1; 
    it reads as "this tells you something", never as "this changes something". */
 button.fbar-card__access--fixed:hover { color: var(--ds-text-primary); }
 button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
-
-/* Foot — a compact two-slot bar above its own rule: who can see the item on the
-   LEFT, the stack control on the RIGHT.
-
-   It replaces a full-width tinted action bar. That bar was the loudest thing on
-   the card and the same colour on every card in the grid, so a wall of them
-   read as the page's primary content rather than as one control per item; it
-   also cost 42px of height on every card to say what a 26px pill says. Pairing
-   it with the sharing state — the other thing a card answers at a glance — puts
-   both on one line and gives the footer a job beyond holding a button.
-
-   The height is reserved so the two states of the right slot (a pill, or the
-   locked "In stack" status) can't change the card's height between them. */
-.fbar-card__foot {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  box-sizing: border-box; min-height: 40px; padding: 6px 13px;
-  border-top: 1px solid var(--ds-border-light);
-}
 
 /* =====================================================================
    Filter categories with a secondary popover
@@ -1102,15 +330,6 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
 }
 .fbar-cat__match-label { font-size: var(--fs-12, 12px); line-height: var(--lhr-12); color: var(--ds-text-muted); }
 .fbar-cat__match-hint { margin: 0 0 5px; padding: 0 4px; font-size: var(--fs-12, 12px); line-height: var(--lhr-12); color: var(--ds-text-muted); }
-.fbar-cat__searchinput {
-    display: block; width: 100%; box-sizing: border-box;
-    padding: 6px 9px;
-    font: inherit; font-size: var(--fs-13, 13px); line-height: var(--lhr-13); color: var(--ds-text-primary);
-    background: var(--ds-surface-dim);
-    border: 1px solid var(--ds-border); border-radius: 8px;
-}
-.fbar-cat__searchinput::placeholder { color: var(--ds-text-muted); }
-.fbar-cat__searchinput:focus-visible { outline: var(--ds-focus-outline); outline-offset: 1px; }
 /* Same quiet register as the toolbar's own empty state: a query that matches
    nothing is a fact about the query, not a problem to flag. */
 .fbar-cat__none { padding: 8px 10px; font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); color: var(--ds-text-muted); }
@@ -1156,8 +375,7 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
    Anything page-specific (a per-type accent, a kind glyph) rides a local
    class INSIDE the toggle — the component owns layout, not vocabulary. */
 .fbar-group[hidden] { display: none; }
-.fbar-grouprow td,
-.fbar-groupband { padding: 0; background: var(--ds-surface-dim); border-bottom: 1px solid var(--ds-border); }
+.fbar-grouprow td { padding: 0; background: var(--ds-surface-dim); border-bottom: 1px solid var(--ds-border); }
 .fbar-grouptoggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 16px; background: none; border: none; cursor: pointer; font: inherit; text-align: left; color: var(--ds-text-primary); }
 .fbar-grouptoggle:hover { background: var(--ds-state-hover); }
 .fbar-grouptoggle:focus-visible { outline: var(--ds-focus-outline); outline-offset: -2px; }
@@ -1170,39 +388,8 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
 .fbar-group__title { font-weight: var(--fw-600, 600); font-size: var(--fs-13-5, 13.5px); line-height: var(--lhr-13-5); letter-spacing: 0.01em; }
 .fbar-group__n { font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); color: var(--ds-text-muted); font-variant-numeric: tabular-nums; }
 .fbar-group__hint { margin-left: 6px; font-size: var(--fs-12, 12px); line-height: var(--lhr-12); font-weight: var(--fw-400, 400); color: var(--ds-text-muted); }
-/* A kind that will land INSIDE this section but does not exist yet — the badge
-   form of what used to be a page-head panel (Library: "Data apps coming soon"
-   on the Files band). Info vocabulary, because a schedule is not a warning:
-   nothing is wrong and there is nothing to act on.
-
-   Deliberately quieter than `.fbar-group__title` and pushed to the end of the
-   header row: it must not compete with the section's own name or with its
-   count, which are what the reader is scanning for. `cursor: help` pairs with
-   the `data-tip` the host template puts on it. */
-.fbar-group__soon {
-    flex: none;
-    margin-left: 8px;
-    padding: 2px 8px;
-    border-radius: var(--ds-radius-pill);
-    font-size: var(--fs-10, 10px);
-    line-height: var(--lhr-10);
-    font-weight: var(--fw-700, 700);
-    letter-spacing: var(--ls-label, 0.06em);
-    text-transform: var(--tt-label, uppercase);
-    color: var(--ds-info-ink);
-    background: color-mix(in srgb, var(--ds-info-line) 16%, transparent);
-    cursor: help;
-}
-/* The hint is the first thing to drop when the band runs out of width — the
-   badge is shorter and carries the fact the hint only decorates. */
-@media (max-width: 560px) {
-    .fbar-grouptoggle:has(.fbar-group__soon) .fbar-group__hint { display: none; }
-}
 /* Collapsed → every row of the group folds away except its header. */
 .fbar-group.is-collapsed > tr:not(.fbar-grouprow) { display: none; }
-/* Very subtle "nothing in this group matches" row. */
-.fbar-group__empty td { color: var(--ds-text-muted); font-size: var(--fs-13, 13px); line-height: var(--lhr-13); padding: 14px 16px; }
-.fbar-group__empty[hidden] { display: none; }
 
 /* Grid host — the same groups as cards. */
 .fbar-cardsec { margin: 0 0 24px; }
@@ -1211,10 +398,6 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
 .fbar-cardsec__head { margin: 0 0 12px; }
 /* Free-standing rather than a table band, so it gets a corner radius. */
 .fbar-cardsec .fbar-grouptoggle { border-radius: 9px; }
-.fbar-cardsec.is-collapsed .fbar-grid,
-.fbar-cardsec.is-collapsed .fbar-group__empty { display: none; }
-/* The grid host's "nothing matches" line is a <p>, not a table row. */
-.fbar-cardsec .fbar-group__empty { font-size: var(--fs-13, 13px); line-height: var(--lhr-13); color: var(--ds-text-muted); padding: 8px 4px; }
 .fbar-viewbar .fbar-chips { margin: 0; }
 .fbar-viewbar { position: relative; }
 .fbar-viewbar .fbar-filter { position: static; }

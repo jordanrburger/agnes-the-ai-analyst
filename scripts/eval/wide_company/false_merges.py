@@ -12,6 +12,8 @@ from typing import Any
 from scripts.eval.lock import LockMismatch, load_lock, tree_digest
 from scripts.eval.wide_company.collisions import KINDS, load_collisions
 from scripts.eval.wide_company.world import MATERIAL_GRADES, Entity, load_truth
+from src.facts.match_keys import WORDS, identity_from_mapping, match_keys
+from src.facts.merge_plan import resolution_roots
 from src.facts.resolution import GENERIC_TOKENS
 
 TYPE_ALIAS = {"staff": "person"}
@@ -25,6 +27,16 @@ INITIAL_FORM = "initial_form"
 INITIAL_FULL = "initial_full"
 _TOKEN_SPLIT = re.compile(r"[^0-9a-z]+")
 _PROJECT_CODE = re.compile(r"\((P-\d+)\)")
+FIXTURE_IDENTITY = identity_from_mapping(
+    {
+        "product": {"sku": True},
+        "project": {"project_code": True},
+        "incident": {"incident_id": True},
+        "supplier": {"former_name": "alias"},
+        "person": {"name": "person_name"},
+    }
+)
+SHIPPED_RESOLVER = "shipped resolver with the fixture's Identifying Attributes"
 
 Key = tuple[str, str, str]
 
@@ -148,6 +160,13 @@ def word_order_material(node: Node) -> list[Key]:
     return _sorted(node) if node.type == "material" else []
 
 
+def word_order_rotation(node: Node) -> list[Key]:
+    keys = match_keys(
+        f"{node.type}:{'-'.join(node.words)}", node.type, node.attrs, FIXTURE_IDENTITY.get(node.type), word_order=True
+    )
+    return [(node.type, key.kind, key.value) for key in keys if key.kind == WORDS]
+
+
 def supplier_store_core(node: Node) -> list[Key]:
     if node.type not in ("supplier", "store"):
         return []
@@ -193,6 +212,7 @@ RULES: dict[str, Callable[[Node], list[Key]]] = {
     "sku_digits": sku_digits,
     "word_order": word_order,
     "word_order_material": word_order_material,
+    "word_order_rotation": word_order_rotation,
     "supplier_store_core": supplier_store_core,
     "identifier product.sku": identifier("product", "sku"),
     "identifier project.project_code": identifier("project", "project_code"),
@@ -215,6 +235,7 @@ CONFIGS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("initials", ("person_name_order", "initials")),
     ("#7212 with its five suggested Identifying Attributes", SUGGESTED_7212),
     ("every rule", tuple(name for name in RULES if name != "initials_unguarded")),
+    (SHIPPED_RESOLVER, ()),
 )
 
 
@@ -256,8 +277,20 @@ def _clusters(nodes: Sequence[Node], rules: Sequence[str]) -> dict[str, str]:
     return {n.id: find(n.id) for n in nodes}
 
 
-def merged_pairs(nodes: Sequence[Node], labels: Mapping[str, str], rules: Sequence[str]) -> set[tuple[str, str]]:
-    cluster = _clusters(nodes, rules)
+def _shipped_clusters(nodes: Sequence[Node]) -> dict[str, str]:
+    return resolution_roots(
+        {n.id: [n.id] for n in nodes},
+        {n.id: n.type for n in nodes},
+        {n.id: {k: v[0] if isinstance(v, list) and len(v) == 1 else v for k, v in n.attrs.items()} for n in nodes},
+        FIXTURE_IDENTITY,
+        word_order=True,
+    )
+
+
+def merged_pairs(
+    nodes: Sequence[Node], labels: Mapping[str, str], rules: Sequence[str], shipped: bool = False
+) -> set[tuple[str, str]]:
+    cluster = _shipped_clusters(nodes) if shipped else _clusters(nodes, rules)
     entities: dict[str, set[str]] = defaultdict(set)
     for node_id, root in cluster.items():
         if node_id in labels:
@@ -351,7 +384,7 @@ def score(
     totals = {kind: sum(1 for k in planted.values() if k == kind) for kind in KINDS}
     rows = []
     for name, rules in CONFIGS:
-        pairs = merged_pairs(nodes, labels, rules)
+        pairs = merged_pairs(nodes, labels, rules, shipped=name == SHIPPED_RESOLVER)
         hit = {kind: 0 for kind in KINDS if totals[kind]}
         for pair in pairs:
             if pair in planted:

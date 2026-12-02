@@ -32,13 +32,14 @@ def _agent_url(agent_id: str) -> str:
 
 
 def _group_label(row: dict[str, Any]) -> str:
+    from app.auth.group_sources import group_labels
     from src.grant_scopes import carrier_group_id
     from src.repositories import user_groups_repo
 
     if row["requested_group_id"] == carrier_group_id():
         return "everyone"
     group = user_groups_repo().get(row["requested_group_id"]) or {}
-    return _one_line(group.get("name") or row["requested_group_id"])
+    return _one_line(group_labels.display_name(group) or group.get("name") or row["requested_group_id"])
 
 
 def decision_message(row: dict[str, Any], *, agent_name: str, group: str, decider: str) -> str:
@@ -165,9 +166,14 @@ def notify_template_shared_with_you(
         by_group = user_group_members_repo().list_active_member_ids_by_group([group_id, *sorted(other_groups)])
         already = {str(u) for g in other_groups for u in by_group.get(g, [])}
         recipients = sorted(
-            {str(u) for u in by_group.get(group_id, [])} - already - {owner_id, str(actor_id or "")} - (notified or set())
+            {str(u) for u in by_group.get(group_id, [])}
+            - already
+            - {owner_id, str(actor_id or "")}
+            - (notified or set())
         )
-        group_name = _one_line(group.get("name") or "your group")
+        from app.auth.group_sources import group_labels
+
+        group_name = _one_line(group_labels.group_label(group) or "your group")
         body = f"{_inbox_name(owner, 'Someone')} shared the template {name} with {group_name}"
         for user_id in recipients:
             if notified is not None:
@@ -364,7 +370,9 @@ def notify_owner_share_changed(agent_id: str, group_id: str, *, actor_id: str, v
         if group_id == carrier_group_id():
             group = "Everyone"
         else:
-            group = _one_line((user_groups_repo().get(group_id) or {}).get("name") or "a group")
+            from app.auth.group_sources import group_labels
+
+            group = _one_line(group_labels.group_label(user_groups_repo().get(group_id) or {}) or "a group")
         event = f"Shared with {group}" if added else f"Removed from {group}"
         body = row_body(event, person_name(users_repo().get_by_id(actor_id) if actor_id else None, "An admin"))
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
@@ -443,8 +451,10 @@ def notify_agent_shared_with_you(
         if not recipients:
             return
 
+        from app.auth.group_sources import group_labels
+
         name = _one_line(agent.get("name") or "an agent")
-        group_name = _one_line(group.get("name") or "your group")
+        group_name = _one_line(group_labels.group_label(group) or "your group")
         owner_label = _inbox_name(owner, "the owner")
         if from_request or not actor_id or str(actor_id) == owner_id:
             who = owner_label
@@ -471,6 +481,51 @@ def notify_agent_shared_with_you(
         logger.warning("agent-share: recipient notifications failed for %s", agent_id, exc_info=True)
 
 
+def _decision_email(
+    row: dict[str, Any],
+    *,
+    kind: str,
+    name: str,
+    group: str,
+    decider: str,
+    url: str,
+    open_label: str,
+    image: str = "",
+) -> tuple[str, str, str]:
+    from app.auth.email_templates import Card, Notice, Quote, Text, compose_email
+
+    who = "everyone" if group == "everyone" else group
+    note = _one_line(row.get("note") or "")
+    closed = note.startswith("Closed automatically")
+    card = Card(title=name, kind=kind, visual="agent", image=image)
+    if row["status"] == "approved":
+        subject = f"“{name}” is now shared with {who}"
+        users = "Everyone" if who == "everyone" else f"People in {who}"
+        blocks: list = [card, Notice(f"{decider} approved your request. {users} can use it now.", "ok")]
+        preheader = f"{decider} approved your request."
+    elif closed:
+        subject = f"“{name}” already works for {who}"
+        line = (
+            f"{who[:1].upper()}{who[1:]} got access another way, so your request closed. You don't need to do anything."
+        )
+        blocks = [card, Text(line, html.escape(line))]
+        preheader = "Your request closed because nothing more was needed."
+    else:
+        subject = f"{decider} declined sharing “{name}” with {who}"
+        follow = f"It isn't shared with {who}. You can change it and ask again, or ask {decider}."
+        blocks = [card, *([Quote(decider, note)] if note else []), Text(follow, html.escape(follow))]
+        preheader = note[:140] if note else follow
+    text, body = compose_email(
+        kind="Sharing",
+        preheader=preheader,
+        heading=subject,
+        blocks=blocks,
+        cta=(open_label, url),
+        why=f"You're getting this because you asked to share this {kind.lower()}.",
+    )
+    return subject, text, body
+
+
 def _notify_decision_safely(row: dict[str, Any]) -> None:
     try:
         _notify_decision(row)
@@ -494,17 +549,16 @@ def _notify_template_decision(row: dict[str, Any]) -> None:
     decider = _display_name(users_repo().get_by_id(row["decided_by"]) if row.get("decided_by") else None)
     message = template_decision_message(row, template_name=name, group=_group_label(row), decider=decider)
     url = f"{public_base_url()}{template_url(row['resource_id'])}"
-    subject = (
-        f"The template “{name}” can now be used by more people"
-        if row["status"] == "approved"
-        else f"Sharing the template “{name}” was declined"
+    subject, text, body = _decision_email(
+        row,
+        kind="Agent template",
+        name=name,
+        group=_group_label(row),
+        decider=decider,
+        url=url,
+        open_label="Open template",
     )
-    send_user_email(
-        requester,
-        subject,
-        f"{message}\n{url}",
-        f'<p>{html.escape(message)}</p><p><a href="{html.escape(url)}">{html.escape(url)}</a></p>',
-    )
+    send_user_email(requester, subject, text, body)
     send_user_chat(
         str(requester["id"]),
         f"{neutralise_chat(message)}\n{url}",
@@ -537,17 +591,19 @@ def _notify_decision(row: dict[str, Any]) -> None:
     decider = _display_name(users_repo().get_by_id(row["decided_by"]) if row.get("decided_by") else None)
     message = decision_message(row, agent_name=agent_name, group=_group_label(row), decider=decider)
     url = _agent_url(row["resource_id"])
-    subject = (
-        f"“{agent_name}” can now be used by more people"
-        if row["status"] == "approved"
-        else f"Sharing “{agent_name}” was declined"
+    from app.auth.email_templates import agent_avatar_url
+
+    subject, text, body = _decision_email(
+        row,
+        kind="Agent",
+        name=agent_name,
+        group=_group_label(row),
+        decider=decider,
+        url=url,
+        open_label="Open agent",
+        image=agent_avatar_url(agent),
     )
-    send_user_email(
-        requester,
-        subject,
-        f"{message}\n{url}",
-        f'<p>{html.escape(message)}</p><p><a href="{html.escape(url)}">{html.escape(url)}</a></p>',
-    )
+    send_user_email(requester, subject, text, body)
     send_user_chat(
         str(requester["id"]),
         f"{neutralise_chat(message)}\n{url}",

@@ -1,0 +1,118 @@
+<script>
+  (() => {
+    const open = window.__agnesArtifactOpen;
+    if (!open || !open.frame) return;
+    const identityNow = () => {
+      const found = /(?:^|;\s*)agnes_ident=([^;]*)/.exec(document.cookie);
+      return found ? decodeURIComponent(found[1]) : '';
+    };
+    if (identityNow() !== open.identity) return;
+    const hints = ['pub-data', 'pub-data-progress', 'pub-data-disconnected'];
+    const scheme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    const early = {
+      ...open.frame,
+      src: `${open.frame.src}&scheme=${scheme}`,
+      artifact: open.artifact,
+      identity: open.identity,
+      hash: open.hash,
+      at: Date.now(),
+      state: 'waiting',
+      iframe: null,
+      loaded: false,
+      started: false,
+      snapshot: { bridge: null, ready: false, fallback: false, hint: null },
+    };
+    const shell = () => {
+      const wide = window.innerWidth >= 1025;
+      const topbar = {{ (nav_style == 'topbar') | tojson }};
+      const gap = wide && !topbar && document.documentElement.dataset.look === 'next' ? 8 : 0;
+      let rail = 0;
+      if (wide && !topbar) {
+        rail = 240;
+        try { if (localStorage.getItem('agnes.rail.collapsed') === '1') rail = 56; } catch (_) {}
+      }
+      const header = wide ? (topbar ? 56 : gap) : window.innerWidth <= 600 ? 75 : 89;
+      return { rail, gap, top: header + (window.innerWidth <= 767 ? 49 : 48) };
+    };
+    const leadWidth = () => {
+      if (!early.contents || window.innerWidth <= 767) return 0;
+      let width = 280;
+      try {
+        if (sessionStorage.getItem('artifact-viewer:contents') === '0') return 0;
+        const saved = Number(localStorage.getItem('viewer-page:lead-width'));
+        if (saved) width = Math.round(Math.min(480, Math.max(200, saved)));
+      } catch (_) {}
+      const { rail, gap } = shell();
+      return Math.max(0, Math.min(width, window.innerWidth - rail - gap - 360));
+    };
+    const onMessage = (event) => {
+      const data = event.data;
+      if (!early.iframe || event.source !== early.iframe.contentWindow) return;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'agnes-artifact-embed-gate') early.dispose();
+      else if (event.origin !== 'null') return;
+      else if (data.type === 'pub-bridge') early.snapshot.bridge = { ready: data.ready === true };
+      else if (data.type === 'pub-ready') early.snapshot.ready = true;
+      else if (data.type === 'pub-design-fallback') early.snapshot.fallback = true;
+      else if (hints.includes(data.type)) early.snapshot.hint = data.type;
+    };
+    const recheck = () => { if (identityNow() !== early.identity) early.dispose(); };
+    const leave = () => early.dispose();
+    let channel = null;
+    let giveUp = 0;
+    early.stop = () => {
+      window.removeEventListener('message', onMessage);
+      window.removeEventListener('focus', recheck);
+      document.removeEventListener('visibilitychange', recheck);
+      window.removeEventListener('pagehide', leave);
+      clearTimeout(giveUp);
+      if (channel) channel.close();
+    };
+    early.dispose = () => {
+      if (early.state !== 'waiting') return;
+      early.state = 'gone';
+      early.stop();
+      if (early.iframe) early.iframe.parentNode.remove();
+    };
+    early.place = (slot) => {
+      if (early.state !== 'waiting' || !early.iframe) return;
+      const start = early.iframe.parentNode;
+      slot.style.setProperty('--artifact-open-lead', `${leadWidth()}px`);
+      try {
+        slot.moveBefore(early.iframe, null);
+        early.iframe.removeAttribute('style');
+        start.remove();
+      } catch (_) {
+        early.dispose();
+      }
+    };
+    window.addEventListener('message', onMessage);
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
+    window.addEventListener('pagehide', leave);
+    try {
+      channel = new BroadcastChannel('agnes-identity');
+      channel.onmessage = (event) => { if (event.data && event.data.type === 'changed') early.dispose(); };
+    } catch (_) {}
+    window.__agnesArtifactFrame = early;
+    if (!('moveBefore' in Element.prototype)) return;
+    giveUp = setTimeout(leave, 20000);
+    const iframe = document.createElement('iframe');
+    iframe.title = early.title;
+    iframe.className = 'artifact-frame__doc';
+    iframe.setAttribute('data-shown', '');
+    iframe.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads');
+    iframe.referrerPolicy = 'no-referrer';
+    iframe.addEventListener('load', () => { early.loaded = true; });
+    iframe.src = early.src + early.hash;
+    const { rail, gap, top } = shell();
+    const left = rail + leadWidth();
+    iframe.style.cssText = `position:fixed;top:${top}px;left:${left}px;width:calc(100vw - ${left + gap}px);`
+      + `height:calc(100dvh - ${top}px);border:0;visibility:hidden`;
+    const start = document.createElement('div');
+    start.append(iframe);
+    document.documentElement.append(start);
+    early.iframe = iframe;
+    early.started = true;
+  })();
+</script>

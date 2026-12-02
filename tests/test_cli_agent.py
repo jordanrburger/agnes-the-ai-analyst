@@ -717,9 +717,25 @@ class TestAskWithoutSlug:
         assert posted.call_args.args[0] == "/api/v1/agents/chief-of-staff/responses"
         assert posted.call_args.kwargs["json"]["input"] == "what is on today?"
 
-    def test_switch_off_names_an_agent_instead(self):
+    def test_switch_off_asks_the_default_agent(self):
         off = _resp(404, {"detail": {"code": "chief_of_staff_disabled"}})
-        with patch("cli.lib.chief_of_staff.api_get", return_value=off), patch("cli.commands.agent.api_post") as posted:
+        listed = _resp(
+            200, {"data": [{"id": "ag_x", "slug": "research"}, {"id": "ag_d", "slug": "default", "is_default": True}]}
+        )
+        with (
+            patch("cli.lib.chief_of_staff.api_get", side_effect=[off, listed]),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as posted,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "what is on today?"])
+        assert result.exit_code == 0, result.output
+        assert posted.call_args.args[0] == "/api/v1/agents/default/responses"
+
+    def test_no_default_either_names_an_agent_instead(self):
+        off = _resp(404, {"detail": {"code": "chief_of_staff_disabled"}})
+        with (
+            patch("cli.lib.chief_of_staff.api_get", side_effect=[off, _resp(200, {"data": []})]),
+            patch("cli.commands.agent.api_post") as posted,
+        ):
             result = runner.invoke(app, ["agent", "ask", "what is on today?"])
         assert result.exit_code == 1
         assert "agnes agent ask <slug>" in result.output
@@ -782,3 +798,43 @@ class TestAgentComputer:
         assert m.call_args.kwargs["json"] == {"computer": "own"}
         assert "Research works on computer c1." in result.output
         assert refused.exit_code == 2
+
+
+class TestUpdatePlace:
+    def test_place_options_send_only_what_was_given(self):
+        listed = _resp(200, {"data": [_AGENT_ROW], "has_more": False, "next_cursor": None})
+        with (
+            patch("cli.commands.agent.api_get", return_value=listed),
+            patch("cli.commands.agent.api_put", return_value=_resp(200, _AGENT_ROW)) as m,
+        ):
+            placed = runner.invoke(
+                app,
+                [
+                    "agent",
+                    "update",
+                    "research",
+                    "--unit",
+                    " Finance / Treasury ",
+                    "--backup",
+                    "u_2",
+                    "--leads-unit",
+                    "Desk",
+                ],
+            )
+            assert placed.exit_code == 0, placed.output
+            assert m.call_args.args[0] == "/api/v1/agents/ag_1"
+            assert m.call_args.kwargs["json"] == {
+                "unit_path": ["Finance", "Treasury"],
+                "backup_user_id": "u_2",
+                "leads_unit": "Desk",
+            }
+            moved = runner.invoke(app, ["agent", "update", "research", "--parent-agent", "Lead", "--clear-backup"])
+            assert moved.exit_code == 0, moved.output
+            assert m.call_args.kwargs["json"] == {"parent_agent_id": "Lead", "backup_user_id": None}
+            cleared = runner.invoke(app, ["agent", "update", "research", "--clear-parent-agent", "--clear-unit"])
+            assert m.call_args.kwargs["json"] == {"parent_agent_id": None, "unit_path": None}
+            assert cleared.exit_code == 0, cleared.output
+            calls = m.call_count
+            both = runner.invoke(app, ["agent", "update", "research", "--unit", "Finance", "--clear-unit"])
+            empty = runner.invoke(app, ["agent", "update", "research", "--unit", " / "])
+        assert (both.exit_code, empty.exit_code, m.call_count) == (2, 2, calls)

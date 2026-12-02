@@ -42,6 +42,7 @@ NESTED_INTERFACE_PREFIXES = ("lo", "docker", "br-", "veth", "virbr")
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MODE_RE = re.compile(r"^0[0-7]{3}$")
 RAW_PROXY_PREFIX_RE = re.compile(rb"^/computers/[^/]+/proxy/[^/]+/")
+UP_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 SNAPSHOT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$")
@@ -202,15 +203,26 @@ async def _up(incus: Incus, name: str, spec: ComputerSpec) -> dict:
     shares = [_translate_share(share) for share in spec.shares]
     rendered = render(spec.model_copy(update={"shares": shares}), name)
     volume = home_volume(name)
-    if not await incus.volume_exists(POOL, volume):
-        await incus.volume_create(POOL, volume, spec.disk_gb)
-    meta = await incus.get(name)
-    launched = meta is None
-    if launched:
-        await incus.ensure_profile(PROFILE)
-        await incus.launch(name, spec.image, rendered["config"], rendered["devices"], spec.kind == "vm")
-    elif meta.get("status") != "Running":
-        await incus.start(name)
+    async with UP_LOCKS.setdefault(name, asyncio.Lock()):
+        if not await incus.volume_exists(POOL, volume):
+            await incus.volume_create(POOL, volume, spec.disk_gb)
+        meta = await incus.get(name)
+        launched = meta is None
+        try:
+            if launched:
+                await incus.ensure_profile(PROFILE)
+                await incus.launch(name, spec.image, rendered["config"], rendered["devices"], spec.kind == "vm")
+            elif meta.get("status") != "Running":
+                mounted = meta.get("devices") or {}
+                wanted = {key: dev for key, dev in rendered["devices"].items() if key.startswith("share")}
+                if wanted != {key: dev for key, dev in mounted.items() if key.startswith("share")}:
+                    kept = {key: dev for key, dev in mounted.items() if not key.startswith("share")}
+                    await incus.set_devices(name, meta, {**kept, **wanted})
+                await incus.start(name)
+        except IncusError:
+            current = await incus.get(name)
+            if current is None or current.get("status") != "Running":
+                raise
     deadline = time.monotonic() + IPV4_WAIT_SECONDS
     while True:
         meta = await incus.get(name)
@@ -462,10 +474,12 @@ async def session_status(session_id: str, name: str = Depends(_name)) -> dict:
 
 
 @app.get("/computers/{name}/sessions", dependencies=[Depends(_check_token)])
-async def list_sessions(name: str = Depends(_name)) -> list[str]:
+async def list_sessions(name: str = Depends(_name), include_stopped: bool = False) -> list[str]:
     incus = _incus()
     if not await _running(incus, name):
         return []
+    if include_stopped:
+        return await _sessions().held_ids(incus, name)
     return await _sessions().live_ids(incus, name)
 
 

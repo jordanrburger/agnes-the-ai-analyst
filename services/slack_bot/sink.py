@@ -21,6 +21,7 @@ from typing import Any
 
 from app.chat import session_file_delivery
 from app.chat.chart_image import chart_png
+from app.chat.answer_views import shows_figures
 from app.chat.reply_cards import (
     Chart,
     ReplyCard,
@@ -41,7 +42,6 @@ from services.slack_bot.blocks import (
     files_unavailable_blocks,
     new_session_block,
     stop_actions_block,
-    stop_button_blocks,
 )
 from services.slack_bot.cards import card_blocks, fallback_text, plain_blocks, to_mrkdwn
 from services.slack_bot.sender import (
@@ -124,7 +124,6 @@ class SlackSinkBridge:
         self._file_tasks: set[asyncio.Task] = set()
         self._file_lock = asyncio.Lock()
         self._stop_msg_blocks: list[dict] = []
-        self._rich_turn: bool | None = None
         self._live_text = ""
         self._live_segment_start = 0
         self._live_closed = False
@@ -134,23 +133,6 @@ class SlackSinkBridge:
         self._post_lock = asyncio.Lock()
         self._ended_turn_id: str | None = None
         self._notified_turn_id: str | None = None
-
-    def _turn_blocks(self, content: str) -> list[dict]:
-        """Reply section + Stop + Continue-on-web (if web_base) + New-session.
-
-        This is the producer that emits the interactive buttons onto every
-        DM bot reply (spec §4 "everywhere a bot reply appears")."""
-        blks = stop_button_blocks(text=content, chat_id=self._chat_id, owner=self._owner)
-        link = continue_on_web_block(web_base=self._web_base, chat_id=self._chat_id)
-        if link is not None:
-            blks.append(link)
-        blks.append(new_session_block(channel_id=self._channel, owner=self._owner))
-        return blks
-
-    def _rich(self) -> bool:
-        if self._rich_turn is None:
-            self._rich_turn = _rich_replies_on()
-        return self._rich_turn
 
     def _turn_extras(self) -> list[dict]:
         extras = [stop_actions_block(chat_id=self._chat_id, owner=self._owner)]
@@ -166,7 +148,7 @@ class SlackSinkBridge:
         )
 
     async def _on_token(self, text: str) -> None:
-        if not text or self._live_closed or not self._chat_id or not self._rich():
+        if not text or self._live_closed or not self._chat_id:
             return
         self._live_text += text
         if self._live_task is not None and not self._live_task.done():
@@ -264,6 +246,7 @@ class SlackSinkBridge:
                 build_reply_card(raw, with_prompts=bool(self._chat_id)),
                 sources,
                 web_base=self._web_base,
+                with_metric=not shows_figures(raw),
             )
             if card.empty:
                 return True
@@ -300,7 +283,6 @@ class SlackSinkBridge:
             return True
 
     def _end_live_turn(self) -> None:
-        self._rich_turn = None
         self._live_text = ""
         self._live_segment_start = 0
         self._live_closed = False
@@ -324,7 +306,7 @@ class SlackSinkBridge:
         if t == "tool_call":
             self._live_segment_start = len(self._live_text)
             return
-        if t == "assistant_message" and self._rich():
+        if t == "assistant_message":
             raw = str(data.get("content") or "")
             try:
                 if await self._post_rich_answer(raw, data.get("sources")):
@@ -336,29 +318,7 @@ class SlackSinkBridge:
             if content:
                 await send_thread_reply(self._channel, self._thread_ts, to_mrkdwn(content))
             return
-        if t == "assistant_message":
-            # Slack has no chips to draw the verdict into and no buttons wired
-            # to the follow-up trailer, so both machine-readable fences would
-            # just be code blocks of machinery under every answer. See
-            # `app.chat.sources.strip_block` / `strip_next_actions_block`.
-            content = strip_run_report_block(strip_next_actions_block(strip_block(data.get("content", ""))))
-            if not content:
-                return
-            # With a chat_id we emit the interactive buttons on the streaming
-            # reply and strip the Stop button at turn end. Without one, keep
-            # the plain path (back-compat for callers that don't wire buttons).
-            if self._chat_id and self._stop_msg_ts is None:
-                ts = await post_thread_reply_with_blocks(
-                    self._channel,
-                    self._thread_ts,
-                    content,
-                    self._turn_blocks(content),
-                )
-                self._stop_msg_ts = ts
-                self._stop_msg_text = content
-            else:
-                await send_thread_reply(self._channel, self._thread_ts, content)
-        elif t == "error" and data.get("kind") in _RUNNER_GONE_KINDS:
+        if t == "error" and data.get("kind") in _RUNNER_GONE_KINDS:
             turn_id = data.get("turn_id")
             if not turn_id or turn_id in (self._ended_turn_id, self._notified_turn_id):
                 return
@@ -452,6 +412,8 @@ class SlackSinkBridge:
             lines = [":lock: *This command needs your approval*"]
             if command:
                 lines.append("```{}```".format(command[:400].replace("`", "'")))
+                if data.get("command_cut") or len(command) > 400:
+                    lines.append(_COMMAND_CUT_NOTE)
         if reason:
             lines.append(reason)
         # Only promise a web hand-off when there IS one. Without a configured
@@ -709,11 +671,8 @@ class EphemeralCommandSink:
             content = strip_run_report_block(strip_next_actions_block(strip_block(data.get("content", ""))))
             if content:
                 self._delivered = True
-                if _rich_replies_on():
-                    card = build_reply_card(content, with_prompts=False)
-                    await send_ephemeral(self._response_url, fallback_text(content), card_blocks(card))
-                else:
-                    await send_ephemeral(self._response_url, content)
+                card = build_reply_card(content, with_prompts=False)
+                await send_ephemeral(self._response_url, fallback_text(content), card_blocks(card))
         elif t == "error":
             from app.chat.manager import SENDER_LIMIT_FRAME_KINDS
 
@@ -746,17 +705,8 @@ class EphemeralCommandSink:
         self._closed.set()
 
 
-def _rich_replies_on() -> bool:
-    from app.switches import switch_value
-
-    try:
-        return bool(switch_value("slack_rich_replies"))
-    except Exception:
-        logger.warning("slack_rich_replies could not be read; posting plain text", exc_info=True)
-        return False
-
-
 _SLACK_FACTS_MAX = 8
+_COMMAND_CUT_NOTE = "_Only the beginning of this command is shown here._"
 _LIVE_FIRST_POST_SECONDS = 1.0
 _LIVE_UPDATE_SECONDS = 2.0
 _WRITING_NOTE = "_Writing…_"

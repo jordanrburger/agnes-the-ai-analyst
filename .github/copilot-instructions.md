@@ -1,10 +1,8 @@
 # Copilot code review instructions
 
 These instructions are for Copilot code review on this repository. The project
-rules a review enforces are in [`REVIEW.md`](../REVIEW.md) sections 1-6 (no
-comments in code, on-prem parity, runtime-resolved configuration and secrets,
-paved paths, the C4 model, the test policy); apply them to every pull request
-with the severities that file gives.
+rules a review enforces are in [`REVIEW.md`](../REVIEW.md) including its rules for verified feature delivery, operational switches and
+tests. Apply each section with the severity that file gives.
 
 ## Report everything in the first review
 

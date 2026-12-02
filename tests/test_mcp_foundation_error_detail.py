@@ -120,3 +120,37 @@ def test_oversized_detail_is_truncated():
     with pytest.raises(httpx.HTTPStatusError) as exc:
         _raise_for_status_with_detail(r)
     assert len(str(exc.value)) < 1000
+
+
+def test_a_long_message_never_pushes_the_code_out():
+    r = _resp(400, json_body={"detail": {"error": "invalid_content", "message": "x" * 600}})
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        _raise_for_status_with_detail(r)
+    msg = str(exc.value)
+    assert msg.endswith("(invalid_content)")
+    assert len(msg) < 1000
+
+
+def test_null_and_empty_values_stay_in_the_details():
+    r = _resp(409, json_body={"detail": {"message": "Conflict", "current_revision": None, "current_sha256": ""}})
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        _raise_for_status_with_detail(r)
+    assert str(exc.value) == '409 Conflict — Conflict Details: {"current_revision": null, "current_sha256": ""}'
+
+
+@pytest.mark.parametrize(
+    ("detail", "expected"),
+    [
+        pytest.param("app_quota_exceeded", "403 Forbidden — App quota exceeded. (app_quota_exceeded)", id="bare-code"),
+        pytest.param(
+            {"error": "insufficient_level", "required": "manage"},
+            "403 Forbidden — Insufficient level. (insufficient_level) required: manage",
+            id="error-code-with-fields",
+        ),
+        pytest.param("Admin access required", "403 Forbidden — Admin access required", id="sentence-unchanged"),
+    ],
+)
+def test_a_bare_error_code_reads_as_a_sentence(detail, expected):
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        _raise_for_status_with_detail(_resp(403, json_body={"detail": detail}))
+    assert str(exc.value) == expected

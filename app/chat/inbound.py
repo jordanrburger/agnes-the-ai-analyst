@@ -192,6 +192,7 @@ async def publish_inbound(
     sender: Optional[str] = None,
     response_format: dict | None = None,
     reply_origin: dict | None = None,
+    sender_agent: dict | None = None,
 ) -> int:
     """Append a user message to ``chat_id``'s inbound stream and best-effort
     notify any subscribed owner. Returns the assigned seq.
@@ -217,8 +218,8 @@ async def publish_inbound(
     turn's memory provenance could record ``source_turn_id`` but never
     ``source_message_id``).
 
-    ``sender`` is the address that actually TYPED the message, which in a
-    co-session is not the session owner. The consuming gateway needs it
+    ``sender`` is the address that actually TYPED the message, which
+    need not be the session owner. The consuming gateway needs it
     because ``agent_runs`` records who CAUSED a chat run, and two of that
     row's rules key on whether that person is the agent's owner
     (``app/chat/agent_run_chat.py``) — falling back to the owner there would
@@ -246,6 +247,8 @@ async def publish_inbound(
         payload["message_id"] = message_id
     if client_msg_id:
         payload["client_msg_id"] = client_msg_id
+    if sender_agent:
+        payload["sender_agent"] = sender_agent
     return await _publish_entry(chat_id, payload)
 
 

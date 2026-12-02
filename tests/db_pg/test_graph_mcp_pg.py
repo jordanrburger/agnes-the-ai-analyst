@@ -228,6 +228,11 @@ def test_owner_direct_call_sees_the_full_grant(pg_env, repo, mcp_call):
     ids = {s["id"] for s in result["subjects"]}
     assert ids == {fact_a, fact_b}
 
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="graph.search", limit=5)
+    assert [(r["user_id"], r["params"]["result_count"]) for r in rows] == [(owner_id, 2)]
+
 
 def test_fact_search_q_reaches_the_repository(pg_env, repo, mcp_call):
     """`q` on the `graph_search` MCP tool reaches `GraphPgRepository.search`
@@ -250,6 +255,56 @@ def test_fact_search_q_reaches_the_repository(pg_env, repo, mcp_call):
     result = mcp_call("graph_search", token, type="organization", q="Parts Authority")
     ids = [s["id"] for s in result["subjects"]]
     assert ids == [parts_authority]
+
+
+def test_graph_facets_without_types_follow_the_ontology_and_skip_empty_types(pg_env, repo, mcp_call):
+    import json
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import semantic_model_repo
+    from src.repositories.graph_resolution_pg import clear_identity_cache
+
+    owner_id, owner_email = _seed_two_collection_fixture()
+    org = repo.create_node(type="organization")
+    repo.add_alias(fact_id=org, type="organization", natural_key="organization:parts-authority", corpus_id=CORPUS_A)
+    repo.add_claim(fact_id=org, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="PA.")
+    undeclared = repo.create_node(type="ticket")
+    repo.add_alias(fact_id=undeclared, type="ticket", natural_key="ticket:t-100", corpus_id=CORPUS_A)
+    repo.add_claim(fact_id=undeclared, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="T-100.")
+    document = {
+        "version": "0.1.0",
+        "semantic_model": [
+            {
+                "name": "o",
+                "datasets": [
+                    {"name": "organization", "source": "ontology_node_type:organization", "fields": []},
+                    {"name": "product", "source": "ontology_node_type:product", "fields": []},
+                ],
+            }
+        ],
+    }
+    semantic_model_repo().upsert(
+        id="sm_mcp_facets",
+        slug="mcp-facets",
+        name="o",
+        description="ontology",
+        document=json.dumps(document),
+        document_json=document,
+        spec_version="0.1.0",
+        content_hash="hash-mcp-facets",
+        source="upload",
+        source_ref=None,
+        status="valid",
+        validation_errors=None,
+        validated_at=None,
+    )
+    clear_identity_cache()
+
+    token = create_access_token(user_id=owner_id, email=owner_email)
+    result = mcp_call("graph_facets", token)
+
+    assert list(result["facets"]) == ["organization"]
+    clear_identity_cache()
 
 
 def test_fact_search_statement_timeout_is_a_hinted_tool_error(pg_env, repo, mcp_call, monkeypatch):

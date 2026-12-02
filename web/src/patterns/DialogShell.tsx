@@ -213,7 +213,9 @@ export function DialogShell({
             opener.current = dialogOpener()
             const field = initialFocusId ? document.getElementById(initialFocusId) : null
             ;(
-              field ?? content.current?.querySelector<HTMLElement>('.modal-actions button')
+              field ??
+              content.current?.querySelector<HTMLElement>('.modal-actions button') ??
+              content.current?.querySelector<HTMLElement>('button')
             )?.focus()
           }}
           onCloseAutoFocus={(event) => {
@@ -237,9 +239,11 @@ export function DialogShell({
               </div>
             </Modal.Body>
           )}
-          <Modal.Footer className="modal-actions" onClickCapture={guard.settle}>
-            {actions}
-          </Modal.Footer>
+          {actions != null && (
+            <Modal.Footer className="modal-actions" onClickCapture={guard.settle}>
+              {actions}
+            </Modal.Footer>
+          )}
         </Modal.Content>
       </Modal>
       {guard.prompt}

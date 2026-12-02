@@ -117,19 +117,26 @@ Wallet grant (managers) and to members of a group that holds the Agent Wallet
 investigator grant (read, export and notices) and to members of a group that
 holds the Finance Reader grant (read-only), while the `wallet` switch is on or once a wallet has
 ever been set up on this instance, so finance can still follow and freeze an
-old wallet after the switch goes off. Anyone else does not see the item and
-the page answers 403. A header on every page says whether the wallet holds
-real or test funds, on which network, whether it is active or frozen and how
-recently reconciliation ran; banners under it list what needs action.
+old wallet after the switch goes off. If the switch is off and no wallet has
+been set up, a direct link explains that the Agent Wallet is off. When the
+wallet is available, the same access rules apply to direct links.
 
-Each page has its own address, so a filtered view can be bookmarked or shared:
+A header on every page says whether the wallet holds real or test funds, on
+which network, whether it is active or frozen and how recently reconciliation
+ran. Banners under it list what needs action.
+
+Each page has its own address, so a filtered view can be bookmarked or shared.
+A search on these pages looks through every record, not only the rows already
+loaded: every word you type must appear, in any order, ignoring case and
+accents. Amounts, dates and states are filters, not search words.
 
 - **Overview** (`/wallet`): what needs action, the figures explained
   below, recent activity, spend over time, the top merchants, people and agents, the largest
   purchases and how to fund the wallet.
 - **Purchases** (`/wallet/purchases`): every Wallet Purchase a page at a time,
-  filtered by person, agent, merchant, state and date, sorted by date or
-  amount, with a CSV download of the same filters.
+  searched by merchant, purpose, agent or person, filtered by person, agent,
+  merchant, state and date, sorted by date or amount, with a CSV download of
+  the same search and filters.
 - **Purchase detail** (`/wallet/purchases/<id>`): one purchase with who funded
   it, which agent bought under which Spending Mandate, the purpose and
   expected deliverable as the agent stated them, a timeline, the settlement
@@ -140,21 +147,23 @@ Each page has its own address, so a filtered view can be bookmarked or shared:
 - **Allowances** (`/wallet/allowances`): each person's daily and monthly
   ceilings, what they used today and this month as a share of each ceiling,
   and their freeze. Sort by utilisation to see who is closest to a ceiling.
-  A person's name opens their page (`/wallet/allowances/<user id>`).
+  A current user's name opens their page (`/wallet/allowances/<user id>`).
+  References to removed accounts read **Deleted user**.
 - **Mandates** (`/wallet/mandates`): every Spending Mandate with its person,
-  agent, task, usage window and what is left. A mandate opens its own page
-  (`/wallet/mandates/<id>`).
+  agent, task, usage window and what is left, searched by task, agent or
+  person. A mandate opens its own page (`/wallet/mandates/<id>`).
 - **Merchants** (`/wallet/merchants`): each merchant an agent has paid, its
   limits (standard, custom or blocked), its spend and the controls. A
   merchant opens its own page (`/wallet/merchants/<id>`).
-- **Notices** (`/wallet/notices`): every wallet notice, delivered or not. This
-  is the lasting record: the in-app pop-up reaches only people who are online
+- **Notices** (`/wallet/notices`): every wallet notice, delivered or not,
+  searched by its title and text. This is the lasting record: the in-app pop-up reaches only people who are online
   at that moment, and email goes out only where the instance has SMTP
   configured.
 - **Settings** (`/wallet/settings`): who froze the wallet and why, freezing
   and unfreezing, reconciliation health and resuming it after a halt, how to
   fund, who has access and your notification preferences.
-- **Access** (`/wallet/access`): prepaid access the agents bought; see
+- **Access** (`/wallet/access`): prepaid access the agents bought, searched by
+  service, agent or person; see
   [Purchased Access](/documentation/purchased-access).
 
 ### Needs action and Recent activity
@@ -687,9 +696,7 @@ is enough.
 
 ## For agents: quote first, then buy
 
-Inside a run, an agent buys with three core tools. On the default `kai-agent`
-engine they are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`; on
-the native runner the purchase tool is called `paid_fetch`. Prepaid access adds
+Inside a run, an agent buys with three core tools. The purchase tool is called `paid_fetch`. Prepaid access adds
 `wallet_buy_access`, `wallet_access_list`, `wallet_access_share` and
 `wallet_access_usage`, and `wallet_my_purchases` lists the agent's own
 purchases. Both engines behave the same,
@@ -864,10 +871,3 @@ result instead of paying again. The
 agent spends the standing budget its owner gave it. A person's own login is
 refused here on purpose: only an agent buys.
 
-## A payment agent for other agents
-
-To keep spending in one place, give a single "payment" agent a standing budget
-and let other agents delegate the purchase to it with an @delegate request. The
-delegate runs as the person who started the turn, so it spends that person's
-budget and allowance, never its owner's. Other agents then need no budget of
-their own.

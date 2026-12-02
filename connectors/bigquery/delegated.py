@@ -3,9 +3,16 @@ from __future__ import annotations
 import logging
 import re
 from datetime import UTC
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from connectors.bigquery.access import BqAccess, BqAccessError, BqProjects, BqQueryTimeout, get_bq_access
+from connectors.bigquery.access import (
+    SERVICE_USAGE_ROLE,
+    BqAccess,
+    BqAccessError,
+    BqProjects,
+    BqQueryTimeout,
+    get_bq_access,
+)
 from src.source_access.credentials import get_valid_access_token, refreshed_access_token
 from src.source_access.principal import PassthroughHuman, resolve_passthrough_human
 from src.source_access.refusals import SourceAccessRefusal
@@ -184,7 +191,16 @@ _PROJECT_PERMISSION_RE = re.compile(
     r"'?bigquery\.(jobs|readsessions)\.create'? permission (?:in|for) "
     r"(?:project )?'?(?:projects/)?([A-Za-z0-9_\-.:]{1,256}?)'?\.?(?=[\s;,]|$)"
 )
-_PROJECT_ROLE = {"jobs": "roles/bigquery.jobUser", "readsessions": "roles/bigquery.readSessionUser"}
+_QUOTA_PROJECT_RE = re.compile(
+    r"(?:Caller does not have required permission to use project|"
+    r"does not have serviceusage\.services\.use access to the Google Cloud project|"
+    r"serviceusage\.services\.use'? denied on resource(?: project)?) "
+    r"'?(?:projects/)?([A-Za-z0-9_\-.:]{1,256}?)'?\.?(?=[\s;,)]|$)"
+)
+_PROJECT_ROLE = {
+    "jobs": ("roles/bigquery.jobUser", "run BigQuery jobs in"),
+    "readsessions": ("roles/bigquery.readSessionUser", "read BigQuery results in"),
+}
 _SCOPE_INSUFFICIENT = "ACCESS_TOKEN_SCOPE_INSUFFICIENT"
 _SCOPE_INSUFFICIENT_TEXT = "insufficient authentication scopes"
 _SCOPE_HINT = (
@@ -230,26 +246,30 @@ def _reasons_and_messages(exc) -> tuple[list[str], list[str]]:
     return reasons, messages
 
 
+def _project_refusal(action: str, role: str, project: str | None, user_id: str | None) -> SourceAccessRefusal:
+    named: dict[str, Any] = {"object": project} if project else {}
+    return SourceAccessRefusal(
+        "protected_in_source",
+        connection=_CONNECTION,
+        user_id=user_id,
+        hint=f"You need permission to {action} (role {role}). Ask your BigQuery administrator.",
+        **named,
+        required_role=role,
+    )
+
+
 def _project_permission(messages: list[str], user_id: str | None) -> SourceAccessRefusal | None:
     try:
         for text in messages:
+            if "serviceusage" in text.lower():
+                quota = _QUOTA_PROJECT_RE.search(text)
+                project = quota.group(1) if quota else None
+                where = f"project {project}" if project else "the BigQuery billing project"
+                return _project_refusal(f"use {where} for BigQuery", SERVICE_USAGE_ROLE, project, user_id)
             found = _PROJECT_PERMISSION_RE.search(text)
             if found:
-                project, role = found.group(2), _PROJECT_ROLE[found.group(1)]
-                return SourceAccessRefusal(
-                    "protected_in_source",
-                    connection=_CONNECTION,
-                    user_id=user_id,
-                    hint=(
-                        f"You need permission to run BigQuery jobs in project {project} "
-                        f"(role {role}). Ask your BigQuery administrator."
-                        if role.endswith("jobUser")
-                        else f"You need permission to read BigQuery results in project {project} "
-                        f"(role {role}). Ask your BigQuery administrator."
-                    ),
-                    object=project,
-                    required_role=role,
-                )
+                project, (role, action) = found.group(2), _PROJECT_ROLE[found.group(1)]
+                return _project_refusal(f"{action} project {project}", role, project, user_id)
     except Exception:  # noqa: BLE001
         logger.warning("could not parse a BigQuery project permission denial")
     return None

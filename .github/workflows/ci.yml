@@ -124,13 +124,22 @@ jobs:
         if: (github.event_name == 'pull_request' && vars.PR_SELECTION == 'coverage') || (github.event_name == 'merge_group' && vars.MERGE_QUEUE_SCOPE == 'selected')
         env:
           GH_TOKEN: ${{ github.token }}
+          COVERAGE_MAP_MAX_AGE_DAYS: ${{ vars.COVERAGE_MAP_MAX_AGE_DAYS || '2' }}
         run: |
           mapdir="$RUNNER_TEMP/coverage-map"
           mkdir -p "$mapdir"
-          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow coverage-map.yml --branch main --status success --limit 5 --json databaseId --jq '.[].databaseId' 2>/dev/null); do
+          for row in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow coverage-map.yml --branch main --status success --limit 5 --json databaseId,createdAt --jq '.[] | "\(.databaseId),\(.createdAt)"' 2>/dev/null); do
+            run_id=${row%%,*}
+            created=${row#*,}
             if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name coverage-map --dir "$mapdir" 2>/dev/null && [ -s "$mapdir/coverage-map.json.gz" ]; then
-              echo "coverage map from run $run_id"
+              echo "coverage map from run $run_id, started $created"
               echo "path=$mapdir/coverage-map.json.gz" >> "$GITHUB_OUTPUT"
+              age_days=$(( ($(date -u +%s) - $(date -u -d "$created" +%s)) / 86400 ))
+              if [ "$age_days" -gt "$COVERAGE_MAP_MAX_AGE_DAYS" ]; then
+                message="the newest usable coverage map is $age_days days old (run $run_id, $created), over the $COVERAGE_MAP_MAX_AGE_DAYS-day limit; check the nightly coverage-map workflow on main"
+                echo "::warning title=Stale coverage map::$message"
+                echo "- Stale coverage map: $message" >> "$GITHUB_STEP_SUMMARY"
+              fi
               exit 0
             fi
           done
@@ -290,6 +299,9 @@ jobs:
       - name: Sync-map check
         run: python3 scripts/verify_syncmap.py
 
+      - name: Inline styles in web/src only go down
+        run: python3 scripts/inline_style_ratchet.py
+
       - name: Alembic has exactly one head
         run: |
           heads=$(alembic heads | grep -c '(head)' || true)
@@ -356,8 +368,8 @@ jobs:
           TESTING: "1"
         run: pytest tests/ connectors/ --lane guards -v --tb=short -n logical
 
-      - name: Copilot foundation catalogue matches its generator
-        run: python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check
+      - name: Inline styles in web/src only go down
+        run: python3 scripts/inline_style_ratchet.py
 
   test-shard:
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
@@ -366,7 +378,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.main_groups != '[]'
     timeout-minutes: 45
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-24.04' }}
     permissions:
       contents: read
       actions: write
@@ -429,7 +441,7 @@ jobs:
           python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" --ignore tests/db_pg tests connectors > "$shard_list"
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
           if grep -qE '^tests/(test_narrow_width_[a-z_]+|test_rc_ui_offenders)\.py(::.*)?$' "$shard_list"; then
-            python -m playwright install --with-deps chromium
+            python -m playwright install ${{ vars.AGNES_CI_SELF_HOSTED != 'true' && '--with-deps' || '' }} chromium
             export AGNES_REQUIRE_BROWSER=1
           fi
           # Directories + --shard-files (root conftest.py), not the file paths
@@ -671,7 +683,7 @@ jobs:
       always() && github.event_name == 'merge_group' && needs.decide.outputs.scope != 'full' &&
       (needs.test-shard.result == 'failure' || needs.test-pg.result == 'failure')
     timeout-minutes: 25
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       actions: read
@@ -762,7 +774,7 @@ jobs:
     if: needs.decide.outputs.cq_plus_main_groups != '[]'
     continue-on-error: true
     timeout-minutes: 45
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     strategy:
@@ -1025,7 +1037,7 @@ jobs:
       - name: Generate the route tree
         run: pnpm gen:routes
       - name: Install Chromium for browser-backed regressions
-        run: pnpm exec playwright install --with-deps --only-shell chromium
+        run: pnpm exec playwright install ${{ vars.AGNES_CI_SELF_HOSTED != 'true' && '--with-deps' || '' }} --only-shell chromium
       - name: Unit tests
         run: pnpm exec vitest run --shard=${{ matrix.shard }}/3 --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/junit.xml"
 
@@ -1544,7 +1556,7 @@ jobs:
           prune-cache: true
 
       - name: Install dependencies
-        run: scripts/ci/install-from-lock.sh dev server
+        run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Pull the chat-sandbox stand-in image
         # tests/test_chat_docker_provider_daemon.py skips itself when this

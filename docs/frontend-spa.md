@@ -21,8 +21,9 @@ The Artifacts reader host (`artifacts.<host>`) is not part of this: its pages ar
 self-contained documents built in `app/artifacts/pages.py` under their own
 CSP, with no rail or shell and its own sign-in (the `pub_session` cookie the
 handoff mints, never the app's session). It stays server-rendered (decision D65);
-a reader page that needs React mounts an island the way the Space map
-does (`app/artifacts/space_map_reader.py`).
+a reader page that needs React builds its own Vite entry under `web/src/reader/`
+and links it from the manifest, the way the Space map does
+(`web/src/reader/space-map/main.tsx`, `app/artifacts/space_map_reader.py`).
 
 Questions about SPA pages that have already been answered are logged in
 [`.claude/rules/frontend-decisions.md`](../.claude/rules/frontend-decisions.md);
@@ -42,6 +43,20 @@ walk every `spa: true` entry.
 | `web/src/features/<page>/` | Page components, API wrappers, tests for one page. `routes/me/issues.tsx` with `web/src/features/issues/` is the model (more reference pages in `web/src/patterns/README.md`). `knowledge-digests/` was the pilot and predates the design-system guard; do not copy it. |
 | `web/src/api/client.ts`, `web/src/api/schema.d.ts` | `openapi-fetch` client; the schema file is generated from `tests/snapshots/openapi.json` by `pnpm gen:api` — commit it, never edit it. |
 | `app/web/static/spa/` | Vite output. Gitignored; built by CI, the Docker `web` stage and `pnpm build` locally. |
+
+On a direct visit to the default Artifacts list, the app shell starts the first
+page request in the document head. The SPA can reuse that response once, when
+the generated list URL and the current identity fingerprint match. Filtered,
+saved and grouped views load through the page's regular query path.
+After Home has painted, the browser prepares the Artifacts route bundle and
+page settings during idle time. The shell includes the effective Space reader
+switch so Home can request the default list's first 50 rows in parallel with
+the settings request. The list can use those rows for 30 seconds if the identity
+and query still match.
+
+Shared KPI charts load their rendering code when a populated chart or sparkline
+is rendered. The chart reserves its height while loading and the accessible
+data table stays available if the rendering code cannot load.
 
 ## Adding a page
 
@@ -555,8 +570,8 @@ goes there so every page gets it at once. What the patterns already guarantee:
 | You write | You get |
 |---|---|
 | `IndexBody` as a `SectionCard` / `DetailSection` body (`data-table` or `ds-table`) | The table bleeds to the card's edges: no border, no radius, no inset; cell padding lines up with the card header. Do not wrap it in a `div`, or the bleed does not apply. |
-| `StateView` anywhere | One layer of padding, left-aligned. Inside a card or a table row it drops its own frame and becomes a line of text; `blocked` and `failed` keep their tone as a tinted line with a coloured left edge. |
-| An `Alert` (from `@keboola/design`) in a card body | No frame of its own: a tinted line with a coloured left edge in the alert's tone, like a `blocked` / `failed` `StateView`. |
+| `StateView` anywhere | One layer of padding, left-aligned. Inside a card or a table row it drops its own frame and becomes a line of text; `blocked` and `failed` keep their tone as a tinted line with the tone's icon and no border. |
+| An `Alert` (from `@keboola/design`) in a card body | No frame of its own: a tinted line in the alert's tone with its icon and no border, like a `blocked` / `failed` `StateView`. |
 | Several `<p>` / lists in a card body | 8 px between them. |
 | A plain `<a href>` without a class | The primary colour, underlined. |
 
@@ -565,7 +580,7 @@ feature or route file: the next page copies the patch, not the fix. The
 evidence of how often that has happened is `tw:m-0` in 31 files.
 
 `web/gates/layout.spec.ts` (`pnpm --dir web gates:layout`) renders every
-`spa: true` page and fails on three defects, each measured in the browser
+`spa: true` page and fails on four defects, each measured in the browser
 rather than read from the source:
 
 - **`ua-link`** — a visible link inside `#agnes-spa` painted in the browser's
@@ -575,6 +590,12 @@ rather than read from the source:
 - **`stacked-padding`** — the first line of text in a bordered box, in
   reading order, sits more than 40 px from its top or left edge, the
   signature of two padded layers.
+- **`heading-gap`** — the first line of text, image or control under an
+  `h1`, `h2` or `h3` starts less than 0.4 × the heading's font size below
+  the heading's last line (11 px under a 28 px title), the
+  [`heading-typography`](ux-principles/heading-typography.md) principle. It
+  reads the rendered lines, so an inline `style={{ margin: 0 }}` that beats a
+  `tw:mt-*` class fails like a missing margin.
 
 It runs as part of `pnpm gates` in CI (`frontend-gates.yml`). It has no
 allowlist: a finding is fixed in the pattern, or the pattern grows the
@@ -589,7 +610,16 @@ variant the page needs.
   flag converts it in its `validateSearch` (`Number(raw.page)`,
   `searchFlag(raw.edit)` from the same file, which also accepts the `true` or
   `1` a typed `navigate({ search })` passes through). A link built by hand goes through `stringifySearch`
-  from the same file, so a term such as `[draft]` round-trips as text.
+  from the same file, so a term such as `[draft]` round-trips as text. The
+  `file` parameter carries a literal app file path. App links use the same
+  serializer, which wraps filenames that are themselves valid JSON. When an
+  older, handwritten link and a wrapped path have the same spelling, the
+  wrapped path takes precedence.
+- **Read route search through `useValidatedSearch(Route)`.** The hook returns
+  the matched validators' output, including inherited search. TanStack's
+  `Route.useSearch()` also contains raw keys the validators discarded, even
+  when the root has a validator. A route must declare or inherit a search
+  schema to call the hook. Pass the validated result to feature code.
 - **Never fetch relative URLs in tests** — Node's `Request` rejects them; pass
   `'http://localhost'` as the client's `baseUrl` in vitest.
 - **`cleanup` is not automatic.** vitest runs without `globals`, so Testing

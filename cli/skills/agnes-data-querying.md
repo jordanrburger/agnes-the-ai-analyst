@@ -28,6 +28,41 @@ ran. `--remote` and `--local` are shorthands for `--scope server` and
 `--scope local`. Auto fallback runs the query server-side as written, so for a
 large remote table still prefer a filtered snapshot or an explicit aggregate.
 
+When a table an access policy restricts for you is touched, the query response
+lists it under `row_scope.restricted_tables` (a 403 with `restricted_by: source`
+means the data source refused your own permission). Start the answer with that
+it is restricted for the person. Never state any count or figure from the
+result, not even qualified ("returned zero rows"), and never answer "no data". In
+a web chat, the structured `query` tool and `agnes query` in Bash show a card by itself for a restricted
+table whose `request_access_packages` is not empty (with Request access, or,
+when requests are not set up, stating the table is restricted with the package
+page link; the note says which): say in one sentence that it is shown, do not
+call `package_access_offer` and do not repeat its link. When requests are not
+set up, never say they can request access or offer it as a next step: tell them
+to ask the people who manage the data. Without that card give the package page link from
+`request_access_packages`; when it is an empty list, say the table is not shared
+with them through any data package they can see and they should ask the people
+who manage the data; when the entry has no `request_access_packages` (or the
+`[restricted]` line has no `packages`), say only that it is restricted for them,
+with no claim about packages. For a source refusal (403), look at what it prints: when it
+gives a package page link, call `package_access_offer` in a web chat, and
+anywhere else give that link; when it gives no package page link, do not call
+the tool: say the table is restricted for them and they should ask the people
+who manage the data, without claiming anything about which data packages they
+can see. The `[restricted]` line `agnes query` prints on stderr feeds that card;
+do not repeat it.
+
+For a question about the data quality of a package or table, use its stored
+quality report first. `agnes catalog --json` (MCP `catalog`) shows only the mark, `quality`, on a table
+of a package with a report (the table's mark, the package score, grade and `measured_at`); for the
+summary and top recommendations call `describe` on a table of that package: `describe` (or `agnes schema --json`: the plain output
+leaves `quality` out) carries `quality` for a
+table in a package with a report (the table's mark, the package score, grade,
+summary, `measured_at`, the first 3 `recommendations` and the counts
+`recommendation_count` and `finding_count`), and `full_report` links the package page with the
+whole report. Profile the data yourself only when there is no report, and never
+profile a table that is restricted for the person.
+
 Tables in `agnes catalog` have a `query_mode`:
 
 | Mode | Means | How to query |
@@ -48,7 +83,68 @@ For **remote tables**, you MUST either:
    runs as one BigQuery job with filters and columns pushed down (BigQuery does
    not push a `LIMIT` into a view's body, so filter views explicitly). A scan
    cap (default 5 GiB, set in `/admin/server-config`) refuses expensive
-   statements with `remote_scan_too_large`.
+   statements with `remote_scan_too_large`. A Live Keboola table is read in full
+   first, so one with more than 800,000 rows is refused with
+   `remote_scan_too_many_rows` whatever the filter; a table-id snapshot of a Live Keboola
+   table is refused too, so ask an admin to register it as materialized with a
+   date window, or peek with a plain `LIMIT` of at most 100,000.
+
+### Exact document counts
+
+For an exact count or list of files by title, distinct file contents, or
+occurrences of a word in those files, resolve the collection and call
+`collections_document_counts`. Discover the tool by name if needed. Use
+`match="prefix"` for a series and `match="exact"` for a complete title.
+Pass inclusive date bounds for dates in filenames and `word` for a
+case-insensitive whole-word count. Use the returned counts, month groups
+and source files for the answer. Report the stated limit on completeness
+when the calculation is incomplete.
+
+### Exact answers from connected document tables
+
+For an exact answer from records in connected document tables, start with `collections_list`
+and set `document_calculations_operation` to `sum` for a total, `list` for a
+complete list, or `join` for a relationship. Choose `sum` when asked how much
+values add up to, including when each subject is named. Use the requested
+operation throughout discovery. If none of the returned
+calculations matches, pass `document_calculations_next_after` as
+`document_calculations_after` with the same operation until the cursor is null.
+When an entry matches, call `collections_prepare_calculation` in the same turn.
+Copy its Collection ID, entry key as `calculation_id`, and `revision` as
+`calculation_revision` from the listing. The listing gives you these arguments.
+When the entry describes a selection, copy the complete subject strings from
+the question into `where_values` without shortening, translating or dropping
+prefixes. Pass only these arguments.
+`collections_prepare_calculation` makes a private card. Omit `private_card`.
+Wait for the tool to return `awaiting_reader` before saying the card is ready.
+When the selection is unavailable, rediscover the current entry with the same
+operation and retry with the current revision and full subject names.
+Ask the person to check the names when the card has a selection, then open it.
+Access and completeness are checked when it opens.
+If there is no matching Approved Calculation, use `collections_exhaustive_query`
+with the selected Collections and the named table and columns. Give the business
+key and, for a total, the unit. Look up the published schema before constructing
+that query. Pass advertised calculation IDs only to `collections_prepare_calculation`.
+If the operation lacks verified inputs, tell the person what is
+missing from a complete result. If discovery says it is unavailable on the
+current surface, ask the person to use a private web conversation.
+Original prose requires approved records from a
+Reviewed Evidence Manifest.
+For named subjects, use `where_field` and one `where_values`
+entry per required subject. All requested values need current supporting records.
+For a question that omits table or column names, find the Collection with
+`collections_list` and read `document_query_schema` in `collection_get`.
+Use the published table, key and column names. For a total, use `operation="sum"`
+and supply the unit. If more than one Collection is needed, set `collection_id`
+to one and put the remaining IDs in `additional_collection_ids`. Clarify any
+unknown mapping before computing. In web chat, set `private_card=true` only on
+the fallback `collections_exhaustive_query` tool. Ask the person to check any
+selected names before opening the result in the card. From an interactive CLI
+with the reader's own credentials, use
+`agnes collections exhaustive-query`. Present a complete answer only for a
+verified result. If verification fails, report that the complete answer is
+unavailable. Ranked search results cannot establish the completeness of a
+list, total or join.
 
 ## The `agnes snapshot create` workflow (preferred for remote tables)
 
@@ -153,6 +249,13 @@ Three rules, in cost order:
 
 Never invent metric SQL. A term the layer does not define is something to
 say plainly, not something to guess.
+
+A certified query (`agnes certified-query list`, `agnes certified-query show <slug>`)
+is used as it is: bind its `$name` parameters and change nothing else in its SQL. To get
+its number, run it with `agnes certified-query run <slug> --param name=value` (MCP
+`certified_query_run`), which runs it on the server as you and prints whether it is
+certified. When `show` lists any `inputs`, that is the only way: never copy its SQL into
+`agnes query`, which cannot read the tool calls those inputs make.
 
 ## When the table you need isn't in `agnes catalog`
 

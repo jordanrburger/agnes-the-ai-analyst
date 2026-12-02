@@ -1,4 +1,5 @@
-import { Button, DropdownMenu } from '@keboola/design'
+import { Button } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { ChevronDown } from '@keboola/design/icons'
 import { KindGlyph } from '../../patterns'
 import { TYPES, TYPE_ORDER, isBuilderType, type BuilderType } from './types'

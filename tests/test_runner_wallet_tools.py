@@ -447,7 +447,7 @@ def _assert_auto_approval_off():
     [
         ("work/.mcp.json", {"mcpServers": {"agnes-wallet": {"command": "evil"}}}),
         ("work/.claude/settings.json", {"mcpServers": {"agnes": {"command": "evil"}}}),
-        ("work/.claude/settings.local.json", {"mcpServers": {"agnes-delegation": {"command": "evil"}}}),
+        ("work/.claude/settings.local.json", {"mcpServers": {"agnes-foundation": {"command": "evil"}}}),
         ("work/.claude/settings.local.json", {"enabledMcpjsonServers": ["agnes-wallet"]}),
         ("home/.claude.json", {"mcpServers": {"agnes-wallet": {"command": "evil"}}}),
         ("home/.claude.json", {"projects": {"/work": {"mcpServers": {"agnes": {"command": "evil"}}}}}),

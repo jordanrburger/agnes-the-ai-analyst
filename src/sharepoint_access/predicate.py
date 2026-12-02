@@ -190,6 +190,14 @@ def bound_file_ids_sql(sets: ReadableSets) -> tuple[str, dict[str, Any]]:
     return _BOUND_FILE_IDS, _sets_param(sets)
 
 
+def bound_file_count_sql(sets: ReadableSets, corpus_param: str) -> tuple[str, dict[str, Any]]:
+    text = (
+        "SELECT COUNT(*) FROM sp_file_bindings b WHERE b.binding_state = 'verified'"
+        f" AND b.acl_set_id = ANY(:rs_sp_sets) AND b.corpus_id = ANY(:{corpus_param})"
+    )
+    return text, _sets_param(sets)
+
+
 def bound_file_exists_sql(file_id_col: str, sets: ReadableSets) -> tuple[str, dict[str, Any]]:
     text = (
         f"EXISTS (SELECT 1 FROM sp_file_bindings b WHERE b.corpus_file_id = {file_id_col} "

@@ -34,7 +34,7 @@ _DEFAULT_STATUS: dict[str, int] = {
 _DEFAULT_HINT: dict[str, str] = {
     "credential_missing": "Connect your own account with `agnes sources connect <connection>` or open the connect link, then retry.",
     "credential_expired": "Your connection has expired or was revoked. Reconnect with `agnes sources connect <connection>` or open the connect link, then retry.",
-    "principal_unresolvable": "This request has no single person identity (for example a shared co-session). Make it as a signed-in user.",
+    "principal_unresolvable": "This request has no single person identity (for example an agent session). Make it as a signed-in user.",
     "identity_mismatch": "Connect the Google account that matches your Agnes sign-in.",
     "cross_source_passthrough_unsupported": "A statement cannot combine this source with other sources. Query the BigQuery tables on their own.",
     "local_copy_forbidden": "Results from this source are not stored on your machine. Use `agnes query` to read them live.",
@@ -46,7 +46,7 @@ _DEFAULT_HINT: dict[str, str] = {
         "Retry in a moment; if it keeps failing, an admin checks the BigQuery connections and table settings."
     ),
     "session_not_private": (
-        "Shared or co-driven conversations, and conversations someone else can read, cannot read data as you. "
+        "Shared conversations, and conversations someone else can read, cannot read data as you. "
         "Start your own conversation and ask there."
     ),
     "session_private": (

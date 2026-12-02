@@ -2,14 +2,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { ListPanePage, PrimaryActionButton, StateView } from '../../patterns'
-import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
+import { SPLIT_WITH_NAV_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { COMPUTERS_KEY, computerKey, computersApi } from '../../features/computers/api'
 import { ComputerDetail } from '../../features/computers/ComputerDetail'
 import { ComputersList } from '../../features/computers/ComputersList'
 import { byDefaultThenName } from '../../features/computers/model'
 import { NewComputerDialog } from '../../features/computers/NewComputerDialog'
+import { settingsNav } from '../../features/settings/nav'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
-type ComputersSearch = { computer?: string; q?: string; from?: string }
+type ComputersSearch = { computer?: string; q?: string; from?: string; add_site?: string }
 
 function validateSearch(raw: Record<string, unknown>): ComputersSearch {
   const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
@@ -18,6 +20,7 @@ function validateSearch(raw: Record<string, unknown>): ComputersSearch {
     computer: text(raw.computer),
     q: text(raw.q),
     from: from?.startsWith('/') && !from.startsWith('//') ? from : undefined,
+    add_site: text(raw.add_site),
   }
 }
 
@@ -29,10 +32,11 @@ export const Route = createFileRoute('/computers/')({
 const HREF = '/computers'
 
 function ComputersRoute() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
+  const { bootstrap } = Route.useRouteContext()
   const client = useQueryClient()
-  const narrow = useNarrow(SPLIT_QUERY)
+  const narrow = useNarrow(SPLIT_WITH_NAV_QUERY)
   const [creating, setCreating] = useState(false)
   const list = useQuery({ queryKey: COMPUTERS_KEY, queryFn: computersApi.list })
   const computers = list.data ? [...list.data].sort(byDefaultThenName) : undefined
@@ -59,6 +63,7 @@ function ComputersRoute() {
   const backHref = narrow ? (term ? `${HREF}?q=${encodeURIComponent(term)}` : HREF) : undefined
   return (
     <ListPanePage
+      nav={settingsNav(bootstrap, 'computers')}
       header={{
         title: 'Computers',
         subtitle:
@@ -98,6 +103,14 @@ function ComputersRoute() {
             computers={computers ?? []}
             backHref={backHref}
             fromHref={search.from}
+            addSite={selected.id === search.computer ? search.add_site : undefined}
+            onAddSiteDone={() =>
+              void navigate({
+                search: (prev) => ({ ...prev, add_site: undefined }),
+                replace: true,
+                resetScroll: false,
+              })
+            }
             onRemoved={() => open(undefined, false)}
           />
         ) : null

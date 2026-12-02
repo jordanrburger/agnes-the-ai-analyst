@@ -11,20 +11,21 @@ keyword; the command name is registered as `global` in cli/main.py.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
 import threading
 import time
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import typer
 
 from cli.client import api_get
 from cli.config import get_token, load_config, save_config
 from cli.error_render import render_error
-from cli.lib.launcher_quote import quote_launcher
+from cli.lib.launcher_quote import quote_launcher, unquote_launcher
 from cli.lib.user_scope import (
     global_context_hook_cmd,
     global_update_hook_cmd,
@@ -69,8 +70,8 @@ def _profile_args() -> list[str]:
     return [] if profile == "default" else ["--profile", profile]
 
 
-def _mcp_add_argv(base: list[str]) -> list[str]:
-    return [*base, "mcp", "add", "--scope", "user", mcp_server_name(), "--", _agnes_binary(), *_profile_args(), "mcp"]
+def _mcp_add_argv(base: list[str], launcher: str) -> list[str]:
+    return [*base, "mcp", "add", "--scope", "user", mcp_server_name(), "--", launcher, *_profile_args(), "mcp"]
 
 
 def _verify_credentials() -> bool:
@@ -87,7 +88,35 @@ def _claude_cmd() -> list[str] | None:
     return _claude_base_cmd()
 
 
-def _agnes_binary() -> str:
+_LAUNCHER_NAMES = ("agnes", "agnes.exe", "agnes.cmd")
+
+_NO_LAUNCHER = "no agnes launcher found for this install"
+
+
+def _is_launcher(command: str) -> bool:
+    return PureWindowsPath(command).name.lower() in _LAUNCHER_NAMES
+
+
+def _is_cli_module_script(command: str) -> bool:
+    parts = PureWindowsPath(command).parts[-3:]
+    return [part.lower() for part in parts] == ["site-packages", "cli", "main.py"]
+
+
+def is_agnes_mcp_command(command: str) -> bool:
+    return _is_launcher(command) or _is_cli_module_script(command)
+
+
+def stale_registration(command: str | None) -> str | None:
+    if not command:
+        return None
+    if not _is_launcher(command):
+        return "registered command is not the agnes launcher"
+    if not Path(command).exists():
+        return "registered binary was missing"
+    return None
+
+
+def _agnes_binary() -> str | None:
     """Absolute path of the agnes launcher (spec §6.1 step 3).
 
     Deliberately NOT `.resolve()`d. `shutil.which` already returns an absolute
@@ -98,14 +127,21 @@ def _agnes_binary() -> str:
     clean up after: reinstalling or relocating the venv moves the target while
     the shim stays put, so recording the shim makes the entry survive on its
     own (Devin on #1184).
-
-    `sys.argv[0]` IS resolved, because it is the fallback for "agnes is not on
-    PATH" and may be relative to the cwd, which the MCP entry cannot be.
     """
     found = shutil.which("agnes")
     if found:
         return str(Path(found))
-    return str(Path(sys.argv[0]).resolve())
+    argv0 = sys.argv[0] if sys.argv else ""
+    if os.path.dirname(argv0) and _is_launcher(argv0) and os.path.isfile(argv0):
+        return os.path.abspath(argv0)
+    from cli.commands.self_upgrade import _in_user_site, _pip_bin_path, _uv_receipt
+
+    _, receipt_bin = _uv_receipt()
+    shim = os.path.join(receipt_bin, "agnes.exe" if sys.platform == "win32" else "agnes") if receipt_bin else None
+    if shim and os.path.isfile(shim):
+        return shim
+    found_pip = _pip_bin_path(user=_in_user_site())
+    return str(found_pip) if found_pip else None
 
 
 def _redacted(text: str) -> str:
@@ -205,11 +241,7 @@ def _mcp_entry_info() -> tuple[str, str | None, str]:
         return "unclassified", command, ""
     if not scope.lower().startswith("user config"):
         return "absent", None, ""
-    is_ours = (
-        command is not None
-        and Path(command).name.lower() in ("agnes", "agnes.exe", "agnes.cmd")
-        and _args_are_mcp(args, _profile())
-    )
+    is_ours = command is not None and is_agnes_mcp_command(command) and _args_are_mcp(args, _profile())
     return ("ours" if is_ours else "foreign"), command, ""
 
 
@@ -253,8 +285,8 @@ def _http_mcp_url() -> str | None:
     return f"{origin}{MCP_HTTP_PATH}" if origin else None
 
 
-def _http_mcp_payload(url: str) -> str:
-    helper = " ".join([quote_launcher(_agnes_binary()), *_profile_args(), "mcp", "headers"])
+def _http_mcp_payload(url: str, launcher: str) -> str:
+    helper = " ".join([quote_launcher(launcher), *_profile_args(), "mcp", "headers"])
     return json.dumps({"type": "http", "url": url, "headersHelper": helper})
 
 
@@ -302,20 +334,30 @@ def _http_mcp_run(base: list[str], *args: str) -> subprocess.CompletedProcess:
     return _run_claude_mcp([*base, "mcp", *args])
 
 
-def _recorded_http_mcp_is_ours() -> bool:
+def _recorded_http_helper() -> str | None:
     try:
         from cli.lib.session_paths import claude_json_path
 
         data = json.loads(claude_json_path().read_text(encoding="utf-8"))
         helper = data["mcpServers"][http_mcp_server_name()]["headersHelper"]
     except (OSError, ValueError, KeyError, TypeError):
-        return False
-    if not isinstance(helper, str) or not helper.endswith(" mcp headers"):
-        return False
-    profile = _profile()
-    if profile == "default":
-        return "--profile" not in helper
-    return helper.endswith(f" --profile {profile} mcp headers")
+        return None
+    return helper if isinstance(helper, str) else None
+
+
+def _recorded_http_launcher() -> str | None:
+    helper = _recorded_http_helper()
+    suffix = " ".join(["", *_profile_args(), "mcp", "headers"])
+    if helper is None or not helper.endswith(suffix):
+        return None
+    launcher = helper.removesuffix(suffix)
+    if _profile() == "default" and "--profile" in launcher:
+        return None
+    return unquote_launcher(launcher)
+
+
+def _recorded_http_mcp_is_ours() -> bool:
+    return _recorded_http_launcher() is not None
 
 
 def _converge_http_mcp_disabled(report: list[dict]) -> None:
@@ -343,7 +385,7 @@ def _converge_http_mcp(*, force: bool, report: list[dict]) -> None:
         )
         return
     state, current, failure = _http_mcp_info()
-    if state == "ours" and current == url:
+    if state == "ours" and current == url and not stale_registration(_recorded_http_launcher()):
         report.append({"stage": "mcp_server", "status": "ok", "detail": "user-scope http entry present"})
         return
     if state in ("foreign", "unclassified") and not force:
@@ -368,6 +410,10 @@ def _converge_http_mcp(*, force: bool, report: list[dict]) -> None:
     if base is None:
         report.append({"stage": "mcp_server", "status": "error", "detail": "`claude` CLI not on PATH"})
         return
+    launcher = _agnes_binary()
+    if launcher is None:
+        report.append({"stage": "mcp_server", "status": "error", "detail": _NO_LAUNCHER})
+        return
     if state != "absent":
         removed = _http_mcp_run(base, "remove", http_mcp_server_name(), "-s", "user")
         if removed.returncode != 0:
@@ -379,7 +425,9 @@ def _converge_http_mcp(*, force: bool, report: list[dict]) -> None:
                 }
             )
             return
-    result = _http_mcp_run(base, "add-json", "--scope", "user", http_mcp_server_name(), _http_mcp_payload(url))
+    result = _http_mcp_run(
+        base, "add-json", "--scope", "user", http_mcp_server_name(), _http_mcp_payload(url, launcher)
+    )
     report.append(
         {
             "stage": "mcp_server",
@@ -444,7 +492,7 @@ def _status_http_mcp() -> dict:
         }
     state, current, failure = _http_mcp_info()
     if state == "ours":
-        verdict = "ok" if current == url else "drifted"
+        verdict = "ok" if current == url and not stale_registration(_recorded_http_launcher()) else "drifted"
     else:
         verdict = {"foreign": "drifted", "unclassified": "drifted", "absent": "missing"}.get(state, "unknown")
     return {
@@ -877,26 +925,8 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
 
     # 2 — MCP entry (via the claude CLI only — spec §6.4)
     state, registered_cmd, failure = _mcp_entry_info()
-    if state == "ours" and registered_cmd and not Path(registered_cmd).exists():
-        # Launcher moved since enable (pipx→uv reinstall, new venv): the
-        # registered path is dead — re-register with the live binary
-        # (spec §7.2c "repair the binary path if the launcher moved").
-        base = _claude_cmd()
-        if base is None:
-            report.append({"stage": "mcp", "status": "error", "detail": "`claude` CLI not on PATH"})
-        else:
-            _run_claude_mcp([*base, "mcp", "remove", mcp_server_name(), "-s", "user"])
-            result = _run_claude_mcp(_mcp_add_argv(base))
-            ok = result.returncode == 0
-            report.append(
-                {
-                    "stage": "mcp",
-                    "status": "repaired" if ok else "error",
-                    "detail": f"registered binary was missing ({registered_cmd}); "
-                    + ("re-added" if ok else f"re-add failed ({_claude_failure(result)})"),
-                }
-            )
-    elif state == "ours":
+    stale = stale_registration(registered_cmd) if state == "ours" else None
+    if state == "ours" and not stale:
         report.append({"stage": "mcp", "status": "ok", "detail": "user-scope stdio entry present"})
     elif state in ("foreign", "unclassified") and not force:
         report.append(
@@ -938,29 +968,22 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
         base = _claude_cmd()
         if base is None:
             report.append({"stage": "mcp", "status": "error", "detail": "`claude` CLI not on PATH"})
+        elif (launcher := _agnes_binary()) is None:
+            detail = f"{stale} ({registered_cmd}); {_NO_LAUNCHER}, left untouched" if stale else _NO_LAUNCHER
+            report.append({"stage": "mcp", "status": "error", "detail": detail})
         else:
-            # Remove before add on EVERY arm that reaches here, not just
-            # `foreign`. Convergence has to be idempotent, and `mcp add`
-            # refusing a name that already exists would otherwise make each
-            # run report an error: `enable` exiting 1 with "PARTIALLY
-            # enabled", `status` saying `mcp missing`, and `agnes update`'s
-            # global step logging `status=error` on every single session
-            # start (Devin on #1184). The two arms that get here without a
-            # known entry are precisely the ones that cannot rule one out —
-            # This arm is now only reached for a verified-absent entry or a
-            # forced replacement, so the remove is either a no-op or something
-            # the operator asked for. It stays unconditional because a
-            # `claude` that refuses to add an existing name would otherwise
-            # turn a stale entry into an error on every convergence.
             _run_claude_mcp([*base, "mcp", "remove", mcp_server_name(), "-s", "user"])
-            result = _run_claude_mcp(_mcp_add_argv(base))
-            report.append(
-                {
-                    "stage": "mcp",
-                    "status": "added" if result.returncode == 0 else "error",
-                    "detail": (result.stderr or result.stdout or "").strip()[:200] or "registered",
-                }
-            )
+            result = _run_claude_mcp(_mcp_add_argv(base, launcher))
+            ok = result.returncode == 0
+            if stale:
+                status = "repaired" if ok else "error"
+                detail = f"{stale} ({registered_cmd}); " + (
+                    "re-added" if ok else f"re-add failed ({_claude_failure(result)})"
+                )
+            else:
+                status = "added" if ok else "error"
+                detail = (result.stderr or result.stdout or "").strip()[:200] or "registered"
+            report.append({"stage": "mcp", "status": status, "detail": detail})
 
     _converge_http_mcp(force=force, report=report)
 
@@ -1056,6 +1079,9 @@ def enable(
     """Enable Agnes in every repository: user-scope plugins, MCP entry,
     rails block, SessionStart hook, config flag. Idempotent."""
     from cli import clients as client_registry
+    from cli.chat_sandbox import SETUP_REASON, stop_in_chat_sandbox
+
+    stop_in_chat_sandbox("global enable", SETUP_REASON, json_report={"report": []} if as_json else None)
 
     added = _validated_clients(client)
     if _profile() != "default" and any(c != "claude-code" for c in added):
@@ -1371,12 +1397,11 @@ def _status_claude_code(cfg: dict) -> list[dict]:
         )
 
     mcp_state, registered_cmd, failure = _mcp_entry_info()
-    if mcp_state == "ours" and registered_cmd and not Path(registered_cmd).exists():
+    stale = stale_registration(registered_cmd) if mcp_state == "ours" else None
+    if stale:
         # Spec §6.3: "present + binary path exists" — a dead launcher path
         # is drift, repaired by the next convergence run.
-        artifacts.append(
-            {"artifact": "mcp", "state": "drifted", "detail": f"registered binary missing: {registered_cmd}"}
-        )
+        artifacts.append({"artifact": "mcp", "state": "drifted", "detail": f"{stale}: {registered_cmd}"})
     else:
         artifacts.append(
             {

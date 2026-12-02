@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import math
 import random
-import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -27,7 +26,6 @@ _HISTORY_PROBE_OFFSETS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048)
 
 _MIB = 2**20
 _DAY_WINDOW_TYPES = ("VIEW", "MATERIALIZED_VIEW")
-_PARTITION_FILTER_ERROR = re.compile(r"without a filter over column\(s\) '([^']+)'")
 
 SAMPLE_SKIPPED_REASONS = (
     "identity_only_policy",
@@ -506,8 +504,8 @@ class NativePolicyPreview:
         budget = (max_bytes or DEFAULT_MAX_BYTES) // _SAMPLE_BUDGET_DIVISOR
         try:
             window = self._block_window(full_bytes, budget) or self._day_window(base_schema, full_bytes, budget)
-        except NativePreviewFailed:
-            raise _WindowUnavailable("sampling_unsupported")
+        except NativePreviewFailed as exc:
+            raise _WindowUnavailable("sampling_unsupported") from exc
 
         base_param: Any = None
         sample_bytes = 0
@@ -523,8 +521,8 @@ class NativePolicyPreview:
         if base_param is None:
             try:
                 sample_bytes = _bytes_of(self._dry_run(self.policied_sample_sql(), self._query_parameters(first)))
-            except NativePreviewFailed:
-                raise _WindowUnavailable("sampling_unsupported")
+            except NativePreviewFailed as exc:
+                raise _WindowUnavailable("sampling_unsupported") from exc
         cost = window.estimated_bytes + persona_count * sample_bytes
         if max_bytes and counts_estimate + cost > max_bytes:
             raise _WindowUnavailable("window_too_expensive")
@@ -543,6 +541,8 @@ class NativePolicyPreview:
         self.filter_column = column
 
     def _price_counts(self, first: NativePersona) -> tuple[Any, int | None, int | None]:
+        from connectors.bigquery.access import partition_filter_column
+
         for _attempt in range(2):
             try:
                 probe = self._dry_run(self.probe_sql(), self._query_parameters(first))
@@ -550,7 +550,7 @@ class NativePolicyPreview:
                 total_estimate = _estimate_of(self._dry_run(self.total_sql()))
                 return probe, count_estimate, total_estimate
             except NativePreviewFailed as exc:
-                required = _partition_filter_column(exc.cause)
+                required = partition_filter_column(exc.cause)
                 if required is None:
                     raise
                 if self.filter_column is not None:
@@ -593,6 +593,16 @@ class NativePolicyPreview:
 
     def run(
         self, personas: list[NativePersona], *, with_samples: bool = True, continue_on_persona_error: bool = False
+    ) -> NativePreviewResult:
+        from src.source_access import bq_references
+
+        with bq_references.statement_scope():
+            return self._run_personas(
+                personas, with_samples=with_samples, continue_on_persona_error=continue_on_persona_error
+            )
+
+    def _run_personas(
+        self, personas: list[NativePersona], *, with_samples: bool, continue_on_persona_error: bool
     ) -> NativePreviewResult:
         from connectors.bigquery.access import BqRowsUnencodable, bq_rows_query_parameter, bq_table_metadata
 
@@ -722,11 +732,6 @@ def _estimate_of(job: Any) -> int | None:
         return int(total)
     except (TypeError, ValueError):
         return None
-
-
-def _partition_filter_column(cause: Exception) -> str | None:
-    found = _PARTITION_FILTER_ERROR.search(str(cause))
-    return found.group(1) if found else None
 
 
 def _bytes_of(job: Any) -> int:

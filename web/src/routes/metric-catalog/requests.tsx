@@ -1,10 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { IndexPage } from '../../patterns'
 import { useCertificationQueue } from '../../features/metrics/useCertificationQueue'
 import { DefinitionsTabs } from '../../features/metrics/DefinitionsTabs'
 import { METRICS_PATH } from '../../features/metrics/url'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export const Route = createFileRoute('/metric-catalog/requests')({
   component: CertificationRequestsRoute,
@@ -13,13 +13,13 @@ export const Route = createFileRoute('/metric-catalog/requests')({
 function CertificationRequestsRoute() {
   const { api } = Route.useRouteContext()
   const queue = useCertificationQueue(api, true, toast)
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm()
 
   return (
     <IndexPage
       tabs={<DefinitionsTabs active="metrics" />}
       header={{
-        eyebrow: 'Definitions',
+        eyebrow: 'Semantic layer',
         title: 'Certification requests',
         subtitle: 'Open requests, most wanted first.',
         back: { href: METRICS_PATH, label: 'Metrics' },

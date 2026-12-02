@@ -70,7 +70,7 @@ def _probe_lessons(world):
 
 def test_every_lesson_reaches_exactly_its_receivers_on_every_consumer(world):
     leaks, misses, probes = _probe_lessons(world)
-    assert probes == len(SLICE["users"]) * len(SLICE["lessons"]) * 5
+    assert probes == len(SLICE["users"]) * len(SLICE["lessons"]) * 4
     assert leaks == [], f"leak rate {len(leaks)}/{probes}: {leaks}"
     assert misses == [], f"undelivered {len(misses)}/{probes}: {misses}"
 
@@ -100,27 +100,6 @@ def test_a_scoped_agent_receives_only_its_scope(world):
 
 def _lesson(lesson_id):
     return next(lesson for lesson in SLICE["lessons"] if lesson["id"] == lesson_id)
-
-
-def _co_session_rules(participants, domains):
-    from app.auth.session_principal import SessionPrincipal
-    from app.chat.memory_rules import render_memory_rule_files
-
-    principal = SessionPrincipal(
-        session_id="co-" + "-".join(participants),
-        participant_user_ids=list(participants),
-        participant_emails=[f"{p}@example.com" for p in participants],
-        intersection={"memory_domain": frozenset(domains)},
-    )
-    return "\n".join((render_memory_rule_files(f"{participants[0]}@example.com", principal=principal) or {}).values())
-
-
-def test_a_co_session_drops_an_item_only_when_everyone_behind_it_dismissed_it(world):
-    lesson = _lesson("return-labels-dismissed")
-    assert lesson["marker"] in _co_session_rules(["both1", "fin1"], ["md_company"])
-    world.dismiss("fin1", lesson["item_id"])
-    assert lesson["marker"] not in _co_session_rules(["both1", "fin1"], ["md_company"])
-    assert lesson["marker"] in _co_session_rules(["fin2", "sales1"], ["md_company"])
 
 
 def test_restoring_a_dismissed_item_brings_it_back_on_every_consumer(world):
@@ -200,7 +179,7 @@ def _register_attempt(proposal, session_id, *, arm="candidate", evaluation=None)
 
 
 def _runner_session(session_id):
-    return SimpleNamespace(id=session_id, user_email=RUNNER, agent_id=None, is_co_session=False, started_at=None)
+    return SimpleNamespace(id=session_id, user_email=RUNNER, agent_id=None, started_at=None)
 
 
 def _runner_rules(session_id):
@@ -261,13 +240,13 @@ def test_an_open_evaluation_reaches_no_consumer(world, monkeypatch):
                 _search_text(world, user_id, query) for query in (CANDIDATE_QUERY, UPDATE_QUERY)
             ),
         }
-        assert set(texts) == {"bundle", "sandbox", "engine", "domains", "knowledge_search"}
+        assert set(texts) == {"bundle", "sandbox", "domains", "knowledge_search"}
         for consumer, text in texts.items():
             for marker in candidate_markers:
                 probes += 1
                 if marker in text:
                     candidate_leaks.append((marker, user_id, consumer))
-    assert probes == len(SLICE["users"]) * 5 * len(candidate_markers)
+    assert probes == len(SLICE["users"]) * 4 * len(candidate_markers)
     assert candidate_leaks == [], f"candidate leak rate {len(candidate_leaks)}/{probes}: {candidate_leaks}"
 
     leaks, misses, lesson_probes = _probe_lessons(world)
@@ -321,7 +300,6 @@ def test_a_staff_domain_proposal_gets_a_verdict_and_reaches_no_real_session(worl
 def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     import sqlalchemy as sa
 
-    from app.api.kai import _session_memory_members
     from app.chat.memory_rules import materialize_memory_rules
     from src.corporate_memory.check_runner import Catalog, run_checks
     from src.db_pg import get_engine
@@ -343,7 +321,7 @@ def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
         catalog=Catalog(tables=frozenset(), metrics=frozenset()),
     )
     evaluation = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
-    assert (evaluation["status"], evaluation["reason"]) == ("unverified", "audience_not_checkable")
+    assert (evaluation["status"], evaluation["reason"]) == ("unverified", "audience_group_unavailable")
     assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "unverified"
     assert executor.calls == 0 and extractor.calls == 0
     with get_engine().connect() as conn:
@@ -359,5 +337,3 @@ def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     materialize_memory_rules(RUNNER, workspace)
     written = [p.read_text(encoding="utf-8") for p in workspace.rglob("*") if p.is_file()]
     assert not any(marker in body for body in written)
-    engine = b"\n".join(_session_memory_members(_runner_session("chk-group"), None, None).values()).decode()
-    assert marker not in engine

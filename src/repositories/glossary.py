@@ -84,7 +84,7 @@ class GlossaryRepository:
         return True
 
     def search(self, query: str, limit: int = 20, offset: int = 0) -> List[Dict[str, Any]]:
-        """Relevance-ranked search across term + definition. Uses DuckDB FTS
+        """Relevance-ranked search across term, definition and see-also names. Uses DuckDB FTS
         BM25 when the extension/index is available; falls back to a
         non-ranked ILIKE query (ORDER BY term) otherwise — same degradation
         contract as KnowledgeRepository.search (src/repositories/knowledge.py)."""
@@ -93,9 +93,10 @@ class GlossaryRepository:
         pattern = f"%{query}%"
         ilike_sql = (
             "SELECT *, NULL AS bm25_score FROM glossary_terms "
-            "WHERE (term ILIKE ? OR definition ILIKE ?) ORDER BY term, id LIMIT ? OFFSET ?"
+            "WHERE (term ILIKE ? OR definition ILIKE ? OR array_to_string(see_also, ' ') ILIKE ?) "
+            "ORDER BY term, id LIMIT ? OFFSET ?"
         )
-        ilike_params = [pattern, pattern, limit, offset]
+        ilike_params = [pattern, pattern, pattern, limit, offset]
 
         if ensure_fts_loaded(self.conn):
             fts_sql = (
@@ -105,8 +106,10 @@ class GlossaryRepository:
                 "ORDER BY bm25_score DESC, term, id LIMIT ? OFFSET ?"
             )
             try:
-                rows = self.conn.execute(fts_sql, [query, query, limit, offset]).fetchall()
-                return self._rows_to_dicts(rows)
+                rows = self._rows_to_dicts(self.conn.execute(fts_sql, [query, query, limit, offset]).fetchall())
+                if offset == 0 and len(rows) < limit:
+                    rows += self._see_also_matches(pattern, {r["id"] for r in rows}, limit - len(rows))
+                return rows
             except duckdb.Error as e:
                 import logging
 
@@ -114,6 +117,15 @@ class GlossaryRepository:
                     "FTS BM25 search failed on glossary_terms (%s); falling back to ILIKE", e
                 )
         rows = self.conn.execute(ilike_sql, ilike_params).fetchall()
+        return self._rows_to_dicts(rows)
+
+    def _see_also_matches(self, pattern: str, exclude: set, limit: int) -> List[Dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT *, NULL AS bm25_score FROM glossary_terms "
+            "WHERE array_to_string(see_also, ' ') ILIKE ? AND NOT list_contains(?, id) "
+            "ORDER BY term, id LIMIT ?",
+            [pattern, sorted(exclude), limit],
+        ).fetchall()
         return self._rows_to_dicts(rows)
 
     def refresh_search_index(self) -> None:

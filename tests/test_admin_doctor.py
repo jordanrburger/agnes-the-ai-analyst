@@ -181,7 +181,7 @@ class TestEmailDelivery:
         monkeypatch.setenv("SMTP_FROM", "no-reply@example.org")
         sent = {}
 
-        def _fake_send(to_email, subject, body_text):
+        def _fake_send(to_email, subject, body_text, body_html=None):
             sent["to"] = to_email
             return True
 

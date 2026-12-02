@@ -22,6 +22,7 @@ Three layers here, cheapest first:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -135,6 +136,7 @@ def runs_repo(monkeypatch):
 
     repo = FakeRunsRepo()
     monkeypatch.setattr(repositories, "use_pg", lambda: True)
+    monkeypatch.setattr("app.chat.agent_use.using_agent", lambda agent_id: contextlib.nullcontext())
     monkeypatch.setattr(repositories, "agent_runs_repo", lambda: repo)
     monkeypatch.setattr(
         "src.routed_usage.llm_calls_repo",
@@ -540,9 +542,8 @@ class TestATurnThatEndsBadlyStillEndsItsRun:
 
 class TestWhoTheRunSaysCausedIt:
     """`live.user_email` is the session's OWNER. Using it as the sender is
-    exact on an ordinary session and wrong on a co-session — and here that
-    is not a bookkeeping nicety, because both of the run's
-    owner-conditioned rules key on it."""
+    exact on an ordinary session, where the owner is the only possible
+    sender."""
 
     def test_an_ordinary_session_names_its_only_possible_sender(self, manager, runs_repo):
         async def _run():
@@ -552,48 +553,6 @@ class TestWhoTheRunSaysCausedIt:
         (opened,) = runs_repo.opened
         assert opened["triggered_by_user_id"] == "owner_1"
         assert opened["prompt"] == "how did revenue do?"
-
-    def test_a_co_participants_message_is_not_filed_under_the_owner(self, manager, runs_repo, monkeypatch):
-        """The owner created the session; someone else typed this turn. If
-        the run took `live.user_email` it would publish their message to
-        every grantee of the agent and self-acknowledge on their behalf."""
-        from app.chat import manager as manager_mod
-
-        monkeypatch.setattr(
-            manager_mod,
-            "users_repo",
-            lambda: _FakeUsersRepo({"u@x": "owner_1", "guest@x": "guest_2"}),
-        )
-
-        async def _run():
-            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
-            live = _attach_live(manager, session.id, "u@x")
-            live.participant_emails = ["u@x", "guest@x"]
-            await manager._deliver_local_user_message(live, "what is my salary band?", sender_email="guest@x")
-            await _pump(manager, live, [dict(_ASSISTANT)])
-
-        asyncio.run(_run())
-        (opened,) = runs_repo.opened
-        assert opened["triggered_by_user_id"] == "guest_2", "the run records who CAUSED it"
-        assert opened["owner_user_id"] == "owner_1", "...under the agent owner's authority"
-        assert opened["prompt"] == WITHHELD_PROMPT
-        assert runs_repo.closed[0]["summary"] is None
-
-    def test_an_unattributed_delivery_to_a_co_session_is_not_guessed(self, manager, runs_repo):
-        """A chat-in entry published by a replica too old to carry the
-        sender. The owner is a guess, not a fact, so it is not made."""
-
-        async def _run():
-            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
-            live = _attach_live(manager, session.id, "u@x")
-            live.participant_emails = ["u@x", "guest@x"]
-            await manager._deliver_local_user_message(live, "something private", sender_email=None)
-            await _pump(manager, live, [dict(_ASSISTANT)])
-
-        asyncio.run(_run())
-        (opened,) = runs_repo.opened
-        assert opened["triggered_by_user_id"] is None
-        assert opened["prompt"] == WITHHELD_PROMPT
 
 
 class TestAPausedTurnDoesNotLeaveAPhantomRun:

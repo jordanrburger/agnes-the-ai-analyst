@@ -26,6 +26,11 @@ export const WEBHOOK_EVENTS = [
     description:
       'A measured visit to the public link ended, with its UTM label, active time and scroll depth.',
   },
+  {
+    value: 'certification',
+    title: 'Certified query certified again',
+    description: 'Fires when a certified query this artifact uses is certified again.',
+  },
 ] as const
 
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number]['value']
@@ -37,6 +42,7 @@ export const DEFAULT_WEBHOOK_EVENTS: Record<WebhookEvent, boolean> = {
   expiry: false,
   final: false,
   engagement: false,
+  certification: false,
 }
 
 export interface WebhookForm {

@@ -25,7 +25,12 @@ export function GroupPicker({ groups, chosen, disabled, onChange }: GroupPickerP
       />
     )
   const visible = term.trim()
-    ? groups.filter((group) => matchesAllTerms(group.name, term.trim()))
+    ? groups.filter((group) =>
+        matchesAllTerms(
+          [group.display_name || group.name, group.directory_name ?? '', group.name],
+          term.trim(),
+        ),
+      )
     : groups
   const toggle = (id: string, on: boolean) => {
     const next = new Set(chosen)
@@ -51,7 +56,7 @@ export function GroupPicker({ groups, chosen, disabled, onChange }: GroupPickerP
                 onCheckedChange={(checked) => toggle(group.id, checked === true)}
               />
               <Label htmlFor={`group-${group.id}`}>
-                {group.name}{' '}
+                {group.display_name || group.name}{' '}
                 <span className="tw:text-xs tw:text-muted-foreground">
                   {pluralize(group.member_count, 'member')}
                 </span>

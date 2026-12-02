@@ -7,6 +7,8 @@ import { myConnectionsApi } from '../../features/my-connections/api'
 import { accessSections } from '../../features/me-profile/sections'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
 import { DetailPage, useLookNext } from '../../patterns'
+import { useFormSections } from '../../patterns/FormPage'
+import { brandNames } from '../../brand'
 
 export const Route = createFileRoute('/settings/access')({
   pendingComponent: SettingsPending,
@@ -17,7 +19,7 @@ function SettingsAccessRoute() {
   const lookNext = useLookNext()
   const { api: client, bootstrap } = Route.useRouteContext()
   const api = meProfileApi(client)
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand
+  const brand = brandNames(bootstrap.instance).short
   const query = useQuery({ queryKey: profileKeys.profile, queryFn: api.profile })
   const access = useQuery({ queryKey: profileKeys.access, queryFn: api.effectiveAccess })
   const mine = useQuery({
@@ -28,6 +30,7 @@ function SettingsAccessRoute() {
     () => (mine.isError ? null : new Set((mine.data?.sources ?? []).map((source) => source.id))),
     [mine.data, mine.isError],
   )
+  const form = useFormSections()
 
   useEffect(() => {
     document.title = `Access — ${bootstrap.instance.name}`
@@ -46,7 +49,9 @@ function SettingsAccessRoute() {
         title: 'Access',
         subtitle: `What you can reach in ${brand}, and why.`,
       })}
-      sections={(profile) => accessSections({ profile, api, brand, access, connections })}
-    />
+      sections={(profile) => accessSections({ profile, api, brand, access, connections, form })}
+    >
+      {form.guard}
+    </DetailPage>
   )
 }

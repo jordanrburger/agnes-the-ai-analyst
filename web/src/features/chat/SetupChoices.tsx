@@ -7,17 +7,19 @@ const PAUSED_REASON = 'This conversation is read-only or paused.'
 export function SetupChoices({
   choices,
   disabled,
+  focus = true,
   onPick,
 }: {
   choices: readonly SetupChoice[]
   disabled: boolean
+  focus?: boolean
   onPick: (text: string) => void
 }) {
   const group = useRef<HTMLDivElement>(null)
   const signature = choices.map((choice) => choice.key).join(',')
   useEffect(() => {
-    if (!disabled) group.current?.focus()
-  }, [signature, disabled])
+    if (focus && !disabled) group.current?.focus()
+  }, [signature, disabled, focus])
   return (
     <div
       ref={group}

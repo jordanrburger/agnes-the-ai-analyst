@@ -135,7 +135,7 @@ def _repo():
 def _corpus_fingerprint(corpus_id: str) -> str:
     from src.knowledge_packaging import corpus_fingerprint
 
-    return corpus_fingerprint(corpus_id)
+    return corpus_fingerprint(corpus_id, current_vectors_only=False)
 
 
 def _list_chunks(corpus_id: str) -> List[Dict[str, Any]]:
@@ -214,7 +214,9 @@ def _input_files(chunks_by_corpus: Dict[str, List[Dict[str, Any]]]) -> FrozenSet
 # ── prompt building ──────────────────────────────────────────────────────
 
 
-def _build_prompt(digest: Dict[str, Any], chunks_by_corpus: Dict[str, List[Dict[str, Any]]], feed_previous: bool) -> str:
+def _build_prompt(
+    digest: Dict[str, Any], chunks_by_corpus: Dict[str, List[Dict[str, Any]]], feed_previous: bool
+) -> str:
     """Standing instructions + previous output + capped source chunks.
 
     Security (llm-rag-resources-digest-rule-injection-1): the concatenated

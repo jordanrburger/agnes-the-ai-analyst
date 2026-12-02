@@ -359,8 +359,7 @@ def _seed_http_tool(
     conn.close()
 
 
-def test_switch_on_by_default_a_refused_url_is_refused(seeded_app, monkeypatch):
-    monkeypatch.delenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", raising=False)
+def test_a_refused_url_is_refused(seeded_app):
     _seed_http_tool(url="http://169.254.169.254/mcp")
     fn = _closure("lookup_http", caller_id_fn=lambda: "analyst1")
     with _patch_upstream(text="LEAK") as mock, pytest.raises(RuntimeError, match="Ask an admin") as excinfo:
@@ -369,43 +368,7 @@ def test_switch_on_by_default_a_refused_url_is_refused(seeded_app, monkeypatch):
     mock.assert_not_called()
 
 
-def test_switch_explicitly_off_a_refused_url_still_forwards(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "false")
-    _seed_http_tool(url="http://169.254.169.254/mcp")
-    fn = _closure("lookup_http", caller_id_fn=lambda: "analyst1")
-    with _patch_upstream(text="ok") as mock:
-        out = asyncio.run(fn())
-    assert out == "ok"
-    mock.assert_awaited_once()
-
-
-def test_switch_on_a_refused_url_blocks_and_never_dials(seeded_app, monkeypatch):
-    import app.instance_config as ic
-
-    monkeypatch.setattr(ic, "get_mcp_source_url_runtime_enforce", lambda: True)
-    _seed_http_tool(
-        source_id="src_url_refused",
-        tool_id="up-http.refused",
-        exposed_name="refused_http",
-        url="http://169.254.169.254/mcp",
-    )
-    fn = _closure("refused_http", caller_id_fn=lambda: "analyst1")
-    with _patch_upstream(text="LEAK") as mock:
-        with pytest.raises(RuntimeError, match="Ask an admin") as excinfo:
-            asyncio.run(fn())
-    # The tool caller is an MCP client, never an admin console: the verdict
-    # (which embeds the source's literal address) goes to the log only, the
-    # same line the analyst-reachable url-policy gate draws (Devin Review on
-    # PR #1301).
-    assert "169.254.169.254" not in str(excinfo.value)
-    assert "blocked_range" not in str(excinfo.value)
-    mock.assert_not_called()
-
-
-def test_switch_on_a_clean_url_still_forwards(seeded_app, monkeypatch):
-    import app.instance_config as ic
-
-    monkeypatch.setattr(ic, "get_mcp_source_url_runtime_enforce", lambda: True)
+def test_a_clean_url_still_forwards(seeded_app):
     _seed_http_tool(
         source_id="src_url_clean",
         tool_id="up-http.clean",
@@ -419,12 +382,9 @@ def test_switch_on_a_clean_url_still_forwards(seeded_app, monkeypatch):
     mock.assert_awaited_once()
 
 
-def test_switch_on_stdio_source_is_exempt(seeded_app, monkeypatch):
-    """stdio never dials ``url`` — it stays exempt from this policy even with
-    the switch on, the same exemption every other caller of the policy applies."""
-    import app.instance_config as ic
-
-    monkeypatch.setattr(ic, "get_mcp_source_url_runtime_enforce", lambda: True)
+def test_stdio_source_is_exempt(seeded_app):
+    """stdio never dials ``url`` — it stays exempt from this policy, the same
+    exemption every other caller of the policy applies."""
     _seed_tool(tool_id="up.stdio_url_exempt", exposed_name="stdio_url_exempt", grant_to_analyst=True)
     fn = _closure("stdio_url_exempt", caller_id_fn=lambda: "analyst1")
     with _patch_upstream(text="ok") as mock:
@@ -549,28 +509,19 @@ def test_agent_principal_blocked_without_owner_mutating_grant(seeded_app):
         enforce_passthrough_access(tool, _agent_principal_for("admin1"))
 
 
-def test_enforce_source_url_runtime_policy_shared_by_rest_and_transports(monkeypatch):
+def test_enforce_source_url_runtime_policy_shared_by_rest_and_transports():
     """The extracted gate (#1216) both `_forward_with_gates` and the REST
     endpoint call — pin its own contract directly, independent of the seams."""
-    import app.instance_config as ic
     from app.api.mcp_policy import SourceUrlRefused, enforce_source_url_runtime_policy
 
     refused = {"id": "s1", "name": "s1", "transport": "http", "url": "http://169.254.169.254/mcp"}
 
-    monkeypatch.setattr(ic, "get_mcp_source_url_runtime_enforce", lambda: False)
-    enforce_source_url_runtime_policy(refused)
-
-    # On: refused url raises, carrying the reason/switch/admin-report facts
-    # an operator needs to route themselves without reading source.
-    monkeypatch.setattr(ic, "get_mcp_source_url_runtime_enforce", lambda: True)
     with pytest.raises(SourceUrlRefused) as exc_info:
         enforce_source_url_runtime_policy(refused)
     exc = exc_info.value
     assert "blocked_range" in exc.reason
-    assert exc.switch == "mcp.source_url_runtime_enforce"
     assert "would_refuse" in exc.admin_report_hint
 
-    # A clean url is a no-op even with the switch on.
     enforce_source_url_runtime_policy({"id": "s2", "transport": "http", "url": "https://mcp.vendor.example/mcp"})
 
     # stdio is exempt regardless of the switch or the url's shape.

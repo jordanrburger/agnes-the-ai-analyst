@@ -20,6 +20,7 @@ non-identifier prop names fall back to ``**kwargs`` for that tool.
 """
 from __future__ import annotations
 
+import inspect
 import keyword
 import logging
 import re
@@ -27,10 +28,12 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase
 from mcp.types import CallToolResult, ToolAnnotations
+from pydantic import ConfigDict
 
 from cli.v2_client import V2ClientError, api_get_json, api_post_json
-from src.mcp_tool_shape import transport_schema_code
+from src.mcp_tool_shape import OPEN_ARGUMENTS_SCHEMA, transport_schema_code
 from src.mcp_tooling import passthrough_tool_result
 
 logger = logging.getLogger(__name__)
@@ -54,6 +57,17 @@ def passthrough_annotations(mutating: Any) -> ToolAnnotations:
     return ToolAnnotations(read_only_hint=not is_mutating, destructive_hint=is_mutating)
 
 
+class _AnyArguments(ArgModelBase):
+    model_config = ConfigDict(extra="allow", arbitrary_types_allowed=True)
+
+    def model_dump_one_level(self) -> dict[str, Any]:
+        return dict(self.model_extra or {})
+
+
+def _takes_any_arguments(fn: Callable[..., Any]) -> bool:
+    return any(p.kind is inspect.Parameter.VAR_KEYWORD for p in inspect.signature(fn).parameters.values())
+
+
 def _make_rest_passthrough_callable(
     tool_id: str,
     input_schema: Optional[Dict[str, Any]],
@@ -67,6 +81,7 @@ def _make_rest_passthrough_callable(
     schema = input_schema or {}
     props = schema.get("properties")
     raw_required = schema.get("required")
+    schemaless = props is None
     if props is None:
         props = {}
     if raw_required is None:
@@ -77,7 +92,7 @@ def _make_rest_passthrough_callable(
         raise TypeError("input_schema.required must be a list of strings")
     required = set(raw_required)
     safe_props = [name for name in props if _safe_ident(name)]
-    fallback_kwargs = len(safe_props) != len(props)
+    fallback_kwargs = schemaless or len(safe_props) != len(props)
 
     def _forward(args: Dict[str, Any]) -> CallToolResult:
         payload = {"arguments": {k: v for k, v in args.items() if v is not None}, "for_model": True}
@@ -182,11 +197,15 @@ def register_passthrough_rows(mcp_instance, tools: List[Dict[str, Any]]) -> Pass
             rejected[tool_id] = "registration_failed"
             continue
 
-        if input_schema:
-            try:
-                registered_tool.parameters = input_schema
-            except Exception:
-                pass
+        advertised = input_schema if input_schema and "properties" in input_schema else dict(OPEN_ARGUMENTS_SCHEMA)
+        try:
+            registered_tool.parameters = advertised
+            if _takes_any_arguments(fn):
+                registered_tool.fn_metadata = registered_tool.fn_metadata.model_copy(
+                    update={"arg_model": _AnyArguments}
+                )
+        except Exception:
+            pass
 
         registered[client_exposed] = tool_id
     return PassthroughRegistration(registered=registered, rejected=rejected)

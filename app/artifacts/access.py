@@ -19,6 +19,10 @@ CLI, MCP) the role names are accepted too, case-insensitively —
 
 from __future__ import annotations
 
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import Depends, HTTPException, Path, Request
@@ -42,6 +46,17 @@ NARROWED_ADMIN_MESSAGE = (
     "This credential reads artifacts like any analyst, so its Admin level does not apply here. "
     "Use a browser session or a full-surface personal token."
 )
+NARROWED_ADMIN_CLI_MESSAGE = (
+    "This CLI sign-in reads artifacts like any analyst, so its Admin level does not apply here. "
+    "Run `agnes auth elevate` for one hour of full admin access, or use a browser session."
+)
+
+
+def narrowed_admin_message(user: Any) -> str:
+    if isinstance(user, dict) and user.get("token_type") == "pat":
+        return NARROWED_ADMIN_CLI_MESSAGE
+    return NARROWED_ADMIN_MESSAGE
+
 
 #: The grantable levels, and the role names accepted for them.
 GRANTABLE_LEVELS: tuple[str, ...] = ("read", "contribute", "manage")
@@ -71,30 +86,29 @@ def at_least(level: str | None, required: str) -> bool:
 
 
 def human_id(user: Any) -> str:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal, DataAppViewerPrincipal
 
     if isinstance(user, AgentPrincipal):
         return str(user.caller_user_id or user.owner_user_id)
     if isinstance(user, DataAppViewerPrincipal):
         return str(user.viewer_user_id)
-    if isinstance(user, SessionPrincipal):
+    if isinstance(user, ChannelAnswerPrincipal):
         return str(user.participant_user_ids[0])
     return str(user["id"])
 
 
 def require_person(user: Any) -> str:
     """The signed-in person's id, or ``403 principal_not_supported`` for a
-    restricted principal (agent / co-session / data-app viewer credential).
+    restricted principal (agent / data-app viewer credential).
 
     For the surfaces that act as, or on the private state of, the PERSON —
-    their design systems, their private tags, publishing on behalf of a
-    co-session — which a principal's intersection cannot express."""
+    their design systems, their private tags — which a principal's intersection cannot express."""
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(
             status_code=403,
             detail={
                 "error": "principal_not_supported",
-                "message": "this action needs a person's own credential, not an agent or shared-session one",
+                "message": "this action needs a person's own credential, not an agent one",
             },
         )
     return human_id(user)
@@ -251,6 +265,7 @@ def _principal_level(principal: Any, artifact: dict) -> str | None:
 
     if (
         isinstance(principal, AgentPrincipal)
+        and not principal.channel_answer
         and artifact.get("created_by_agent_id")
         and str(artifact["created_by_agent_id"]) == str(principal.agent_id)
         and artifact["owner_user_id"] == human_id(principal)
@@ -270,12 +285,39 @@ def effective_level(user: Any, artifact: dict) -> str | None:
     through here (and ``require_artifact_level``) 404s it uniformly, and
     ``ArtifactsPgRepository.list_view`` applies the same rule to lists.
     """
-    if artifact.get("import_state"):
+    if artifact.get("import_state") or brain_page_off(artifact):
         return None
-    level = _live_level(user, artifact)
+    level = _brain_level(user, artifact) if _is_brain(artifact) else _live_level(user, artifact)
     if artifact.get("status") == "trashed" and level not in ("owner", "admin"):
         return None
     return level
+
+
+def _is_brain(artifact: dict) -> bool:
+    from app.auth.system_users import is_brain_artifact
+
+    return is_brain_artifact(artifact)
+
+
+def brain_page_off(artifact: dict) -> bool:
+    if not _is_brain(artifact):
+        return False
+    from src.brain_pages.sync import enabled
+
+    return not enabled()
+
+
+def _brain_owner(user: Any, artifact: dict) -> bool:
+    return not isinstance(user, PRINCIPAL_TYPES) and artifact["owner_user_id"] == human_id(user)
+
+
+def _brain_level(user: Any, artifact: dict) -> str | None:
+    from src.brain_pages.access import brain_key_of, brain_read
+
+    if _brain_owner(user, artifact):
+        return "owner"
+    key = brain_key_of(str(artifact["id"]))
+    return "read" if key is not None and brain_read(user, key) else None
 
 
 def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None) -> dict[str, str | None]:
@@ -288,33 +330,90 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
     uid = human_id(user)
     reach = _reaches_everyone(uid)
     grants = repo.levels_for_artifacts(list(artifacts), uid, _group_ids(uid), include_everyone=reach)
+    brains: frozenset[str] | None = None
     levels: dict[str, str | None] = {}
     for key, artifact in artifacts.items():
-        if artifact.get("import_state"):
+        if artifact.get("import_state") or brain_page_off(artifact):
             levels[key] = None
         elif artifact["owner_user_id"] == uid:
             levels[key] = "owner"
         elif artifact.get("status") == "trashed":
             levels[key] = None
+        elif _is_brain(artifact):
+            if brains is None:
+                from src.brain_pages.access import readable_brain_ids
+
+                brains = readable_brain_ids(user)
+            levels[key] = "read" if str(artifact["id"]) in brains else None
         else:
             levels[key] = grants.get(key) or ("read" if reach and everyone_column_active(artifact) else None)
     return levels
+
+
+def locked_level_reader(user: Any) -> Callable[[dict, Any], str | None]:
+    if isinstance(user, PRINCIPAL_TYPES):
+        return lambda artifact, conn: effective_level(user, artifact)
+    if admin_sees_every_artifact(user):
+
+        def admin_level(artifact: dict, conn: Any) -> str | None:
+            if _is_brain(artifact):
+                return effective_level(user, artifact)
+            return None if artifact.get("import_state") else "admin"
+
+        return admin_level
+    uid = human_id(user)
+
+    def level(artifact: dict, conn: Any) -> str | None:
+        if artifact.get("import_state") or brain_page_off(artifact):
+            return None
+        if _is_brain(artifact):
+            return effective_level(user, artifact)
+        if artifact["owner_user_id"] == uid:
+            return "owner"
+        if artifact.get("status") == "trashed":
+            return None
+        from app.auth.access import reaches_everyone_from_row
+        from src.repositories import artifacts_repo
+
+        facts = artifacts_repo().grant_facts_in(conn, artifact["id"], uid)
+        reach = reaches_everyone_from_row(facts["user_row"])
+        granted = facts["group_level"]
+        if not granted and (facts["read_by_group"] or (reach and facts["read_by_everyone"])):
+            granted = "read"
+        if not granted and reach and everyone_column_active(artifact):
+            granted = "read"
+        if granted == "manage":
+            return granted
+        if _rank(facts["user_level"]) > _rank(granted):
+            return facts["user_level"]
+        return granted
+
+    return level
 
 
 def readable_artifact_ids(user: Any) -> frozenset[str] | None:
     from app.auth.elevation import admin_reach
     from src.repositories import artifacts_repo
 
+    from src.brain_pages.access import readable_brain_ids
+
     restricted = restricted_principal_scope(user)
     if restricted is not None:
         ids, agent_id = restricted
         owner_id = human_id(user) if agent_id else None
-        return frozenset(artifacts_repo().live_ids_for_principal(ids, agent_id, owner_id))
-    if admin_sees_every_artifact(user) and admin_reach(user, rolling_out=True):
-        return None
+        repo = artifacts_repo()
+        brains = readable_brain_ids(user)
+        granted = set(ids) - set(repo.ids_with_origin("brain"))
+        return frozenset(repo.live_ids_for_principal(sorted(granted | brains), agent_id, owner_id))
+    if admin_sees_every_artifact(user) and admin_reach(user):
+        repo = artifacts_repo()
+        hidden = set(repo.ids_with_origin("brain")) - readable_brain_ids(user)
+        return frozenset(repo.ids_except(hidden)) if hidden else None
     uid = human_id(user)
     return frozenset(
-        artifacts_repo().reachable_ids_for_user(uid, _group_ids(uid), include_everyone=_reaches_everyone(uid))
+        artifacts_repo().reachable_ids_for_user(
+            uid, _group_ids(uid), include_everyone=_reaches_everyone(uid), brain_ids=readable_brain_ids(user)
+        )
     )
 
 
@@ -337,7 +436,11 @@ def admin_level_narrowed(user: Any) -> bool:
     return _is_admin(user) and _credential_surface(user) != "all"
 
 
-def _insufficient_level(user: Any, required: str) -> HTTPException:
+_OWNER_ONLY_MESSAGE = "Only the artifact's owner can do this."
+_OWNER_ONLY_HINT = "Ask the artifact's owner to do it."
+
+
+def _insufficient_level(user: Any, required: str, message: str | None = None, hint: str | None = None) -> HTTPException:
     if admin_level_withheld(user):
         from app.auth.super_admin import super_admin_refusal
 
@@ -349,9 +452,16 @@ def _insufficient_level(user: Any, required: str) -> HTTPException:
     if admin_level_narrowed(user):
         return HTTPException(
             status_code=403,
-            detail={"error": "insufficient_level", "required": required, "message": NARROWED_ADMIN_MESSAGE},
+            detail={"error": "insufficient_level", "required": required, "message": narrowed_admin_message(user)},
         )
-    return HTTPException(status_code=403, detail={"error": "insufficient_level", "required": required})
+    if required == "owner":
+        message, hint = message or _OWNER_ONLY_MESSAGE, hint or _OWNER_ONLY_HINT
+    detail: dict[str, Any] = {"error": "insufficient_level", "required": required}
+    if message:
+        detail["message"] = message
+    if hint:
+        detail["hint"] = hint
+    return HTTPException(status_code=403, detail=detail)
 
 
 def _live_level(user: Any, artifact: dict) -> str | None:
@@ -411,7 +521,7 @@ def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
       the id outlives a link rotation (it is in URLs, data tokens,
       responses), and "Rotate link" must cut every link-holder off here as
       it does on the reader host;
-    - a restricted principal (agent / co-session / data-app viewer) keeps
+    - a restricted principal (agent / data-app viewer) keeps
       :func:`effective_level` alone — its authority is its intersection,
       never the open web's;
     - a trashed artifact is served by no reader route, so it opens nothing;
@@ -431,6 +541,60 @@ def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
         if artifacts_config().get("external_access") != "deny":
             return "read"
     return None
+
+
+_RESOLVED_WORDS_TTL_S = 600.0
+_RESOLVED_WORDS_MAX = 4096
+_resolved_words: OrderedDict[tuple[str, str], tuple[float, str]] = OrderedDict()
+_resolved_words_lock = threading.Lock()
+
+
+def _remembered_share_id(key: tuple[str, str]) -> str | None:
+    with _resolved_words_lock:
+        hit = _resolved_words.get(key)
+        if hit is None:
+            return None
+        if hit[0] <= time.monotonic():
+            _resolved_words.pop(key, None)
+            return None
+        _resolved_words.move_to_end(key)
+        return hit[1]
+
+
+def _remember_share_id(key: tuple[str, str], share_id: str) -> None:
+    with _resolved_words_lock:
+        _resolved_words[key] = (time.monotonic() + _RESOLVED_WORDS_TTL_S, share_id)
+        _resolved_words.move_to_end(key)
+        while len(_resolved_words) > _RESOLVED_WORDS_MAX:
+            _resolved_words.popitem(last=False)
+
+
+def ref_token(ref: str, user: Any, *, client_ip: str | None = None) -> str:
+    from src.artifacts.refs import ArtifactRefError, link_origin, parse_artifact_ref
+
+    kind, token = parse_artifact_ref(ref)
+    if kind != "words":
+        return token
+    from app.artifacts import link_throttle
+    from app.auth.public_url import shareable_origin
+    from src.repositories import artifacts_repo
+
+    if link_origin(ref) != link_origin(shareable_origin() or ""):
+        raise ArtifactRefError(f"{ref!r} is a readable link of another instance")
+    if user is None:
+        raise ArtifactRefError(f"{ref!r} needs a signed-in caller")
+    key = (human_id(user), token)
+    remembered = _remembered_share_id(key)
+    if remembered is not None:
+        return remembered
+    if not link_throttle.admit_now(user, client_ip):
+        raise ArtifactRefError(f"{ref!r} was not looked up: too many readable link lookups")
+    pub = artifacts_repo().get_by_link_words(token)
+    if pub is None:
+        raise ArtifactRefError(f"{ref!r} is not a readable link of an artifact")
+    share_id = str(pub["share_id"])
+    _remember_share_id(key, share_id)
+    return share_id
 
 
 def sandbox_read_level(user: Any, artifact: dict, ref: str) -> str | None:
@@ -496,7 +660,7 @@ def audience_ok(artifact: dict, group_ids: list[str] | None = None, user_ids: li
     return audience_covers(artifact, group_ids, grant_user_ids=user_ids)
 
 
-def require_artifact_level(required: str):
+def require_artifact_level(required: str, *, message: str | None = None, hint: str | None = None):
     """Dependency factory: ``(user, artifact, level)`` or 404/403.
 
     404 (never 403) when the caller cannot see the artifact at all — the
@@ -510,7 +674,7 @@ def require_artifact_level(required: str):
         if pub is None or level is None:
             raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
         if not at_least(level, required):
-            raise _insufficient_level(user, required)
+            raise _insufficient_level(user, required, message, hint)
         return user, pub, level
 
     _dep.__qualname__ = f"require_artifact_level.<locals>._dep[{required}]"

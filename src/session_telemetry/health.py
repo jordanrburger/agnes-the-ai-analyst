@@ -24,7 +24,9 @@ from src.session_telemetry.ledger import (
     REFUSED_OUTCOMES,
     RETENTION_DAYS,
 )
+from src.session_telemetry.ownership import mask_hints
 from src.session_telemetry.policy import required_group_names
+from src.session_telemetry.suggestions import add_suggestions
 
 WINDOWS: dict[str, timedelta] = {
     "1h": timedelta(hours=1),
@@ -52,6 +54,12 @@ REASON_TEXT = {
     "no_token": "No usable token was sent",
     "invalid_token": "The token is not one this server issued",
     "pat_expired": "The token has expired",
+    "token_expired": "The token has expired",
+    "data_app_viewer_token_expired": "The data app viewer token has expired",
+    "wrong_token_type": "This kind of token is not accepted here",
+    "mcp_oauth_token_inactive": "The MCP connection is no longer active",
+    "channel_session_token_required": "The token is not valid for a channel session",
+    "pat_parent_revoked": "The parent token was revoked",
     "pat_revoked": "The token was revoked",
     "pat_unknown": "The token is not on record",
     "pat_mismatch": "The token does not match the one on record",
@@ -325,6 +333,8 @@ def _behind_reason(sessions_behind: int, lag: int, overdue: int, jobs: dict) -> 
 
 
 def _required_people(since: datetime) -> dict[str, Any]:
+    from app.auth.group_sources import group_labels
+
     names = required_group_names()
     groups_by_name = {group["name"].casefold(): group for group in user_groups_repo().list_all()}
     groups: list[dict] = []
@@ -339,7 +349,9 @@ def _required_people(since: datetime) -> dict[str, Any]:
             for row in user_group_members_repo().list_members_for_group(group["id"])
             if row.get("active", True) and (row.get("kind") or HUMAN_KIND) == HUMAN_KIND
         ]
-        groups.append({"name": group["name"], "found": True, "members": len(rows)})
+        groups.append(
+            {"name": group["name"], "label": group_labels.group_label(group), "found": True, "members": len(rows)}
+        )
         for row in rows:
             members.setdefault(row["id"], {"user_id": row["id"], "email": row["email"], "name": row.get("name")})
     last_seen = client_sessions_repo().last_telemetry_by_owner(list(members))
@@ -411,10 +423,13 @@ def _reason_text(reason: str, scheme: str) -> str:
 
 def _coverage(period: Period) -> dict[str, Any]:
     sessions = client_sessions_repo()
+    nobody = sessions.sessions_without_account(period.since, period.until, LISTED_IDENTITIES)
+    mask_hints(nobody["identities"])
+    add_suggestions(nobody["identities"])
     return {
         "required": _required_people(period.since),
         "senders": sessions.senders(period.since, period.until),
-        "sessions_without_account": sessions.sessions_without_account(period.since, period.until, LISTED_IDENTITIES),
+        "sessions_without_account": nobody,
         "rejected": _rejected(period.since, period.until),
     }
 

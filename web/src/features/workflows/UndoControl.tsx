@@ -24,7 +24,15 @@ function problemsOf(error: unknown): Problem[] {
   return Array.isArray(detail?.errors) ? (detail.errors as Problem[]) : []
 }
 
-export function UndoControl({ api, show }: { api: ApiClient; show: WorkflowShow }) {
+export function UndoControl({
+  api,
+  show,
+  onRestored,
+}: {
+  api: ApiClient
+  show: WorkflowShow
+  onRestored?: (version: number) => void
+}) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
   const [notice, setNotice] = useState<{ text: string; problems: Problem[] } | null>(null)
@@ -39,10 +47,11 @@ export function UndoControl({ api, show }: { api: ApiClient; show: WorkflowShow 
   const restore = useMutation({
     mutationFn: ({ version, base }: { version: number; base: number }) =>
       client.restore(id, version, base),
-    onSuccess: (saved) => {
+    onSuccess: (saved, { version }) => {
       setNotice(null)
-      toast.success(`Version ${saved.restored_from} restored as version ${saved.version_number}`)
+      toast.success(`Version ${version} restored as version ${saved.version_number}`)
       refetch()
+      onRestored?.(saved.version_number)
     },
     onError: (error: unknown) => {
       refetch()

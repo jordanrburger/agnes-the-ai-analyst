@@ -33,6 +33,9 @@ ORIGINS: frozenset[str] = frozenset(
     }
 )
 REFUSED_ORIGINS: frozenset[str] = ORIGINS - ALLOWED_ORIGINS
+UNATTENDED_ORIGINS: frozenset[str] = frozenset(
+    {"schedule", "webhook", "artifact_watch", "agent_pat", "service", AGENT_EXCHANGE_ORIGIN, UNKNOWN_AGENT_API}
+)
 LEGACY_SURFACE_ORIGINS: dict[str, str] = {
     "web": "session",
     "slack_dm": "slack_dm",
@@ -50,21 +53,20 @@ _REFUSAL_HINT = (
     "new conversation as a signed-in user."
 )
 _SLACK_ROUTED_HINT = (
-    "This Slack thread answers everyone in the channel as the agent's owner. Reads under a "
-    "person's own source identity are not available to it; ask in a direct message instead."
+    "Everyone in this Slack channel reads this thread. Only data that every person on this instance may "
+    "read is available in it, and reads under a person's own source identity are not; "
+    "ask in a direct message instead."
 )
 _FOREIGN_DRIVER_HINT = (
     "Someone other than the person who started this conversation has driven it. Reads under a "
     "person's own source identity are not available in it any more; start a new conversation "
     "of your own."
 )
-_SLACK_THREAD_HINT = (
-    "Everyone in this Slack channel reads this thread. Reads under a person's own source identity "
-    "are not available in it; ask in a direct message instead."
-)
+_SLACK_THREAD_HINT = _SLACK_ROUTED_HINT
 _TEAMS_THREAD_HINT = (
-    "Everyone in this Teams channel or group chat reads this conversation. Reads under a person's own "
-    "source identity are not available in it; ask in a direct message instead."
+    "Everyone in this Teams channel or group chat reads this conversation. Only data that every person on "
+    "this instance may read is available in it, and reads under a person's own source identity are not; "
+    "ask in a 1:1 chat instead."
 )
 _SHARED_HINT = (
     "This conversation has been shared with someone else. Reads under a person's own source identity "

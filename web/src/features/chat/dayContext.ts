@@ -1,7 +1,7 @@
 import { formatTimestamp } from '../../patterns/timeFormat'
 
 export interface DayFields {
-  kind: 'meeting' | 'issue'
+  kind: 'meeting' | 'issue' | 'documents'
   title: string
   key?: unknown
   start?: unknown
@@ -10,7 +10,7 @@ export interface DayFields {
 }
 
 export interface DayChip {
-  kind: 'meeting' | 'issue'
+  kind: 'meeting' | 'issue' | 'documents'
   label: string
   url: string | null
 }
@@ -34,4 +34,5 @@ export const dayChip = (fields: DayFields): DayChip => {
 export const DAY_CHIP_TITLE = {
   meeting: 'Asked about this meeting',
   issue: 'Asked about this issue',
+  documents: 'Asked about these files',
 } as const

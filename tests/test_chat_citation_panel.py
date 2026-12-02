@@ -673,7 +673,7 @@ _METRIC = {
     "columns": [],
     "terms": [{"label": "subscriptions", "kind": "table", "ref": "subscriptions"}],
     "href": "/semantic-layer?tab=all_metrics&q=finance%2Fmrr",
-    "href_label": "Open in Definitions",
+    "href_label": "Open in Semantic layer",
     "preview": None,
 }
 

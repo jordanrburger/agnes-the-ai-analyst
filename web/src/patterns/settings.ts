@@ -23,14 +23,13 @@ export interface SettingOption {
   label: string
 }
 
-export interface DraftEntry {
-  value: SettingValue
-  reset?: boolean
-}
+export type DraftEntry =
+  | { value: SettingValue; reset?: boolean; repair?: true; invalid?: never }
+  | { invalid: { text: string; message: string }; value?: never; reset?: never; repair?: never }
 
 export type Draft = Record<string, DraftEntry>
 
-const SYNONYM_PATTERN = /[^a-z0-9]+/
+const SYNONYM_PATTERN = /[^\p{L}\p{N}]+/u
 
 export function words(text: string | undefined | null): string[] {
   return String(text ?? '')
@@ -254,7 +253,7 @@ export function formatValue(item: Displayable, value: SettingValue | undefined):
 
 export function currentValue(draft: Draft, key: string, inForce: SettingValue): SettingValue {
   const entry = draft[key]
-  return entry ? entry.value : inForce
+  return entry && !entry.invalid ? entry.value : inForce
 }
 
 export function withEdit(
@@ -265,7 +264,7 @@ export function withEdit(
 ): Draft {
   const rest = { ...draft }
   delete rest[key]
-  if (!next.reset && sameValue(next.value, inForce)) return rest
+  if (!next.invalid && !next.reset && !next.repair && sameValue(next.value, inForce)) return rest
   return { ...rest, [key]: next }
 }
 

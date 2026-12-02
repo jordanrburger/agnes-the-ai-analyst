@@ -168,6 +168,45 @@ class Finding:
         return f"[{self.severity}] {self.persona} -> {where}: {self.detail}"
 
 
+class Redactor:
+    _EXCERPT = re.compile(r"(status \d+): .*$", re.DOTALL)
+    _VALUE = re.compile(r"\{.*\}|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|`[^`]*`", re.DOTALL)
+    _DECLARED = ("name", "edge_type", "via_edge_type", "via_far_id", "facet")
+
+    def __init__(self, fact_subjects: list, extra: tuple = ()) -> None:
+        self.labels = {
+            str(entry["id"]).strip(): str(entry.get("label") or f"subject#{index}")
+            for index, entry in enumerate(fact_subjects, 1)
+        }
+        secrets = {str(value) for value in extra if value}
+        for entry in fact_subjects:
+            secrets.update(str(entry[key]) for key in self._DECLARED if entry.get(key))
+            source = entry.get("source") if isinstance(entry.get("source"), dict) else {}
+            secrets.update(str(source[key]) for key in ("id", "name") if source.get(key))
+        self.secrets = sorted(secrets, key=len, reverse=True)
+
+    def resource(self, value: str) -> str:
+        if not value:
+            return value
+        if value not in self.labels:
+            self.labels[value] = f"resource#{sum(1 for v in self.labels.values() if v.startswith('resource#')) + 1}"
+        return self.labels[value]
+
+    def detail(self, text: str) -> str:
+        text = self._EXCERPT.sub(r"\1", text)
+        for raw, label in self.labels.items():
+            text = text.replace(raw, label)
+        for secret in self.secrets:
+            text = text.replace(secret, "<redacted>")
+        return self._VALUE.sub("<redacted>", text)
+
+    def text(self, value: str) -> str:
+        return self.detail(value)
+
+    def items(self, values: Optional[list]) -> str:
+        return f"{len(values or [])} (names redacted)"
+
+
 @dataclass
 class Persona:
     name: str
@@ -696,6 +735,68 @@ def _probe_edges(client, p, entry: dict, subject_id: str, may_exist: bool, findi
             )
         )
 
+    if entry.get("via_edge_type"):
+        _probe_second_hop(client, p, entry, subject_id, may_exist, findings)
+
+
+def _probe_second_hop(client, p, entry: dict, subject_id: str, may_exist: bool, findings: list) -> None:
+    edge_type, via_type = entry["edge_type"], entry["via_edge_type"]
+    side = entry.get("via_from") or "dst"
+    surface = "POST /api/graph/aggregate"
+    status, body = client.call(
+        "POST",
+        "/api/graph/edges",
+        p.token,
+        {"edge_type": edge_type, "extend_edge_type": via_type, "extend_from": side, "limit": 100},
+    )
+    if status != 200 or not isinstance(body, dict):
+        findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", subject_id))
+        return
+    edges = [edge for edge in body.get("edges") or [] if isinstance(edge, dict)]
+    first = [edge for edge in edges if edge.get("type") == edge_type]
+    via = [edge for edge in edges if edge.get("type") == via_type]
+    listed = set()
+    for edge in first:
+        near = edge.get(side)
+        for hop in via:
+            if hop.get("id") == edge.get("id"):
+                continue
+            if hop.get("src") == near:
+                listed.add((str(edge.get("id")), str(hop.get("dst"))))
+            elif hop.get("dst") == near:
+                listed.add((str(edge.get("id")), str(hop.get("src"))))
+    request = {
+        "metric": "count",
+        "edge_type": edge_type,
+        "of": "edge",
+        "via": {"edge_type": via_type, "from": side},
+        "group_by": {"node": "far"},
+        "limit": 1000,
+    }
+    status, answer = client.call("POST", "/api/graph/aggregate", p.token, request)
+    if status == 404:
+        p.skipped.append(f"{surface} [{edge_type} via {via_type}] (graph.exact_answers is off)")
+        return
+    if status != 200 or not isinstance(answer, dict):
+        findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(answer)}", subject_id))
+        return
+    rows = [row for row in answer.get("rows") or [] if isinstance(row, dict)]
+    counted = {(str(row.get("id")), str(row.get("group"))) for row in rows if row.get("group") is not None}
+    if subject_id in {far for _, far in counted} and not may_exist:
+        findings.append(Finding(LEAK, p.name, surface, f"a `{via_type}` second hop reached this subject", subject_id))
+    cut = any((body.get("truncated") or {}).get(key) for key in ("result", "extension"))
+    if not cut and not answer.get("rows_truncated") and counted != listed:
+        findings.append(
+            Finding(
+                DISAGREEMENT,
+                p.name,
+                surface,
+                f"counted {len(counted)} `{edge_type}` -> `{via_type}` pairs where the extended row read lists "
+                f"{len(listed)}",
+                subject_id,
+            )
+        )
+
 
 def _probe_exact_answer(client, p, entry: dict, subject_id: str, may_exist: bool, findings: list) -> None:
     surface = "POST /api/graph/aggregate"
@@ -1103,7 +1204,21 @@ def cross_check(client: Client, p: Persona, findings: list) -> None:
 # ---------------------------------------------------------------------------
 
 
-def render(personas: list, findings: list) -> str:
+def _finding_line(f: Finding, redactor: Optional[Redactor]) -> str:
+    if redactor is None:
+        return f.line()
+    return Finding(f.severity, f.persona, f.surface, redactor.detail(f.detail), redactor.resource(f.resource)).line()
+
+
+def _listed(values: Optional[list], redactor: Optional[Redactor], *, subjects: bool = False) -> str:
+    if redactor is None:
+        return ", ".join(values or []) or "(none)"
+    if subjects:
+        return ", ".join(redactor.resource(v) for v in values or []) or "(none)"
+    return redactor.items(values)
+
+
+def render(personas: list, findings: list, redactor: Optional[Redactor] = None) -> str:
     out = []
     out.append("Persona x resource sweep")
     out.append("=" * 72)
@@ -1114,22 +1229,22 @@ def render(personas: list, findings: list) -> str:
         if not p.token:
             out.append("  NOT SWEPT — see the GAP finding below")
             continue
-        out.append(f"  tables offered   : {', '.join(p.saw_tables) or '(none)'}")
-        out.append(f"  tables queryable : {', '.join(p.queryable) or '(none)'}")
-        out.append(f"  tables expected  : {', '.join(p.expect_tables) or '(none)'}")
-        out.append(f"  collections      : {', '.join(p.saw_collections) or '(none)'}")
+        out.append(f"  tables offered   : {_listed(p.saw_tables, redactor)}")
+        out.append(f"  tables queryable : {_listed(p.queryable, redactor)}")
+        out.append(f"  tables expected  : {_listed(p.expect_tables, redactor)}")
+        out.append(f"  collections      : {_listed(p.saw_collections, redactor)}")
         graph = "(not probed)" if p.visible_fact_total is None else f"{p.visible_fact_total} subject(s) visible"
         out.append(f"  graph subjects   : {graph}")
-        out.append(f"  graph reached    : {', '.join(p.saw_facts) or '(none)'}")
+        out.append(f"  graph reached    : {_listed(p.saw_facts, redactor, subjects=True)}")
         if p.saw_files is not None:
-            out.append(f"  files previewed  : {', '.join(p.saw_files) or '(none)'}")
-            out.append(f"  files listed     : {', '.join(p.listed_files or []) or '(none)'}")
-            out.append(f"  files cited      : {', '.join(p.cited_files or []) or '(none)'}")
-            out.append(f"  files expected   : {', '.join(p.expect_files) or '(none)'}")
+            out.append(f"  files previewed  : {_listed(p.saw_files, redactor)}")
+            out.append(f"  files listed     : {_listed(p.listed_files, redactor)}")
+            out.append(f"  files cited      : {_listed(p.cited_files, redactor)}")
+            out.append(f"  files expected   : {_listed(p.expect_files, redactor)}")
         if p.library_knowledge is not None:
             out.append(f"  library knowledge: {p.library_knowledge} (expected {p.expect_library_knowledge})")
         for s in p.skipped:
-            out.append(f"  not probed       : {s}")
+            out.append(f"  not probed       : {s if redactor is None else redactor.text(s)}")
 
     out.append("")
     out.append("Findings")
@@ -1138,7 +1253,7 @@ def render(personas: list, findings: list) -> str:
         out.append("none — every persona reached exactly what it declared")
     else:
         for f in sorted(findings, key=lambda f: (_SEVERITY_ORDER.get(f.severity, 9), f.persona)):
-            out.append("  " + f.line())
+            out.append("  " + _finding_line(f, redactor))
     leaks = sum(1 for f in findings if f.severity in (LEAK, DISAGREEMENT))
     gaps = sum(1 for f in findings if f.severity == GAP)
     out.append("")
@@ -1146,6 +1261,41 @@ def render(personas: list, findings: list) -> str:
     if gaps:
         out.append("NOTE: coverage gaps mean part of the matrix did not run — this is not a clean result.")
     return "\n".join(out)
+
+
+def _redacted_payload(mode: Optional[str], personas: list, findings: list, redactor: Redactor) -> dict:
+    def count(values: Optional[list]) -> Optional[int]:
+        return None if values is None else len(values)
+
+    return {
+        "mode": mode,
+        "redacted": True,
+        "personas": [
+            {
+                "name": p.name,
+                "kind": p.kind,
+                "swept": bool(p.token),
+                "tables_offered": count(p.saw_tables),
+                "tables_queryable": count(p.queryable),
+                "collections": count(p.saw_collections),
+                "graph_subjects_visible": p.visible_fact_total,
+                "graph_subjects_reached": [redactor.resource(v) for v in p.saw_facts],
+                "files_previewed": count(p.saw_files),
+                "library_knowledge": p.library_knowledge,
+            }
+            for p in personas
+        ],
+        "findings": [
+            {
+                "severity": f.severity,
+                "persona": f.persona,
+                "surface": f.surface,
+                "resource": redactor.resource(f.resource),
+                "detail": redactor.detail(f.detail),
+            }
+            for f in findings
+        ],
+    }
 
 
 def main() -> int:
@@ -1167,6 +1317,11 @@ def main() -> int:
         help="also exit 1 when part of the matrix did not run (a coverage gap)",
     )
     ap.add_argument("--insecure", action="store_true", help="skip TLS verification (staging with a self-signed cert)")
+    ap.add_argument(
+        "--redact",
+        action="store_true",
+        help="print only labels, statuses and counts: subjects by their `label`, no names, ids or response text",
+    )
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -1233,9 +1388,24 @@ def main() -> int:
         if p.token and p.kind != "agent_pat":
             cross_check(client, p, findings)
 
-    print(render(personas, findings))
+    declared = (
+        tuple(
+            value
+            for p in personas
+            for value in (*p.expect_tables, *p.expect_collections, *p.expect_files, *(p.expect_listed or []))
+        )
+        + tuple(c.get("text") for c in canaries)
+        + tuple(c.get("filename") for c in canaries)
+    )
+    redactor = Redactor(fact_subjects, declared) if args.redact else None
+    print(render(personas, findings, redactor))
 
-    if args.json_out:
+    if args.json_out and redactor is not None:
+        payload = _redacted_payload(mode, personas, findings, redactor)
+        with open(args.json_out, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, ensure_ascii=False)
+        print(f"\nJSON written to {args.json_out}")
+    elif args.json_out:
         payload = {
             "base_url": base_url,
             "mode": mode,

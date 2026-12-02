@@ -8,21 +8,16 @@ pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 
 
 @pytest.fixture
-def env(state_backend, seeded_app_both, monkeypatch):
+def env(state_backend, seeded_app_both):
     if state_backend != "pg":
         pytest.skip("PG-only feature")
-    from app import switches
     from app.auth.jwt import create_access_token
     from src.repositories import users_repo
 
-    real = switches.switch_value
-    flags = {"issue_participants": True}
-    monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     users_repo().create(id="colleague1", email="colleague@test.com", name="Colleague")
     users_repo().create(id="stranger1", email="stranger@test.com", name="Stranger")
     return {
         **seeded_app_both,
-        "flags": flags,
         "colleague": create_access_token("colleague1", "colleague@test.com"),
         "stranger": create_access_token("stranger1", "stranger@test.com"),
     }
@@ -45,10 +40,6 @@ def test_a_participant_reads_and_replies_as_the_reporter_does_until_they_leave(e
     issue = f"/api/issues/{report['id']}"
     assert _get(env, issue, env["colleague"]).status_code == 404
 
-    env["flags"]["issue_participants"] = False
-    assert _invite(env, report["id"], env["analyst_token"], "colleague@test.com").status_code == 404
-    env["flags"]["issue_participants"] = True
-
     added = _invite(env, report["id"], env["analyst_token"], "Colleague@Test.com")
     assert added.status_code == 200, added.text
     assert added.json()["added"] is True
@@ -62,8 +53,8 @@ def test_a_participant_reads_and_replies_as_the_reporter_does_until_they_leave(e
     assert [(p["user_id"], p["you"]) for p in body["participants"]["people"]] == [("colleague1", True)]
     assert _get(env, issue, env["stranger"]).status_code == 404
 
-    shared = _get(env, "/api/issues/shared", env["colleague"]).json()
-    assert [r["id"] for r in shared["data"]] == [report["id"]]
+    [shared] = _get(env, "/api/issues/shared", env["colleague"]).json()["data"]
+    assert (shared["id"], shared["created_by_deleted"]) == (report["id"], False)
     assert _get(env, "/api/issues/mine", env["colleague"]).json()["data"] == []
 
     comment = add_comment(env["client"], report["id"], env["colleague"], "same here")
@@ -77,9 +68,13 @@ def test_a_participant_reads_and_replies_as_the_reporter_does_until_they_leave(e
     assert reporter_view["participants"]["can_invite"] is True
     assert reporter_view["participant_history"] is None
 
-    env["flags"]["issue_participants"] = False
-    assert _get(env, issue, env["colleague"]).status_code == 404
-    env["flags"]["issue_participants"] = True
+    deleted = env["client"].delete("/api/users/analyst1", headers=auth(env["admin_token"]))
+    assert deleted.status_code == 204, deleted.text
+    [shared] = _get(env, "/api/issues/shared?q=analyst@test.com", env["colleague"]).json()["data"]
+    assert (shared["id"], shared["created_by_deleted"]) == (report["id"], True)
+    assert (shared["created_by"], shared["created_by_email"]) == ("analyst1", "analyst@test.com")
+    assert "created_by_name" not in shared and "external_reporter" not in shared
+    assert _get(env, "/api/issues/shared", env["stranger"]).json()["data"] == []
 
     assert _remove(env, report["id"], env["colleague"], "me").status_code == 204
     assert _get(env, issue, env["colleague"]).status_code == 404
@@ -137,10 +132,6 @@ def test_the_picker_finds_people_with_artifacts_off_for_who_may_add(env, monkeyp
     denied = _get(env, search, env["colleague"])
     assert denied.status_code == 403 and denied.json()["detail"]["error"] == "cannot_add_participants"
     assert _get(env, search, env["stranger"]).status_code == 404
-
-    env["flags"]["issue_participants"] = False
-    off = _get(env, search, env["analyst_token"])
-    assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found"
 
 
 SECRET = "push-secret-for-tests-" + "x" * 16
@@ -251,10 +242,6 @@ def test_a_removal_while_the_ticket_is_released_waits_for_the_relink(wired):
 def test_the_tickets_participants_join_and_leave_and_strangers_are_named_back(wired):
     report = file_report(wired["client"], wired["analyst_token"])
     rid = report["id"]
-    wired["flags"]["issue_participants"] = False
-    off = _push(wired, rid, "2026-10-31T08:30:00Z", participants=[{"id": "acc-c", "email": "colleague@test.com"}])
-    assert "skipped_participants" not in off and repo().list_participants(rid) == []
-    wired["flags"]["issue_participants"] = True
     listed = [
         {"id": "acc-x", "email": "x@elsewhere.com", "display_name": "X"},
         {"id": "acc-c", "email": "Colleague@test.com", "display_name": "C"},

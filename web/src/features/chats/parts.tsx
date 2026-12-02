@@ -1,5 +1,5 @@
-import { Badge, Button, Tooltip } from '@keboola/design'
-import { Archive, Pin, Users } from '@keboola/design/icons'
+import { Badge, Button } from '@keboola/design'
+import { Archive, Pin } from '@keboola/design/icons'
 import {
   clock,
   ConversationFlag,
@@ -19,22 +19,11 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { PINNED_GROUP } from './filter'
 import type { ChatRow, ChatView } from './types'
 
-const NOT_YOURS = 'Shared with you — only its owner can pin, rename or delete it'
-
 export function ChatPills({ row, view }: { row: ChatRow; view: ChatView }) {
   return (
     <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1">
       {row.pinned && view !== 'pinned' ? <Badge color="blue-inverse">Pinned</Badge> : null}
       {row.archived && view !== 'archived' ? <StatusMark tone="stopped" label="Archived" /> : null}
-      {!row.owned ? (
-        <Tooltip tooltip="A co-drive conversation someone else owns and shared with you — only its owner can pin, rename or delete it.">
-          <Badge color="gray-inverse" aria-label={NOT_YOURS}>
-            Shared with you
-          </Badge>
-        </Tooltip>
-      ) : row.shared && view !== 'shared' ? (
-        <Badge color="gray-inverse">Shared</Badge>
-      ) : null}
       {row.surface !== 'web' ? <Badge color="gray-inverse">{row.surface_label}</Badge> : null}
       {row.unattended ? <Badge color="gray-inverse">Automated</Badge> : null}
     </span>
@@ -123,12 +112,9 @@ export function rowMenuItems(row: ChatRow, on: RowHandlers): OverflowMenuItem[] 
   if (!row.archived)
     items.push({ label: row.pinned ? 'Unpin' : 'Pin', onSelect: () => on.pin(row, !row.pinned) })
   items.push({ label: 'Rename', onSelect: () => on.rename(row) })
-  items.push(
-    row.archived
-      ? { label: 'Restore', onSelect: () => on.restore(row) }
-      : { label: 'Archive', onSelect: () => on.archive(row) },
-  )
-  items.push({ label: 'Delete', danger: true, onSelect: () => on.remove(row) })
+  if (row.archived) items.push({ label: 'Restore', onSelect: () => on.restore(row) })
+  else if (!row.home) items.push({ label: 'Archive', onSelect: () => on.archive(row) })
+  if (!row.home) items.push({ label: 'Delete', danger: true, onSelect: () => on.remove(row) })
   return items
 }
 
@@ -145,11 +131,6 @@ function listFlags(row: ChatRow, group: ConversationGroup<ChatRow>, view: ChatVi
   const flags = [
     row.pinned && view !== 'pinned' && group.key !== PINNED_GROUP ? (
       <ConversationFlag key="pinned" icon={<Pin size={ICON} />} label="Pinned" />
-    ) : null,
-    !row.owned ? (
-      <ConversationFlag key="shared" icon={<Users size={ICON} />} label={NOT_YOURS} />
-    ) : row.shared && view !== 'shared' ? (
-      <ConversationFlag key="shared" icon={<Users size={ICON} />} label="Shared" />
     ) : null,
     row.archived && view !== 'archived' ? (
       <ConversationFlag key="archived" icon={<Archive size={ICON} />} label="Archived" />

@@ -1,0 +1,17 @@
+{
+  "path": "/people/units",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Units",
+    "chrome": "app",
+    "admin": false,
+    "guard": "people",
+    "sheet": true
+  },
+  "gate": {
+    "skip": "Retired: the route only redirects to /people?view=units, keeping the search. /people is gated directly."
+  }
+}

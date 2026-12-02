@@ -18,6 +18,8 @@ caller already has — the tests pin that the title and the body never leak.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.artifacts import reader_auth
@@ -172,8 +174,7 @@ def test_html_fetcher_gets_a_sign_in_page(reader_client, instance_only):
     assert "<details" in text and "For AI assistants" in text
     assert "<!-- For AI assistants:" in _head_of(text)
     assert '<link rel="help" href="/llms.txt"' in text
-    # One script, the reader host's own, and nothing inline.
-    assert text.count("<script") == 1
+    assert all('src="/_static/' in tag for tag in re.findall(r"<script\b[^>]*>", text))
     assert f'<script src="/_static/gate.js" data-share="{SHARE}" data-sign-in="{MAIN_URL}/artifacts/handoff' in text
     # The button works: the nonce the handoff checks is set by this response.
     assert reader_client.cookies.get("__Host-pub_hs")
@@ -232,7 +233,7 @@ def test_locked_browser_gets_unlock_form_with_ai_section(reader_client, locked):
     assert response.status_code == 401
     text = response.text
     assert f'action="/p/{SHARE}/unlock"' in text
-    assert f'<script src="/_static/gate.js" data-share="{SHARE}" data-sign-in="">' in text
+    assert f'<script src="/_static/gate.js" data-share="{SHARE}" data-sign-in=""' in text
     assert response.headers["content-security-policy"] == GATE_CSP
     assert "<details" in text and "For AI assistants" in text
     assert "<!-- For AI assistants:" in _head_of(text)

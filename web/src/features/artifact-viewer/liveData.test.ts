@@ -14,6 +14,8 @@ function status(over: Partial<DataStatus> = {}): DataStatus {
     stale: false,
     truncated: false,
     refusals: [],
+    missing_columns: [],
+    as_of_due: false,
     refreshed_at: '2026-11-13T10:00:00Z',
     last_attempt: { at: '2026-11-13T10:00:00Z', outcome: 'succeeded' },
     refresh: { state: 'idle' },
@@ -63,6 +65,39 @@ describe('live-data status reads', () => {
     }
     expect(readStatus.mock.calls.length).toBeLessThanOrEqual(LIVE.hintReadsPerMinute)
     expect(readStatus.mock.calls.length).toBeGreaterThan(0)
+  })
+
+  it('lets a frame that loads during the first read reuse it instead of reading again', async () => {
+    let answer: (s: DataStatus) => void = () => undefined
+    const { live, readStatus } = setup(
+      () => new Promise<DataStatus>((resolve) => (answer = resolve)),
+    )
+    void live.read()
+    live.frameLoaded()
+    answer(status())
+    await advance(0)
+    expect(readStatus).toHaveBeenCalledTimes(1)
+    live.frameLoaded()
+    expect(readStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits for the frame to load its data before the first read, or reads after a pause', async () => {
+    const { live, readStatus } = setup(async () => status())
+    live.start()
+    live.frameLoaded()
+    live.focus()
+    await advance(LIVE.firstReadMs - 1)
+    expect(readStatus).not.toHaveBeenCalled()
+    live.hint('pub-data')
+    expect(readStatus).toHaveBeenCalledTimes(1)
+    await advance(LIVE.firstReadMs)
+    expect(readStatus).toHaveBeenCalledTimes(1)
+    live.dispose()
+    const silent = setup(async () => status())
+    silent.live.start()
+    await advance(LIVE.firstReadMs)
+    expect(silent.readStatus).toHaveBeenCalledTimes(1)
+    silent.live.dispose()
   })
 
   it('keeps one read in flight and backs off after 429', async () => {

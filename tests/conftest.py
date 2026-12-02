@@ -342,6 +342,25 @@ def disk_guard_verdict(*, free_bytes: int) -> tuple[str, str]:
     return "ok", ""
 
 
+_APP_FIXTURES = frozenset({"_shared_seeded_app", "seeded_app_fresh", "bq_access"})
+_APP_IMPORT = _re.compile(r"\b(?:from|import) app\.main\b|import_module\(\s*[\"']app\.main[\"']|\bcreate_app\b")
+
+
+def _source_mentions_app(path) -> bool:
+    return _APP_IMPORT.search(path.read_text(encoding="utf-8", errors="ignore")) is not None
+
+
+def _needs_app(session) -> bool:
+    return any(_APP_FIXTURES.intersection(item.fixturenames) for item in session.items) or any(
+        _source_mentions_app(path) for path in {item.path for item in session.items}
+    )
+
+
+def pytest_collection_finish(session):
+    if not session.config.option.collectonly and _needs_app(session):
+        import app.main  # noqa: F401
+
+
 def pytest_sessionstart(session):
     """Check headroom once, in the controller, before any test runs."""
     # xdist workers inherit the controller's verdict — checking per worker would
@@ -585,6 +604,11 @@ _CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER", "AGNES_N
 
 
 @pytest.fixture(autouse=True)
+def _forget_which_embedding_model_was_loaded(monkeypatch):
+    monkeypatch.setattr("src.ingest.embeddings._model_name", None)
+
+
+@pytest.fixture(autouse=True)
 def _restore_cli_process_env():
     before = {name: os.environ.get(name) for name in _CLI_PROCESS_ENV}
     yield
@@ -593,6 +617,17 @@ def _restore_cli_process_env():
             os.environ.pop(name, None)
         else:
             os.environ[name] = value
+
+
+@pytest.fixture
+def isolated_process_state():
+    environ = dict(os.environ)
+    cwd = os.getcwd()
+    yield
+    os.chdir(cwd)
+    for name in set(os.environ) - set(environ):
+        del os.environ[name]
+    os.environ.update(environ)
 
 
 @pytest.fixture(autouse=True)
@@ -736,8 +771,10 @@ def _reset_module_caches():
     except (ImportError, AttributeError):
         pass
     from src import table_retirement
+    from src.sql_gate import parse as _gate_parse
 
     table_retirement.invalidate()
+    _gate_parse._inspect_remembered.cache_clear()
     # Schema TTL cache — keyed on table_id (plus the policy identity for a
     # policied table) with a 1h TTL, so two suites registering the SAME id
     # with different columns hand each other the wrong schema. Surfaced when
@@ -1599,3 +1636,45 @@ def isolated_data_app_debounce(monkeypatch):
         if isinstance(thread, threading.Timer) and thread.function is tables_service._run_deferred_rebuild:
             thread.cancel()
             thread.join(timeout=5)
+
+
+@pytest.fixture
+def embedding_endpoint(monkeypatch):
+    import http.server
+    import json
+    import threading
+
+    from src.artifacts import search_models
+
+    served = {"dims": 8, "requests": [], "mode": "ok"}
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            served["requests"].append(body)
+            vector = served.get("vector") or [0.5] * served["dims"]
+            data = [{"index": i, "embedding": vector} for i, _ in enumerate(body["input"])]
+            out = b"not json" if served["mode"] == "garbage" else json.dumps({"data": data}).encode()
+            self.send_response(500 if served["mode"] == "error" else 200)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    settings = {
+        ("embeddings", "url"): f"http://127.0.0.1:{server.server_port}/v1/embeddings",
+        ("embeddings", "model"): "BAAI/bge-m3",
+        ("embeddings", "dimensions"): 8,
+        ("embeddings", "timeout_ms"): 10_000,
+        ("deadline_ms",): 10_000,
+    }
+    monkeypatch.setattr(search_models, "_value", lambda *k: settings.get(k))
+    monkeypatch.setattr(search_models, "_require_allowed", lambda url: None)
+    monkeypatch.setattr(search_models, "_api_key", lambda: None)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    yield served, settings
+    server.shutdown()

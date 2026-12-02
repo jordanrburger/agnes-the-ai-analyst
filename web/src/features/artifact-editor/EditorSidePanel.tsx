@@ -52,6 +52,7 @@ export function EditorSidePanel({
       fill={current.fill}
       open
       title={current.title ?? current.label}
+      footer={current.footer}
       onOpenChange={(next) => !next && onClose()}
     >
       {current.body}

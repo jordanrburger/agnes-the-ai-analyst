@@ -7,12 +7,17 @@ import {
   IndexPage,
   IndexSection,
   RowActions,
-  SectionTabs,
   StateView,
   type FacetSelection,
 } from '../../../patterns'
 import { toast } from '../../../patterns/toast'
-import { listSearch, useListState, type ListSearch } from '../../../patterns/listState'
+import {
+  listSearch,
+  useListState,
+  type ListSearch,
+  termParams,
+  useUrlSearchTerm,
+} from '../../../patterns/listState'
 import { GapDomainDialog } from '../../../features/improvement/GapDomainDialog'
 import { NoteField } from '../../../features/improvement/NoteField'
 import { PromoteDialog } from '../../../features/improvement/PromoteDialog'
@@ -29,7 +34,6 @@ import {
 } from '../../../features/improvement/semanticEdits'
 import {
   curatorRoutingOn,
-  improvementTabs,
   REVIEW_GUIDE_MENU,
   proposalPath,
   SOURCE_GAPS_PATH,
@@ -43,6 +47,8 @@ import type {
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { humanError } from '../../../api/errorMessages'
 import { pluralize } from '../../../patterns/pluralize'
+import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const SUBTITLE =
   'What conversations showed to be wrong or missing in the data or in what is written down about it.'
@@ -66,7 +72,7 @@ const GAP_EMPTY: Record<SourceGapStatus, string> = {
   dismissed: 'No gap was dismissed yet.',
 }
 
-type GapSearch = { view?: SourceGapStatus; domain?: string[] } & ListSearch
+type GapSearch = { view?: SourceGapStatus; domain?: string[]; found_q?: string } & ListSearch
 
 function validateSearch(raw: Record<string, unknown>): GapSearch {
   const view = GAP_VIEWS.find((v) => v.id === raw.view)?.id
@@ -77,6 +83,7 @@ function validateSearch(raw: Record<string, unknown>): GapSearch {
       : []
   return {
     ...listSearch(raw),
+    ...termParams(raw, ['found_q']),
     ...(view && view !== 'open' ? { view } : {}),
     ...(domain.length > 0 ? { domain } : {}),
   }
@@ -93,7 +100,7 @@ function SourceGapsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const routed = curatorRoutingOn(bootstrap)
   const view: SourceGapStatus = routed ? (search.view ?? 'open') : 'open'
 
@@ -183,7 +190,7 @@ function SourceGapsRoute() {
     },
     onError: (e: Error) => toast('Could not dismiss it: ' + humanError(e), 'error'),
   })
-  const [foundFilter, setFoundFilter] = useState('')
+  const { term: foundFilter, setTerm: setFoundFilter } = useUrlSearchTerm('found_q')
   const update = useCallback(
     (patch: ListSearch) =>
       void navigate({
@@ -222,7 +229,7 @@ function SourceGapsRoute() {
         subtitle: <UnclampedSubtitle text={SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
-      tabs={<SectionTabs items={improvementTabs(bootstrap, SOURCE_GAPS_PATH)} />}
+      tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={SOURCE_GAPS_PATH} />}
       notice={
         semanticCounts.data ? (
           <SemanticEditsNote links={semanticEditLinks(semanticCounts.data)} />
@@ -269,6 +276,7 @@ function SourceGapsRoute() {
             empty={<StateView state="empty" message={GAP_EMPTY[view]} />}
             body={{
               columns: ROUTED_GAP_COLUMNS,
+              tableExtraClassName: 'data-table--top',
               rowKey: (row) => row.gap_id,
               onRowActivate: (row) => open(row.gap_id),
               selection:
@@ -359,6 +367,7 @@ function SourceGapsRoute() {
             empty={<StateView state="empty" message="No gap found in conversations is waiting." />}
             body={{
               columns: CONVERSATION_GAP_COLUMNS,
+              tableExtraClassName: 'data-table--top',
               rowKey: (row) => row.id,
               onRowActivate: (row) => open(row.id),
               rowActions: (row) =>

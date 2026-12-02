@@ -209,3 +209,76 @@ class MemoryOpenQuestionGroup(Base):
         CheckConstraint("NOT split OR group_id IS NULL", name="ck_memory_open_question_groups_split"),
         Index("ix_memory_open_question_groups_group", "group_id"),
     )
+
+
+class MemoryQuestionAsk(Base):
+    __tablename__ = "memory_question_asks"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    question_id: Mapped[str] = mapped_column(String, nullable=False)
+    question_key: Mapped[str] = mapped_column(Text, nullable=False)
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    channel: Mapped[str] = mapped_column(String, nullable=False)
+    chat_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    match: Mapped[str | None] = mapped_column(String, nullable=True)
+    routed_as: Mapped[str | None] = mapped_column(String, nullable=True)
+    asked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+    outcome: Mapped[str | None] = mapped_column(String, nullable=True)
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    answer_signal_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("channel IN ('inbox', 'chat')", name="ck_memory_question_asks_channel"),
+        CheckConstraint(
+            "outcome IS NULL OR outcome IN ('answered', 'not_me', 'dismissed', 'expired', 'escalated')",
+            name="ck_memory_question_asks_outcome",
+        ),
+        CheckConstraint("(outcome IS NULL) = (outcome_at IS NULL)", name="ck_memory_question_asks_outcome_at"),
+        CheckConstraint(
+            "routed_as IS NULL OR routed_as IN ('metric_owner', 'teacher', 'curator', 'decision_owner', 'admin')",
+            name="ck_memory_question_asks_routed_as",
+        ),
+        Index("ix_memory_question_asks_user_asked", "user_id", "asked_at"),
+        Index("ix_memory_question_asks_question", "question_key"),
+        Index(
+            "uq_memory_question_asks_chat",
+            "chat_id",
+            unique=True,
+            postgresql_where=text("channel = 'chat'"),
+        ),
+    )
+
+
+class MemorySignalPlacement(Base):
+    __tablename__ = "memory_signal_placements"
+
+    signal_id: Mapped[str] = mapped_column(
+        String, ForeignKey("memory_signals.id", ondelete="CASCADE", name="fk_memory_signal_placements_signal")
+    )
+    place: Mapped[str] = mapped_column(String, nullable=False)
+    subject_kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    subject: Mapped[str | None] = mapped_column(String, nullable=True)
+    scope: Mapped[str | None] = mapped_column(String, nullable=True)
+    states_rule: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    topic_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("signal_id", name="pk_memory_signal_placements"),
+        CheckConstraint(
+            "place IN ('definition', 'brief', 'question', 'drop', 'data_request')",
+            name="ck_memory_signal_placements_place",
+        ),
+        CheckConstraint(
+            "subject_kind IS NULL OR subject_kind IN ('existing_table', 'new_table', 'access', 'document')",
+            name="ck_memory_signal_placements_subject_kind",
+        ),
+        Index("ix_memory_signal_placements_place_settled", "place", "settled_at"),
+    )

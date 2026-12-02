@@ -217,7 +217,7 @@ def ensure_accounts(c, groups: dict[str, str]) -> tuple[dict, dict]:
         ),
         200,
     )
-    step(f"technical account {sa['email']} (Finance member), artifact audience Finance + Leadership")
+    step(f"service account {sa['email']} (Finance member), artifact audience Finance + Leadership")
     assistant = ensure_service_account(c, ASSISTANT_SLUG, "Review assistant")
     add_member(c, groups["AI assistants"], assistant["email"])
     step(f"assistant identity {assistant['email']} (member of 'AI assistants')")

@@ -222,10 +222,37 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
     ("C13-agent-footer", "feature", {}, "pass"),
     ("C13-agent-footer", "feature", {"body": FEATURE_BODY + "\nThanks!\n"}, "fail"),
     ("C13-agent-footer", "task", {}, "n/a"),
+    ("C14-ui-acceptance", "feature", {}, "n/a"),
+    ("C14-ui-acceptance", "task", {"body": TASK_BODY.replace("`scripts/backlog/`", "`web/src/pages/users.tsx`")}, "pass"),
+    (
+        "C14-ui-acceptance",
+        "task",
+        {"body": TASK_BODY.replace("`scripts/backlog/`", "`web/src/pages/users.tsx`").replace("- [ ] The lint runs in CI.", "")},
+        "fail",
+    ),
+    (
+        "C14-ui-acceptance",
+        "bug",
+        {"body": BUG_BODY.replace("`scripts/backlog/`", "`app/web/templates/index.html`").replace("- A regression test covers it.", "")},
+        "fail",
+    ),
+    (
+        "C14-ui-acceptance",
+        "bug",
+        {"body": BUG_BODY.replace("`scripts/backlog/`", "`./web/a.tsx`").replace("- A regression test covers it.", "```\n- x\n```")},
+        "fail",
+    ),
+    (
+        "C14-ui-acceptance",
+        "bug",
+        {"body": BUG_BODY.replace("**In short:** Lint", "**In short:** Fix `web/a.tsx`").replace("- A regression test covers it.", "")},
+        "n/a",
+    ),
     ("required-sections", "feature", {}, "pass"),
     ("required-sections", "feature", {"body": _body("feature", "## Out of scope", "## Not doing")}, "fail"),
     ("B2-cause", "bug", {}, "pass"),
     ("B2-cause", "bug", {"body": _body("bug", "`src/db.py:42` drops", "Something drops")}, "fail"),
+    ("B2-cause", "bug", {"body": _body("bug", "## Cause", "## Mechanism")}, "fail"),
     ("F2-ears", "feature", {}, "pass"),
     ("F2-ears", "feature", {"body": _body("feature", "IF the rules file", "The rules file")}, "fail"),
     ("F5-feature-switch", "feature", {}, "pass"),
@@ -238,6 +265,7 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
         )
         for line, verdict in (
             ("Existing switch: agent_topics", "pass"),
+            ("New kill switch: agent_topics", "pass"),
             ("Not needed: refactor", "pass"),
             ("It is gated by some switch", "fail"),
             ("New rollout switch: `backlog_lint`\nExisting switch: agent_topics", "fail"),
@@ -247,7 +275,7 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
         "F5-feature-switch",
         "feature",
         {"body": _body("feature", "## Feature switch\nNew rollout switch: `backlog_lint`\n\n", "")},
-        "fail",
+        "n/a",
     ),
     ("F4-feature-label", "feature", {"features": FEATURES, "labels": ("feature:memory-rebuild",)}, "pass"),
     ("F4-feature-label", "feature", {"features": FEATURES, "labels": ("feature:unknown",)}, "fail"),
@@ -560,6 +588,11 @@ def test_load_rules_ignores_unknown_top_level_keys_and_accepts_single_inherits(t
             + " rule: r}\n"
             + MINIMAL_TAIL,
             "min_words is larger than max_words",
+        ),
+        (
+            "common:\n  - {id: C1-title-format, severity: error, check: lint, pattern: x, optional: maybe, rule: r}\n"
+            + MINIMAL_TAIL,
+            "optional must be true or false",
         ),
         (
             "common: []\nkinds: {sub-issue: {inherits: [bug], rules: []}}\nreadiness: {r0: a, r1: b, r2: c, r3: d}\n",

@@ -16,7 +16,7 @@ SLUG = re.compile(r"^[a-z]+(-[a-z]+)*$")
 LABEL = re.compile(r"^\*\*([A-Za-z ]+):\*\*[ \t]*(.*)$")
 INDEX_LINE = re.compile(r"^- \[([^\]]+)\]\(\.\./\.\./docs/ux-principles/([^)]+)\.md\) — (.+)$")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
-TEST_FILE = re.compile(r"(^|/)(test_[^/]+\.py|[^/]+\.test\.tsx?)$")
+TEST_FILE = re.compile(r"(^|/)(test_[^/]+\.py|[^/]+\.(test|spec)\.tsx?)$")
 REQUIRED_LABELS = ("Status", "Rule", "Applies to", "Not for", "Why", "Enforcement", "Known gaps")
 SURFACES = ("spa", "jinja")
 

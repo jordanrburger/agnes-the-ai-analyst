@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 from src.source_access.principal import PassthroughHuman, resolve_passthrough_human
 from src.source_access.refusals import SourceAccessRefusal
 
@@ -101,18 +101,6 @@ def test_data_app_viewer_resolves_to_viewer_never_owner():
         intersection={},
     )
     assert resolve_passthrough_human(p) == PassthroughHuman(user_id="viewer", email="viewer@example.com")
-
-
-def test_co_session_is_unresolvable():
-    p = SessionPrincipal(
-        session_id="s",
-        participant_user_ids=["u1", "u2"],
-        participant_emails=["u1@example.com", "u2@example.com"],
-        intersection={},
-    )
-    with pytest.raises(SourceAccessRefusal) as exc:
-        resolve_passthrough_human(p)
-    assert exc.value.reason == "principal_unresolvable"
 
 
 @pytest.mark.parametrize(

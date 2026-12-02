@@ -1,3 +1,4 @@
+import { TriangleAlert } from '@keboola/design/icons'
 import { AgnesIcon, type AgnesIconName } from './icons/AgnesIcon'
 import { KindGlyph } from './KindGlyph'
 
@@ -24,6 +25,11 @@ const BY_TOOL: Readonly<Record<string, StepKind>> = {
   schema: 'data',
   get_schema: 'data',
   describe: 'data',
+  effective_access: 'data',
+  apply_semantic_model: 'definitions',
+  flag_semantic_issue: 'definitions',
+  mute_semantic_check: 'definitions',
+  unmute_semantic_check: 'definitions',
   glossary_search: 'definitions',
   glossary_get: 'definitions',
   get_semantic_context: 'definitions',
@@ -37,6 +43,18 @@ const BY_TOOL: Readonly<Record<string, StepKind>> = {
   collection_get: 'documents',
   collection_file_read: 'documents',
   remember: 'memory',
+  remember_standing_instruction: 'memory',
+  chat_upload_file: 'files',
+  chat_skills: 'skills',
+  skills: 'skills',
+  skill_read: 'skills',
+  connections_list: 'connection',
+  connection_offer: 'connection',
+  my_secret_test: 'connection',
+  source_credentials_status: 'connection',
+  contribute_skill: 'skills',
+  list_contributed_skills: 'skills',
+  delete_contributed_skill: 'skills',
   Read: 'files',
   Write: 'files',
   Edit: 'files',
@@ -47,7 +65,6 @@ const BY_TOOL: Readonly<Record<string, StepKind>> = {
   LS: 'files',
   Task: 'agents',
   Agent: 'agents',
-  delegate_to_agent: 'agents',
   Skill: 'skills',
   paid_fetch: 'wallet',
   WebSearch: 'web',
@@ -60,38 +77,88 @@ const BY_TOOL: Readonly<Record<string, StepKind>> = {
 const BY_PREFIX: readonly (readonly [string, StepKind])[] = [
   ['graph_', 'knowledge'],
   ['fact_', 'knowledge'],
+  ['knowledge_', 'knowledge'],
+  ['shared_knowledge_', 'knowledge'],
+  ['library_', 'knowledge'],
+  ['documentation_', 'knowledge'],
   ['semantic_', 'definitions'],
+  ['glossary_', 'definitions'],
+  ['metric_', 'definitions'],
+  ['metrics_', 'definitions'],
+  ['certified_', 'definitions'],
+  ['certification_', 'definitions'],
+  ['collection_', 'documents'],
+  ['collections_', 'documents'],
   ['artifact_', 'artifacts'],
+  ['design_system_', 'artifacts'],
+  ['content_system_', 'artifacts'],
   ['data_app_', 'apps'],
   ['agnes_data_app_', 'apps'],
   ['agent_', 'agents'],
+  ['personal_agent_', 'agents'],
+  ['store_', 'skills'],
+  ['marketplace_', 'skills'],
+  ['stack_', 'data'],
   ['wallet_', 'wallet'],
+  ['apify_', 'web'],
 ]
+
+export const STEP_KINDS: readonly StepKind[] = [
+  'data',
+  'definitions',
+  'knowledge',
+  'documents',
+  'memory',
+  'files',
+  'artifacts',
+  'apps',
+  'agents',
+  'skills',
+  'wallet',
+  'code',
+  'web',
+  'plan',
+  'connection',
+]
+
+export const STEP_KIND_LABEL: Readonly<Record<StepKind, string>> = {
+  data: 'Data',
+  definitions: 'Definitions',
+  knowledge: 'Knowledge',
+  documents: 'Documents',
+  memory: 'Memory',
+  files: 'Files',
+  artifacts: 'Artifacts',
+  apps: 'Apps',
+  agents: 'Agents',
+  skills: 'Skills',
+  wallet: 'Wallet',
+  code: 'Code',
+  web: 'Web',
+  plan: 'Plan',
+  connection: 'Connections',
+}
 
 const AGNES_DATA_COMMAND = /^\s*agnes\s+(catalog|schema|describe|query|snapshot|stack|pull)\b/
 
 const CHAINED = /&&|\|\||[;|]/
 
-const AGNES_SERVERS = new Set([
-  'agnes',
-  'agnes-wallet',
-  'agnes-foundation',
-  'agnes-delegation',
-  'host',
-])
+const AGNES_SERVERS = new Set(['agnes', 'agnes-wallet', 'agnes-foundation', 'host'])
 
 const isDataCommand = (command: string) =>
   AGNES_DATA_COMMAND.test(command) &&
   !CHAINED.test(command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, ''))
 
-export function stepKind(tool: string, command = ''): StepKind {
+export function knownStepKind(tool: string, command = ''): StepKind | undefined {
   const mcp = /^mcp__(.+?)__(.+)$/.exec(tool)
   if (mcp && !AGNES_SERVERS.has(mcp[1] ?? '')) return 'connection'
   const bare = mcp?.[2] ?? tool
   if (bare === 'Bash') return isDataCommand(command) ? 'data' : 'code'
-  const known = BY_TOOL[bare]
-  if (known) return known
-  return BY_PREFIX.find(([prefix]) => bare.startsWith(prefix))?.[1] ?? 'connection'
+  return BY_TOOL[bare] ?? BY_PREFIX.find(([prefix]) => bare.startsWith(prefix))?.[1]
+}
+
+export function stepKind(tool: string, command = ''): StepKind {
+  return knownStepKind(tool, command) ?? 'connection'
 }
 
 const AGNES: Partial<Record<StepKind, AgnesIconName>> = {
@@ -111,7 +178,8 @@ const AGNES: Partial<Record<StepKind, AgnesIconName>> = {
   connection: 'connection',
 }
 
-export function StepKindIcon({ kind }: { kind: StepKind }) {
+export function StepKindIcon({ kind, problem = false }: { kind: StepKind; problem?: boolean }) {
+  if (problem) return <TriangleAlert className="chat-step-problem" aria-hidden />
   if (kind === 'definitions') return <KindGlyph kind="definitions" />
   return <AgnesIcon name={AGNES[kind] ?? 'connection'} />
 }

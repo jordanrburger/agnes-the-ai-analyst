@@ -6,6 +6,7 @@ from typing import Optional
 import typer
 
 from cli.api_paths import encode_segment
+from cli.auth_errors import AuthError, emit
 from cli.client import api_get, error_detail
 from cli.v2_client import api_get_json, V2ClientError
 
@@ -76,9 +77,11 @@ def catalog(
 
     try:
         data = api_get_json("/api/v2/catalog", refresh=int(refresh))
+    except AuthError as e:
+        emit(e, as_json=json)
     except V2ClientError as e:
         typer.echo(f"Error: catalog fetch failed: {e}", err=True)
-        raise typer.Exit(5)
+        raise typer.Exit(5) from e
 
     if json:
         typer.echo(json_lib.dumps(data, indent=2))
@@ -95,14 +98,20 @@ def catalog(
     # schedule`, the same field `/admin/sync`'s Refresh column and
     # `GET /api/admin/registry` carry, so a CLI answer never disagrees with
     # the dashboard about how fresh a table's data is.
-    typer.echo(f"{'ID':30s}  {'SOURCE':10s}  {'MODE':8s}  {'REFRESH':10s}  {'ENTITY':18s}  NAME")
+    typer.echo(f"{'ID':30s}  {'SOURCE':10s}  {'MODE':8s}  {'REFRESH':10s}  {'ENTITY':18s}  {'QUALITY':7s}  NAME")
     for t in data.get("tables", []):
         entity = t.get("entity_type") or "-"
         refresh_mode = t.get("refresh_mode") or "-"
         typer.echo(
             f"{t['id']:30s}  {t['source_type']:10s}  {t['query_mode']:8s}  "
-            f"{refresh_mode:10s}  {entity:18s}  {t.get('display_name') or t.get('name', '')}{_retirement_label(t)}"
+            f"{refresh_mode:10s}  {entity:18s}  {_quality_label(t):7s}  {t.get('display_name') or t.get('name', '')}{_retirement_label(t)}"
         )
+
+
+def _quality_label(table: dict) -> str:
+    quality = table.get("quality") or {}
+    grade = (quality.get("table") or {}).get("grade") or {}
+    return str(grade.get("label") or "-")
 
 
 def _retirement_label(table: dict) -> str:
@@ -211,11 +220,7 @@ def _fetch_metric(metric_id: str) -> tuple[bool, dict]:
             )
         return False, {"id": metric_id, "error": f"Metric not found: {metric_id}", "hints": hints}
     if resp.status_code != 200:
-        try:
-            detail = resp.json().get("detail", resp.text)
-        except Exception:
-            detail = resp.text
-        return False, {"id": metric_id, "error": f"Failed ({metric_id}): {detail}", "hints": []}
+        return False, {"id": metric_id, "error": f"Failed ({metric_id}): {error_detail(resp)}", "hints": []}
     return True, resp.json()
 
 

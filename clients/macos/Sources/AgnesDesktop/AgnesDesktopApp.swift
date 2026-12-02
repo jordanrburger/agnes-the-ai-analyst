@@ -73,6 +73,7 @@ struct AgnesDesktopApp: App {
     Window("Agnes", id: AgnesWindowMetrics.mainWindowID) {
       ContentView(model: model, chat: chat, account: account, workspace: workspace)
         .frame(minWidth: AgnesWindowMetrics.minWidth, minHeight: AgnesWindowMetrics.minHeight)
+        .navigationSubtitle(account.activeServerHost ?? account.instanceHost ?? "")
         .onChange(of: model.appearance, initial: true) { _, appearance in
           NSApp.appearance = Self.nsAppearance(for: appearance)
         }

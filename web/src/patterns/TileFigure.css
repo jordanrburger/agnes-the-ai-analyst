@@ -1,0 +1,258 @@
+.tile-figure {
+  --figure-ink: var(--ds-ai-blue);
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+.tile-figure__plot {
+  position: relative;
+  height: 60px;
+  touch-action: pan-y;
+}
+
+.tile-figure__plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.tile-figure__fill-top {
+  stop-color: var(--figure-ink);
+  stop-opacity: 0.22;
+}
+
+.tile-figure__fill-bottom {
+  stop-color: var(--figure-ink);
+  stop-opacity: 0;
+}
+
+.tile-figure__base {
+  stroke: color-mix(in srgb, var(--ds-text-primary) 10%, transparent);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.tile-figure__band,
+.tile-figure__bars-band {
+  fill: color-mix(in srgb, var(--figure-ink) 14%, transparent);
+  background: color-mix(in srgb, var(--figure-ink) 14%, transparent);
+}
+
+.tile-figure__ref {
+  stroke: color-mix(in srgb, var(--ds-text-primary) 45%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke;
+}
+
+.tile-figure__line {
+  fill: none;
+  stroke: var(--figure-ink);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.tile-figure__dot {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border: 2px solid var(--ds-surface);
+  border-radius: 50%;
+  background: var(--figure-ink);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--figure-ink) 22%, transparent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.tile-figure__cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--ds-text-primary) 22%, transparent);
+  pointer-events: none;
+}
+
+.tile-figure__tip {
+  position: absolute;
+  z-index: 3;
+  top: -10px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--ds-surface-float, var(--ds-surface));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ds-text-primary) 8%, transparent),
+    0 6px 16px color-mix(in srgb, var(--ds-text-primary) 12%, transparent);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.tile-figure__tip[data-side='start'] {
+  transform: translateX(-12px);
+}
+
+.tile-figure__tip[data-side='end'] {
+  transform: translateX(calc(-100% + 12px));
+}
+
+.tile-figure__tip-period {
+  font-size: var(--fs-11, 11px);
+  line-height: 1.2;
+  color: var(--ds-text-muted);
+}
+
+.tile-figure__tip-value {
+  font-size: var(--fs-13, 13px);
+  line-height: 1.3;
+  font-weight: var(--fw-600, 600);
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-primary);
+}
+
+.tile-figure__goal[data-tone='good'] {
+  --figure-ink: var(--ds-accent-success-ink);
+}
+
+.tile-figure__plot[data-tone='bad'],
+.tile-figure__bars-wrap[data-tone='bad'],
+.tile-figure__goal[data-tone='bad'] {
+  --figure-ink: var(--ds-accent-danger-ink);
+}
+
+.tile-figure__bars {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 60px;
+  touch-action: pan-y;
+}
+
+.tile-figure__bars-band {
+  position: absolute;
+  inset-inline: 0;
+  border-radius: 4px;
+}
+
+.tile-figure__bar {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: 3px 3px 1px 1px;
+  background: color-mix(in srgb, var(--figure-ink) 26%, transparent);
+  transition: background-color 120ms ease;
+}
+
+.tile-figure__bar[data-on] {
+  background: var(--figure-ink);
+}
+
+.tile-figure__labels,
+.tile-figure__axis {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.tile-figure__axis {
+  justify-content: space-between;
+}
+
+.tile-figure__labels[data-ends] > span {
+  visibility: hidden;
+}
+
+.tile-figure__labels[data-ends] > span:first-child,
+.tile-figure__labels[data-ends] > span:last-child {
+  overflow: visible;
+  visibility: visible;
+}
+
+.tile-figure__labels[data-ends] > span:first-child {
+  text-align: left;
+}
+
+.tile-figure__labels[data-ends] > span:last-child {
+  text-align: right;
+}
+
+.tile-figure__labels > span {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-align: center;
+}
+
+.tile-figure__labels > span,
+.tile-figure__axis > span {
+  font-size: var(--fs-11, 11px);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ds-text-muted);
+}
+
+.tile-figure__goal {
+  --figure-ink: var(--ds-ai-blue);
+}
+
+.tile-figure__track {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--figure-ink) 16%, transparent);
+}
+
+.tile-figure__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background: var(--figure-ink);
+}
+
+.tile-figure__goal-text {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin: 10px 0 0;
+  font-size: var(--fs-12, 12px);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-secondary);
+}
+
+.tile-figure__goal-gap {
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.tile-figure[data-wide] .tile-figure__plot,
+.tile-figure[data-wide] .tile-figure__bars {
+  height: 88px;
+}
+
+.tile-figure__caption {
+  margin: 8px 0 0;
+  font-size: var(--fs-12, 12px);
+  line-height: 1.35;
+  color: var(--ds-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile-figure__bar {
+    transition: none;
+  }
+}
+
+:root[data-theme='dark'] .tile-figure__bar:not([data-on]) {
+  background: color-mix(in srgb, var(--figure-ink) 45%, transparent);
+}

@@ -19,10 +19,10 @@ describe('Workflow approval page', () => {
     expect(screen.getByRole('link', { name: 'Open the workflow' })).toBeInTheDocument()
   })
 
-  it('names the action in plain words and keeps the contract id as a secondary line', async () => {
+  it('names the action in plain words without its contract id', async () => {
     renderAt(PAGE, { [DETAIL]: () => json(APPROVAL_DETAIL) })
     expect(await screen.findByText('Post to Slack')).toBeInTheDocument()
-    expect(screen.getByText('slack.post_message')).toBeInTheDocument()
+    expect(screen.queryByText('slack.post_message')).toBeNull()
   })
 
   it('says where each field of the action comes from, or that it could not be determined', async () => {

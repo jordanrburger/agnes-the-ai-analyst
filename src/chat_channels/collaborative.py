@@ -84,13 +84,9 @@ def default_guard_rails(title: str) -> str:
 
 def sharing_rules_of(user_id: str) -> str | None:
     try:
-        from src.agent_exchanges.settings import enabled
+        from src.repositories import sharing_rules_repo
 
-        if not enabled():
-            return None
-        from src.repositories import agent_exchanges_repo
-
-        policy = agent_exchanges_repo().policy_get(user_id) or {}
+        policy = sharing_rules_repo().policy_get(user_id) or {}
     except Exception:
         logger.warning("sharing rules unreadable for a guard rail draft", exc_info=True)
         return None
@@ -131,11 +127,13 @@ def resolve_invitees(refs: list[str], *, caller: dict) -> list[dict]:
 
 
 def _holds_sharepoint_content(conversation_id: str) -> bool:
-    from src.sharepoint_access.dependencies import session_files
+    from src.sharepoint_access.dependencies import managed_session_files, session_files
 
     if not conversation_id:
         return False
     try:
+        if managed_session_files([conversation_id]):
+            return True
         files = session_files([conversation_id])
     except Exception:
         logger.warning("promotion: SharePoint reads of %s could not be checked", conversation_id, exc_info=True)
@@ -144,8 +142,6 @@ def _holds_sharepoint_content(conversation_id: str) -> bool:
 
 
 def _not_promotable(conversation: Any) -> str | None:
-    if getattr(conversation, "is_co_session", False):
-        return "co_session"
     if getattr(conversation, "channel_thread_id", None):
         return "channel_seat"
     if getattr(conversation, "agent_thread", None):
@@ -222,14 +218,6 @@ def _import_rows(messages: list[Any], *, owner_id: str, agent_id: str) -> list[d
         elif role == "assistant":
             rows.append({"author_kind": AUTHOR_AGENT, "agent_id": agent_id, "body": body})
     return rows
-
-
-def _engine_tools() -> bool:
-    from app.chat.manager import get_current_chat_manager
-
-    manager = get_current_chat_manager()
-    provider = getattr(manager, "_provider", None)
-    return getattr(provider, "provides_own_credentials", False) is True
 
 
 def _session_agent(conversation: Any, user: dict) -> dict:
@@ -585,7 +573,7 @@ def promote(
     if artifact:
         from app.chat.artifact_state_notes import chat_artifact_ids
 
-        if conversation is None or artifact not in chat_artifact_ids(messages, engine=_engine_tools()):
+        if conversation is None or artifact not in chat_artifact_ids(messages):
             raise CollaborativeError(422, "artifact_not_in_conversation", artifact_id=artifact)
         _require_artifact_editable(artifact, user)
     agent = _session_agent(conversation, user)

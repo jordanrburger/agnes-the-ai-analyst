@@ -30,7 +30,7 @@ def show_stack(
         body = api_get_json("/api/my-stack")
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if json_out:
         typer.echo(json.dumps(body, indent=2))
         return

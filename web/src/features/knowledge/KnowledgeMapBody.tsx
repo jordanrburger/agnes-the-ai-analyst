@@ -1,47 +1,17 @@
-import { useNavigate } from '@tanstack/react-router'
-import { stateAction } from '../../patterns/IndexBody'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
-import { KNOWLEDGE_KEYS, knowledgeApi, type KnowledgeOverview } from '../library/knowledge'
+import { useMemo, useRef, useState } from 'react'
+import { unwrap } from '../../api/errors'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
+import { KnowledgeMap, type KnowledgeMapView, useNarrow } from '../../patterns'
 import {
-  KnowledgeMap,
-  KnowledgeMapExplorer,
-  type KnowledgeMapView,
-  StateView,
-  foldText,
-  useNarrow,
-  type KnowledgeMapGroup,
-  type KnowledgeMapLink,
-  type KnowledgeMapNode,
-} from '../../patterns'
-import { DisplayMenu } from '../../patterns/DisplayMenu'
-import { topicHref, type Topic } from './topics'
-import { useTopics } from './useTopics'
-import { pluralize } from '../../patterns/pluralize'
-
-const MAP_KEY = 'knowledge-map-layers'
-
-type ColorBy = 'kind' | 'area' | 'status'
-interface MapPrefs {
-  colorBy: ColorBy
-  shown: string[]
-}
-const MAP_DEFAULT: MapPrefs = { colorBy: 'kind', shown: ['data', 'loose', 'documents'] }
-
-function readPrefs(): MapPrefs {
-  try {
-    const raw = JSON.parse(localStorage.getItem(MAP_KEY) ?? 'null') as Partial<MapPrefs> | null
-    if (!raw) return MAP_DEFAULT
-    const colorBy = ['kind', 'area', 'status'].includes(raw.colorBy ?? '')
-      ? (raw.colorBy as ColorBy)
-      : MAP_DEFAULT.colorBy
-    return { colorBy, shown: Array.isArray(raw.shown) ? raw.shown : MAP_DEFAULT.shown }
-  } catch {
-    return MAP_DEFAULT
-  }
-}
+  KnowledgeExplorer,
+  mapLabel,
+  mapState,
+  summary,
+  useKnowledge,
+} from '../library/KnowledgeMapCard'
+import { brandNames } from '../../brand'
 
 const VIEW_KEY = 'library-knowledge-map-view'
 
@@ -61,233 +31,115 @@ function writeView(view: KnowledgeMapView) {
   }
 }
 
-function writePrefs(prefs: MapPrefs) {
-  try {
-    localStorage.setItem(MAP_KEY, JSON.stringify(prefs))
-  } catch {
-    return
-  }
+export interface MapPick {
+  explore?: '1'
+  pick?: string
+  doc?: string
 }
 
-const STATUS_GROUPS: { key: Topic['state']; label: string }[] = [
-  { key: 'agreed', label: 'Agreed' },
-  { key: 'waiting', label: 'Waiting' },
-  { key: 'not_reviewed', label: 'Not reviewed' },
-  { key: 'conflict', label: 'Conflict' },
-]
-
-function useMapData(
-  topics: readonly Topic[],
-  usedFor: ReturnType<typeof useTopics>['usedFor'],
-  prefs: MapPrefs,
-  graph: KnowledgeOverview | undefined,
-) {
-  return useMemo(() => {
-    const showData = prefs.shown.includes('data')
-    const showLoose = prefs.shown.includes('loose')
-    const links: KnowledgeMapLink[] = []
-    const packages = new Map<string, string>()
-    const linked = new Set<string>()
-    for (const t of topics)
-      for (const def of t.definitions)
-        for (const p of usedFor(def)) {
-          packages.set(p.slug, p.name)
-          linked.add(t.id)
-          if (showData)
-            links.push({ source: `topic:${t.id}`, target: `pkg:${p.slug}`, label: 'uses' })
-        }
-    for (const t of topics)
-      for (const r of t.related)
-        if (t.id < r)
-          links.push({ source: `topic:${t.id}`, target: `topic:${r}`, label: 'related' })
-    const shownTopics = topics.filter(
-      (t) => showLoose || linked.has(t.id) || t.state === 'conflict',
-    )
-    const groupOf = (t: Topic) =>
-      prefs.colorBy === 'area'
-        ? `area:${t.area ?? '—'}`
-        : prefs.colorBy === 'status'
-          ? `status:${t.state}`
-          : 'topic'
-    const nodes: KnowledgeMapNode[] = shownTopics.map((t) => ({
-      id: `topic:${t.id}`,
-      label: t.name,
-      group: groupOf(t),
-      weight: 2 + t.size,
-    }))
-    if (showData)
-      for (const [slug, name] of packages)
-        nodes.push({ id: `pkg:${slug}`, label: name, group: 'data', weight: 2 })
-    const count = (key: string) => nodes.filter((n) => n.group === key).length
-    const topicGroups: KnowledgeMapGroup[] =
-      prefs.colorBy === 'area'
-        ? [...new Set(shownTopics.map((t) => t.area ?? '—'))]
-            .sort((a, b) => Number(a === '—') - Number(b === '—') || a.localeCompare(b))
-            .map((a) => ({
-              key: `area:${a}`,
-              label: a === '—' ? 'No subject' : a,
-              count: count(`area:${a}`),
-            }))
-        : prefs.colorBy === 'status'
-          ? STATUS_GROUPS.map((s) => ({
-              key: `status:${s.key}`,
-              label: s.label,
-              count: count(`status:${s.key}`),
-            }))
-          : [{ key: 'topic', label: 'Topics', one: 'Topic', count: shownTopics.length }]
-    const dataGroups: KnowledgeMapGroup[] = showData
-      ? [{ key: 'data', label: 'Data packages', one: 'Data package', count: packages.size }]
-      : []
-    const docGroups: KnowledgeMapGroup[] = []
-    if (prefs.shown.includes('documents') && graph) {
-      const byName = new Map<string, string>()
-      for (const t of shownTopics)
-        for (const name of [t.name, ...t.aliases]) byName.set(foldText(name), `topic:${t.id}`)
-      for (const n of graph.nodes) {
-        nodes.push({ ...n, id: `ent:${n.id}`, group: `ent:${n.group}` })
-        const topic = byName.get(foldText(n.label))
-        if (topic) links.push({ source: topic, target: `ent:${n.id}`, label: 'found in documents' })
-      }
-      for (const l of graph.links)
-        links.push({ ...l, source: `ent:${l.source}`, target: `ent:${l.target}` })
-      for (const g of graph.groups) {
-        const shownCount = count(`ent:${g.key}`)
-        if (shownCount > 0) docGroups.push({ ...g, key: `ent:${g.key}`, count: shownCount })
-      }
-    }
-    const groups = [
-      ...(prefs.colorBy === 'kind'
-        ? [...topicGroups, ...dataGroups]
-        : [...dataGroups, ...topicGroups]),
-      ...docGroups,
-    ]
-    const nodeIds = new Set(nodes.map((n) => n.id))
-    return {
-      nodes,
-      links: links.filter((l) => nodeIds.has(l.source) && nodeIds.has(l.target)),
-      groups,
-      shown: shownTopics.length,
-      documents: nodes.length - shownTopics.length - (showData ? packages.size : 0),
-    }
-  }, [topics, usedFor, prefs, graph])
+function historyIndex(): number | null {
+  const index = (window.history.state as { __TSR_index?: unknown } | null)?.__TSR_index
+  return typeof index === 'number' ? index : null
 }
 
 export function KnowledgeMapBody({
   api,
   bootstrap,
+  explore,
+  pick,
+  doc,
+  onPick,
 }: {
   api: ApiClient
-  bootstrap: Pick<Bootstrap, 'switches' | 'user'>
+  bootstrap: Pick<Bootstrap, 'switches' | 'user' | 'instance'>
+  explore: boolean
+  pick?: string
+  doc?: string
+  onPick: (next: MapPick, how: 'push' | 'replace') => void
 }) {
-  const navigate = useNavigate()
-  const { topics, pending, failed, retry, usedFor } = useTopics(api, bootstrap, true)
-  const [prefs, setPrefs] = useState<MapPrefs>(readPrefs)
-  const narrow = useNarrow()
-  const graph = useQuery({
-    queryKey: KNOWLEDGE_KEYS.overview,
-    queryFn: () => knowledgeApi(api).overview(),
-    enabled: bootstrap.switches?.knowledge === true,
+  const brand = brandNames(bootstrap.instance).short
+  const knowledge = useKnowledge(api, bootstrap.switches?.knowledge === true, pick)
+  const overview = knowledge.overview.data
+  const collections = useQuery({
+    queryKey: ['knowledge', 'map', 'folders'],
+    queryFn: async () =>
+      (await unwrap(api.GET('/api/collections'))) as {
+        items: { id: string; name: string; slug: string }[]
+      },
+    enabled: pick !== undefined,
     staleTime: 60_000,
   })
-  const map = useMapData(topics, usedFor, prefs, graph.data)
-  const [full, setFull] = useState(false)
+  const folders = useMemo(
+    () =>
+      new Map((collections.data?.items ?? []).map((c) => [c.id, { name: c.name, slug: c.slug }])),
+    [collections.data],
+  )
+  const narrow = useNarrow()
   const [view, setView] = useState<KnowledgeMapView>(readView)
   const chooseView = (next: KnowledgeMapView) => {
     setView(next)
     writeView(next)
   }
-  const openNode = (id: string | null) => {
-    if (!id) return
-    if (id.startsWith('topic:')) void navigate({ href: topicHref(id.slice(6)) })
-    else if (id.startsWith('pkg:')) {
-      const name = map.nodes.find((n) => n.id === id)?.label ?? ''
-      void navigate({ href: `/library?view=data&q=${encodeURIComponent(name)}` })
-    } else if (id.startsWith('ent:'))
-      void navigate({ href: `/library?map=open&entity=${encodeURIComponent(id.slice(4))}` })
+  const openedAt = useRef<number | null>(null)
+  const open = explore || pick !== undefined
+  const openMap = (id: string | null) => {
+    openedAt.current = historyIndex()
+    onPick({ explore: '1', pick: id ?? undefined }, 'push')
   }
-  const changePrefs = (updated: MapPrefs) => {
-    setPrefs(updated)
-    writePrefs(updated)
+  const select = (id: string | null) => {
+    if (!open) {
+      openMap(id)
+      return
+    }
+    if ((id ?? undefined) === pick) return
+    onPick({ explore: '1', pick: id ?? undefined }, 'push')
   }
-  if (failed)
-    return (
-      <StateView
-        state="failed"
-        message="The map couldn’t load."
-        action={stateAction('failed', undefined, undefined, retry)}
-      />
-    )
-  const summary = pending
-    ? 'Gathering topics'
-    : `${
-        map.shown < topics.length && !prefs.shown.includes('loose')
-          ? `${map.shown} of ${topics.length} topics · ${topics.length - map.shown} without data hidden`
-          : pluralize(map.shown, 'topic')
-      }${map.documents > 0 ? ` · ${pluralize(map.documents, 'thing')} from documents` : ''}`
-  const displayMenu = (
-    <DisplayMenu
-      compact={narrow}
-      grouping={{
-        label: 'Colour by',
-        items: [
-          { value: 'kind', label: 'Type' },
-          { value: 'area', label: 'Subject' },
-          { value: 'status', label: 'Status' },
-        ],
-        value: prefs.colorBy,
-        onChange: (next) => changePrefs({ ...prefs, colorBy: next as ColorBy }),
-      }}
-      fields={{
-        label: 'Show',
-        items: [
-          { key: 'data', label: 'Data packages' },
-          { key: 'loose', label: 'Topics that use no data' },
-          { key: 'documents', label: 'People, clients and projects from documents' },
-        ],
-        shown: prefs.shown,
-        onChange: (shown) => changePrefs({ ...prefs, shown }),
-      }}
-      changed={
-        prefs.colorBy !== MAP_DEFAULT.colorBy || prefs.shown.join() !== MAP_DEFAULT.shown.join()
-      }
-      onReset={() => changePrefs(MAP_DEFAULT)}
-    />
-  )
+  const close = () => {
+    const opened = openedAt.current
+    const now = historyIndex()
+    openedAt.current = null
+    if (opened !== null && now !== null && now > opened) window.history.go(opened - now)
+    else onPick({}, 'push')
+  }
   return (
     <div className="kmap-page">
       <KnowledgeMap
-        label="Map of topics and the data they use"
-        loading={pending || (prefs.shown.includes('documents') && graph.isLoading)}
-        nodes={map.nodes}
-        links={map.links}
-        groups={map.groups}
-        onSelect={openNode}
-        onExplore={() => setFull(true)}
+        label={mapLabel(brand, overview)}
+        meta={overview ? summary(overview) : undefined}
+        loading={!overview && !knowledge.overview.error}
+        {...mapState(overview, knowledge.overview.error)}
+        nodes={overview?.nodes ?? []}
+        links={overview?.links ?? []}
+        groups={overview?.groups ?? []}
+        onSelect={(id) => {
+          if (id) select(id)
+        }}
+        onExplore={overview ? () => openMap(null) : undefined}
         view={view}
         onViewChange={chooseView}
         height={narrow ? 360 : Math.max(520, Math.round(window.innerHeight - 290))}
-        meta={summary}
-        actions={displayMenu}
         legend
       />
-      <KnowledgeMapExplorer
-        open={full}
-        onClose={() => setFull(false)}
-        title="Brain map"
-        searchPlaceholder="Find a topic, person, client or project"
-        meta={
-          map.documents > 0
-            ? `${pluralize(map.shown, 'topic')} · ${pluralize(map.documents, 'thing')} from documents`
-            : pluralize(map.shown, 'topic')
-        }
-        label="Map of topics and the data they use"
-        nodes={map.nodes}
-        links={map.links}
-        groups={map.groups}
-        onSelect={openNode}
-        view={view}
-        onViewChange={chooseView}
-      />
+      {open && (
+        <KnowledgeExplorer
+          brand={brand}
+          knowledge={knowledge}
+          entityId={pick}
+          claimId={doc}
+          folderOf={(corpusId) => folders.get(corpusId)}
+          onSelect={select}
+          onOpenClaim={(claim) =>
+            onPick({ explore: '1', pick, doc: claim ?? undefined }, 'replace')
+          }
+          onShowInLibrary={() => undefined}
+          canShowInLibrary={() => false}
+          onBack={(steps) => window.history.go(-steps)}
+          linkTo={(id) => `${window.location.origin}/knowledge/map?pick=${encodeURIComponent(id)}`}
+          onClose={close}
+          view={view}
+          onViewChange={chooseView}
+        />
+      )}
     </div>
   )
 }

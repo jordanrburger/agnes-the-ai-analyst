@@ -1,5 +1,6 @@
 import { Note, type NoteAction } from '../../patterns'
 import { useCanOpenAccess } from './access'
+import { autopilotOn } from './autopilot'
 import { accessPath, type SharedWith } from './format'
 import type { Domain } from './types'
 import { joinNames, unsharedDomains } from './unshared'
@@ -18,7 +19,7 @@ export const UnsharedDomainsNote = ({
   const canOpenAccess = useCanOpenAccess()
   const unshared = unsharedDomains(rows, domains)
   const count = unshared.domains.length
-  if (count === 0) return null
+  if (count === 0 || autopilotOn()) return null
   const names = joinNames(unshared.domains.map((domain) => domain.name))
   const them = pluralWord(count, 'it', 'them')
   const fix = canOpenAccess

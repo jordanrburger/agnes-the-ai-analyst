@@ -1,4 +1,3 @@
-import { Link } from '@keboola/design'
 import {
   directiveOf,
   isCredentialsTool,
@@ -7,6 +6,8 @@ import {
   previewErrorMessage,
 } from './dataApp'
 import type { MessagePart, ToolPart } from './model'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 export const hasDataAppNote = (
   part: MessagePart,
@@ -24,9 +25,11 @@ export const hasDataAppNote = (
 export const DataAppNotes = ({
   parts,
   paneErrored,
+  credentials = true,
 }: {
   parts: readonly MessagePart[]
   paneErrored: ReadonlySet<string>
+  credentials?: boolean
 }) => {
   const origin = window.location.origin
   const notes = parts.flatMap((part) => {
@@ -34,15 +37,16 @@ export const DataAppNotes = ({
     const result = part.result
     const directive = directiveOf(result)
     if (directive?.render === 'data_app_credentials') {
+      if (!credentials) return []
       const href = linkable(directive.url, origin)
       return [
         <div key={part.tool_use_id} className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
           {directive.url && (
             <p className="tw:m-0 tw:break-all">
               {href ? (
-                <Link href={href} target="_blank" rel="noopener noreferrer">
+                <AppLink href={href} external className={TEXT_LINK}>
                   {directive.url}
-                </Link>
+                </AppLink>
               ) : (
                 directive.url
               )}

@@ -31,10 +31,11 @@ import logging
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+import anyio
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, field_serializer
+from pydantic import BaseModel, Field, field_serializer
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
@@ -68,6 +69,15 @@ from src.semantic.cache_render import DEFAULT_TTL_SECONDS
 from src.semantic.document_validation import validate_document
 from src.semantic.effective import effective_row, effective_rows
 from src.semantic.importer import MODEL_PAGE_PREFIX, reserved_model_slugs
+from src.semantic.model_filter import (
+    SETTING_KEYS,
+    ModelSettingsError,
+    adapter_config,
+    apply_settings,
+    describe_document,
+    model_filter,
+    sync_interval_hours,
+)
 from src.semantic.ownership import is_owning_source_removed, is_source_owned, with_owned_model_count
 from src.semantic.projection import project_document, prune_model
 from src.semantic.scan_scope import with_scan_scope
@@ -226,7 +236,14 @@ class SemanticQueryValidate(BaseModel):
     target_engine: str = "duckdb"
 
 
-class SemanticSourceCreate(BaseModel):
+class SemanticSourceModelSettings(BaseModel):
+    include_models: list[str] | None = None
+    exclude_models: list[str] | None = None
+    exclude_objects: dict[str, dict[str, list[str]]] | None = None
+    sync_interval_hours: int | None = None
+
+
+class SemanticSourceCreate(SemanticSourceModelSettings):
     kind: str
     name: str
     adapter: str = "native"
@@ -234,11 +251,60 @@ class SemanticSourceCreate(BaseModel):
     enabled: bool = True
 
 
-class SemanticSourceUpdate(BaseModel):
+class SemanticSourceUpdate(SemanticSourceModelSettings):
     name: str | None = None
     adapter: str | None = None
     config: dict | None = None
     enabled: bool | None = None
+
+
+class SemanticSourcePreviewRequest(SemanticSourceModelSettings):
+    source_id: str | None = None
+    kind: str | None = None
+    adapter: str | None = None
+    config: dict | None = None
+
+
+class SemanticPreviewMetric(BaseModel):
+    name: str
+    reads_datasets: list[str] = []
+    reads_fields: list[str] = []
+
+
+class SemanticPreviewDataset(BaseModel):
+    name: str
+    source: str | None = None
+    fields: list[str] = []
+    metrics: list[SemanticPreviewMetric] = []
+
+
+class SemanticPreviewRelationship(BaseModel):
+    name: str
+    from_: str = Field(alias="from")
+    to: str
+    from_columns: list[str] = []
+    to_columns: list[str] = []
+
+
+class SemanticPreviewModel(BaseModel):
+    name: str
+    description: str | None = None
+    selected: bool = True
+    datasets: list[SemanticPreviewDataset] = []
+    metrics: list[SemanticPreviewMetric] = []
+    relationships: list[SemanticPreviewRelationship] = []
+    glossary: list[str] = []
+    excluded: dict[str, list[str]] = {}
+    removed: dict[str, list[str]] = {}
+
+
+class SemanticSourcePreview(BaseModel):
+    models: list[SemanticPreviewModel] = []
+    unreadable_documents: int = 0
+    include_models: list[str] | None = None
+    exclude_models: list[str] = []
+    exclude_objects: dict[str, dict[str, list[str]]] = {}
+    sync_interval_hours: int
 
 
 class SemanticSourceSummary(BaseModel):
@@ -282,6 +348,7 @@ class SemanticSourceProjectionReport(BaseModel):
     name_collisions: int = 0
     skipped: list[dict] = []
     warehouse_only: list[dict] = []
+    definition_only: list[dict] = []
 
 
 class SemanticSourceSyncReport(BaseModel):
@@ -295,6 +362,8 @@ class SemanticSourceSyncReport(BaseModel):
     projection: SemanticSourceProjectionReport | None = None
     detached_excluded: bool = False
     prune_skipped: str | None = None
+    models_skipped: list[str] = []
+    models_detached: int = 0
 
 
 _VALID_KINDS = ("git", "upload", "connection")
@@ -761,7 +830,7 @@ def grant_semantic_drafter_access(body: DrafterAccessRequest, user: dict = Depen
     try:
         result = grant_drafter_access(table_ids, assigned_by=user.get("email"))
     except DrafterGroupNotExclusive as exc:
-        raise HTTPException(status_code=409, detail={"code": "drafter_group_not_exclusive", "message": str(exc)})
+        raise HTTPException(status_code=409, detail={"code": "drafter_group_not_exclusive", "message": str(exc)}) from exc
     log_safe(
         user_id=user.get("id"),
         action="semantic_drafter.access_grant",
@@ -842,6 +911,9 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     were left over after this tick's batch. ``unreadable`` counts uncovered
     tables the semantic-drafter identity cannot read: they are never drafted,
     since every ``schema``/``query`` call of such a session is refused.
+    On a process with no chat manager the sweep returns before selecting
+    any table, so every counter, ``remaining`` and ``unreadable`` included,
+    is 0.
 
     A3 PG-first ratchet: the dedup flag this sweep relies on
     (``table_registry.mark_semantic_draft_pending`` /
@@ -858,21 +930,23 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
     from app.chat.headless import run_one_shot
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+    from src.audit_helpers import log_safe
     from src.rbac import can_access_table
     from src.repositories import authoring_suggestions_repo, table_registry_repo
     from src.semantic_autodraft import build_trigger_prompt, draftable
     from src.semantic_coverage import tables_without_semantic_coverage
 
-    drafter = ensure_semantic_drafter_user()
-    uncovered = draftable(tables_without_semantic_coverage())
-    readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
-    unreadable = len(uncovered) - len(readable)
-    candidates = _sweep_candidates(readable)
+    def _log_sweep(result: dict) -> None:
+        log_safe(
+            user_id=user.get("id"),
+            client_kind=client_kind_from_user(user),
+            action="semantic_auto_draft_sweep",
+            resource="job:semantic-auto-draft-sweep",
+            params=result,
+        )
 
     manager = get_current_chat_manager()
     if manager is None:
-        # Chat disabled instance-wide — nothing this tick can do. Leave
-        # every candidate untouched (no pending stamp) for a later tick.
         result = {
             "triggered": 0,
             "applied": 0,
@@ -880,17 +954,19 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             "timed_out": 0,
             "skipped_cap": 0,
             "errored": 0,
-            "remaining": len(candidates),
-            "unreadable": unreadable,
+            "remaining": 0,
+            "unreadable": 0,
         }
-        audit_repo().log(
-            user_id=user.get("id"),
-            client_kind=client_kind_from_user(user),
-            action="semantic_auto_draft_sweep",
-            resource="job:semantic-auto-draft-sweep",
-            params=result,
-        )
+        await run_in_threadpool(_log_sweep, result)
         return result
+
+    def _select_candidates() -> tuple[list[dict], int]:
+        drafter = ensure_semantic_drafter_user()
+        uncovered = draftable(tables_without_semantic_coverage())
+        readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
+        return _sweep_candidates(readable), len(uncovered) - len(readable)
+
+    candidates, unreadable = await run_in_threadpool(_select_candidates)
 
     batch = candidates[:_SWEEP_BATCH_SIZE]
     remaining = len(candidates) - len(batch)
@@ -908,6 +984,14 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             )
         )
 
+    async def _clear_pending(table_id: str) -> None:
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(registry.clear_semantic_draft_pending, table_id)
+
+    def _stamp_and_count(table_id: str) -> int:
+        registry.mark_semantic_draft_pending(table_id)
+        return _pending_count()
+
     triggered = 0
     applied = 0
     no_apply_call = 0
@@ -916,8 +1000,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     errored = 0
 
     for table in batch:
-        registry.mark_semantic_draft_pending(table["id"])
-        before = _pending_count()
+        before = await run_in_threadpool(_stamp_and_count, table["id"])
         try:
             outcome = await run_one_shot(
                 manager,
@@ -937,7 +1020,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             # without an admin clearing the flag by hand. Clear it here so
             # the table simply falls back into the pool for a later tick
             # once the cap has room.
-            registry.clear_semantic_draft_pending(table["id"])
+            await _clear_pending(table["id"])
             skipped_cap += 1
             continue
         except Exception:
@@ -956,11 +1039,11 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
                 "clearing its pending flag so a later tick can retry it",
                 table["id"],
             )
-            registry.clear_semantic_draft_pending(table["id"])
+            await _clear_pending(table["id"])
             errored += 1
             continue
         triggered += 1
-        if _pending_count() > before:
+        if await run_in_threadpool(_pending_count) > before:
             # Filing happens mid-turn, so this is checked before the timeout
             # branch: a session can land its suggestion and STILL have its
             # wait time out afterwards. Either way an admin resolution is
@@ -1005,13 +1088,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
         "remaining": remaining,
         "unreadable": unreadable,
     }
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action="semantic_auto_draft_sweep",
-        resource="job:semantic-auto-draft-sweep",
-        params=result,
-    )
+    await run_in_threadpool(_log_sweep, result)
     return result
 
 
@@ -1351,6 +1428,19 @@ async def delete_semantic_model(model_id: str, user: dict = Depends(require_admi
 # ---------------------------------------------------------------------------
 
 
+def _settings_from(body: BaseModel) -> dict:
+    return {key: getattr(body, key) for key in SETTING_KEYS if key in body.model_fields_set}
+
+
+def _with_settings(config: dict | None, settings: dict, *, keep_from: dict | None = None) -> dict:
+    carried = {key: value for key, value in (keep_from or {}).items() if key in SETTING_KEYS}
+    inline = {key: value for key, value in (config or {}).items() if key in SETTING_KEYS}
+    try:
+        return apply_settings(adapter_config(config), {**carried, **inline, **settings})
+    except ModelSettingsError as exc:
+        raise HTTPException(status_code=400, detail={"code": "invalid_model_settings", "message": str(exc)}) from exc
+
+
 def _annotated(sources: list[dict]) -> list[dict]:
     """Source rows as the API publishes them: the repository row plus the two
     derived fields every surface shows beside its sync status (#1707).
@@ -1404,13 +1494,14 @@ async def create_semantic_source(body: SemanticSourceCreate, user: dict = Depend
     _assert_git_config_is_safe(body.kind, body.config)
     from uuid import uuid4
 
+    config = _with_settings(body.config, _settings_from(body))
     source_id = f"ss_{uuid4().hex[:12]}"
     created = semantic_source_repo().create(
         id=source_id,
         kind=body.kind,
         name=body.name.strip(),
         adapter=body.adapter,
-        config=body.config,
+        config=config,
         enabled=body.enabled,
     )
     # Same shape as the list row — a caller that renders the POST response
@@ -1436,14 +1527,18 @@ async def update_semantic_source(source_id: str, body: SemanticSourceUpdate, use
     existing = repo.get(source_id)
     if existing is None:
         raise HTTPException(status_code=404, detail=f"Semantic source '{source_id}' not found")
-    fields = body.model_dump(exclude_unset=True)
-    if not fields:
+    settings = _settings_from(body)
+    fields = {key: value for key, value in body.model_dump(exclude_unset=True).items() if key not in SETTING_KEYS}
+    if not fields and not settings:
         return _annotated([repo.get(source_id)])[0]
     if fields.get("adapter") is not None:
         _assert_known_adapter(fields["adapter"])
     _assert_no_provenance_override(fields.get("config"))
     if fields.get("config") is not None:
         _assert_git_config_is_safe(existing.get("kind") or "", fields["config"])
+        fields["config"] = _with_settings(fields["config"], settings, keep_from=existing.get("config"))
+    elif settings:
+        fields["config"] = _with_settings(existing.get("config"), settings)
     host_changed = (
         fields.get("config") is not None
         and existing.get("kind") == "git"
@@ -1582,13 +1677,65 @@ async def sync_semantic_source(source_id: str, user: dict = Depends(require_admi
 
     from dataclasses import asdict
 
+    from src.semantic.adapters import AdapterFeatureDisabled
     from src.semantic.transports import import_source
 
     try:
-        report = import_source(source_id)
+        report = await run_in_threadpool(import_source, source_id)
+    except AdapterFeatureDisabled as exc:
+        raise HTTPException(status_code=409, detail={"error": "feature_disabled", "hint": str(exc)}) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"sync failed: {exc}") from exc
     return asdict(report)
+
+
+@router.post("/api/admin/semantic-sources/preview", response_model=SemanticSourcePreview)
+def preview_semantic_source(body: SemanticSourcePreviewRequest, user: dict = Depends(require_admin)):
+    from src.semantic.adapters import AdapterFeatureDisabled
+    from src.semantic.transports import load_documents
+
+    settings = _settings_from(body)
+    if body.source_id:
+        row = semantic_source_repo().get(body.source_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"Semantic source '{body.source_id}' not found")
+        config = _with_settings(row.get("config"), settings)
+        source = {**row, "config": config}
+    else:
+        kind = (body.kind or "").strip()
+        if kind not in _VALID_KINDS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"give source_id, or kind as one of {', '.join(_VALID_KINDS)}",
+            )
+        adapter = body.adapter or "native"
+        _assert_known_adapter(adapter)
+        _assert_no_provenance_override(body.config)
+        _assert_git_config_is_safe(kind, body.config)
+        config = _with_settings(body.config, settings)
+        source = {"id": "", "kind": kind, "adapter": adapter, "config": config}
+
+    try:
+        documents = load_documents(source)
+    except AdapterFeatureDisabled as exc:
+        raise HTTPException(status_code=409, detail={"error": "feature_disabled", "hint": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"preview failed: {exc}") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"preview failed: {exc}") from exc
+
+    flt = model_filter(config)
+    described = [describe_document(text, flt) for text in documents]
+    models = [entry for entries in described for entry in entries if entry.get("valid") and entry.get("name")]
+    unreadable = sum(1 for entries in described if not any(e.get("valid") and e.get("name") for e in entries))
+    return {
+        "models": models,
+        "unreadable_documents": unreadable,
+        "include_models": config.get("include_models"),
+        "exclude_models": config.get("exclude_models") or [],
+        "exclude_objects": config.get("exclude_objects") or {},
+        "sync_interval_hours": sync_interval_hours(config),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1694,7 +1841,7 @@ async def get_semantic_model_overview(
     try:
         return build_semantic_model_overview(slug, tab=tab, q=q, model_id=model_id, user=user, conn=conn)
     except SemanticModelNotFound as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
 
 @router.get("/api/semantic-layer/overview", response_model=SemanticLayerList)

@@ -24,8 +24,6 @@ throughout — substitute your own hosts, ids, and channel.
   credential in that server, expose only draft-creating tools). Same for any
   Slack read/write tools you want the agent to have beyond the surface's
   own reply path.
-- `chat.bootstrap_marketplace` left ON (the default) if the agent should
-  load marketplace skills (e.g. a house style guide) in its sandbox.
 
 ## 1. Register the tool servers
 
@@ -78,7 +76,7 @@ agnes agent scope set release-notes \
 ```
 
 - `--connection` rows narrow which MCP sources the agent may reach.
-- `--plugin` rows attach skills (requires `chat.bootstrap_marketplace`).
+- `--plugin` rows attach skills.
 - `--slack-channel` is the **routing** item: @mentions in that channel now run
   this agent — the session carries its persona, scope, and budget; the first
   turn is prefixed with a `[slack context: channel=… thread_ts=… message_ts=…

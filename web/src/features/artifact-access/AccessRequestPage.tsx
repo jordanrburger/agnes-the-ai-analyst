@@ -1,45 +1,25 @@
 import { AppLink } from '../../patterns/AppLink'
-import { setSubmitError, useAppForm } from '@keboola/design'
+import { Button, setSubmitError, useAppForm } from '@keboola/design'
+import { Lock } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
-import { FactList, formatAbsolute, Note, Timestamp } from '../../patterns'
-import { PageHeader } from '../../patterns/PageHeader'
-import { SectionCard } from '../../patterns/SectionCard'
+import {
+  FactList,
+  LoadFailed,
+  PersonAvatar,
+  Timestamp,
+  ViewerPage,
+  type Fact,
+} from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { artifactAccessApi, KEYS } from './api'
+import { CUT_LINK_HINT } from './cutLink'
 
 type AccessContext = components['schemas']['AccessRequestContext']
-
-export function RequestContext({ context }: { context: AccessContext }) {
-  const owner = context.owner_name ?? null
-  const goesTo =
-    context.recipient === 'admins'
-      ? 'Instance administrators'
-      : owner
-        ? `${owner} (the owner)`
-        : 'The artifact owner'
-  return (
-    <>
-      <FactList
-        label="About this artifact"
-        facts={[
-          { label: 'Owner', value: owner ?? 'Name unavailable' },
-          { label: 'Your request goes to', value: goesTo },
-          { label: 'Last updated', value: <Timestamp value={context.updated_at ?? null} /> },
-        ]}
-      />
-      {context.recipient === 'admins' && (
-        <Note tone="neutral">
-          The owner cannot take requests, so administrators review it. They are not notified
-          automatically.
-        </Note>
-      )}
-    </>
-  )
-}
+type Mine = components['schemas']['AccessRequestMine']
 
 export const MESSAGE_MAX = 1000
 
@@ -64,10 +44,6 @@ export function claimReaderRedirect(
     return true
   }
   return true
-}
-
-export function requestedOn(iso: string): string {
-  return formatAbsolute(iso, { dateOnly: true })
 }
 
 export function submitMessage(error: unknown): string {
@@ -116,9 +92,10 @@ function RequestForm({
             <field.TextareaField
               label={
                 recipient === 'admins'
-                  ? 'Message to the administrators (optional)'
+                  ? 'Message to your admins (optional)'
                   : 'Message to the owner (optional)'
               }
+              minRows={3}
               maxLength={MESSAGE_MAX}
               help={
                 <form.Subscribe selector={(state) => state.values.message.length}>
@@ -132,11 +109,11 @@ function RequestForm({
             />
           )}
         </form.AppField>
-        <p>
-          Your name, email and message will be visible to the owner and instance administrators.
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          Your name, email and message will be visible to the owner and your admins.
         </p>
         <form.SubmitErrorAlert />
-        <div className="form-page__actions">
+        <div className="tw:flex tw:flex-wrap tw:gap-2">
           <form.SubmitButton form={formId}>Request access</form.SubmitButton>
         </div>
       </form.FormBody>
@@ -144,13 +121,154 @@ function RequestForm({
   )
 }
 
+const ARTIFACTS_HREF = '/artifacts'
+
+function BackToArtifacts() {
+  return (
+    <Button asChild variant="secondary">
+      <AppLink href={ARTIFACTS_HREF}>Back to Artifacts</AppLink>
+    </Button>
+  )
+}
+
+function who(context: AccessContext | null): string {
+  if (context?.recipient === 'admins') return 'Your admins'
+  return context?.owner_name ?? 'The owner'
+}
+
+function Recipient({ context }: { context: AccessContext | null }) {
+  return (
+    <span className="tw:inline-flex tw:items-center tw:gap-2">
+      {context?.recipient === 'owner' && context.owner_name && (
+        <PersonAvatar aria-hidden user={{ name: context.owner_name }} size={20} />
+      )}
+      {context?.recipient === 'owner' && context.owner_name
+        ? `${context.owner_name}, the owner`
+        : who(context)}
+    </span>
+  )
+}
+
+function RequestCard({ facts }: { facts: Fact[] }) {
+  return (
+    <div className="tw:bg-muted tw:px-4 tw:py-3" style={{ borderRadius: 'var(--ds-radius-card)' }}>
+      <FactList label="Your request" facts={facts} />
+    </div>
+  )
+}
+
+function Gate({
+  title,
+  lead,
+  children,
+}: {
+  title: ReactNode
+  lead: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div className="tw:overflow-y-auto">
+      <div className="tw:mx-auto tw:grid tw:max-w-xl tw:gap-4 tw:px-6 tw:py-16">
+        <span className="tw:flex tw:size-12 tw:items-center tw:justify-center tw:rounded-xl tw:bg-muted tw:text-muted-foreground">
+          <Lock aria-hidden size={20} />
+        </span>
+        <h2 className="tw:m-0 tw:text-2xl tw:leading-8 tw:font-semibold tw:text-foreground">
+          {title}
+        </h2>
+        <p className="tw:m-0 tw:text-muted-foreground">{lead}</p>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function AccessGate({
+  data,
+  context,
+  share,
+  client,
+  email,
+  brand,
+  onSent,
+}: {
+  data: Mine
+  context: AccessContext | null
+  share: string
+  client: ApiClient
+  email: string
+  brand: string
+  onSent: () => Promise<unknown>
+}) {
+  const signedIn = (
+    <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+      Signed in as {email}. <AppLink href="/auth/logout">Switch account</AppLink>
+    </p>
+  )
+  const nextStep = `${who(context)} gets your request. You’ll hear back in Inbox.`
+  const goesTo: Fact = { label: 'Goes to', value: <Recipient context={context} /> }
+  if (data.state === 'pending')
+    return (
+      <Gate title="Request sent" lead={nextStep}>
+        <RequestCard
+          facts={[
+            ...(data.request
+              ? [{ label: 'Sent', value: <Timestamp value={data.request.created_at} /> }]
+              : []),
+            goesTo,
+          ]}
+        />
+        <div className="tw:flex tw:flex-wrap tw:gap-2">
+          <BackToArtifacts />
+        </div>
+        {signedIn}
+      </Gate>
+    )
+  if (data.state === 'declined')
+    return (
+      <Gate title="Your request was declined" lead="You can ask again in a few days.">
+        <div className="tw:flex tw:flex-wrap tw:gap-2">
+          <BackToArtifacts />
+        </div>
+        {signedIn}
+      </Gate>
+    )
+  return (
+    <Gate title="You need access to this artifact" lead={nextStep}>
+      <RequestCard
+        facts={[
+          { label: 'Access', value: 'Reader' },
+          goesTo,
+          ...(context?.updated_at
+            ? [{ label: 'Last updated', value: <Timestamp value={context.updated_at} /> }]
+            : []),
+        ]}
+      />
+      {context && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          {context.recipient === 'admins'
+            ? `The owner can’t take requests, so ${brand} sends it to your admins instead.`
+            : `If the owner has left, ${brand} sends it to your admins instead.`}
+        </p>
+      )}
+      <RequestForm
+        share={share}
+        api={client}
+        recipient={context?.recipient ?? null}
+        onSent={onSent}
+      />
+      {signedIn}
+    </Gate>
+  )
+}
+
 export interface AccessRequestPageProps {
   client: ApiClient
   share: string
   email: string
+  brand: string
 }
 
-export function AccessRequestPage({ client, share, email }: AccessRequestPageProps) {
+export function AccessRequestPage({ client, share, email, brand }: AccessRequestPageProps) {
   const queryClient = useQueryClient()
   const key = KEYS.mine(share)
   const query = useQuery({
@@ -174,52 +292,56 @@ export function AccessRequestPage({ client, share, email }: AccessRequestPagePro
         size="page"
         titleAs="h1"
         title="Request access"
-        message="This page could not be found."
+        message={
+          share === ''
+            ? 'This page could not be found.'
+            : `This page could not be found. ${CUT_LINK_HINT}`
+        }
       />
     )
   }
   if (query.isPending || (readerUrl && !looped)) {
     return <StateView state="loading" message="Loading…" />
   }
-  if (query.isError || query.data.state === 'has_access') {
+  if (query.isError) return <LoadFailed what="this page" query={query} size="page" />
+  if (query.data.state === 'has_access') {
     return (
       <StateView
-        state="failed"
+        state="blocked"
         size="page"
         titleAs="h1"
         title="Request access"
-        message="Could not load this page. Try again."
+        message="You already have access, but opening the artifact brought you back here. Open it again from its link in a minute."
       />
     )
   }
 
   const data = query.data
   const context = data.context ?? null
+  const onSent = () => queryClient.invalidateQueries({ queryKey: key })
   return (
-    <div className="artifact-access">
-      <PageHeader
-        title="You need access to this artifact."
-        subtitle={
-          <>
-            Signed in as {email}. <AppLink href="/auth/logout">Switch account</AppLink>
-          </>
-        }
-      />
-      <SectionCard id="request" title="Request access">
-        {context && <RequestContext context={context} />}
-        {data.state === 'pending' && (
-          <p>Request sent{data.request ? ` on ${requestedOn(data.request.created_at)}` : ''}.</p>
-        )}
-        {data.state === 'declined' && <p>Your request was declined.</p>}
-        {data.state === 'form' && (
-          <RequestForm
-            share={share}
-            api={client}
-            recipient={context?.recipient ?? null}
-            onSent={() => queryClient.invalidateQueries({ queryKey: key })}
-          />
-        )}
-      </SectionCard>
-    </div>
+    <ViewerPage
+      query={{ data, isPending: false, isError: false }}
+      bar={() => ({
+        back: { href: ARTIFACTS_HREF, label: 'Back to Artifacts' },
+        lead: <Lock aria-hidden size={16} />,
+        title: 'Request access',
+      })}
+      canvas={() => (
+        <AccessGate
+          data={data}
+          context={context}
+          share={share}
+          client={client}
+          email={email}
+          brand={brand}
+          onSent={onSent}
+        />
+      )}
+      panel={null}
+      onPanelChange={() => undefined}
+      loading="Loading…"
+      notFound={null}
+    />
   )
 }

@@ -19,14 +19,15 @@ import {
   keepForChat,
   readyAttachment,
   safeUploadName,
+  thumbnailable,
   type Attachment,
   type TakenAttachments,
   type UploadKind,
   type UploadRow,
 } from './attachments'
 import { requestErrorCopy } from './errorCopy'
+import { thumbHref } from './sessionFiles'
 import type { SignInExtras } from './signIn'
-import { pollDelay } from './uploadConversion'
 import { uploadsApi, type TableRequest, type UploadResult } from './uploadsApi'
 
 export interface ComposerAttachmentsOptions {
@@ -36,13 +37,7 @@ export interface ComposerAttachmentsOptions {
   recovered: SignInExtras
   ensureChat: () => Promise<string>
   currentChatId: () => string | null
-  coDrive?: boolean
 }
-
-const MAX_CONVERSION_POLLS = 60
-
-export const CO_DRIVE_ATTACHMENTS_COPY =
-  "Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace."
 
 export type AttachExistingOutcome = 'attached' | 'elsewhere' | 'full'
 
@@ -57,7 +52,6 @@ export const useComposerAttachments = ({
   recovered,
   ensureChat,
   currentChatId,
-  coDrive = false,
 }: ComposerAttachmentsOptions) => {
   const uploads = useMemo(() => uploadsApi(api), [api])
   const seq = useRef(0)
@@ -76,8 +70,6 @@ export const useComposerAttachments = ({
   const [artifacts, setArtifacts] = useState<StagedArtifact[]>(boot.artifacts)
   const itemsRef = useRef(items)
   const artifactsRef = useRef(artifacts)
-  const polls = useRef(0)
-  const [retry, setRetry] = useState(0)
 
   const commitItems = useCallback((next: Attachment[]) => {
     itemsRef.current = next
@@ -106,31 +98,6 @@ export const useComposerAttachments = ({
     commitItems(kept)
     toast.warning('Attachments from the previous conversation were left behind.')
   }, [chatId, commitItems])
-
-  const pending = items.some((item) => item.conversion === 'pending' && item.uploadId)
-  useEffect(() => {
-    if (!pending) {
-      polls.current = 0
-      return
-    }
-    if (polls.current >= MAX_CONVERSION_POLLS) return
-    const timer = setTimeout(() => {
-      polls.current += 1
-      uploads.list().then(
-        (rows) => {
-          const byId = new Map(rows.map((row) => [row.id, row.conversion ?? null]))
-          commitItems(
-            itemsRef.current.map((item) => {
-              const next = item.uploadId ? byId.get(item.uploadId) : null
-              return next && next !== item.conversion ? { ...item, conversion: next } : item
-            }),
-          )
-        },
-        () => setRetry((count) => count + 1),
-      )
-    }, pollDelay(polls.current))
-    return () => clearTimeout(timer)
-  }, [pending, items, retry, uploads, commitItems])
 
   const failure = useCallback(
     (error: unknown, name: string) => {
@@ -176,15 +143,8 @@ export const useComposerAttachments = ({
     [ensureChat, uploads, patch, failure],
   )
 
-  const refuseIfCoDrive = useCallback(() => {
-    if (!coDrive) return false
-    toast.error(CO_DRIVE_ATTACHMENTS_COPY, { timeout: 6000 })
-    return true
-  }, [coDrive])
-
   const addFiles = useCallback(
     (files: readonly File[]): number => {
-      if (refuseIfCoDrive()) return 0
       const now = new Date()
       let added = 0
       for (const file of files) {
@@ -206,7 +166,6 @@ export const useComposerAttachments = ({
           error: null,
           uploadId: null,
           uploadChatId: null,
-          conversion: null,
           deliveryWarning: null,
           previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
           settled: null,
@@ -219,7 +178,7 @@ export const useComposerAttachments = ({
       }
       return added
     },
-    [refuseIfCoDrive, commitItems, nextId, patch, upload],
+    [commitItems, nextId, patch, upload],
   )
 
   const refuseIfFull = useCallback(() => {
@@ -231,7 +190,7 @@ export const useComposerAttachments = ({
 
   const uploadFromDialog = useCallback(
     async (file: File, kind: UploadKind, table?: TableRequest): Promise<UploadResult | null> => {
-      if (refuseIfCoDrive() || refuseIfFull()) return null
+      if (refuseIfFull()) return null
       const chat = await ensureChat()
       seq.current += 1
       const uploadName = safeUploadName(file.name, file.type, new Date(), seq.current)
@@ -251,12 +210,12 @@ export const useComposerAttachments = ({
       ])
       return result
     },
-    [refuseIfCoDrive, refuseIfFull, ensureChat, uploads, commitItems, nextId],
+    [refuseIfFull, ensureChat, uploads, commitItems, nextId],
   )
 
   const attachExisting = useCallback(
     async (row: UploadRow): Promise<AttachExistingOutcome> => {
-      if (refuseIfCoDrive() || refuseIfFull()) return 'full'
+      if (refuseIfFull()) return 'full'
       const chat = await ensureChat()
       const result = await uploads.attach(row.id, chat)
       if (currentChatId() !== chat) {
@@ -272,15 +231,17 @@ export const useComposerAttachments = ({
           kind: kindFor(result.filename, ''),
           uploadId: result.id,
           uploadChatId: chat,
-          conversion: row.conversion ?? null,
           deliveryWarning: result.delivery_warning ?? null,
+          previewUrl: thumbnailable(result.filename)
+            ? thumbHref(chat, `uploads/${result.filename}`)
+            : null,
         }),
         ...itemsRef.current.filter((item) => item.id !== `att-existing-${result.id}`),
       ])
       toast.success(`${result.filename} is ready to use in this conversation.`)
       return 'attached'
     },
-    [refuseIfCoDrive, refuseIfFull, ensureChat, uploads, currentChatId, commitItems],
+    [refuseIfFull, ensureChat, uploads, currentChatId, commitItems],
   )
 
   const stage = useCallback(
@@ -376,7 +337,6 @@ export const useComposerAttachments = ({
     restore,
     discard,
     refuseIfFull,
-    refuseIfCoDrive,
   }
 }
 

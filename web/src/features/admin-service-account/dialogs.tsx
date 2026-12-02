@@ -14,6 +14,7 @@ import { ApiError } from '../../api/errors'
 import {
   ConfirmAction,
   CopyValue,
+  Note,
   ResourceChip,
   ResourceGroup,
   ResultDialog,
@@ -27,6 +28,7 @@ import type { AdminGroup, CreatedToken, ServiceAccount, TokenKind } from '../adm
 import { JOB_RIGHT_WORDS, accountName, activeTokens, boundAppHref, scopeWords } from './sections'
 import {
   READ_DATA_SCOPE,
+  type SiteRegistrarConnection,
   type AccountChange,
   type AccountBoundApp,
   type MintRequest,
@@ -142,19 +144,29 @@ const JOB_RIGHTS: { scope: string; label: string; description: string }[] = [
     description:
       'Tell every admin in their inbox when a job of the app hits a problem it cannot fix.',
   },
+  {
+    scope: 'write:access-policies',
+    label: JOB_RIGHT_WORDS['write:access-policies'],
+    description:
+      'Replace the access policy of the tables an admin allowed it to write, with the same checks as an admin edit.',
+  },
 ]
 
 function JobRightsField({
   value,
   onChange,
+  policyWritesEnabled,
 }: {
   value: string[]
   onChange: (value: string[]) => void
+  policyWritesEnabled: boolean
 }) {
   return (
     <FormGroup>
       <Label>Job rights</Label>
-      {JOB_RIGHTS.map((right) => (
+      {JOB_RIGHTS.filter(
+        (right) => policyWritesEnabled || right.scope !== 'write:access-policies',
+      ).map((right) => (
         <Checkbox
           key={right.scope}
           checked={value.includes(right.scope)}
@@ -213,6 +225,7 @@ export function CreateServiceAccountDialog({
   error,
   accountsV2,
   jobsEnabled = false,
+  policyWritesEnabled = false,
   groups,
   onCancel,
   onSubmit,
@@ -222,6 +235,7 @@ export function CreateServiceAccountDialog({
   error: string | null
   accountsV2: boolean
   jobsEnabled?: boolean
+  policyWritesEnabled?: boolean
   groups: GroupsState
   onCancel: () => void
   onSubmit: (body: NewServiceAccount) => void
@@ -317,7 +331,13 @@ export function CreateServiceAccountDialog({
           </Checkbox>
         </>
       )}
-      {jobsEnabled && <JobRightsField value={jobRights} onChange={setJobRights} />}
+      {jobsEnabled && (
+        <JobRightsField
+          value={jobRights}
+          onChange={setJobRights}
+          policyWritesEnabled={policyWritesEnabled}
+        />
+      )}
       <ErrorLine message={error} />
     </FormDialog>
   )
@@ -327,6 +347,7 @@ export function EditDialog({
   account,
   open,
   jobsEnabled = false,
+  policyWritesEnabled = false,
   groups,
   busy,
   error,
@@ -336,6 +357,7 @@ export function EditDialog({
   account: ServiceAccountDetail
   open: boolean
   jobsEnabled?: boolean
+  policyWritesEnabled?: boolean
   groups: GroupsState
   busy: boolean
   error: string | null
@@ -379,20 +401,194 @@ export function EditDialog({
         unowned={!picked && !account.owner_group_id}
         onChange={(next) => setPicked({ owner: next })}
       />
-      {jobsEnabled && <JobRightsField value={jobRights} onChange={setJobRights} />}
+      {jobsEnabled && (
+        <JobRightsField
+          value={jobRights}
+          onChange={setJobRights}
+          policyWritesEnabled={policyWritesEnabled}
+        />
+      )}
       <ErrorLine message={error} />
     </FormDialog>
   )
 }
 
-function kindItems(accountsV2: boolean) {
+export interface SiteRegistrarChoice {
+  connections: SiteRegistrarConnection[] | undefined
+  failed: boolean
+  retry: () => unknown
+}
+
+export function useSiteRegistrarChoice(
+  load: (service_account_id: string) => Promise<SiteRegistrarConnection[]>,
+  service_account_id: string | null,
+  enabled: boolean,
+): SiteRegistrarChoice | undefined {
+  const query = useQuery({
+    queryKey: ['service-accounts', 'site-registrar-connections', service_account_id],
+    queryFn: () => load(service_account_id as string),
+    enabled: enabled && service_account_id !== null,
+  })
+  if (!enabled) return undefined
+  return { connections: query.data, failed: query.isError, retry: query.refetch }
+}
+
+export interface DirectorySourceChoice {
+  sources: string[] | undefined
+  failed: boolean
+}
+
+export function useDirectorySourceChoice(
+  load: () => Promise<string[]>,
+  open: boolean,
+  enabled: boolean,
+): DirectorySourceChoice | undefined {
+  const query = useQuery({
+    queryKey: ['service-accounts', 'directory-sources'],
+    queryFn: load,
+    enabled: enabled && open,
+    retry: false,
+  })
+  if (!enabled) return undefined
+  return { sources: query.data, failed: query.isError }
+}
+
+const DIRECTORY_SOURCE_MAX = 64
+
+function directorySourceProblem(source: string): string | null {
+  if (!source) return 'Pick the directory source the job refreshes, or type a new one.'
+  if (source.length > DIRECTORY_SOURCE_MAX || source.includes('/'))
+    return `A source name has 1 to ${DIRECTORY_SOURCE_MAX} characters and no slash.`
+  if (source === 'admin' || source.startsWith('sync:'))
+    return 'Agnes keeps “admin” and names starting with “sync:” for itself.'
+  return null
+}
+
+function kindItems(accountsV2: boolean, siteRegistration: boolean, directoryImport: boolean) {
   return [
     { value: 'general', label: accountsV2 ? 'General' : 'General (expires in 90 days)' },
     {
       value: 'telemetry',
       label: 'Session telemetry (never expires; can only send Claude Code and Codex sessions)',
     },
+    ...(siteRegistration
+      ? [
+          {
+            value: 'sharepoint_sites',
+            label: 'SharePoint site registration',
+          },
+        ]
+      : []),
+    ...(directoryImport ? [{ value: 'directory_import', label: 'Directory import' }] : []),
   ]
+}
+
+function DirectorySourceField({
+  choice,
+  value,
+  onChange,
+  problem,
+}: {
+  choice: DirectorySourceChoice
+  value: string
+  onChange: (source: string) => void
+  problem: string | null
+}) {
+  const sources = choice.sources ?? []
+  return (
+    <FormGroup state={problem ? 'error' : undefined}>
+      <Label htmlFor="mint-source">Directory source</Label>
+      <Combobox<string>
+        id="mint-source"
+        items={sources}
+        value={value || null}
+        isLoading={choice.sources === undefined && !choice.failed}
+        state={problem ? 'error' : 'default'}
+        allowCreate
+        canCreate={(query) => query.trim() !== '' && !sources.includes(query.trim())}
+        queryToCreateLabel={(query) => `New source “${query.trim()}”`}
+        queryToCreateValue={(query) => query.trim()}
+        filter={(option, query) => matchesAllTerms(option, query)}
+        itemToStringLabel={(option) => option}
+        empty="No imported source matches. Type its name to use a new one."
+        onValueChange={(next) => onChange(next ?? '')}
+      />
+      <FormGroup.Help>
+        {choice.failed
+          ? 'Couldn’t load the directory’s sources. Type the name the job imports under.'
+          : 'The token replaces the people and absences of this one source and can do nothing else. A new name becomes a source with its first import.'}
+      </FormGroup.Help>
+      {problem && <FormGroup.Error>{problem}</FormGroup.Error>}
+    </FormGroup>
+  )
+}
+
+function SiteConnectionField({
+  choice,
+  accountId,
+  value,
+  onChange,
+  missing,
+}: {
+  choice: SiteRegistrarChoice
+  accountId: string
+  value: string
+  onChange: (id: string) => void
+  missing: boolean
+}) {
+  if (choice.failed)
+    return (
+      <StateView
+        state="failed"
+        message="Couldn’t load the SharePoint connections."
+        action={
+          <Button variant="secondary" onClick={() => choice.retry()}>
+            Try again
+          </Button>
+        }
+      />
+    )
+  if (choice.connections === undefined)
+    return <StateView state="loading" message="Loading SharePoint connections" />
+  if (choice.connections.length === 0)
+    return (
+      <>
+        <Note
+          tone={missing ? 'warn' : 'neutral'}
+          heading={
+            missing
+              ? 'Name this account on a connection before minting'
+              : 'No SharePoint connection names this account yet'
+          }
+        >
+          Name it as a site registrar on the SharePoint connection, with the groups that read each
+          new site. The command replaces the connection’s current registrars and groups, so list any
+          it already has too.
+        </Note>
+        <CopyValue
+          label="Command"
+          value={`agnes admin sharepoint site registration <connection-id> --service-account ${accountId} --group <group-id>`}
+        />
+      </>
+    )
+  return (
+    <FormGroup state={missing ? 'error' : undefined}>
+      <Label htmlFor="mint-connection">SharePoint connection</Label>
+      <Select
+        id="mint-connection"
+        items={choice.connections.map((connection) => ({
+          value: connection.id,
+          label: connection.name,
+        }))}
+        value={value}
+        onValueChange={(next) => onChange(String(next))}
+      />
+      <FormGroup.Help>
+        The token adds, removes and lists this connection’s sites and can do nothing else.
+      </FormGroup.Help>
+      {missing && <FormGroup.Error>Pick the connection the token is for.</FormGroup.Error>}
+    </FormGroup>
+  )
 }
 
 export function telemetrySetup(origin: string, token: string): string {
@@ -423,6 +619,8 @@ export function MintTokenDialog({
   error,
   minted,
   accountsV2,
+  siteRegistration,
+  directorySources,
   onCancel,
   onSubmit,
 }: {
@@ -431,6 +629,8 @@ export function MintTokenDialog({
   error: string | null
   minted: { token: CreatedToken; kind: TokenKind } | null
   accountsV2: boolean
+  siteRegistration?: SiteRegistrarChoice
+  directorySources?: DirectorySourceChoice
   onCancel: () => void
   onSubmit: (request: MintRequest) => void
 }) {
@@ -440,6 +640,8 @@ export function MintTokenDialog({
   const [kind, setKind] = useState<TokenKind>('general')
   const [days, setDays] = useState('')
   const [readOnly, setReadOnly] = useState(true)
+  const [connectionId, setConnectionId] = useState('')
+  const [source, setSource] = useState('')
   const [tried, setTried] = useState(false)
   useEffect(() => {
     if (accountId) {
@@ -447,6 +649,8 @@ export function MintTokenDialog({
       setKind('general')
       setDays('')
       setReadOnly(true)
+      setConnectionId('')
+      setSource('')
       setTried(false)
     }
   }, [accountId])
@@ -476,12 +680,26 @@ export function MintTokenDialog({
       </ResultDialog>
     )
   }
+  const forSites = kind === 'sharepoint_sites'
+  const forDirectory = kind === 'directory_import'
   const scoped = accountsV2 && kind === 'general'
-  const lifetime = scoped ? parseDays(days) : { days: null }
-  const nameMissing = tried && !name.trim()
+  const lifetime = scoped || forSites || forDirectory ? parseDays(days) : { days: null }
+  const nameMissing = tried && !forSites && !name.trim()
+  const connectionMissing = tried && forSites && !connectionId
+  const sourceProblem = forDirectory ? directorySourceProblem(source.trim()) : null
   const submit = () => {
     setTried(true)
-    if (!name.trim() || 'problem' in lifetime) return
+    if ('problem' in lifetime) return
+    if (forSites) {
+      if (connectionId) onSubmit({ kind, connectionId, expiresInDays: lifetime.days })
+      return
+    }
+    if (!name.trim()) return
+    if (forDirectory) {
+      if (!sourceProblem)
+        onSubmit({ kind, name: name.trim(), source: source.trim(), expiresInDays: lifetime.days })
+      return
+    }
     onSubmit(
       kind === 'telemetry'
         ? { kind, name: name.trim() }
@@ -493,6 +711,24 @@ export function MintTokenDialog({
           },
     )
   }
+  const lifetimeField = (
+    <FormGroup state={'problem' in lifetime ? 'error' : undefined}>
+      <Label htmlFor="mint-days">Expires after</Label>
+      <FormGroup.TextInput
+        id="mint-days"
+        inputMode="numeric"
+        value={days}
+        rightSuffix="days"
+        autoComplete="off"
+        onValueChange={setDays}
+      />
+      <FormGroup.Help>
+        Empty means the service account token lifetime in Instance settings, 90 days by default. At
+        most 365 days.
+      </FormGroup.Help>
+      {'problem' in lifetime && <FormGroup.Error>{lifetime.problem}</FormGroup.Error>}
+    </FormGroup>
+  )
   return (
     <FormDialog
       open={account !== null}
@@ -505,26 +741,33 @@ export function MintTokenDialog({
       onCancel={onCancel}
       onSubmit={submit}
     >
-      <FormGroup state={nameMissing ? 'error' : undefined}>
-        <Label htmlFor="mint-name">Token name</Label>
-        <FormGroup.TextInput
-          id="mint-name"
-          value={name}
-          autoComplete="off"
-          onValueChange={setName}
-        />
-        {nameMissing && <FormGroup.Error>A token name is required.</FormGroup.Error>}
-      </FormGroup>
+      {!forSites && (
+        <FormGroup state={nameMissing ? 'error' : undefined}>
+          <Label htmlFor="mint-name">Token name</Label>
+          <FormGroup.TextInput
+            id="mint-name"
+            value={name}
+            autoComplete="off"
+            onValueChange={setName}
+          />
+          {nameMissing && <FormGroup.Error>A token name is required.</FormGroup.Error>}
+        </FormGroup>
+      )}
       <FormGroup>
         <Label htmlFor="mint-kind">Kind</Label>
         <Select
           id="mint-kind"
-          items={kindItems(accountsV2)}
+          items={kindItems(
+            accountsV2,
+            siteRegistration !== undefined,
+            accountsV2 && directorySources !== undefined,
+          )}
           value={kind}
           onValueChange={(value) => {
             const next = value as TokenKind
             setKind(next)
-            if (next === 'telemetry' && !name.trim()) setName(`telemetry · ${label}`)
+            if (next === 'telemetry' && !name.trim())
+              setName(Array.from(`telemetry · ${label}`).slice(0, 200).join(''))
           }}
         />
       </FormGroup>
@@ -537,22 +780,30 @@ export function MintTokenDialog({
           >
             Only read data
           </Checkbox>
-          <FormGroup state={'problem' in lifetime ? 'error' : undefined}>
-            <Label htmlFor="mint-days">Expires after</Label>
-            <FormGroup.TextInput
-              id="mint-days"
-              inputMode="numeric"
-              value={days}
-              rightSuffix="days"
-              autoComplete="off"
-              onValueChange={setDays}
-            />
-            <FormGroup.Help>
-              Empty means the service account token lifetime in Instance settings, 90 days by
-              default. At most 365 days.
-            </FormGroup.Help>
-            {'problem' in lifetime && <FormGroup.Error>{lifetime.problem}</FormGroup.Error>}
-          </FormGroup>
+          {lifetimeField}
+        </>
+      )}
+      {forSites && siteRegistration && (
+        <>
+          <SiteConnectionField
+            choice={siteRegistration}
+            accountId={accountId ?? ''}
+            value={connectionId}
+            onChange={setConnectionId}
+            missing={connectionMissing}
+          />
+          {(siteRegistration.connections?.length ?? 0) > 0 && lifetimeField}
+        </>
+      )}
+      {forDirectory && directorySources && (
+        <>
+          <DirectorySourceField
+            choice={directorySources}
+            value={source}
+            onChange={setSource}
+            problem={tried ? sourceProblem : null}
+          />
+          {lifetimeField}
         </>
       )}
       <ErrorLine message={error} />

@@ -1,6 +1,10 @@
+import type { RequestOutcome } from '../artifact-detail/requestOutcome'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { readArtifact, readArtifactForViewer } from '../../artifactOpen'
+
+import { decideArtifactAccess } from '../artifact-access/api'
 
 export type ArtifactView = components['schemas']['ArtifactDetail']
 export type ViewerContext = components['schemas']['ArtifactViewerContext']
@@ -11,19 +15,12 @@ export interface VersionList {
   readerVersion: number | null
 }
 
-export interface ThreadRow {
-  id: string
-  status?: string
-  created_at?: string | null
-  last_activity_at?: string | null
-  author_user_id?: string | null
-}
-
 export interface AccessRequest {
   id: string
   message?: string | null
   created_at?: string | null
   requester?: { name?: string | null; email?: string | null } | null
+  data_outcome?: RequestOutcome
 }
 
 export const VIEWER_KEYS = {
@@ -50,24 +47,14 @@ function errorText(error: unknown, response: Response): string {
 export function viewerApi(api: ApiClient, id: string) {
   const path = { params: { path: { artifact_id: id } } }
   return {
-    artifact: () =>
-      unwrap<ArtifactView>(
-        api.GET('/api/artifacts/{artifact_id}', {
-          params: { path: { artifact_id: id }, query: { include: 'viewer' } },
-        } as never),
-      ),
+    artifact: () => unwrap<ArtifactView>(readArtifact(api, id)),
+    firstArtifact: () => unwrap<ArtifactView>(readArtifactForViewer(api, id)),
     versions: async (): Promise<VersionList> => {
       const page = await unwrap<{ data: VersionRow[]; reader_version?: number | null }>(
         api.GET('/api/artifacts/{artifact_id}/versions', path as never),
       )
       return { rows: page.data, readerVersion: page.reader_version ?? null }
     },
-    threads: async () =>
-      (
-        await unwrap<{ data?: ThreadRow[] }>(
-          api.GET('/api/artifacts/{artifact_id}/comments', path as never),
-        )
-      ).data ?? [],
     requests: async () =>
       (
         await unwrap<{ items?: AccessRequest[]; data?: AccessRequest[] }>(
@@ -77,12 +64,7 @@ export function viewerApi(api: ApiClient, id: string) {
         ).then((page) => ({ list: page.items ?? page.data }))
       ).list ?? [],
     decide: (requestId: string, decision: 'approve' | 'decline') =>
-      unwrap(
-        api.POST('/api/artifacts/access-requests/{request_id}/decision', {
-          params: { path: { request_id: requestId } },
-          body: { decision },
-        } as never),
-      ),
+      decideArtifactAccess(api, requestId, decision),
     rename: (title: string) =>
       unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...path, body: { title } } as never)),
     trash: () => unwrap(api.DELETE('/api/artifacts/{artifact_id}', path as never)),

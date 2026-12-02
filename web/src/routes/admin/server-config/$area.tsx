@@ -20,6 +20,7 @@ import {
   HISTORY_HREF,
   navFor,
   searchIndex,
+  storedIssueItems,
   toItems,
 } from '../../../features/admin-server-config/model'
 import { READ_ONLY_REASON } from '../../../features/admin-server-config/access'
@@ -33,7 +34,7 @@ import {
 import { redesignOn } from '../../../features/admin-server-config/aiProviders/model'
 import { TransferActions } from '../../../features/admin-server-config/TransferActions'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
-import { StateView } from '../../../patterns'
+import { LoadFailed, StateView } from '../../../patterns'
 import { SettingsArea } from '../../../patterns/SettingsArea'
 import { ServerConfigPending } from '../../../features/admin-server-config/ServerConfigPending'
 
@@ -75,8 +76,9 @@ function ServerConfigAreaRoute() {
         }
       }}
       nav={(data) => navFor(data, overview.data, area)}
-      settings={() =>
-        afterGroup(
+      settings={(data) => [
+        ...(area === 'server' ? storedIssueItems(data) : []),
+        ...afterGroup(
           items.filter(
             (i) =>
               i.area === area &&
@@ -85,9 +87,7 @@ function ServerConfigAreaRoute() {
               !(providerList && (PROVIDER_LIST_SETTINGS.includes(i.key) || isChatSetting(i.key))),
           ),
           'AI provider',
-          providerList
-            ? chatModelItems(items, overview.data?.ai_chat, overview.data?.chat_model)
-            : [],
+          providerList ? chatModelItems(items, overview.data?.ai_chat) : [],
         ).map((i) => ({
           ...i,
           warning: i.warning ?? warningFor(overview.data, i.key),
@@ -105,8 +105,8 @@ function ServerConfigAreaRoute() {
                 : i.options,
           implicitValue:
             i.key === 'auth.providers' ? (overview.data?.signin_methods ?? null) : undefined,
-        }))
-      }
+        })),
+      ]}
       preview={
         area === 'look'
           ? (_, view) => (
@@ -117,7 +117,7 @@ function ServerConfigAreaRoute() {
             )
           : undefined
       }
-      notices={() => areaNotices(overview.data, area)}
+      notices={(data, reveal) => areaNotices(data, overview.data, area, reveal)}
       readOnly={canEdit ? undefined : READ_ONLY_REASON}
       connectionsFirst={providerList}
       connections={(data) =>
@@ -153,10 +153,11 @@ function ServerConfigAreaRoute() {
       onSave={save}
       loading="Loading settings…"
       failed={
-        <StateView
-          state="failed"
-          message={known ? 'Failed to load settings' : "There's no such settings area."}
-        />
+        known ? (
+          <LoadFailed what="the settings" query={settings} />
+        ) : (
+          <StateView state="not_found" message="There's no such settings area." />
+        )
       }
     />
   )

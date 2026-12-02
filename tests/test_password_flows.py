@@ -1020,7 +1020,11 @@ def test_invite_for_an_external_door_mints_no_setup_token(seeded_app, monkeypatc
     )
     assert configured.status_code == 200
 
-    resp = client.post("/api/users", headers=headers, json={"email": email, "name": "Invited", "send_invite": True})
+    resp = client.post(
+        "/api/users",
+        headers=headers,
+        json={"email": email, "name": "Invited", "send_invite": True, "confirm_outside_domain": True},
+    )
 
     assert resp.status_code == 201
     assert resp.json()["invite_url"].endswith("/login")
@@ -1117,3 +1121,87 @@ def test_allowed_domain_cannot_self_serve_a_password_but_a_holder_and_an_admin_l
     )
     assert confirmed.status_code in (200, 302)
     assert repo.get_by_id("no-password").get("password_hash")
+
+
+@pytest.mark.parametrize("padded", [" " * 8, "1234567 ", " \tabcdefg\n"])
+def test_every_account_password_door_refuses_a_whitespace_padded_minimum(seeded_app, monkeypatch, padded):
+    from argon2 import PasswordHasher
+    from argon2.exceptions import VerifyMismatchError
+
+    from app.auth.jwt import create_access_token
+    from app.auth.token_hash import hash_token
+    from src.repositories import users_repo
+
+    client = seeded_app["client"]
+    admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    holder_session = {
+        "Authorization": f"Bearer {create_access_token('holder', 'holder@test.com')}",
+        **LINK_PAGE_CSRF_HEADERS,
+    }
+    repo = users_repo()
+    now = datetime.now(timezone.utc)
+    repo.create(id="set-target", email="set-target@test.com", name="S")
+    repo.create(id="target", email="target@test.com", name="T")
+    repo.update(id="target", reset_token=hash_token("reset-tok"), reset_token_created=now)
+    repo.create(id="invitee", email="invitee@test.com", name="I")
+    repo.update(id="invitee", setup_token=hash_token("setup-tok"), setup_token_created=now)
+    repo.create(id="api-invitee", email="api-invitee@test.com", name="A")
+    repo.update(id="api-invitee", setup_token=hash_token("api-setup-tok"), setup_token_created=now)
+    repo.create(id="holder", email="holder@test.com", name="H", password_hash=PasswordHasher().hash("current-pw-123"))
+    monkeypatch.setenv("AGNES_BOOTSTRAP_TOKEN", "bootstrap-secret")
+
+    def every_door(password):
+        form = {"password": password, "confirm_password": password}
+        return {
+            "set-password": client.post(
+                "/api/users/set-target/set-password", headers=admin, json={"password": password}
+            ),
+            "reset-confirm": client.post(
+                "/auth/password/reset/confirm",
+                data={"email": "target@test.com", "token": "reset-tok", **form},
+                headers=LINK_PAGE_CSRF_HEADERS,
+            ),
+            "setup-confirm": client.post(
+                "/auth/password/setup/confirm",
+                data={"email": "invitee@test.com", "token": "setup-tok", **form},
+                headers=LINK_PAGE_CSRF_HEADERS,
+            ),
+            "setup-json": client.post(
+                "/auth/password/setup",
+                json={"email": "api-invitee@test.com", "token": "api-setup-tok", "password": password},
+            ),
+            "change": client.post(
+                "/auth/password/change",
+                json={"current_password": "current-pw-123", "new_password": password},
+                headers=holder_session,
+            ),
+            "bootstrap": client.post(
+                "/auth/bootstrap",
+                json={"email": "boot@test.com", "password": password},
+                headers={"x-bootstrap-token": "bootstrap-secret"},
+            ),
+        }
+
+    refused = every_door(padded)
+
+    assert {door: r.status_code for door, r in refused.items()} == dict.fromkeys(refused, 400)
+    assert not repo.get_by_id("set-target").get("password_hash")
+    assert not repo.get_by_id("target").get("password_hash")
+    assert repo.get_by_email_ci("boot@test.com") is None
+    assert not repo.get_by_id("invitee").get("password_hash")
+    assert not repo.get_by_id("api-invitee").get("password_hash")
+    PasswordHasher().verify(repo.get_by_id("holder")["password_hash"], "current-pw-123")
+
+    typed = "  pass word 1  "
+    accepted = every_door(typed)
+
+    assert {door: r.status_code < 400 for door, r in accepted.items()} == dict.fromkeys(accepted, True)
+    for account in ("set-target", "target", "invitee", "api-invitee", "holder"):
+        stored = repo.get_by_id(account)["password_hash"]
+        PasswordHasher().verify(stored, typed)
+        with pytest.raises(VerifyMismatchError):
+            PasswordHasher().verify(stored, typed.strip())
+    booted = repo.get_by_email_ci("boot@test.com")["password_hash"]
+    PasswordHasher().verify(booted, typed)
+    with pytest.raises(VerifyMismatchError):
+        PasswordHasher().verify(booted, typed.strip())

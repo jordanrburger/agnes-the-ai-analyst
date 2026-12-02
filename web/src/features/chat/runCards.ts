@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
 import type { RunCardItem, RunCardType } from '../agent-conversation/runCardModel'
 import type { ChatMessage, TranscriptItem } from './model'
+import { TASK_WAITING_END } from '../../patterns/statusWords'
 
 export type RunRow = components['schemas']['RunCard']
 
@@ -33,6 +34,7 @@ const sameError = (a: RunRow, b: RunRow): boolean =>
 export const entryType = (item: RunRow): RunCardType => {
   if (item.live) return 'live'
   if (item.status === 'cancelled') return 'stopped'
+  if (item.status === 'succeeded' && item.end_reason === TASK_WAITING_END) return 'waiting'
   if (item.status === 'failed' && item.superseded_by_run_id) return 'fixed'
   if (!item.report_kind && item.status === 'succeeded') return 'finished'
   if (item.report_kind === 'none' || !item.report_kind) {
@@ -99,12 +101,16 @@ export const replyHeadline = (item: RunCardItem): string =>
 
 export const END = 'end'
 
+const CURRENT_ORDER: Partial<Record<RunCardType, number>> = { waiting: 1, live: 2 }
+
+const currentRank = (entry: RunEntry): number => CURRENT_ORDER[entry.type] ?? 0
+
 export const placeRuns = (
   entries: readonly RunEntry[],
   items: readonly TranscriptItem[],
 ): Map<number | typeof END, RunEntry[]> => {
   const placed = new Map<number | typeof END, RunEntry[]>()
-  const sorted = [...entries].sort((a, b) => a.moment - b.moment)
+  const sorted = [...entries].sort((a, b) => currentRank(a) - currentRank(b) || a.moment - b.moment)
   const stamps: number[] = []
   let carried = -Infinity
   for (const item of items) {
@@ -113,7 +119,7 @@ export const placeRuns = (
     stamps.push(carried)
   }
   for (const entry of sorted) {
-    const at = stamps.findIndex((stamp) => stamp > entry.moment)
+    const at = currentRank(entry) > 0 ? -1 : stamps.findIndex((stamp) => stamp > entry.moment)
     const slot = at === -1 ? END : at
     placed.set(slot, [...(placed.get(slot) ?? []), entry])
   }

@@ -1,4 +1,3 @@
-import { cosignText } from './cosign'
 import { nextStep, type NextStep } from './format'
 import type { Domain, ProposalSummary } from './types'
 
@@ -26,29 +25,19 @@ export const needsDeciderText = (whoDecides: WhoDecides, domains: readonly Domai
   if (whoDecides.kind === 'admins') return 'Needs an admin'
   const names = knownNames(whoDecides, domains)
   if (whoDecides.kind === 'no_shared_curator')
-    return `Needs an admin: no one curates ${everyDomain(names)}`
-  if (whoDecides.domain_ids.length > 1) return `Needs a curator of ${everyDomain(names)}`
+    return `Needs an admin: no one owns ${everyDomain(names)}`
+  if (whoDecides.domain_ids.length > 1) return `Needs a domain owner of ${everyDomain(names)}`
   const name = names ? joinNames(names) : null
-  return name ? `Needs ${article(name)} ${name} curator` : 'Needs a curator of its domain'
+  return name ? `Needs ${article(name)} ${name} domain owner` : 'Needs an owner of its domain'
 }
 
 export const decidedByText = (whoDecides: WhoDecides, domains: readonly Domain[]): string => {
   if (whoDecides.kind === 'admins') return 'An admin'
   const names = knownNames(whoDecides, domains)
-  if (whoDecides.kind === 'no_shared_curator')
-    return `An admin: no one curates ${everyDomain(names)}`
-  if (whoDecides.domain_ids.length > 1) return `A curator of ${everyDomain(names)}, or an admin`
-  return names ? `${joinNames(names)} curators or an admin` : "Its domain's curators or an admin"
-}
-
-export const withCosigns = (
-  step: NextStep | null,
-  proposal: Pick<ProposalSummary, 'cosigns' | 'domain_ids'>,
-  domains: readonly Domain[],
-): NextStep | null => {
-  const cosigned = cosignText(proposal, domains)
-  if (!step || !cosigned) return step
-  return { ...step, detail: step.detail ? `${step.detail} ${cosigned}.` : `${cosigned}.` }
+  if (whoDecides.kind === 'no_shared_curator') return `An admin: no one owns ${everyDomain(names)}`
+  if (whoDecides.domain_ids.length > 1)
+    return `A domain owner of ${everyDomain(names)}, or an admin`
+  return names ? `${joinNames(names)} domain owners or an admin` : 'Its domain owners or an admin'
 }
 
 export const viewerNextStep = (

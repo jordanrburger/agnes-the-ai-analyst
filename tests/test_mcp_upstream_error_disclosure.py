@@ -165,6 +165,25 @@ def test_helper_never_forwards_an_unrecognised_exception_message():
     assert message.startswith(f'Connection to MCP source "{SOURCE_NAME}" failed: the call could not be made (Other).')
 
 
+def test_native_slack_tool_error_exposes_the_permission_remedy(seeded_app):
+    from connectors.mcp.client import ToolCallResult
+
+    _seed(source_id="src_slack", tool_id="slack.lookup", exposed_name="slack_lookup", url="https://mcp.slack.com/mcp")
+    upstream = ToolCallResult(text="missing_scope", data=None, is_error=True)
+    with patch("app.api.mcp_passthrough.call_tool_async", new=AsyncMock(return_value=upstream)):
+        response = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/slack.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+            json={"arguments": {}, "for_model": True},
+        )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["is_error"] is True
+    remedy = result["text"].casefold()
+    assert "administrator" in remedy and "scope" in remedy
+    assert "missing_scope" not in remedy
+
+
 def test_rest_502_hides_the_upstream_address_from_a_granted_non_admin(seeded_app):
     _seed()
     r = _rest_call(seeded_app, "analyst_token", "err.lookup", _grouped(_connect_error()))
@@ -234,21 +253,28 @@ def test_transport_tool_error_hides_the_upstream_address_from_an_agent_session(s
     assert "could not connect" in str(excinfo.value)
 
 
-def test_source_address_reaches_an_admin_and_never_a_non_admin_on_refusal_and_upstream_failure(seeded_app, monkeypatch):
+def test_source_address_reaches_an_admin_and_never_a_non_admin_on_refusal_and_upstream_failure(seeded_app):
     refused_url = "http://169.254.169.254/mcp"
     _seed(source_id="src_both", tool_id="both.lookup", exposed_name="both_lookup", url=refused_url)
     failure = _grouped(_connect_error(refused_url))
 
-    monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "true")
     refused_analyst = _rest_call(seeded_app, "analyst_token", "both.lookup", failure)
     refused_admin = _rest_call(seeded_app, "admin_token", "both.lookup", failure)
     assert refused_analyst.status_code == refused_admin.status_code == 409
     assert "169.254.169.254" not in refused_analyst.text
     assert "169.254.169.254" in refused_admin.text
 
-    monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "false")
-    upstream_analyst = _rest_call(seeded_app, "analyst_token", "both.lookup", failure)
-    upstream_admin = _rest_call(seeded_app, "admin_token", "both.lookup", failure)
+    upstream_url = "http://10.20.30.40/mcp"
+    _seed(
+        source_id="src_upstream",
+        tool_id="upstream.lookup",
+        exposed_name="upstream_lookup",
+        url=upstream_url,
+        name="Upstream Tools",
+    )
+    upstream_failure = _grouped(_connect_error(upstream_url))
+    upstream_analyst = _rest_call(seeded_app, "analyst_token", "upstream.lookup", upstream_failure)
+    upstream_admin = _rest_call(seeded_app, "admin_token", "upstream.lookup", upstream_failure)
     assert upstream_analyst.status_code == upstream_admin.status_code == 502
-    assert "169.254.169.254" not in upstream_analyst.text
-    assert "169.254.169.254" in upstream_admin.text
+    assert "10.20.30.40" not in upstream_analyst.text
+    assert "10.20.30.40" in upstream_admin.text

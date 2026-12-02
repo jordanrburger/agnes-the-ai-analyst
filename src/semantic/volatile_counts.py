@@ -67,9 +67,7 @@ def find_volatile_counts(text: str, nouns: Sequence[str]) -> list[VolatileCount]
     if not alternation:
         return []
     pattern = re.compile(
-        r"(?<![\w#$.,/:'-])(\d{1,3}(?:,\d{3})+|\d+)(?![\w.,/:%'-])\s+(?:[a-z][\w-]*\s+){0,1}?("
-        + alternation
-        + r")\b",
+        r"(?<![\w#$.,/:'-])(\d{1,3}(?:,\d{3})+|\d+)(?![\w.,/:%'-])\s+(?:[a-z][\w-]*\s+){0,1}?(" + alternation + r")\b",
         re.IGNORECASE,
     )
     masked = _QUOTED.sub(lambda m: " " * len(m.group(0)), text)

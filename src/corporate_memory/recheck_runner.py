@@ -9,10 +9,14 @@ from datetime import UTC, datetime
 
 from sqlalchemy.exc import IntegrityError
 
+from connectors.llm.exceptions import LLMError
+
 from app.instance_config import get_memory_config
+from src.corporate_memory.candidates import candidate_item_id
 from src.corporate_memory.check_budget import CheckBudget
+from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_judge import ClaimJudge, Judge
-from src.corporate_memory.check_recovery import FAILING_CHECK_KEY, NEEDS_RECHECK, recovery_on
+from src.corporate_memory.check_recovery import CHECKED_REVISION_KEY, FAILING_CHECK_KEY, NEEDS_RECHECK
 from src.corporate_memory.check_runner import (
     _BUDGET,
     _DEADLINE,
@@ -27,7 +31,9 @@ from src.corporate_memory.check_runner import (
     RESULT_STATUSES,
     RUN_IN_PROGRESS,
     STALE_AFTER,
+    Catalog,
     Step,
+    _draft_timeout,
     _hold_lease,
     _knowledge_fingerprint,
     _parallel_attempts,
@@ -66,6 +72,12 @@ MAX_ITEMS_PER_TICK = 3
 MAX_RECHECK_CHECKS = 20
 MAX_STALE_PROPOSALS_PER_TICK = 10
 RECHECK_ACTOR = "memory-recheck"
+BACKFILL_ACTOR = "memory-check-backfill"
+BACKFILL_SWITCH = "memory_check_backfill"
+CHECKS_NOT_DRAFTED = "checks_not_drafted"
+MAX_BACKFILL_PER_TICK = 1
+MAX_BACKFILL_PAGE = 20
+MAX_BACKFILL_SCAN = 200
 RECHECK_SOURCE = "memory_check"
 UPDATE_REASON = "its memory check stopped passing: {question}"
 STALE_REASON = "not used and not re-verified in {days} days"
@@ -89,6 +101,9 @@ def _new_stats() -> dict:
         PAUSED: 0,
         "stale_retire_proposals": 0,
         "update_proposals": 0,
+        "checks_backfilled": 0,
+        CHECKS_NOT_DRAFTED: 0,
+        "check_draft_errors": 0,
     }
 
 
@@ -220,12 +235,12 @@ def _propose_update(
             "conflict_item_ids": [],
             "reason": UPDATE_REASON.format(question=first["question"]),
         }
-        if recovery_on():
-            payload[NEEDS_PERSON_KEY] = NEEDS_RECHECK
-            payload[FAILING_CHECK_KEY] = {
-                "question": first["question"],
-                "result": _evidence(evaluation, first, failed[0])["evidence_quote"],
-            }
+        payload[NEEDS_PERSON_KEY] = NEEDS_RECHECK
+        payload[CHECKED_REVISION_KEY] = current["revision"]
+        payload[FAILING_CHECK_KEY] = {
+            "question": first["question"],
+            "result": _evidence(evaluation, first, failed[0])["evidence_quote"],
+        }
         return proposals.create(
             action="update",
             subject=current["title"],
@@ -421,7 +436,122 @@ def _recheck_item(
         checks.release_evaluation(evaluation["id"], owner=owner)
 
 
-def _tick(config: Mapping, *, executor, judge: Judge | None, deadline: float, owner: str, moment: datetime) -> dict:
+def backfill_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(BACKFILL_SWITCH))
+
+
+def _backfill_candidate(domain_ids: frozenset[str]) -> dict | None:
+    items = memory_items_repo()
+    after: tuple[datetime, str] | None = None
+    scanned = 0
+    while scanned < MAX_BACKFILL_SCAN:
+        rows = items.without_checks(
+            not_drafted_reason=CHECKS_NOT_DRAFTED,
+            limit=min(MAX_BACKFILL_PAGE, MAX_BACKFILL_SCAN - scanned),
+            after=after,
+            reader=MemoryReader.organisation(),
+        )
+        for row in rows:
+            item = items.get(row["id"], reader=MemoryReader.organisation())
+            if (
+                item is not None
+                and item["status"] == ITEM_ACTIVE
+                and recheck_audience(item, domain_ids=domain_ids) is not None
+            ):
+                return item
+        if len(rows) < MAX_BACKFILL_PAGE:
+            return None
+        scanned += len(rows)
+        after = (rows[-1]["updated_at"], rows[-1]["id"])
+    return None
+
+
+def _backfill_draft(item: Mapping, config: Mapping, extractor, catalog: Catalog, deadline: float) -> list:
+    proposal = {
+        "id": item["id"],
+        "action": "create",
+        "subject": item["title"],
+        "payload": {"statement": item["statement"], "entities": list(item.get("entities") or [])},
+    }
+    return draft_checks(
+        proposal,
+        extractor,
+        current={},
+        known_tables=catalog.tables,
+        known_metrics=catalog.metrics,
+        timeout_s=_draft_timeout(deadline),
+    )
+
+
+def _item_expectations(expectations: Mapping, item_id: str) -> dict:
+    adopted = dict(expectations)
+    if adopted.get("expected_source") == {"memory_item": candidate_item_id(item_id)}:
+        adopted["expected_source"] = {"memory_item": item_id}
+    return adopted
+
+
+def _store_backfill(item: Mapping, drafted: Sequence, config: Mapping) -> int:
+    items, checks = memory_items_repo(), memory_checks_repo()
+    with items.transaction() as conn:
+        if items.lock_items([item["id"]], conn=conn).get(item["id"]) != ITEM_ACTIVE:
+            return 0
+        current = items.get(item["id"], conn=conn, reader=MemoryReader.organisation())
+        if current is None or current["revision"] != item["revision"]:
+            return 0
+        if checks.list_checks(item_id=item["id"], limit=1, reader=MemoryReader.organisation()):
+            return 0
+        for draft in drafted:
+            checks.create_check(
+                question=draft.question,
+                expectations=_item_expectations(draft.expectations, item["id"]),
+                runs_per_check=int(config["check_runs_per_arm"]),
+                created_by=BACKFILL_ACTOR,
+                item_id=item["id"],
+                title=draft.title,
+                origin="authored",
+                conn=conn,
+            )
+        items.request_recheck([item["id"]], conn=conn)
+    return len(drafted)
+
+
+def _backfill(config: Mapping, *, extractor, catalog: Catalog | None, deadline: float, budget: CheckBudget, stats: dict) -> None:
+    if extractor is None or catalog is None or not backfill_on():
+        return
+    for _ in range(MAX_BACKFILL_PER_TICK):
+        if not _room_for_an_attempt(deadline) or budget.spent() or not budget.has_room():
+            return
+        item = _backfill_candidate(runner_domain_ids())
+        if item is None:
+            return
+        try:
+            drafted = _backfill_draft(item, config, extractor, catalog, deadline)
+        except LLMError:
+            logger.warning("memory re-checks: drafting checks for %s failed; a later tick tries again", item["id"], exc_info=True)
+            stats["check_draft_errors"] += 1
+            return
+        if not drafted:
+            memory_checks_repo().record_recheck(
+                item_id=item["id"], item_revision=item["revision"], status=STATUS_UNVERIFIED, reason=CHECKS_NOT_DRAFTED
+            )
+            stats[CHECKS_NOT_DRAFTED] += 1
+        elif _store_backfill(item, drafted, config):
+            stats["checks_backfilled"] += 1
+
+
+def _tick(
+    config: Mapping,
+    *,
+    executor,
+    judge: Judge | None,
+    deadline: float,
+    owner: str,
+    moment: datetime,
+    extractor=None,
+    catalog: Catalog | None = None,
+) -> dict:
     stats = _new_stats()
     stats["stale"] = _sweep_stale(moment, owner)
     stats["stale_retire_proposals"] = _propose_stale_retirements(config, moment)
@@ -429,6 +559,7 @@ def _tick(config: Mapping, *, executor, judge: Judge | None, deadline: float, ow
         interval_days=int(config.get("recheck_interval_days") or 0), limit=MAX_ITEMS_PER_TICK, now=moment, reader=MemoryReader.organisation())
     stats["due"] = len(due)
     budget = CheckBudget(config)
+    stopped = False
     for row in due:
         if not _room_for_an_attempt(deadline):
             break
@@ -448,11 +579,17 @@ def _tick(config: Mapping, *, executor, judge: Judge | None, deadline: float, ow
             logger.exception("memory re-checks: re-checking %s failed; it stays due", row["id"])
             continue
         if outcome == STOPPED:
+            stopped = True
             break
         if outcome in (RECHECK_PASSING, RECHECK_FAILING, RECHECK_FLAKY, STATUS_UNVERIFIED):
             stats["checked"] += 1
         if outcome in stats:
             stats[outcome] += 1
+    if not stopped and len(due) < MAX_ITEMS_PER_TICK:
+        try:
+            _backfill(config, extractor=extractor, catalog=catalog, deadline=deadline, budget=budget, stats=stats)
+        except Exception:
+            logger.exception("memory re-checks: writing checks for an item without one failed")
     logger.info("memory re-checks: %s", stats)
     return stats
 
@@ -462,6 +599,7 @@ def run_rechecks(
     executor,
     deadline: float,
     extractor=None,
+    catalog: Catalog | None = None,
     owner: str | None = None,
     now: datetime | None = None,
 ) -> dict:
@@ -482,4 +620,6 @@ def run_rechecks(
             deadline=deadline,
             owner=owner or uuid.uuid4().hex,
             moment=now or datetime.now(UTC),
+            extractor=extractor,
+            catalog=catalog,
         )

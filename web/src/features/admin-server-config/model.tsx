@@ -1,4 +1,12 @@
-import { formatTimestamp } from '../../patterns'
+import {
+  formatTimestamp,
+  knownStepKind,
+  STEP_KIND_LABEL,
+  STEP_KINDS,
+  StepKindIcon,
+} from '../../patterns'
+import type { ReactNode } from 'react'
+import type { NoteItem } from '../../patterns/Note'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import type { AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
 import {
@@ -25,15 +33,22 @@ import {
   ALIAS_OPTIONS,
   CARD_COPY,
   DOMAIN,
+  EMPTY_LABELS,
   EXAMPLES,
+  GROUP_LISTS,
   OPTION_LABELS,
   OWN_WORK_MODEL,
   SHOWS_IN,
+  TOOL_GROUP_OTHER,
+  TOOL_LISTS,
+  TOOL_NAME,
+  TOOL_NOT_SERVED,
   UPLOADS,
 } from './copy'
 
 export const BASE = '/admin/server-config'
 export const HISTORY_HREF = `${BASE}/history`
+const AUTO_AUDIENCE_HINTS = 'corporate_memory_v2.auto_audience_hints'
 
 const KINDS: readonly SettingKind[] = [
   'text',
@@ -80,6 +95,66 @@ function controlOf(s: ApiSetting): SettingControl | undefined {
   return c && (CONTROLS as readonly string[]).includes(c) ? (c as SettingControl) : undefined
 }
 
+function savedAs(s: ApiSetting, known: readonly string[]): (value: string) => string {
+  if (!GROUP_LISTS[s.key]?.anyCase) return (value) => value
+  const byFolded = new Map(known.map((value) => [value.toLowerCase(), value]))
+  return (value) => byFolded.get(value.toLowerCase()) ?? value
+}
+
+function unknownValues(s: ApiSetting, known: readonly string[]): string[] {
+  if (typeof s.value === 'string') return s.value && !known.includes(s.value) ? [s.value] : []
+  if ((!GROUP_LISTS[s.key] && !TOOL_LISTS.includes(s.key)) || !Array.isArray(s.value)) return []
+  const same = savedAs(s, known)
+  return s.value.filter(
+    (value): value is string => typeof value === 'string' && !known.includes(same(value)),
+  )
+}
+
+interface ToolOption {
+  value: string
+  label: string
+  description?: string
+  group?: string
+  groupIcon?: ReactNode
+  rank: number
+}
+
+function toolOption(
+  value: string,
+  label: string,
+  description: string,
+  origin: string,
+  group: string,
+) {
+  if (origin === 'agnes') {
+    const kind = knownStepKind(value)
+    return {
+      value,
+      label,
+      description,
+      group: kind ? STEP_KIND_LABEL[kind] : TOOL_GROUP_OTHER,
+      groupIcon: kind ? <StepKindIcon kind={kind} /> : undefined,
+      rank: kind ? STEP_KINDS.indexOf(kind) : STEP_KINDS.length,
+    }
+  }
+  if (origin === 'connection')
+    return {
+      value,
+      label,
+      description,
+      group,
+      groupIcon: <StepKindIcon kind="connection" />,
+      rank: STEP_KINDS.length + 2,
+    }
+  return { value, label, description, group, rank: STEP_KINDS.length + 1 }
+}
+
+function toolOptions(options: ToolOption[]) {
+  return options
+    .sort((a, b) => a.rank - b.rank || (a.group ?? '').localeCompare(b.group ?? ''))
+    .map(({ rank: _rank, ...option }) => option)
+}
+
 function optionsOf(s: ApiSetting) {
   const labels = s.option_labels ?? {}
   const hidden = ALIAS_OPTIONS[s.key] ?? []
@@ -87,14 +162,32 @@ function optionsOf(s: ApiSetting) {
     (v) => !hidden.includes(v) || v === s.value,
   )
   if (!values.length) return undefined
-  const unknown =
-    typeof s.value === 'string' && s.value && !values.includes(s.value) ? s.value : null
-  if (unknown) values.push(unknown)
+  const unknown = unknownValues(s, values)
+  values.push(...unknown)
+  if (TOOL_LISTS.includes(s.key))
+    return toolOptions(
+      values.map((value) => {
+        if (unknown.includes(value))
+          return {
+            value,
+            label: `${value} (not recognised)`,
+            group: TOOL_NOT_SERVED,
+            rank: STEP_KINDS.length + 3,
+          }
+        const [label, description, group, origin] = labels[value] ?? []
+        return toolOption(value, label || value, description ?? '', origin ?? '', group ?? '')
+      }),
+    )
   return values.map((value) => {
-    if (value === unknown)
+    if (unknown.includes(value))
       return { value, label: `${value} (not recognised)`, description: undefined }
     const [label, description] = labels[value] ?? []
-    return { value, label: label || optionLabel(value), description: description || undefined }
+    return {
+      value,
+      label: label || optionLabel(value),
+      description: description || undefined,
+      unavailable: s.unavailable_options?.[value],
+    }
   })
 }
 
@@ -111,7 +204,16 @@ function lockReason(s: ApiSetting): string | null {
 
 export function toItems(data: SettingsResponse): SettingItem[] {
   const listed = providerListOn(data)
+  const invalidPaths = new Set(
+    (data.stored_issues ?? [])
+      .filter((issue) => issue.problem === 'invalid')
+      .map((issue) => JSON.stringify(issue.path)),
+  )
   const items = data.settings.map((s) => {
+    const invalidOverride =
+      invalidPaths.size > 0 && invalidPaths.has(JSON.stringify([s.section, ...s.path]))
+    const repairLabel =
+      invalidOverride && s.key === AUTO_AUDIENCE_HINTS ? 'Keep these audiences' : undefined
     const item: SettingItem = {
       key: s.key,
       area: s.area,
@@ -138,14 +240,36 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       resetValue: (s.reset_value ?? null) as SettingValue,
       resetFrom: s.reset_source,
       technical: s.lock_reason && s.lock_reason.length > SHORT_LOCK ? s.lock_reason : undefined,
+      emptyLabel: EMPTY_LABELS[s.key],
+      repairLabel,
+      warning: repairLabel
+        ? 'The saved value is invalid. Only valid audiences are shown.'
+        : invalidOverride
+          ? 'The saved value is invalid. To remove it, review stored settings in Server & operations.'
+          : undefined,
     }
     if (item.control === 'chips' && s.key === 'auth.allowed_domain') item.accepts = DOMAIN
+    if (TOOL_LISTS.includes(s.key)) item.accepts = TOOL_NAME
+    if (GROUP_LISTS[s.key]) {
+      item.allowNone = true
+      const same = savedAs(s, Object.keys(s.option_labels ?? {}))
+      if (Array.isArray(item.value))
+        item.value = item.value.map((value) => (typeof value === 'string' ? same(value) : value))
+    }
     if (item.control === 'upload' && UPLOADS[s.key]) item.upload = UPLOADS[s.key]
     if (!listed) return item
     if (s.key === 'ai.model') return { ...item, ...OWN_WORK_MODEL }
     return placeChatSetting(item)
   })
   const byKey = new Map(items.map((i) => [i.key, i]))
+  const searchModel = byKey.get('search.embeddings.builtin_model')
+  if (
+    searchModel &&
+    searchModel.value !== 'keboola-gpu' &&
+    byKey.get('search.embeddings.url')?.value
+  )
+    searchModel.warning ??=
+      'An embedding model address is set below. It reads documents and artifacts instead of the model chosen here.'
   for (const s of data.settings) {
     const rule = s.only_when
     const switchItem = rule ? byKey.get(rule.key) : undefined
@@ -170,8 +294,45 @@ export function toItems(data: SettingsResponse): SettingItem[] {
   return items
 }
 
+function storedIssueKey(path: string[]): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(path))
+  return `stored-issue-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+}
+
+export function storedIssueItems(data: SettingsResponse): SettingItem[] {
+  return (data.stored_issues ?? []).map(({ path, problem }) => {
+    const identity = JSON.stringify(path)
+    const setting =
+      problem === 'invalid'
+        ? data.settings.find((s) => JSON.stringify([s.section, ...s.path]) === identity)
+        : undefined
+    return {
+      key: storedIssueKey(path),
+      label: path.map((part) => (/^[\w-]+$/.test(part) ? part : JSON.stringify(part))).join('.'),
+      area: 'server',
+      group: 'Stored settings to remove',
+      tier: 'advanced',
+      kind: 'readonly',
+      value: problem === 'unknown' ? 'Unknown setting' : 'Invalid saved value',
+      help:
+        problem === 'unknown'
+          ? 'Remove this key to clear it from saved settings.'
+          : `Removing this value${setting ? ` for “${setting.label}”` : ''} restores the server's value or the default.`,
+      defaultValue: null,
+      source: 'changed',
+      effect: setting?.effect ?? 'live',
+      needsConfirmation: setting?.needs_confirmation || path[0] === 'auth' || path[0] === 'server',
+      removeOnly: true,
+    }
+  })
+}
+
 export function locator(data: SettingsResponse) {
   const at = new Map(data.settings.map((s) => [s.key, { section: s.section, path: s.path }]))
+  for (const { path } of data.stored_issues ?? []) {
+    const [section, ...parts] = path
+    if (section && parts.length) at.set(storedIssueKey(path), { section, path: parts })
+  }
   return (key: string) => at.get(key)
 }
 
@@ -225,18 +386,34 @@ export function navFor(
   overview: OverviewResponse | undefined,
   current: string,
 ): AreaNavProps {
+  const storedIssueCount = data.stored_issues?.length ? 1 : 0
   return {
     overviewHref: BASE,
     historyHref: HISTORY_HREF,
-    attentionCount: overview?.attention.length,
+    attentionCount: (overview?.attention.length ?? 0) + storedIssueCount,
     current,
     areas: data.areas.map((a) => ({
       id: a.id,
       name: a.name,
       href: areaHref(a.id),
-      issues: overview?.attention.filter((i) => i.area === a.id).length,
+      issues:
+        (overview?.attention.filter((i) => i.area === a.id).length ?? 0) +
+        (a.id === 'server' ? storedIssueCount : 0),
       operator: a.operator,
     })),
+  }
+}
+
+export function storedIssueAttention(data: SettingsResponse): AttentionItem | undefined {
+  const issues = data.stored_issues ?? []
+  const first = issues[0]
+  if (!first) return undefined
+  return {
+    id: 'stored-settings-to-remove',
+    tone: 'warn',
+    text: `${pluralize(issues.length, 'stored setting')} ${pluralWord(issues.length, 'needs', 'need')} review.`,
+    action: 'Review stored settings',
+    href: areaHref('server', storedIssueKey(first.path)),
   }
 }
 
@@ -262,16 +439,62 @@ export function signinNames(methods: string[]): string {
   return methods.map((m) => SIGNIN[m] ?? m).join(', ')
 }
 
-export function areaNotices(overview: OverviewResponse | undefined, area: string) {
-  const notes: { id: string; tone: 'bad' | 'warn'; text: string }[] = attentionItems(overview)
-    .filter((a) => a.tone !== 'bad' && a.href.startsWith(`${BASE}/${area}#card-`))
-    .map(({ id, tone, text }) => ({ id, tone, text }))
+export function areaNotices(
+  data: SettingsResponse,
+  overview: OverviewResponse | undefined,
+  area: string,
+  revealSetting: (key: string) => void,
+) {
+  const notes: NoteItem[] = attentionItems(overview)
+    .filter((a) => a.tone === 'warn' && a.href.startsWith(`${BASE}/${area}#card-`))
+    .map(({ id, text }) => ({ id, tone: 'warn', title: text }))
+  const stored = storedIssueAttention(data)
+  const invalid = (data.stored_issues ?? []).find(
+    (issue) =>
+      issue.problem === 'invalid' &&
+      data.settings.some(
+        (s) =>
+          s.area === area && JSON.stringify([s.section, ...s.path]) === JSON.stringify(issue.path),
+      ),
+  )
+  const invalidSetting =
+    invalid &&
+    data.settings.find(
+      (s) =>
+        s.area === area && JSON.stringify([s.section, ...s.path]) === JSON.stringify(invalid.path),
+    )
+  const first = data.stored_issues?.[0]
+  if (stored && first && (area === 'server' || invalid)) {
+    notes.push({
+      id: stored.id,
+      tone: 'warn',
+      title:
+        area === 'server'
+          ? stored.text
+          : invalidSetting
+            ? `The saved value of “${invalidSetting.label}” is invalid.`
+            : 'This area has an invalid saved setting.',
+      action:
+        area === 'server'
+          ? { label: stored.action, onClick: () => revealSetting(storedIssueKey(first.path)) }
+          : invalidSetting?.key === AUTO_AUDIENCE_HINTS
+            ? {
+                label: 'Review audience settings',
+                onClick: () => revealSetting(AUTO_AUDIENCE_HINTS),
+              }
+            : {
+                label: stored.action,
+                href: invalid ? areaHref('server', storedIssueKey(invalid.path)) : stored.href,
+              },
+    })
+  }
   const chat = overview?.areas.chat?.summary ?? ''
   if (area === 'chat' && chat.includes('its own AI key'))
     notes.push({
       id: 'chat-needs-key',
       tone: 'warn',
-      text: "Chat can't answer yet: it needs its own AI key, separate from the main one. Add it under Connections → Chat key, then turn Web chat on.",
+      title:
+        "Chat can't answer yet: it needs its own AI key, separate from the main one. Add it under Connections → Chat key, then turn Web chat on.",
     })
   return notes
 }
@@ -332,7 +555,9 @@ export function historyEntries(
 export function searchIndex(data: SettingsResponse, overview?: OverviewResponse): SearchEntry[] {
   const listed = providerListOn(data)
   const chatModels = !!overview?.ai_chat?.sets_models
-  const items = toItems(data).filter((i) => !listed || chatModels || !isChatSetting(i.key))
+  const items = [...toItems(data), ...storedIssueItems(data)].filter(
+    (i) => !listed || chatModels || !isChatSetting(i.key),
+  )
   return [
     ...items.map((i) => ({
       id: i.key,

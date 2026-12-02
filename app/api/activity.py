@@ -28,6 +28,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.auth.group_sources import group_labels
 from app.auth.super_admin import audit_viewer_id, require_audit_log_access
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -36,6 +37,7 @@ from src.repositories import (
     usage_repo,
     users_repo,
 )
+from src.request_memo import request_memo_scope
 
 router = APIRouter(prefix="/api/admin/activity", tags=["activity"])
 
@@ -116,7 +118,7 @@ class ActivitySyncResponse(BaseModel):
     rows: list[dict[str, Any]]
 
 
-@router.get("", response_model=ActivityTimelineResponse)
+@router.get("", response_model=ActivityTimelineResponse, dependencies=[Depends(request_memo_scope)])
 def activity_timeline(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
     user_id: str | None = None,
@@ -221,7 +223,7 @@ def activity_timeline(
             limit=limit,
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
     # Enrich rows with users.email + users.name so the UI can render a
     # readable label (`name <email>`) instead of an opaque UUID. One small
@@ -234,6 +236,12 @@ def activity_timeline(
             extra = info.get(r.get("user_id")) or {}
             r["user_email"] = extra.get("email")
             r["user_name"] = extra.get("name")
+    for r in rows:
+        labels = group_labels.labels_for_keys_in(
+            [r.get("resource"), r.get("params"), r.get("params_before"), r.get("result_payload")]
+        )
+        if labels:
+            r["group_labels"] = labels
 
     _audit_read(
         user,

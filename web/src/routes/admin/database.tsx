@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
-import { ConfirmAction, DetailPage, StateView } from '../../patterns'
+import { ConfirmAction, DetailPage, LoadFailed, StateView } from '../../patterns'
 import { CloudUrlField } from '../../features/admin-database/CloudUrlField'
 import { dbStateApi } from '../../features/admin-database/api'
 import { migrateSection, rulesSection, statusSection } from '../../features/admin-database/sections'
@@ -127,7 +127,7 @@ function AdminDatabaseRoute() {
         rulesSection(),
       ]}
       loading="Loading backend state…"
-      failed={<StateView state="failed" message="Failed to load the database backend state." />}
+      failed={<LoadFailed what="the database backend state" query={stateQuery} />}
       notFound={<StateView state="not_found" message="Not found." />}
     >
       <ConfirmAction

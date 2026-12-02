@@ -1,0 +1,15 @@
+{
+  "path": "/admin/service-workflows/{artifact_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Service workflow",
+    "chrome": "admin",
+    "guard": "agent_workflows",
+    "redirect": "people_workflow_page",
+    "admin": true,
+    "entity": "workflow"
+  }
+}

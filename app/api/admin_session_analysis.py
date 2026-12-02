@@ -36,7 +36,7 @@ import logging
 import time
 import uuid
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -50,10 +50,11 @@ from app.instance_config import (
     get_memory_config,
     get_session_analysis_clustering_config,
     get_session_analysis_config,
+    get_session_sensitivity_config,
 )
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.agent_runs import TASK_STILL_WAITING, end_reason, public_end_detail, yielded_to_wait
-from src.ingest.embeddings import embedding_capability, embedding_model_name
+from src.ingest.embeddings import builtin_capability, builtin_model_name
 from src.llm_pricing import call_cost_usd, known_model
 from src.repositories import (
     RequiresPostgresBackend,
@@ -74,8 +75,10 @@ from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.session_analysis.fit import clustering_available
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import (
+    BRAIN_USE_SECTION,
     abridgement_note,
     ending_is_shortened,
+    messages_for_model,
     system_prompt,
     transcript_for_extraction,
 )
@@ -167,6 +170,25 @@ class AgentRow(BaseModel):
     succeeded: int
 
 
+class BrainUseCounts(BaseModel):
+    with_definition: int = Field(description="Conversations with at least one Brain definition that applied.")
+    used: int = Field(description="Of those, conversations whose answer used one.")
+    with_problem: int = Field(description="Of those, conversations that showed a problem with one.")
+    used_and_accepted: int = Field(
+        description="Of those, conversations where one was used without a problem, the task succeeded and the "
+        "user did not react negatively."
+    )
+
+
+class BrainUseKindRow(BrainUseCounts):
+    kind: Literal["metric", "glossary", "memory"]
+
+
+class BrainUseSummary(BrainUseCounts):
+    analysed: int = Field(description="Conversations analysed while the brain_use_metric switch was on.")
+    by_kind: list[BrainUseKindRow]
+
+
 class SessionAnalysisSummary(BaseModel):
     enabled: bool
     days: int
@@ -191,6 +213,11 @@ class SessionAnalysisSummary(BaseModel):
     by_started_by: list[StartedByRow] = []
     by_person: list[PersonRow] = []
     by_agent: list[AgentRow] = []
+    brain_use: BrainUseSummary | None = Field(
+        default=None,
+        description="Brain definitions used and accepted. Null while the brain_use_metric switch is off and no "
+        "conversation was judged.",
+    )
 
 
 FacetFlag = Literal["low_confidence", "contradiction", "unplaced", "unlabelled"]
@@ -221,6 +248,8 @@ class FacetRow(BaseModel):
     extracted_at: datetime | None = None
     model: str | None = None
     prompt_version: int | None = None
+    reconcile_version: int | None = None
+    agnes_release: str | None = None
     conversation_language: str | None = None
     contains_code: bool = False
     tools_used: list[str] | None = None
@@ -325,9 +354,12 @@ class SessionAnalysisStatus(BaseModel):
     analyzed_count: int
     waiting_count: int | None = None
     oldest_waiting_at: str | None = None
+    skipped_unchanged_7d: int | None = None
+    last_skip_at: str | None = None
     last_analyst_run: str | None
     last_failure: FacetsFailure | None
     hierarchy: bool = False
+    sensitivity_enabled: bool = False
 
 
 class RunCorpusDetail(BaseModel):
@@ -360,6 +392,11 @@ class PromptDisclosure(BaseModel):
     outcome_types: list[str]
     failure_types: list[str]
     sentiments: list[str]
+    brain_use_section: str | None = Field(
+        default=None,
+        description="Added to the extraction prompt, for conversations that received a Brain definition, while "
+        "the brain_use_metric switch is on.",
+    )
 
 
 class FaithfulExtraction(BaseModel):
@@ -459,6 +496,7 @@ class TopicConversations(BaseModel):
 class RefitResult(BaseModel):
     status: Literal["enqueued", "skipped", "busy"]
     reason: str | None
+
 
 #: Per-conversation token shape, used only for the backfill estimate: a
 #: bounded transcript plus the context block in, a 16-field JSON object out.
@@ -607,16 +645,49 @@ def _analyst_failure() -> dict | None:
         return None
     if not rows:
         return None
-    params = rows[0].get("params") or {}
+    refusal = parse_provider_refusal(_run_params(rows[0]).get("provider_refused"))
+    if refusal is None:
+        return None
+    return {**refusal, "corpus": "analyst", "at": _iso(rows[0].get("timestamp"))}
+
+
+def _run_params(row: dict) -> dict:
+    params = row.get("params") or {}
     if isinstance(params, str):
         try:
             params = json.loads(params)
         except ValueError:
-            return None
-    refusal = parse_provider_refusal(params.get("provider_refused") if isinstance(params, dict) else None)
-    if refusal is None:
+            return {}
+    return params if isinstance(params, dict) else {}
+
+
+def _unchanged_skips(cfg: dict | None) -> dict | None:
+    if cfg is None or "analyst" not in cfg["corpora"]:
         return None
-    return {**refusal, "corpus": "analyst", "at": _iso(rows[0].get("timestamp"))}
+    from src.repositories import audit_repo
+
+    count, last = 0, None
+    cursor = None
+    since = datetime.now(UTC) - timedelta(days=7)
+    try:
+        while True:
+            rows, cursor = audit_repo().query(
+                since=since, action="run_session_processor:facets", cursor=cursor, limit=500
+            )
+            for row in rows:
+                store = _run_params(row).get("store")
+                if not isinstance(store, dict):
+                    continue
+                count += int(store.get("skipped_unchanged") or 0)
+                at = store.get("last_skip_at")
+                if isinstance(at, str) and (last is None or at > last):
+                    last = at
+            if cursor is None:
+                break
+    except Exception:
+        logger.debug("session-analysis: could not read the unchanged-skip counts", exc_info=True)
+        return None
+    return {"count": count, "last": last}
 
 
 def _last_failure() -> dict | None:
@@ -635,7 +706,8 @@ def _taxonomy(repo: Any) -> dict:
     _cfg, reason = _clustering_availability(needs_embedder=False)
     return {
         "available": False,
-        "reason": reason or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
+        "reason": reason
+        or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
     }
 
 
@@ -674,6 +746,7 @@ def summary(
     # disagree about the window.
     trend = repo.daily_trend(since=since, source=source, **audience)
     breakdowns = repo.audience(since=since, source=source, **audience)
+    brain_use = repo.brain_use(since=since, source=source, **audience)
     return {
         "enabled": cfg is not None,
         "days": days,
@@ -681,6 +754,7 @@ def summary(
         "taxonomy": _taxonomy(repo),
         **data,
         **breakdowns,
+        "brain_use": brain_use if brain_use["analysed"] or brain_use_on() else None,
     }
 
 
@@ -893,6 +967,7 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         # Never let an observability read break the page that reports it.
         logger.debug("session-analysis: could not read the last processor run", exc_info=True)
     backlog = _store_backlog(cfg)
+    skips = _unchanged_skips(cfg)
     interval_minutes = (cfg or {}).get("interval_minutes")
     clustering_cfg, clustering_reason = _clustering_availability()
     return {
@@ -910,9 +985,12 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "analyzed_count": repo.count_rows(None),
         "waiting_count": backlog["count"] if backlog else None,
         "oldest_waiting_at": backlog["oldest"].isoformat() if backlog and backlog["oldest"] else None,
+        "skipped_unchanged_7d": skips["count"] if skips else None,
+        "last_skip_at": skips["last"] if skips else None,
         "last_analyst_run": last_run.isoformat() if last_run else None,
         "last_failure": _last_failure(),
         "hierarchy": hierarchy_enabled(),
+        "sensitivity_enabled": get_session_sensitivity_config() is not None,
     }
 
 
@@ -1154,10 +1232,11 @@ def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
         "outcome_types": list(OUTCOME_TYPES),
         "failure_types": list(FAILURE_TYPES),
         "sentiments": list(SENTIMENTS),
+        "brain_use_section": BRAIN_USE_SECTION if brain_use_on() else None,
     }
 
 
-def _facet_row(source: str, thread_id: str) -> dict | None:
+def _facet_row(source: str, thread_id: str, *, include_held: bool = False) -> dict | None:
     """The one stored row for ``(source, thread_id)``, or ``None``.
 
     Goes through the existing ``list_facets`` filter set (``thread_id`` is
@@ -1175,6 +1254,7 @@ def _facet_row(source: str, thread_id: str) -> dict | None:
         thread_id=thread_id,
         limit=1,
         offset=0,
+        include_held=include_held,
     )
     for row in rows:
         if row.get("thread_id") == thread_id:
@@ -1187,8 +1267,10 @@ def _telemetry_session(thread_id: str) -> dict | None:
         return None
     from src.repositories import client_sessions_repo
 
+    from src.session_telemetry.clients import STORED_CLIENTS
+
     store = client_sessions_repo()
-    for client in ("claude_code", "codex"):
+    for client in STORED_CLIENTS:
         session = store.find(client, thread_id)
         if session and session["has_telemetry"]:
             return session
@@ -1202,26 +1284,54 @@ def _feeds_memory(thread_id: str) -> bool:
     return session is None or feeds_memory(session)
 
 
-def _store_record(thread_id: str) -> ConversationRecord | None:
+def _store_record(thread_id: str, reader: dict | None = None) -> ConversationRecord | None:
     session = _telemetry_session(thread_id)
     if session is None:
         return None
     from services.session_processors.facets_store import record_from_store
     from src.repositories import client_sessions_repo
 
-    return record_from_store(session, client_sessions_repo().events(session["id"]))
+    rows = client_sessions_repo().events(session["id"])
+    if reader is not None:
+        from app.auth.session_sensitivity import sensitivity_on, visibility
+        from src.session_sensitivity.projection import project_store_rows
+
+        vis = visibility(reader, "analyst", thread_id, owner_id=session.get("owner_user_id"))
+        if sensitivity_on() and not vis.whole:
+            rows, last, _ = project_store_rows(rows, vis.checked)
+            if vis.kind == "none" or last is None:
+                return None
+    return record_from_store(session, rows)
 
 
-def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
+def _shown_record(source: str, thread_id: str, reader: dict) -> ConversationRecord | None:
+    from app.auth.session_sensitivity import sensitivity_on
+
+    if source == "analyst" and sensitivity_on():
+        return _locate_analyst_record(thread_id, reader)
+    if source == "chat" and sensitivity_on():
+        return _locate_chat_record(thread_id, reader)
+    return _locate_record(source, thread_id)
+
+
+def _shown_turns(turns: list[dict], reader: dict | None, owner_id: str | None, name: str) -> list[dict]:
+    if reader is None:
+        return turns
+    from app.auth.session_sensitivity import visible_turns
+
+    return visible_turns(reader, turns, owner_id=owner_id, name=name)[1]
+
+
+def _locate_analyst_record(thread_id: str, reader: dict | None = None) -> ConversationRecord | None:
     from services.session_processors.telemetry_merge import marked_private
 
-    record = _locate_readable_analyst_record(thread_id)
+    record = _locate_readable_analyst_record(thread_id, reader)
     if record is None or marked_private(record.user_id, [record.thread_id]):
         return None
     return record
 
 
-def _locate_readable_analyst_record(thread_id: str) -> ConversationRecord | None:
+def _locate_readable_analyst_record(thread_id: str, reader: dict | None = None) -> ConversationRecord | None:
     """Reassemble the analyst-corpus ``ConversationRecord`` for ``thread_id``
     from the JSONL still on disk, or ``None`` when it cannot be found.
 
@@ -1245,9 +1355,10 @@ def _locate_readable_analyst_record(thread_id: str) -> ConversationRecord | None
             dir_name, path = _resolve_session_target(dir_part, file_part)
         except HTTPException:
             return None
-        turns = parse_jsonl(path)
-        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name)) if turns else None
-    stored = _store_record(thread_id)
+        owner_id = resolve_user_id(dir_name)
+        turns = _shown_turns(parse_jsonl(path), reader, owner_id, file_part)
+        return record_from_turns(turns, thread_id=thread_id, user_id=owner_id) if turns else None
+    stored = _store_record(thread_id, reader)
     if stored is not None:
         return stored
     repo = usage_repo()
@@ -1263,14 +1374,15 @@ def _locate_readable_analyst_record(thread_id: str) -> ConversationRecord | None
             dir_name, path = _resolve_session_target(username, basename)
         except HTTPException:
             continue
-        turns = parse_jsonl(path)
+        owner_id = resolve_user_id(dir_name)
+        turns = _shown_turns(parse_jsonl(path), reader, owner_id, basename)
         if not turns:
             continue
-        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name))
+        return record_from_turns(turns, thread_id=thread_id, user_id=owner_id)
     return None
 
 
-def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
+def _locate_chat_record(thread_id: str, reader: dict | None = None) -> ConversationRecord | None:
     """Reassemble the chat-corpus ``ConversationRecord`` for ``thread_id``,
     or ``None`` when the conversation is no longer reachable.
 
@@ -1288,6 +1400,7 @@ def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
     the configured policy withholds everywhere else.
     """
     from app.api.conversations_export import _export_denial_reason
+    from app.auth.session_sensitivity import chat_message_view
     from app.worker.kinds_conversation_export import _repo_bundle
     from app.worker.kinds_session_facets import (
         record_from_conversation,
@@ -1305,11 +1418,15 @@ def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
             detail={"error": "content_export_disabled", "reason": _export_denial_reason("chat")},
         )
     anonymizer = make_export_scrubber() if mode == "pseudonymized" else None
-    bundle = ConversationExportRepoBundle(content_mode=mode, anonymizer=anonymizer, **_repo_bundle())
-    records = records_for_session_ids(bundle, [thread_id])
-    if not records:
+    view = chat_message_view(reader, "session_analysis") if reader is not None else None
+    bundle = ConversationExportRepoBundle(content_mode=mode, anonymizer=anonymizer, message_view=view, **_repo_bundle())
+    records = records_for_session_ids(bundle, [thread_id], typed_only=True)
+    if not records or records[0].get("content_hidden"):
         return None
-    return with_public_host(with_run_ends(with_unattended([record_from_conversation(records[0])])))[0]
+    record = with_public_host(with_run_ends(with_unattended([record_from_conversation(records[0])])))[0]
+    if anonymizer is not None and record.delivered_result:
+        record = replace(record, delivered_result=anonymizer(record.delivered_result))
+    return record
 
 
 def _locate_record(source: str, thread_id: str) -> ConversationRecord | None:
@@ -1341,7 +1458,7 @@ def _build_extractor(cfg: dict) -> tuple[Any, str]:
 def extraction(
     source: str,
     thread_id: str,
-    _user: dict = Depends(require_transcript_access),
+    user: dict = Depends(require_transcript_access),
 ) -> dict:
     """The per-conversation "what actually produced this" reconstruction
     (design TEAG-37).
@@ -1366,11 +1483,12 @@ def extraction(
     """
     if source not in SOURCES:
         raise HTTPException(status_code=400, detail=f"source must be one of {sorted(SOURCES)}")
-    row = _facet_row(source, thread_id)
+    _guard_restricted(user, source, thread_id)
+    row = _facet_row(source, thread_id, include_held=True)
     if row is None:
         raise HTTPException(status_code=404, detail="no facets stored for this conversation")
 
-    record = _locate_record(source, thread_id)
+    record = _shown_record(source, thread_id, user)
     if record is None:
         return {"state": "gone", "row": row}
     knowledge_signals = get_memory_config() is not None
@@ -1378,7 +1496,7 @@ def extraction(
     current_version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     if row.get("prompt_version") != current_version:
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
-    if personal_signals and not _rendered_as_today(row, record):
+    if not _rendered_as_today(row, record, personal_signals=personal_signals):
         return {"state": "stale", "row": row, "current_prompt_version": current_version, "rendered_differently": True}
     transcript, _truncated = transcript_for_extraction(
         record, knowledge_signals=knowledge_signals, personal_signals=personal_signals
@@ -1391,27 +1509,62 @@ def extraction(
     }
 
 
+def _guard_restricted(user: dict, source: str, thread_id: str) -> None:
+    from app.auth.session_sensitivity import visibility
+
+    vis = visibility(user, source, thread_id, via="session_analysis")
+    if vis.kind == "none" and vis.reason in ("pending", "unchecked_tail"):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "transcript_pending",
+                "message": "Session analysis has not checked this session for sensitive content yet, so it is not "
+                "shown.",
+            },
+        )
+    if vis.kind != "full":
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "transcript_restricted",
+                "message": "Session analysis marked this session as sensitive, so only a super admin can read it.",
+            },
+        )
+
+
 def _personal_signals(source: str, knowledge_signals: bool) -> bool:
     from src.corporate_memory.personal_capture import personal_capture_on
 
     return knowledge_signals and source == "chat" and personal_capture_on()
 
 
-def _rendered_as_today(row: dict, record: ConversationRecord) -> bool:
-    from app.worker.kinds_session_facets import ENDING_KEPT_WATERMARK
-
-    if not ending_is_shortened(record.messages):
-        return True
-    since = export_watermarks_repo().get(ENDING_KEPT_WATERMARK)
+def _extracted_since(row: dict, watermark: str) -> bool:
+    since = export_watermarks_repo().get(watermark)
     extracted_at = row.get("extracted_at")
     return since is not None and extracted_at is not None and extracted_at >= since[0]
+
+
+def _rendered_as_today(row: dict, record: ConversationRecord, *, personal_signals: bool) -> bool:
+    from app.worker.kinds_session_facets import (
+        DELIVERED_RESULT_WATERMARK,
+        ENDING_KEPT_WATERMARK,
+        PROMPT_AUTHOR_WATERMARK,
+    )
+
+    if record.delivered_result and not _extracted_since(row, DELIVERED_RESULT_WATERMARK):
+        return False
+    if record.reattributed_prompts and not _extracted_since(row, PROMPT_AUTHOR_WATERMARK):
+        return False
+    if personal_signals and ending_is_shortened(messages_for_model(record)):
+        return _extracted_since(row, ENDING_KEPT_WATERMARK)
+    return True
 
 
 @router.post("/facets/{source}/{thread_id}/reextract", response_model=ReextractResult)
 def reextract(
     source: str,
     thread_id: str,
-    _user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin),
     _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Re-run extraction for one conversation now, synchronously.
@@ -1432,20 +1585,36 @@ def reextract(
             detail=f"the {source} corpus is not enabled for session_analysis",
         )
 
+    _guard_restricted(user, source, thread_id)
     record = _locate_record(source, thread_id)
     if record is None:
         raise HTTPException(
             status_code=404,
             detail="the transcript for this conversation can no longer be located; cannot re-extract",
         )
+    if record.delivery_readiness == "wait":
+        raise HTTPException(
+            status_code=409,
+            detail="the result this task run delivered has not been checked for sensitive content yet; "
+            "re-extract once that check is done",
+        )
 
     extractor, model = _build_extractor(cfg)
     knowledge_signals = get_memory_config() is not None
     personal_signals = _personal_signals(source, knowledge_signals)
-    if personal_signals:
-        from app.worker.kinds_session_facets import note_ending_kept_rendering
+    from app.worker.kinds_session_facets import (
+        note_delivered_result_rendering,
+        note_ending_kept_rendering,
+        note_prompt_author_rendering,
+    )
 
+    if record.reattributed_prompts:
+        note_prompt_author_rendering()
+    if record.delivered_result:
+        note_delivered_result_rendering()
+    if personal_signals:
         note_ending_kept_rendering()
+    definitions = _brain_definitions_for(record)
     facets = extract_facets(
         record,
         extractor,
@@ -1453,6 +1622,7 @@ def reextract(
         timeout_s=120.0,
         knowledge_signals=knowledge_signals,
         personal_signals=personal_signals,
+        **({} if definitions is None else {"brain_definitions": definitions}),
     )
     if source == "analyst" and not _feeds_memory(thread_id):
         facets = replace(facets, knowledge_signals=())
@@ -1473,8 +1643,20 @@ def reextract(
                 "such as the corporate memory prompt before memory was turned off; nothing was rewritten"
             ),
         )
-    fresh = _facet_row(source, thread_id)
+    fresh = _facet_row(source, thread_id, include_held=True)
     return {"row": _with_run_ends([fresh])[0] if fresh else None}
+
+
+def _brain_definitions_for(record: Any) -> tuple | None:
+    from src.corporate_memory.brain_links import definitions_for_record
+
+    return definitions_for_record(record)
+
+
+def brain_use_on() -> bool:
+    from src.corporate_memory.brain_links import brain_use_on as switched_on
+
+    return switched_on()
 
 
 CAPTURE_SECONDS = 240.0
@@ -1567,16 +1749,16 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
     when a caller has a real clustering config in hand (as every gate test
     past the first one does), masking the other three gates entirely.
 
-    ``embedding_capability()`` returns False BOTH when the extra is absent
+    ``builtin_capability()`` returns False BOTH when the extra is absent
     and when a load/encode already failed — and this endpoint runs in the
     api process, which has no view of a worker process's cached model at
     all. Only the persisted signal (``last_degradation_from_jobs``) can tell
     the two apart, and telling them apart is the difference between
     "rebuild your image" and "restart your worker". Checked BEFORE
-    ``embedding_capability()`` for that reason.
+    ``builtin_capability()`` for that reason.
 
     ``clustering_available()`` (FIX 8, Devin review PR #2746) is a SEPARATE
-    check from ``embedding_capability()``, deliberately: the two guard two
+    check from ``builtin_capability()``, deliberately: the two guard two
     different packages (``sentence-transformers`` for the embedding model,
     ``scikit-learn`` for the fit — see ``src/session_analysis/fit.py``), and
     while ``agnes[embeddings]`` ships both together, a partial install (the
@@ -1584,7 +1766,7 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
     every ``session-topics-fit`` job silently skips (``_gate(needs_embedder=
     False)`` in ``app/worker/kinds_session_topics.py`` checks
     ``clustering_available()`` too) while this endpoint, checking only
-    ``embedding_capability()``, would have reported the feature operational.
+    ``builtin_capability()``, would have reported the feature operational.
     Worded differently from the embedding-model message on purpose, so an
     operator fixing one half doesn't stop at "rebuilt the image" while the
     other package is still missing.
@@ -1604,10 +1786,16 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
             return None, (
                 f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover"
             )
-        if not embedding_capability():
-            return None, "clustering requires the agnes[embeddings] extra's embedding model, which the standard image ships"
+        if not builtin_capability():
+            return (
+                None,
+                "clustering requires the agnes[embeddings] extra's embedding model, which the standard image ships",
+            )
     if not clustering_available():
-        return None, "clustering requires the agnes[embeddings] extra's scikit-learn dependency, which the standard image ships"
+        return (
+            None,
+            "clustering requires the agnes[embeddings] extra's scikit-learn dependency, which the standard image ships",
+        )
     # LAST, and unconditional on `needs_embedder`: resolving a PG-only repo on
     # a DuckDB instance raises, and both callers need that answer. `/topics`
     # already caught it at its own repo call, but `/topics/refit` touches only
@@ -1710,7 +1898,7 @@ def get_topics(_user: dict = Depends(require_transcript_access)) -> dict:
         # Reported SEPARATELY from drift, never folded into it: drift is
         # computed over rows that already have an assignment, so a growing
         # never-embedded backlog is invisible to it.
-        "pending_embeddings": embeddings_repo.pending_count(EMBEDDING_VERSION, embedding_model_name()),
+        "pending_embeddings": embeddings_repo.pending_count(EMBEDDING_VERSION, builtin_model_name()),
     }
 
 

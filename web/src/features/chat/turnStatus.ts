@@ -17,7 +17,7 @@ export const TURN_COPY: Readonly<Record<string, string>> = {
 
 export const TURN_OUTCOME_COPY: Readonly<Record<string, string>> = {
   interrupted: 'This answer was interrupted — ask again if you still need it',
-  not_answered: 'Not answered — send again',
+  not_answered: 'Not answered',
   stopped: 'Stopped',
 }
 

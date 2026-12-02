@@ -17,6 +17,7 @@ import duckdb
 
 from src.result_rows import cursor_rows
 from src.source_access.refusals import SourceAccessRefusal
+from src.sql_masking import find_sql_keyword
 from src.sql_safe import SQL_INTROSPECTION_RE
 
 if TYPE_CHECKING:
@@ -47,21 +48,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _BLOCKED_KEYWORDS: list[str] = [
-    "drop ",
-    "delete ",
-    "insert ",
-    "update ",
-    "alter ",
-    "create ",
-    "copy ",
-    "attach ",
-    "detach ",
-    "load ",
-    "install ",
-    "export ",
-    "import ",
-    "pragma ",
-    "call ",
     # File access functions
     "read_csv",
     "read_json",
@@ -231,6 +217,18 @@ def _mask_comments_duckdb(body: str, *, mask_literals: bool) -> str:
         ) from None
 
 
+def _mask_for_keyword_scan_duckdb(body: str) -> str:
+    from app.api.query import _AmbiguousSqlQuotingError, _scan_and_mask_sql, _UnterminatedSqlLiteralError
+
+    try:
+        return _scan_and_mask_sql(body, mask_comments=False, strict=True, mask_identifiers=True)
+    except (_UnterminatedSqlLiteralError, _AmbiguousSqlQuotingError) as exc:
+        raise RemoteQueryError(
+            f"Malformed SQL: {exc}",
+            error_type="query_error",
+        ) from None
+
+
 def _mask_comments_bigquery(body: str) -> str:
     """Comment masking for the BigQuery validation path, via the
     engine-accurate lexer (``src.sql_masking.mask_engine_sql``) rather than
@@ -263,6 +261,21 @@ def _mask_comments_bigquery(body: str) -> str:
         ) from None
 
 
+def _mask_identifiers_bigquery(body: str) -> str:
+    from src.sql_masking import UnterminatedSqlLiteralError as _EngineUnterminatedSqlLiteralError
+    from src.sql_masking import mask_engine_sql
+
+    try:
+        return mask_engine_sql(
+            body, dialect="bigquery", mask_comments=False, mask_literals=False, mask_identifiers=True
+        )
+    except _EngineUnterminatedSqlLiteralError as exc:
+        raise RemoteQueryError(
+            f"Malformed SQL: {exc}",
+            error_type="query_error",
+        ) from None
+
+
 _SQL_STRING_FUNCTION_CALL = re.compile(
     r"""["`\[]?\b(?P<name>bigquery_query|bigquery_scan|bigquery_execute|bigquery_jobs|query_table|query)\b["`\]]?\s*\("""
 )
@@ -284,6 +297,15 @@ def _validate_sql(sql: str) -> None:
     # that one instead would leave the real terminator in place.
     body = strip_trailing_statement_separator(sql_lower, _mask_comments_duckdb(sql_lower, mask_literals=True))
 
+    from app.api.query import _BLOCKED_DML_DDL_KEYWORDS
+
+    blocked_word = find_sql_keyword(_mask_for_keyword_scan_duckdb(body), _BLOCKED_DML_DDL_KEYWORDS)
+    if blocked_word:
+        raise RemoteQueryError(
+            f"Blocked SQL pattern: {blocked_word!r}",
+            error_type="query_error",
+            details={"blocked_keyword": blocked_word},
+        )
     for keyword in _BLOCKED_KEYWORDS:
         if keyword == _STATEMENT_SEPARATOR_TOKEN:
             # Checked below over a comments-masked copy instead — a `;` in a
@@ -352,17 +374,7 @@ def _validate_sql(sql: str) -> None:
 
 
 # BQ SQL blocklist — only blocks write/mutation operations
-_BQ_BLOCKED_KEYWORDS = [
-    "drop ",
-    "delete ",
-    "insert ",
-    "update ",
-    "alter ",
-    "create ",
-    "truncate ",
-    "merge ",
-    ";",  # prevent multi-statement
-]
+_BQ_BLOCKED_KEYWORDS = frozenset({"drop", "delete", "insert", "update", "alter", "create", "truncate", "merge"})
 
 
 def _strip_bq_trailing_terminator(sql: str) -> str:
@@ -386,14 +398,12 @@ def _validate_bq_sql(sql: str) -> None:
     # the raw text can live inside a trailing comment (`select 1; # note;`),
     # and removing that one instead would leave the real terminator in place.
     body = _strip_bq_trailing_terminator(sql_lower)
-    for keyword in _BQ_BLOCKED_KEYWORDS:
-        if keyword == _STATEMENT_SEPARATOR_TOKEN:
-            continue  # see below
-        if keyword in body:
-            raise RemoteQueryError(
-                f"Blocked BQ SQL keyword: {keyword.strip()}",
-                error_type="query_error",
-            )
+    blocked_word = find_sql_keyword(_mask_identifiers_bigquery(body), _BQ_BLOCKED_KEYWORDS)
+    if blocked_word:
+        raise RemoteQueryError(
+            f"Blocked BQ SQL keyword: {blocked_word}",
+            error_type="query_error",
+        )
     # `;` only: a terminator inside a comment is not a second statement. String
     # literals stay VISIBLE here (`mask_literals=False`, inside
     # `_mask_comments_bigquery`) — BigQuery's literal forms (triple-quoted,
@@ -628,7 +638,7 @@ class RemoteQueryEngine:
         self._run_sql_gate(sql)
 
         try:
-            rows, truncated = cursor_rows(self._conn.execute(sql), self.max_result_rows, self.max_result_bytes)
+            rows, cutoff = cursor_rows(self._conn.execute(sql), self.max_result_rows, self.max_result_bytes)
             columns = [desc[0] for desc in self._conn.description] if self._conn.description else []
         except (RemoteQueryError, SourceAccessRefusal):
             raise
@@ -650,7 +660,7 @@ class RemoteQueryEngine:
             "columns": columns,
             "rows": serializable_rows,
             "row_count": len(serializable_rows),
-            "truncated": truncated,
+            "truncated": cutoff is not None,
             "bq_stats": {
                 "registered_aliases": list(self._registered.keys()),
                 "alias_count": len(self._registered),

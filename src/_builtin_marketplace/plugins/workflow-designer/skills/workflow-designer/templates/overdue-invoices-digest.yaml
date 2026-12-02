@@ -1,0 +1,35 @@
+template:
+  title: Overdue invoices digest
+  department: Finance
+  summary: Every weekday, lists the invoices that went overdue, drafts a short note per customer and sends the digest to the collections team once a person has approved it.
+definition:
+  workflow: overdue-invoices-digest
+  goal: "The collections team gets one approved digest of newly overdue invoices every weekday, each invoice once"
+  trigger: {schedule: "cron 0 8 * * 1-5"}
+  bindings:
+    writer: {agent: your-collections-writer}
+    sender_person: {person: controller@example.com}
+    team: {email: collections@example.com}
+  budget: {usd: 1}
+  do:
+    - overdue:
+        call: agnes.query
+        input: {sql: "SELECT invoice_id, customer_name, amount, currency, due_date FROM your_invoices_table WHERE paid = false AND due_date < CURRENT_DATE ORDER BY due_date LIMIT 100"}
+    - fresh:
+        by: $overdue.output.rows
+        scope: workflow
+    - any_new:
+        switch:
+          - when: $fresh.output.new
+            do:
+              - draft:
+                  agent: $bindings.writer
+                  task: "Write one short paragraph per overdue invoice for the collections team: customer, amount, days overdue and a suggested next step. Keep the figures exact."
+                  input: {invoices: $fresh.output.new}
+                  output_schema: {subject: string, body: string}
+                  budget: {usd: 0.5, tokens: 40000, minutes: 5}
+              - send:
+                  call: email.send
+                  input: {to: [$bindings.team], subject: $draft.output.subject, body: $draft.output.body}
+                  approval: person($bindings.sender_person)
+          - default: end

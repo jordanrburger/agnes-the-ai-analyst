@@ -346,31 +346,6 @@ def test_document_mode_hides_sharepoint_on_every_read_surface(world, reader):
             assert marker in observed[name].text, (name, observed[name].text[:400])
 
 
-@pytest.mark.parametrize("reader", READERS)
-def test_document_mode_type_first_edges_reads_the_same_edges(world, reader, monkeypatch):
-    import app.switches
-
-    _set_read_model(world.tmp_path, "document")
-    reads = {
-        "sp": {"edge_type": "spcanary_edge", "include_claims": 3},
-        "up": {"edge_type": "upcanary_edge", "include_claims": 3},
-        "up_by_client": {"edge_type": "upcanary_edge", "src_type": "client", "limit": 1},
-        "up_extended": {"edge_type": "upcanary_edge", "extend_edge_type": "spcanary_edge", "extend_from": "dst"},
-    }
-    before = {name: _call(world, reader, "POST", "/api/graph/edges", body) for name, body in reads.items()}
-    switch_value = app.switches.switch_value
-    monkeypatch.setattr(
-        app.switches,
-        "switch_value",
-        lambda name, *a, **k: True if name == "graph_type_first_edges" else switch_value(name, *a, **k),
-    )
-
-    after = {name: _call(world, reader, "POST", "/api/graph/edges", body) for name, body in reads.items()}
-
-    assert after == before
-    assert "upcanary_edge" in json.dumps(after["up"][1])
-
-
 def _collection_summary(w, reader):
     status, payload = _call(w, reader, "GET", f"/api/collections/{w.col_sp}")
     assert status == 200, payload
@@ -453,9 +428,28 @@ def test_document_mode_file_actions_refuse_an_unreadable_file(world, reader):
 def test_document_mode_file_grantee_reaches_only_the_upload(world):
     _set_read_model(world.tmp_path, "document")
     observed = _observe(world, "file_grantee")
+    expected_search_ids = {
+        "collections_search_up": {world.files.up_in},
+        "collections_search_up_name": set(),
+        "knowledge_search_up": {world.files.up_in},
+    }
     for name, obs in observed.items():
         assert not any(m in obs.text for m in SP_MARKERS), name
-        assert "upcanary" not in obs.text, name
+        if name in expected_search_ids:
+            assert obs.status == 200, name
+            assert {hit["file_id"] for hit in json.loads(obs.text)["results"]} == expected_search_ids[name], name
+        elif name == "library":
+            assert obs.status == 200
+            rows = [
+                row
+                for tab in json.loads(obs.text)["tabs"]
+                for section in tab["sections"]
+                for row in section["rows"]
+                if row["kind"] == "files"
+            ]
+            assert [row["id"] for row in rows] == [world.files.up_in]
+        else:
+            assert "upcanary" not in obs.text, name
 
 
 @pytest.mark.parametrize("reader", ("collection_reader", "stack_admin", "session_admin"))

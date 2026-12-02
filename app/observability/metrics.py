@@ -129,10 +129,12 @@ Coordination + readiness metrics (task 3):
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import socket
-from collections.abc import Mapping
+import time
+from collections.abc import Iterator, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -208,6 +210,7 @@ _QUEUED_SCAN_LIMIT = 500
 #: longer/emptier — collapse those to `"other"` rather than let an unbounded
 #: string become a label value.
 _MAX_REASON_LEN = 64
+_MAX_SHAREPOINT_CONNECTION_LABELS = 20
 
 metrics_collector_errors_total = Counter(
     "agnes_metrics_collector_errors_total",
@@ -451,7 +454,7 @@ def record_ducklake_snapshot_age(age_seconds: float) -> None:
 
 _CHAT_START_BUCKETS = (0.5, 1, 2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 30, 45, 60, 120, float("inf"))
 
-_CHAT_ENGINES = frozenset({"kai", "runner"})
+_CHAT_ENGINES = frozenset({"runner"})
 
 _CHAT_TURNS = frozenset({"first", "subsequent"})
 
@@ -466,7 +469,7 @@ chat_first_token_seconds = Histogram(
 chat_model_start_seconds = Histogram(
     "agnes_chat_model_start_seconds",
     "Seconds from a chat turn being opened to the model starting to think. "
-    "Reported only by engines that emit a thinking activity frame (kai).",
+    "Reported only when the runner emits a thinking activity frame.",
     ["engine", "surface", "turn", "role"],
     buckets=_CHAT_START_BUCKETS,
     registry=REGISTRY,
@@ -704,6 +707,120 @@ class _CoordinationReadinessCollector:
 REGISTRY.register(_CoordinationReadinessCollector())
 
 
+def _oldest_sync_age_by_connection(rows: list[dict[str, Any]], column: str, now: datetime) -> dict[str, float]:
+    ages: dict[str, float] = {}
+    for row in rows:
+        at = row.get(column)
+        if at is None:
+            continue
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        cid = str(row["connection_id"])
+        ages[cid] = max(ages.get(cid, 0.0), (now - at).total_seconds())
+    return ages
+
+
+def _never_synced_by_connection(rows: list[dict[str, Any]], column: str) -> dict[str, float]:
+    flags: dict[str, float] = {}
+    for row in rows:
+        cid = str(row["connection_id"])
+        flags[cid] = max(flags.get(cid, 0.0), 1.0 if row.get(column) is None else 0.0)
+    return flags
+
+
+def _crawl_stalled_by_connection(runs: list[dict[str, Any]]) -> dict[str, float]:
+    from app.web.source_state import crawl_liveness_status
+
+    stalled: dict[str, float] = {}
+    for run in runs:
+        cid = str(run["connection_id"])
+        stalled[cid] = max(stalled.get(cid, 0.0), 1.0 if crawl_liveness_status(run) == "stalled" else 0.0)
+    return stalled
+
+
+def _bounded_connections(values: dict[str, float]) -> dict[str, float]:
+    ranked = sorted(values.items(), key=lambda item: (-item[1], item[0]))
+    bounded = dict(ranked[:_MAX_SHAREPOINT_CONNECTION_LABELS])
+    rest = [value for _, value in ranked[_MAX_SHAREPOINT_CONNECTION_LABELS:]]
+    if rest:
+        bounded["other"] = max(rest)
+    return bounded
+
+
+def _connection_gauge(name: str, documentation: str, values: dict[str, float]) -> GaugeMetricFamily:
+    family = GaugeMetricFamily(name, documentation, labels=["connection_id"])
+    for cid, value in sorted(_bounded_connections(values).items()):
+        family.add_metric([cid], value)
+    return family
+
+
+class _SharePointSyncCollector:
+    def collect(self):
+        try:
+            families = self._families()
+        except Exception:
+            logger.exception("metrics: sharepoint sync collector failed (non-fatal)")
+            _bump_collector_error("sharepoint_sync")
+            return
+        yield from families
+
+    def _families(self) -> list[GaugeMetricFamily]:
+        from app.switches import switch_value
+        from src.repositories import extraction_runs_repo, sharepoint_drive_sync_repo
+        from src.sharepoint_access import read_model
+
+        if not switch_value("sharepoint"):
+            return []
+        drives = sharepoint_drive_sync_repo().sync_ages()
+        runs = extraction_runs_repo().list_running()
+        now = datetime.now(timezone.utc)
+        families = []
+        if read_model.current() == "document":
+            families.append(
+                _connection_gauge(
+                    "agnes_sharepoint_content_stale_seconds",
+                    "Seconds since the least recently synced content-managed drive of a SharePoint connection "
+                    "committed a content round. A healthy drive commits at least every few minutes, because the "
+                    "freshness dispatch polls every managed drive. Global value: use max(), never sum().",
+                    _oldest_sync_age_by_connection(drives, "content_synced_at", now),
+                )
+            )
+            families.append(
+                _connection_gauge(
+                    "agnes_sharepoint_content_unsynced",
+                    "1 when a content-managed drive of a SharePoint connection has not committed its first content "
+                    "round yet, else 0. Normal for minutes after a drive becomes managed; hours mean the first "
+                    "round is stuck.",
+                    _never_synced_by_connection(drives, "content_synced_at"),
+                )
+            )
+        families.append(
+            _connection_gauge(
+                "agnes_sharepoint_acl_stale_seconds",
+                "Seconds since the least recently read managed drive of a SharePoint connection read its "
+                "permission changes, or since its last successful permission walk when it never read them. Global value: use "
+                "max(), never sum().",
+                _oldest_sync_age_by_connection(
+                    [{**d, "acl_read_at": d.get("acl_read_at") or d.get("delta_synced_at")} for d in drives],
+                    "acl_read_at",
+                    now,
+                ),
+            )
+        )
+        families.append(
+            _connection_gauge(
+                "agnes_sharepoint_crawl_stalled",
+                "1 when a running crawl of a SharePoint connection, or one of its shards, wrote no checkpoint "
+                "for longer than extraction.stall_after_s, else 0. Absent when no crawl runs.",
+                _crawl_stalled_by_connection(runs),
+            )
+        )
+        return families
+
+
+REGISTRY.register(_SharePointSyncCollector())
+
+
 # No auth dependency — mirrors app/api/health_probes.py's unauthenticated LB
 # probes. Internal scrape only; operators must not expose this publicly (see
 # docs/observability.md).
@@ -713,3 +830,291 @@ router = APIRouter(tags=["metrics"])
 @router.get(METRICS_PATH)
 def metrics_endpoint() -> Response:
     return metrics_response()
+
+
+_PREVIEW_REASONS = frozenset({"new_version", "backfill"})
+_PREVIEW_RENDER_BUCKETS = (1, 2, 5, 10, 20, 30, 60, 120, float("inf"))
+
+preview_outcomes_total = Counter(
+    "agnes_artifact_preview_outcomes_total",
+    "Artifact preview queue rows the preview service closed or retried, by why the row was queued "
+    "(new_version, backfill) and its outcome (rendered, a skipped_* reason, retry_*, failed_*, discarded_*).",
+    ["reason", "outcome", "role", "replica"],
+    registry=REGISTRY,
+)
+
+preview_render_seconds = Histogram(
+    "agnes_artifact_preview_render_seconds",
+    "Time one artifact preview render took in the preview container, by outcome.",
+    ["outcome", "role"],
+    buckets=_PREVIEW_RENDER_BUCKETS,
+    registry=REGISTRY,
+)
+
+preview_recycles_total = Counter(
+    "agnes_artifact_preview_recycles_total",
+    "Times the long-lived preview container was thrown away, by reason (a problem such as timeout or blank, "
+    "or the age, renders and config schedule).",
+    ["reason", "role", "replica"],
+    registry=REGISTRY,
+)
+
+
+def _bounded_preview_label(value: str) -> str:
+    text = str(value or "unknown")
+    if len(text) > 48 or not all(ch.isalnum() or ch == "_" for ch in text):
+        return "other"
+    return text
+
+
+def record_preview_outcome(reason: str, outcome: str, render_s: float | None) -> None:
+    try:
+        bounded_reason = reason if reason in _PREVIEW_REASONS else "other"
+        bounded_outcome = _bounded_preview_label(outcome)
+        preview_outcomes_total.labels(
+            reason=bounded_reason, outcome=bounded_outcome, role=role_label(), replica=_REPLICA_ID
+        ).inc()
+        if render_s is not None:
+            preview_render_seconds.labels(outcome=bounded_outcome, role=role_label()).observe(float(render_s))
+    except Exception:
+        logger.exception("metrics: failed to record an artifact preview outcome")
+
+
+def record_preview_recycle(reason: str) -> None:
+    try:
+        preview_recycles_total.labels(
+            reason=_bounded_preview_label(reason), role=role_label(), replica=_REPLICA_ID
+        ).inc()
+    except Exception:
+        logger.exception("metrics: failed to record an artifact preview recycle")
+
+
+artifact_searches_total = Counter(
+    "agnes_artifact_searches_total",
+    "Artifact searches ranked by relevance, by how they were answered.",
+    ["mode", "partial", "role", "replica"],
+    registry=REGISTRY,
+)
+
+search_model_calls_total = Counter(
+    "agnes_search_model_calls_total",
+    "Search-time calls to the embedding and re-ranking models, by result.",
+    ["endpoint", "result", "role", "replica"],
+    registry=REGISTRY,
+)
+
+artifact_live_phase_seconds = Histogram(
+    "agnes_artifact_live_phase_seconds",
+    "Time one step of answering an artifact's live-data state took, by step, recorded only when the step "
+    "ran. manifest covers viewer_cache, entitlement and fetch_gate.",
+    ["phase", "role"],
+    registry=REGISTRY,
+)
+
+_ARTIFACT_LIVE_PHASES = (
+    "version",
+    "audience",
+    "hold",
+    "manifest",
+    "viewer_cache",
+    "entitlement",
+    "fetch_gate",
+    "approvals",
+    "refresh_state",
+    "frame",
+)
+
+_SEARCH_MODES = ("semantic", "degraded")
+_SEARCH_MODEL_ENDPOINTS = ("embeddings", "reranker")
+_SEARCH_MODEL_RESULTS = ("ok", "error", "timeout", "paused")
+
+
+def record_artifact_search(mode: str, partial: bool) -> None:
+    try:
+        artifact_searches_total.labels(
+            mode=mode if mode in _SEARCH_MODES else "other",
+            partial="true" if partial else "false",
+            role=role_label(),
+            replica=_REPLICA_ID,
+        ).inc()
+    except Exception:
+        logger.exception("metrics: failed to record an artifact search")
+
+
+def record_search_model_call(endpoint: str, result: str) -> None:
+    try:
+        search_model_calls_total.labels(
+            endpoint=endpoint if endpoint in _SEARCH_MODEL_ENDPOINTS else "other",
+            result=result if result in _SEARCH_MODEL_RESULTS else "other",
+            role=role_label(),
+            replica=_REPLICA_ID,
+        ).inc()
+    except Exception:
+        logger.exception("metrics: failed to record a search model call")
+
+
+class _ArtifactPreviewQueueCollector:
+    def collect(self):
+        try:
+            from src.artifacts.previews import available
+
+            if not available():
+                return
+            from src.repositories import artifact_previews_repo
+
+            stats = artifact_previews_repo().queue_stats()
+        except Exception:
+            logger.exception("metrics: artifact preview queue collector failed (non-fatal)")
+            _bump_collector_error("artifact_previews")
+            return
+        depth = GaugeMetricFamily(
+            "agnes_artifact_preview_queue_depth",
+            "Artifact preview queue rows waiting or rendering, by status, sampled at scrape time. Global value: "
+            "use max(), never sum().",
+            labels=["status"],
+        )
+        depth.add_metric(["queued"], float(stats["queued"]))
+        depth.add_metric(["running"], float(stats["running"]))
+        yield depth
+        oldest = GaugeMetricFamily(
+            "agnes_artifact_preview_oldest_queued_age_seconds",
+            "Age in seconds of the oldest queued artifact preview row, 0 when none waits. Keeps rising while the "
+            "preview service makes no progress (for example apps-runner is down). Global value: use max().",
+        )
+        oldest.add_metric([], float(stats["oldest_queued_age_s"] or 0.0))
+        yield oldest
+
+
+REGISTRY.register(_ArtifactPreviewQueueCollector())
+
+
+_WORKFLOW_TICK_BUCKETS = (0.1, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, float("inf"))
+
+_WORKFLOW_TICK_RESULTS = frozenset({"done", "waiting", "abandoned", "error"})
+
+_WORKFLOW_OPEN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
+
+workflow_tick_duration_seconds = Histogram(
+    "agnes_workflow_tick_duration_seconds",
+    "Seconds one tick of a workflow run took, by result: done (the run ended), waiting (it sleeps until its "
+    "next wake), abandoned (the worker lost its lease) or error (the tick raised).",
+    ["result", "role"],
+    buckets=_WORKFLOW_TICK_BUCKETS,
+    registry=REGISTRY,
+)
+
+workflow_sweep_duration_seconds = Gauge(
+    "agnes_workflow_sweep_duration_seconds",
+    "Seconds the last workflow sweep took in this process (start due schedules, expire approvals and tasks, "
+    "queue open runs that lost their job). The sweep runs every minute, so a value near 60 means it no longer "
+    "keeps up.",
+    ["role", "replica"],
+    registry=REGISTRY,
+)
+
+
+def record_workflow_tick(result: str, seconds: float) -> None:
+    try:
+        workflow_tick_duration_seconds.labels(
+            result=result if result in _WORKFLOW_TICK_RESULTS else "error", role=role_label()
+        ).observe(seconds)
+    except Exception:
+        logger.exception("metrics: record_workflow_tick failed (non-fatal)")
+
+
+def record_workflow_sweep(seconds: float) -> None:
+    try:
+        workflow_sweep_duration_seconds.labels(role=role_label(), replica=_REPLICA_ID).set(seconds)
+    except Exception:
+        logger.exception("metrics: record_workflow_sweep failed (non-fatal)")
+
+
+class _WorkflowRunsCollector:
+    def collect(self):
+        try:
+            from src.repositories import use_pg
+
+            if not use_pg():
+                return
+            from src.repositories import workflow_engine_repo
+
+            stats = workflow_engine_repo().open_run_stats()
+        except Exception:
+            logger.exception("metrics: workflow runs collector failed (non-fatal)")
+            _bump_collector_error("workflow_runs")
+            return
+        now = datetime.now(timezone.utc)
+        found = {row["state"]: row for row in stats["runs"]}
+        open_runs = GaugeMetricFamily(
+            "agnes_workflow_runs_open",
+            "Live workflow runs that have not ended, by state, sampled at scrape time. Global value: use max(), "
+            "never sum().",
+            labels=["state"],
+        )
+        oldest = GaugeMetricFamily(
+            "agnes_workflow_runs_oldest_open_age_seconds",
+            "Age in seconds of the oldest live workflow run in each open state, 0 when none: from when it was "
+            "created, and for blocked runs from when they became blocked. Global value: use max().",
+            labels=["state"],
+        )
+        for state in _WORKFLOW_OPEN_STATES:
+            row = found.get(state) or {}
+            open_runs.add_metric([state], float(row.get("runs") or 0))
+            started = row.get("oldest")
+            if isinstance(started, datetime):
+                if started.tzinfo is None:
+                    started = started.replace(tzinfo=timezone.utc)
+                oldest.add_metric([state], max((now - started).total_seconds(), 0.0))
+            else:
+                oldest.add_metric([state], 0.0)
+        yield open_runs
+        yield oldest
+        unknown = GaugeMetricFamily(
+            "agnes_workflow_outcomes_unknown",
+            "Writes of live workflow runs whose outcome is not known and waits for a person to settle it, "
+            "sampled at scrape time. Global value: use max().",
+        )
+        unknown.add_metric([], float(stats["unknown_outcomes"]))
+        yield unknown
+
+
+REGISTRY.register(_WorkflowRunsCollector())
+
+
+_WORKFLOW_SKIP_REASONS = frozenset({"paused", "inactive", "open_run", "other"})
+
+workflow_schedule_slots_skipped_total = Counter(
+    "agnes_workflow_schedule_slots_skipped_total",
+    "Scheduled workflow slots the sweep did not start, by reason: paused (the workflow is paused), inactive "
+    "(no active version) or open_run (the previous run is still open). Each slot counts once.",
+    ["reason", "role", "replica"],
+    registry=REGISTRY,
+)
+
+
+def record_workflow_skipped_slot(reason: str) -> None:
+    try:
+        workflow_schedule_slots_skipped_total.labels(
+            reason=reason if reason in _WORKFLOW_SKIP_REASONS else "other", role=role_label(), replica=_REPLICA_ID
+        ).inc()
+    except Exception:
+        logger.exception("metrics: record_workflow_skipped_slot failed (non-fatal)")
+
+
+def record_artifact_live_phase(phase: str, seconds: float) -> None:
+    try:
+        artifact_live_phase_seconds.labels(
+            phase=phase if phase in _ARTIFACT_LIVE_PHASES else "other",
+            role=role_label(),
+        ).observe(seconds)
+    except Exception:
+        logger.exception("metrics: failed to record an artifact live-data phase")
+
+
+@contextlib.contextmanager
+def artifact_live_phase(phase: str) -> Iterator[None]:
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        record_artifact_live_phase(phase, time.perf_counter() - started)

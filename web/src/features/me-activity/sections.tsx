@@ -1,15 +1,23 @@
 import { Badge, Button, Select } from '@keboola/design'
-import { PersonAvatar } from '../../patterns/PersonAvatar'
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
+import { loadFailureReason } from '../../api/errorMessages'
 import {
   AppLink,
   Chart,
+  ConfirmAction,
   FactList,
   IndexBody,
   KpiTiles,
   ListSearch,
+  LoadFailed,
   Note,
   StateView,
   type NoteItem,
@@ -23,6 +31,8 @@ import {
   matchesAllTerms,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
+import { enterpriseSections, type EnterpriseState } from './claudeEnterprise'
+import { LeaderboardPerson } from './leaderboardPerson'
 
 import {
   meActivityApi,
@@ -36,8 +46,11 @@ import {
   type SelfSessionRow,
   type SelfTokens,
 } from './api'
+import { ApiError, errorDetail } from '../../api/errors'
+import { toast } from '../../patterns/toast'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export const RECORD_VIEWS = ['sessions', 'tokens', 'queries', 'sync'] as const
 export type RecordView = (typeof RECORD_VIEWS)[number]
@@ -45,6 +58,7 @@ export const RHYTHM_METRICS = ['sessions', 'tokens', 'prompts'] as const
 export type RhythmMetric = (typeof RHYTHM_METRICS)[number]
 
 export interface ActivityContext {
+  refetchSummary: () => unknown
   api: ApiClient
   view: RecordView
   rhythm: RhythmMetric
@@ -53,6 +67,7 @@ export interface ActivityContext {
   onDaysChange: (days: number) => void
   onRhythmChange: (metric: RhythmMetric) => void
   onViewChange: (view: RecordView) => void
+  enterprise: EnterpriseState
 }
 
 const RECORD_LABELS: Record<RecordView, string> = {
@@ -165,19 +180,22 @@ function RhythmChart({
   metric,
   api,
   days,
+  refetchSummary,
 }: {
   strip: ActivityStrip
   metric: RhythmMetric
   api: ApiClient
   days: number
+  refetchSummary: () => unknown
 }) {
   const tokens = useTokens(api, days)
   if (metric !== 'tokens') {
     if (!strip.daily_available)
       return (
-        <StateView
-          state="failed"
-          message={`${RHYTHM_LABELS[metric]} data unavailable. Try reloading the page.`}
+        <LoadFailed
+          what={`the daily ${RHYTHM_LABELS[metric].toLowerCase()}`}
+          query={{ refetch: refetchSummary }}
+          reason="The daily breakdown didn't load with the rest of your activity."
         />
       )
     return (
@@ -193,8 +211,7 @@ function RhythmChart({
       />
     )
   }
-  if (tokens.isError)
-    return <StateView state="failed" message="Token usage unavailable. Try reloading the page." />
+  if (tokens.isError) return <LoadFailed what="the token usage" query={tokens} />
   if (!tokens.data) return <StateView state="loading" message="Loading token usage…" />
   const byDay = new Map(tokens.data.daily.map((day) => [day.day, day.total]))
   const data = strip.daily.map((day) => ({ label: day.label, tokens: byDay.get(day.day) ?? 0 }))
@@ -237,7 +254,7 @@ function CountList({
 
 function TokenSummary({ api, days }: { api: ApiClient; days: number }) {
   const tokens = useTokens(api, days)
-  if (tokens.isError) return <StateView state="failed" message="Could not load token data." />
+  if (tokens.isError) return <LoadFailed what="the token data" query={tokens} />
   if (!tokens.data) return <StateView state="loading" message="Loading token data…" />
   const { totals } = tokens.data
   return (
@@ -327,6 +344,32 @@ export function overviewMeta(rangeLabel: string, updatingToDays: number | null):
     : `Updating to the last ${updatingToDays} days — still showing ${rangeLabel}. ${ACTIVE_DAY_METHOD}`
 }
 
+function claudeAccountSections(strip: ActivityStrip): DetailSection[] {
+  const accounts = strip.claude_accounts
+  if (!accounts) return []
+  if (accounts.enterprise_org + accounts.other_account + accounts.no_account === 0) return []
+  return [
+    {
+      id: 'claude-account',
+      title: 'Claude account',
+      meta: 'How many of your Claude Code sessions ran under each kind of Claude account.',
+      body: (
+        <FactList
+          layout="grid"
+          facts={[
+            { label: 'Company Claude Enterprise', value: formatNumber(accounts.enterprise_org) },
+            { label: 'Another account', value: formatNumber(accounts.other_account) },
+            { label: 'No account', value: formatNumber(accounts.no_account) },
+            { label: 'Not labelled', value: formatNumber(accounts.unknown) },
+          ]}
+        />
+      ),
+      footer:
+        'Sessions active in this period, as in Sessions above. No account means the session used an API key or a cloud provider instead of a Claude sign-in. Not labelled covers sessions from before the label existed, uploaded sessions and other tools.',
+    },
+  ]
+}
+
 function personalSections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
   const { strip, days } = summary
   const sections: DetailSection[] = [
@@ -371,7 +414,15 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
       title: 'Your rhythm',
       meta: RHYTHM_NOTES[ctx.rhythm],
       actions: <RhythmSelect metric={ctx.rhythm} onChange={ctx.onRhythmChange} />,
-      body: <RhythmChart strip={strip} metric={ctx.rhythm} api={ctx.api} days={days} />,
+      body: (
+        <RhythmChart
+          strip={strip}
+          metric={ctx.rhythm}
+          api={ctx.api}
+          days={days}
+          refetchSummary={ctx.refetchSummary}
+        />
+      ),
     },
     {
       id: 'toolkit',
@@ -392,6 +443,7 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
         </div>
       ),
     },
+    ...claudeAccountSections(strip),
     {
       id: 'prompts',
       title: 'Your prompts',
@@ -441,20 +493,30 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
   {
     id: 'person',
     header: 'Person',
+    col: { width: '36%' },
     cell: (row) => (
-      <div className="tw:flex tw:items-center tw:gap-3">
-        <PersonAvatar aria-hidden user={{ name: row.display_name, email: undefined }} size={32} />
-        <div>
-          <div className="tw:flex tw:items-center tw:gap-2">
-            <strong>{row.display_name}</strong>
-            {row.is_me ? <Badge color="blue-inverse">You</Badge> : null}
+      <LeaderboardPerson
+        name={row.display_name}
+        team={row.team_label}
+        isMe={row.is_me}
+        enterprise={row.enterprise}
+      />
+    ),
+  },
+  {
+    id: 'tokens',
+    header: 'Tokens',
+    cell: (row) => (
+      <div>
+        <strong>{formatNumber(row.tokens)}</strong>
+        {row.seat_tokens ? (
+          <div className="tw:text-sm tw:text-muted-foreground">
+            {`of which ${formatNumber(row.seat_tokens)} Claude Enterprise (seat)`}
           </div>
-          <div className="tw:text-sm tw:text-muted-foreground">{row.team_label}</div>
-        </div>
+        ) : null}
       </div>
     ),
   },
-  { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{formatNumber(row.tokens)}</strong> },
   { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.prompts) },
   { id: 'active_days', header: 'Active days', cell: (row) => formatNumber(row.active_days) },
 ]
@@ -467,7 +529,7 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
       <div>
         <strong>{team.display_name}</strong>
         <div className="tw:text-sm tw:text-muted-foreground">
-          {`${team.members} ${pluralize(team.members, 'member', 'members')}`}
+          {pluralize(team.members, 'member', 'members')}
         </div>
       </div>
     ),
@@ -519,6 +581,7 @@ function leaderboardSections(
     ]
   const onBoard = board.rows.some((row) => row.is_me)
   const topCount = board.top_count ?? 0
+  const withSeat = board.with_seat
   const teams = [...board.teams].sort((a, b) => b.tokens - a.tokens)
   return [
     {
@@ -544,7 +607,7 @@ function leaderboardSections(
           />
         </>
       ),
-      footer: `Tokens are input, output and cache tokens across a person's sessions in the period.${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
+      footer: `Tokens are input, output and cache tokens across a person's sessions in the period${withSeat ? ', plus their Claude Enterprise (seat) usage outside Claude Code' : ''}.${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
     },
     {
       id: 'teams',
@@ -613,23 +676,99 @@ function sessionTools(row: SelfSessionRow): number {
   return (row.tool_calls ?? 0) + (row.mcp_calls ?? 0) + (row.subagent_dispatches ?? 0)
 }
 
-const sessionColumns: Column<SelfSessionRow>[] = [
-  { id: 'started', header: 'Started', cell: (row) => <Timestamp value={row.started_at} /> },
-  { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
-  { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.user_messages ?? 0) },
-  { id: 'tools', header: 'Tools', cell: (row) => formatNumber(sessionTools(row)) },
-  { id: 'tokens', header: 'Tokens', cell: (row) => formatNumber(row.tokens_total) },
-  {
-    id: 'processing',
-    header: 'Processing',
-    cell: (row) => (row.processed ? 'processed' : 'waiting'),
-  },
-  {
-    id: 'download',
-    header: 'Download',
-    cell: (row) => (row.download_url ? <AppLink href={row.download_url}>Download</AppLink> : '—'),
-  },
-]
+const RESTRICTION_LABELS: Record<string, string> = {
+  restrict: 'Restricted',
+  erase: 'To be erased',
+  pending: 'Not checked yet',
+}
+
+export function ratingScores(scores: SelfSessionRow['scores']): string {
+  const entries = Object.entries(scores ?? {})
+  if (entries.length === 0) return '—'
+  return entries
+    .map(([name, entry]) =>
+      entry.score == null ? `${name} —` : `${name} ${formatNumber(entry.score, { digits: 1 })}`,
+    )
+    .join(' · ')
+}
+
+function sessionColumns(
+  sensitivityEnabled: boolean,
+  onRestrict: (row: SelfSessionRow, restricted: boolean) => void,
+  busy: boolean,
+): Column<SelfSessionRow>[] {
+  const columns: Column<SelfSessionRow>[] = [
+    { id: 'started', header: 'Started', cell: (row) => <Timestamp value={row.started_at} /> },
+    { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
+    { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.user_messages ?? 0) },
+    { id: 'tools', header: 'Tools', cell: (row) => formatNumber(sessionTools(row)) },
+    { id: 'tokens', header: 'Tokens', cell: (row) => formatNumber(row.tokens_total) },
+    {
+      id: 'processing',
+      header: 'Processing',
+      cell: (row) => (row.processed ? 'processed' : 'waiting'),
+    },
+    {
+      id: 'download',
+      header: 'Download',
+      cell: (row) => (row.download_url ? <AppLink href={row.download_url}>Download</AppLink> : '—'),
+    },
+  ]
+  if (!sensitivityEnabled) return columns
+  return [
+    ...columns,
+    {
+      id: 'rating',
+      header: 'Rating',
+      cell: (row) =>
+        row.rated_at ? (
+          <span className="tw:flex tw:flex-col">
+            <span>{ratingScores(row.scores)}</span>
+            <small className="tw:text-muted-foreground">
+              <Timestamp value={row.rated_at} />
+            </small>
+          </span>
+        ) : (
+          <span className="tw:text-muted-foreground">Not rated yet</span>
+        ),
+    },
+    {
+      id: 'privacy',
+      header: 'Who can read it',
+      cell: (row) =>
+        row.sensitivity ? (
+          <span className="tw:flex tw:flex-col tw:items-start tw:gap-1">
+            <Badge variant="pill" color="purple-inverse">
+              {RESTRICTION_LABELS[row.sensitivity] ?? 'Restricted'}
+            </Badge>
+            {row.restricted_by_you && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={busy}
+                onClick={() => onRestrict(row, false)}
+              >
+                Remove restriction
+              </Button>
+            )}
+          </span>
+        ) : row.restrictable ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            disabled={busy}
+            onClick={() => onRestrict(row, true)}
+          >
+            Restrict
+          </Button>
+        ) : (
+          <span className="tw:text-muted-foreground">Not analysed yet</span>
+        ),
+    },
+  ]
+}
 
 function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
   const [page, setPage] = useState({ days, offset: 0 })
@@ -640,13 +779,39 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
     queryFn: () => meActivityApi(api).sessions(days, offset),
     placeholderData: keepPreviousData,
   })
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState<SelfSessionRow | null>(null)
+  const restrict = useMutation({
+    mutationFn: ({ row, restricted }: { row: SelfSessionRow; restricted: boolean }) =>
+      meActivityApi(api).restrictSession(row.session_id ?? '', restricted),
+    onSuccess: (_, { restricted }) => {
+      setConfirming(null)
+      toast.success(
+        restricted
+          ? 'Session restricted: only you and a super admin can read it.'
+          : 'Your restriction is removed. A decision by the model or a super admin still applies.',
+      )
+      void queryClient.invalidateQueries({ queryKey: ['me-activity', 'sessions'] })
+    },
+    onError: (error) =>
+      toast.error(
+        error instanceof ApiError && error.status === 404
+          ? 'This session has not been analysed yet, so it cannot be restricted.'
+          : `Could not change the session: ${errorDetail(error)}`,
+      ),
+  })
   const total = sessions.data?.total ?? 0
   const paging = sessions.isPlaceholderData
   return (
     <>
       <Lead>{`Every session from your Claude Code workspace in the last ${days} days.`}</Lead>
       <IndexBody
-        columns={sessionColumns}
+        columns={sessionColumns(
+          sessions.data?.sensitivity_enabled ?? false,
+          (row, restricted) =>
+            restricted ? setConfirming(row) : restrict.mutate({ row, restricted }),
+          restrict.isPending,
+        )}
         rows={sessions.data?.rows}
         rowKey={(row) => row.session_file}
         state={listState(sessions.isError, sessions.data?.rows)}
@@ -655,8 +820,9 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
           loading: 'Loading sessions…',
           empty:
             'No sessions in this period — open Claude Code in your workspace and they appear here.',
-          failed: 'Could not load sessions.',
+          failed: couldNotLoad('the sessions', sessions.error),
         }}
+        onRetry={() => void sessions.refetch()}
         footer={
           total > SESSIONS_PAGE ? (
             <Pager
@@ -674,6 +840,17 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
             />
           ) : null
         }
+      />
+      <ConfirmAction
+        open={confirming !== null}
+        title="Restrict this session?"
+        body="Only you and a super admin will be able to read this session. Other admins can no longer open it, and it is left out of shared statistics and organization memory. It stays stored, and you can remove the restriction any time."
+        confirmLabel="Restrict session"
+        busyLabel="Restricting…"
+        busy={restrict.isPending}
+        tone="primary"
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => confirming && restrict.mutate({ row: confirming, restricted: true })}
       />
       <Lead>
         Waiting means the session is on the server but its usage has not been counted yet. That
@@ -750,8 +927,9 @@ function TokensRecord({ api, days }: { api: ApiClient; days: number }) {
         messages={{
           loading: 'Loading token data…',
           empty: 'No token data in this period.',
-          failed: 'Could not load token data.',
+          failed: couldNotLoad('the token data', tokens.error),
         }}
+        onRetry={() => void tokens.refetch()}
       />
       <h3 className="tw:mt-6 tw:mb-2 tw:text-sm tw:font-semibold">Heaviest sessions</h3>
       <IndexBody
@@ -763,8 +941,9 @@ function TokensRecord({ api, days }: { api: ApiClient; days: number }) {
         messages={{
           loading: 'Loading sessions…',
           empty: 'No sessions in this period.',
-          failed: 'Could not load token data.',
+          failed: couldNotLoad('the token data', tokens.error),
         }}
+        onRetry={() => void tokens.refetch()}
       />
       <Lead>
         Cost is estimated from the tokens above at this instance&apos;s configured model prices — a
@@ -813,6 +992,10 @@ const syncColumns: Column<EventRow>[] = [
   { id: 'result', header: 'Result', cell: (row) => row.result ?? '' },
 ]
 
+function couldNotLoad(what: string, error: unknown): string {
+  return `Couldn't load ${what}. ${loadFailureReason(error)}`
+}
+
 function listState(isError: boolean, rows: readonly unknown[] | undefined) {
   if (isError) return 'failed' as const
   if (!rows) return 'loading' as const
@@ -844,11 +1027,17 @@ function EventsRecord({
       columns={columns}
       rows={rows}
       rowKey={(row) => row.key}
-      state={listState(pages.isError, rows)}
+      state={listState(pages.isError && !pages.isFetchNextPageError, rows)}
       tableClassName="ds-table"
-      messages={{ loading, empty, failed }}
+      messages={{ loading, empty, failed: couldNotLoad(failed, pages.error) }}
+      onRetry={() => void pages.refetch()}
       footer={
-        pages.hasNextPage ? (
+        pages.isFetchNextPageError ? (
+          <LoadFailed
+            what="the older entries"
+            query={{ error: pages.error, refetch: () => pages.fetchNextPage() }}
+          />
+        ) : pages.hasNextPage ? (
           <Pager
             older={{
               pending: pages.isFetchingNextPage,
@@ -871,7 +1060,7 @@ function QueriesRecord({ api, days }: { api: ApiClient; days: number }) {
         columns={queryColumns}
         loading="Loading data reads…"
         empty="No data reads logged for your account in this period."
-        failed="Could not load data reads."
+        failed="the data reads"
       />
     </>
   )
@@ -898,7 +1087,7 @@ function SyncRecord({ api, days }: { api: ApiClient; days: number }) {
         columns={syncColumns}
         loading="Loading sync activity…"
         empty="No syncs in this period."
-        failed="Could not load sync activity."
+        failed="the sync activity"
       />
     </>
   )
@@ -960,14 +1149,16 @@ function SearchableRows<T>({
   rowKey,
   searchText,
   noun,
+  param,
 }: {
   rows: T[]
   columns: Column<T>[]
   rowKey: (row: T) => string
   searchText: (row: T) => string[]
   noun: { one: string; other: string }
+  param: string
 }) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm(param)
   const shown = rows.filter((row) => matchesAllTerms(searchText(row), term))
   return (
     <>
@@ -1016,6 +1207,7 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
           </Note>
         ) : (
           <SearchableRows
+            param="skills_q"
             columns={skillColumns}
             rows={skills.top_skills}
             rowKey={(row) => row.skill}
@@ -1050,6 +1242,7 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
               empty="No new or updated skills in any week of this period."
             />
             <SearchableRows
+              param="contributors_q"
               columns={contributorColumns}
               rows={skills.contributors.map((row, position) => ({ ...row, position }))}
               rowKey={(row) => String(row.position)}
@@ -1072,6 +1265,7 @@ export function activitySections(summary: ActivitySummary, ctx: ActivityContext)
   const skills = summary.skills ? skillsSections(summary.skills, summary.days) : []
   return [
     ...sections,
+    ...enterpriseSections(ctx.enterprise),
     ...board,
     ...skills,
     {

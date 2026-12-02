@@ -9,13 +9,14 @@ import {
   type ContributedSkill,
   type ContributeSkillPage,
 } from '../../features/contribute-skill/api'
-import { Note, StateView } from '../../patterns'
+import { LoadFailed, Note } from '../../patterns'
 import {
   FormPage,
   type DangerAction,
   type FormSection,
   type FormValues,
 } from '../../patterns/FormPage'
+import { brandNames } from '../../brand'
 
 const PLACEHOLDER = '---\nname: my-skill\ndescription: ...\n---\n\n# My skill ...'
 
@@ -25,7 +26,7 @@ export const Route = createFileRoute('/admin/contribute-skill')({
 
 function ContributeSkillRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const brand = bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).full
   const client = useMemo(() => contributeSkillApi(api), [api])
   const [published, setPublished] = useState<ContributedSkill | null>(null)
   const [baseline, setBaseline] = useState<FormValues | null>(null)
@@ -52,7 +53,7 @@ function ContributeSkillRoute() {
         name: 'grant_group',
         label: 'Visible to',
         required: true,
-        options: data.groups.map((name) => ({ value: name, label: name })),
+        options: data.groups.map((group) => ({ value: group.name, label: group.label })),
       },
       {
         kind: 'multiline',
@@ -73,7 +74,9 @@ function ContributeSkillRoute() {
       },
     ],
     values: baseline ?? {
-      grant_group: data.groups.includes('Admin') ? 'Admin' : (data.groups[0] ?? ''),
+      grant_group: data.groups.some((group) => group.name === 'Admin')
+        ? 'Admin'
+        : (data.groups[0]?.name ?? ''),
       skill_md: data.prefill,
     },
     submitLabel: `Publish to ${brand}`,
@@ -150,7 +153,7 @@ function ContributeSkillRoute() {
       sections={(data) => [source(data)]}
       danger={() => (published ? [removal(published)] : [])}
       loading="Loading…"
-      failed={<StateView state="failed" message="Failed to load groups" />}
+      failed={<LoadFailed what="the groups" query={page} />}
     ></FormPage>
   )
 }

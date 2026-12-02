@@ -3,7 +3,6 @@ import type { components } from '../../api/schema'
 import { irreversible, unwrap } from '../../api/errors'
 import {
   parseAgentFacts,
-  type AgentFacts,
   type Approvals,
   type CancelResult,
   type CreateTrigger,
@@ -29,8 +28,6 @@ export function autonomyApi(api: ApiClient) {
   const slugPath = (slug: string) => ({ params: { path: { slug } } })
   const idPath = (agentId: string) => ({ params: { path: { agent_id: agentId } } })
   return {
-    facts: async (agentId: string): Promise<AgentFacts> =>
-      parseAgentFacts(await unwrap(api.GET('/api/v1/agents/{agent_id}', idPath(agentId)))),
     tools: (): Promise<PassthroughTool[]> => unwrap(api.GET('/api/mcp/passthrough/tools')),
     triggers: async (slug: string): Promise<Trigger[]> =>
       (await unwrap(api.GET('/api/v1/agents/{slug}/triggers', slugPath(slug)))).data,

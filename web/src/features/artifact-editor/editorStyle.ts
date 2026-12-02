@@ -13,7 +13,8 @@ export const SLIDE_BREAK_STYLE =
   'display:flex;align-items:center;gap:8px;margin:12px 0;user-select:none;color:var(--ds-text-muted);font-size:12px'
 export const SLIDE_BREAK_RULE_STYLE = 'flex:1;border-top:2px dashed var(--ds-accent)'
 export const EMBED_CHIP_STYLE =
-  'display:inline-block;margin-left:.25rem;padding:0 .375rem;border-radius:var(--ds-radius-pill);background:var(--ds-surface-sunken);color:var(--ds-text-muted);font-size:.6875rem;font-weight:600;line-height:1.4;vertical-align:middle;user-select:none'
+  'display:inline-block;margin-left:.25rem;padding:0 .375rem;border-radius:var(--ds-radius-pill);background:var(--ds-surface-sunken);color:var(--ds-text-muted);font-size:.6875rem;font-weight:600;letter-spacing:.02em;line-height:1.4;vertical-align:middle;user-select:none'
+export const EMBED_CHIP_SELECTED_STYLE = `${EMBED_CHIP_STYLE};background:var(--ds-action);color:var(--ds-text-inverse)`
 
 const TIGHT_PARENTS = new Set(['listItem', 'taskItem', 'tableCell', 'tableHeader'])
 
@@ -32,32 +33,36 @@ function nodeStyle(
       return TIGHT_PARENTS.has(parent?.type.name ?? '')
         ? 'margin:0'
         : `margin:0 0 ${PARAGRAPH_MARGIN}`
-    case 'heading':
-      return `${headingStyle(Number(node.attrs.level) || 1, pos === 0)};font-family:var(--agnes-heading-font)`
+    case 'heading': {
+      const level = Number(node.attrs.level) || 1
+      const rule = level === 2 ? `;padding-bottom:.3rem;border-bottom:${BORDER}` : ''
+      const muted = level >= 5 ? ';color:var(--ds-text-secondary)' : ''
+      return `${headingStyle(level, pos === 0)};font-family:var(--agnes-heading-font)${rule}${muted}`
+    }
     case 'bulletList':
-      return 'list-style:disc;padding-left:1.5rem;margin:0 0 .75rem'
+      return `list-style:disc;padding-left:1.6rem;margin:0 0 ${PARAGRAPH_MARGIN}`
     case 'orderedList':
-      return 'list-style:decimal;padding-left:1.5rem;margin:0 0 .75rem'
+      return `list-style:decimal;padding-left:1.6rem;margin:0 0 ${PARAGRAPH_MARGIN}`
     case 'taskList':
-      return 'list-style:none;padding-left:0;margin:0 0 .75rem'
+      return `list-style:none;padding-left:.4rem;margin:0 0 ${PARAGRAPH_MARGIN}`
     case 'listItem':
-      return 'margin:.125rem 0'
+      return 'margin:.25rem 0'
     case 'taskItem':
-      return 'display:flex;gap:.5rem;align-items:flex-start;margin:.125rem 0'
+      return 'display:flex;gap:.5rem;align-items:flex-start;margin:.25rem 0'
     case 'blockquote':
-      return 'margin:0 0 .75rem;padding:.125rem 0 .125rem 1rem;border-left:3px solid var(--ds-border-strong);color:var(--ds-text-secondary)'
+      return `margin:0 0 ${PARAGRAPH_MARGIN};padding:.1rem 1.1rem;border-left:4px solid var(--ds-border-strong);color:var(--ds-text-secondary)`
     case 'codeBlock':
-      return `margin:0 0 .75rem;padding:.75rem 1rem;border-radius:var(--ds-radius-md);background:var(--ds-surface-sunken);color:var(--ds-text-primary);border:${BORDER};font-family:${MONO};font-size:.875rem;overflow-x:auto;white-space:pre`
+      return `margin:0 0 1.3rem;padding:.9rem 1rem;border-radius:var(--ds-radius-md);background:var(--ds-surface-sunken);color:var(--ds-text-primary);border:${BORDER};font-family:${MONO};font-size:.88em;line-height:1.55;overflow-x:auto;white-space:pre`
     case 'horizontalRule':
       return mode === 'slides'
         ? 'border:0;border-top:2px dashed var(--ds-accent);margin:.5rem 0 1.5rem'
-        : 'border:0;border-top:1px solid var(--ds-border);margin:1.5rem 0'
+        : 'border:0;border-top:1px solid var(--ds-border);margin:2.5rem 0'
     case 'table':
-      return 'overflow-x:auto;margin:0 0 .75rem;font-size:.95em'
+      return 'overflow-x:auto;margin:0 0 1.4rem;font-size:.95em'
     case 'tableHeader':
-      return `border:${BORDER};padding:.375rem .625rem;min-width:6rem;background:var(--ds-surface-sunken);font-weight:600;text-align:left;vertical-align:top`
+      return `border:${BORDER};padding:.5rem .75rem;min-width:6rem;background:var(--ds-surface-sunken);font-weight:600;text-align:left;vertical-align:top`
     case 'tableCell':
-      return `border:${BORDER};padding:.375rem .625rem;min-width:6rem;vertical-align:top`
+      return `border:${BORDER};padding:.5rem .75rem;min-width:6rem;vertical-align:top`
     case 'mathInline':
       return 'cursor:pointer'
     case 'mathBlock':

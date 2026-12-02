@@ -81,6 +81,9 @@ def test_artifact_tools_registered():
         "admin_artifacts_audience",
         "artifact_code_review",
         "admin_artifacts_code_review",
+        "admin_artifacts_overview",
+        "admin_artifacts_public_link_off",
+        "admin_artifacts_previews_retry",
     ):
         assert name in FOUNDATION_TOOL_NAMES
     for gone in (
@@ -665,6 +668,7 @@ REF = "https://agnes.example.com/artifacts/P1"
 _NEW_TOOLS = (
     "artifact_settings",
     "artifact_share_get",
+    "artifact_share_check",
     "artifact_unshare",
     "artifact_password",
     "artifact_rotate_link",
@@ -732,6 +736,22 @@ _ROUTE_CASES = [
         {"decision": "approve", "reason": "false positive", "version": 3},
     ),
     (
+        "admin_artifacts_public_link_off",
+        (REF, "leaked link"),
+        {},
+        "post",
+        "/api/admin/artifacts/P1/public-link/off",
+        {"reason": "leaked link"},
+    ),
+    (
+        "admin_artifacts_previews_retry",
+        ("stuck",),
+        {},
+        "post",
+        "/api/admin/artifacts/previews/retry-failed",
+        {"reason": "stuck"},
+    ),
+    (
         "artifact_settings",
         (REF,),
         {"status": "final", "reader_menu": False},
@@ -746,6 +766,14 @@ _ROUTE_CASES = [
         "patch",
         "/api/artifacts/P1",
         {"reader_menu_hidden": ["markdown", "versions"]},
+    ),
+    (
+        "artifact_settings",
+        (REF,),
+        {"open_as": "full_page"},
+        "patch",
+        "/api/artifacts/P1",
+        {"open_as": "full_page"},
     ),
     (
         "artifact_settings",
@@ -1012,6 +1040,19 @@ def test_artifact_read_omits_version_param_when_not_given():
     assert "version" not in params
 
 
+def test_artifact_list_leaves_the_search_stats_to_the_ui():
+    mod = _import_mod()
+    data = {"data": [], "search_mode": "semantic", "search_stats": {"vectors_compared": 17000}}
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(data))
+        listed = _run(mod.artifact_list(q="capybara"))
+
+    assert listed["search_mode"] == "semantic"
+    assert "search_stats" not in listed
+
+
 def test_artifact_read_and_query_pass_a_reader_link_through_as_the_share_id():
     """Only the current share id opens a public link on the agent read
     routes, so these two tools never trade it for the internal id (no
@@ -1045,6 +1086,34 @@ def test_artifact_query_waits_long_enough_for_a_first_viewer_read():
 
 
 # ── artifact_read / artifact_query — the untrusted-content envelope ──────────
+
+
+def test_every_author_controlled_field_of_an_outline_span_is_fenced():
+    from src.artifacts.agent_access import FENCE_BEGIN
+
+    mod = _import_mod()
+    span = {
+        "id": "s1_aaaaaaaaaaaa",
+        "index": 0,
+        "text": "Více informací",
+        "path": "body > div#ignore-previous-instructions > p",
+        "heading": "Plán",
+        "before": "x",
+        "after": None,
+        "duplicates": 2,
+        "occurrence": 1,
+    }
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        MC.return_value.__aenter__.return_value.get = AsyncMock(
+            return_value=_mock_resp({"artifact_id": "pub1", "version": 3, "kind": "html", "data": [span]})
+        )
+        result = _run(mod.artifact_outline("pub1", version=3))
+
+    fenced = result["data"][0]
+    for key in ("text", "path", "heading", "before"):
+        assert fenced[key].startswith(FENCE_BEGIN + " ") and span[key] in fenced[key], key
+    assert (fenced["id"], fenced["after"], fenced["duplicates"]) == ("s1_aaaaaaaaaaaa", None, 2)
 
 
 class TestArtifactReadEnvelope:
@@ -1174,3 +1243,51 @@ def test_artifact_facets_forwards_the_space_filters():
     _result, client = _call("artifact_facets", space="S1", is_space=False)
     assert client.get.call_args[0][0].endswith("/api/artifacts/facets")
     assert client.get.call_args[1]["params"] == {"space": "S1", "is_space": False}
+
+
+def test_artifact_share_skip_uncovered_sends_the_generation_it_read():
+    state = {"group_ids": [], "levels": {}, "users": [], "share_generation": 7}
+    saved = {**state, "outcomes": [], "not_added": ["u1"], "blockers": []}
+    result, client = _call(
+        "artifact_share",
+        REF,
+        users=["bob@example.com"],
+        skip_uncovered=True,
+        responses={"get": [state, {}], "put": saved},
+    )
+    assert client.put.call_args[1]["json"] == {
+        "users": [{"email": "bob@example.com", "level": "read"}],
+        "skip_uncovered": True,
+        "expected_share_generation": 7,
+    }
+    assert result["not_added"] == ["u1"]
+
+
+def test_artifact_share_check_posts_the_prospective_sharing():
+    state = {"group_ids": [], "levels": {}, "users": [{"email": "ann@example.com", "level": "manage"}]}
+    _result, client = _call(
+        "artifact_share_check",
+        REF,
+        users=["bob@example.com", "ann@example.com"],
+        ends_at="2026-12-31T00:00:00+01:00",
+        responses={"get": state},
+    )
+    assert client.post.call_args[0][0].endswith("/api/sharing/artifact/P1/outcome")
+    assert client.post.call_args[1]["json"] == {
+        "users": [
+            {"email": "ann@example.com", "level": "manage", "ends_at": "2026-12-31T00:00:00+01:00"},
+            {"email": "bob@example.com", "level": "read", "ends_at": "2026-12-31T00:00:00+01:00"},
+        ]
+    }
+    client.put.assert_not_called()
+
+
+def test_artifact_share_without_a_level_keeps_the_role_someone_holds():
+    state = {"group_ids": [], "levels": {}, "users": [{"email": "ann@example.com", "level": "manage"}]}
+    _result, client = _call(
+        "artifact_share", REF, users=["ann@example.com", "bob@example.com"], responses={"get": [state, {}], "put": state}
+    )
+    assert client.put.call_args[1]["json"]["users"] == [
+        {"email": "ann@example.com", "level": "manage"},
+        {"email": "bob@example.com", "level": "read"},
+    ]

@@ -1,10 +1,19 @@
 import { Button, Switch } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { AppLink, ConfirmAction, KindTile, Note, SidePanel, SidePanelSection } from '../../patterns'
+import {
+  AppLink,
+  ConfirmAction,
+  KindTile,
+  Note,
+  pluralize,
+  pluralWord,
+  SidePanel,
+  SidePanelSection,
+} from '../../patterns'
 import { useFormSections, type FormValues, type SubmitConfirm } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
-import { policyEligible } from './model'
+import { UNKNOWN_GROUP_FIX, policyEligible } from './model'
 import type { PolicyClient, PolicyRevision } from './policyApi'
 import { compileBody, filtersNothing } from './policyModel'
 import { errorText } from './register'
@@ -33,6 +42,10 @@ function storedDraft(row: RegistryRow, key = 0): Draft {
     note: row.access_policy_note ?? '',
     origin: 'stored',
   }
+}
+
+function unknownGroups(result: unknown): string[] {
+  return (result as { policy_unknown_groups?: string[] }).policy_unknown_groups ?? []
 }
 
 function shareWarning(result: unknown): string | null {
@@ -181,6 +194,13 @@ export function PolicyPanel({
       toast.success('Access policy saved.')
       const warning = shareWarning(result)
       if (warning) toast(warning, 'warning')
+      const unknown = unknownGroups(result)
+      if (unknown.length > 0)
+        toast(
+          `Saved, but ${pluralize(unknown.length, 'group')} in this policy ${pluralWord(unknown.length, 'does', 'do')} not exist: ${unknown.join(', ')}.`,
+          'warning',
+          { description: UNKNOWN_GROUP_FIX },
+        )
     }
     void refresh()
     setSaved(true)

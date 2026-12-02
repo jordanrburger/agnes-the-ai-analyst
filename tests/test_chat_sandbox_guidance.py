@@ -177,7 +177,7 @@ class TestSandboxRender:
         spawn (``app/initial_workspace_default/docker-sandbox/Dockerfile``).
         Stating it unconditionally contradicted the same document's own
         ``agnes catalog`` / ``agnes query`` workflow, and only the
-        ``has_cli=False`` render (`app/api/kai.py`) may say it.
+        ``has_cli=False`` render may say it.
         """
         without_cli = _render(is_sandbox=True, has_cli=False)
         assert "no `agnes` binary" in without_cli

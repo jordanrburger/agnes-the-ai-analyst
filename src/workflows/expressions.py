@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from src.workflows.dsl import MAX_EXPRESSION_CHARS
+from src.workflows.dsl import MAX_EXPRESSION_CHARS, MAX_EXPRESSION_DEPTH
 
 REFERENCE_PATTERN = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z0-9_\-]+|\[\d+\])*)")
 
@@ -21,7 +21,7 @@ _TOKEN = re.compile(
 
 _WORD_OPERATORS = {"and": "&&", "or": "||", "not": "!"}
 _LITERAL_WORDS = {"true": True, "false": False, "null": None}
-_MAX_DEPTH = 6
+TOO_DEEP = f"the expression nests more than {MAX_EXPRESSION_DEPTH} parentheses deep"
 
 
 class ExpressionError(ValueError):
@@ -129,10 +129,8 @@ class _Parser:
             self.negation(depth)
 
     def negation(self, depth: int) -> None:
-        if self.at_op("!"):
+        while self.at_op("!"):
             self.take()
-            self.negation(depth)
-            return
         self.comparison(depth)
 
     def comparison(self, depth: int) -> None:
@@ -142,8 +140,8 @@ class _Parser:
             self.operand(depth)
 
     def operand(self, depth: int) -> None:
-        if depth > _MAX_DEPTH:
-            raise ExpressionError("the expression nests too deeply")
+        if depth > MAX_EXPRESSION_DEPTH:
+            raise ExpressionError(TOO_DEEP)
         kind, value = self.take()
         if kind == "ref":
             self.refs.append(value)
@@ -159,12 +157,30 @@ class _Parser:
         raise ExpressionError(f"unexpected {value!r}")
 
 
-def parse_expression(value: Any) -> list[Reference]:
+def nests_too_deeply(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        tokens = _tokens(value)
+    except ExpressionError:
+        return False
+    depth = 0
+    for kind, token in tokens:
+        if kind == "op" and token == "(":
+            depth += 1
+            if depth > MAX_EXPRESSION_DEPTH:
+                return True
+        elif kind == "op" and token == ")":
+            depth -= 1
+    return False
+
+
+def parse_expression(value: Any, max_chars: int | None = MAX_EXPRESSION_CHARS) -> list[Reference]:
     if isinstance(value, bool):
         return []
     if not isinstance(value, str):
         raise ExpressionError("an expression is a string")
-    if len(value) > MAX_EXPRESSION_CHARS:
+    if max_chars is not None and len(value) > max_chars:
         raise ExpressionError(f"an expression is at most {MAX_EXPRESSION_CHARS} characters")
     parser = _Parser(_tokens(value))
     parser.parse()

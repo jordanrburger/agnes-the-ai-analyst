@@ -86,9 +86,9 @@ class TestLoginPageDefaultOffering:
     def test_unset_offers_google_and_password_not_email(self, make_client):
         client = make_client(None, google_configured=True)
         offered = _offered(client)
-        assert "Sign in with Google" in offered
-        assert "Sign in with Email & Password" in offered or "Sign in with Email &amp; Password" in offered
-        assert "Sign in with Email Link" not in offered
+        assert "Continue with Google" in offered
+        assert "Use email and password" in offered
+        assert "Email me a sign-in link" not in offered
 
     def test_unset_without_google_offers_password_only(self, make_client):
         # A password holder must exist for password to be a genuinely
@@ -104,14 +104,14 @@ class TestLoginPageDefaultOffering:
             id="pw-holder-1", email="holder@test.com", name="Holder", password_hash=PasswordHasher().hash("x" * 12)
         )
         offered = _offered(client)
-        assert "Sign in with Google" not in offered
-        assert "Sign in with Email & Password" in offered or "Sign in with Email &amp; Password" in offered
-        assert "Sign in with Email Link" not in offered
+        assert "Continue with Google" not in offered
+        assert "Use email and password" in offered
+        assert "Email me a sign-in link" not in offered
 
     def test_explicit_email_in_providers_offers_magic_link(self, make_client):
         client = make_client("email,password")
         offered = _offered(client)
-        assert "Sign in with Email Link" in offered
+        assert "Email me a sign-in link" in offered
 
 
 class TestRescueBehaviorUnchanged:
@@ -236,4 +236,4 @@ class TestZeroDoorEmailRescueEndToEnd:
     def test_magic_link_only_instance_keeps_its_door(self, make_client):
         client = make_client(None, google_configured=False)
         offered = _offered(client)
-        assert "Sign in with Email Link" in offered
+        assert "Email me a sign-in link" in offered

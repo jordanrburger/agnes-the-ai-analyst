@@ -1,0 +1,14 @@
+{
+  "active": "default",
+  "profiles": [
+    {
+      "name": "default",
+      "server": null,
+      "email": null,
+      "signed_in": false,
+      "token_expires_in_days": null,
+      "workspace_root": null,
+      "active": true
+    }
+  ]
+}

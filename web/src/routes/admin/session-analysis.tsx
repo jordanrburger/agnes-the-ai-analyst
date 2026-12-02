@@ -9,6 +9,7 @@ import {
   type Topic,
 } from '../../features/admin-session-analysis/api'
 import { useAudit } from '../../features/admin-session-analysis/audit'
+import { useSensitivity } from '../../features/admin-session-analysis/sensitivity'
 import {
   rowKey,
   useAudienceFilters,
@@ -41,8 +42,11 @@ import {
   useTaxonomyEvents,
 } from '../../features/admin-session-analysis/taxonomy'
 import { TopicPanel, useTopics } from '../../features/admin-session-analysis/topics'
-import { DetailPage, StateView } from '../../patterns'
+import { useHistory, useSnapshots } from '../../features/admin-session-analysis/history'
+import { DetailPage, LoadFailed, StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 function needsPostgres(error: unknown): boolean {
   return error instanceof ApiError && error.status === 501
@@ -54,7 +58,7 @@ export const Route = createFileRoute('/admin/session-analysis')({
 })
 
 function SessionAnalysisRoute() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => sessionAnalysisApi(api), [api])
@@ -63,7 +67,9 @@ function SessionAnalysisRoute() {
   const [openTopic, setOpenTopic] = useState<Topic | null>(null)
   const [prompt, setPrompt] = useState(false)
   const [confirmingRun, setConfirmingRun] = useState(false)
-  const [changesTerm, setChangesTerm] = useState('')
+  const { term: changesTerm, setTerm: setChangesTerm } = useUrlSearchTerm('changes_q', {
+    search: { q: search.changes_q },
+  })
 
   const status = useQuery({
     queryKey: ['admin-session-analysis', 'status'],
@@ -98,11 +104,14 @@ function SessionAnalysisRoute() {
   const attentionFindings = useAttentionFindings(client, needsAttention && findingsOn)
   const hierarchy = status.data?.hierarchy ?? false
   const overview = resolved.view === 'overview'
-  const taxonomy = useTaxonomy(client, resolved.days, hierarchy)
+  const taxonomy = useTaxonomy(client, resolved.days, resolved.range, hierarchy)
+  const history = useHistory(client, resolved.range, overview)
+  const snapshots = useSnapshots(client, overview)
   const index = useMemo(() => (taxonomy.data ? indexTree(taxonomy.data) : null), [taxonomy.data])
   const range = changesRange(search)
   const changes = useTaxonomyEvents(client, range, hierarchy && overview)
   const audit = useAudit(client, resolved.days, resolved.corpus, resolved.view === 'audit')
+  const sensitivity = useSensitivity(client, resolved.days, resolved.view === 'sensitivity')
 
   useEffect(() => {
     document.title = `Session analysis — ${bootstrap.instance.name}`
@@ -162,6 +171,7 @@ function SessionAnalysisRoute() {
     audience,
     conversations,
     audit,
+    sensitivity,
     topics,
     openKey: openRow ? rowKey(openRow) : null,
     onOpen,
@@ -181,6 +191,8 @@ function SessionAnalysisRoute() {
         }
       : null,
     taxonomy,
+    history,
+    snapshots,
     index,
     openNode: search.node ?? null,
     onOpenNode: (nodeId: string) => setSearch({ node: nodeId }),
@@ -203,14 +215,14 @@ function SessionAnalysisRoute() {
       wide
       loading="Loading session analysis…"
       failed={
-        <StateView
-          state="failed"
-          message={
-            needsPostgres(summary.error)
-              ? 'Session analysis needs the Postgres app-state backend; this instance runs on DuckDB.'
-              : 'Failed to load session analysis.'
-          }
-        />
+        needsPostgres(summary.error) ? (
+          <StateView
+            state="blocked"
+            message="Session analysis needs the Postgres app-state backend; this instance runs on DuckDB."
+          />
+        ) : (
+          <LoadFailed what="session analysis" query={summary} />
+        )
       }
       notFound={<StateView state="not_found" message="Session analysis is not available." />}
     >

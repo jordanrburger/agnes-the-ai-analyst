@@ -113,7 +113,7 @@ describe('messaging connections', () => {
     mount(apiFor())
     expect(await screen.findByText('Key saved, not tested')).toBeInTheDocument()
     expect(screen.getByText('Missing the webhook secret')).toBeInTheDocument()
-    expect(screen.getByText('Not set up')).toBeInTheDocument()
+    expect(screen.getAllByText('Not set up')).toHaveLength(2)
     expect(screen.queryByText('Working')).toBeNull()
     for (const id of ['slack', 'jira', 'support'])
       expect(document.querySelectorAll(`#card-${id}-secrets-section`)).toHaveLength(1)

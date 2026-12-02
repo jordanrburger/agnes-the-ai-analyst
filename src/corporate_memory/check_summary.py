@@ -43,6 +43,7 @@ UNFINISHED_WORDS = {
     "incomplete": "the run never finished",
     "stale": "the run never finished",
     "audience_not_checkable": "it is shared with a group, and checks run only as everyone",
+    "audience_group_unavailable": "the group it is shared with was deleted or has no members",
     "domains_deleted": "every memory domain it names was deleted",
     "no_domain": "it is in no memory domain",
     "directive_flagged": "it reads as an instruction",
@@ -246,7 +247,6 @@ def _worse(comparison: CheckComparison, fair: FairBar | None) -> bool:
             _arm(comparison, ARM_BASELINE, without_item, fair.expected),
             _arm(comparison, ARM_CANDIDATE, with_item, fair.expected),
             margin=fair.margin,
-            fair=True,
         )
     return got_worse(with_item.passes / with_item.attempts, without_item.passes / without_item.attempts)
 

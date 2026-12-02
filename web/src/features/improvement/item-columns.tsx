@@ -1,4 +1,5 @@
 import { StatusMark, TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
+import { autopilotOn } from './autopilot'
 import { DomainCell } from './DomainCell'
 import { DISPUTED_LABEL } from '../memory-common/words'
 import { domainLabel, ITEM_VERIFICATION_LABELS, label } from './format'
@@ -15,7 +16,7 @@ export const ITEM_VIEWS: readonly { id: ItemView; label: string }[] = [
 ]
 
 export function itemFacets(domains: Domain[], counts: ItemFacetCounts = {}): Facet<Item>[] {
-  return [
+  const facets: Facet<Item>[] = [
     {
       key: 'domain',
       label: 'Domain',
@@ -32,10 +33,11 @@ export function itemFacets(domains: Domain[], counts: ItemFacetCounts = {}): Fac
       ...(counts.verification ? { counts: counts.verification } : {}),
     },
   ]
+  return autopilotOn() ? [] : facets
 }
 
 export function itemColumns(domains: Domain[]): Column<Item>[] {
-  return [
+  const columns: Column<Item>[] = [
     {
       id: 'title',
       header: 'Item',
@@ -74,4 +76,7 @@ export function itemColumns(domains: Domain[]): Column<Item>[] {
     },
     { id: 'updated', header: 'Updated', cell: (row) => <Timestamp value={row.updated_at} /> },
   ]
+  return autopilotOn()
+    ? columns.filter((column) => column.id !== 'domain' && column.id !== 'verification')
+    : columns
 }

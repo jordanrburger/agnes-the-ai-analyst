@@ -51,7 +51,7 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
    and give the person a proposal (the need, the catalogue rows you tried and
    why each falls short, the pages that would use it, a name and props). If
    only this page needs it and it cannot be composed, stop and ask the same
-   way. An approved new pattern is its own PR; a new pattern or an extension
+   way. Ship the approved pattern with its first consumer. A new pattern or an extension
    comes with a story, a catalogue row, a line in the rules where a rule
    applies, and a guard where the rule can be checked (D47).
 5. **Status.** Show a state the vocabulary names (runs, agents, schedules)
@@ -85,6 +85,9 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
 12. **Words.** Plain words, one word per meaning across the app (check
     `GLOSSARY.md` and neighbouring screens), labels that say what a control
     does. Never invent a status word.
+    The product name comes from the instance brand (`brandNames(bootstrap.instance)`),
+    never a literal "Agnes"; `tests/test_brand_prose_sweep.py` ratchets it.
+    A plain-text preview of Markdown follows security.md section 16.
 13. **Check it in the browser before calling it done.** Run the page and look
     at it at desktop width, at tablet width (768 px) and in the dark theme, with realistic
     data and the empty, loading and failed states. Passing tests do not show a

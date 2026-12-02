@@ -38,6 +38,7 @@ export interface LiveDataDeps {
 
 export const LIVE = {
   statusEveryMs: 60_000,
+  firstReadMs: 5_000,
   hintDebounceMs: 2_000,
   hintReadsPerMinute: 20,
   readsPerMinute: 90,
@@ -86,6 +87,7 @@ export class LiveData {
   private refreshStarted = 0
   private baseline: { attempt: string | null } | null = null
   private refreshTimer: ReturnType<typeof setTimeout> | null = null
+  private firstRead: ReturnType<typeof setTimeout> | null = null
 
   constructor(private readonly deps: LiveDataDeps) {
     this.now = deps.now ?? Date.now
@@ -125,7 +127,7 @@ export class LiveData {
   }
 
   start() {
-    void this.read()
+    this.firstRead = this.later(() => this.opened(), LIVE.firstReadMs)
     this.everyTimer = setInterval(() => {
       if (!this.disposed && this.visible()) void this.read()
     }, LIVE.statusEveryMs)
@@ -142,16 +144,27 @@ export class LiveData {
     this.state = EMPTY
   }
 
+  private opened() {
+    this.clear(this.firstRead)
+    this.firstRead = null
+    void this.read()
+  }
+
   frameLoaded() {
+    if (this.firstRead !== null || this.statusFlight) return
     void this.read()
   }
 
   focus() {
-    if (this.visible()) void this.read()
+    if (this.firstRead === null && this.visible()) void this.read()
   }
 
   hint(type: string) {
     if (this.disposed || this.state.failure === 'gone') return
+    if (this.firstRead !== null && (type === 'pub-data' || type === 'pub-data-disconnected')) {
+      this.opened()
+      return
+    }
     if (type === 'pub-data-progress') {
       if (this.state.status?.has_fetches) this.startProgress(LIVE.progressHintMs, true)
       return

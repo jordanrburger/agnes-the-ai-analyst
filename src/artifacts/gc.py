@@ -103,6 +103,24 @@ def current_card_keys(repo: Any) -> set[str]:
     return {covers.card_key(str(row["id"]), covers.card_hash_for_row(row)) for row in repo.card_inputs()}
 
 
+def is_part_key(key: str) -> bool:
+    from src.artifacts.composed_publish import is_part_key as check
+
+    return check(key)
+
+
+def collect_rowless_part(store: ObjectStore, key: str) -> bool:
+    from src.artifacts.composed_publish import collect_rowless_part as collect
+
+    return collect(store, key)
+
+
+def sweep_parts(*, store: ObjectStore, grace_seconds: int) -> int:
+    from src.artifacts.composed_publish import sweep_parts as sweep
+
+    return sweep(store=store, grace_seconds=grace_seconds)
+
+
 def is_asset_key(key: str) -> bool:
     from src.repositories.artifact_assets_pg import is_asset_key as check
 
@@ -397,13 +415,18 @@ def reconcile(
             from src.repositories import design_systems_repo as _factory
 
             design_systems_repo = _factory()
-        return _reconcile_locked(
+        result = _reconcile_locked(
             repo=repo,
             store=store,
             grace_seconds=grace_seconds,
             design_systems_repo=design_systems_repo,
             data_grace_seconds=grace_seconds if data_grace_seconds is None else data_grace_seconds,
         )
+        try:
+            result["parts_deleted"] = sweep_parts(store=store, grace_seconds=grace_seconds)
+        except Exception:
+            logger.exception("artifacts-reconcile: the composed parts sweep failed; the next pass retries")
+        return result
     finally:
         if held_by_us is not None:
             try:
@@ -454,6 +477,11 @@ def _reconcile_locked(
             if key in referenced or key in retained_cards or key in pending:
                 continue
             if is_asset_key(key):
+                continue
+            if is_part_key(key):
+                age = _object_age_seconds(store, key)
+                if age is not None and age >= grace_seconds and collect_rowless_part(store, key):
+                    unknown_deleted += 1
                 continue
             if hidden_imports and key.startswith("artifacts/") and key.split("/", 2)[1] in hidden_imports:
                 continue
@@ -506,3 +534,15 @@ def _reconcile_locked(
         "missing": missing,
         "missing_assets": missing_assets,
     }
+
+
+def remove_read_aloud_files() -> dict:
+    import shutil
+
+    from app.utils import get_data_dir
+
+    root = get_data_dir() / "read_aloud"
+    if not root.exists():
+        return {}
+    shutil.rmtree(root, ignore_errors=True)
+    return {"read_aloud_removed": not root.exists()}

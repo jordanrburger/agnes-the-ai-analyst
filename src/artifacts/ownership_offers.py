@@ -170,7 +170,8 @@ def offer(
                 raise ArtifactTrashed("the artifact is in the bin; restore it first")
             if workflows_repo().is_workflow(artifact_id):
                 raise UseWorkflowHandover(
-                    "a workflow changes hands through its own handover", hint="ask an Admin to hand the workflow over"
+                    "a workflow changes hands through its own handover",
+                    hint="hand it over from the workflow's page or with agnes workflow handover",
                 )
             target = _resolve_target(to_user_id, to_email, owner_id)
             if transfers.pending_for_artifact(conn, artifact_id) is not None:

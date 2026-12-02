@@ -26,7 +26,7 @@ export function GapDomainDialog({
     <DialogShell
       open={gap !== null}
       title="Set the gap's domain"
-      body="The domain's curators see the gap and the questions it answers."
+      body="The domain owners see the gap and the questions it answers."
       initialFocusId="imp-gap-domain"
       onDismiss={onCancel}
       actions={

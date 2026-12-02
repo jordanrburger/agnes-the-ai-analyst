@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import type { components } from '../../../api/schema'
+import { KEYS as DETAIL_KEYS } from '../../artifact-detail/api'
 import {
   AppLink,
   CodeBlock,
@@ -16,6 +17,12 @@ import {
 import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { toast } from '../../../patterns/toast'
 import { SelectRow, SwitchRow, errorText } from './autosave'
+import {
+  VersionLock,
+  VersionLocks,
+  lockLabel,
+  type SaveVersionLock,
+} from '../../artifact-detail/VersionLock'
 import {
   dataDraft,
   dataPut,
@@ -85,13 +92,34 @@ export function DataSection({
       if (error || !response.ok)
         throw new Error(errorText(error, 'The data settings couldn’t be saved.'))
       toast.success('Saved')
-      await queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
+        queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),
+      ])
     } catch (e) {
       setDraft(server)
       throw e
     } finally {
       setSaving(false)
     }
+  }
+  const reloadDataAfter = (ms: number) =>
+    window.setTimeout(
+      () => void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id, 'data'] }),
+      ms,
+    )
+  const saveLock: SaveVersionLock = async (name, lock) => {
+    const { error, response } = await api.PUT('/api/artifacts/{artifact_id}/data-settings', {
+      params: { path },
+      body: { certified_locks: { [name]: lock } },
+    } as never)
+    if (error || !response.ok)
+      throw new Error(errorText(error, 'The version lock couldn’t be saved.'))
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
+      queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),
+    ])
+    if (!lock && savedMode === 'shared') [2000, 6000, 15000, 35000, 70000].forEach(reloadDataAfter)
   }
   const data = useQuery({
     queryKey: ['artifact-viewer', id, 'data'],
@@ -130,10 +158,7 @@ export function DataSection({
     },
     onSuccess: () => {
       toast.success('Refresh requested')
-      window.setTimeout(
-        () => void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id, 'data'] }),
-        2000,
-      )
+      reloadDataAfter(2000)
     },
     onError: (e) => toast.error(humanError(e)),
   })
@@ -209,7 +234,7 @@ export function DataSection({
               </RadioGroup.Item>
               <RadioGroup.Item
                 value="shared"
-                description="Runs under a technical account an admin set up. Everyone who can open the artifact sees the same numbers."
+                description="Runs under a shared account an admin set up. Everyone who can open the artifact sees the same numbers."
               >
                 Same data for everyone
               </RadioGroup.Item>
@@ -227,7 +252,7 @@ export function DataSection({
           (ctx.backing_accounts.length > 0 ? (
             <SelectRow
               layout="stacked"
-              label="Technical account"
+              label="Shared account"
               description={
                 <>
                   {account
@@ -257,11 +282,11 @@ export function DataSection({
             />
           ) : (
             <SettingRow
-              label="Technical account"
+              label="Shared account"
               description={
                 <>
-                  No technical account is available for artifacts yet. Ask an admin to allow one;
-                  they choose which groups it may serve. {accountsLink}
+                  No shared account is available for artifacts yet. Ask an admin to allow one; they
+                  choose which groups it may serve. {accountsLink}
                 </>
               }
               control={() => null}
@@ -304,7 +329,9 @@ export function DataSection({
         savedMode={savedMode}
         refreshing={refresh.isPending}
         onRefresh={() => refresh.mutate()}
+        saveLock={saveLock}
       />
+      <VersionLocks locks={settings?.certified_locks ?? []} save={saveLock} />
       {savedMode === 'viewer' && review.data?.applies && (
         <SecurityCheck api={api} id={id} review={review.data} isAdmin={isAdmin} />
       )}
@@ -320,6 +347,7 @@ function DataStatus({
   savedMode,
   refreshing,
   onRefresh,
+  saveLock,
 }: {
   data: DataResponse | undefined
   loading: boolean
@@ -328,6 +356,7 @@ function DataStatus({
   savedMode: DataMode
   refreshing: boolean
   onRefresh: () => void
+  saveLock: SaveVersionLock
 }) {
   if (loading) return <StateView state="loading" message="Loading data…" />
   if (failed || !data)
@@ -376,21 +405,29 @@ function DataStatus({
           }
         />
       ) : (
-        data.queries.map((q) => <QueryRow key={q.name} q={q} />)
+        data.queries.map((q) => <QueryRow key={q.name} q={q} saveLock={saveLock} />)
       )}
     </>
   )
 }
 
-function QueryRow({ q }: { q: components['schemas']['ArtifactDataQuery'] }) {
+function QueryRow({
+  q,
+  saveLock,
+}: {
+  q: components['schemas']['ArtifactDataQuery']
+  saveLock: SaveVersionLock
+}) {
   const [open, setOpen] = useState(false)
+  const expandable = !!q.sql || !!q.certified_query
   return (
     <div className="tw:flex tw:flex-col">
       <ListRow
         title={q.name}
         sub={[
           q.description,
-          q.row_count != null ? `${q.row_count} rows${q.truncated ? ' (capped)' : ''}` : null,
+          q.row_count != null ? `${q.row_count} rows` : null,
+          q.locked ? lockLabel(q) : null,
           q.refreshed_at ? `refreshed ${relativeAgo(q.refreshed_at)}` : 'never refreshed',
         ]
           .filter(Boolean)
@@ -401,11 +438,12 @@ function QueryRow({ q }: { q: components['schemas']['ArtifactDataQuery'] }) {
             : undefined
         }
         noteTone={q.last_error ? 'danger' : undefined}
-        expanded={q.sql ? open : undefined}
-        interactive={!!q.sql}
-        onClick={q.sql ? () => setOpen((v) => !v) : undefined}
+        expanded={expandable ? open : undefined}
+        interactive={expandable}
+        onClick={expandable ? () => setOpen((v) => !v) : undefined}
       />
       {open && q.sql && <CodeBlock label={`${q.name} SQL`} code={q.sql} />}
+      {open && q.certified_query && <VersionLock query={q} save={saveLock} />}
     </div>
   )
 }

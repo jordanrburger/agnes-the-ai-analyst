@@ -41,15 +41,14 @@ def _user_id_label(user) -> str:
     carry no user_id label (agent_name still conveys the path).
 
     ``user`` is a plain dict for almost every caller, but a restricted
-    principal (``SessionPrincipal`` / ``AgentPrincipal``, V1d) is a frozen
+    principal (``AgentPrincipal``, V1d) is a frozen
     dataclass with no ``.get``. Calling ``.get`` on one raised
     AttributeError, which ``build_bq_job_labels``' totality guard turned
     into "proceeding unlabeled" — dropping EVERY label on the job
     (``workload_type``, ``agent_name``, ``environment``), not just
     ``user_id``, so a scoped agent's BQ spend was unattributable in
     INFORMATION_SCHEMA.JOBS and the billing export. ``identity_for_audit``
-    resolves both shapes: an ``AgentPrincipal`` reports its owner, a
-    ``SessionPrincipal`` reports neither (the other labels still ship).
+    resolves both shapes: an ``AgentPrincipal`` reports its owner.
     Bookkeeping only — never an authorization input.
     """
     if not user:

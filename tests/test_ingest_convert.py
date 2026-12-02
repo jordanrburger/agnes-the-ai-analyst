@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from src.ingest.convert import (
+    DETERMINISTIC_ERROR_CLASSES,
     PAGE_BREAK,
     ConversionError,
     ConvertResult,
@@ -39,7 +40,7 @@ if importlib.util.find_spec("markitdown") is None:
 # ----------------------------------------------------------------- fixtures
 
 
-def _build_pdf(pages: list[list[tuple[str, float, float]]]) -> bytes:
+def _build_pdf(pages: list[list[tuple[str, float, float]]], *, raster: bytes | None = None) -> bytes:
     """Hand-write a PDF with a real text layer.
 
     ``pages`` is one list of ``(text, x, y)`` placements per page, emitted into
@@ -53,16 +54,31 @@ def _build_pdf(pages: list[list[tuple[str, float, float]]]) -> bytes:
         return len(objects)
 
     font = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    image = None
+    if raster is not None:
+        image = add(
+            b"<< /Type /XObject /Subtype /Image /Width 300 /Height 48 /ColorSpace /DeviceRGB "
+            b"/BitsPerComponent 8 /Filter /DCTDecode /Length "
+            + str(len(raster)).encode()
+            + b" >>\nstream\n"
+            + raster
+            + b"\nendstream"
+        )
     pages_num = len(objects) + 1
     objects.append(b"")  # placeholder, patched once the kids are known
 
     page_nums: list[int] = []
     for placements in pages:
         ops = [b"BT /F1 12 Tf"]
-        for text, x, y in placements:
+        for index, (text, x, y) in enumerate(placements):
             escaped = text.replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)")
+            if image is not None:
+                ops.append(b"/F1 18 Tf" if index == 0 else b"/F1 11 Tf")
             ops.append(f"1 0 0 1 {x} {y} Tm ({escaped}) Tj".encode("latin-1"))
         ops.append(b"ET")
+        resources = f" /XObject << /Raster {image} 0 R >>".encode() if image is not None else b""
+        if image is not None:
+            ops.append(b"q 300 0 0 48 50 500 cm /Raster Do Q")
         stream = b"\n".join(ops)
         content = add(b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream")
         page_nums.append(
@@ -71,7 +87,9 @@ def _build_pdf(pages: list[list[tuple[str, float, float]]]) -> bytes:
                 + str(pages_num).encode()
                 + b" 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 "
                 + str(font).encode()
-                + b" 0 R >> >> /Contents "
+                + b" 0 R >>"
+                + resources
+                + b" >> /Contents "
                 + str(content).encode()
                 + b" 0 R >>"
             )
@@ -284,6 +302,41 @@ def test_pdf_pages_are_separated_by_a_horizontal_rule(tmp_path):
     assert result.markdown == f"Page one body{PAGE_BREAK}Page two body"
 
 
+def test_managed_pdf_with_an_unread_addendum_cannot_prove_exhaustive_coverage(tmp_path):
+    from PIL import Image, ImageDraw
+
+    from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
+    from src.ingest.exhaustive import EvidenceDocument, EvidenceSnapshot, ExhaustiveQuery, execute_exhaustive_query
+
+    correction = Image.new("RGB", (300, 48), "white")
+    ImageDraw.Draw(correction).text((7, 14), "Invoice 00048 has been voided.", fill="black")
+    jpeg = io.BytesIO()
+    correction.save(jpeg, format="JPEG")
+    placements = [("invoices", 50, 700)]
+    rows = (("id", "amount", "amount_unit"), ("00047", "0.10", "USD"), ("00048", "0.20", "USD"))
+    for y, row in zip((659, 648, 637), rows, strict=True):
+        placements.extend((cell, x, y) for x, cell in zip((50, 170, 280), row, strict=True))
+    path = tmp_path / "invoices.pdf"
+    path.write_bytes(_build_pdf([placements], raster=jpeg.getvalue()))
+
+    prepared = preparation_with_table_evidence(prepare_document)(path, "application/pdf")
+    assert "voided" not in prepared.markdown
+    query = ExhaustiveQuery("sum", "invoices", "id", "amount", "USD")
+    projected = EvidenceDocument("file", "sha", prepared.markdown)
+    old = execute_exhaustive_query(query, EvidenceSnapshot("token", (projected,), True), lambda _: True)
+    assert old.status == "complete" and old.total == "0.30"
+    managed = EvidenceDocument(
+        "file", "sha", prepared.markdown, table_evidence=prepared.table_evidence, proof_required=True
+    )
+    result = execute_exhaustive_query(query, EvidenceSnapshot("token", (managed,), True), lambda _: True)
+    assert (result.status, result.reason, result.total, result.items) == (
+        "incomplete",
+        "unsupported_document",
+        None,
+        (),
+    )
+
+
 def test_scrambled_content_stream_is_sorted_top_to_bottom_left_to_right(tmp_path):
     # Emitted bottom-first, and right-before-left on the top line: PDFium's
     # native order is "the lower line, then the upper line".
@@ -311,6 +364,15 @@ def test_scrambled_content_stream_is_sorted_top_to_bottom_left_to_right(tmp_path
 def test_pdf_without_a_text_layer_is_empty_not_an_error(tmp_path):
     path = tmp_path / "scan.pdf"
     path.write_bytes(_build_pdf([[], []]))
+
+    result = convert_to_markdown(path, "application/pdf")
+
+    assert result == ConvertResult(markdown="", engine="empty")
+
+
+def test_many_blank_pages_do_not_pass_the_text_threshold_on_separators_alone(tmp_path):
+    path = tmp_path / "scan_many_pages.pdf"
+    path.write_bytes(_build_pdf([[]] * 8))
 
     result = convert_to_markdown(path, "application/pdf")
 
@@ -966,6 +1028,7 @@ def test_office_file_that_is_not_an_archive_is_a_conversion_error(tmp_path):
     assert not isinstance(excinfo.value, MissingConversionDependency)
     assert excinfo.value.filename == "notes.docx"
     assert "archive" in str(excinfo.value)
+    assert excinfo.value.error_class in DETERMINISTIC_ERROR_CLASSES
 
 
 def test_missing_file_raises_conversion_error(tmp_path):

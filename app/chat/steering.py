@@ -22,13 +22,11 @@ def steering_owner(repo: Any, chat_id: str, sender_email: str) -> dict[str, Any]
         or user is None
         or user.get("active") is False
         or str(session.user_email).lower() != sender_email.lower()
-        or getattr(session, "is_co_session", False)
         or str(getattr(session.surface, "value", session.surface)) != "web"
         or getattr(session, "delegated_from", None)
         or getattr(session, "delegation_depth", 0)
         or getattr(session, "profile", None)
         or getattr(session, "channel_thread_id", None)
-        or any(p.left_at is None for p in repo.get_session_participants(chat_id))
     ):
         raise SteeringRefused("human_owner_required")
     agent_id = str(getattr(session, "agent_id", None) or "")
@@ -47,7 +45,6 @@ def steering_supported(manager: Any, repo: Any, chat_id: str, sender_email: str)
     if (
         manager is None
         or getattr(manager._config, "harness", "claude-code") != "copilot"
-        or getattr(manager._provider, "provides_own_credentials", False) is True
     ):
         return False
     try:

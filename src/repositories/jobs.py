@@ -107,6 +107,7 @@ import duckdb
 #: heartbeat, complete, fail) across ALL JobsRepository instances (see
 #: module docstring for why this must be module-level, not per-instance).
 _JOBS_LOCK = threading.Lock()
+WOKEN_WHILE_RUNNING = datetime(1970, 1, 1, tzinfo=timezone.utc).replace(tzinfo=None)
 
 #: Matches a named ``:param`` placeholder in a ``require_sql`` fragment
 #: (see ``enqueue``) so it can be rewritten to DuckDB's positional ``?``
@@ -126,6 +127,11 @@ def _named_sql_to_positional(sql: str, params: Dict[str, Any]) -> tuple[str, Lis
         return "?"
 
     return _NAMED_PARAM_RE.sub(_sub, sql), values
+
+
+def _job_result(payload: Any) -> Optional[Dict[str, Any]]:
+    result = payload.get("result") if isinstance(payload, dict) else None
+    return result if isinstance(result, dict) else None
 
 
 class JobsRepository:
@@ -385,6 +391,49 @@ class JobsRepository:
                 out[kind][status] = int(n)
         return out
 
+    def oldest_due_queued_by_kind(self, kinds: List[str]) -> Dict[str, Any]:
+        if not kinds:
+            return {}
+        placeholders = ",".join(["?"] * len(kinds))
+        rows = self.conn.execute(
+            f"SELECT kind, MIN(COALESCE(run_after, created_at)) FROM jobs "
+            f"WHERE kind IN ({placeholders}) AND status = 'queued' GROUP BY kind",
+            list(kinds),
+        ).fetchall()
+        return {kind: due for kind, due in rows if due is not None}
+
+    def latest_finished_by_kind(self, kinds: List[str]) -> Dict[str, Dict[str, Optional[Dict[str, Any]]]]:
+        out: Dict[str, Dict[str, Optional[Dict[str, Any]]]] = {kind: {"last": None, "failed": None} for kind in kinds}
+        if not kinds:
+            return out
+        placeholders = ",".join(["?"] * len(kinds))
+        rows = self.conn.execute(
+            f"SELECT id, kind, status, error, started_at, finished_at, payload_json, last_rank, status_rank FROM ("
+            f"SELECT id, kind, status, error, started_at, finished_at, payload_json, "
+            f"ROW_NUMBER() OVER (PARTITION BY kind ORDER BY finished_at DESC) AS last_rank, "
+            f"ROW_NUMBER() OVER (PARTITION BY kind, status ORDER BY finished_at DESC) AS status_rank "
+            f"FROM jobs WHERE kind IN ({placeholders}) AND status IN ('done', 'failed') AND finished_at IS NOT NULL"
+            f") ranked WHERE last_rank = 1 OR (status = 'failed' AND status_rank = 1)",
+            list(kinds),
+        ).fetchall()
+        for job_id, kind, status, error, started_at, finished_at, payload_json, last_rank, status_rank in rows:
+            entry = {
+                "id": job_id,
+                "status": status,
+                "error": error,
+                "started_at": started_at,
+                "finished_at": finished_at,
+                "result": _job_result(self._decode({"payload_json": payload_json})["payload_json"]),
+            }
+            slot = out.get(kind)
+            if slot is None:
+                continue
+            if last_rank == 1:
+                slot["last"] = entry
+            if status == "failed" and status_rank == 1:
+                slot["failed"] = entry
+        return out
+
     def claim_next(
         self,
         *,
@@ -423,7 +472,7 @@ class JobsRepository:
                         (status = 'queued' AND (run_after IS NULL OR run_after <= ?))
                         OR (status = 'running' AND lease_expires_at < ? AND attempts < max_attempts)
                       )
-                    ORDER BY priority DESC, created_at ASC
+                    ORDER BY priority DESC, COALESCE(run_after, created_at) ASC
                     LIMIT 1""",
                 [*kinds, now, now],
             ).fetchone()
@@ -622,12 +671,19 @@ class JobsRepository:
         with _JOBS_LOCK:
             mutated = self.conn.execute(
                 """UPDATE jobs
-                   SET status = 'queued', run_after = ?, attempts = GREATEST(attempts - 1, 0),
+                   SET status = 'queued', run_after = CASE WHEN run_after = ? THEN NULL ELSE ? END,
+                       attempts = GREATEST(attempts - 1, 0),
                        lease_expires_at = NULL, leased_by = NULL, lease_token = NULL,
                        payload_json = COALESCE(?, payload_json)
                    WHERE id = ? AND lease_token = ? AND status = 'running'
                    RETURNING id""",
-                [run_after, None if payload is None else json.dumps(payload), job_id, lease_token],
+                [
+                    WOKEN_WHILE_RUNNING,
+                    run_after,
+                    None if payload is None else json.dumps(payload),
+                    job_id,
+                    lease_token,
+                ],
             ).fetchall()
             return bool(mutated)
 

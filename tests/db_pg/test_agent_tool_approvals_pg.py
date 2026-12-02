@@ -39,7 +39,15 @@ def _url(agent_id: str) -> str:
     return f"/api/v1/agents/{agent_id}/tool-approvals"
 
 
-def _seed_passthrough_tool(*, granted_to_user: str | None, tool_id="t_gh_pr", source_id="src_gh") -> None:
+def _seed_passthrough_tool(
+    *,
+    granted_to_user: str | None,
+    tool_id="t_gh_pr",
+    source_id="src_gh",
+    original_name="create_pull_request",
+    url="https://mcp.example/mcp",
+    scope="shared",
+) -> None:
     """One passthrough tool on one MCP source, optionally granted to a
     group ``granted_to_user`` belongs to."""
     from src.repositories import (
@@ -54,14 +62,14 @@ def _seed_passthrough_tool(*, granted_to_user: str | None, tool_id="t_gh_pr", so
             id=source_id,
             name=source_id.replace("src_", ""),
             transport="http",
-            url="https://mcp.example/mcp",
+            url=url,
             auth_method="bearer",
-            scope="shared",
+            scope=scope,
         )
     tool_registry_repo().upsert(
         tool_id=tool_id,
         source_id=source_id,
-        original_name="create_pull_request",
+        original_name=original_name,
         exposed_name=f"{tool_id}_exposed",
         mode="passthrough",
         mutating=True,
@@ -156,6 +164,29 @@ class TestRoundTrip:
         assert params["removed"] == ["agnes:report_issue"]
 
     @pytest.mark.pg_only
+    def test_replace_refuses_a_stale_set_after_another_save_revokes_an_approval(self, pg):
+        from src.repositories import agent_tool_approvals_repo
+        from src.repositories.agent_tool_approvals_pg import AgentToolApprovalsChanged
+
+        c, token = pg["client"], pg["analyst_token"]
+        agent_id = _create_agent(c, token)
+        repo = agent_tool_approvals_repo()
+        repo.replace(agent_id, ["agnes:report_issue"], actor_id="analyst1")
+        previously_validated = set(repo.list_keys(agent_id))
+        revoked = c.put(_url(agent_id), json={"approvals": []}, headers=_h(token))
+        assert revoked.status_code == 200 and revoked.json()["approvals"] == []
+
+        with pytest.raises(AgentToolApprovalsChanged):
+            repo.replace(
+                agent_id,
+                ["agnes:report_issue", "agnes:issue_comment"],
+                actor_id="analyst1",
+                expected_keys=previously_validated,
+            )
+
+        assert repo.list_keys(agent_id) == []
+
+    @pytest.mark.pg_only
     def test_duplicates_collapse(self, pg):
         c, token = pg["client"], pg["analyst_token"]
         agent_id = _create_agent(c, token)
@@ -215,6 +246,68 @@ class TestValidation:
         r = c.put(_url(agent_id), json={"approvals": ["tool:t_gh_pr", "source:src_gh"]}, headers=_h(token))
         assert r.status_code == 200, r.text
         assert r.json()["approvals"] == ["source:src_gh", "tool:t_gh_pr"]
+
+    @pytest.mark.pg_only
+    def test_slack_post_cannot_be_preapproved_without_affecting_other_source_tools(self, pg, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from src.repositories import per_user_secrets_repo, resource_grants_repo, user_groups_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        c, token = pg["client"], pg["analyst_token"]
+        _seed_passthrough_tool(
+            granted_to_user="analyst1",
+            tool_id="t_slack_send",
+            source_id="src_slack",
+            original_name="slack_send_message",
+            url="https://mcp.slack.com/mcp",
+            scope="per_user",
+        )
+        _seed_passthrough_tool(
+            granted_to_user="analyst1",
+            tool_id="t_slack_other",
+            source_id="src_slack",
+            original_name="slack_update_canvas",
+        )
+        agent_id = _create_agent(c, token)
+        _scope_connection(c, token, agent_id, "src_slack")
+
+        response = c.put(
+            _url(agent_id), json={"approvals": ["source:src_slack", "tool:t_slack_other"]}, headers=_h(token)
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["approvals"] == ["source:src_slack", "tool:t_slack_other"]
+        keys = {item["key"] for item in response.json()["available"]}
+        assert "tool:t_slack_other" in keys and "tool:t_slack_send" not in keys
+        response = c.put(_url(agent_id), json={"approvals": ["tool:t_slack_send"]}, headers=_h(token))
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"]["code"] == "invalid_grant_key"
+        assert "fresh approval" in response.json()["detail"]["message"]
+
+        credential = c.put(
+            f"/api/v1/agents/{agent_id}/credentials/mcp_source/src_slack",
+            json={"value": "agent-owned-test-token"},
+            headers=_h(token),
+        )
+        assert credential.status_code == 204, credential.text
+        group = user_groups_repo().get_by_name("g-t_slack_send")
+        resource_grants_repo().create(group["id"], "chat", "chat", assigned_by="admin1")
+        agent_path = f"/api/v1/agents/{agent_id}/tools"
+        api = c.get(f"{agent_path}?surface=api", headers=_h(token))
+        assert api.status_code == 200, api.text
+        api_tools = {tool["tool_id"]: tool for tool in api.json()["tools"]}
+        assert api_tools["t_slack_send"]["status"] == "limited"
+        assert api_tools["t_slack_send"]["code"] == "interactive_approval_required"
+        assert api_tools["t_slack_other"]["status"] == "available"
+        interactive = c.get(f"{agent_path}?surface=interactive", headers=_h(token))
+        assert interactive.status_code == 200, interactive.text
+        interactive_tools = {tool["tool_id"]: tool for tool in interactive.json()["tools"]}
+        assert interactive_tools["t_slack_send"]["code"] == "credential_missing"
+        assert interactive_tools["t_slack_other"]["status"] == "available"
+        per_user_secrets_repo().upsert("src_slack", "analyst1", "personal-test-token")
+        interactive = c.get(f"{agent_path}?surface=interactive", headers=_h(token))
+        slack_send = next(tool for tool in interactive.json()["tools"] if tool["tool_id"] == "t_slack_send")
+        assert (slack_send["status"], slack_send["asks_approval"]) == ("available", True)
 
     @pytest.mark.pg_only
     def test_a_tool_outside_the_agents_scope_is_refused(self, pg):

@@ -9,10 +9,23 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.ingest.embeddings import configured_vector_key
+from src.search.vector_columns import column_counts
 from src.service_accounts import HUMAN_KIND
 from src.sql_ident import quote_ident
 
 _STATE_ID = "default"
+
+
+def _scope_collections(config: Any) -> list[str]:
+    try:
+        scopes = json.loads(config).get("scopes") if isinstance(config, str) else config.get("scopes")
+    except (ValueError, AttributeError):
+        return []
+    if not isinstance(scopes, list):
+        return []
+    return [str(s["collection_id"]) for s in scopes if isinstance(s, dict) and s.get("collection_id")]
+
 
 _VIEW_RE = re.compile(r"^ops_[a-z0-9_]{1,56}$")
 
@@ -57,7 +70,7 @@ _GRAPH_SEARCH_DAILY = (
     "percentile_disc(0.95) WITHIN GROUP (ORDER BY (a.params->>'result_count')::int) AS results_p95, "
     f"count(DISTINCT a.user_id) FILTER (WHERE u.kind = '{HUMAN_KIND}') AS distinct_users "
     "FROM audit_log a LEFT JOIN users u ON u.id = a.user_id "
-    "WHERE a.timestamp >= :since AND a.action = 'graph.search' AND a.result = 'success' "
+    "WHERE a.timestamp >= :since AND a.action = 'graph.search' AND (a.result IS NULL OR a.result = 'success') "
     "AND a.params->>'result_count' ~ '^[0-9]{1,9}$' GROUP BY 1, 2 ORDER BY 1, 2"
 )
 
@@ -72,7 +85,52 @@ _GRAPH_SIZE_TOTALS = (
     "FROM per_collection"
 )
 
+_GRAPH_COVERAGE_TOTALS = (
+    "WITH inventory AS (SELECT cf.id AS file_id FROM corpus_files cf "
+    "JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
+    "WHERE cf.processing_status = 'indexed' AND cfs.source_doc_id IS NOT NULL), "
+    "latest AS (SELECT DISTINCT ON (e.file_id) e.file_id, e.units, e.rows, e.rows_quoted, e.rows_tied, "
+    "e.flagged_units, e.second_pass FROM extraction_coverage e JOIN inventory i ON i.file_id = e.file_id "
+    "ORDER BY e.file_id, e.created_at DESC, e.id) "
+    "SELECT (SELECT count(*) FROM inventory) AS documents_total, "
+    "count(*) AS documents_extracted, COALESCE(SUM(units), 0) AS units, "
+    'COALESCE(SUM(flagged_units), 0) AS flagged_units, COALESCE(SUM(rows), 0) AS "rows", '
+    "COALESCE(SUM(rows_quoted), 0) AS rows_quoted, COALESCE(SUM(rows_tied), 0) AS rows_tied, "
+    "count(*) FILTER (WHERE second_pass->>'calls' ~ '^[0-9]{1,9}$' AND (second_pass->>'calls')::int > 0) "
+    "AS second_pass_documents FROM latest"
+)
+
+_ONBOARDING_CONNECTIONS = "SELECT config, source_type, created_at FROM source_connections"
+_ONBOARDING_RUNS = (
+    "SELECT c.source_type AS source_kind, min(r.started_at) AS started_at, min(r.finished_at) AS finished_at "
+    "FROM extraction_runs r JOIN source_connections c ON c.id = r.connection_id "
+    "WHERE r.status = 'done' AND r.parent_run_id IS NULL GROUP BY 1"
+)
+_ONBOARDING_FIRST_CLAIM = (
+    "SELECT min(created_at) FROM claims WHERE corpus_id = ANY(CAST(:collections AS text[])) AND created_at >= :since"
+)
+_ONBOARDING_FIRST_READ = (
+    "SELECT min(a.timestamp) FROM audit_log a WHERE a.action = ANY(CAST(:reads AS text[])) AND a.timestamp >= :since"
+)
+_ONBOARDING_CHANGES = (
+    "SELECT count(*) FROM audit_log a JOIN users u ON u.id = a.user_id "
+    "WHERE a.action = ANY(CAST(:actions AS text[])) AND a.result = 'success' AND u.kind = :human "
+    "AND a.timestamp >= :since AND a.timestamp < :until"
+)
+
 _GRAPH_SIZE_STATEMENT_TIMEOUT_MS = 30_000
+
+_SEARCH_INDEX_STATEMENT_TIMEOUT_MS = 15_000
+_SEARCH_INDEX_SAMPLE_ROWS = 50_000
+_SEARCH_INDEX_MIN_SAMPLE_PERCENT = 0.01
+_PGVECTOR_INSTALLED = "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')"
+_POSTGRES_MAJOR = "SELECT current_setting('server_version_num')::int / 10000"
+_CHUNKS_TOTAL_ESTIMATE = "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = 'corpus_chunks'::regclass"
+_CHUNKS_EMBEDDED_SAMPLE = (
+    "SELECT count(*) AS seen, count(*) FILTER (WHERE COALESCE({counts}, false) OR EXISTS (SELECT 1 "
+    "FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model)) AS embedded FROM corpus_chunks c"
+)
+_ARTIFACT_SECTIONS_EMBEDDED = "SELECT count(*) AS seen, count(embedding) AS embedded FROM artifact_search_sections"
 
 _STATE_COLUMNS = (
     "provisioned_at",
@@ -249,6 +307,82 @@ class OpsExportPgRepository:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_GRAPH_SIZE_STATEMENT_TIMEOUT_MS}"))
             row = conn.execute(sa.text(_GRAPH_SIZE_TOTALS)).mappings().one()
         return {name: int(value) for name, value in row.items()}
+
+    def graph_coverage_totals(self) -> dict[str, int]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_GRAPH_SIZE_STATEMENT_TIMEOUT_MS}"))
+            row = conn.execute(sa.text(_GRAPH_COVERAGE_TOTALS)).mappings().one()
+        return {name: int(value) for name, value in row.items()}
+
+    def graph_onboarding(self, *, actions: Sequence[str], reads: Sequence[str]) -> list[dict[str, Any]]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_GRAPH_SIZE_STATEMENT_TIMEOUT_MS}"))
+            kinds: dict[str, dict[str, Any]] = {}
+            for row in conn.execute(sa.text(_ONBOARDING_CONNECTIONS)).mappings():
+                kind = kinds.setdefault(row["source_type"], {"created_at": row["created_at"], "collections": set()})
+                kind["created_at"] = min(kind["created_at"], row["created_at"])
+                kind["collections"].update(_scope_collections(row["config"]))
+            runs = {r["source_kind"]: r for r in conn.execute(sa.text(_ONBOARDING_RUNS)).mappings()}
+            now = conn.execute(sa.text("SELECT CURRENT_TIMESTAMP")).scalar_one()
+            rows = []
+            for name in sorted(kinds):
+                created = kinds[name]["created_at"]
+                collections = sorted(kinds[name]["collections"])
+                first_claim = (
+                    conn.execute(
+                        sa.text(_ONBOARDING_FIRST_CLAIM), {"collections": collections, "since": created}
+                    ).scalar()
+                    if collections
+                    else None
+                )
+                first_read = conn.execute(
+                    sa.text(_ONBOARDING_FIRST_READ), {"reads": list(reads), "since": created}
+                ).scalar()
+                changes = conn.execute(
+                    sa.text(_ONBOARDING_CHANGES),
+                    {"actions": list(actions), "human": HUMAN_KIND, "since": created, "until": first_read or now},
+                ).scalar()
+                run = runs.get(name)
+                rows.append(
+                    {
+                        "source_kind": name,
+                        "connection_created_at": created,
+                        "first_extraction_started_at": run["started_at"] if run else None,
+                        "first_extraction_completed_at": run["finished_at"] if run else None,
+                        "first_node_at": first_claim,
+                        "first_graph_read_at": first_read,
+                        "admin_changes_before_first_read": int(changes or 0),
+                    }
+                )
+        return rows
+
+    def search_index_stats(self) -> dict[str, int | bool]:
+        model = configured_vector_key()
+        counts, params = column_counts(model, "c") if model else ("c.embedding IS NOT NULL", {})
+        embedded = _CHUNKS_EMBEDDED_SAMPLE.format(counts=counts)
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_SEARCH_INDEX_STATEMENT_TIMEOUT_MS}"))
+            installed = bool(conn.execute(sa.text(_PGVECTOR_INSTALLED)).scalar())
+            major = int(conn.execute(sa.text(_POSTGRES_MAJOR)).scalar())
+            total = int(conn.execute(sa.text(_CHUNKS_TOTAL_ESTIMATE)).scalar() or 0)
+            if total > _SEARCH_INDEX_SAMPLE_ROWS:
+                percent = max(_SEARCH_INDEX_MIN_SAMPLE_PERCENT, 100 * _SEARCH_INDEX_SAMPLE_ROWS / total)
+                sample = f"{embedded} TABLESAMPLE SYSTEM ({percent:.6f})"
+            else:
+                sample = embedded
+            chunks = conn.execute(sa.text(sample), {**params, "model": model}).mappings().one()
+            sections = conn.execute(sa.text(_ARTIFACT_SECTIONS_EMBEDDED)).mappings().one()
+        if total <= _SEARCH_INDEX_SAMPLE_ROWS:
+            total = int(chunks["seen"])
+        chunks_share = chunks["embedded"] / chunks["seen"] if chunks["seen"] else 0
+        sections_share = sections["embedded"] / sections["seen"] if sections["seen"] else 0
+        return {
+            "pgvector_installed": installed,
+            "postgres_major": major,
+            "chunks_total_estimate": total,
+            "chunks_embedded_estimate": round(total * chunks_share),
+            "artifact_sections_embedded_percent": round(100 * sections_share),
+        }
 
     def graph_search_daily(self, *, since: datetime) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

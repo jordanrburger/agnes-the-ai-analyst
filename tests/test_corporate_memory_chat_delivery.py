@@ -525,7 +525,7 @@ def test_the_spawn_seam_narrows_a_scoped_agents_session(workdir, seeded_app, mon
     )
 
     session = SimpleNamespace(
-        id="chat-agent", user_email="admin@test.com", agent_id="ag_s", is_co_session=False, started_at=None
+        id="chat-agent", user_email="admin@test.com", agent_id="ag_s", started_at=None
     )
     ChatManager._narrow_session_memory_rules(SimpleNamespace(_workdir_mgr=mgr), session, scoped_agent, sdir)
 
@@ -562,7 +562,7 @@ def test_a_passthrough_agent_is_left_on_the_shared_workspace_set(workdir, seeded
     )
 
     session = SimpleNamespace(
-        id="chat-pass", user_email="admin@test.com", agent_id="ag_p", is_co_session=False, started_at=None
+        id="chat-pass", user_email="admin@test.com", agent_id="ag_p", started_at=None
     )
     ChatManager._narrow_session_memory_rules(SimpleNamespace(_workdir_mgr=mgr), session, passthrough, sdir)
 
@@ -590,7 +590,7 @@ def test_a_failed_narrowing_withholds_the_callers_rules(workdir, seeded_app, mon
     monkeypatch.setattr(repos, "users_repo", _boom)
 
     session = SimpleNamespace(
-        id="chat-broken", user_email="admin@test.com", agent_id="ag_s", is_co_session=False, started_at=None
+        id="chat-broken", user_email="admin@test.com", agent_id="ag_s", started_at=None
     )
     ChatManager._narrow_session_memory_rules(SimpleNamespace(_workdir_mgr=mgr), session, {"id": "ag_s"}, sdir)
 
@@ -633,7 +633,7 @@ def test_the_spawn_path_withholds_caller_wide_memory_before_the_provider_reads_i
         raise SpawnBoundaryReached
 
     manager = ChatManager(
-        provider=SimpleNamespace(spawn=spawn, provides_own_credentials=False),
+        provider=SimpleNamespace(spawn=spawn),
         workdir_mgr=workspace,
         repo=workspace._repo,
         config=ChatConfig(enabled=True, provider="docker"),

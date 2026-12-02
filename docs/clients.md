@@ -103,7 +103,7 @@ hooks. Until then `agnes global status` and `agnes doctor` show
 `awaiting_review`. Agnes never writes the trust state itself. Fleet operators
 can pre-trust through Codex's managed configuration (`requirements.toml`).
 
-While the server advertises `telemetry-honours-content-export`, the session-start
+When the server advertises `telemetry-honours-content-export`, the session-start
 hook also marks the session private when its workspace's export policy is off
 (see [the export policy and live telemetry](session-analysis.md#workspace-export-policy-and-live-telemetry)).
 It reads the session id from the hook payload; Codex does not set `CODEX_THREAD_ID`

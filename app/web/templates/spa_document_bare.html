@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="{{ instance_theme | default('blue') }}">
+<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-look-mode="always" data-look="next" data-palette="next">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -11,6 +11,8 @@
     <title>{{ spa_title }} — {{ config.INSTANCE_NAME or instance_brand }}</title>
     <link rel="stylesheet" href="{{ static_url('style-custom.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/design-tokens.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/motion.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/look-next.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/color-scales.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/color-roles.css') }}">
     {% include '_theme.html' %}

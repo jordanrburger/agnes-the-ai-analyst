@@ -98,3 +98,11 @@ describe('relaxSuggestion', () => {
     ).toBeUndefined()
   })
 })
+
+describe('countText with an irregular plural', () => {
+  it('uses the given plural form', () => {
+    expect(countText(2, 2, 'person', 'people')).toBe('2 people')
+    expect(countText(1, 3, 'person', 'people')).toBe('1 of 3 people')
+    expect(countText(1, 1, 'person', 'people')).toBe('1 person')
+  })
+})

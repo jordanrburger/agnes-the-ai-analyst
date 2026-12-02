@@ -85,7 +85,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
@@ -103,6 +103,7 @@ from app.chat.agent_conversations import (
     refuse_agent_thread,
 )
 from app.chat.artifact_chat import is_artifact_bound
+from app.chat.client_surface import CLIENT_HEADER, client_surface
 from app.chat.context_clear import ContextClearRefused, is_clear_command
 from app.chat.manager import (
     APPROVAL_DECISIONS,
@@ -422,7 +423,7 @@ def require_session_principal(
 ) -> SessionRuntimePrincipal:
     """Auth dependency for every `/api/v1/sessions/{id}/...` route.
 
-    A co-session (`SessionPrincipal`) credential carries no single owner
+    A restricted-principal credential carries no single owner
     identity — hard-denied, same posture as
     `require_agent_runtime_principal`. Every other failure (session
     missing, agent missing/deleted, wrong caller, agent PAT bound to a
@@ -454,9 +455,8 @@ def require_session_principal(
     IS NULL`` — a Slack DM, a headless ``run_one_shot`` without an agent, a
     web row created before ``_resolve_agent_id`` landed — is driveable by
     its CREATOR (``session.user_email == user["email"]``), with
-    ``principal.agent = None``. Three exclusions come first and are not
-    negotiable: a CO-session (different authority model — the broker mints a
-    participant-intersection JWT), an agent PAT (an agent credential must
+    ``principal.agent = None``. Two exclusions come first and are not
+    negotiable: an agent PAT (an agent credential must
     never drive a session outside its binding, and ``/api/v1/sessions/`` is
     in ``_AGENT_PAT_ALLOWED_PREFIXES``), and any non-creator. No default
     agent is substituted and no persona/memories are materialized: the
@@ -473,12 +473,6 @@ def require_session_principal(
     pat_agent_id = agent_id_from_request(request)
 
     if session.agent_id is None:
-        # SOLO agent-less session: the creator, and only the creator, may
-        # drive it. Ordered deliberately — a co-session and an agent PAT are
-        # refused BEFORE the creator comparison, so neither can be reached by
-        # a caller who happens to also be the creator.
-        if session.is_co_session:
-            raise HTTPException(status_code=404, detail={"code": "session_not_found"})
         if pat_agent_id is not None:
             raise HTTPException(status_code=404, detail={"code": "session_not_found"})
         if session.user_email != user["email"]:
@@ -544,14 +538,6 @@ async def create_agent_session(
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
-    # This endpoint's contract — "run as THIS agent" — holds on every
-    # provider: the native ones read the persona/memories the manager
-    # materializes into the session workspace, and the embedded kai-agent
-    # engine receives the same three artifacts in its workspace tarball
-    # (`app/api/kai.py::_agent_workspace_members`) with a scoped agent's tool
-    # authority enforced live at `/api/kai/mcp` (`_mint_mcp_access_token`).
-    # The 503 guard that used to refuse self-credentialed providers here
-    # predates both halves and must not come back — a static test pins that.
     try:
         session = await manager.create_session(
             user_email=user["email"],
@@ -943,12 +929,12 @@ async def post_session_message(
     except SessionRuntimeUnavailable as exc:
         await _release_lease()
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
-    except SessionNotFound:
+    except SessionNotFound as err:
         # attach() raised before seating the sink (see its docstring: every
         # branch that seats the sink returns immediately after) — nothing to
         # detach.
         await _release_lease()
-        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"}) from err
     except Exception:
         await _release_lease()
         raise
@@ -1045,6 +1031,9 @@ def _answer_response(result: Delivery) -> dict:
     is still parked on that request (spec Decision 4). `reason` appears only
     when the outcome carries one (`unknown_request`).
 
+    `reason: "already_answered"` means another answer to the same card was
+    delivered first, from this or another surface; this one was not sent.
+
     `outcome: "failed"` means NOT CONFIRMED, not "nothing happened": it covers
     both a destination that rejected the id outright (`reason:
     "unknown_request"`) and a write/publish this server could not confirm
@@ -1054,10 +1043,20 @@ def _answer_response(result: Delivery) -> dict:
     `APPROVAL_RESOLVED`/`QUESTION_RESOLVED` event arrives on the SSE stream;
     do not re-POST the same decision on a `failed` outcome.
     """
+    if result.reason == "idempotency_key_reused":
+        raise HTTPException(status_code=409, detail={"code": "idempotency_key_reused"})
     body = {"delivered": result.delivered, "outcome": result.outcome.value}
     if result.reason is not None:
         body["reason"] = result.reason
     return body
+
+
+_IDEMPOTENCY_KEY = Header(
+    default=None,
+    max_length=200,
+    description="A key you choose per answer. Resending with the same key and body returns the first result; "
+    "the same key with a different body is refused with 409.",
+)
 
 
 @router.post("/sessions/{session_id}/approvals/{request_id}", status_code=202)
@@ -1067,18 +1066,22 @@ async def answer_session_approval(
     body: ApprovalDecisionBody,
     request: Request,
     principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
+    idempotency_key: str | None = _IDEMPOTENCY_KEY,
 ) -> dict:
     """Answer one pending approval card raised during an interactive turn.
 
     `request_id` is the card's OWN opaque id (the native runner's `appr-…` or
     the engine's toolCallId), never the SSE envelope's `id:` line. Auth is the
     same `require_session_principal` every `/api/v1/sessions/{id}/*` route
-    uses, and it re-checks the CHAT grant on every call. No `409`: while the card is
-    still open a second answer is a no-op at the gate (the future is gone) and
-    still reports `delivered: true`. An id the session is NOT holding — already
+    uses, and it re-checks the CHAT grant on every call. The first answer to a
+    card wins: a later one while the card is still open, from any surface, is
+    not sent and reports `outcome: "failed", reason: "already_answered"`. With an
+    `Idempotency-Key` header, a resend of the same answer returns the first
+    result while this server still remembers the card (not after a restart),
+    and the same key with a different answer is a `409
+    idempotency_key_reused`. An id the session is NOT holding — already
     resolved, never raised, or a question id sent to this route — reports
-    `outcome: "failed", reason: "unknown_request"`, on the native runner and
-    the embedded engine alike (`ChatManager._card_is_open`) — see
+    `outcome: "failed", reason: "unknown_request"` (`ChatManager._card_is_open`) — see
     `_answer_response`'s docstring for what `failed` does and does not mean.
     That refusal cannot fire for an answer that merely arrives EARLY: the
     runner's gate registers its pending future before emitting the card, and
@@ -1092,15 +1095,18 @@ async def answer_session_approval(
     decision = body.decision
     if decision not in APPROVAL_DECISIONS:
         raise HTTPException(status_code=400, detail={"code": "invalid_decision"})
-    try:
-        from app.auth.critical_actions import is_person_credential
+    from app.auth.critical_actions import ANSWER_CARD_HINT, PERSON_REQUIRED, is_agent_credential, is_person_credential
 
+    try:
         result = await manager.deliver_approval_decision(
             session_id,
             request_id,
             decision,
             sender_email=principal.user["email"],
             by_person=is_person_credential(request, principal.user),
+            by_agent=is_agent_credential(request, principal.user),
+            idempotency_key=idempotency_key or None,
+            answered_from=client_surface(request.headers.get(CLIENT_HEADER)),
         )
     except SessionNotFound:
         # Defensive only — neither `deliver_approval_decision` nor
@@ -1116,6 +1122,8 @@ async def answer_session_approval(
         resource=f"session:{session_id}",
         params={"request_id": request_id, "decision": decision, "outcome": result.outcome.value},
     )
+    if result.reason == PERSON_REQUIRED:
+        raise HTTPException(status_code=403, detail={"code": PERSON_REQUIRED, "message": ANSWER_CARD_HINT})
     return _answer_response(result)
 
 
@@ -1124,7 +1132,9 @@ async def answer_session_question(
     session_id: str,
     request_id: str,
     body: QuestionAnswerBody,
+    request: Request,
     principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
+    idempotency_key: str | None = _IDEMPOTENCY_KEY,
 ) -> dict:
     """Answer (or dismiss) one pending AskUserQuestion card.
 
@@ -1140,7 +1150,8 @@ async def answer_session_question(
     mode the no-silent-defaults convention exists to prevent. `dismissed:
     true` remains the only way to actually decline the question.
 
-    Same unknown-id posture as the approval route: an engine question id the
+    Same first-answer-wins and `Idempotency-Key` rules as the approval route,
+    and the same unknown-id posture: an engine question id the
     handle no longer holds is reported as `outcome: "failed", reason:
     "unknown_request"`, never `accepted_local` for an answer the engine is
     about to drop (Devin review round 2).
@@ -1169,6 +1180,8 @@ async def answer_session_question(
             answers=clean_answers,
             dismissed=wants_dismiss,
             sender_email=principal.user["email"],
+            idempotency_key=idempotency_key or None,
+            answered_from=client_surface(request.headers.get(CLIENT_HEADER)),
         )
     except SessionNotFound:
         # Defensive only — see the matching comment in answer_session_approval.
@@ -1184,8 +1197,31 @@ async def answer_session_question(
     return _answer_response(result)
 
 
+def _created_by_reader(session: Any, user: dict) -> bool:
+    from app.auth.session_sensitivity import real_actor
+
+    email = str(real_actor(user).get("email") or "")
+    return bool(email) and str(session.user_email or "").lower() == email.lower()
+
+
+def _sensitivity_shown(user: dict, session: Any, msgs: list) -> tuple[list, dict[str, Any]]:
+    from app.auth.session_sensitivity import sensitivity_on, visible_chat
+
+    if not sensitivity_on() or _created_by_reader(session, user):
+        return msgs, {}
+    vis, shown = visible_chat(user, session.id, via="agent_session")
+    if vis.whole:
+        return msgs, {}
+    if vis.kind == "none":
+        return [], {"content_hidden": True}
+    by_id = {message.id: message for message in shown}
+    kept = [by_id[message.id] for message in msgs if message.id in by_id]
+    return kept, {"content_hidden_after": vis.through_key} if vis.kind == "partial" else {}
+
+
 @router.get("/sessions/{session_id}")
 async def get_session(
+    request: Request,
     cursor: str | None = Query(None),
     direction: Literal["forward", "backward"] = Query("forward"),
     limit: int | None = Query(None, ge=1, le=MAX_PAGE_SIZE),
@@ -1223,6 +1259,9 @@ async def get_session(
         rows = chat_message_repo().list_messages(session.id, limit=HISTORY_ROW_LIMIT + 1)
         reaches_newest = len(rows) <= HISTORY_ROW_LIMIT
         msgs = rows[:HISTORY_ROW_LIMIT]
+    if agent_id_from_request(request) is None:
+        msgs, hidden = await asyncio.to_thread(_sensitivity_shown, principal.user, session, list(msgs))
+        body.update(hidden)
     if reaches_newest:
         body["agent_post_seq"] = agent_post_seq
     body["messages"] = [
@@ -1246,7 +1285,7 @@ async def cancel_session(
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
-    await manager.cancel(session_id)
+    await manager.cancel(session_id, running_only=True)
     log_safe(
         user_id=principal.user["id"],
         action="agent.session.cancel",
@@ -1265,8 +1304,7 @@ async def _harvest_before_kill(manager: Any, session_id: str) -> None:
     turn-end harvest runs (spec 2026-09-15). That is what makes the two paths
     agree on the three things this route used to get wrong on its own:
     artifacts belong to the SESSION's creator (not the agent's owner, and not
-    the deleting actor), an engine-backed handle is read through the engine
-    adapter rather than skipped, and the remaining per-session budget is
+    the deleting actor), and the remaining per-session budget is
     respected instead of a fresh per-call cap.
 
     No-ops (never raises) when the manager has no such helper — a fake or a

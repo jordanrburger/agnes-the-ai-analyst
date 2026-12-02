@@ -1,22 +1,17 @@
-"""Auth email templates + multipart transport (invite / reset / magic link).
-
-Pins the redesign of the three auth emails: branded subject with the instance
-name, HTML part with a CTA button and link validity, plaintext part carrying
-the same copy, instance-named ``From:`` display name — replacing the bare
-one-line plaintext ("Click to set up your password: <url>") that commonly
-tripped spam filters.
-"""
-
-from datetime import timedelta
+import re
+from datetime import UTC, datetime, timedelta
 from email.utils import parseaddr
 
 import pytest
 
 from app.auth.email_templates import (
+    artifact_guest_invite_email,
+    doctor_test_email,
     human_ttl,
     invite_email,
     magic_link_email,
     reset_email,
+    sign_in_invite_email,
 )
 
 LINK = "https://analyst.example.com/auth/password/setup?email=jan%40example.com&token=abc123"
@@ -47,18 +42,27 @@ class TestHumanTtl:
 class TestTemplateCopy:
     """Each flow: subject names the instance, both parts carry link + validity."""
 
-    def test_invite(self, named_instance):
-        subject, text, html_body = invite_email("jan@example.com", LINK, timedelta(days=7))
-        assert subject == "You've been invited to Acme Analyst"
+    def test_invite_names_the_inviter(self, named_instance):
+        subject, text, html_body = invite_email("jan@example.com", LINK, timedelta(days=7), inviter="Petra Novak")
+        assert subject == "Petra Novak invited you to Acme Analyst"
         for part in (text, html_body):
             assert LINK in part or LINK.replace("&", "&amp;") in part
             assert "7 days" in part
-        assert "Set up your account" in text
-        assert "Set up your account" in html_body
-        # Anti-phishing context: who this is for, where, and the opt-out.
+            assert "Set a password" in part
         assert "jan@example.com" in text
         assert "analyst.example.com" in text
-        assert "safely ignore" in text
+        assert "No account is active until a password is set" in text
+
+    def test_invite_without_inviter_keeps_generic_subject(self, named_instance):
+        subject, text, _ = invite_email("jan@example.com", LINK, timedelta(days=7))
+        assert subject == "You've been invited to Acme Analyst"
+        assert "An administrator invited jan@example.com" in text
+
+    def test_self_requested_setup_link_does_not_claim_an_admin(self, named_instance):
+        subject, text, _ = invite_email("jan@example.com", LINK, timedelta(days=7), self_requested=True)
+        assert subject == "Set up your Acme Analyst account"
+        assert "You asked for a link" in text
+        assert "administrator" not in text.lower()
 
     def test_reset(self, named_instance):
         subject, text, html_body = reset_email("jan@example.com", LINK, timedelta(hours=24))
@@ -66,11 +70,18 @@ class TestTemplateCopy:
         assert "Choose a new password" in text
         assert "Choose a new password" in html_body
         assert "24 hours" in text
-        assert "your password stays unchanged" in text
+        assert "Your password stays the same" in text
+
+    def test_admin_reset_names_the_admin(self, named_instance):
+        subject, text, _ = reset_email("jan@example.com", LINK, timedelta(hours=24), reset_by="Petra Novak")
+        assert subject == "Choose a new Acme Analyst password"
+        assert "Petra Novak" in text
+        assert "reset the password" not in text
+        assert "If it wasn't you" not in text
 
     def test_magic_link(self, named_instance):
         subject, text, html_body = magic_link_email("jan@example.com", LINK, timedelta(seconds=3600))
-        assert subject == "Your sign-in link — Acme Analyst"
+        assert subject == "Sign in to Acme Analyst"
         assert "Sign in" in html_body
         assert "1 hour" in text
 
@@ -79,6 +90,68 @@ class TestTemplateCopy:
         _, _, html_body = invite_email("jan@example.com", LINK, timedelta(days=7))
         assert "<img" not in html_body
         assert "http" not in html_body.replace(LINK.replace("&", "&amp;"), "")
+
+    def test_only_image_is_the_mark_from_the_instance_itself(self, named_instance, monkeypatch):
+        monkeypatch.setenv("AGNES_BASE_URL", "https://analyst.example.com")
+        _, _, html_body = invite_email("jan@example.com", LINK, timedelta(days=7))
+        sources = re.findall(r'src="([^"]+)"', html_body)
+        assert sources and all(src.startswith("https://analyst.example.com/") for src in sources)
+
+    def test_agent_avatar_needs_the_instance_address(self, named_instance, monkeypatch):
+        from app.auth.email_templates import agent_avatar_url
+
+        monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+        monkeypatch.delenv("SERVER_URL", raising=False)
+        monkeypatch.setattr("app.auth.public_url.shareable_origin", lambda: None)
+        assert agent_avatar_url({"id": "a1", "name": "Digest"}) == ""
+
+    def test_doctor_test_email_uses_the_shared_layout(self, named_instance):
+        subject, text, html_body = doctor_test_email()
+        assert subject == "Test email from Acme Analyst"
+        assert "Outgoing email works on Acme Analyst" in text
+
+    def test_guest_invite_avoids_internal_jargon(self, named_instance):
+        subject, text, html_body = artifact_guest_invite_email(
+            inviter="Petra Novak",
+            title="Q4 pipeline review",
+            link="https://reports.example.com/p/abc/guest",
+            expires_at=datetime(2026, 12, 9, 14, 0, tzinfo=UTC),
+            can_comment=True,
+        )
+        assert subject == "Petra Novak shared “Q4 pipeline review” with you"
+        assert "Wed 9 Dec 2026, 14:00 UTC" in text
+        assert "Read and comment" in text
+        assert "artifact" not in (text + html_body).lower()
+
+
+class TestConnectStep:
+    @pytest.fixture
+    def connect_on(self, named_instance, monkeypatch):
+        monkeypatch.setattr("app.instance_config.get_connect_page_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_instance_brand", lambda: "Foundry AI")
+
+    @pytest.fixture
+    def connect_off(self, named_instance, monkeypatch):
+        monkeypatch.setattr("app.instance_config.get_connect_page_enabled", lambda: False)
+
+    def test_password_invite_mentions_connecting_when_on(self, connect_on):
+        _, text, html_body = invite_email("jan@example.com", LINK, timedelta(days=7), inviter="Petra Novak")
+        for part in (text, html_body):
+            assert "Connect Foundry AI to Claude or another AI tool you use" in part
+
+    def test_sign_in_invite_mentions_connecting_when_on(self, connect_on):
+        subject, text, html_body = sign_in_invite_email(
+            "jan@example.com", "https://analyst.example.com/login", "Google", inviter="Petra Novak"
+        )
+        assert subject == "Petra Novak invited you to Acme Analyst"
+        assert "Sign in with Google" in html_body
+        assert "Connect Foundry AI to Claude or another AI tool you use" in text
+
+    def test_invites_stay_quiet_about_connecting_when_off(self, connect_off):
+        _, setup_text, _ = invite_email("jan@example.com", LINK, timedelta(days=7))
+        _, sign_in_text, _ = sign_in_invite_email("jan@example.com", "https://analyst.example.com/login", None)
+        assert "AI tool" not in setup_text
+        assert "AI tool" not in sign_in_text
 
 
 class TestHtmlEscaping:
@@ -156,3 +229,34 @@ class TestMultipartTransport:
         name, addr = parseaddr(str(msg["From"]))
         assert addr == "noreply@example.com"
         assert name == "Acme Analyst"
+
+
+class TestComposeEmail:
+    def test_blocks_badge_and_two_buttons(self, named_instance):
+        from app.auth.email_templates import Card, Code, Notice, Quote, compose_email
+
+        text, html_body = compose_email(
+            preheader="p",
+            heading="Heading <x>",
+            blocks=[
+                Card(title="Q4 <plan>", kind="Artifact", snippet="Summary", meta="You can edit it"),
+                Quote("Petra Novak", "Can you take <this> over?"),
+                Code("482913"),
+                Notice("You're still the owner.", "warn"),
+            ],
+            cta=("Accept", "https://analyst.example.com/a"),
+            secondary=("Decline", "https://analyst.example.com/b"),
+            badge=("Expires Sat 21 Nov 2026", "warn"),
+            why="Why.",
+        )
+        for part in ("Expires Sat 21 Nov 2026", "Q4 <plan>", "Petra Novak:\nCan you take <this> over?", "482913"):
+            assert part in text
+        assert "Decline:\nhttps://analyst.example.com/b" in text
+        assert "<plan>" not in html_body and "&lt;plan&gt;" in html_body and "&lt;this&gt;" in html_body
+        assert ">Accept</a>" in html_body and ">Decline</a>" in html_body
+
+    def test_days_phrase_and_human_day(self):
+        from app.auth.email_templates import days_phrase, human_day
+
+        assert [days_phrase(n) for n in (-1, 0, 1, 3)] == ["today", "today", "tomorrow", "in 3 days"]
+        assert human_day(datetime(2026, 11, 21, tzinfo=UTC)) == "Sat 21 Nov 2026"

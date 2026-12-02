@@ -1,0 +1,41 @@
+template:
+  title: New hire onboarding plan
+  department: People
+  summary: A manager fills in a form for a new hire; an agent writes a first-two-weeks plan on the onboarding page, the manager confirms it and the team channel gets a welcome.
+definition:
+  workflow: new-hire-onboarding
+  goal: "Every new hire has a reviewed first-two-weeks plan and a welcome before the first day"
+  trigger:
+    form:
+      fields: {name: string, role: string, start_date: string}
+  bindings:
+    planner: {agent: your-onboarding-planner}
+    manager: {person: manager@example.com}
+    plan_page: {artifact: "your-onboarding-plan-artifact-id"}
+    channel: {slack_channel: "#your-team-channel"}
+    slack: {connection: "your-slack-connection"}
+  budget: {usd: 1}
+  do:
+    - plan:
+        agent: $bindings.planner
+        task: "Write a first-two-weeks onboarding plan in Markdown for this new hire: day by day, people to meet, accounts to request and a first small task. Also write a two-line welcome."
+        input: {name: $run.input.name, role: $run.input.role, start: $run.input.start_date}
+        output_schema: {markdown: string, welcome: string}
+        budget: {usd: 0.5, tokens: 50000, minutes: 5}
+    - save:
+        call: artifact.update
+        input: {artifact: $bindings.plan_page, markdown: $plan.output.markdown}
+        approval: none
+    - check:
+        human: $bindings.manager
+        task: "Read the onboarding plan on its page and confirm it, or say what to change before the welcome goes out."
+        output_schema: {confirmed: bool}
+    - welcome:
+        switch:
+          - when: $check.output.confirmed
+            do:
+              - post:
+                  call: slack.post_message
+                  input: {channel: $bindings.channel, text: $plan.output.welcome}
+                  approval: none
+          - default: end

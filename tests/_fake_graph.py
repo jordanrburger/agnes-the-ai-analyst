@@ -20,10 +20,12 @@ class FakeGraph:
     fail_with: int | None = None
     token_error: dict | None = None
     malformed_groups: bool = False
+    refuse_expand: bool = False
     users: dict[str, dict] = field(default_factory=dict)
     groups: dict[str, list[dict]] = field(default_factory=dict)
     calls: list[str] = field(default_factory=list)
     tokens: set[str] = field(default_factory=set)
+    queries: list[tuple[str, dict[str, str]]] = field(default_factory=list)
 
     def add_user(self, object_id: str, upn: str, *, mail: str | None = None, enabled: bool = True) -> None:
         self.users[object_id] = {
@@ -71,10 +73,11 @@ class FakeGraph:
         return httpx.Response(200, json={"access_token": token, "token_type": "Bearer", "expires_in": 3600})
 
     def _api(self, request: httpx.Request) -> httpx.Response:
+        self.queries.append((request.url.path, dict(request.url.params)))
         auth = request.headers.get("Authorization", "")
         if not auth.startswith("Bearer ") or auth.removeprefix("Bearer ") not in self.tokens:
             return httpx.Response(401, json={"error": {"code": "InvalidAuthenticationToken"}})
-        if not self.permissions_granted:
+        if not self.permissions_granted or (self.refuse_expand and "$expand" in request.url.params):
             return httpx.Response(403, json={"error": {"code": "Authorization_RequestDenied"}})
         parts = request.url.path.removeprefix("/v1.0/").split("/")
         if parts == ["users"]:

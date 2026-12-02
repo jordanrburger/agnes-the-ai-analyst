@@ -545,6 +545,75 @@ def test_unreferenced_old_blob_is_cleaned_up_after_content_change(pg_repos, tmp_
     del file_id
 
 
+def test_atomic_document_replacement_preserves_index_and_blobs_until_indexing_succeeds(
+    pg_repos, pg_engine_at_head, monkeypatch, tmp_path
+):
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+
+    from src.ingest.source_sync import CollectionSink, IncomingDocument, IngestOutcome, IngestRejected
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("src.ingest.document.embed_texts", lambda texts: None)
+    sink = CollectionSink(atomic_replacement=True)
+    first = IncomingDocument(
+        "confluence-service:pilot:example.atlassian.net:page:720",
+        "8401/Runbook [720]",
+        "Runbook",
+        "Original searchable instructions.",
+        source_url="https://example.atlassian.net/wiki/pages/viewpage.action?pageId=720",
+        modified_at=datetime(2026, 11, 26, tzinfo=UTC),
+    )
+    latest = replace(
+        first,
+        path="8401/Renamed runbook [720]",
+        filename="Renamed runbook",
+        markdown="Replacement candidate instructions.",
+        source_url="https://example.atlassian.net/wiki/pages/viewpage.action?pageId=721",
+        modified_at=first.modified_at + timedelta(hours=1),
+    )
+    file_id = sink.ingest(CORPUS_ID, first).file_id
+    peer = replace(latest, stable_id="peer", path="8401/Peer [722]", filename="Peer")
+    peer_id = sink.ingest(CORPUS_ID, peer).file_id
+    files = pg_repos.corpus_files_repo()
+    sources = pg_repos.corpus_file_sources_repo()
+    chunks = pg_repos.corpus_chunks_repo()
+    first_row, first_mapping, first_chunks = files.get(file_id), sources.get(file_id), chunks.list_for_file(file_id)
+    original_blob = Path(first_row["storage_path"])
+    shared_blob = Path(files.get(peer_id)["storage_path"])
+    assert first_row["processing_status"] == "indexed"
+    assert [chunk["text"] for chunk in first_chunks] == [first.markdown]
+    assert original_blob.read_text() == first.markdown
+    assert shared_blob.read_text() == latest.markdown
+
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "ALTER TABLE corpus_chunks ADD CONSTRAINT reject_candidate_chunk "
+                "CHECK (text NOT LIKE '%Replacement candidate%') NOT VALID"
+            )
+        )
+    with pytest.raises(IngestRejected, match="reject_candidate_chunk"):
+        sink.ingest(CORPUS_ID, latest)
+    assert files.get(file_id) == first_row
+    assert sources.get(file_id) == first_mapping
+    assert chunks.list_for_file(file_id) == first_chunks
+    assert original_blob.read_text() == first.markdown
+    assert shared_blob.read_text() == latest.markdown
+    assert chunks.list_text_for_file(peer_id) == [latest.markdown]
+
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE corpus_chunks DROP CONSTRAINT reject_candidate_chunk"))
+    assert sink.ingest(CORPUS_ID, latest) == IngestOutcome(file_id, "updated")
+    assert files.get(file_id)["processing_status"] == "indexed"
+    assert files.get(file_id)["path"] == latest.path
+    assert sources.resolve(CORPUS_ID, first.stable_id) == file_id
+    assert sources.get(file_id)["source_url"] == latest.source_url
+    assert chunks.list_text_for_file(file_id) == [latest.markdown]
+    assert not original_blob.exists()
+    assert shared_blob.read_text() == latest.markdown
+
+
 def test_upload_files_endpoint_with_source_stable_id_end_to_end(pg_engine_at_head, monkeypatch, tmp_path):
     """HTTP round trip proving the form-field wiring itself, on the real PG
     backend."""
@@ -581,6 +650,83 @@ def _e2e_client(pg_engine_at_head, monkeypatch, tmp_path):
     cr = client.post("/api/collections", json={"name": "PG Preflight"}, headers=auth)
     assert cr.status_code == 201, cr.text
     return client, auth, cr.json()["id"]
+
+
+def test_manual_upload_with_one_postgres_worker_connection(pg_engine_at_head, monkeypatch, tmp_path):
+    import asyncio
+
+    from src import db_pg
+    from src.repositories import corpus_files_repo
+
+    monkeypatch.setenv("AGNES_PG_POOL_SIZE", "3")
+    monkeypatch.setenv("AGNES_PG_MAX_OVERFLOW", "0")
+    monkeypatch.setenv("AGNES_PG_POOL_TIMEOUT_S", "1")
+    monkeypatch.setattr(db_pg, "_reserved_loop", None)
+
+    async def reserve_for_app_loop():
+        db_pg.reserve_connections_for_running_loop()
+
+    asyncio.run(reserve_for_app_loop())
+    try:
+        client, auth, corpus_id = _e2e_client(pg_engine_at_head, monkeypatch, tmp_path)
+        response = client.post(
+            f"/api/collections/{corpus_id}/files",
+            files={"files": ("notes.md", b"# Notes", "text/markdown")},
+            headers=auth,
+        )
+        assert response.status_code == 201, response.text
+        [uploaded] = response.json()
+        assert corpus_files_repo().get(uploaded["file_id"])["filename"] == "notes.md"
+    finally:
+        db_pg.dispose()
+
+
+@pytest.mark.parametrize("reserve_while_storing", [False, True])
+def test_storage_rejection_respects_a_new_document_reservation(
+    pg_engine_at_head, monkeypatch, tmp_path, reserve_while_storing
+):
+    from fastapi import HTTPException
+    from fastapi.concurrency import run_in_threadpool
+
+    from app.api import collections
+    from src.repositories import corpus_files_repo, document_reader_access_repo, source_connections_repo
+
+    client, auth, corpus_id = _e2e_client(pg_engine_at_head, monkeypatch, tmp_path)
+    if reserve_while_storing:
+        source_connections_repo().create(
+            id="upload-race",
+            name="Upload race",
+            source_type="google_drive_documents",
+            config={"collection_id": corpus_id},
+        )
+
+    async def reject_storage(collection_id, _filename, _upload):
+        if reserve_while_storing:
+            reserved = await run_in_threadpool(
+                document_reader_access_repo().reserve_collection, "upload-race", collection_id
+            )
+            assert reserved
+        raise HTTPException(status_code=413, detail="synthetic_size_limit")
+
+    monkeypatch.setattr(collections, "store_corpus_file", reject_storage)
+    response = client.post(
+        f"/api/collections/{corpus_id}/files",
+        files={"files": ("document.md", b"content", "text/markdown")},
+        data={"paths": "docs/document.md"},
+        headers=auth,
+    )
+    repo = corpus_files_repo()
+    if reserve_while_storing:
+        assert response.status_code == 409, response.text
+        assert response.json() == {"detail": "collection_source_managed"}
+        assert repo.count_for_corpus(corpus_id) == 0
+    else:
+        assert response.status_code == 422, response.text
+        [file] = response.json()
+        assert file["processing_status"] == "rejected"
+        assert file["processing_detail"] == {"reason": "storage_error:synthetic_size_limit"}
+        assert file["path"] is None
+        assert repo.get(file["file_id"])["storage_path"] is None
 
 
 def test_cross_anchor_collision_in_one_batch_rejected(pg_engine_at_head, monkeypatch, tmp_path):
@@ -820,3 +966,149 @@ def test_upload_response_signals_a_content_change_purge(pg_engine_at_head, monke
     assert replaced.status_code == 201, replaced.text
     assert replaced.json()[0]["file_id"] == file_id, "the row id is preserved — §6"
     assert replaced.json()[0]["claims_purged"] == 1
+
+
+def _add_synced_or_manual_file(pg_repos, corpus_id: str, name: str, *, origin: str = "sharepoint"):
+    from app.api.collections import _upsert_corpus_file
+    from src.file_storage import store_corpus_bytes
+
+    stored = store_corpus_bytes(corpus_id, f"{name}.md", f"text of {name}".encode())
+    file_id, _, _ = _upsert_corpus_file(
+        corpus_id,
+        path=f"docs/{name}.md",
+        stable_id=f"graph:{name}",
+        source_doc_id=None,
+        source_sha256_meta=None,
+        filename=f"{name}.md",
+        sha256=stored.sha256,
+        file_type="md",
+        size_bytes=stored.size_bytes,
+        storage_path=stored.storage_path,
+        sources_repo=pg_repos.corpus_file_sources_repo(),
+        sp_origin=origin,
+    )
+    return file_id, stored.storage_path
+
+
+def _add_second_collection(pg_engine_at_head, collection_id: str) -> None:
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, 'u')"),
+            {"id": collection_id, "slug": collection_id, "name": collection_id},
+        )
+
+
+def test_purging_a_collection_removes_its_text_blobs_and_graph_facts(pg_repos_facts, pg_engine_at_head):
+    from connectors.sharepoint.site_registration import purge_collection_files
+    from src.repositories.graph_pg import GraphPgRepository
+
+    _add_second_collection(pg_engine_at_head, "col_other")
+    repo = GraphPgRepository(pg_engine_at_head)
+    doomed_file, doomed_blob = _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, "a")
+    doomed_fact = _seed_claim_on(repo, file_id=doomed_file, natural_key="engagement:a", sha="x", quote="Gone.")
+    kept_file, kept_blob = _add_synced_or_manual_file(pg_repos_facts, "col_other", "b")
+    kept_fact = _seed_claim_on(repo, file_id=kept_file, natural_key="engagement:b", sha="x", quote="Kept.")
+
+    assert purge_collection_files(CORPUS_ID, trigger="test") == 1
+
+    files = pg_repos_facts.corpus_files_repo()
+    assert files.get(doomed_file) is None
+    assert not Path(doomed_blob).exists()
+    assert not _node_exists(pg_engine_at_head, doomed_fact)
+    assert files.get(kept_file) is not None
+    assert Path(kept_blob).exists()
+    assert _node_exists(pg_engine_at_head, kept_fact)
+
+
+def test_a_sharepoint_only_purge_leaves_the_files_somebody_uploaded_by_hand(pg_repos_facts, monkeypatch):
+    from connectors.sharepoint import site_registration
+    from connectors.sharepoint.site_registration import purge_collection_files
+
+    monkeypatch.setattr(site_registration, "_PURGE_BATCH", 2)
+    manual = [
+        _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, f"manual{i}", origin="non_sharepoint") for i in range(3)
+    ]
+    synced, synced_blob = _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, "synced")
+
+    assert purge_collection_files(CORPUS_ID, trigger="test", sharepoint_only=True) == 1
+
+    files = pg_repos_facts.corpus_files_repo()
+    assert files.get(synced) is None
+    assert not Path(synced_blob).exists()
+    assert all(files.get(file_id) is not None and Path(blob).exists() for file_id, blob in manual)
+
+
+def test_removing_a_connection_retires_a_synced_collection_and_keeps_one_with_a_hand_uploaded_file(
+    pg_repos_facts, pg_engine_at_head
+):
+    from src.sharepoint_access.connection_removal import _release_collections
+
+    _add_second_collection(pg_engine_at_head, "col_other")
+    _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, "synced")
+    _add_synced_or_manual_file(pg_repos_facts, "col_other", "manual", origin="non_sharepoint")
+
+    outcome = _release_collections(
+        "conn-gone", {"scopes": [{"collection_id": CORPUS_ID}, {"collection_id": "col_other"}]}
+    )
+
+    assert outcome == {"retired_collections": [CORPUS_ID], "kept_collections": ["col_other"]}
+
+
+def test_a_pending_purge_does_nothing_once_the_collection_is_routed_or_restored_again(pg_repos_facts):
+    from app.worker.kinds import _purge_released_content
+
+    pg_repos_facts.source_connections_repo().create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "folder-a", "collection_id": CORPUS_ID}]},
+    )
+    synced, _ = _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, "synced")
+    files = pg_repos_facts.corpus_files_repo()
+
+    _purge_released_content({"corpus_id": CORPUS_ID}, "all")
+    _purge_released_content({"corpus_id": CORPUS_ID}, "sharepoint")
+    assert files.get(synced) is not None
+
+    pg_repos_facts.source_connections_repo().delete("conn-1")
+    _purge_released_content({"corpus_id": CORPUS_ID}, "sharepoint")
+    assert files.get(synced) is None
+
+
+def test_a_failed_release_puts_the_scope_back_so_the_removal_can_be_retried(pg_repos_facts):
+    from src.sharepoint_access.connection_removal import restore_scope
+
+    scope = {"source_scope_id": "folder-a", "collection_id": CORPUS_ID}
+    connections = pg_repos_facts.source_connections_repo()
+    connections.create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [], "retired_scope_collections": {"folder-a": {"collection_id": CORPUS_ID}}},
+    )
+    pg_repos_facts.file_corpora_repo().soft_delete(CORPUS_ID)
+
+    restore_scope("conn-1", scope, CORPUS_ID)
+
+    config = connections.get("conn-1")["config"]
+    assert config["scopes"] == [scope]
+    assert "folder-a" not in config["retired_scope_collections"]
+    assert pg_repos_facts.file_corpora_repo().get(CORPUS_ID) is not None
+
+
+def test_a_document_write_is_refused_for_a_collection_that_was_released(pg_repos_facts):
+    from src.sharepoint_access.collection_fence import CollectionReleased
+
+    sources = pg_repos_facts.corpus_file_sources_repo()
+    pg_repos_facts.source_connections_repo().create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "folder-a", "collection_id": CORPUS_ID}]},
+    )
+    with sources.document_write_lock(CORPUS_ID, "graph:a"):
+        pass
+
+    pg_repos_facts.file_corpora_repo().soft_delete(CORPUS_ID)
+    with pytest.raises(CollectionReleased), sources.document_write_lock(CORPUS_ID, "graph:a"):
+        pass

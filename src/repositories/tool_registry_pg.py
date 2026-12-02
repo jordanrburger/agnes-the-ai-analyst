@@ -17,6 +17,13 @@ PASSTHROUGH = "passthrough"
 _VALID_MODES = {MATERIALIZE, PASSTHROUGH}
 
 
+def _check_mode(mode: str, schedule: Optional[str]) -> None:
+    if mode not in _VALID_MODES:
+        raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")
+    if mode == MATERIALIZE and not schedule:
+        raise ValueError("materialize mode requires a schedule")
+
+
 class ToolRegistryPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -50,11 +57,9 @@ class ToolRegistryPgRepository:
         enabled: bool = True,
         projection_map: Optional[Dict[str, str]] = None,
         read_only_hint: Optional[bool] = None,
+        admin_read_only: Optional[bool] = None,
     ) -> None:
-        if mode not in _VALID_MODES:
-            raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")
-        if mode == MATERIALIZE and not schedule:
-            raise ValueError("materialize mode requires a schedule")
+        _check_mode(mode, schedule)
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
@@ -62,11 +67,12 @@ class ToolRegistryPgRepository:
                     """INSERT INTO tool_registry
                        (tool_id, source_id, original_name, exposed_name, mode, table_id,
                         input_schema, description, mutating, pii_fields, rate_limit_pm,
-                        schedule, enabled, projection_map, read_only_hint, created_at, updated_at)
+                        schedule, enabled, projection_map, read_only_hint, admin_read_only,
+                        created_at, updated_at)
                        VALUES (:tool_id, :source_id, :original_name, :exposed_name,
                                :mode, :table_id, :input_schema, :description, :mutating,
                                :pii_fields, :rate_limit_pm, :schedule, :enabled,
-                               CAST(:projection_map AS JSONB), :read_only_hint, :now, :now)
+                               CAST(:projection_map AS JSONB), :read_only_hint, :admin_read_only, :now, :now)
                        ON CONFLICT (tool_id) DO UPDATE SET
                            source_id     = EXCLUDED.source_id,
                            original_name = EXCLUDED.original_name,
@@ -86,6 +92,7 @@ class ToolRegistryPgRepository:
                            -- column names.
                            projection_map = COALESCE(EXCLUDED.projection_map, tool_registry.projection_map),
                            read_only_hint = EXCLUDED.read_only_hint,
+                           admin_read_only = COALESCE(EXCLUDED.admin_read_only, tool_registry.admin_read_only),
                            updated_at    = EXCLUDED.updated_at"""
                 ),
                 {
@@ -104,9 +111,69 @@ class ToolRegistryPgRepository:
                     "enabled": enabled,
                     "projection_map": json.dumps(projection_map) if projection_map is not None else None,
                     "read_only_hint": read_only_hint,
+                    "admin_read_only": admin_read_only,
                     "now": now,
                 },
             )
+
+    def create(
+        self,
+        *,
+        tool_id: str,
+        source_id: str,
+        original_name: str,
+        exposed_name: str,
+        mode: str,
+        table_id: Optional[str] = None,
+        input_schema: Optional[Dict[str, Any]] = None,
+        description: Optional[str] = None,
+        mutating: bool = False,
+        pii_fields: Optional[List[str]] = None,
+        rate_limit_pm: Optional[int] = None,
+        schedule: Optional[str] = None,
+        enabled: bool = True,
+        projection_map: Optional[Dict[str, str]] = None,
+        read_only_hint: Optional[bool] = None,
+        admin_read_only: Optional[bool] = None,
+    ) -> bool:
+        _check_mode(mode, schedule)
+        now = datetime.now(timezone.utc)
+        with self._engine.begin() as conn:
+            inserted = conn.execute(
+                sa.text(
+                    """INSERT INTO tool_registry
+                       (tool_id, source_id, original_name, exposed_name, mode, table_id,
+                        input_schema, description, mutating, pii_fields, rate_limit_pm,
+                        schedule, enabled, projection_map, read_only_hint, admin_read_only,
+                        created_at, updated_at)
+                       VALUES (:tool_id, :source_id, :original_name, :exposed_name,
+                               :mode, :table_id, :input_schema, :description, :mutating,
+                               :pii_fields, :rate_limit_pm, :schedule, :enabled,
+                               CAST(:projection_map AS JSONB), :read_only_hint, :admin_read_only, :now, :now)
+                       ON CONFLICT (tool_id) DO NOTHING
+                       RETURNING tool_id"""
+                ),
+                {
+                    "tool_id": tool_id,
+                    "source_id": source_id,
+                    "original_name": original_name,
+                    "exposed_name": exposed_name,
+                    "mode": mode,
+                    "table_id": table_id,
+                    "input_schema": json.dumps(input_schema) if input_schema is not None else None,
+                    "description": description,
+                    "mutating": mutating,
+                    "pii_fields": json.dumps(pii_fields) if pii_fields is not None else None,
+                    "rate_limit_pm": rate_limit_pm,
+                    "schedule": schedule,
+                    "enabled": enabled,
+                    "projection_map": json.dumps(projection_map) if projection_map is not None else None,
+                    "read_only_hint": read_only_hint,
+                    "admin_read_only": admin_read_only,
+                    "now": now,
+                },
+            ).first()
+        return inserted is not None
 
     def set_projection_map(self, tool_id: str, projection_map: Optional[Dict[str, str]]) -> None:
         """Set (or clear, with ``None``) which columns the projection reads.
@@ -153,6 +220,21 @@ class ToolRegistryPgRepository:
                 conn.execute(
                     sa.text("SELECT * FROM tool_registry WHERE source_id = :sid ORDER BY exposed_name"),
                     {"sid": source_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [self._decode_row(dict(r)) for r in rows]
+
+    def list_named(self, source_id: str, original_name: str) -> List[Dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM tool_registry WHERE source_id = :sid AND original_name = :name "
+                        "ORDER BY exposed_name"
+                    ),
+                    {"sid": source_id, "name": original_name},
                 )
                 .mappings()
                 .all()
@@ -324,3 +406,16 @@ class ToolRegistryPgRepository:
                 params,
             ).first()
         return row is not None
+
+    def mutating_granted_tool_ids_for_groups(self, group_ids: List[str]) -> set:
+        if not group_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT tool_id FROM tool_grants WHERE group_id = ANY(:gids) "
+                    "AND COALESCE(allow_mutating, FALSE) = TRUE"
+                ),
+                {"gids": list(group_ids)},
+            ).all()
+        return {r[0] for r in rows}

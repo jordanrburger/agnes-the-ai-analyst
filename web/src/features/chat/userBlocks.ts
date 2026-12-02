@@ -2,6 +2,7 @@ import type { AskContext } from '../../patterns/askContext'
 import { artifactLabel } from './artifactPick'
 import { splitAskContext } from './askContextBlock'
 import { dayChip, type DayChip } from './dayContext'
+import { splitViewContext } from './genui/viewContext'
 
 const FENCE_BEGIN = '<<<UNTRUSTED_ARTIFACT_CONTENT '
 const FENCE_END = '<<<END_UNTRUSTED_ARTIFACT_CONTENT '
@@ -9,6 +10,8 @@ const SELECTION_LEAD = 'Selection from the document'
 const ATTACHED_LEAD = 'Attached artifacts'
 const RUN_LEAD = 'About a scheduled run'
 const DAY_LEAD = "About an item from the person's day"
+const WORKING_COPY_LEAD = "From the workflow's diagram editor"
+const REPLY_LEAD = 'Replying to your earlier message'
 const UPLOAD_LINE =
   /^\[Attached (image|file): (uploads\/[^\]\n]+?) — (?:open it with the Read tool|read it from your working directory) before answering\.\]$/
 
@@ -17,8 +20,10 @@ export interface UserBlocks {
   run: string | null
   about: DayChip | null
   askContext: AskContext | null
+  view: { title: string; state: string } | null
   files: string[]
   quote: string | null
+  replyTo: string | null
   question: string
   rewritten: boolean
 }
@@ -63,6 +68,14 @@ const splitAttached = (text: string) => {
   return { titles, question: parsed.question }
 }
 
+const splitWorkingCopy = (text: string) => {
+  const parsed = fenced(text, WORKING_COPY_LEAD)
+  const { payload } = parsed ?? {}
+  if (!parsed || !payload) return null
+  if (typeof payload.artifact_id !== 'string' || typeof payload.yaml !== 'string') return null
+  return parsed.question
+}
+
 const splitRun = (text: string) => {
   const parsed = fenced(text, RUN_LEAD)
   const { payload } = parsed ?? {}
@@ -75,8 +88,10 @@ const splitDay = (text: string) => {
   const parsed = fenced(text, DAY_LEAD)
   const { payload } = parsed ?? {}
   if (!parsed || !payload || typeof payload.title !== 'string') return null
-  const kind: 'meeting' | 'issue' | null =
-    payload.kind === 'meeting' ? 'meeting' : payload.kind === 'issue' ? 'issue' : null
+  const kind: 'meeting' | 'issue' | 'documents' | null =
+    payload.kind === 'meeting' || payload.kind === 'issue' || payload.kind === 'documents'
+      ? payload.kind
+      : null
   if (!kind) return null
   const about = dayChip({
     kind,
@@ -93,6 +108,12 @@ const splitSelection = (text: string) => {
   const parsed = fenced(text, SELECTION_LEAD)
   const quote = parsed?.payload.quote
   return parsed && typeof quote === 'string' ? { quote, question: parsed.question } : null
+}
+
+const splitReply = (text: string) => {
+  const parsed = fenced(text, REPLY_LEAD)
+  const quoted = parsed?.payload.text
+  return parsed && typeof quoted === 'string' ? { quoted, question: parsed.question } : null
 }
 
 const splitUploads = (text: string) => {
@@ -115,26 +136,46 @@ const splitUploads = (text: string) => {
   return { files, rest: kept.join('\n').trim() }
 }
 
+export const withoutWorkingCopy = (text: string) => {
+  const attached = splitAttached(text)
+  const inner = attached?.question ?? text
+  const stripped = splitWorkingCopy(inner)
+  if (stripped === null) return text
+  return attached ? `${text.slice(0, text.length - inner.length)}${stripped}` : stripped
+}
+
 export const userBlocks = (text: string): UserBlocks => {
   const attached = splitAttached(text)
   const afterAttached = attached?.question ?? text
-  const run = splitRun(afterAttached)
-  const afterRun = run?.question ?? afterAttached
+  const copied = splitWorkingCopy(afterAttached)
+  const afterCopy = copied ?? afterAttached
+  const run = splitRun(afterCopy)
+  const afterRun = run?.question ?? afterCopy
   const day = run ? null : splitDay(afterRun)
   const afterDay = day?.question ?? afterRun
-  const asked = splitAskContext(afterDay)
-  const afterAsked = asked?.question ?? afterDay
+  const viewFirst = splitViewContext(afterDay)
+  const afterViewFirst = viewFirst?.question ?? afterDay
+  const asked = splitAskContext(afterViewFirst)
+  const afterAskedRaw = asked?.question ?? afterViewFirst
+  const viewAfter = viewFirst ? null : splitViewContext(afterAskedRaw)
+  const afterAsked = viewAfter?.question ?? afterAskedRaw
   const uploads = splitUploads(afterAsked)
   const afterUploads = uploads.files.length > 0 ? uploads.rest : afterAsked
   const selection = splitSelection(afterUploads)
+  const viewInQuote =
+    selection && !viewFirst && !viewAfter ? splitViewContext(selection.question) : null
+  const beforeReply = viewInQuote?.question ?? selection?.question ?? afterUploads
+  const reply = splitReply(beforeReply)
   return {
     artifacts: attached?.titles ?? [],
     run: run?.run ?? null,
     about: day?.about ?? null,
     askContext: asked?.context ?? null,
+    view: viewFirst?.view ?? viewAfter?.view ?? viewInQuote?.view ?? null,
     files: uploads.files,
     quote: selection?.quote ?? null,
-    question: selection?.question ?? afterUploads,
+    replyTo: reply?.quoted ?? null,
+    question: reply?.question ?? beforeReply,
     rewritten: attached !== null || run !== null || day !== null || uploads.files.length > 0,
   }
 }

@@ -46,6 +46,7 @@ export const DATASOURCE_SECRETS_QUERY_KEY = ['server-config', 'datasource-secret
 export const SETTINGS_QUERY_KEY = ['server-config', 'settings'] as const
 export const OVERVIEW_QUERY_KEY = ['server-config', 'overview'] as const
 export const HISTORY_QUERY_KEY = ['server-config', 'history'] as const
+export const GOOGLE_GROUP_SOURCE_QUERY_KEY = ['server-config', 'google-group-source'] as const
 
 const CONFIRMATIONS: Record<string, { flag: string; title: string }> = {
   connection_change_affects_registrations: {
@@ -78,16 +79,16 @@ export function patchFor(
   changes: SettingsChange[],
   sectionOf: (key: string) => { section: string; path: string[] } | undefined,
 ): Record<string, Record<string, unknown>> {
-  const sections: Record<string, Record<string, unknown>> = {}
+  const sections: Record<string, Record<string, unknown>> = Object.create(null)
   for (const change of changes) {
     const at = sectionOf(change.item.key)
     if (!at) continue
     const fallsBack = isEmptyValue(change.after) && isEmptyValue(change.item.resetValue)
     const value = change.reset || fallsBack ? null : leafPatch(change.before, change.after)
-    let node = (sections[at.section] ??= {})
+    let node = (sections[at.section] ??= Object.create(null))
     at.path.forEach((part, i) => {
       if (i === at.path.length - 1) node[part] = value
-      else node = (node[part] ??= {}) as Record<string, unknown>
+      else node = (node[part] ??= Object.create(null)) as Record<string, unknown>
     })
   }
   return sections
@@ -145,8 +146,6 @@ export const KEY_ERRORS: Record<string, string> = {
     "This server can't store keys yet. Ask whoever runs it to set AGNES_VAULT_KEY.",
   llm_model_routing_disabled:
     "Route AI calls by task is off, so named providers can't be changed. Turn it on and save first.",
-  chat_llm_gateway_disabled:
-    "Chat through your LLM gateway is off, so the gateway's key can't be changed. Turn it on and save first.",
 }
 
 function testFailure(err: unknown, service: string): string {
@@ -358,8 +357,8 @@ export function serverConfigApi(api: ApiClient) {
             `Restart of ${cooling.join(', ')} was requested less than 2 minutes ago, before your latest save. Try again in a couple of minutes.`,
           )
         return servingRestarts
-          ? 'Restarting. Agnes is back in about a minute; this page reconnects by itself.'
-          : 'Restart requested. Agnes picks up the saved changes in about a minute.'
+          ? 'Restarting. Processes restart one at a time, each back in about a minute; this page reconnects by itself.'
+          : 'Restart requested. Processes restart one at a time and pick up the saved changes as each comes back.'
       } catch (err) {
         if (err instanceof ApiError)
           throw new Error(messageOf(err.detail, err.message), { cause: err })

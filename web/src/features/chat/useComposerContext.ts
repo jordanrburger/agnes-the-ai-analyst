@@ -7,6 +7,7 @@ import {
   restoreContext,
   type ComposerContext,
   type HomeAbout,
+  type ReplyTarget,
   type RunReference,
 } from './composerContext'
 
@@ -34,6 +35,11 @@ export const useComposerContext = () => {
     [commit],
   )
 
+  const setReply = useCallback(
+    (reply: ReplyTarget | null) => commit({ ...ref.current, reply }),
+    [commit],
+  )
+
   const take = useCallback(
     (withSelection: boolean, text = ''): ComposerContext => {
       const about = aboutFor(ref.current, text)
@@ -41,11 +47,13 @@ export const useComposerContext = () => {
         selection: withSelection ? ref.current.selection : null,
         run: ref.current.run,
         about,
+        reply: ref.current.reply ?? null,
       }
       commit({
         selection: withSelection ? null : ref.current.selection,
         run: null,
         about: about ? null : ref.current.about,
+        reply: null,
       })
       return taken
     },
@@ -62,7 +70,7 @@ export const useComposerContext = () => {
     [commit],
   )
 
-  return { ...context, setSelection, setRun, setAbout, take, restore, discard }
+  return { ...context, setSelection, setRun, setAbout, setReply, take, restore, discard }
 }
 
 export type ComposerContextState = ReturnType<typeof useComposerContext>

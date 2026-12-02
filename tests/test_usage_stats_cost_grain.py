@@ -29,7 +29,7 @@ def _group(user_id, session, day, model, input_tokens, basis="turn", long_input=
 
 def _serve(monkeypatch, rows):
     class _Usage:
-        def activity_token_groups(self, since, user_ids=None):
+        def activity_token_groups(self, since, user_ids=None, until=None):
             return [r for r in rows if user_ids is None or r["user_id"] in user_ids]
 
     monkeypatch.setattr(usage_stats, "usage_repo", lambda: _Usage())

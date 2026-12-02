@@ -35,6 +35,19 @@ describe('describeApproval', () => {
   })
 })
 
+describe('describeReferences with titles', () => {
+  it('names a step by its title', () => {
+    const titles = new Map([['draft', 'First draft']])
+    expect(describeReferences('Use $draft.output.final_text.', new Set(), titles)).toBe(
+      'Use final text from First draft.',
+    )
+    expect(describeReferences('Use $draft.', new Set(), titles)).toBe(
+      'Use the result of First draft.',
+    )
+    expect(describeReferences('Use $draft.')).toBe('Use the result of Draft.')
+  })
+})
+
 describe('describeReferences', () => {
   it('turns references into plain words', () => {
     expect(describeReferences('Tell $bindings.channel about $draft.output.final_text.')).toBe(

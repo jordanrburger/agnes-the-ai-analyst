@@ -8,6 +8,7 @@ import {
   KpiTiles,
   ListSearch,
   Note,
+  LoadFailed,
   StateView,
   matchesAllTerms,
   type Column,
@@ -93,6 +94,84 @@ export function headlineTiles(summary: Summary): KpiTile[] {
       footnote: 'we answered badly',
     },
   ]
+}
+
+type BrainUse = NonNullable<Summary['brain_use']>
+
+const BRAIN_KIND_LABELS: Record<BrainUse['by_kind'][number]['kind'], string> = {
+  metric: 'Metrics',
+  glossary: 'Glossary terms',
+  memory: 'Memory Items',
+}
+
+function BrainKindsTip({ brainUse }: { brainUse: BrainUse }) {
+  if (brainUse.by_kind.length === 0) return null
+  return (
+    <InfoTip label="Used and accepted by kind of definition">
+      {brainUse.by_kind
+        .map(
+          (row) =>
+            `${BRAIN_KIND_LABELS[row.kind]}: ${rateText(row.used_and_accepted, row.with_definition)}`,
+        )
+        .join(' · ')}
+    </InfoTip>
+  )
+}
+
+export function BrainUseTiles({ brainUse }: { brainUse: BrainUse }) {
+  if (brainUse.analysed === 0)
+    return (
+      <StateView
+        state="empty"
+        message="No conversation in this window was analyzed while Brain definitions were measured. Conversations analyzed from now on are counted."
+      />
+    )
+  return (
+    <KpiTiles
+      label="Brain definitions"
+      columns={3}
+      tiles={[
+        {
+          label: 'Used and accepted',
+          value: rateValue(brainUse.used_and_accepted, brainUse.with_definition),
+          footnote: (
+            <>
+              {`${rateCounts(brainUse.used_and_accepted, brainUse.with_definition)} `}
+              <InfoTip label="What used and accepted means">
+                {
+                  "Of the conversations where a Brain definition applied (a metric or glossary term the agent looked up, or an organizational Memory Item it found or was given), the share where the answer used one with no problem shown, the task succeeded and the person did not react negatively. Use is the analysis model's reading of the conversation: treat it as an estimate."
+                }
+              </InfoTip>
+            </>
+          ),
+        },
+        {
+          label: 'With a definition',
+          value: fmtN(brainUse.with_definition),
+          footnote: (
+            <>
+              {`of ${pluralize(brainUse.analysed, 'conversation', 'conversations')} `}
+              <BrainKindsTip brainUse={brainUse} />
+            </>
+          ),
+        },
+        {
+          label: 'Definition had a problem',
+          value: fmtN(brainUse.with_problem),
+          footnote: (
+            <>
+              {'corrected, wrong or incomplete '}
+              <InfoTip label="What a problem means">
+                {
+                  'The person corrected the definition, the conversation showed it was wrong or out of date, or it was silent about something the answer needed.'
+                }
+              </InfoTip>
+            </>
+          ),
+        },
+      ]}
+    />
+  )
 }
 
 export function TrendTiles({ summary }: { summary: Summary }) {
@@ -495,7 +574,7 @@ export function ToolsTable({
     queryFn: () => client.tools(days, corpus),
   })
   if (query.isPending) return <StateView state="loading" message="Loading tools…" />
-  if (query.isError) return <StateView state="failed" message="Failed to load tools." />
+  if (query.isError) return <LoadFailed what="the tools" query={query} />
   return (
     <CountTable
       label="Tool"

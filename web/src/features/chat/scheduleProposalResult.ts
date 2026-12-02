@@ -16,7 +16,8 @@ export const scheduleProposalOf = (part: ToolPart): ScheduleProposalRef | null =
   if (!SERVERS.some((prefix) => part.tool.startsWith(prefix))) return null
   if (bareName(part.tool) !== 'agent_schedule_propose') return null
   const out: JsonValue = unwrapped(part.result)
-  if (!isRecord(out) || out.status !== 'proposed' || out.confirm_in_chat !== true) return null
+  if (!isRecord(out) || out.confirm_in_chat !== true) return null
+  if (out.status !== 'proposed' && out.status !== 'applied') return null
   if (typeof out.proposal_id !== 'string' || !out.proposal_id) return null
   return {
     id: out.proposal_id,

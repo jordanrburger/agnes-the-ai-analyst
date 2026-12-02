@@ -34,7 +34,7 @@ PAUSE_REASONS: tuple[str, ...] = (
     "owner_request",
 )
 WATCH_OUTCOMES: tuple[str, ...] = ("failed", "blocked", "outcome_unknown")
-ACTIVATION_STATES: tuple[str, ...] = ("active", "superseded", "retired")
+ACTIVATION_STATES: tuple[str, ...] = ("active", "superseded", "retired", "test")
 RUN_STATES: tuple[str, ...] = (
     "queued",
     "running",
@@ -67,7 +67,7 @@ INVOCATION_STATES: tuple[str, ...] = (
     "outcome_unknown",
     "cancelled",
 )
-ATTEMPT_STATES: tuple[str, ...] = ("claimed", "sent", "accepted", "rejected", "unknown")
+ATTEMPT_STATES: tuple[str, ...] = ("claimed", "sent", "accepted", "rejected", "unknown", "not_sent")
 RECEIPT_STATES: tuple[str, ...] = (
     "sent",
     "accepted",
@@ -178,6 +178,9 @@ class WorkflowActivation(Base):
     )
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    skipped_slot_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    skipped_slot_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    skipped_slots: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -191,7 +194,7 @@ class WorkflowActivation(Base):
         ),
         CheckConstraint(_in("state", ACTIVATION_STATES), name="ck_workflow_activations_state"),
         CheckConstraint("char_length(note) <= 500", name="ck_workflow_activations_note_length"),
-        CheckConstraint("(state = 'active') = (retired_at IS NULL)", name="ck_workflow_activations_retired"),
+        CheckConstraint("(state IN ('active', 'test')) = (retired_at IS NULL)", name="ck_workflow_activations_retired"),
         Index(
             "uq_workflow_activations_active",
             "artifact_id",
@@ -275,6 +278,7 @@ class WorkflowRun(Base):
     seeded_from_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
     replayed_from_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
     replay_context: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    rerun_of_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
     depth: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     artifact_id: Mapped[str] = mapped_column(String, nullable=False)
     activation_id: Mapped[str] = mapped_column(
@@ -297,6 +301,12 @@ class WorkflowRun(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    blocked_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    blocked_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    tick_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lost_ticks: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    previous_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    previous_success_recorded: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
     __table_args__ = (
         ForeignKeyConstraint(["root_run_id"], ["workflow_runs.id"], ondelete="CASCADE", name="fk_workflow_runs_root"),
@@ -314,6 +324,9 @@ class WorkflowRun(Base):
             ["workflow_runs.id"],
             ondelete="SET NULL",
             name="fk_workflow_runs_replayed_from",
+        ),
+        ForeignKeyConstraint(
+            ["rerun_of_run_id"], ["workflow_runs.id"], ondelete="SET NULL", name="fk_workflow_runs_rerun_of"
         ),
         Index(
             "uq_workflow_runs_child",
@@ -334,6 +347,16 @@ class WorkflowRun(Base):
         CheckConstraint("seeded_from_run_id IS NULL OR mode = 'test'", name="ck_workflow_runs_seeded_test"),
         CheckConstraint("replayed_from_run_id IS NULL OR mode = 'test'", name="ck_workflow_runs_replayed_test"),
         CheckConstraint("replay_context IS NULL OR mode = 'test'", name="ck_workflow_runs_replay_context_test"),
+        CheckConstraint(
+            "rerun_of_run_id IS NULL OR (mode = 'live' AND trigger_kind = 'rerun' AND parent_run_id IS NULL)",
+            name="ck_workflow_runs_rerun_live",
+        ),
+        Index(
+            "uq_workflow_runs_rerun_of",
+            "rerun_of_run_id",
+            unique=True,
+            postgresql_where=text("rerun_of_run_id IS NOT NULL"),
+        ),
         Index(
             "uq_workflow_runs_trigger",
             "activation_id",
@@ -345,7 +368,31 @@ class WorkflowRun(Base):
         Index("ix_workflow_runs_artifact", "artifact_id", "created_at"),
         Index("ix_workflow_runs_root", "root_run_id"),
         Index("ix_workflow_runs_state", "state"),
+        Index(
+            "ix_workflow_runs_seeded_from",
+            "seeded_from_run_id",
+            postgresql_where=text("seeded_from_run_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_workflow_runs_replayed_from",
+            "replayed_from_run_id",
+            postgresql_where=text("replayed_from_run_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_workflow_runs_live_finished",
+            "artifact_id",
+            text("finished_at DESC"),
+            postgresql_where=text("parent_run_id IS NULL AND mode = 'live'"),
+        ),
     )
+
+
+class WorkflowRunHistory(Base):
+    __tablename__ = "workflow_run_history"
+
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    last_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_succeeded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class WorkflowStepRun(Base):
@@ -422,6 +469,11 @@ class WorkflowInvocation(Base):
         CheckConstraint("effect = 'read' OR retry <> 'safe'", name="ck_workflow_invocations_write_retry"),
         Index("ix_workflow_invocations_run", "run_id"),
         Index("ix_workflow_invocations_state", "state"),
+        Index(
+            "ix_workflow_invocations_step_run",
+            "step_run_id",
+            postgresql_where=text("step_run_id IS NOT NULL"),
+        ),
     )
 
 
@@ -522,6 +574,8 @@ class WorkflowApproval(Base):
     decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     decision_code: Mapped[str | None] = mapped_column(String, nullable=True)
     escalated_from: Mapped[str | None] = mapped_column(String, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    idempotency_fingerprint: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -565,6 +619,7 @@ class WorkflowHumanTask(Base):
     assignee_user_id: Mapped[str] = mapped_column(String, nullable=False)
     authority_epoch: Mapped[int] = mapped_column(Integer, nullable=False)
     task: Mapped[str] = mapped_column(Text, nullable=False)
+    task_parts: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB, nullable=True)
     output_schema: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     schema_digest: Mapped[str] = mapped_column(String, nullable=False)
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))
@@ -572,6 +627,8 @@ class WorkflowHumanTask(Base):
     answer: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     answered_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    idempotency_fingerprint: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

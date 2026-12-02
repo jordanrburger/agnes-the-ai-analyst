@@ -203,8 +203,7 @@ def referenced_columns(contract: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def table_column_names(table_id: str, table_name: str) -> set[str]:
-    profiles = profile_repo()
-    profile = profiles.get(table_name) or profiles.get(table_id) or {}
+    profile = profile_repo().get(table_id) or {}
     return {str(c["name"]).lower() for c in profile.get("columns") or [] if c.get("name")}
 
 

@@ -22,6 +22,9 @@ from src.repositories import column_metadata_repo, glossary_repo, metric_repo
 from src.semantic.dialect import (
     SERVER_SIDE_NOTE_MARKER,
     LocalExpression,
+    definition_only_dialect,
+    definition_only_enabled,
+    is_placeholder_expression,
     resolve_local_expression,
     resolve_unknown_dialect_expression,
     unknown_dialect_metrics,
@@ -399,7 +402,13 @@ def dataset_table_status(
     }
 
 
-def _column_table_id(dataset: dict, source: str, model_id: str | None = None, links: dict | None = None) -> str:
+def _column_table_id(
+    dataset: dict,
+    source: str,
+    model_id: str | None = None,
+    links: dict | None = None,
+    snapshot: RegistrySnapshot | None = None,
+) -> str:
     """The ``column_metadata`` table-id key one dataset's fields write
     under — :func:`resolve_dataset_table`'s result, falling back to the raw
     ``dataset.source``/``.name`` on a miss, EXCEPT for ``source == 'manual'``
@@ -418,22 +427,11 @@ def _column_table_id(dataset: dict, source: str, model_id: str | None = None, li
     metadata`` (the write leg of :func:`project_document`, :func:`prune_model`,
     :func:`_sibling_column_claims`) must all agree on this key, so they share
     this one function rather than repeating the ``source``-gated ternary.
-
-    TODO(perf, Devin PR #1673): each call rebuilds `resolve_dataset_table`'s
-    whole table-registry lookup from scratch (`list_by_source()` for
-    Keboola, `_generic_table_lookup()` otherwise) — this function is called
-    once per dataset, so one `project_document`/`prune_model` call over N
-    models × M datasets does O(N*M) full registry scans instead of the ONE
-    the metric leg's `_table_binder()` gets away with by building its lookup
-    once and reusing it. Not a correctness bug (registries are small; a
-    routine sync stays well within one request), but the fix is to build the
-    lookup(s) once per outer call and thread them through here, in
-    `prune_model`, and in `_sibling_column_claims`, mirroring `_table_binder`.
     """
     raw_table_id = dataset.get("source") or dataset.get("name") or ""
     if source == _MANUAL_DOCUMENT_SOURCE:
-        return _linked_table_id(dataset, model_id, links) or raw_table_id
-    return resolve_dataset_table(dataset, source, model_id=model_id, links=links) or raw_table_id
+        return _linked_table_id(dataset, model_id, links, snapshot) or raw_table_id
+    return resolve_dataset_table(dataset, source, model_id=model_id, links=links, snapshot=snapshot) or raw_table_id
 
 
 def column_table_key(dataset: dict, source: str, model_id: str | None) -> str:
@@ -445,14 +443,15 @@ def prune_relinked_columns(
 ) -> None:
     models = [m for m in document_json.get("semantic_model") or [] if isinstance(m, dict)]
     links = load_dataset_links()
-    claims = _sibling_column_claims(source, source_ref, {_model_key(m) for m in models}, links)
+    snapshot = RegistrySnapshot()
+    claims = _sibling_column_claims(source, source_ref, {_model_key(m) for m in models}, links, snapshot)
     if claims is None:
         return
     for model in models:
         for dataset in model.get("datasets") or []:
             if not isinstance(dataset, dict):
                 continue
-            key = _column_table_id(dataset, source, model_id, links)
+            key = _column_table_id(dataset, source, model_id, links, snapshot)
             if key in table_ids:
                 claims.setdefault(key, set()).update(
                     column["name"] for column in dataset.get("fields") or [] if column.get("name")
@@ -519,11 +518,11 @@ def _table_binder():
     return resolve
 
 
-def _registry_view_name(table_id: str) -> str | None:
+def _registry_view_name(table_id: str, snapshot: RegistrySnapshot | None = None) -> str | None:
     from src.registry_view_name import view_name_for_registry_row
     from src.repositories import table_registry_repo
 
-    row = table_registry_repo().get(table_id)
+    row = snapshot.by_id.get(table_id) if snapshot is not None else table_registry_repo().get(table_id)
     return view_name_for_registry_row(row) if row else None
 
 
@@ -650,7 +649,9 @@ def _constraints_for(metric_name: str, constraints: list) -> dict | None:
     return {"rules": rules} if rules else None
 
 
-def _check_name_collision(metric_name: str, metric_id: str, source: str, source_ref: str | None) -> bool:
+def _check_name_collision(
+    metric_name: str, metric_id: str, source: str, source_ref: str | None, name_index: dict[str, dict[str, tuple]]
+) -> bool:
     """True when ``metric_name`` is already held by a DIFFERENT metric id
     from a DIFFERENT (source, source_ref) scope — logged as a WARN, never a
     skip.
@@ -669,8 +670,12 @@ def _check_name_collision(metric_name: str, metric_id: str, source: str, source_
     each owns its own prune scope and its own metric id — so a name they both
     happen to use is exactly as ambiguous as one shared across sources.
     """
-    existing = metric_repo().find_by_name(metric_name)
-    if existing is None or existing.get("id") == metric_id:
+    holders = name_index.get(metric_name)
+    if not holders:
+        return False
+    holder_id = min(holders)
+    existing = {"id": holder_id, "source": holders[holder_id][0], "source_ref": holders[holder_id][1]}
+    if existing["id"] == metric_id:
         return False
     if (existing.get("source") or "") == source and (existing.get("source_ref") or "") == (source_ref or ""):
         return False
@@ -801,6 +806,7 @@ class ProjectionReport:
     # Kept separate from `skipped`, which is reserved for metrics that never
     # made it into `metric_definitions` at all.
     warehouse_only: list[dict] = field(default_factory=list)
+    definition_only: list[dict] = field(default_factory=list)
 
 
 def _metrics_to_project(model: dict) -> list[tuple[dict, dict, LocalExpression]]:
@@ -916,6 +922,42 @@ def _glossary_entries(model: dict) -> list[dict]:
     return entries
 
 
+_METRIC_CREATE_DEFAULTS = {
+    "type": "sum",
+    "unit": None,
+    "grain": None,
+    "time_column": None,
+    "dimensions": None,
+    "filters": None,
+    "sql_variants": None,
+}
+
+
+def _metric_row_unchanged(stored: dict | None, row: dict) -> bool:
+    if stored is None:
+        return False
+    stored = dict(stored)
+    for key in ("validation", "sql_variants"):
+        if isinstance(stored.get(key), str):
+            try:
+                stored[key] = json.loads(stored[key])
+            except ValueError:
+                return False
+    return all(stored.get(key) == value for key, value in {**_METRIC_CREATE_DEFAULTS, **row}.items())
+
+
+def _column_row_unchanged(stored: dict | None, column: dict, column_source: str, source_ref: str | None) -> bool:
+    if stored is None:
+        return False
+    return (
+        (stored.get("source") or "") == column_source
+        and ("source_ref" not in stored or (stored.get("source_ref") or "") == (source_ref or ""))
+        and stored.get("confidence") == "manual"
+        and stored.get("basetype") == column.get("datatype")
+        and stored.get("description") == column.get("description")
+    )
+
+
 def project_document(
     document_json: dict,
     *,
@@ -967,6 +1009,16 @@ def project_document(
     # turn a routine sync of a few hundred metrics into a few hundred queries.
     binder = _table_binder()
     kb_lookups = _keboola_lookups()
+    snapshot = RegistrySnapshot()
+    stored_metrics: dict[str, dict] = {}
+    name_index: dict[str, dict[str, tuple]] = {}
+    for stored in metric_repo().list():
+        stored_metrics[stored["id"]] = stored
+        name_index.setdefault(stored.get("name"), {})[stored["id"]] = (
+            stored.get("source") or "",
+            stored.get("source_ref") or "",
+        )
+    stored_columns: dict[str, dict[str, dict]] = {}
 
     # The `column_metadata.source` this document's dataset fields are written
     # and pruned under — identical to `source` for every synced source, but a
@@ -1030,12 +1082,14 @@ def project_document(
         for d in model.get("datasets") or []:
             raw_key = d.get("source") or d.get("name") or ""
             keys = {raw_key} if raw_key else set()
-            linked_id = _linked_table_id(d, stored_model_id, dataset_links)
-            linked_view = _registry_view_name(linked_id) if linked_id else None
+            linked_id = _linked_table_id(d, stored_model_id, dataset_links, snapshot)
+            linked_view = _registry_view_name(linked_id, snapshot) if linked_id else None
             if linked_view:
                 for alias in {raw_key, str(d.get("name") or "")} - {""}:
                     link_views[alias] = linked_view
-            resolved_key = resolve_dataset_table(d, source, model_id=stored_model_id, links=dataset_links)
+            resolved_key = resolve_dataset_table(
+                d, source, model_id=stored_model_id, links=dataset_links, snapshot=snapshot
+            )
             if resolved_key:
                 keys.add(resolved_key)
             if not keys:
@@ -1053,6 +1107,17 @@ def project_document(
             if resolved.sql is None:
                 report.skipped.append(
                     {"kind": "metric", "name": metric_name, "reason": "no expression in any usable dialect"}
+                )
+                continue
+            definition_dialect = definition_only_dialect(metric.get("expression"))
+            if definition_dialect or (definition_only_enabled() and is_placeholder_expression(resolved.sql)):
+                report.definition_only.append(
+                    {
+                        "kind": "metric",
+                        "name": metric_name,
+                        "dialect": definition_dialect or resolved.dialect,
+                        "reason": "definition_only" if definition_dialect else "placeholder_expression",
+                    }
                 )
                 continue
             # `dataset` is the documented binding key (docs/semantic-layer.md).
@@ -1101,24 +1166,28 @@ def project_document(
             # that map a flat row back to its document object call the same
             # function, so the two cannot drift.
             metric_id = projected_metric_id(source, source_ref, model, metric_name)
-            if _check_name_collision(metric_name, metric_id, source, source_ref):
+            if _check_name_collision(metric_name, metric_id, source, source_ref, name_index):
                 report.name_collisions += 1
-            metric_repo().create(
-                id=metric_id,
-                name=metric_name,
-                display_name=_metric_display_name(metric_payload, metric_name),
-                category=model_name or "semantic_model",
-                sql=sql,
-                expression=fragment,
-                description=metric.get("description"),
-                synonyms=synonyms,
-                table_name=table_name,
-                tables=tables,
-                notes=notes or None,
-                validation=_constraints_for(metric_name, constraints),
-                source=source,
-                source_ref=source_ref,
-            )
+            metric_row = {
+                "id": metric_id,
+                "name": metric_name,
+                "display_name": _metric_display_name(metric_payload, metric_name),
+                "category": model_name or "semantic_model",
+                "sql": sql,
+                "expression": fragment,
+                "description": metric.get("description"),
+                "synonyms": synonyms,
+                "table_name": table_name,
+                "tables": tables,
+                "notes": notes or None,
+                "validation": _constraints_for(metric_name, constraints),
+                "source": source,
+                "source_ref": source_ref,
+            }
+            if not _metric_row_unchanged(stored_metrics.get(metric_id), metric_row):
+                metric_repo().create(**metric_row)
+                stored_metrics[metric_id] = {**_METRIC_CREATE_DEFAULTS, **metric_row}
+            name_index.setdefault(metric_name, {})[metric_id] = (source, source_ref or "")
             written_metric_ids.add(metric_id)
             report.metrics_written += 1
 
@@ -1126,8 +1195,12 @@ def project_document(
             # `_column_table_id` keys this the same way `prune_model` and
             # `_sibling_column_claims` do — see its docstring for why
             # `source == 'manual'` is never resolved.
-            table_id = _column_table_id(dataset, source, stored_model_id, dataset_links)
+            table_id = _column_table_id(dataset, source, stored_model_id, dataset_links, snapshot)
             field_names = written_columns_by_table.setdefault(table_id, set())
+            if table_id not in stored_columns:
+                stored_columns[table_id] = {
+                    row["column_name"]: row for row in column_metadata_repo().list_for_table(table_id)
+                }
             for column in dataset.get("fields") or []:
                 column_name = column.get("name")
                 if not column_name:
@@ -1145,8 +1218,12 @@ def project_document(
                 # every sync, and `_prune_columns` would then delete it
                 # outright. Skipped rows are also out of `_prune_columns`'s
                 # reach, which is scoped to `column_source`.
-                existing = column_metadata_repo().get(table_id, column_name)
+                existing = stored_columns[table_id].get(column_name)
                 if existing is not None and (existing.get("source") or "") != column_source:
+                    continue
+                if _column_row_unchanged(existing, column, column_source, source_ref):
+                    field_names.add(column_name)
+                    report.columns_written += 1
                     continue
                 column_metadata_repo().save(
                     table_id=table_id,
@@ -1164,6 +1241,14 @@ def project_document(
                     # the SAME writer kind) does not answer.
                     source_ref=source_ref,
                 )
+                stored_columns[table_id][column_name] = {
+                    "column_name": column_name,
+                    "basetype": column.get("datatype"),
+                    "description": column.get("description"),
+                    "confidence": "manual",
+                    "source": column_source,
+                    "source_ref": source_ref,
+                }
                 field_names.add(column_name)
                 report.columns_written += 1
 
@@ -1219,7 +1304,7 @@ def project_document(
     # is the column analogue of `model_prefixes` above). A full call needs
     # no such read — it carries the whole scope by definition.
     if partial:
-        sibling_claims = _sibling_column_claims(source, source_ref, seen_model_keys)
+        sibling_claims = _sibling_column_claims(source, source_ref, seen_model_keys, dataset_links, snapshot)
         if sibling_claims is None:
             logger.warning(
                 "Semantic projection (%s/%s): skipping the column prune — sibling claims unavailable, "
@@ -1271,8 +1356,11 @@ def prune_model(document_json: dict, *, source: str, source_ref: str | None) -> 
     # rows beat deleting a sibling's live ones. Metric/glossary prunes are
     # unaffected either way — their rows carry the model-id prefix.
     dataset_links = load_dataset_links()
+    snapshot = RegistrySnapshot()
     stored_model_candidates = _stored_model_candidates(source, source_ref)
-    sibling_claims = _sibling_column_claims(source, source_ref, {_model_key(m) for m in models}, dataset_links)
+    sibling_claims = _sibling_column_claims(
+        source, source_ref, {_model_key(m) for m in models}, dataset_links, snapshot
+    )
     if sibling_claims is None:
         logger.warning(
             "Semantic projection (%s/%s): skipping the column prune on model delete — sibling claims "
@@ -1287,7 +1375,7 @@ def prune_model(document_json: dict, *, source: str, source_ref: str | None) -> 
 
         stored_model_id = _stored_model_id(stored_model_candidates, model)
         written_by_table = {
-            _column_table_id(dataset, source, stored_model_id, dataset_links): set()
+            _column_table_id(dataset, source, stored_model_id, dataset_links, snapshot): set()
             for dataset in model.get("datasets") or []
             if isinstance(dataset, dict)
         }
@@ -1306,8 +1394,56 @@ def prune_model(document_json: dict, *, source: str, source_ref: str | None) -> 
     return report
 
 
+def model_keys(document: dict) -> set[str]:
+    return {_model_key(m) for m in document.get("semantic_model") or [] if isinstance(m, dict)}
+
+
+def models_outside(document: dict, keys: set[str]) -> list[dict]:
+    return [m for m in document.get("semantic_model") or [] if isinstance(m, dict) and _model_key(m) not in keys]
+
+
+def dropped_models(previous: dict, current: dict) -> list[dict]:
+    return models_outside(previous, model_keys(current))
+
+
+def prune_dropped_tables(previous: dict, current: dict, *, source: str, source_ref: str | None) -> None:
+    dataset_links = load_dataset_links()
+    snapshot = RegistrySnapshot()
+    candidates = _stored_model_candidates(source, source_ref)
+
+    def tables(document: dict) -> set[str]:
+        return {
+            _column_table_id(dataset, source, _stored_model_id(candidates, model), dataset_links, snapshot)
+            for model in document.get("semantic_model") or []
+            if isinstance(model, dict)
+            for dataset in model.get("datasets") or []
+            if isinstance(dataset, dict)
+        }
+
+    dropped = tables(previous) - tables(current)
+    if not dropped:
+        return
+    claims = _sibling_column_claims(source, source_ref, set(), dataset_links, snapshot)
+    if claims is None:
+        logger.warning(
+            "Semantic projection (%s/%s): skipping the column prune for %d dropped table(s) — sibling claims "
+            "unavailable.",
+            source,
+            source_ref,
+            len(dropped),
+        )
+        return
+    _prune_columns(
+        _column_source(source), {table: set() for table in dropped}, keep_by_table=claims, source_ref=source_ref
+    )
+
+
 def _sibling_column_claims(
-    source: str, source_ref: str | None, exclude_model_keys: set[str], dataset_links: dict | None = None
+    source: str,
+    source_ref: str | None,
+    exclude_model_keys: set[str],
+    dataset_links: dict | None = None,
+    snapshot: RegistrySnapshot | None = None,
 ) -> dict[str, set[str]] | None:
     """``table_id -> field names`` still claimed by the OTHER currently-stored
     valid models of this ``(source, source_ref)`` scope — the column prune's
@@ -1358,7 +1494,7 @@ def _sibling_column_claims(
             for dataset in model.get("datasets") or []:
                 if not isinstance(dataset, dict):
                     continue
-                table_id = _column_table_id(dataset, source, row["id"], dataset_links)
+                table_id = _column_table_id(dataset, source, row["id"], dataset_links, snapshot)
                 names = claims.setdefault(table_id, set())
                 for column in dataset.get("fields") or []:
                     if isinstance(column, dict) and column.get("name"):

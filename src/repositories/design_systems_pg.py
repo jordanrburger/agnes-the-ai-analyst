@@ -15,12 +15,13 @@ from __future__ import annotations
 
 import builtins
 import json
-import secrets
 from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
+
+from src.artifacts.ids import new_design_system_id
 
 
 def _row(mapping: Any) -> dict[str, Any] | None:
@@ -52,7 +53,7 @@ class DesignSystemsPgRepository:
         owner_user_id: str,
         forked_from: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        ds_id = f"ds_{secrets.token_urlsafe(18)}"
+        ds_id = new_design_system_id()
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(

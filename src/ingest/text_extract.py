@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
 
+from src.ingest.markdown_sections import heading_elements
 from src.ingest.convert import (
     ConversionError,
     MissingConversionDependency,
@@ -35,13 +36,15 @@ from src.ingest.convert import (
     docling_capability,
     docling_markdown,
 )
+from src.ingest.pages import PageStarts, joined_page_starts, marker_page_starts, slide_starts, source_kind
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ExtractResult", "UnsupportedDocument", "docling_capability", "extract_text"]
+__all__ = ["ExtractResult", "UnsupportedDocument", "docling_capability", "extract_text", "extract_text_content"]
 
 # Plain-text formats handled by a direct read (no dependency).
 _PLAIN_EXTS = {"txt", "md", "markdown", "rtf", "text", "log"}
+_MARKDOWN_EXTS = {"md", "markdown"}
 _HTML_EXTS = {"html", "htm"}
 
 # Formats the upload allowlist accepts (``src/corpus_allowlist.py``
@@ -177,12 +180,21 @@ class ExtractResult:
     ``processing_detail`` so a reader — or an admin looking at the file —
     learns a document's own text was incomplete without re-scanning it for
     the in-band ``[image N of TOTAL …]`` disclosure.
+
+    ``page_starts`` maps ``full_text`` offsets to page (or slide) numbers —
+    see :mod:`src.ingest.pages`. Empty when the reader cannot tell pages
+    apart; chunks then carry no page.
     """
 
     full_text: str
     elements: list[tuple[str | None, str]] = field(default_factory=list)
     image_count: int = 0
     notes: list[str] = field(default_factory=list)
+    page_starts: PageStarts = field(default_factory=list)
+
+
+def markdown_result(text: str, *, image_count: int = 0) -> ExtractResult:
+    return ExtractResult(full_text=text, elements=heading_elements(text), image_count=image_count)
 
 
 class UnsupportedDocument(Exception):
@@ -199,6 +211,11 @@ def _ext_of(path: str, file_type: str | None) -> str:
     if "." in path:
         return path.rsplit(".", 1)[-1].lower()
     return ""
+
+
+def _read_text_exactly(path: str) -> str:
+    with open(path, encoding="utf-8", errors="replace", newline="") as f:
+        return f.read()
 
 
 def _read_text(path: str) -> str:
@@ -245,7 +262,7 @@ def _try_docling(path: str) -> ExtractResult | None:
     md = docling_markdown(Path(path))
     if md is None or not md.strip():
         return None
-    return ExtractResult(full_text=md, elements=[(None, md)])
+    return markdown_result(md)
 
 
 def _extract_office(path: str, ext: str) -> ExtractResult:
@@ -274,7 +291,10 @@ def _extract_office(path: str, ext: str) -> ExtractResult:
             "the problem, and no extra or image variant changes this. Saving it as a PDF and "
             "uploading that instead usually works."
         ) from exc
-    return ExtractResult(full_text=converted.markdown, image_count=converted.image_count)
+    result = markdown_result(converted.markdown, image_count=converted.image_count)
+    if source_kind(None, ext) == "slides":
+        result.page_starts = slide_starts(converted.markdown)
+    return result
 
 
 _RTF_SKIPPED_DESTINATIONS = frozenset(
@@ -621,15 +641,15 @@ def _try_epub(path: str) -> str | None:
     return "\n\n".join(parts).strip() or None
 
 
-def _try_pdf(path: str) -> str | None:
-    """Extract PDF text with pypdf if importable; None when unavailable."""
+def _try_pdf(path: str) -> tuple[str, PageStarts] | None:
+    """Extract PDF text and page starts with pypdf if importable; None when unavailable."""
     try:
         from pypdf import PdfReader  # type: ignore
     except Exception:
         return None
     try:
         reader = PdfReader(path)
-        return "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
+        return joined_page_starts([page.extract_text() or "" for page in reader.pages], "\n\n")
     except Exception as exc:
         raise UnsupportedDocument(
             f"this '.pdf' could not be parsed ({type(exc).__name__}). The file was stored; the PDF "
@@ -637,18 +657,42 @@ def _try_pdf(path: str) -> str | None:
         ) from exc
 
 
-def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
+def extract_text_content(text: str, file_type: str | None, name: str = "", *, image_count: int = 0) -> ExtractResult:
+    ext = _ext_of(name, file_type)
+    if ext in _MARKDOWN_EXTS:
+        result = markdown_result(text, image_count=image_count)
+        result.page_starts = marker_page_starts(text, source_kind(name, ext))
+        return result
+    if ext in _PLAIN_EXTS or ext == "":
+        starts = marker_page_starts(text, source_kind(name, ext))
+        return ExtractResult(full_text=text, image_count=image_count, page_starts=starts)
+    if ext in _HTML_EXTS:
+        return ExtractResult(full_text=_strip_html(text), image_count=image_count)
+    raise UnsupportedDocument(f"no in-memory text extractor for '.{ext}'")
+
+
+def extract_text(path: str, file_type: str | None = None, *, name: str | None = None) -> ExtractResult:
     """Extract text from a prose document.
 
     Office formats go to the shared converter (Docling → markitdown). For the
     rest the order is Docling (if installed) → per-format lightweight
     fallback. Raises :class:`UnsupportedDocument` when nothing can read the
     file.
+
+    ``name`` is the source name of a stored conversion whose ``path`` is a
+    storage name; it only gives a stored deck conversion its slide numbers.
     """
     ext = _ext_of(path, file_type)
 
     if ext in _OFFICE_EXTS or ext == "vsdx":
         return _extract_office(path, ext)
+
+    page_kind = source_kind(name, ext) if ext in _PLAIN_EXTS else None
+    if page_kind is not None:
+        text = _read_text_exactly(path)
+        result = markdown_result(text) if ext in _MARKDOWN_EXTS else ExtractResult(full_text=text)
+        result.page_starts = slide_starts(text) if page_kind == "slides" else []
+        return result
 
     doc = _try_docling(path)
     if doc is not None and doc.full_text.strip():
@@ -656,6 +700,8 @@ def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
 
     if ext == "rtf":
         return ExtractResult(full_text=_rtf_to_text(_read_text(path)))
+    if ext in _MARKDOWN_EXTS:
+        return markdown_result(_read_text(path))
     if ext in _PLAIN_EXTS or ext == "":
         return ExtractResult(full_text=_read_text(path))
     if ext in _HTML_EXTS:
@@ -681,14 +727,15 @@ def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
             "image variant changes this; the archive itself is the problem."
         )
     if ext == "pdf":
-        text = _try_pdf(path)
-        if text is None:
+        read = _try_pdf(path)
+        if read is None:
             raise UnsupportedDocument("PDF text extraction needs the 'docling' extra or pypdf; neither is available")
+        text, starts = read
         if not text.strip():
             raise ScannedPdf(
                 "this PDF has no extractable text: it looks like a scan (page images only). The file was "
                 "stored. Add a text layer with OCR (most scanners and PDF tools can) and upload it again."
             )
-        return ExtractResult(full_text=text)
+        return ExtractResult(full_text=text, page_starts=starts)
 
     raise UnsupportedDocument(f"no text extractor for '.{ext}'")

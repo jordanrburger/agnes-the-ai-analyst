@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
-
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -21,6 +19,7 @@ from app.auth.dependencies import is_chat_session_credential, require_person_cre
 from app.chat import user_memory
 from src.audit_helpers import log_safe
 from src.corporate_memory import explicit_capture
+from src.corporate_memory.scope import MemoryReader
 from src.repositories import agents_repo, client_sessions_repo, memory_notes_repo, memory_signals_repo
 from src.sharepoint_access.manifest import readable_agent_memories
 from src.sharepoint_access.scope import read_scope_for_request
@@ -102,6 +101,7 @@ class NoteWritten(BaseModel):
     client: str | None = None
     client_session_id: str | None = None
     signal_id: str | None = None
+    checked_by: Literal["agnes", "reviewer"] | None = None
 
 
 def _err(exc: MemoryWriteRefused) -> HTTPException:
@@ -172,7 +172,9 @@ def write_personal_note(
         if not explicit_capture.organization_capture_available():
             raise MemoryWriteRefused(501, "organization_scope_unavailable", _HINTS["organization_scope_unavailable"])
         since = datetime.now(UTC) - timedelta(hours=1)
-        recent = memory_signals_repo().count_direct_since(origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation())
+        recent = memory_signals_repo().count_direct_since(
+            origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation()
+        )
         if recent >= cfg.agent_memory_writes_per_hour:
             raise MemoryWriteRefused(429, "memory_rate_limited")
     written = write_memory(
@@ -207,7 +209,8 @@ def write_personal_note(
             repo.erase(written["id"], reader=reader)
             raise MemoryWriteRefused(exc.status_code, exc.code, _HINTS.get(exc.code)) from exc
         _audit_step(user_id, agent["id"], "agent.memory.suggest", written["id"], surface, signal_id=signal["id"])
-        return {**result, "status": "suggested", "signal_id": signal["id"]}
+        checked_by = "agnes" if user_memory.brain_decides_alone() else "reviewer"
+        return {**result, "status": "suggested", "signal_id": signal["id"], "checked_by": checked_by}
     if written["status"] == "pending":
         repo.approve(written["id"], reader=reader)
         _audit_step(user_id, agent["id"], "agent.memory.approve", written["id"], surface)
@@ -225,7 +228,9 @@ def list_notes(status: str | None = None, user: dict = Depends(current_user)) ->
     if agent is None:
         return {"data": [], "has_more": False, "next_cursor": None}
     reader = MemoryReader.notebook_of_user(str(user["id"]))
-    rows = readable_agent_memories([read_scope_for_request(user)], memory_notes_repo().list(reader=reader, status=status))
+    rows = readable_agent_memories(
+        [read_scope_for_request(user)], memory_notes_repo().list(reader=reader, status=status)
+    )
     in_budget = _in_budget_ids(agent, reader)
     return {
         "data": [MemoryRow(**_serialize_memory(r, in_budget)) for r in rows],
@@ -236,7 +241,7 @@ def list_notes(status: str | None = None, user: dict = Depends(current_user)) ->
 
 @router.post("/notes", status_code=201, response_model=NoteWritten)
 def create_note(body: NoteCreateRequest, user: dict = Depends(current_user)) -> dict[str, Any]:
-    """Save a Memory Note you confirmed outside a chat, for instance in a Claude Code or Codex session. `personal` is active at once; `organization` is suggested for everyone and waits for a reviewer. `client` and `client_session_id` record the session it came from."""
+    """Save a Memory Note you confirmed outside a chat, for instance in a Claude Code or Codex session. `personal` is active at once; `organization` is suggested for everyone and is checked before anyone gets it: automatically within minutes under Brain autopilot (`checked_by` `agnes`), otherwise by a reviewer (`checked_by` `reviewer`). `client` and `client_session_id` record the session it came from."""
     try:
         return write_personal_note(
             user=user,

@@ -18,11 +18,30 @@ import duckdb
 from src.source_anchors import not_anchor_sql
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
+    from src.search.scope import RetrievalScope
 
 
-def _readable_ids(scope: ReadScope | None) -> frozenset[str] | None:
+def _readable_ids(scope: RetrievalScope | None) -> frozenset[str] | None:
     return None if scope is None else scope.accessible_collection_ids
+
+
+def _parked(status: str | None, detail: Any) -> bool:
+    if status not in (None, "pending") or not detail:
+        return False
+    if isinstance(detail, str):
+        try:
+            detail = json.loads(detail)
+        except ValueError:
+            return False
+    return isinstance(detail, dict) and detail.get("kind") == "image"
+
+
+def _in_flight_counts(rows) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for corpus_id, status, detail, n in rows:
+        if not _parked(status, detail):
+            out[corpus_id] = out.get(corpus_id, 0) + int(n)
+    return out
 
 
 class CorpusFilesRepository:
@@ -104,6 +123,17 @@ class CorpusFilesRepository:
             return None
         return self._decode_row(dict(zip(self._COLS, row)))
 
+    def get_many(self, file_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not file_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in file_ids)
+        rows = self.conn.execute(
+            f"SELECT {self._SELECT} FROM corpus_files WHERE id IN ({placeholders})",
+            file_ids,
+        ).fetchall()
+        files = [self._decode_row(dict(zip(self._COLS, row))) for row in rows]
+        return {file["id"]: file for file in files}
+
     def get_by_path(self, corpus_id: str, path: str) -> dict[str, Any] | None:
         """Fetch one file row by its ``(corpus_id, path)`` logical identity.
 
@@ -169,6 +199,14 @@ class CorpusFilesRepository:
             params.append(status_norm)
         return " AND ".join(where), params
 
+    def list_ids_outside_sharepoint(self, corpus_id: str) -> list[str]:
+        rows = self.conn.execute("SELECT id FROM corpus_files WHERE corpus_id = ?", [corpus_id]).fetchall()
+        return [r[0] for r in rows]
+
+    def has_files_outside_sharepoint(self, corpus_id: str) -> bool:
+        row = self.conn.execute("SELECT 1 FROM corpus_files WHERE corpus_id = ? LIMIT 1", [corpus_id]).fetchone()
+        return row is not None
+
     def list_for_corpus(
         self,
         corpus_id: str,
@@ -178,7 +216,7 @@ class CorpusFilesRepository:
         q: str | None = None,
         status: str | None = None,
         order: str = "oldest",
-        scope: ReadScope | None = None,
+        scope: RetrievalScope | None = None,
         folder: str | None = None,
     ) -> list[dict[str, Any]]:
         """Files for a given corpus, paginated/filtered/ordered.
@@ -209,7 +247,7 @@ class CorpusFilesRepository:
         *,
         q: str | None = None,
         status: str | None = None,
-        scope: ReadScope | None = None,
+        scope: RetrievalScope | None = None,
         folder: str | None = None,
     ) -> int:
         """Row count for ``list_for_corpus`` under the same ``q``/``status``
@@ -222,7 +260,7 @@ class CorpusFilesRepository:
         return int(row[0]) if row else 0
 
     def subfolders(
-        self, corpus_id: str, folder: str = "", *, limit: int = 500, scope: ReadScope | None = None
+        self, corpus_id: str, folder: str = "", *, limit: int = 500, scope: RetrievalScope | None = None
     ) -> list[dict[str, Any]]:
         readable = _readable_ids(scope)
         if readable is not None and corpus_id not in readable:
@@ -241,7 +279,7 @@ class CorpusFilesRepository:
             for name, n, updated in rows
         ]
 
-    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: ReadScope) -> int:
+    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: RetrievalScope) -> int:
         row = self.conn.execute(
             "SELECT COUNT(*) FROM (SELECT 1 FROM corpus_files "
             "WHERE corpus_id = ? AND LOWER(path) LIKE LOWER(?) ESCAPE '\\' LIMIT ?) AS under_folder",
@@ -264,7 +302,7 @@ class CorpusFilesRepository:
         ).fetchone()
         return int(row[0]) if row else 0
 
-    def count_by_corpus(self, scope: ReadScope | None = None) -> dict[str, int]:
+    def count_by_corpus(self, scope: RetrievalScope | None = None) -> dict[str, int]:
         """``corpus_id -> file count`` for every corpus that has files, in ONE
         query.
 
@@ -283,7 +321,7 @@ class CorpusFilesRepository:
         return {r[0]: int(r[1]) for r in rows if readable is None or r[0] in readable}
 
     def list_for_corpora(
-        self, corpus_ids: list[str], *, scope: ReadScope | None = None
+        self, corpus_ids: list[str], *, scope: RetrievalScope | None = None
     ) -> dict[str, list[dict[str, Any]]]:
         readable = _readable_ids(scope)
         ids = [str(c) for c in dict.fromkeys(corpus_ids) if c]
@@ -301,7 +339,9 @@ class CorpusFilesRepository:
             out[str(row["corpus_id"])].append(row)
         return out
 
-    def search_across_corpora(self, q: str, *, limit: int = 50, scope: ReadScope | None = None) -> list[dict[str, Any]]:
+    def search_across_corpora(
+        self, q: str, *, limit: int = 50, scope: RetrievalScope | None = None
+    ) -> list[dict[str, Any]]:
         """Files across EVERY corpus whose filename or path matches ``q``.
 
         The bounded, on-demand counterpart to the admin ``/access`` overview
@@ -340,7 +380,7 @@ class CorpusFilesRepository:
 
     def match_filenames(
         self,
-        scope: ReadScope,
+        scope: RetrievalScope,
         needles: list[str],
         *,
         extra_file_ids: list[str] | None = None,
@@ -486,6 +526,19 @@ class CorpusFilesRepository:
         for corpus_id, status, n in rows:
             out.setdefault(corpus_id, {})[status or "pending"] = int(n)
         return out
+
+    def in_flight_counts_for_corpora(self, corpus_ids: list[str]) -> dict[str, int]:
+        if not corpus_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in corpus_ids)
+        rows = self.conn.execute(
+            f"SELECT corpus_id, processing_status, processing_detail, COUNT(*) FROM corpus_files "
+            f"WHERE corpus_id IN ({placeholders}) "
+            f"AND (processing_status IS NULL OR processing_status IN ('pending', 'processing')) "
+            f"GROUP BY corpus_id, processing_status, processing_detail",
+            list(corpus_ids),
+        ).fetchall()
+        return _in_flight_counts(rows)
 
     def top_folder_status_counts(self, corpus_id: str) -> dict[str, dict[str, int]]:
         """``{top_folder: {processing_status: count}}`` for one corpus, in ONE

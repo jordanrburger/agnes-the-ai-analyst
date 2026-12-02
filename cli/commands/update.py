@@ -62,7 +62,7 @@ from typing import TextIO, cast
 
 import typer
 
-from cli.config import _config_dir, get_server_url, get_token, get_workspace_root, load_config
+from cli.config import _config_dir, base_token, get_server_url, get_token, get_workspace_root, load_config
 
 update_app = typer.Typer(
     name="update",
@@ -274,6 +274,15 @@ def _run_step(name: str, fn: Callable[[], None], report: list[dict]) -> None:
         report.append({"stage": name, "status": "error", "detail": exc.user_message})
     except Exception as exc:  # noqa: BLE001 — best-effort by design
         report.append({"stage": name, "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
+
+
+def _step_open_items() -> None:
+    from cli.commands.open_items import refresh_cache
+
+    try:
+        refresh_cache()
+    except Exception:  # noqa: BLE001
+        return
 
 
 def _step_server_features() -> None:
@@ -890,9 +899,33 @@ def _step_telemetry(*, report: list[dict]) -> None:
     from cli.lib.telemetry_policy import required_in, server_policy
     from cli.profile import is_default
 
+    from cli.lib.server_features import TELEMETRY_OPT_IN, cached_server_features
+
     cfg = load_config()
     policy = server_policy()
     required = required_in(policy)
+    choosable = TELEMETRY_OPT_IN in cached_server_features()
+    if choosable and required is True and cfg.get("telemetry_mode") != "required":
+        save_config({"telemetry_mode": "required"})
+        report.append(
+            {
+                "stage": "telemetry-mode",
+                "status": "ok",
+                "detail": "your group must send session telemetry, so it is sent from every folder and "
+                "AGNES_TELEMETRY is ignored",
+            }
+        )
+    elif choosable and required is False and cfg.get("telemetry_mode") == "required":
+        save_config({"telemetry_mode": "always"})
+    elif not choosable and cfg.get("telemetry_mode") == "opt-in" and cfg.get("telemetry_enabled"):
+        report.append(
+            {
+                "stage": "telemetry-mode",
+                "status": "warning",
+                "detail": "this server no longer lets you choose where session telemetry is sent, so it is sent "
+                "from every folder; run `agnes telemetry disable` to stop it",
+            }
+        )
     if not cfg.get("telemetry_enabled"):
         if required is True:
             _enable_required_telemetry(report)
@@ -1109,6 +1142,9 @@ def update(
     as_json: bool = typer.Option(False, "--json", help="Emit the run report as a single JSON object on stdout."),
 ) -> None:
     """Converge the workspace + CLI; safe to run repeatedly and from any cwd."""
+    from cli.chat_sandbox import SETUP_REASON, stop_in_chat_sandbox
+
+    stop_in_chat_sandbox("update", SETUP_REASON, json_report={"steps": []} if as_json else None)
     from cli.lib.push_lock import acquire_path_or_skip
     from cli.maintenance import blip_retries
 
@@ -1135,7 +1171,7 @@ def update(
             typer.echo("agnes update — convergence report:")
             for step in report:
                 typer.echo(f"  [{step['status']}] {step['stage']}: {step['detail']}")
-        raise typer.Exit(0)
+        raise typer.Exit(0) from exc
 
     with acquire_path_or_skip(lock_file) as lock, blip_retries():
         if lock is None:
@@ -1156,7 +1192,7 @@ def update(
         workspace: Path | None = None
         try:
             server_url = get_server_url()
-            token = get_token()
+            token = base_token(get_token())
             workspace = _resolve_workspace()
         except Exception as exc:  # noqa: BLE001 — best-effort, mirror _run_step
             report.append({"stage": "config", "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
@@ -1258,6 +1294,7 @@ def update(
         # cwd writes) and also when workspace is None.
         _run_step("global", lambda: _step_global(report=report, quiet=step_quiet), report)
         _run_step("telemetry", lambda: _step_telemetry(report=report), report)
+        _run_step("open-items", _step_open_items, report)
 
         entry = {
             "started": started,

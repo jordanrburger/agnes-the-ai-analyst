@@ -164,7 +164,7 @@ class FakeService:
         self.comment_calls: list[tuple[str, dict]] = []
         self.limits = {"form_response_max_bytes": 32768}
 
-    def read_html(self, artifact_id: str, number: int | None = None) -> Iterator[bytes]:
+    def read_html(self, artifact_id: str, number: int | None = None, *, version: dict | None = None) -> Iterator[bytes]:
         chunks = [self.html[i : i + 8] for i in range(0, len(self.html), 8)]
         closed = self.closed
 
@@ -194,7 +194,7 @@ class FakeService:
     def reader_urls(self, artifact: dict) -> dict:
         return {"url": f"{BASE_URL}/p/{artifact['share_id']}"}
 
-    def cover_row(self, artifact: dict) -> dict:
+    def cover_row(self, artifact: dict, *, audience: str | None = None) -> dict:
         return {**artifact, "head_cover_key": None, "head_cover_sha256": None, "head_summary": None, "owner_name": None}
 
     # -- comments ---------------------------------------------------

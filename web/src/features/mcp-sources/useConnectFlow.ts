@@ -2,7 +2,7 @@ import { useReducer, useRef } from 'react'
 import type { McpSourcesApi } from './api'
 import * as effects from './connectEffects'
 import { connectReducer, hasSource, initialConnectState, isAbandonable } from './connectReducer'
-import type { CatalogEntry, OAuthClientConfigRequest } from './types'
+import type { CatalogEntry, Group, OAuthClientConfigRequest } from './types'
 
 export type { ConnectPhase, ErrorLink } from './connectReducer'
 export type { Notify } from './connectEffects'
@@ -42,19 +42,18 @@ export function useConnectFlow({ client, brand, notify, onChanged, onClose }: Co
     leaving: state.leaving,
     abandonable: isAbandonable(state),
     hasSource: hasSource(state),
-    selectedTools: state.selectedTools,
-    setSelectedTools: (names: ReadonlySet<string>) => dispatch({ type: 'select-tools', names }),
     selectedGroups: state.selectedGroups,
     setSelectedGroups: (ids: ReadonlySet<string>) => dispatch({ type: 'select-groups', ids }),
+    defaultGroups: (ids: ReadonlySet<string>) => dispatch({ type: 'default-groups', ids }),
+    allowWrites: state.allowWrites,
+    setAllowWrites: (on: boolean) => dispatch({ type: 'allow-writes', on }),
     choose: (entry: CatalogEntry) => dispatch({ type: 'choose', entry }),
     backToCatalog: () => dispatch({ type: 'back' }),
-    submit: (token: string) => effects.submit(fx, state, token),
-    registerTools: () => effects.registerTools(fx, state),
-    grant: () => effects.grant(fx, state),
-    skipGrant: () => effects.skipGrant(fx, state),
+    submit: (token: string, params: Record<string, string>) =>
+      effects.submit(fx, state, token, params),
+    enable: (groups: Group[]) => effects.enable(fx, state, groups),
     saveManualClient: (body: OAuthClientConfigRequest) => effects.saveManualClient(fx, state, body),
     connectOwnAccount: () => effects.connectOwnAccount(state),
-    doneForNow: () => effects.doneForNow(fx, state),
     dismiss: () => effects.dismiss(fx, state),
     discard: () => effects.discard(fx, state),
     keepEditing: () => dispatch({ type: 'leaving', leaving: false }),

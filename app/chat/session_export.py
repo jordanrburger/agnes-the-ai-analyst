@@ -88,8 +88,6 @@ _DEFAULT_SESSION_DATA_DIR = "/data/user_sessions"
 # size ``_list_all_chat_messages`` pages through with, not a cap.
 _EXPORT_PAGE_SIZE = 500
 
-PERMANENT_DELETE_KILL_REASON = "user_delete"
-
 
 def _session_data_dir() -> Path:
     return Path(os.environ.get("SESSION_DATA_DIR", _DEFAULT_SESSION_DATA_DIR))
@@ -489,10 +487,36 @@ def _drop_withheld_export(owner_dir: Path, chat_id: str) -> None:
             logger.warning("chat session export: could not remove the withheld transcript of %s", chat_id)
 
 
+def _erase_started(chat_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, session_classification_repo
+
+    try:
+        return session_classification_repo().erase_started("chat", chat_id)
+    except RequiresPostgresBackend:
+        return False
+    except Exception:
+        logger.warning("chat session export: could not check whether %s is being erased", chat_id, exc_info=True)
+        return True
+
+
+def _managed_document_session(chat_id: str) -> bool:
+    from src.sharepoint_access.dependencies import managed_session_files
+
+    return bool(managed_session_files([chat_id]))
+
+
+def _withheld_from_admins(session: Any) -> bool:
+    return (
+        getattr(session, "knowledge_repository_touched_at", None) is not None
+        or getattr(session, "private_since", None) is not None
+        or _managed_document_session(session.id)
+    )
+
+
 def chat_transcript_exportable(session: Any, owner: Mapping[str, Any] | None) -> bool:
     if not feature_enabled("sessions", "include_chat", env_var="AGNES_SESSIONS_INCLUDE_CHAT", default=True):
         return False
-    if getattr(session, "knowledge_repository_touched_at", None) is not None:
+    if _withheld_from_admins(session):
         return False
     if getattr(session, "channel_thread_id", None) or not owner or is_system_identity(owner):
         return False
@@ -568,7 +592,7 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
                 session.user_email,
             )
             return None
-        if getattr(session, "knowledge_repository_touched_at", None) is not None:
+        if _withheld_from_admins(session):
             _drop_withheld_export(_session_data_dir() / owner["id"], chat_id)
             return None
         if transcript_expired(session.last_message_at, get_session_transcripts_retention_days()):
@@ -588,6 +612,9 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
         return None
 
     target_dir = _session_data_dir() / owner["id"]
+    if _erase_started(chat_id):
+        _drop_withheld_export(target_dir, chat_id)
+        return None
     try:
         target = chat_transcript_path(target_dir, chat_id)
     except ValueError:
@@ -625,9 +652,9 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
         target.unlink(missing_ok=True)
         _watermark_path(target).unlink(missing_ok=True)
         return None
-    from src.source_access.session_audience import repository_touched
+    from src.source_access.session_audience import withheld_from_admins
 
-    if repository_touched(chat_id):
+    if withheld_from_admins(chat_id) or _managed_document_session(chat_id) or _erase_started(chat_id):
         _drop_withheld_export(target_dir, chat_id)
         return None
 
@@ -894,6 +921,10 @@ def ensure_chat_transcript_current(chat_id: str) -> ChatTranscriptFreshness:
     # Respect the flag even though the session itself resolved fine — an
     # instance with chat export disabled must never write to disk just
     # because an admin opened the viewer.
+    if _managed_document_session(chat_id):
+        if owner:
+            _drop_withheld_export(_session_data_dir() / owner["id"], chat_id)
+        return freshness
     if export_disabled:
         return freshness
     if not owner:

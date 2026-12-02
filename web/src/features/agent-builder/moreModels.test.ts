@@ -4,6 +4,7 @@ import {
   carryDrafts,
   compose,
   dropKept,
+  policyLoss,
   setDraft,
   setMode,
   updateModel,
@@ -94,6 +95,14 @@ describe('action policy', () => {
       },
     },
   }
+  it('names the tools a new policy would cut off', () => {
+    const other: ActionTool = { ...tool, tool_id: 't2', name: 'list_issues', mutating: false }
+    const view = buildView({}, [tool, other])
+    expect(policyLoss(view, {})).toBeNull()
+    const one = { ...view, on: { t1: true } }
+    expect(policyLoss(one, {})).toEqual({ keptCount: 1, lostCount: 1, lostNames: ['list_issues'] })
+    expect(policyLoss(one, { t1: {} })).toBeNull()
+  })
   it('keeps a saved limit the form cannot show and composes typed rules', () => {
     const view = buildView({ t1: { body: { fixed: { a: 1 } } } }, [tool])
     const model = view.models[0]

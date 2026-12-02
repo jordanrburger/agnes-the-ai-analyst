@@ -10,6 +10,8 @@ export interface PanelStepsIndicatorProps {
   skipped?: readonly number[]
 }
 
+const MANY_STEPS = 4
+
 function statusOf(index: number, current: number, skipped: readonly number[]): StepStatus {
   if (skipped.includes(index)) return 'upcoming'
   if (index < current) return 'complete'
@@ -24,7 +26,7 @@ export function PanelStepsIndicator({
   skipped = [],
 }: PanelStepsIndicatorProps) {
   return (
-    <Stepper aria-label={label} data-panel-steps="">
+    <Stepper aria-label={label} data-panel-steps={steps.length > MANY_STEPS ? 'many' : ''}>
       {steps.map((step, index) => (
         <Stepper.Step
           key={step}
@@ -32,7 +34,7 @@ export function PanelStepsIndicator({
           aria-current={index === current ? 'step' : undefined}
         >
           <Stepper.StepIndicator />
-          <Stepper.StepLabel>{step}</Stepper.StepLabel>
+          <Stepper.StepLabel className="panel-steps__label">{step}</Stepper.StepLabel>
         </Stepper.Step>
       ))}
     </Stepper>
@@ -68,6 +70,7 @@ export interface PanelStep {
   label: string
   body: ReactNode
   validate?: () => PanelStepCheck
+  clearsError?: (message: string) => boolean
   submitLabel?: string
   busyLabel?: string
   alternative?: PanelStepAlternative
@@ -263,7 +266,7 @@ export function PanelSteps({
         skipped={skipped}
       />
       {shown ? (
-        shown.body
+        <div className="tw:flex tw:flex-col tw:gap-4 tw:pt-4">{shown.body}</div>
       ) : (
         <form
           id={formId}
@@ -280,7 +283,7 @@ export function PanelSteps({
           }}
         >
           {step?.body}
-          {error && <StateView state="failed" message={error} />}
+          {error && !step?.clearsError?.(error) && <StateView state="failed" message={error} />}
         </form>
       )}
     </SidePanel>

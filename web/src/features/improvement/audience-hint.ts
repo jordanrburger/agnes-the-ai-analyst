@@ -5,32 +5,30 @@ type HintFacts = Pick<
   ProposalSummary,
   | 'audience_hint'
   | 'evidence_people'
+  | 'evidence_conversations'
   | 'team_hint_group'
   | 'team_hint_choices'
   | 'single_person_org_wide'
 >
 
-const HINT_LABELS: Record<string, string> = {
-  'org-wide': 'Hint: everyone',
-  team: 'Hint: one team',
-  personal: 'Hint: personal',
+function fromText(proposal: HintFacts): string {
+  const people = pluralize(proposal.evidence_people ?? 0, 'person', 'people')
+  const conversations = proposal.evidence_conversations ?? 0
+  return conversations > 0
+    ? `From ${people} in ${pluralize(conversations, 'conversation')}`
+    : `From ${people}`
 }
 
-export function audienceHintText(proposal: HintFacts): string {
-  const hint = proposal.audience_hint
-    ? (HINT_LABELS[proposal.audience_hint] ?? `Hint: ${proposal.audience_hint}`)
-    : ''
-  const people = proposal.evidence_people ?? 0
-  return [hint, people > 0 ? pluralize(people, 'person', 'people') : ''].filter(Boolean).join(' · ')
-}
-
-export function teamHintText(proposal: HintFacts): string {
-  if (proposal.team_hint_group)
-    return `Kept to ${proposal.team_hint_group.name}: hinted as one team's knowledge`
+export function reachNote(proposal: HintFacts): string | null {
+  const group = proposal.team_hint_group
+  if (group)
+    return group.reason
+      ? `Kept to ${group.name}, as one team's knowledge: ${group.reason}`
+      : `Kept to ${group.name}, as one team's knowledge`
   const choices = proposal.team_hint_choices ?? []
   if (choices.length > 0)
-    return `Needs a choice of group: hinted as one team's knowledge, and the author is in ${choices.map((choice) => choice.name).join(', ')}`
-  return ''
+    return `One team's knowledge: pick ${choices.map((choice) => choice.name).join(' or ')}`
+  if (proposal.single_person_org_wide) return fromText(proposal)
+  if (proposal.audience_hint === 'personal') return 'Taught as one person’s own knowledge'
+  return null
 }
-
-export const SINGLE_PERSON_LABEL = 'One person · reaches everyone'

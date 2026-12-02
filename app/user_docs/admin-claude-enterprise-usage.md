@@ -4,7 +4,6 @@ summary: How to bring per-user token usage and engagement from your Claude Enter
 section: For admins
 order: 55
 audience: admin
-requires: claude_enterprise_analytics
 ---
 
 This page takes an admin from nothing to tables that answer "how many tokens
@@ -21,8 +20,9 @@ Two tables, refreshed on the sync schedule:
   the total and the number of requests. Products include chat, Cowork,
   Claude Code, Office and Claude in Chrome.
 - `claude_enterprise_engagement_daily`: one row per UTC day and user, with
-  counts of chat messages, Claude Code sessions, commits and pull requests,
-  Cowork sessions and messages, and Office and Design messages.
+  counts of chat messages, Claude Code sessions, commits, pull requests and
+  lines of code added and removed, Cowork sessions and messages, and Office
+  and Design messages.
 
 Usage and cost figures are revised by Anthropic until about 7 days after the
 end of the month, so each run re-pulls the last 2 days (the whole previous
@@ -39,19 +39,16 @@ visible to admins.
    Enterprise organization can enable API access and create one, in claude.ai
    under Organization settings, API. The key needs the `read:analytics`
    scope.
-2. **Turn the feature on.** In `/admin/server-config`, switch on **Claude
-   Enterprise usage sync**. While it is off, the tables below are skipped by
-   every sync.
-3. **Connect it in the data sources page.** In `/admin/data-sources` choose
+2. **Connect it in the data sources page.** In `/admin/data-sources` choose
    **Add source**, then **Claude Enterprise**. Paste the key and save: the
    key goes into the vault, is never shown again, and is tested right away.
    Under Advanced, the days the first pull reads (default 30) and the
    trailing days re-pulled on each run (default 2) can be changed.
-4. **Create the data package.** The last step registers both tables, adds the
+3. **Create the data package.** The last step registers both tables, adds the
    row rule described below, puts them in a data package named "Claude
    Enterprise usage" and starts the first sync. After that, the tables
    sync once a day at 05:00 UTC.
-5. **Share the package.** The package is ready but nobody has it yet. In
+4. **Share the package.** The package is ready but nobody has it yet. In
    [Data packages](/admin/data-packages), share it with the people or groups
    who should see their usage.
 
@@ -88,6 +85,50 @@ agnes admin data-package add-table claude-enterprise-usage claude_enterprise_usa
 Use `engagement_daily` and `claude_enterprise_engagement_daily` for the second
 table, and turn row rules on first under **Table access policies** in
 `/admin/server-config` if they are off.
+
+## Where people see it
+
+Anyone who can read a table sees it on the [Activity center](/me/activity), in
+the period picked there:
+
+- **Claude Enterprise (seat)**: tokens and requests by product, from
+  `claude_enterprise_usage_daily`. Only usage attributed to a person counts;
+  service account usage and unattributed usage are left out.
+- **Claude Enterprise (seat) activity**: message, session, commit and pull
+  request counts and Claude Code lines of code added and removed, from
+  `claude_enterprise_engagement_daily`.
+
+The sections show the rows the table grant and the row rule allow, added up
+without names. With the row rule from the setup above a person sees their own
+seat. Without it, everyone who has the package sees the totals of everyone. The
+heading says how many people the numbers cover.
+
+When the leaderboard is on (`activity_leaderboard`), it counts the same seat
+usage. When the reader may read more than their own seat row, each person's
+tokens outside Claude Code from the seat data are added to the tokens that rank
+them (Claude Code is already in their session telemetry, so it is not added
+twice, and neither is Cowork while Cowork session telemetry is on), and a seat
+user with no session telemetry ranks too. A person with seat data carries a
+"Claude Enterprise" badge, and a line under their tokens says how many of them
+are Claude Enterprise (seat) tokens. Team totals include it. Active days are the
+larger of the telemetry days and the seat days, so they are a lower bound for
+someone with both. Seat users without an Agnes account are not on the
+leaderboard.
+
+With the row rule from the setup above, everyone sees only their own seat and
+the leaderboard counts session telemetry only. Without it, everyone who has the
+package sees everyone's names and figures. It counts session telemetry only too
+when a row rule hides a column the seat figure needs (`date`, `email`,
+`actor_type`, `product` or `total_tokens`).
+
+A section is left out while its table has not synced, or when a row rule
+removes a column the section needs, such as `email`. A rule that removes a
+lines of code column keeps the section.
+
+Claude Code appears for reference and is left out of the section's token total.
+The sections show the last successful sync of each table and which days the data
+covers. A figure the row rule hides or replaces with text shows as
+**Not available**.
 
 ## Claude Code is counted twice if you add the two sources
 

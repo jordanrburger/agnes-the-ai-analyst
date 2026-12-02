@@ -271,3 +271,19 @@ html[data-look="next"] .rail-help-foot a:hover {
         background: var(--shell-canvas);
     }
 }
+
+.artifact-open {
+    position: relative;
+    z-index: 1;
+    height: 0;
+}
+
+.artifact-open > iframe {
+    position: absolute;
+    top: var(--record-bar-height);
+    left: var(--artifact-open-lead, 0px);
+    width: calc(100% - var(--artifact-open-lead, 0px));
+    height: calc(100dvh - var(--app-header-height, 0px) - var(--record-bar-height));
+    border: 0;
+    background: var(--ds-surface);
+}

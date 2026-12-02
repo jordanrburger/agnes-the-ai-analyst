@@ -844,6 +844,126 @@ public enum Vocabulary {
   public static let desktopConnectInvalid = "The app ignored a link it could not trust. An Agnes link must carry the https address of your instance."
   public static let desktopConnectCliTooOld = "This Agnes CLI cannot tell which instance it is signed in to. Update the Agnes CLI, then open the link again."
   public static let desktopConnectWaiting = "Waiting for you to finish signing in in your browser."
+  public static func desktopConnectAddTitle(instance: CustomStringConvertible) -> String {
+    "Add \(instance)?"
+  }
+  public static func desktopConnectAddBody(instance: CustomStringConvertible) -> String {
+    "The app will open your browser so you can sign in to \(instance). The servers you already use stay signed in, and you can switch between them from the server menu at the top of the sidebar."
+  }
+  public static func desktopConnectAddButton(instance: CustomStringConvertible) -> String {
+    "Add \(instance)"
+  }
+  public static func desktopConnectSwitchProfileBody(instance: CustomStringConvertible) -> String {
+    "You are already signed in to \(instance). The app switches to it, and the servers you already use stay signed in."
+  }
+  public static func desktopConnectSwitchProfileButton(instance: CustomStringConvertible) -> String {
+    "Switch to \(instance)"
+  }
+  public static let desktopServersMenu = "Servers"
+  public static let desktopServersAdd = "Add server…"
+  public static func desktopServersSignOut(host: CustomStringConvertible) -> String {
+    "Sign out of \(host)"
+  }
+  public static func desktopServersSignInAgain(host: CustomStringConvertible) -> String {
+    "Sign in again to \(host)"
+  }
+  public static func desktopServersNeedsYou(host: CustomStringConvertible, count: CustomStringConvertible) -> String {
+    "\(host), \(count) need you"
+  }
+  public static func desktopServersEntry(host: CustomStringConvertible, email: CustomStringConvertible) -> String {
+    "\(host) (\(email))"
+  }
+  public static func desktopServersEntryProfile(host: CustomStringConvertible, email: CustomStringConvertible, profile: CustomStringConvertible) -> String {
+    "\(host) (\(email)) – \(profile)"
+  }
+  public static let desktopServersAddTitle = "Add a server"
+  public static let desktopServersAddLede = "Enter the address of another Agnes server. Signing in opens your browser there, and the servers you already use stay signed in."
+  public static let artifactsContinueReading = "Continue reading"
+  public static let artifactsSpaces = "Spaces"
+  public static let artifactsAllSpaces = "All Spaces"
+  public static let artifactsSearchSpaces = "Search Spaces by name"
+  public static let artifactsNoSpaceMatches = "No Spaces match that name."
+  public static let artifactsSpacesEmpty = "No Spaces you can open yet."
+  public static let artifactsUpdatedSinceOpened = "Updated since you opened"
+  public static let artifactsFilters = "Filters"
+  public static let artifactsFilterSpace = "Space"
+  public static let artifactsFilterOwner = "Owner"
+  public static let artifactsFilterLabel = "My label"
+  public static let artifactsFilterTag = "Tag"
+  public static let artifactsFilterData = "Data"
+  public static let artifactsFilterAny = "Any"
+  public static let artifactsDataLive = "Live data"
+  public static let artifactsDataStatic = "Static"
+  public static func artifactsRemoveFilter(kind: CustomStringConvertible, value: CustomStringConvertible) -> String {
+    "Remove filter \(kind): \(value)"
+  }
+  public static let artifactsLayoutLabel = "Layout"
+  public static let artifactsLayoutGrid = "Grid"
+  public static let artifactsLayoutList = "List"
+  public static let artifactsSortRelevance = "Relevance"
+  public static let artifactsUntitled = "Untitled"
+  public static func artifactsSpaceCount(count: CustomStringConvertible) -> String {
+    "\(count) artifacts"
+  }
+  public static let readerBack = "Back"
+  public static let readerForward = "Forward"
+  public static let readerPages = "Pages"
+  public static let readerHomePage = "Home Page"
+  public static func readerVersion(number: CustomStringConvertible) -> String {
+    "Version \(number)"
+  }
+  public static let readerNewerVersion = "A newer version exists."
+  public static let readerShare = "Share"
+  public static let readerCopyLink = "Copy link"
+  public static let readerOpenInBrowser = "Open in browser"
+  public static let readerDetails = "Details"
+  public static let readerOpening = "Opening the artifact…"
+  public static let readerFailed = "Could not open this artifact."
+  public static let readerNoAccess = "You do not have access to this artifact, or it no longer exists."
+  public static let readerUpdating = "Agnes is updating. This usually takes about a minute."
+  public static let readerRestarting = "Agnes may be restarting. This usually takes about a minute."
+  public static let readerOffline = "Agnes cannot be reached right now. Check your connection and try again."
+  public static let readerPageMissing = "This Page of the artifact could not be found."
+  public static let readerNoVersion = "This artifact has no published version yet."
+  public static let readerNoReader = "This server does not show artifacts outside the web yet."
+  public static func readerSignIn(host: CustomStringConvertible) -> String {
+    "Your sign-in to \(host) is no longer valid. Sign in again, or open the artifact in your browser."
+  }
+  public static let readerSignInAgain = "Sign in again"
+  public static let spaceIndexEmpty = "This Space has no artifacts you can open yet."
+  public static let spaceLocked = "You do not have access"
+  public static let spaceRequestAccess = "Request access in your browser"
+  public static let commentsStatusOpen = "Open"
+  public static let commentsOnPassages = "On passages"
+  public static let commentsOnDocument = "On the whole document"
+  public static let commentsOwnOnly = "You see only your comments."
+  public static let commentsNoneWithStatus = "No comments with this status."
+  public static let commentsLoadFailed = "Could not load the comments."
+  public static let commentsPostFailed = "Your comment could not be posted. Your text is kept."
+  public static let commentsStatusFailed = "The status could not be changed."
+  public static let commentsReplyPlaceholder = "Reply…"
+  public static let commentsMarkAddressed = "Mark addressed"
+  public static let commentsDismiss = "Dismiss"
+  public static let commentsReopen = "Reopen"
+  public static let commentsWithdraw = "Withdraw"
+  public static let commentsStale = "This passage has changed"
+  public static let commentsClose = "Hide comments"
+  public static let commentsLinkUnresolved = "The linked comment could not be found here. These are the comments of this Page."
+  public static let commentsOnSelection = "Comment on selection"
+  public static let commentsSelectedPassage = "Comment on the selected passage"
+  public static let commentsPassagePlaceholder = "Comment on this passage…"
+  public static let commentsWholeDocumentInstead = "Comment on the whole document instead"
+  public static func commentsFromVersion(version: CustomStringConvertible) -> String {
+    "From version \(version)"
+  }
+  public static let commentsShowInText = "Show in text"
+  public static let commentsNotInText = "This passage is not in the text on screen."
+  public static let commentsSeveralInText = "This passage appears more than once in the text on screen, so it is not marked there."
+  public static let commentsNotVisible = "This passage is not visible on screen now. It may be in another language or in a closed section."
+  public static let commentsStaleNotInText = "This passage has changed since the comment was written, so it is not in the text on screen."
+  public static let commentsPassageRefused = "The quoted passage is not in this version's text. Your text is kept."
+  public static let commentsTextUnreadable = "The text on screen could not be read. Comment on the whole document instead."
+  public static let commentsTooLong = "This comment is too long."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -1312,5 +1432,95 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.connect_invalid", text: "The app ignored a link it could not trust. An Agnes link must carry the https address of your instance.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
     VocabularyException(key: "desktop.connect_cli_too_old", text: "This Agnes CLI cannot tell which instance it is signed in to. Update the Agnes CLI, then open the link again.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
     VocabularyException(key: "desktop.connect_waiting", text: "Waiting for you to finish signing in in your browser.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_add_title", text: "Add {instance}?", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_add_body", text: "The app will open your browser so you can sign in to {instance}. The servers you already use stay signed in, and you can switch between them from the server menu at the top of the sidebar.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_add_button", text: "Add {instance}", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_switch_profile_body", text: "You are already signed in to {instance}. The app switches to it, and the servers you already use stay signed in.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_switch_profile_button", text: "Switch to {instance}", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.servers_menu", text: "Servers", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_add", text: "Add server…", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_sign_out", text: "Sign out of {host}", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_sign_in_again", text: "Sign in again to {host}", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_needs_you", text: "{host}, {count} need you", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_entry", text: "{host} ({email})", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_entry_profile", text: "{host} ({email}) – {profile}", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_add_title", text: "Add a server", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_add_lede", text: "Enter the address of another Agnes server. Signing in opens your browser there, and the servers you already use stay signed in.", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "artifacts.continue_reading", text: "Continue reading", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.spaces", text: "Spaces", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.all_spaces", text: "All Spaces", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.search_spaces", text: "Search Spaces by name", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.no_space_matches", text: "No Spaces match that name.", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.spaces_empty", text: "No Spaces you can open yet.", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.updated_since_opened", text: "Updated since you opened", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.filters", text: "Filters", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.filter_space", text: "Space", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.filter_owner", text: "Owner", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.filter_label", text: "My label", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.filter_tag", text: "Tag", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.filter_data", text: "Data", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.filter_any", text: "Any", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.data_live", text: "Live data", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.data_static", text: "Static", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.remove_filter", text: "Remove filter {kind}: {value}", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.layout_label", text: "Layout", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.layout_grid", text: "Grid", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.layout_list", text: "List", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.sort_relevance", text: "Relevance", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.untitled", text: "Untitled", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "artifacts.space_count", text: "{count} artifacts", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),
+    VocabularyException(key: "reader.back", text: "Back", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.forward", text: "Forward", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.pages", text: "Pages", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.home_page", text: "Home Page", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.version", text: "Version {number}", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.newer_version", text: "A newer version exists.", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.share", text: "Share", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.copy_link", text: "Copy link", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.open_in_browser", text: "Open in browser", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.details", text: "Details", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.opening", text: "Opening the artifact…", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.failed", text: "Could not open this artifact.", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.no_access", text: "You do not have access to this artifact, or it no longer exists.", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.updating", text: "Agnes is updating. This usually takes about a minute.", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.restarting", text: "Agnes may be restarting. This usually takes about a minute.", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.offline", text: "Agnes cannot be reached right now. Check your connection and try again.", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.page_missing", text: "This Page of the artifact could not be found.", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.no_version", text: "This artifact has no published version yet.", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.no_reader", text: "This server does not show artifacts outside the web yet.", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.sign_in", text: "Your sign-in to {host} is no longer valid. Sign in again, or open the artifact in your browser.", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "reader.sign_in_again", text: "Sign in again", rationale: "The native artifact reader in the main window, mirroring the iPhone app's reader; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "space.index_empty", text: "This Space has no artifacts you can open yet.", rationale: "A Space's native index in the reader, mirroring the iPhone app's Space index; the web's Space index lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "space.locked", text: "You do not have access", rationale: "A Space's native index in the reader, mirroring the iPhone app's Space index; the web's Space index lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "space.request_access", text: "Request access in your browser", rationale: "A Space's native index in the reader, mirroring the iPhone app's Space index; the web's Space index lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.status_open", text: "Open", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.on_passages", text: "On passages", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.on_document", text: "On the whole document", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.own_only", text: "You see only your comments.", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.none_with_status", text: "No comments with this status.", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.load_failed", text: "Could not load the comments.", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.post_failed", text: "Your comment could not be posted. Your text is kept.", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.status_failed", text: "The status could not be changed.", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.reply_placeholder", text: "Reply…", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.mark_addressed", text: "Mark addressed", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.dismiss", text: "Dismiss", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.reopen", text: "Reopen", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.withdraw", text: "Withdraw", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.stale", text: "This passage has changed", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.close", text: "Hide comments", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.link_unresolved", text: "The linked comment could not be found here. These are the comments of this Page.", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.on_selection", text: "Comment on selection", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.selected_passage", text: "Comment on the selected passage", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.passage_placeholder", text: "Comment on this passage…", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.whole_document_instead", text: "Comment on the whole document instead", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.from_version", text: "From version {version}", rationale: "A passage comment drafted before a newer version opened is posted to the version the passage was selected in; the line under the quoted passage says which."),
+    VocabularyException(key: "comments.show_in_text", text: "Show in text", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.not_in_text", text: "This passage is not in the text on screen.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.several_in_text", text: "This passage appears more than once in the text on screen, so it is not marked there.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.not_visible", text: "This passage is not visible on screen now. It may be in another language or in a closed section.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.stale_not_in_text", text: "This passage has changed since the comment was written, so it is not in the text on screen.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.passage_refused", text: "The quoted passage is not in this version's text. Your text is kept.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.text_unreadable", text: "The text on screen could not be read. Comment on the whole document instead.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.too_long", text: "This comment is too long.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
   ]
 }

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote_plus, urlencode
 
 from starlette.datastructures import QueryParams
 from starlette.requests import Request
@@ -14,6 +15,9 @@ ANCHOR_COOKIE = "pub_anchor"
 MEMBER_COOKIE = "pub_member"
 MEMBER_COOKIE_MAX_AGE = 180 * 24 * 3600
 STAY_COOKIE_PREFIX = "pub_stay_"
+STAY_COOKIE_MAX_AGE = 30 * 60
+UNLOCKED_COOKIE = "pub_unlocked"
+UNLOCKED_COOKIE_MAX_AGE = 60
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _ANCHOR_RE = re.compile(
@@ -23,6 +27,7 @@ _TAG_KEYS = ("utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_conten
 _SPACE_PATH_MAX = 8
 _SPACE_NUMBERS = (("space_position", 0, 10_000_000), ("space_offset", 0, 100_000), ("space_limit", 1, 100))
 _SPACE_QUERY_MAX = 200
+_LANG_RE = re.compile(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}")
 
 
 @dataclass(frozen=True)
@@ -34,6 +39,8 @@ class Place:
     tags: tuple[tuple[str, str], ...] = field(default=())
     section: str | None = None
     space: tuple[tuple[str, str], ...] = field(default=())
+    screen: bool = False
+    lang: str | None = None
 
     def query(self) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -47,11 +54,40 @@ class Place:
             out["comments"] = "1"
         out.update(self.tags)
         out.update(self.space)
+        if self.screen:
+            out["refresh"] = "auto"
+        if self.lang:
+            out["lang"] = self.lang
         return out
+
+
+def screen_from(params: Mapping[str, str]) -> bool:
+    return params.get("refresh") == "auto"
 
 
 def tags_from(params: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
     return tuple((key, str(params[key])[:200]) for key in _TAG_KEYS if params.get(key))
+
+
+def lang_from(params: QueryParams) -> str | None:
+    values = params.getlist("lang")
+    if len(values) == 1 and _LANG_RE.fullmatch(values[0]):
+        return values[0]
+    return None
+
+
+def without_lang(target: str) -> str:
+    path, sep, query = target.partition("?")
+    if not sep:
+        return target
+    kept = [piece for piece in query.split("&") if piece and unquote_plus(piece.partition("=")[0]) != "lang"]
+    return path + ("?" + "&".join(kept) if kept else "")
+
+
+def with_lang(target: str, lang: str | None) -> str:
+    if not lang:
+        return target
+    return target + ("&" if "?" in target else "?") + urlencode({"lang": lang})
 
 
 def _only(params: QueryParams, key: str) -> str | None:
@@ -91,6 +127,8 @@ def place_from(
     comments: str = "",
     tags: tuple[tuple[str, str], ...] = (),
     space: tuple[tuple[str, str], ...] = (),
+    screen: bool = False,
+    lang: str | None = None,
 ) -> Place:
     def number(value: str) -> int | None:
         return int(value) if value.isdigit() and 0 < int(value) < 1_000_000 else None
@@ -103,6 +141,8 @@ def place_from(
         comments=comments == "1",
         tags=tags,
         space=space,
+        screen=screen,
+        lang=lang,
     )
 
 
@@ -119,6 +159,28 @@ def stay_cookie(share_id: str) -> str:
     return STAY_COOKIE_PREFIX + share_id
 
 
+def stay_mark(path: str) -> str:
+    return hashlib.sha256(path.encode("utf-8")).hexdigest()[:24]
+
+
+def reader_path(request: Request) -> str:
+    return str(request.scope.get("agnes_artifacts_original_path") or request.url.path)
+
+
+def same_site(reader_host: str, main_host: str) -> bool:
+    reader = reader_host.lower().rstrip(".")
+    main = main_host.lower().rstrip(".")
+    if not reader or not main:
+        return False
+    if reader == main:
+        return True
+    for host, other in ((reader, main), (main, reader)):
+        parent = host.partition(".")[2]
+        if "." in parent and (other == parent or other.endswith("." + parent)):
+            return True
+    return False
+
+
 def printing_once(request: Request) -> bool:
     return request.query_params.get(STAY) == ONCE
 
@@ -129,8 +191,7 @@ def moving_inside_reader(request: Request) -> bool:
 
 def without_stay(request: Request) -> str:
     query = [(k, v) for k, v in request.query_params.multi_items() if k != STAY]
-    path = request.scope.get("agnes_artifacts_original_path") or request.url.path
-    return path + (f"?{urlencode(query)}" if query else "")
+    return reader_path(request) + (f"?{urlencode(query)}" if query else "")
 
 
 def opened_in_tab(request: Request, *, strict: bool = False) -> bool:
@@ -144,8 +205,10 @@ def opened_in_tab(request: Request, *, strict: bool = False) -> bool:
     return not strict
 
 
-def viewer_url(main_origin: str, artifact_id: str, place: Place) -> str:
+def viewer_url(main_origin: str, artifact_id: str, place: Place, *, full_page: bool = False) -> str:
     query = place.query()
+    if full_page:
+        query["standalone"] = "1"
     url = f"{main_origin}/artifacts/{quote(artifact_id, safe='')}" + (f"?{urlencode(query)}" if query else "")
     return url + (f"#{place.section}" if place.section else "")
 
@@ -167,4 +230,8 @@ def reader_url(reader_origin: str, share_id: str, place: Place) -> str:
             query["v"] = str(place.version)
     elif place.version:
         base += f"/v/{place.version}"
+    if place.screen:
+        query["refresh"] = "auto"
+    if place.lang:
+        query["lang"] = place.lang
     return f"{base}?{urlencode({**query, **dict(place.tags), **dict(place.space)})}"

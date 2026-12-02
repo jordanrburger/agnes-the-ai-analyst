@@ -125,6 +125,15 @@ a length floor that treats a too-short secret as auth disabled — see
 `app/auth/scheduler_token.py`. Fix both directions of a shared secret at once;
 half a fix leaves the key guessable through the other door.
 
+**A refused request is not a change.** Audit rows also record refused and
+failed requests, so a history of successful changes built from them leaves out
+a row whose recorded HTTP status (`params.status`,
+which the fallback may record alone) is 400 or more or that the shared
+classification (`classify_result` in `src/audit_helpers.py`) puts in `denied` or
+`error`, as `app/api/server_config_overview.py::_refused` does; what remains
+still goes through the view's own change detection (an empty diff is no
+change).
+
 ## Non-HTTP surfaces
 
 Worker job kinds, MCP tools, scheduler jobs, and bot commands are audited

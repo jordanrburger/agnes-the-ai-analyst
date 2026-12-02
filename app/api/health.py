@@ -33,6 +33,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.super_admin import super_admin_status
 from app.instance_config import local_md_max_bytes
 from app.secrets_vault import vault_key_configured
+from app.version import build_tag
 from src import disk_guard
 from src.db import SCHEMA_VERSION, _get_data_dir, get_system_db
 from src.health_literals import STATUS_NEUTRAL_CHECKS
@@ -432,7 +433,7 @@ async def health_check_detailed(
             "channel": os.environ.get("RELEASE_CHANNEL", "dev"),
             "image_tag": os.environ.get("AGNES_TAG", "unknown"),
             "delivery_channel": _delivery_channel(),
-            "build_tag": os.environ.get("AGNES_BUILD_TAG", "unknown"),
+            "build_tag": build_tag(),
             "commit_sha": os.environ.get("AGNES_COMMIT_SHA", "unknown"),
         }
     else:
@@ -523,7 +524,7 @@ def version_payload() -> dict:
         "channel": os.environ.get("RELEASE_CHANNEL", "dev"),
         "image_tag": os.environ.get("AGNES_TAG", "unknown"),
         "delivery_channel": _delivery_channel(),
-        "build_tag": os.environ.get("AGNES_BUILD_TAG", "unknown"),
+        "build_tag": build_tag(),
         "config_hash": _config_hash(),
         "deployed_at": _DEPLOYED_AT,
     }

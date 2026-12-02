@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
-import { BUILDER_BRIEF_KEY } from '../agents-list/builderBrief'
+import { BUILDER_BRIEF_KEY, BUILDER_PREFILL_KEY } from '../agents-list/builderBrief'
 import {
   attachedBlock,
   fileFromText,
@@ -97,14 +97,20 @@ const FRESH_TURN: Turn = {
   proposed: false,
 }
 
-export function takeBuilderBrief(): string {
+const takeStored = (key: string): string => {
   try {
-    const brief = sessionStorage.getItem(BUILDER_BRIEF_KEY) ?? ''
-    sessionStorage.removeItem(BUILDER_BRIEF_KEY)
-    return brief
+    const value = sessionStorage.getItem(key) ?? ''
+    sessionStorage.removeItem(key)
+    return value
   } catch {
     return ''
   }
+}
+
+export function takeBuilderBrief(): { text: string; send: boolean } {
+  const prefill = takeStored(BUILDER_PREFILL_KEY)
+  const brief = takeStored(BUILDER_BRIEF_KEY)
+  return prefill ? { text: prefill, send: false } : { text: brief, send: true }
 }
 
 export function shouldFallBack(error: unknown): boolean {
@@ -697,9 +703,9 @@ export function useBuildConversation(input: BuildConversationInput) {
   useEffect(() => {
     if (briefTaken.current || !isNew || templateId) return
     briefTaken.current = true
-    const brief = takeBuilderBrief()
+    const { text: brief, send: sendNow } = takeBuilderBrief()
     if (!brief) return
-    if (!latest.current.noModel && sendRef.current(brief)) {
+    if (sendNow && !latest.current.noModel && sendRef.current(brief)) {
       setOpening({ kind: 'brief', sent: true })
       return
     }

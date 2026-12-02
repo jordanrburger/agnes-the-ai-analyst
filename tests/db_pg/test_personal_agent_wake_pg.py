@@ -274,3 +274,64 @@ def test_runtime_wake_reads_with_the_offered_tools_and_settles_each_call(world, 
     assert set(done["dispositions"].values()) == {"unimportant"}
     run_row = rows(pg_engine, "SELECT status FROM agent_runs WHERE trigger_ref = :b", b=batch["id"])[0]
     assert run_row["status"] == "succeeded"
+
+
+LONG_CHANGE = "Cestovní náhrady se mění u všech letů delších než šest hodin. " * 400
+
+
+def _tokens_by_size(messages):
+    return len(json.dumps(messages, ensure_ascii=False)) // 3
+
+
+def test_a_read_too_large_for_the_input_limit_is_cut_and_the_event_judged_in_one_wake(
+    world, pg_engine, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from src.personal_agent.wake import CUT_NOTE
+
+    settings = setting_overrides(monkeypatch)
+    settings["max_input_tokens"] = 3000
+    pub = make_artifact(world, body=LONG_CHANGE)
+    share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    messages = install_client(
+        monkeypatch, [reply(tool("artifact_read", "t1", artifact_id=pub["id"])), reply(text("Nothing here matters."))]
+    )
+    messages.count_tokens = lambda **kwargs: SimpleNamespace(input_tokens=_tokens_by_size(kwargs["messages"]))
+
+    result = run(batch)
+
+    assert result["state"] == "done"
+    assert len(messages.calls) == 2
+    assert _tokens_by_size(messages.calls[1]["messages"]) <= 3000
+    assert CUT_NOTE in messages.calls[1]["messages"][-1]["content"][0]["content"]
+    done = rows(pg_engine, "SELECT * FROM personal_agent_batches")[0]
+    assert set(done["dispositions"].values()) == {"unimportant"}
+    run_row = rows(pg_engine, "SELECT summary, CAST(outcome_json AS JSONB) AS outcome FROM agent_runs WHERE trigger_ref = :b", b=batch["id"])[0]
+    assert run_row["outcome"]["not_judged"] == 0
+    assert "not judged" not in run_row["summary"]
+
+
+def test_runtime_wake_cuts_a_read_too_large_for_the_input_limit(world, pg_engine, monkeypatch):
+    from src.personal_agent.wake import CUT_NOTE
+
+    settings = setting_overrides(monkeypatch)
+    settings["max_input_tokens"] = 3000
+    pub = make_artifact(world, body=LONG_CHANGE)
+    share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    requests = install_runtime_client(
+        monkeypatch,
+        [reply(tool("artifact_read", "t1", artifact_id=pub["id"])), reply(text("Nothing here matters."))],
+        counted_tokens=lambda body: _tokens_by_size(body["messages"]),
+    )
+
+    result = run(batch)
+
+    assert result["state"] == "done"
+    assert len(requests) == 2
+    assert _tokens_by_size(requests[1]["messages"]) <= 3000
+    assert CUT_NOTE in json.dumps(requests[1]["messages"][-1]["content"], ensure_ascii=False)
+    done = rows(pg_engine, "SELECT * FROM personal_agent_batches")[0]
+    assert set(done["dispositions"].values()) == {"unimportant"}

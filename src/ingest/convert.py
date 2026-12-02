@@ -73,12 +73,10 @@ Pages are separated by ``\\n\\n---\\n\\n``.
 
 A PDF with no text layer at all (a scan) is **not** an error: it returns
 ``engine="empty"`` with empty markdown. Transcribing such a scan is a separate
-feature with its own cost surface — :mod:`src.ingest.scan_ocr`,
-**off by default** behind ``extraction.scan_ocr.enabled``. While it is off
-this module never calls a model and the empty result above is byte-identical
-to what it always was; with it on, a scan comes back as ``engine="ocr"`` and a
-transcription that could not be produced at all is a :class:`ConversionError`,
-never a silently empty document.
+feature with its own cost surface — :mod:`src.ingest.scan_ocr`. With it, a
+scan comes back as ``engine="ocr"`` and a transcription that could not be
+produced at all is a :class:`ConversionError`, never a silently empty
+document.
 
 Rescue chain (live finding 2026-09, wave 2)
 --------------------------------------------
@@ -145,11 +143,16 @@ import subprocess
 import tempfile
 import threading
 import zipfile
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from xml.etree import ElementTree
 
 from src.ingest.markitdown_import import import_markitdown
+
+if TYPE_CHECKING:
+    from src.ingest.table_evidence import TableEvidence
 
 logger = logging.getLogger(__name__)
 
@@ -623,6 +626,7 @@ class ConvertResult:
     engine: str
     rescue: str = ""
     image_count: int = 0
+    table_evidence: TableEvidence | None = None
 
 
 def docling_capability() -> bool:
@@ -1002,6 +1006,9 @@ def _disclose_image_placeholders(text: str) -> tuple[str, int]:
     return "".join(out), total
 
 
+PageOcr = Callable[[Path, tuple[int, ...], str | None], Mapping[int, str]]
+
+
 def convert_to_markdown(
     path: Path,
     mime: str,
@@ -1009,6 +1016,8 @@ def convert_to_markdown(
     max_chars: int = DEFAULT_MAX_CHARS,
     source_path: str | None = None,
     suffix: str | None = None,
+    page_ocr: PageOcr | None = None,
+    require_complete_ocr: bool = False,
 ) -> ConvertResult:
     """Convert one file to markdown.
 
@@ -1066,7 +1075,11 @@ def convert_to_markdown(
     # out of it — so the rescue chain would burn three subprocesses to reach
     # the same answer this line gives for free.
     if suffix in _OOXML_MUST_BE_ZIP_SUFFIXES and not zipfile.is_zipfile(path):
-        raise ConversionError(filename, f"not an OOXML archive — a '{suffix}' must be a zip package")
+        raise ConversionError(
+            filename,
+            f"not an OOXML archive — a '{suffix}' must be a zip package (the file is {_leading_bytes_kind(path)})",
+            error_class=ERROR_CLASS_MARKITDOWN_REJECT,
+        )
     if suffix in _OOXML_SUFFIXES and zipfile.is_zipfile(path):
         _refuse_oversized_ooxml(path, filename, suffix)
 
@@ -1075,7 +1088,7 @@ def convert_to_markdown(
         text = _read_text(path, filename, max_chars)
         engine = ENGINE_PASSTHROUGH
     elif suffix == ".pdf" or (not suffix and declared in _PDF_MIMES):
-        text, engine = _convert_pdf(path, filename, source_path=source_path)
+        text, engine = _convert_pdf(path, filename, source_path=source_path, page_ocr=page_ocr)
     elif suffix == ".xlsx" and _file_size(path) > LARGE_XLSX_STREAMING_THRESHOLD_BYTES:
         text, engine, rescue = _convert_large_xlsx(path, filename, max_chars)
     elif suffix in LEGACY_OFFICE_SUFFIXES:
@@ -1102,6 +1115,8 @@ def convert_to_markdown(
     if engine in _IMAGE_DISCLOSURE_ENGINES:
         text, image_count = _disclose_image_placeholders(text)
 
+    if require_complete_ocr and engine == ENGINE_OCR and len(text) > max_chars:
+        raise ConversionError(filename, f"OCR output exceeds {max_chars} characters", engine=ENGINE_OCR)
     return ConvertResult(markdown=_truncate(text, max_chars), engine=engine, rescue=rescue, image_count=image_count)
 
 
@@ -1699,7 +1714,13 @@ def _convert_markitdown_with_rescue(
 # ---------------------------------------------------------------------- pdf
 
 
-def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -> tuple[str, str]:
+def _convert_pdf(
+    path: Path,
+    filename: str,
+    *,
+    source_path: str | None = None,
+    page_ocr: PageOcr | None = None,
+) -> tuple[str, str]:
     """PDF → markdown through the structure pass, and only through it.
 
     :func:`src.ingest.pdf_structure.reconstruct_pdf` is the ONE
@@ -1733,9 +1754,12 @@ def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -
         raise MissingConversionDependency(filename, "pypdfium2", engine=ENGINE_PYPDFIUM2, cause=exc) from exc
 
     from src.ingest.pdf_structure import reconstruct_pdf
+    from src.pdfium_lock import PDFIUM_LOCK
 
     try:
-        structured = str(reconstruct_pdf(path)).strip()
+        with PDFIUM_LOCK:
+            document = reconstruct_pdf(path)
+        structured = str(document).strip()
     except Exception as exc:
         raise ConversionError(
             filename,
@@ -1744,17 +1768,28 @@ def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -
             error_class=ERROR_CLASS_PDFIUM_ERROR,
         ) from exc
 
-    if len(structured) >= MIN_PDF_TEXT_CHARS:
-        return structured, ENGINE_PYPDFIUM2
+    text_chars = _text_char_count(structured)
+    if page_ocr is not None:
+        from src.ingest.scan_ocr import ScanOcrUnavailable
 
-    # Near-empty means no usable text layer — a scan, or pure vector art.
-    # OFF by default (`extraction.scan_ocr.enabled`, a COST switch: ~$0.2-0.5
-    # per document at vision rates), and while it is off this returns empty
-    # exactly as it always did, so convert_to_markdown reports engine="empty".
-    # Enabled, the pages are rendered and transcribed by the vision model and
-    # the document comes back as engine="ocr" — and a transcription that could
-    # not be produced at all raises, because a caller who turned OCR on must
-    # never receive a silently empty document.
+        pages = tuple(sorted(document.image_pages))
+        if not pages:
+            return structured, ENGINE_PYPDFIUM2
+        try:
+            transcribed = page_ocr(path, pages, source_path)
+        except ScanOcrUnavailable as exc:
+            raise ConversionError(filename, f"scan OCR failed: {exc}", engine=ENGINE_OCR) from exc
+        if not transcribed and text_chars < MIN_PDF_TEXT_CHARS:
+            return "", ENGINE_PYPDFIUM2
+        chunks = list(document.pages)
+        for index in pages:
+            chunks[index] = transcribed.get(index, "").strip() or f"[Page {index + 1}: image text unavailable]"
+        return PAGE_BREAK.join(chunks).strip(), ENGINE_OCR if transcribed else ENGINE_PYPDFIUM2
+
+    if text_chars >= MIN_PDF_TEXT_CHARS:
+        return structured, ENGINE_PYPDFIUM2
+    logger.info("PDF %s has no usable text layer (%d text chars)", filename, text_chars)
+
     from src.ingest import scan_ocr
 
     if not scan_ocr.scan_ocr_enabled():
@@ -1827,6 +1862,27 @@ def refuse_oversized_office_markup(path: Path, filename: str) -> None:
         _refuse_oversized_ooxml(path, filename, ".docx", _OPENDOCUMENT_BINARY_PART_MARKERS)
 
 
+_LEADING_BYTES_KINDS = (
+    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "an OLE2 compound file"),
+    (b"PK\x03\x04", "a zip with no readable end"),
+    (b"%PDF-", "a PDF"),
+)
+
+
+def _leading_bytes_kind(path: Path) -> str:
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(8)
+    except OSError:
+        return "unreadable"
+    if not head:
+        return "empty"
+    for prefix, kind in _LEADING_BYTES_KINDS:
+        if head.startswith(prefix):
+            return kind
+    return "an unrecognised format"
+
+
 def _file_size(path: Path) -> int:
     """Best-effort file size in bytes — ``0`` on any ``OSError`` (a file the
     earlier ``path.is_file()`` check already proved exists ought never fail
@@ -1836,6 +1892,11 @@ def _file_size(path: Path) -> int:
         return path.stat().st_size
     except OSError:
         return 0
+
+
+def _text_char_count(markdown: str) -> int:
+    separator = PAGE_BREAK.strip()
+    return sum(len("".join(line.split())) for line in markdown.splitlines() if line.strip() != separator)
 
 
 def _normalize_newlines(text: str) -> str:

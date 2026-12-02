@@ -1,20 +1,13 @@
 import { hostedIn } from '../../patterns/leaveGuard'
 import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import {
-  Alert,
-  Badge,
-  Button,
-  ButtonInline,
-  FileUpload,
-  Link,
-  Skeleton,
-  TooltipProvider,
-} from '@keboola/design'
+import { Alert, Badge, Button, ButtonInline, FileUpload, TooltipProvider } from '@keboola/design'
 import {
   AppLink,
   ConfirmAction,
   ExpandableImage,
   FactList,
+  LoadFailed,
+  type FailedQuery,
   Note,
   StateView,
   StatusMark,
@@ -46,7 +39,9 @@ import {
 } from './styles'
 import { isInlineImage, uploadUrl } from './uploads'
 import { useReplyFileDrop } from './useReplyFileDrop'
-import { reporterName, viaSuffix } from './via'
+import { PersonName } from './PersonName'
+import { commentAuthorName, reporterEmail, reporterName } from './via'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 hostedIn('SidePanel')
 
@@ -75,6 +70,11 @@ function commentFacet(kind: string): CommentFacet {
   return COMMENT_FACETS.get(kind) ?? UNKNOWN_FACET
 }
 
+export function commentBadgeLabel(comment: IssueComment): string {
+  if (comment.automated) return 'Automated'
+  return comment.author_team ?? commentFacet(comment.author_kind).label
+}
+
 export function issueDetailTitle(detail: IssueDetail | undefined): string {
   return detail ? issueRef(detail) + ' ' + detail.title : 'Report'
 }
@@ -85,13 +85,9 @@ export function issueDetailSubtitle(detail: IssueDetail | undefined): string | u
   if (detail.source_surface) parts.push(detail.source_surface)
   if (detail.last_activity_at)
     parts.push('last activity ' + formatTimestamp(detail.last_activity_at))
-  const prefix: string[] = []
-  if (detail.external_key) {
-    prefix.push('#' + detail.number)
-    const history = detail.external_key_history ?? []
-    if (history.length > 0) prefix.push('follows ' + [...history].reverse().join(', '))
-  }
-  return [...prefix, ...parts].join(' · ')
+  const history = detail.external_key ? (detail.external_key_history ?? []) : []
+  if (history.length > 0) parts.unshift('follows ' + [...history].reverse().join(', '))
+  return parts.join(' · ')
 }
 
 function text(value: unknown): string | null {
@@ -114,9 +110,9 @@ function contextFacts(detail: IssueDetail): Fact[] {
     facts.push({
       label: 'Page',
       value: isWebUrl(detail.page_url) ? (
-        <Link href={detail.page_url} target="_blank" rel="noopener noreferrer">
+        <AppLink href={detail.page_url} external className={TEXT_LINK}>
           {detail.page_url}
-        </Link>
+        </AppLink>
       ) : (
         detail.page_url
       ),
@@ -163,12 +159,6 @@ function recentErrors(detail: IssueDetail): string[] {
   })
 }
 
-function authorName(comment: IssueComment): string {
-  const who = comment.author_display_name || comment.author_email || comment.author_id || '—'
-  if (comment.automated) return 'Automated answer via ' + who
-  return who + viaSuffix(comment.via)
-}
-
 function RemovedFile({ name }: { name: string }) {
   return (
     <span className="iss-file-removed tw:inline-flex tw:items-center tw:gap-2" style={FILE_REMOVED}>
@@ -194,9 +184,9 @@ function UploadItem({
   const file = isInlineImage(upload.media_type) ? (
     <ExpandableImage src={href} alt={upload.filename} style={UPLOAD_IMG} />
   ) : (
-    <Link href={href} download={upload.filename} style={UPLOAD_LINK}>
+    <AppLink href={href} download={upload.filename} style={UPLOAD_LINK} className={TEXT_LINK}>
       {upload.filename}
-    </Link>
+    </AppLink>
   )
   if (!upload.deletable) return file
   return (
@@ -235,8 +225,8 @@ function CommentItem({
   return (
     <li className={'tw:flex tw:flex-col tw:gap-1 ' + facet.align} style={facet.style}>
       <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
-        <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
-        <Badge variant="pill">{comment.author_team ?? facet.label}</Badge>
+        <span style={COMMENT_AUTHOR}>{commentAuthorName(comment)}</span>
+        <Badge variant="pill">{commentBadgeLabel(comment)}</Badge>
         <Timestamp value={comment.created_at} />
       </div>
       {comment.body ? (
@@ -420,7 +410,7 @@ function AnswerHoldNote({
 export interface IssueDetailSheetBodyProps {
   detail: IssueDetail | undefined
   loading: boolean
-  error: string | null
+  failed: FailedQuery | null
   composer: CommentComposer
   viewer?: IssueViewer
   adminPanel?: ReactNode
@@ -434,7 +424,7 @@ export interface IssueDetailSheetBodyProps {
 export function IssueDetailSheetBody({
   detail,
   loading,
-  error,
+  failed,
   composer,
   viewer = 'reporter',
   adminPanel,
@@ -449,7 +439,7 @@ export function IssueDetailSheetBody({
   const dropZone = useRef<HTMLDivElement>(null)
   const replyDrop = useReplyFileDrop(composer.attachments.onPick, dropZone)
 
-  if (error && !detail) return <StateView state="failed" message={'Failed to load: ' + error} />
+  if (failed && !detail) return <LoadFailed what="this report" query={failed} />
   if (loading || !detail) return <StateView state="loading" message="Loading…" />
 
   const facts = contextFacts(detail)
@@ -476,6 +466,11 @@ export function IssueDetailSheetBody({
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
           {statusBadge(detail, viewer)}
           {detail.replies_open === false && <StatusMark tone="stopped" label="Replies closed" />}
+          {detail.triage && (
+            <span className="tw:text-sm" id="iss-detail-team">
+              {'Team: ' + (detail.triage.responder?.name ?? 'waiting for triage')}
+            </span>
+          )}
         </div>
 
         {detail.answer_hold && (
@@ -486,9 +481,19 @@ export function IssueDetailSheetBody({
           />
         )}
 
+        {detail.via?.thread_url && (
+          <p id="iss-detail-thread" style={REPORTER}>
+            {'Discussed in '}
+            <AppLink href={detail.via.thread_url} external>
+              {detail.via.name}
+            </AppLink>
+          </p>
+        )}
+
         {reply && (
           <p id="iss-detail-reporter" style={REPORTER}>
-            {'Reported by ' + reporterName(detail)}
+            {'Reported by '}
+            <PersonName name={reporterName(detail)} email={reporterEmail(detail)} />
           </p>
         )}
 
@@ -568,7 +573,7 @@ export function IssueDetailSheetBody({
             }}
             {...replyDrop.form}
           >
-            <Suspense fallback={<Skeleton height="2xl" count={2} />}>
+            <Suspense fallback={<StateView state="loading" message="Loading the editor…" />}>
               <IssueCommentEditor
                 id="issue-comment-draft"
                 label={reply ? 'Reply' : 'Add a comment'}

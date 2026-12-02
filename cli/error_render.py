@@ -63,8 +63,8 @@ _ACCESS_POLICY_HINTS: dict[str, str] = {
     ),
     "policy_identity_unresolvable": (
         "This table has a per-user access policy, and the current session "
-        "has no single identity to bind it against (e.g. a shared co-drive "
-        "session with several participants). Open the table in a solo "
+        "has no single identity to bind it against (e.g. an agent "
+        "session). Open the table in a solo "
         "session and retry."
     ),
     "policy_mapping_empty": (
@@ -292,7 +292,13 @@ SUPER_ADMIN_REQUIRED = "super_admin_required"
 SUPER_ADMINS_HINT = "Run `agnes super-admins` to see who the super admins are."
 
 
+FULL_DATA_ACCESS_REQUIRED = "full_data_access_required"
+FULL_DATA_ACCESS_HINT = "Reading rows past a row policy needs Full data access, which only a super admin grants."
+
+
 def super_admin_refusal_text(detail: Any) -> str | None:
+    if detail == FULL_DATA_ACCESS_REQUIRED:
+        return f"{FULL_DATA_ACCESS_REQUIRED}\n  hint: {FULL_DATA_ACCESS_HINT}"
     if detail == SUPER_ADMIN_REQUIRED:
         return f"{SUPER_ADMIN_REQUIRED}\n  hint: {SUPER_ADMINS_HINT}"
     if not isinstance(detail, dict) or detail.get("error") != SUPER_ADMIN_REQUIRED:
@@ -341,6 +347,7 @@ def credential_refusal_text(detail: Any, web_path: str | None = None) -> str | N
         return lines[0]
     if code == "stack_surface_credential":
         lines.append(f"  Create the token at {base}/settings/api, then run: agnes auth import-token --server {base}")
+        lines.append("  An admin can instead run: agnes auth elevate (one hour of full access)")
     elif code == "agent_pat_not_allowed":
         lines.append(f"  The owner can do this at {base}{web_path or ''}")
     elif code == "interactive_session_required":

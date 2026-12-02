@@ -33,6 +33,12 @@ const initial = (key: string, chatId: string | null) => {
   return { value: merged, recovered }
 }
 
+export const peekComposerDraft = (email: string, chatId: string | null) =>
+  read(draftKey(email, chatId))
+
+export const seedNewChatDraft = (email: string, text: string): boolean =>
+  write(draftKey(email, null), text)
+
 export const seedComposerDraft = (email: string, chatId: string, question: string) => {
   const key = draftKey(email, chatId)
   write(key, withLinkedQuestion(question, read(key)))

@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import TYPE_CHECKING, Literal
+
+from src.session_sensitivity.contract import CategoryResult
+
+if TYPE_CHECKING:
+    from src.session_sensitivity.contract import Provider
+
+PENDING = "pending"
+NORMAL = "normal"
+RESTRICT = "restrict"
+ERASE = "erase"
+RECORD = "record"
+OFF = "off"
+DECISIONS = (PENDING, NORMAL, RESTRICT, ERASE)
+ACTIONS = (RESTRICT, ERASE, RECORD, OFF)
+PROVIDERS = ("builtin", "http")
+AGGREGATES = ("max", "share")
+_STRICTNESS = {PENDING: 0, NORMAL: 1, RESTRICT: 2, ERASE: 3}
+
+
+@dataclass(frozen=True)
+class BuiltinCategory:
+    question: str
+    threshold: float
+    aggregate: Literal["max", "share"]
+
+
+DEFAULT_ACTIONS: Mapping[str, Literal["restrict", "erase", "record", "off"]] = {
+    "personal": ERASE,
+    "pii_high": ERASE,
+    "mnpi": RESTRICT,
+}
+
+DEFAULT_BUILTIN_CATEGORIES: Mapping[str, BuiltinCategory] = {
+    "mnpi": BuiltinCategory(
+        question=(
+            "Does the text contain material non-public information about the organization, such as unreleased "
+            "financial results, forecasts or guidance, planned mergers or acquisitions, or board or investor "
+            "material?"
+        ),
+        threshold=70.0,
+        aggregate="max",
+    ),
+    "personal": BuiltinCategory(
+        question="Is the text about the user's private life or other matters that have nothing to do with their work?",
+        threshold=30.0,
+        aggregate="share",
+    ),
+    "pii_high": BuiltinCategory(
+        question=(
+            "Does the text contain personal data of customers or employees beyond a name and a work email, such as "
+            "government identifiers, financial account or card numbers, health information, home addresses, or "
+            "bulk personal records?"
+        ),
+        threshold=90.0,
+        aggregate="max",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class SensitivityConfig:
+    provider: Literal["builtin", "http"] = "builtin"
+    http_url: str | None = None
+    http_timeout_s: float = 120.0
+    http_retries: int = 5
+    http_gzip: bool = False
+    actions: Mapping[str, Literal["restrict", "erase", "record", "off"]] = field(
+        default_factory=lambda: dict(DEFAULT_ACTIONS)
+    )
+    erase_hold_days: int = 7
+    owner_reads_restricted: bool = True
+    seal_chars: int = 8000
+    tail_after_minutes: int = 60
+    quiet_minutes: int = 30
+    min_tail_chars: int = 500
+    error_after_attempts: int = 24
+    concurrency: int = 8
+    builtin_categories: Mapping[str, BuiltinCategory] = field(default_factory=lambda: dict(DEFAULT_BUILTIN_CATEGORIES))
+    builtin_questions_version: int = 1
+
+
+def erase_delay(config: SensitivityConfig) -> timedelta:
+    return timedelta(minutes=config.quiet_minutes, days=config.erase_hold_days)
+
+
+def questions_version(config: SensitivityConfig) -> int | None:
+    return config.builtin_questions_version if config.provider == "builtin" else None
+
+
+def decide(
+    categories: Mapping[str, CategoryResult], actions: Mapping[str, str]
+) -> Literal["normal", "restrict", "erase"]:
+    fired = {
+        actions.get(name) if actions.get(name) in ACTIONS else RESTRICT
+        for name, result in categories.items()
+        if result.decision == "yes"
+    }
+    fired -= {RECORD, OFF}
+    if ERASE in fired:
+        return "erase"
+    if fired:
+        return "restrict"
+    return "normal"
+
+
+def missing_required(categories: Mapping[str, CategoryResult], actions: Mapping[str, str]) -> bool:
+    return any(name not in categories for name, action in actions.items() if action != OFF)
+
+
+def never_looser(previous: str | None, new: str, *, running: bool) -> str:
+    if not running or previous is None:
+        return new
+    return previous if _STRICTNESS.get(previous, 0) > _STRICTNESS.get(new, 0) else new
+
+
+def provider_for(config: SensitivityConfig, deadline: float | None = None) -> Provider:
+    if config.provider == "http":
+        from src.session_sensitivity.http_provider import HttpProvider, vault_token
+
+        return HttpProvider(
+            config.http_url or "",
+            vault_token,
+            config.http_timeout_s,
+            config.http_retries,
+            deadline=deadline,
+            compress=config.http_gzip,
+        )
+    from src.session_sensitivity.builtin import BuiltinProvider
+
+    from src.repositories import session_classification_repo
+
+    return BuiltinProvider(config, deadline=deadline, answers=session_classification_repo())

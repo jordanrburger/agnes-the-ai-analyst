@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { afterFrame, useAfterFrame } from '../../afterFrame'
 import type { Nav } from '../../bootstrap'
 import { validationMessage } from '../../api/errorMessages'
 import { chatsApi } from '../../features/chats/api'
@@ -248,12 +249,13 @@ export function RailHistory({
   const [fade, setFade] = useState({ top: false, bottom: false })
   useStatusVersion()
   const painted = isPainted()
+  const afterFirst = useAfterFrame(1)
   const firstDestination = useRef(PAINT_DESTINATION(place.pathname, place.searchStr))
 
   const look = document.documentElement.dataset.look === 'next'
   const sessions = useQuery({
     queryKey: RAIL_SESSIONS_KEY,
-    enabled: painted,
+    enabled: painted && afterFirst,
     queryFn: async () => {
       const pending = (async () => {
         const { data, error, response } = await api.GET('/api/chat/sessions', {
@@ -282,19 +284,25 @@ export function RailHistory({
   }, [rows])
 
   useEffect(() => {
-    void import('../../islands/agent-avatar/main')
+    let mounted = true
+    void import('../agentAvatars').then(({ installAgentAvatars }) => {
+      if (mounted) installAgentAvatars()
+    })
+    return () => {
+      mounted = false
+    }
   }, [])
 
   useEffect(() => {
     setBrand(nav.brand.short)
     setSessionOpener((chatId) => router.history.push(`/chat?session=${encodeURIComponent(chatId)}`))
-    startSessionStatus(
-      api,
-      () =>
-        queryClient.fetchQuery({ queryKey: RAIL_SESSIONS_KEY, staleTime: 5000 }) as Promise<
-          SessionRow[]
-        >,
-    )
+    startSessionStatus(api, async () => {
+      await afterFrame(1)
+      return queryClient.fetchQuery<SessionRow[]>({
+        queryKey: RAIL_SESSIONS_KEY,
+        staleTime: 5000,
+      })
+    })
   }, [api, queryClient, router, nav.brand.short])
 
   useEffect(() => {

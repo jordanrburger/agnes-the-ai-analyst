@@ -7,7 +7,15 @@ from typing import TYPE_CHECKING, Any
 from app.chat.types import SessionState
 from src.push import presence
 from src.push.config import apns_enabled
-from src.push.service import CARD_KINDS, KIND_ANSWER, KIND_APPROVAL, KIND_QUESTION, PushIntent, eligible_surface
+from src.push.service import (
+    CARD_KINDS,
+    KIND_ANSWER,
+    KIND_APPROVAL,
+    KIND_QUESTION,
+    PushIntent,
+    card_resolved,
+    eligible_surface,
+)
 
 if TYPE_CHECKING:
     from app.chat.manager import LiveSession
@@ -97,9 +105,9 @@ class ChatPushNotifier:
 
     def card_resolved(self, live: LiveSession, frame: dict) -> None:
         request_id = frame.get("request_id")
-        if frame.get("type") not in RESOLVED_FRAME_TYPES or not request_id or not apns_enabled():
+        if frame.get("type") not in RESOLVED_FRAME_TYPES or not request_id:
             return
-        self._spawn(asyncio.to_thread(presence.resolve_card, live.chat_id, str(request_id)))
+        self._spawn(asyncio.to_thread(card_resolved, live.chat_id, str(request_id)))
 
     async def sync_presence(self, live: LiveSession) -> None:
         if getattr(live, "channel_seat", False) or not apns_enabled():

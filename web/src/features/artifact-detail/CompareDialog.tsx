@@ -1,16 +1,19 @@
-import { Button, Checkbox, FormGroup, Label, Link, Select, ToggleGroup } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, Select, ToggleGroup } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { DialogShell, Note } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import type { ArtifactDetailApi, ArtifactVersion } from './api'
 import { DiffLines } from './DiffLines'
+import { accessRequestHref } from '../artifact-viewer/embed'
 import { comparePair, gateText, parseUnified, sortedVersions } from './model'
 import { useEmbedFrames } from './useEmbedFrames'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
 import { EmbedPlayerDialog } from '../artifact-embeds/EmbedPlayerDialog'
 import { useEmbedPlayer } from '../artifact-embeds/useEmbedPlayer'
 import { humanError } from '../../api/errorMessages'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 type Tab = 'changes' | 'side'
 
@@ -167,7 +170,14 @@ export function CompareDialog({
         ) : (
           <div className="tw:flex tw:flex-col tw:gap-2">
             {frames.gate !== null && (
-              <Note tone="warn" action={{ label: 'Open the artifact ↗', href: readerUrl }}>
+              <Note
+                tone="warn"
+                action={
+                  frames.gate === 'no_access'
+                    ? { label: 'Request access', href: accessRequestHref(readerUrl) ?? readerUrl }
+                    : { label: 'Open the artifact ↗', href: readerUrl }
+                }
+              >
                 {gateText(frames.gate)}
               </Note>
             )}
@@ -187,9 +197,13 @@ export function CompareDialog({
                 <div key={side.number} className="tw:flex tw:flex-col tw:gap-1">
                   <div className="tw:flex tw:items-center tw:justify-between tw:text-sm">
                     <span className="tw:font-semibold">v{side.number}</span>
-                    <Link href={`${readerUrl}/v/${encodeURIComponent(String(side.number))}`}>
-                      Open ↗
-                    </Link>
+                    <AppLink
+                      href={`${readerUrl}/v/${encodeURIComponent(String(side.number))}`}
+                      external
+                      className={TEXT_LINK}
+                    >
+                      Open
+                    </AppLink>
                   </div>
                   <iframe
                     ref={player.frameRef(side.key, side.ref)}

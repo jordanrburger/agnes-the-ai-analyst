@@ -60,11 +60,12 @@ def post_scheduled_result(run_id: str) -> ThreadPostResult:
 def _result_content(content: Any, session_id: str) -> str:
     from app.chat.agent_posting import POST_MAX_CHARS
     from app.chat.conversation_link import conversation_url
+    from app.chat.answer_views import views_to_markdown
     from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
 
     if not isinstance(content, str):
         raise ScheduledResultNotEligible("scheduled_result_final_missing")
-    text = strip_run_report_block(strip_next_actions_block(strip_block(content))).strip()
+    text = views_to_markdown(strip_run_report_block(strip_next_actions_block(strip_block(content)))).strip()
     if not text:
         raise ScheduledResultNotEligible("scheduled_result_final_empty")
     if len(text) > POST_MAX_CHARS:

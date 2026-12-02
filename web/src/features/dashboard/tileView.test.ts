@@ -4,10 +4,13 @@ import {
   failureFix,
   fixPrompt,
   humanFailure,
+  repeatedNames,
   reviewHref,
   tileBlocked,
   tileLabel,
   givesOneNumber,
+  tileStatus,
+  shapeOf,
   tileView,
   waitingTitle,
   waitsForApproval,
@@ -81,6 +84,60 @@ describe('tileView', () => {
       spark: [400, 420, 412],
       change: { movement: 'down', tone: 'bad', text: '1.9% vs previous period' },
     })
+  })
+
+  it('shows a rate at the precision of its history and names the period it is compared with', () => {
+    const view = tileView(
+      result({
+        columns: ['period', 'value', 'unit'],
+        rows: [
+          ['2026-08', 112.4, '%'],
+          ['2026-09', 112.6, '%'],
+          ['2026-10', 112.2, '%'],
+          ['2026-11', 112, '%'],
+        ],
+      }),
+    )
+    expect(view.state).toMatchObject({ value: '112.0%', vs: 'vs Oct' })
+  })
+
+  it('leaves the period out when the change already says there was none', () => {
+    const view = tileView(
+      result({
+        columns: ['period', 'value'],
+        rows: [
+          ['2026-10', 40],
+          ['2026-11', 40],
+        ],
+      }),
+    )
+    expect(view.state).toMatchObject({ vs: undefined })
+  })
+
+  it('counts a small change in units, not as a large percentage', () => {
+    const view = tileView(
+      result({
+        columns: ['period', 'value'],
+        rows: [
+          ['2026-10', 3],
+          ['2026-11', 4],
+        ],
+      }),
+    )
+    expect(view.state).toMatchObject({ change: { short: '+1', text: '+1 vs previous period' } })
+  })
+
+  it('keeps a small money change in percent so the currency is not lost', () => {
+    const view = tileView(
+      result({
+        columns: ['period', 'value', 'unit'],
+        rows: [
+          ['2026-10', 12, 'USD'],
+          ['2026-11', 15, 'USD'],
+        ],
+      }),
+    )
+    expect(view.state).toMatchObject({ change: { short: '+25%' } })
   })
 
   it('moves a percentage in points, not in percent of itself', () => {
@@ -280,5 +337,102 @@ describe('givesOneNumber', () => {
       ),
     ).toBe(false)
     expect(tileLabel('kpi_summary', null)).toBe('KPI summary')
+  })
+})
+
+describe('Target line on a tile', () => {
+  it('shows only when the latest row of a series carries a target', () => {
+    const rows = (target: number | null) => ({
+      columns: ['period', 'value', 'target'],
+      rows: [
+        ['2026-10', 90, target],
+        ['2026-11', 98, target],
+      ],
+    })
+    const plan = (target: number | null) => {
+      const view = tileView(rows(target) as never)
+      return view.state.kind === 'ready' ? view.state.plan : 'not ready'
+    }
+    expect(plan(100)).toBeDefined()
+    expect(plan(null)).toBeUndefined()
+    const tone = (target: number, good: string) => {
+      const view = tileView({
+        columns: ['period', 'value', 'target', 'good'],
+        rows: [
+          ['2026-10', 90, target, good],
+          ['2026-11', 98, target, good],
+        ],
+      } as never)
+      return view.state.kind === 'ready' ? view.state.planTone : 'not ready'
+    }
+    expect(tone(100, 'up')).toBe('bad')
+    expect(tone(95, 'up')).toBe('good')
+    expect(tone(100, 'down')).toBe('good')
+    expect(tone(100, '')).toBe('bad')
+    expect(tone(95, '')).toBe('good')
+  })
+})
+
+describe('tileStatus', () => {
+  const ready = (planTone: 'good' | 'bad', planRatio: number, plan: string) =>
+    ({ kind: 'ready', value: 'x', planTone, planRatio, plan }) as const
+
+  it('gives one status per number, attention first, then the target band', () => {
+    expect(tileStatus(ready('bad', 0.98, '98% of target'), true)).toEqual({
+      label: 'Needs attention',
+      tone: 'bad',
+    })
+    expect(tileStatus(ready('bad', 0.98, '98% of target'), false)).toEqual({
+      label: 'Close to target',
+      tone: 'warn',
+      detail: '98%',
+    })
+    expect(tileStatus(ready('bad', 0.8, '80% of target'), false)?.label).toBe('Off target')
+    expect(tileStatus(ready('good', 1.02, '102% of target'), false)?.label).toBe('On target')
+    expect(tileStatus({ kind: 'ready', value: 'x' }, false)).toBeUndefined()
+  })
+})
+
+describe('the shape a number takes on Home', () => {
+  const series = (values: number[], extra: Record<string, unknown> = {}) =>
+    result({
+      columns: ['period', 'value', ...Object.keys(extra)],
+      rows: values.map((value, i) => [`2026-0${i + 1}`, value, ...Object.values(extra)]),
+    })
+  const shape = (r: QueryResult) => {
+    const state = tileView(r).state
+    return state.kind === 'ready' ? state.figure?.shape : undefined
+  }
+
+  it('shows progress to the goal when the number has a target', () => {
+    const r = series([90, 95, 98], { target: 100, good: 'up' })
+    const state = tileView(r).state
+    expect(shape(r)).toBe('goal')
+    expect(state.kind === 'ready' && state.figure?.goalText).toBe('98% of 100 goal')
+  })
+
+  it('treats a target on a lower-is-better number as a line with a goal, not a bar', () => {
+    expect(shape(series([5, 4, 3.6], { target: 4, good: 'down' }))).toBe('lower')
+  })
+
+  it('draws shares, money and whole counts differently', () => {
+    expect(shape(series([110, 112], { unit: '%' }))).toBe('rate')
+    expect(shape(series([1000.5, 1200.25], { unit: 'EUR' }))).toBe('money')
+    expect(shape(series([71, 78, 74, 87]))).toBe('count')
+    expect(shape(series([3.1, 3.4, 3.2]))).toBe('trend')
+  })
+
+  it('gives a single value no chart', () => {
+    expect(shape(result({ columns: ['value'], rows: [[42]] }))).toBeUndefined()
+    expect(shapeOf({ series: undefined, target: null, good: null, unit: null })).toBeUndefined()
+  })
+})
+
+describe('repeatedNames', () => {
+  it('finds names that more than one card uses, ignoring case and spaces', () => {
+    expect(
+      repeatedNames(['Monthly recurring revenue', 'Churn rate', ' monthly recurring revenue ']),
+    ).toEqual(new Set(['monthly recurring revenue']))
+    expect(repeatedNames(['Churn rate', 'New trials'])).toEqual(new Set())
   })
 })

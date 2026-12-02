@@ -19,7 +19,7 @@ export const NewTopicForm = ({
   const [error, setError] = useState<string | null>(null)
   const create = useMutation({
     mutationFn: (value: string) => client.createThread(channelId, value),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
   const submit = async () => {
     const value = title.trim()

@@ -256,6 +256,62 @@ Queries BigQuery tables on-demand using the DuckDB BigQuery extension (remote at
   `BIGQUERY_SERVICE_ACCOUNT_JSON` environment variable, when set, replaces the
   vault value, as for every datasource secret.
 
+### Service account roles
+
+The service account needs these roles. Grant them before the first table is
+registered: building a remote table's view runs a query and reads its result,
+and a materialized table does the same at its first sync.
+
+| Role | Where | What it is for |
+|---|---|---|
+| `roles/bigquery.jobUser` | the billing project | runs queries: the connection test, remote queries, views, scan estimates, materialized tables, snapshots |
+| `roles/bigquery.readSessionUser` | the billing project | reads query results and remote tables through the BigQuery Storage Read API |
+| `roles/bigquery.dataViewer` | every dataset Agnes reads (or the data project) | reads table data and metadata |
+| `roles/serviceusage.serviceUsageConsumer` | the billing project, when the service account lacks `serviceusage.services.use` there | lets the service account use BigQuery in that project |
+
+The billing project is the connection's `billing_project`, else
+`data_source.bigquery.billing_project`, else the data project; a
+`BIGQUERY_PROJECT` environment variable replaces both. See
+[Project moves and the billing project](#project-moves-and-the-billing-project).
+
+Without `roles/bigquery.readSessionUser`, the BigQuery connection test
+(`POST /api/admin/bigquery/test-connection`) and a plain remote count can pass,
+but the rebuild that creates a remote table's view fails with `BigQuery Storage
+Read API permission denied while creating a read session`, and a materialized
+table fails the same way at its first sync. The table stays registered; after
+granting the role, rebuild the registry to create a remote table's view
+(`POST /api/admin/registry/rebuild` when BigQuery is the primary data source,
+otherwise register another remote BigQuery table without `defer_rebuild`), and
+run `agnes admin sync <table>` to fill a materialized table.
+
+Without `serviceusage.services.use` on the billing project, BigQuery rejects
+every query the service account runs there with 403 `USER_PROJECT_DENIED`
+("Caller does not have required permission to use project"); Agnes usually
+reports it as `cross_project_forbidden` with HTTP 502. In testing, a service account created in the billing project
+had that permission without an extra grant, and one created in another project
+did not.
+
+Columns protected by policy tags or data masking need the matching
+fine-grained reader or masked reader grant for the service account as well.
+A view also needs read access to the tables it selects from. When those tables
+live in another dataset, grant `roles/bigquery.dataViewer` there too, or make
+the view an authorized view of that dataset.
+
+Example for a service account `agnes-reader` created in the data project
+`my-data-project`, reading the dataset `sales`:
+
+```bash
+SA=agnes-reader@my-data-project.iam.gserviceaccount.com
+for role in roles/bigquery.jobUser roles/bigquery.readSessionUser; do
+  gcloud projects add-iam-policy-binding my-data-project \
+    --member="serviceAccount:$SA" --role="$role"
+done
+```
+
+Then grant `roles/bigquery.dataViewer` on the dataset `sales`: in the Google
+Cloud console, open the dataset, choose **Sharing** > **Permissions** >
+**Add principal**, or grant the role on the whole project.
+
 ### Configuration
 
 In `config/instance.yaml`:
@@ -275,9 +331,8 @@ filtered subsets locally.
 ### Requirements
 
 - DuckDB BigQuery extension (auto-installed by the extractor on first run).
-- A GCP service account with `bigquery.metadata.get` on the dataset and
-  `bigquery.data.viewer` (or finer) on the table; `bigquery.jobs.create` on the
-  billing project for views and `agnes snapshot create` queries.
+- A service account with the roles listed in
+  [Service account roles](#service-account-roles).
 - Credentials resolution: `GOOGLE_APPLICATION_CREDENTIALS` first, then the vault
   `BIGQUERY_SERVICE_ACCOUNT_JSON` secret, then the GCE metadata server, then
   Application Default Credentials (`gcloud auth application-default login`).
@@ -296,9 +351,8 @@ data_source:
   type: bigquery
   bigquery:
     project: my-data-project              # data + default billing project
-    billing_project: my-billing-project   # optional override; needed when SA
-                                          # lacks serviceusage.services.use on
-                                          # the data project
+    billing_project: my-billing-project   # optional override: where queries
+                                          # run and are billed
     location: us
 ```
 
@@ -462,7 +516,7 @@ data_source:
     warehouse_id: "${DATABRICKS_WAREHOUSE_ID}"
     catalog: "main"                             # default Unity Catalog catalog
     # max_bytes_per_materialize: 10737418240    # result-size cap, 0 disables
-    # statement_timeout_seconds: 900            # client-side deadline, 0 disables
+    # statement_timeout_seconds: 900            # positive client-side deadline, defaults to 900 seconds
     # max_bytes_per_remote_query: 1073741824    # `--remote` result cap, 0 disables
     # remote_query_timeout_seconds: 120         # `--remote` deadline
     # attach_enabled: false                     # EXPERIMENTAL Unity Catalog ATTACH
@@ -627,14 +681,13 @@ Two details worth knowing:
   and the rows are refused rather than handed over.
 
 `/api/v2/scan` refuses a policied Databricks table
-(`policy_unsupported_on_scan_engine`) unless the `access_policy_remote_surfaces`
-switch is on and the Unity Catalog attach below is enabled. It has no
-caller-authored statement to substitute a policy into — it builds one from
-`table_id` + `select` + `where` — so with the switch off it points you at
-`agnes query --remote`, which does enforce, or at a materialized row whose scan
-reads a local parquet; with it on, the built statement runs through the same
-policied warehouse execution `--from-query` uses, and the estimate counts the
-policied rows the same way.
+(`policy_unsupported_on_scan_engine`) unless the Unity Catalog attach below is
+enabled. It has no caller-authored statement to substitute a policy into — it
+builds one from `table_id` + `select` + `where` — so with the attach the built
+statement runs through the same policied warehouse execution `--from-query`
+uses, and the estimate counts the policied rows the same way. Without the
+attach it points you at `agnes query --remote`, which does enforce, or at a
+materialized row whose scan reads a local parquet.
 
 ### Unity Catalog ATTACH (experimental, off by default)
 
@@ -685,8 +738,8 @@ through the `databricks_metric_views` adapter
 (`connectors/databricks/semantic_ossie.py`), the same
 git/upload/connection pipeline every other semantic source uses — not a
 direct `metric_definitions` writer. The scheduled semantic
-refresh (`POST /api/admin/run-semantic-sources-refresh`, scheduler default:
-every 6 h, `SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL`) registers a
+refresh (`POST /api/admin/run-semantic-sources-refresh`, hourly, each source
+synced on its own `sync_interval_hours`, default 6 h) registers a
 configured workspace as a `connection`-kind semantic source the first time it
 runs (fixed id `databricks_default`) and syncs it on every sweep after that:
 

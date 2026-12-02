@@ -53,6 +53,46 @@ type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
 
+function StackedPanels(args: ComponentProps<typeof SidePanel>) {
+  const [open, setOpen] = useState(false)
+  const [tableOpen, setTableOpen] = useState(false)
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>Open panel</Button>
+      <SidePanel {...args} open={open} onOpenChange={setOpen} size="wide">
+        <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">
+          {args.children}
+          <Button variant="secondary" onClick={() => setTableOpen(true)}>
+            Open table details
+          </Button>
+        </div>
+      </SidePanel>
+      <SidePanel
+        open={tableOpen}
+        onOpenChange={setTableOpen}
+        title="Table details"
+        bar={{ menu: [{ label: 'View columns' }] }}
+      >
+        {samplePackage.tables[0]}
+      </SidePanel>
+    </>
+  )
+}
+
+export const StackedWithFocusedBarButton: Story = {
+  render: (args) => <StackedPanels {...args} />,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Open panel' }))
+    const body = within(canvasElement.ownerDocument.body)
+    await userEvent.click(await body.findByRole('button', { name: 'Open table details' }))
+    const panel = await body.findByRole('dialog', { name: 'Table details' })
+    await expect(panel).toHaveFocus()
+    await userEvent.tab()
+    await expect(within(panel).getByRole('button', { name: 'More actions' })).toHaveFocus()
+    await expect(await body.findByRole('tooltip', { name: 'More actions' })).toBeVisible()
+  },
+}
+
 export const WithFooter: Story = {
   args: {
     footer: (
@@ -112,6 +152,84 @@ export const HostedInAPane: Story = {
     ).toBeVisible()
     await expect(within(canvasElement).getByRole('button', { name: 'Close' })).toBeVisible()
     await expect(canvasElement.querySelector('[data-pane-scrim]')).not.toBeNull()
+  },
+}
+
+const ITEMS = ['Read the new issues', 'Mark the real problems', 'Approve the reply']
+
+function ModelessDemo() {
+  const [element, setElement] = useState<HTMLElement | null>(null)
+  const [picked, setPicked] = useState<string | null>(ITEMS[0] ?? null)
+  return (
+    <PaneHostContext.Provider value={{ element }}>
+      <div
+        ref={setElement}
+        style={{
+          position: 'relative',
+          width: 960,
+          height: 420,
+          overflow: 'hidden',
+          border: '1px solid var(--ds-border)',
+        }}
+      >
+        <div className="tw:flex tw:flex-col tw:items-start tw:gap-2 tw:p-4">
+          {ITEMS.map((item) => (
+            <Button key={item} variant="secondary" onClick={() => setPicked(item)}>
+              {item}
+            </Button>
+          ))}
+        </div>
+        {element && (
+          <SidePanel
+            modeless
+            size="narrow"
+            open={picked !== null}
+            onOpenChange={(next) => {
+              if (!next) setPicked(null)
+            }}
+            title={picked ?? ''}
+            subtitle="A step of the workflow"
+            closeLabel="Close the step"
+            bar={{
+              buttons: (
+                <Button variant="secondary" size="small">
+                  Ask the designer
+                </Button>
+              ),
+            }}
+          >
+            <div className="tw:flex tw:flex-col tw:gap-3">
+              {Array.from({ length: 14 }, (_, i) => (
+                <p key={i} className="tw:m-0">
+                  Field {i + 1} of the step. The panel scrolls on its own.
+                </p>
+              ))}
+            </div>
+          </SidePanel>
+        )}
+      </div>
+    </PaneHostContext.Provider>
+  )
+}
+
+export const ModelessOverAPane: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'Modeless, over the pane it edits: no scrim, so the items beside it stay usable. A click on another item switches the panel without closing it, it never asks about unsaved changes, and Escape closes it only from inside the panel or its pane. The workflow diagram editor uses it so the diagram keeps its full width.',
+      },
+    },
+  },
+  render: () => <ModelessDemo />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(await canvas.findByRole('dialog', { name: ITEMS[0] })).toBeVisible()
+    await expect(canvasElement.querySelector('[data-pane-scrim]')).toBeNull()
+    await userEvent.click(canvas.getByRole('button', { name: ITEMS[1] }))
+    await expect(await canvas.findByRole('dialog', { name: ITEMS[1] })).toBeVisible()
+    await userEvent.click(canvas.getByRole('button', { name: 'Close the step' }))
+    await expect(canvas.queryByRole('dialog')).toBeNull()
   },
 }
 

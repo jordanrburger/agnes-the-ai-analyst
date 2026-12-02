@@ -63,7 +63,7 @@ def _app_proxy_blocks(text: str) -> list[str]:
 
 def test_main_caddyfile_app_proxy_flushes_immediately():
     text = (_ROOT / "Caddyfile").read_text()
-    app_blocks = [b for b in _app_proxy_blocks(text) if "app:8000" in b]
+    app_blocks = [b for b in _app_proxy_blocks(text) if "app:8000" in b or "AGNES_API_STREAM_UPSTREAM" in b]
     assert app_blocks, "expected reverse_proxy app:8000 blocks in Caddyfile"
     for b in app_blocks:
         assert "flush_interval -1" in b, (

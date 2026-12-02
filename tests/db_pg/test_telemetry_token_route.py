@@ -81,14 +81,22 @@ def test_another_device_keeps_its_token(seeded_app):
 
 def test_a_telemetry_token_cannot_mint_another(seeded_app):
     minted = mint_pat(
-        "analyst1", "analyst@test.com", CreateTokenRequest(name="t", scope="telemetry", expires_in_days=None)
+        "analyst1",
+        "analyst@test.com",
+        CreateTokenRequest(name="t", scope="telemetry", expires_in_days=None),
+        allowed_scopes={"telemetry"},
     )
     r = seeded_app["client"].post("/auth/tokens/telemetry", json={"device": "x"}, headers=_bearer(minted.token))
     assert r.status_code == 401
 
 
 def test_a_non_person_scope_token_cannot_mint_one(seeded_app):
-    minted = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="svc", scope="data-app-service:x"))
+    minted = mint_pat(
+        "analyst1",
+        "analyst@test.com",
+        CreateTokenRequest(name="svc", scope="data-app-service:x"),
+        allowed_scopes={"data-app-service:x"},
+    )
     r = seeded_app["client"].post("/auth/tokens/telemetry", json={"device": "x"}, headers=_bearer(minted.token))
     assert r.status_code in (401, 403)
 
@@ -102,6 +110,23 @@ def test_the_device_is_validated(seeded_app):
     for bad in ("", "   ", "x" * 61, "tab\there", "m\u00e1c"):
         r = seeded_app["client"].post("/auth/tokens/telemetry", json={"device": bad}, headers=h)
         assert r.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "extra, named",
+    [
+        ({"ttl_seconds": 3600}, "ttl_seconds"),
+        ({"expires_in_days": 1}, "expires_in_days"),
+        ({"expires_in_days": None}, "expires_in_days"),
+        ({"lifetime": "1h"}, "lifetime"),
+    ],
+)
+def test_a_requested_lifetime_is_refused_and_mints_nothing(seeded_app, extra, named):
+    h = _bearer(seeded_app["analyst_token"])
+    r = seeded_app["client"].post("/auth/tokens/telemetry", json={"device": "laptop", **extra}, headers=h)
+    assert r.status_code == 422, r.text
+    assert named in r.text
+    assert not [t for t in access_token_repo().list_for_user("analyst1") if t["name"] == "telemetry · laptop"]
 
 
 def test_the_device_name_is_stripped(seeded_app):
@@ -320,7 +345,9 @@ def _resolve_everywhere(token):
     ["data-app-preview:demo", "data-app-git:demo", "data-app:demo", "chat", "mcp-oauth", "cli-login", "loadtest"],
 )
 def test_a_pat_stored_with_a_scope_no_route_issues_is_refused(seeded_app, scope):
-    minted = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="legacy", scope=scope))
+    minted = mint_pat(
+        "analyst1", "analyst@test.com", CreateTokenRequest(name="legacy", scope=scope), allowed_scopes={scope}
+    )
     assert _resolve_everywhere(minted.token) == (None, "pat_scope_forbidden")
     assert seeded_app["client"].get("/api/catalog/tables", headers=_bearer(minted.token)).status_code == 401
     assert access_token_repo().get_by_id(minted.id)["revoked_at"] is None
@@ -330,12 +357,17 @@ def test_an_expiring_telemetry_pat_resolves_only_for_a_service_account(seeded_ap
     from src.repositories import users_repo
 
     users_repo().create_service_account("svc1", "svc@test.com", "Svc")
-    person = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="t", scope="telemetry"))
-    service = mint_pat("svc1", "svc@test.com", CreateTokenRequest(name="t", scope="telemetry"))
+    person = mint_pat(
+        "analyst1", "analyst@test.com", CreateTokenRequest(name="t", scope="telemetry"), allowed_scopes={"telemetry"}
+    )
+    service = mint_pat(
+        "svc1", "svc@test.com", CreateTokenRequest(name="t", scope="telemetry"), allowed_scopes={"telemetry"}
+    )
     device = mint_pat(
         "analyst1",
         "analyst@test.com",
         CreateTokenRequest(name="telemetry · old", scope="telemetry", expires_in_days=None),
+        allowed_scopes={"telemetry"},
     )
     assert _resolve_everywhere(person.token) == (None, "pat_scope_forbidden")
     assert _resolve_everywhere(service.token)[0]["id"] == "svc1"
@@ -422,7 +454,12 @@ def test_a_pat_with_no_stored_scope_is_judged_by_its_claim(seeded_app):
 def test_a_successor_of_a_pat_stored_with_a_scope_no_route_issues_is_refused(seeded_app):
     from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM
 
-    parent = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="legacy", scope="cli-login"))
+    parent = mint_pat(
+        "analyst1",
+        "analyst@test.com",
+        CreateTokenRequest(name="legacy", scope="cli-login"),
+        allowed_scopes={"cli-login"},
+    )
     successor = _unscoped_row_pat(
         "analyst1", "analyst@test.com", "telemetry", None, **{PARENT_TOKEN_ID_CLAIM: parent.id}
     )

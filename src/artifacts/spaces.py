@@ -350,13 +350,22 @@ class Spaces:
         from app.artifacts.access import effective_levels
         from app.instance_config import artifacts_config
         from src.artifacts.space_index import project_index, validate_memberships
+        from src.artifacts import thumbs
         from src.artifacts.covers import cover_extension, cover_source_of
+        from src.artifacts.previews import MEMBER, apply_rendered
         from src.artifacts.service import reader_urls_for
 
         validate_memberships(memberships)
         metadata = self.artifacts.get_many_with_heads([row["member_artifact_id"] for row in memberships])
         levels = effective_levels(user, metadata, repo=self.artifacts)
         config = artifacts_config()
+        thumb_rows = [
+            thumbs.index_cover_row(member)
+            for member_id, member in metadata.items()
+            if member.get("status") != "trashed" and levels.get(member_id) is not None
+        ]
+        thumbs.thumb_fields(user, thumb_rows, levels)
+        thumb_of = {row["id"]: row.get("thumb") for row in thumb_rows}
 
         def resolve(member_id: str) -> dict | None:
             member = metadata.get(member_id)
@@ -365,13 +374,15 @@ class Spaces:
             if member.get("index_head_state") != "live":
                 return None
             url = reader_urls_for(member, config).get("url")
+            cover = apply_rendered(
+                {**member, "head_cover_key": member.get("index_head_cover_key")}, audience=MEMBER
+            )
             return {
-                **member,
+                **{k: v for k, v in member.items() if not k.startswith("preview_")},
                 "summary": member.get("index_summary"),
-                "cover_source": cover_source_of({**member, "head_cover_key": member.get("index_head_cover_key")}),
-                "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': member.get('index_head_cover_key')})}"
-                if url
-                else None,
+                "thumb": thumb_of.get(member_id),
+                "cover_source": cover_source_of(cover),
+                "cover_url": f"{url}/cover.{cover_extension(cover)}" if url else None,
             }
 
         def resolve_locked(member_id: str) -> dict | None:
@@ -453,3 +464,26 @@ def service() -> Spaces:
     from src.repositories import artifact_spaces_repo, artifacts_repo
 
     return Spaces(artifact_spaces_repo(), artifacts_repo())
+
+
+def readable_memberships(user: Any, artifact_ids: list[str]) -> dict[str, list[dict[str, str]]]:
+    from app.artifacts.access import effective_levels
+    from src.repositories import artifact_spaces_repo, artifacts_repo
+
+    if not artifact_ids:
+        return {}
+    memberships = artifact_spaces_repo().list_summaries(artifact_ids)["memberships"]
+    parent_ids = sorted({space for ids in memberships.values() for space in ids})
+    if not parent_ids:
+        return {}
+    repo = artifacts_repo()
+    live = {key: row for key, row in repo.get_many(parent_ids).items() if row.get("status") != "trashed"}
+    levels = effective_levels(user, live, repo=repo) if live else {}
+    return {
+        member: [
+            {"id": space, "title": str(live[space].get("title") or "Untitled space")}
+            for space in ids
+            if space in live and levels.get(space) is not None
+        ]
+        for member, ids in memberships.items()
+    }

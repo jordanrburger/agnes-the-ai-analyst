@@ -30,7 +30,6 @@ def test_a_session_without_an_agent_is_still_no_agent(monkeypatch):
 
     class _Session:
         agent_id = None
-        is_co_session = False
 
     class _Repo:
         def get_session(self, session_id):

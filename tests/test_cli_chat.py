@@ -311,7 +311,9 @@ class TestChatStop:
         assert "t9: requested" not in result.output
 
     def test_stop_says_so_when_nothing_is_running(self):
-        status = _resp(200, {"state": "idle", "turns": [{"turn_id": "t0", "state": "completed", "exec_state": "ended"}]})
+        status = _resp(
+            200, {"state": "idle", "turns": [{"turn_id": "t0", "state": "completed", "exec_state": "ended"}]}
+        )
         with (
             patch("cli.commands.chat.api_get", return_value=status),
             patch("cli.commands.chat.api_post") as mock_post,
@@ -599,6 +601,18 @@ EVENTS_TRAILER_UNTERMINATED = [
     {"type": "RUN_FINISHED"},
 ]
 
+_VIEW_BODY = '{"title": "Revenue", "blocks": [{"type": "metrics", "items": [{"label": "October", "value": "1.04M"}]}]}'
+
+EVENTS_VIEW_SPLIT = [
+    {"type": "RUN_STARTED"},
+    {"type": "TEXT_MESSAGE_CONTENT", "delta": "October was strong.\n\n``"},
+    {"type": "TEXT_MESSAGE_CONTENT", "delta": "`agnes-vi"},
+    {"type": "TEXT_MESSAGE_CONTENT", "delta": f"ew\n{_VIEW_BODY[:40]}"},
+    {"type": "TEXT_MESSAGE_CONTENT", "delta": f"{_VIEW_BODY[40:]}\n```\n\nMore later."},
+    {"type": "TEXT_MESSAGE_END", "content": f"October was strong.\n\n```agnes-view\n{_VIEW_BODY}\n```\n\nMore later."},
+    {"type": "RUN_FINISHED"},
+]
+
 EVENTS_ORDINARY_CODE_FENCE = [
     {"type": "RUN_STARTED"},
     {"type": "TEXT_MESSAGE_CONTENT", "delta": "See:\n\n``"},
@@ -623,6 +637,29 @@ class TestNextActionsTrailer:
         assert "Revenue was 4.2M." in result.output
         assert "next_actions" not in result.output
         assert "Break it down by country" not in result.output
+
+    def test_a_streamed_view_prints_as_text_not_json(self):
+        result = self._run_once(EVENTS_VIEW_SPLIT)
+        assert result.exit_code == 0
+        assert "October was strong." in result.output
+        assert "**October:** 1.04M" in result.output
+        assert "More later." in result.output
+        assert "agnes-view" not in result.output
+        assert '"blocks"' not in result.output
+
+    def test_a_view_with_a_code_snippet_in_its_text_prints_whole(self):
+        body = json.dumps({"blocks": [{"type": "text", "text": "Run:\n```\nagnes pull\n```"}]})
+        answer = f"Steps.\n\n```agnes-view\n{body}\n```\n\nDone."
+        events = [
+            {"type": "RUN_STARTED"},
+            {"type": "TEXT_MESSAGE_CONTENT", "delta": answer},
+            {"type": "TEXT_MESSAGE_END", "content": answer},
+            {"type": "RUN_FINISHED"},
+        ]
+        result = self._run_once(events)
+        assert "agnes pull" in result.output
+        assert "Done." in result.output
+        assert '"blocks"' not in result.output
 
     def test_an_unterminated_opener_is_not_a_block_and_is_shown(self):
         """Same rule as every other implementation of this fence: stripping
@@ -763,7 +800,6 @@ class TestQuestionAnswerSerialization:
         from cli.commands.chat import _question_answer_from_line
 
         assert _question_answer_from_line(self.QUESTION, line) == expected
-
 
 
 class TestLineSource:
@@ -2488,8 +2524,6 @@ class TestTranscript:
         )
 
 
-
-
 # ---------------------------------------------------------------------------
 # `agnes chat upload` reaches everything the product says it accepts (#2592)
 # ---------------------------------------------------------------------------
@@ -3047,3 +3081,56 @@ class TestAgentConversations:
         assert result.exit_code == 1
         body = json.loads(result.stdout)
         assert body["error"] == "thread_not_found" and "agnes chat conversations" in body["message"]
+
+    def test_topic_new_without_title_posts_an_empty_body(self):
+        opened = {"session_id": "chat_topic", "kind": "topic", "title": None}
+        with patch("cli.commands.chat.api_post_json", return_value=opened) as mock_post:
+            result = runner.invoke(app, ["chat", "topic", "new", "research-bot", "--json"])
+        assert result.exit_code == 0, result.output
+        assert mock_post.call_args.args == ("/api/v1/agents/research-bot/topics", {})
+
+    def test_untitled_topic_reads_new_topic(self):
+        rows = {"data": [{"session_id": "chat_topic", "kind": "topic", "title": None}]}
+        with patch("cli.commands.chat.api_get_json", return_value=rows):
+            result = runner.invoke(app, ["chat", "topics", "research-bot"])
+        assert result.exit_code == 0, result.output
+        assert "New topic" in result.output and "Untitled" not in result.output
+
+    def test_topic_continue_posts_the_turn(self):
+        opened = {"session_id": "chat_new", "kind": "topic", "title": None, "copied": 4}
+        with patch("cli.commands.chat.api_post_json", return_value=opened) as mock_post:
+            result = runner.invoke(app, ["chat", "topic", "continue", "chat_main", "--through-turn", "turn_1"])
+        assert result.exit_code == 0, result.output
+        assert mock_post.call_args.args == ("/api/v1/agent-threads/chat_main/continue", {"through_turn_id": "turn_1"})
+        assert "chat_new" in result.output
+
+    def test_transcript_turns_lists_finished_answers_for_continue(self):
+        page = {
+            "messages": [
+                {"role": "user", "content": "How did revenue do?", "turn_id": "turn_1"},
+                {"role": "assistant", "content": "Up 3%.", "turn_id": "turn_1"},
+                {"role": "system", "content": "", "turn_id": None},
+                {"role": "user", "content": "Why did churn rise?\nDetails please", "turn_id": "turn_2"},
+                {"role": "assistant", "content": "SMB.", "turn_id": "turn_2"},
+                {"role": "user", "content": "And now?", "turn_id": "turn_3"},
+            ],
+            "next_cursor": None,
+        }
+        with patch("cli.commands.chat.api_get_json", return_value=page):
+            result = runner.invoke(app, ["chat", "transcript", "chat_main", "--turns"])
+        assert result.exit_code == 0, result.output
+        lines = result.output.strip().splitlines()
+        assert lines == ["turn_1  How did revenue do?", "turn_2  Why did churn rise?"]
+
+    def test_topic_continue_help_says_where_turn_ids_come_from(self):
+        result = runner.invoke(app, ["chat", "topic", "continue", "--help"])
+        text = " ".join(_clean(result.output).replace("│", " ").split())
+        assert "agnes chat transcript" in text and "--turns" in text
+
+    def test_topic_delete_asks_first_and_deletes_with_yes(self):
+        with patch("cli.commands.chat.api_delete", return_value=None) as mock_delete:
+            refused = runner.invoke(app, ["chat", "topic", "delete", "chat_topic"], input="n\n")
+            done = runner.invoke(app, ["chat", "topic", "delete", "chat_topic", "--yes"])
+        assert mock_delete.call_count == 1, refused.output + done.output
+        assert mock_delete.call_args.args == ("/api/v1/agent-threads/chat_topic",)
+        assert done.exit_code == 0 and "Deleted" in done.output

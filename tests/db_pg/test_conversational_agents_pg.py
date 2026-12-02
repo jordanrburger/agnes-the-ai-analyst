@@ -205,26 +205,13 @@ def test_resume_after_the_profile_was_written_keeps_the_owners_edits(creation_wo
     )
 
 
-@pytest.mark.parametrize("kind", ["delegated", "co-session", "scheduled", "no-turn", "api"])
+@pytest.mark.parametrize("kind", ["delegated", "scheduled", "no-turn", "api"])
 def test_unattended_or_shared_turn_cannot_create_agent(creation_world, kind):
     from src.repositories import agent_runs_repo, chat_session_repo
 
     world = creation_world
     extra = {"delegated_from": "parent-chat"} if kind == "delegated" else {}
     session = _live_turn(world, surface="api" if kind == "api" else "web", **extra)
-    if kind == "co-session":
-        import sqlalchemy as sa
-
-        from src.db_pg import get_engine
-        from src.repositories import chat_session_participants_repo
-
-        with get_engine().begin() as conn:
-            conn.execute(sa.text("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = :id"), {"id": session.id})
-        participants = chat_session_participants_repo()
-        participants.add_session_participant(session_id=session.id, user_email=OWNER, user_id="owner1", role="owner")
-        participants.add_session_participant(
-            session_id=session.id, user_email="grantee@test.com", user_id="grantee1", role="driver"
-        )
     if kind == "scheduled":
         agent_runs_repo().open_run(
             id="scheduled-run",
@@ -386,3 +373,181 @@ def test_source_agent_cannot_create_a_target_beyond_its_own_authority(creation_w
     ]
     if axis == "connections":
         assert agent_action_policy_repo().policy_for_agent(allowed.json()["agent_id"]) == {"finance-read": {}}
+
+
+def test_undo_in_chat_deletes_an_untouched_agent_and_refuses_one_in_use(creation_world):
+    from app.api.broker import _mint_identity_jwt
+    from app.chat.types import Surface
+    from src.repositories import agents_repo, chat_channel_repo, chat_message_repo, chat_session_repo
+
+    world = creation_world
+
+    def undo(agent_id):
+        session = _live_turn(world)
+        return world.client.post(
+            f"{PATH}/{agent_id}/undo-in-chat", headers=_auth(_mint_identity_jwt(session.id)), json={}
+        )
+
+    fresh = _create(world, _live_turn(world), key="fresh-helper").json()
+    undone = undo(fresh["agent_id"])
+    assert undone.status_code == 200, undone.text
+    assert undone.json() == {"agent_id": fresh["agent_id"], "undone": True}
+    assert agents_repo().get_by_id(fresh["agent_id"])["deleted_at"] is not None
+
+    used = _create(world, _live_turn(world), key="used-helper").json()
+    chat_message_repo().append_message(
+        session_id=used["conversation_id"], role="user", content="hello", sender_email=OWNER
+    )
+    refused = undo(used["agent_id"])
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "agent_in_use"
+    assert agents_repo().get_by_id(used["agent_id"])["deleted_at"] is None
+
+    in_channel = _create(world, _live_turn(world), key="channel-helper").json()
+    grantee_session = chat_session_repo().create_session(
+        user_email="grantee@test.com", surface=Surface.WEB, agent_id=in_channel["agent_id"]
+    )
+    chat_message_repo().append_message(
+        session_id=grantee_session.id, role="user", content="hi", sender_email="grantee@test.com"
+    )
+    used_by_grantee = undo(in_channel["agent_id"])
+    assert used_by_grantee.status_code == 409 and used_by_grantee.json()["detail"]["code"] == "agent_in_use"
+
+    assigned = _create(world, _live_turn(world), key="assigned-helper").json()
+    chat_channel_repo().create_channel(
+        name="Empty", description="", agent_id=assigned["agent_id"], created_by_user_id="owner1", scope_items=[]
+    )
+    in_empty_channel = undo(assigned["agent_id"])
+    assert in_empty_channel.status_code == 409 and in_empty_channel.json()["detail"]["code"] == "agent_in_use"
+    assert agents_repo().get_by_id(assigned["agent_id"])["deleted_at"] is None
+
+    kept = _create(world, _live_turn(world), key="kept-helper").json()
+    shared_turn = _live_turn(world, email="grantee@test.com", user_id="grantee1")
+    from_shared = world.client.post(
+        f"{PATH}/{kept['agent_id']}/undo-in-chat", headers=_auth(_mint_identity_jwt(shared_turn.id)), json={}
+    )
+    assert from_shared.status_code == 403 and from_shared.json()["detail"]["code"] == "not_your_agent"
+    assert agents_repo().get_by_id(kept["agent_id"])["deleted_at"] is None
+
+    agents_repo().create(id="by-hand", owner_user_id="owner1", name="By Hand", slug="by-hand", status="ready")
+    not_made_here = undo("by-hand")
+    assert not_made_here.status_code == 409 and not_made_here.json()["detail"]["code"] == "creation_not_undoable"
+    assert agents_repo().get_by_id("by-hand")["deleted_at"] is None
+
+
+def test_a_message_landing_while_the_agent_is_deleted_is_refused(creation_world):
+    from app.chat.agent_use import AgentUnavailable, using_agent
+    from src.repositories import agent_settings_changes_repo, agents_repo, chat_message_repo
+
+    made = _create(creation_world, _live_turn(creation_world), key="racing-helper").json()
+
+    def land():
+        chat_message_repo().append_message(
+            session_id=made["conversation_id"], role="user", content="hello", sender_email=OWNER
+        )
+
+    with agent_settings_changes_repo().agent_use_fence(made["agent_id"], exclusive=True):
+        with pytest.raises(AgentUnavailable) as deleting, using_agent(made["agent_id"]):
+            land()
+        agents_repo().soft_delete(made["agent_id"])
+    with pytest.raises(AgentUnavailable) as deleted, using_agent(made["agent_id"]):
+        land()
+    assert deleting.value.code == "agent_deleting" and deleted.value.code == "agent_deleted"
+    assert not any(m.role == "user" for m in chat_message_repo().list_recent_messages(made["conversation_id"]))
+
+
+def test_undo_refuses_while_a_message_is_landing_on_the_agent(creation_world, monkeypatch):
+    from app.api.broker import _mint_identity_jwt
+    from app.chat.agent_use import using_agent
+    from src.repositories import agent_settings_changes_pg, agents_repo
+
+    monkeypatch.setattr(agent_settings_changes_pg, "USE_FENCE_TIMEOUT_MS", 100)
+    made = _create(creation_world, _live_turn(creation_world), key="landing-helper").json()
+    with using_agent(made["agent_id"]):
+        refused = creation_world.client.post(
+            f"{PATH}/{made['agent_id']}/undo-in-chat",
+            headers=_auth(_mint_identity_jwt(_live_turn(creation_world).id)),
+            json={},
+        )
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "agent_in_use"
+    assert agents_repo().get_by_id(made["agent_id"])["deleted_at"] is None
+
+
+def test_a_greeting_leads_the_open_check_and_a_settled_agent_asks_nothing(creation_world):
+    from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo
+
+    world = creation_world
+    greeting = "I know my job: checking invoices."
+
+    def opened(**changes):
+        made = _create(world, _live_turn(world), **changes)
+        assert made.status_code == 201, made.text
+        body = made.json()
+        messages = chat_message_repo().list_recent_messages(body["conversation_id"])
+        return agents_repo().get_by_id(body["agent_id"]), [m.content for m in messages]
+
+    settled, greeted = opened(
+        key="settled",
+        name="Settled",
+        instructions="Check invoices.\n\nBefore acting, check with me: before any write, send or delete.",
+        greeting=greeting,
+    )
+    assert settled["greeting"] == greeting and greeted == [greeting]
+    main = agent_conversation_repo().get_main(OWNER, settled["id"])
+    assert main.thread_agent_post_seq > main.thread_read_seq
+    assert agent_conversation_repo().main_summaries_for_user(OWNER)[main.id].last_inbound_at is not None
+
+    _agent, asked = opened(key="check-open", name="Check Open", greeting=greeting)
+    assert len(asked) == 1 and asked[0].startswith(greeting) and "check with you before acting" in asked[0]
+
+
+@pytest.mark.parametrize("choice", ["writes", "outside", "deletes", "every_step"])
+def test_check_before_settles_the_check_at_creation(creation_world, choice):
+    from src.agent_chat_setup.check_before import check_before_line, check_before_of
+    from src.repositories import agents_repo, chat_message_repo
+
+    greeting = "Hi, I am your invoice helper."
+    made = _create(
+        creation_world,
+        _live_turn(creation_world),
+        key=f"check-{choice}",
+        instructions="Check invoices.\n\nBefore acting, check with me: before every step: show me the plan first.",
+        check_before=choice,
+        greeting=greeting,
+    )
+    assert made.status_code == 201, made.text
+    agent = agents_repo().get_by_id(made.json()["agent_id"])
+    assert agent["system_prompt"] == f"Check invoices.\n\n{check_before_line(choice)}"
+    assert check_before_of(agent["system_prompt"]) == choice
+    messages = chat_message_repo().list_recent_messages(made.json()["conversation_id"])
+    assert [m.content for m in messages] == [greeting]
+
+
+def test_unknown_check_before_is_refused_and_absent_keeps_the_question(creation_world):
+    from src.repositories import chat_message_repo
+
+    refused = _create(creation_world, _live_turn(creation_world), key="check-bad", check_before="never")
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "invalid_check_before"
+
+    asked = _create(creation_world, _live_turn(creation_world), key="check-absent", check_before="  ")
+    assert asked.status_code == 201, asked.text
+    messages = chat_message_repo().list_recent_messages(asked.json()["conversation_id"])
+    assert len(messages) == 1 and "check with you before acting" in messages[0].content
+
+
+def test_check_before_keeps_the_template_job(creation_world):
+    from src.agent_chat_setup.check_before import check_before_line, with_check_before_removed
+    from src.repositories import agents_repo
+
+    made = _create(
+        creation_world,
+        _live_turn(creation_world),
+        key="template-check",
+        name="Sql Helper",
+        instructions=None,
+        template_entity_id="builtin:sql-helper",
+        check_before="deletes",
+    )
+    assert made.status_code == 201, made.text
+    prompt = agents_repo().get_by_id(made.json()["agent_id"])["system_prompt"]
+    assert prompt.endswith(check_before_line("deletes"))
+    assert with_check_before_removed(prompt).strip()

@@ -46,6 +46,8 @@ from typing import Any, Callable, Iterable, Sequence
 import duckdb
 import yaml
 
+from src.how_to_talk import HOW_TO_TALK
+
 
 QUESTIONS_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "semantic_eval_questions.yaml"
 _TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "config" / "claude_md_template.txt"
@@ -353,7 +355,11 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # covered in tests/test_claude_md_renderer.py, not here.
         "has_cli": True,
         "instance": {"name": "Agnes Eval", "subtitle": ""},
-        "server": {"url": "https://agnes.example.com", "hostname": "agnes.example.com", "public_url": "https://agnes.example.com"},
+        "server": {
+            "url": "https://agnes.example.com",
+            "hostname": "agnes.example.com",
+            "public_url": "https://agnes.example.com",
+        },
         "sync_interval": "1h",
         "data_source": {"type": "local", "source_types": ["local"]},
         "tables": [
@@ -377,8 +383,9 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "company_decisions": {"enabled": False},
         "cant_answer_reports": {"enabled": False},
         "metric_governance": {"enabled": False},
-        "short_answers": {"enabled": False},
+        "how_to_talk": HOW_TO_TALK,
         "answer_card": {"enabled": False},
+        "artifacts": {"enabled": False},
         "quick_choices": {"enabled": False},
         "agent_chat_setup": {"enabled": False},
         "chief_of_staff": {"enabled": False},
@@ -401,6 +408,8 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # Referenced unconditionally (config/claude_md_template.txt:216, the
         # icon-syntax rule), not gated on has_models — both arms need it.
         "chat_icons": list(CHAT_INLINE_ICON_NAMES),
+        "data_app_agent_access": {"enabled": False},
+        "ontology": {"terms": []},
     }
     env = make_prompt_env()
     return env.from_string(_TEMPLATE_PATH.read_text(encoding="utf-8")).render(**context)

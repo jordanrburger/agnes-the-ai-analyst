@@ -104,6 +104,7 @@ class UsageEvent(Base):
         Index("idx_usage_events_ref", "source", "ref_id"),
         Index("idx_usage_events_user_id", "user_id"),
         Index("idx_usage_events_session_file", "session_file"),
+        Index("idx_usage_events_occurred_at", "occurred_at"),
     )
 
 
@@ -143,8 +144,12 @@ class UsageSessionSummary(Base):
     cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
     user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     origin: Mapped[str | None] = mapped_column(String, nullable=True)
+    claude_account: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    __table_args__ = (Index("idx_usage_session_started_file", "started_at", "session_file"),)
+    __table_args__ = (
+        Index("idx_usage_session_started_file", "started_at", "session_file"),
+        Index("idx_usage_session_session_id", "session_id"),
+    )
 
 
 class UsageTurn(Base):
@@ -206,6 +211,7 @@ class UsageTurn(Base):
     __table_args__ = (
         UniqueConstraint("session_file", "turn_uuid", name="uq_usage_turns_file_turn"),
         Index("idx_usage_turns_user_time", "user_id", "occurred_at"),
+        Index("idx_usage_turns_turn_uuid", "turn_uuid"),
     )
 
 

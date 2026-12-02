@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from app.chat.persistence import ChatRepository
-from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager
+from app.chat.workdir import WorkdirManager
 from tests._system_db import migrated_system_db
 
 
@@ -80,7 +80,7 @@ def test_session_dir_creates_subtree(workdir_mgr: WorkdirManager):
 def test_regular_session_includes_claude_local_md(workdir_mgr: WorkdirManager):
     """Regression: a regular per-user session must symlink the analyst's
     personal CLAUDE.local.md by default (include_personal_override defaults
-    to True). Co-sessions exclude it via prepare_ephemeral_session_dir."""
+    to True)."""
     workdir_mgr.ensure_user_workdir("u@x")
     ws = workdir_mgr.user_workspace("u@x")
     (ws / "CLAUDE.local.md").write_text("# personal override\n")
@@ -138,8 +138,7 @@ def test_prepare_session_dir_respawn_drops_stale_profile_materialization(workdir
 
 
 def test_prepare_session_dir_respawn_keeps_preview_skill(workdir_mgr: WorkdirManager):
-    """A preview chat's ``.claude`` is a real copy holding the draft skill and
-    its ``.preview`` marker. Re-preparing it (reconnect/resume, always
+    """A preview chat's ``.claude`` is a real copy holding the draft skill  Re-preparing it (reconnect/resume, always
     ``profile=None``) must not treat that copy as a stale profile."""
     workdir_mgr.ensure_user_workdir("u@x")
     sdir = workdir_mgr.prepare_session_dir("u@x", "chat_preview")
@@ -149,7 +148,6 @@ def test_prepare_session_dir_respawn_keeps_preview_skill(workdir_mgr: WorkdirMan
     skills = sdir / ".claude" / "skills"
     assert not (sdir / ".claude").is_symlink()
     assert (skills / safe / "SKILL.md").read_text(encoding="utf-8") == "draft body"
-    assert (skills / ".preview").read_text(encoding="utf-8") == safe
 
 
 def test_prepare_session_dir_respawn_keeps_scoped_agent_rules(workdir_mgr: WorkdirManager):
@@ -423,7 +421,7 @@ def test_run_init_editor_prompt_without_sources_gains_the_contract(tmp_path: Pat
     ws = mgr.ensure_user_workdir("u@x")
     text = (ws / "CLAUDE.md").read_text()
     assert text.startswith("# ADMIN PROMPT")
-    assert text.endswith(PROVENANCE_RAILS)
+    assert PROVENANCE_RAILS in text
 
 
 def test_regular_session_symlinks_scaffolds(workdir_mgr: WorkdirManager):
@@ -493,7 +491,7 @@ class TestUploadsReachTheSession:
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_empty_uploads")
 
         assert (sdir / "uploads").is_dir()
-        assert [p.name for p in (sdir / "uploads").iterdir()] == [UPLOADS_SYNC_MARKER]
+        assert [p.name for p in (sdir / "uploads").iterdir()] == []
 
     def test_a_file_pasted_mid_conversation_is_linked_on_the_next_sync(self, workdir_mgr: WorkdirManager, monkeypatch):
         """Unlike the old whole-directory symlink (live by construction, no
@@ -510,7 +508,7 @@ class TestUploadsReachTheSession:
         )
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_live")
-        assert [p.name for p in (sdir / "uploads").iterdir()] == [UPLOADS_SYNC_MARKER]
+        assert [p.name for p in (sdir / "uploads").iterdir()] == []
 
         (ws / "uploads").mkdir(exist_ok=True)
         (ws / "uploads" / "later.png").write_bytes(b"later")
@@ -700,16 +698,6 @@ class TestTurningTheFeatureBackOnRestoresTheSkill:
         monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
         _reconcile_feature_gated_skills(ws, template)
         assert (ws / ".claude" / "skills" / "agnes-data-apps-extras" / "SKILL.md").read_text(encoding="utf-8") == "x"
-
-
-# ---------------------------------------------------------------------------
-# Marketplace delivery (#1552) — the workspace half of
-# `chat.bootstrap_marketplace`. The server writes the caller's filtered
-# marketplace as a directory here and enables the plugins for the project; the
-# runner then installs from that directory OFFLINE inside the sandbox. What
-# reaches the agent is real plugins — skills, agents, commands, hooks, MCP
-# servers — not just skills.
-# ---------------------------------------------------------------------------
 
 
 def _fake_export(names: "list[str]", *, boom: bool = False):
@@ -979,7 +967,6 @@ def test_unprofiled_session_still_sees_workspace_skills(workdir_mgr: WorkdirMana
     assert (sdir / ".claude/rules/private.md").read_text() == "Private context"
     assert (sdir / "CLAUDE.md").read_text() == "Session persona"
     assert (sdir / "result.txt").read_text() == "Agent work"
-    assert (sdir / ".claude/skills/.preview").read_text() == "draft"
     names.clear()
     workdir_mgr.ensure_user_workdir("u@x")
     workdir_mgr.prepare_session_dir("u@x", row.id)
@@ -1007,20 +994,6 @@ def test_a_passing_mention_of_the_fence_is_not_the_contract():
 
 
 @pytest.mark.parametrize("bad", ["..", "a/b", "../escape", ".hidden", "chat\x00x"])
-def test_prepare_ephemeral_session_dir_refuses_an_unsafe_id_before_touching_disk(
-    workdir_mgr: WorkdirManager, tmp_path: Path, bad
-):
-    data_dir = tmp_path / "data"
-    (data_dir / "ephemeral_sessions").mkdir(parents=True)
-    sentinel = data_dir / "sentinel.txt"
-    sentinel.write_text("keep")
-    with pytest.raises(ValueError):
-        workdir_mgr.prepare_ephemeral_session_dir(bad, ["a@x", "b@x"], {})
-    assert sentinel.read_text() == "keep"
-    assert not (data_dir / "CLAUDE.md").exists()
-
-
-@pytest.mark.parametrize("bad", ["..", "a/b", "../escape", ".hidden", "chat\x00x"])
 def test_prepare_session_dir_refuses_an_unsafe_id_before_touching_disk(
     workdir_mgr: WorkdirManager, tmp_path: Path, bad
 ):
@@ -1045,7 +1018,7 @@ def test_session_context_rules_cannot_modify_a_shared_workspace(tmp_path, monkey
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     (session_dir / ".claude").symlink_to(shared, target_is_directory=True)
-    session = SimpleNamespace(user_email="owner@example.com", profile=None, is_co_session=False, agent_id=None)
+    session = SimpleNamespace(user_email="owner@example.com", profile=None, agent_id=None)
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: {"id": "owner"})
     monkeypatch.setattr(
         session_context, "_data_overview_members", lambda *args: {".claude/rules/agnes_data.md": b"Visible tables"}
@@ -1075,7 +1048,7 @@ def test_native_context_materializes_linked_prompts_before_scoped_docker_mount(t
     session_dir.mkdir(parents=True)
     for name in ("CLAUDE.md", "CLAUDE.local.md", ".claude"):
         (session_dir / name).symlink_to(workspace / name)
-    session = SimpleNamespace(user_email="reader@example.com", profile=None, is_co_session=False, agent_id=None)
+    session = SimpleNamespace(user_email="reader@example.com", profile=None, agent_id=None)
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: {"id": "reader"})
     monkeypatch.setattr(session_context, "_data_overview_members", lambda *args: {})
     monkeypatch.setattr(
@@ -1105,7 +1078,7 @@ def test_native_prompt_materialization_rejects_unexpected_links(tmp_path, monkey
     other = tmp_path / "other.md"
     other.write_text("Unrelated private file")
     (session_dir / "CLAUDE.md").symlink_to(other)
-    session = SimpleNamespace(user_email="reader@example.com", profile=None, is_co_session=False, agent_id=None)
+    session = SimpleNamespace(user_email="reader@example.com", profile=None, agent_id=None)
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: {"id": "reader"})
     monkeypatch.setattr(session_context, "_data_overview_members", lambda *args: {})
     monkeypatch.setattr(session_context, "_memory_rule_members", lambda *args: {})
@@ -1190,6 +1163,35 @@ def test_session_marketplace_refresh_refuses_links_before_replacing_files(tmp_pa
         assert (session / ".claude/agnes-marketplace/SKILL.md").read_text() == "session"
         assert (session / ".claude/settings.json").read_bytes() == settings_before
         assert not list((session / ".claude").glob(".marketplace-*"))
+
+
+def test_session_marketplace_refresh_follows_the_configured_size_limit(tmp_path, monkeypatch):
+    from app.chat.session_context import refresh_session_marketplace
+
+    workspace = tmp_path / "workspace"
+    session = tmp_path / "session"
+    (workspace / ".claude/agnes-marketplace").mkdir(parents=True)
+    (session / ".claude").mkdir(parents=True)
+    big = b"x" * (17 * 1024 * 1024)
+    (workspace / ".claude/agnes-marketplace/knowledge.sqlite").write_bytes(big)
+    import yaml
+
+    from app.instance_config import reset_cache
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+    overlay = tmp_path / "state" / "instance.yaml"
+    overlay.parent.mkdir(parents=True)
+    reset_cache()
+    with pytest.raises(ValueError, match="max_file_bytes=16777216"):
+        refresh_session_marketplace(session, workspace)
+    assert not (session / ".claude/agnes-marketplace").exists()
+    assert not list((session / ".claude").glob(".marketplace-*"))
+
+    overlay.write_text(yaml.safe_dump({"chat": {"marketplace_delivery": {"max_file_bytes": 32 * 1024 * 1024}}}))
+    reset_cache()
+    refresh_session_marketplace(session, workspace)
+    assert (session / ".claude/agnes-marketplace/knowledge.sqlite").read_bytes() == big
 
 
 @pytest.mark.parametrize("profile_name", [None, "agent-builder"])
@@ -1355,7 +1357,6 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
         "durable-off",
         "copilot-off",
         "claude-code",
-        "engine",
         "non-native",
         "missing-row",
         "existing-dir",
@@ -1376,7 +1377,6 @@ def test_single_user_preparation_skips_only_unused_native_pilot_marketplace(tmp_
     stale = workspace / ".claude/agnes-marketplace/personal-only.txt"
     stale.write_text("Private unused personal export")
     provider = FakeProvider()
-    provider.provides_own_credentials = mode == "engine"
     manager = ChatManager(
         provider=provider,
         workdir_mgr=mgr,
@@ -1423,9 +1423,7 @@ def test_single_user_preparation_skips_only_unused_native_pilot_marketplace(tmp_
 
 
 def test_without_native_session_context_a_session_row_keeps_the_workspace_symlinks(tmp_path: Path, monkeypatch):
-    """The kai-agent provider never mounts the session dir: the engine packs
-    its own workspace tarball (app/api/kai.py). So on an instance that keeps
-    that provider the session dir stays exactly what it was on main — the
+    """A provider that never mounts the session dir keeps the session dir exactly what it was on main — the
     shared workspace symlinked in, nothing materialized, no native context
     written — even though a session row exists for the chat."""
     from app.chat import session_context

@@ -47,6 +47,7 @@ describe('approvalTarget', () => {
 describe('connectionSource', () => {
   it.each([
     ['a Plugins panel link', '/plugins?sel=mcp_source%3Asrc_9', 'src_9'],
+    ['a reconnect link', '/settings/connections?source=src_9', 'src_9'],
     ['a link to another kind', '/plugins?sel=skill%3Ax', null],
     ['no link', undefined, null],
   ] as const)('reads %s', (_name, href, expected) => {

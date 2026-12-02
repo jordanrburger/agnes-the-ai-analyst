@@ -6,6 +6,7 @@ import {
   FacetChips,
   FacetFilter,
   IndexBody,
+  LoadFailed,
   LoadMore,
   StateView,
   Timestamp,
@@ -19,7 +20,7 @@ import {
   type Facet,
   type FacetSelection,
 } from '../../patterns'
-import { MOVE_KIND_LABELS, moveText } from '../issues/IssueResponderPanel'
+import { MOVE_KIND_LABELS, MoveSentence, moveReason } from '../issues/IssueResponderPanel'
 import type {
   HistoryFilters,
   ResponderHistory,
@@ -28,6 +29,7 @@ import type {
 } from './api'
 import { reportCell, responderName } from './sections'
 import { pluralize } from '../../patterns/pluralize'
+import { loadFailureReason } from '../../api/errorMessages'
 
 const HISTORY_DAYS = 30
 
@@ -127,8 +129,12 @@ const MOVE_COLUMNS: Column<ResponderHistoryMove>[] = [
     header: 'Report',
     cell: (row) => reportCell(row.report_id, row.number, row.title),
   },
-  { id: 'move', header: 'What happened', cell: (row) => moveText(row) },
-  { id: 'reason', header: 'Reason', cell: (row) => row.reason ?? '—', compact: 'hide' },
+  {
+    id: 'move',
+    header: 'What happened',
+    cell: (row) => <MoveSentence move={row} />,
+  },
+  { id: 'reason', header: 'Reason', cell: (row) => moveReason(row) ?? '—', compact: 'hide' },
 ]
 
 function facetsFor(responders: ResponderHistorySummary[]): Facet<never>[] {
@@ -227,10 +233,11 @@ function MovesTable({ query, filtered }: { query: HistoryResult; filtered: boole
           loading: 'Loading moves…',
           empty: 'No report moved in this period.',
           nothingFound: 'No move matches these filters.',
-          failed: 'Failed to load responder history.',
+          failed: `Couldn't load the responder history. ${loadFailureReason(query.error)}`,
         }}
+        onRetry={() => void query.refetch()}
       />
-      {rows.length > 0 && (
+      {rows.length > 0 && !query.isFetchNextPageError && (
         <LoadMore
           hasMore={query.hasNextPage}
           busy={query.isFetchingNextPage}
@@ -239,7 +246,10 @@ function MovesTable({ query, filtered }: { query: HistoryResult; filtered: boole
         />
       )}
       {rows.length > 0 && query.isFetchNextPageError && (
-        <StateView state="failed" message="Failed to load more moves. Try Load more again." />
+        <LoadFailed
+          what="more moves"
+          query={{ error: query.error, refetch: () => query.fetchNextPage() }}
+        />
       )}
     </>
   )
@@ -265,7 +275,7 @@ function SummaryTable({
   const stale = first !== undefined && !samePeriod(first, filters)
   if (!first || stale) {
     return query.isError ? (
-      <StateView state="failed" message="Failed to load responder history." />
+      <LoadFailed what="the responder history" query={query} />
     ) : (
       <StateView state="loading" message="Loading responder history…" />
     )

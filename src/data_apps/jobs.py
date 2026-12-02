@@ -26,12 +26,14 @@ TIMED_OUT = "timed_out"
 LOST = "lost"
 STATUSES = (RUNNING, SUCCEEDED, FAILED, TIMED_OUT, LOST)
 TRIGGER_SCHEDULE = "schedule"
+WORKFLOW_TRIGGER_PREFIX = "workflow:"
+INSTANCE_WORKFLOW_TRIGGER_PREFIX = f"{WORKFLOW_TRIGGER_PREFIX}instance:"
 TIMEOUT_EXIT_CODE = 124
 SUMMARY_MAX_CHARS = 200
 RUNS_KEEP = 50
 RUNS_LIST_DEFAULT = 20
 
-_KEYS = frozenset({"name", "command", "schedule", "timeout_s"})
+_KEYS = frozenset({"name", "command", "schedule", "timeout_s", "params"})
 _REQUIRED = ("name", "command", "schedule")
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -50,9 +52,16 @@ class JobSpec:
     command: str
     schedule: str
     timeout_s: int
+    params: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {"name": self.name, "command": self.command, "schedule": self.schedule, "timeout_s": self.timeout_s}
+        return {
+            "name": self.name,
+            "command": self.command,
+            "schedule": self.schedule,
+            "timeout_s": self.timeout_s,
+            "params": self.params,
+        }
 
 
 def jobs_enabled() -> bool:
@@ -92,12 +101,28 @@ def parse_job(index: int, entry: object) -> JobSpec:
     command = entry["command"]
     if not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND_CHARS or "\x00" in command:
         raise JobsFileError("job_command_invalid", {"index": index, "name": name, "max_chars": MAX_COMMAND_CHARS})
+    schedule = _schedule(index, name, entry["schedule"])
     return JobSpec(
         name=name,
         command=command,
-        schedule=_schedule(index, name, entry["schedule"]),
+        schedule=schedule,
         timeout_s=_timeout(index, name, entry.get("timeout_s", TIMEOUT_DEFAULT_S)),
+        params=_params(index, name, schedule, entry["params"]) if "params" in entry else None,
     )
+
+
+def _params(index: int, name: str, schedule: str, value: object) -> dict[str, Any]:
+    from src.workflows.param_schema import compile_params
+
+    schema, problems = compile_params(value)
+    if schema is None:
+        detail = [f"{param}: {message}" if param else message for param, message in problems]
+        raise JobsFileError("job_params_invalid", {"index": index, "name": name, "problems": detail})
+    if schedule != MANUAL and schema["required"]:
+        raise JobsFileError(
+            "job_params_required_on_schedule", {"index": index, "name": name, "required": list(schema["required"])}
+        )
+    return schema
 
 
 def _schedule(index: int, name: str, value: object) -> str:

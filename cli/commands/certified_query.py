@@ -5,8 +5,19 @@ from typing import Any
 import typer
 
 from cli.api_paths import encode_segment
-from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
+from cli.client import (
+    QUERY_TIMEOUT_S,
+    api_delete,
+    api_get,
+    api_patch,
+    api_post,
+    api_put,
+    error_detail,
+    error_detail_object,
+)
+from cli.lib.numbers import loads_finite_json, require_finite
 from cli.lib.user_input import decode_user_text, read_user_text
+from cli.query_hints import row_scope_note
 
 CERTIFY_TIMEOUT_S = 90.0
 
@@ -16,18 +27,23 @@ certified_query_app = typer.Typer(help="Certified queries: parameterised SELECTs
 def _fail(resp) -> None:
     detail = error_detail_object(resp)
     if resp.status_code == 404 and isinstance(detail, dict) and detail.get("code") == "feature_disabled":
-        typer.echo("Error: metric governance is turned off on this instance.", err=True)
+        if detail.get("switch") == "certified_query_mcp_inputs":
+            typer.echo("Error: MCP inputs of certified queries are turned off on this instance.", err=True)
+        else:
+            typer.echo("Error: metric governance is turned off on this instance.", err=True)
         raise typer.Exit(1)
     typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
+    if isinstance(detail, dict) and detail.get("connect_url"):
+        typer.echo(f"Connect your account: {detail['connect_url']}", err=True)
     raise typer.Exit(1)
 
 
 def _read_json(path: Path, what: str) -> Any:
     try:
-        return json_lib.loads(decode_user_text(path))
+        return loads_finite_json(decode_user_text(path))
     except (OSError, ValueError) as e:
         typer.echo(f"Error: cannot read {what}: {e}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(2) from e
 
 
 def _read_text(path: Path, what: str) -> str:
@@ -35,7 +51,7 @@ def _read_text(path: Path, what: str) -> str:
         return read_user_text(path)
     except OSError as e:
         typer.echo(f"Error: cannot read {what}: {e}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(2) from e
 
 
 def _ref(query_id: str) -> str:
@@ -94,7 +110,7 @@ def show_query(
     query_id: str = typer.Argument(..., help="Query id or slug"),
     as_json: bool = typer.Option(False, "--json", help="Print the full query as JSON"),
 ):
-    """Show a certified query: its SQL, parameters, definition hash and certification."""
+    """Show a certified query: SQL, parameters, inputs, hash and certification."""
     resp = api_get(f"/api/certified-queries/{_ref(query_id)}")
     if resp.status_code != 200:
         _fail(resp)
@@ -114,8 +130,13 @@ def show_query(
     if check:
         reason = f" ({check['reason']})" if check.get("reason") else ""
         typer.echo(f"Daily check:     {check['health']}{reason}, last run {check.get('last_check_at') or 'never'}")
+        if check.get("inputs_changed"):
+            typer.echo(f"Inputs changed since certification: {', '.join(check['inputs_changed'])}")
     typer.echo("Parameters:")
     typer.echo(json_lib.dumps(data["parameters"], indent=2))
+    if data.get("inputs"):
+        typer.echo("Inputs:")
+        typer.echo(json_lib.dumps(data["inputs"], indent=2))
     typer.echo("SQL:")
     typer.echo(data["sql"])
 
@@ -127,6 +148,9 @@ def create_query(
     question: str = typer.Option(..., "--question", help="The business question the query answers"),
     sql_file: Path = typer.Option(..., "--sql-file", help="File holding the SELECT with $name placeholders"),
     params_file: Path | None = typer.Option(None, "--params-file", help="JSON file holding the parameter list"),
+    inputs_file: Path | None = typer.Option(
+        None, "--inputs-file", help="JSON file holding the list of MCP inputs the SQL reads by name"
+    ),
     metric_id: str | None = typer.Option(None, "--metric-id", help="Metric this query belongs to"),
 ):
     """Create a certified query. It starts uncertified and without an owner."""
@@ -136,6 +160,7 @@ def create_query(
         "question": question,
         "sql": _read_text(sql_file, "the SQL file"),
         "parameters": _read_json(params_file, "the parameters file") if params_file else [],
+        "inputs": _read_json(inputs_file, "the inputs file") if inputs_file else [],
     }
     if metric_id:
         body["metric_id"] = metric_id
@@ -153,6 +178,9 @@ def update_query(
     question: str | None = typer.Option(None, "--question"),
     sql_file: Path | None = typer.Option(None, "--sql-file"),
     params_file: Path | None = typer.Option(None, "--params-file"),
+    inputs_file: Path | None = typer.Option(
+        None, "--inputs-file", help="JSON file holding the list of MCP inputs; [] removes them"
+    ),
     metric_id: str | None = typer.Option(None, "--metric-id"),
     clear_metric_id: bool = typer.Option(False, "--clear-metric-id", help="Detach the query from its metric"),
 ):
@@ -169,6 +197,8 @@ def update_query(
         body["sql"] = _read_text(sql_file, "the SQL file")
     if params_file is not None:
         body["parameters"] = _read_json(params_file, "the parameters file")
+    if inputs_file is not None:
+        body["inputs"] = _read_json(inputs_file, "the inputs file")
     if metric_id is not None:
         body["metric_id"] = metric_id
     if clear_metric_id:
@@ -258,6 +288,86 @@ def check_query(query_id: str = typer.Argument(..., help="Query id or slug")):
     if resp.status_code != 202:
         _fail(resp)
     typer.echo(f"Queued a check of {query_id}. Read the result with `agnes certified-query show {query_id}`.")
+
+
+def _typed_value(param_type: str | None, raw: str, hint: str) -> Any:
+    try:
+        if param_type == "int":
+            return int(raw)
+        if param_type == "float":
+            return require_finite(float(raw), raw, hint)
+    except ValueError:
+        return raw
+    if param_type == "bool" and raw.lower() in ("true", "false"):
+        return raw.lower() == "true"
+    return raw
+
+
+def _run_params(query_id: str, pairs: list[str]) -> dict[str, Any]:
+    raw: dict[str, str] = {}
+    for pair in pairs:
+        name, sep, value = pair.partition("=")
+        if not sep or not name.strip():
+            typer.echo(f"Error: --param takes NAME=VALUE, got {pair!r}.", err=True)
+            raise typer.Exit(2)
+        raw[name.strip()] = value
+    if not raw:
+        return {}
+    resp = api_get(f"/api/certified-queries/{_ref(query_id)}")
+    if resp.status_code != 200:
+        _fail(resp)
+    types = {spec.get("name"): spec.get("type") for spec in resp.json().get("parameters") or []}
+    return {name: _typed_value(types.get(name), value, f"--param {name}") for name, value in raw.items()}
+
+
+@certified_query_app.command("run")
+def run_query(
+    query_id: str = typer.Argument(..., help="Query id or slug"),
+    params: list[str] | None = typer.Option(
+        None, "--param", help="NAME=VALUE for a declared parameter; repeat for each. Typed as the query declares"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the whole answer as JSON"),
+):
+    """Run a certified query as yourself and print its rows.
+
+    The query runs on the server with your own access: your tables, your tool
+    grants and your own sign-in to each source its inputs read. Nothing runs
+    locally, because only the server holds your sign-ins to MCP sources. The
+    rows go to stdout as tab-separated text; the certification state, the
+    daily check, the inputs that were fetched, a note when an access policy
+    filtered the rows and a truncation warning go to stderr, ending with
+    source: server. With --json the whole answer goes to stdout, including
+    row_scope and "source": "server".
+    """
+    body = {"params": _run_params(query_id, params or [])}
+    resp = api_post(f"/api/certified-queries/{_ref(query_id)}/run", json=body, timeout=QUERY_TIMEOUT_S)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        return
+    typer.echo("\t".join(str(c) for c in data["columns"]))
+    for row in data["rows"]:
+        typer.echo("\t".join("" if v is None else str(v) for v in row))
+    cert = data["certification"]
+    typer.echo(f"{data['slug']}: {cert['state']}" + (f" ({cert['reason']})" if cert.get("reason") else ""), err=True)
+    check = data.get("check")
+    if check:
+        typer.echo(f"Daily check: {check['health']}, last run {check.get('last_check_at') or 'never'}", err=True)
+    for meta in data.get("inputs_meta") or []:
+        typer.echo(
+            f"Input {meta['name']}: {meta['row_count']} rows in {meta['pages']} page(s), fetched {meta['fetched_at']}",
+            err=True,
+        )
+        if meta.get("missing_columns"):
+            typer.echo(f"Input {meta['name']}: no row had {', '.join(meta['missing_columns'])}", err=True)
+    scope_note = row_scope_note(data.get("row_scope"))
+    if scope_note:
+        typer.echo(scope_note, err=True)
+    if data.get("truncated"):
+        typer.echo(f"Truncated: only the first {data['row_count']} rows are shown.", err=True)
+    typer.echo("source: server", err=True)
 
 
 @certified_query_app.command("owner")

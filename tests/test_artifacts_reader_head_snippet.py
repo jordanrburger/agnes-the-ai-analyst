@@ -158,3 +158,28 @@ def _insertion_point_candidate(rng: random.Random) -> bytes:
         parts.append(b"<" + marker + boundary + attrs + closer)
         parts.append(rng.choice([b"", b"x", b" "]))
     return b"".join(parts)
+
+
+class TestPaperForDocumentsWithoutDarkMode:
+    @staticmethod
+    def _served(doc: bytes, paper: bool) -> bytes:
+        from app.api.artifacts_reader import _with_head_snippet
+
+        return b"".join(_with_head_snippet(iter([doc]), b"<!--ai-->", paper=paper))
+
+    def test_a_hand_written_page_gets_a_paper_after_the_snippet_in_the_viewer(self):
+        doc = b"<!doctype html><html><head><style>body{color:#222}</style></head><body>x</body>"
+        plain, viewed = self._served(doc, False), self._served(doc, True)
+        assert viewed != plain and viewed.startswith(plain[: plain.index(b"<!--ai-->") + len(b"<!--ai-->")])
+
+    @pytest.mark.parametrize(
+        ("doc", "paper"),
+        [
+            (b"<html><head><style>:root{color-scheme:light dark}</style></head></html>", True),
+            (b"<head><style>@media (prefers-color-scheme: dark){body{color:#eee}}</style></head>", True),
+            (b'<head><link rel="stylesheet" href="/ds/ds_abc/css?v=2"></head>', True),
+        ],
+        ids=["declares-dark", "dark-media-query", "design-system"],
+    )
+    def test_a_dark_aware_page_keeps_its_own_look(self, doc, paper):
+        assert self._served(doc, paper) == self._served(doc, False)

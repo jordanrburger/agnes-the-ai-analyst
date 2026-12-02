@@ -4,7 +4,7 @@ import pytest
 
 from app.api import chat as chat_api
 from app.auth.dependencies import get_current_user
-from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 from app.chat import agent_run_cancel, durable_turns
 from app.chat.types import Surface
 from app.coordination.factory import reset_coordination_for_tests
@@ -141,7 +141,7 @@ def test_an_empty_stop_on_an_untracked_conversation_signals_the_running_turn(mon
     assert sent == [(session.id, None, "", True)]
 
 
-def test_a_live_participant_may_stop_a_turn_and_a_stranger_may_not(durable, signals, monkeypatch):
+def test_a_stranger_may_not_stop_a_turn(durable, signals):
     client, repo, _own = _client_and_session()
     other = repo.create_session(user_email="bob@test.com", surface=Surface.WEB)
     _seed(durable, other.id, "t1")
@@ -150,16 +150,11 @@ def test_a_live_participant_may_stop_a_turn_and_a_stranger_may_not(durable, sign
     assert stranger.status_code == 404
     assert stranger.json() == missing.json()
     assert durable.calls == [] and signals == []
-    monkeypatch.setattr(chat_api, "_is_live_participant", lambda repo, session, user: True)
-    allowed = _cancel(client, other.id, ["t1"])
-    assert allowed.status_code == 202
-    assert durable.turn(other.id, "t1")["stop_requested_at"] is True
 
 
 @pytest.mark.parametrize(
     "principal",
     [
-        SessionPrincipal(session_id="s", participant_user_ids=[], participant_emails=[], intersection={}),
         AgentPrincipal(session_id="s", agent_id="a", owner_user_id="u", owner_email="o@x", intersection={}),
         DataAppViewerPrincipal(
             slug="x",

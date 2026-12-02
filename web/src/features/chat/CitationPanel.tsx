@@ -1,13 +1,16 @@
-import { Button, Link } from '@keboola/design'
-import { ArrowLeft, ExternalLink } from '@keboola/design/icons'
+import { Button } from '@keboola/design'
+import { ArrowLeft } from '@keboola/design/icons'
 import { useEffect } from 'react'
 import { StateView } from '../../patterns'
 import { SidePanel } from '../../patterns/SidePanel'
+import { useConversationActive } from '../agent-conversation/host'
 import { withReturn } from './citation'
 import { CitationBody } from './CitationBody'
-import { httpHref } from './sources'
+import { httpHref, readableRef } from './sources'
 import type { PreviewTarget } from './sessionFiles'
 import type { CitationPane } from './useCitationPane'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const DENIED = 'It is outside what you have access to.'
 
@@ -21,8 +24,9 @@ export const CitationPanel = ({
   onOpenPreview: (target: PreviewTarget) => void
 }) => {
   const { claim, result } = pane
+  const active = useConversationActive()
   useEffect(() => {
-    if (!claim) return
+    if (!claim || !active) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       const overlay = Array.from(
@@ -32,7 +36,7 @@ export const CitationPanel = ({
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [claim, pane])
+  }, [claim, pane, active])
 
   if (!claim) return null
   const outcome = result.data
@@ -43,16 +47,14 @@ export const CitationPanel = ({
     href || source ? (
       <div className="tw:flex tw:flex-wrap tw:gap-4">
         {href && (
-          <Link href={href} target="_blank" rel="noopener">
+          <AppLink href={href} external className={TEXT_LINK}>
             {citation?.href_label || 'Open the full page'}
-            <ExternalLink aria-hidden size={14} />
-          </Link>
+          </AppLink>
         )}
         {source && (
-          <Link href={source} target="_blank" rel="noopener noreferrer">
+          <AppLink href={source} external className={TEXT_LINK}>
             Open in source
-            <ExternalLink aria-hidden size={14} />
-          </Link>
+          </AppLink>
         )}
       </div>
     ) : undefined
@@ -63,7 +65,13 @@ export const CitationPanel = ({
       onOpenChange={(next) => {
         if (!next) pane.close()
       }}
-      title={citation?.title || claim.ref}
+      title={
+        citation && citation.status !== 'missing' && citation.title
+          ? citation.title
+          : claim.kind === 'table' || claim.kind === 'metric'
+            ? readableRef(claim.ref)
+            : claim.ref
+      }
       subtitle={citation?.eyebrow || undefined}
       closeLabel="Close"
       bar={

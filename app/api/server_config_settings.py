@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Literal, cast
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.api.server_config_layout import AREAS, CARDS, FIELDS, only_when
+from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
+from src.artifacts import search_preset
+
+logger = logging.getLogger(__name__)
 
 SettingKind = Literal["text", "integer", "number", "toggle", "select", "list", "map", "json", "secret", "readonly"]
 SettingSource = Literal["default", "changed", "config_file", "env"]
@@ -71,6 +76,7 @@ class SettingEntry(BaseModel):
     essential: int | None = None
     control: str | None = None
     option_labels: dict[str, list[str]] | None = None
+    unavailable_options: dict[str, str] | None = None
     tier: Literal["basic", "advanced"]
     kind: SettingKind
     options: list[str] | None = None
@@ -91,10 +97,16 @@ class SettingEntry(BaseModel):
     reset_source: Literal["default", "config_file"] = "default"
 
 
+class StoredConfigIssue(BaseModel):
+    path: list[str]
+    problem: Literal["unknown", "invalid"]
+
+
 class ServerConfigSettingsResponse(BaseModel):
     areas: list[SettingsArea]
     settings: list[SettingEntry]
     cards: list[SettingsCard]
+    stored_issues: list[StoredConfigIssue] = Field(default_factory=list)
 
 
 class ServerConfigUpdateResponse(BaseModel):
@@ -146,6 +158,102 @@ def _ai_provider_options(options: list[str]) -> list[str]:
     if not runtime_enabled():
         return options
     return [*options, *sorted(RUNTIME_ONLY_PROVIDERS - set(options))]
+
+
+_GROUP_LIST_SETTINGS = frozenset(
+    {
+        "session_telemetry.required_for_groups",
+        "corporate_memory_v2.knowledge_groups",
+        "people.hidden_groups",
+        "people.unlisted_groups",
+    }
+)
+
+
+def _group_option_labels() -> dict[str, list[str]]:
+    from app.auth.group_sources import group_labels
+    from app.auth.super_admin import is_super_admin_group
+    from src.repositories import user_groups_repo
+
+    rows = sorted(
+        (g for g in user_groups_repo().list_all() or [] if not is_super_admin_group(g)),
+        key=lambda g: group_labels.group_label(g).casefold(),
+    )
+    return {str(g["name"]): [group_labels.group_label(g), group_labels.directory_name(g) or ""] for g in rows}
+
+
+_PEOPLE_GROUP_SETTINGS = frozenset({"people.hidden_groups", "people.unlisted_groups"})
+
+
+def _with_stored_group_ids(labels: dict[str, list[str]], stored: object) -> dict[str, list[str]]:
+    from app.auth.group_sources import group_labels
+    from app.auth.super_admin import is_super_admin_group
+    from src.repositories import user_groups_repo
+
+    if not isinstance(stored, list):
+        return labels
+    out = dict(labels)
+    repo = user_groups_repo()
+    for entry in stored:
+        if not isinstance(entry, str) or entry in out:
+            continue
+        group = repo.get(entry)
+        if group and not is_super_admin_group(group):
+            out[entry] = [group_labels.group_label(group), group_labels.directory_name(group) or ""]
+    return out
+
+
+_TOOL_LIST_SETTINGS = frozenset({"mcp_edge_identity.tool_allowlist"})
+TOOL_GROUP_ADMIN = "Admin tools"
+TOOL_CHANGES_MARK = "Can change data"
+_TOOL_SUMMARY_MAX = 160
+
+
+def _tool_summary(text: object, changes: bool = False) -> str:
+    lines = str(text or "").split(" Full contract:", 1)[0].strip().splitlines()
+    sentence = re.split(r"(?<=[.!?])\s", lines[0].strip(), maxsplit=1)[0] if lines else ""
+    if len(sentence) > _TOOL_SUMMARY_MAX:
+        sentence = sentence[: _TOOL_SUMMARY_MAX - 1].rstrip() + "…"
+    if not changes:
+        return sentence
+    return f"{TOOL_CHANGES_MARK} · {sentence}" if sentence else TOOL_CHANGES_MARK
+
+
+def _tool_option_labels() -> dict[str, list[str]]:
+    from app.api import mcp_http
+    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, feature_hidden_tool_names
+    from app.api.mcp.tools_generator import passthrough_catalog
+    from src.mcp_catalog import own_display_name
+
+    try:
+        hidden = feature_hidden_tool_names()
+        labels: dict[str, list[str]] = {}
+        for tool in sorted(mcp_http.mcp._tool_manager.list_tools(), key=lambda t: t.name):
+            if tool.name in hidden:
+                continue
+            changes = not (tool.annotations and tool.annotations.read_only_hint)
+            admin = tool.name in ADMIN_TOOL_NAMES
+            labels[tool.name] = [
+                tool.name,
+                _tool_summary(tool.description, changes),
+                TOOL_GROUP_ADMIN if admin else "",
+                "admin" if admin else "agnes",
+            ]
+        catalog = passthrough_catalog(lambda name: name in labels)
+        for name, row in sorted(catalog.serveable.items()):
+            source_id = str(row.get("source_id") or "")
+            source = catalog.sources.get(source_id) or {}
+            source_name = own_display_name(source) or str(source.get("name") or source_id)
+            labels[name] = [
+                name,
+                _tool_summary(row.get("description"), bool(row.get("mutating"))),
+                source_name,
+                "connection",
+            ]
+        return labels
+    except Exception:
+        logger.warning("server config: could not list the MCP tools for the tool picker", exc_info=True)
+        return {}
 
 
 def _option_values(options: Any) -> list[str] | None:
@@ -216,6 +324,7 @@ def _load_static_config() -> dict:
 def build_settings_response() -> ServerConfigSettingsResponse:
     from app.api import admin
     from app.switches import SWITCHES
+    from src.overlay_merge import REVIEWED_MANIFESTS_PATH
 
     registry = _walk_registry(admin._known_fields_resolved())
     switches = {tuple(s.config_keys): s for s in SWITCHES if s.config_keys}
@@ -223,9 +332,13 @@ def build_settings_response() -> ServerConfigSettingsResponse:
     merged = admin._load_current_instance_yaml()
     overlay = admin._load_raw_overlay()
     static = _load_static_config()
+    stored_issues = admin._stored_config_issues(overlay)
+    invalid_paths = {tuple(issue.path) for issue in stored_issues if issue.problem == "invalid"}
     editable = set(admin._EDITABLE_SECTIONS)
 
     settings: list[SettingEntry] = []
+    group_option_labels: dict[str, list[str]] | None = None
+    tool_option_labels: dict[str, list[str]] | None = None
     for key, meta in FIELDS.items():
         if meta.get("hidden"):
             continue
@@ -237,6 +350,10 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         switch = None if wildcard else switches.get(tuple(parts))
         in_merged = _dig(merged, parts[:-1] if wildcard else parts)
         raw_value = in_merged
+        if key == "corporate_memory_v2.auto_audience_hints" and tuple(parts) in invalid_paths:
+            from app.instance_config import _memory_auto_audience_hints
+
+            raw_value = list(_memory_auto_audience_hints())
 
         options: list[str] | None = None
         default: Any = None
@@ -265,6 +382,10 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         if switch is not None:
             options = options or (list(switch.options) or None)
             default = switch.default if default is None else default
+            if switch.name == "scan_ocr":
+                from src.ingest.scan_ocr import scan_ocr_default
+
+                default = scan_ocr_default()
             entry = inventory.get(switch.name)
             if entry is not None:
                 if "value_label" in entry:
@@ -331,7 +452,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             default = None
 
         overridden = not wildcard and _dig(overlay, parts) is not _MISSING
-        in_static = _MISSING if wildcard else _dig(static, parts)
+        in_static = _MISSING if wildcard or tuple(parts) == REVIEWED_MANIFESTS_PATH else _dig(static, parts)
         reset_source: Literal["default", "config_file"] = "config_file" if in_static is not _MISSING else "default"
         reset_raw = in_static if in_static is not _MISSING else default
 
@@ -349,6 +470,26 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         danger_fields = admin._DANGER_FIELDS.get(section, ())
         needs_confirmation = section in admin._DANGER_SECTIONS or (bool(path) and path[0] in danger_fields)
 
+        option_labels = meta.get("option_labels")
+        if key in _GROUP_LIST_SETTINGS:
+            group_option_labels = group_option_labels or _group_option_labels()
+            option_labels = group_option_labels
+            if key in _PEOPLE_GROUP_SETTINGS:
+                option_labels = _with_stored_group_ids(option_labels, value)
+        if key in _TOOL_LIST_SETTINGS:
+            tool_option_labels = tool_option_labels if tool_option_labels is not None else _tool_option_labels()
+            option_labels = tool_option_labels or None
+        unavailable_options: dict[str, str] | None = None
+        if key == "search.embeddings.builtin_model":
+            search = merged.get("search")
+            if search_preset.in_use(search):
+                value = search_preset.CHOICE
+                set_here = _dig(overlay, ["search", "embeddings", "url"]) is not _MISSING
+                source = "changed" if set_here else "config_file"
+            if reason := search_preset.unavailable_reason(search):
+                if search_preset.still_applied(search):
+                    reason = search_preset.STILL_IN_USE
+                unavailable_options = {search_preset.CHOICE: reason}
         settings.append(
             SettingEntry(
                 key=key,
@@ -360,7 +501,8 @@ def build_settings_response() -> ServerConfigSettingsResponse:
                 group=meta["group"],
                 essential=meta.get("essential"),
                 control=meta.get("control"),
-                option_labels=meta.get("option_labels"),
+                option_labels=option_labels,
+                unavailable_options=unavailable_options,
                 tier=cast(Literal["basic", "advanced"], meta["tier"]),
                 kind=kind,
                 options=options,
@@ -392,9 +534,12 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             else f"/admin/server-config/{card['area']}#card-{card['card_id']}",
         )
         for card in CARDS
+        if card_shown(card["card_id"])
     ]
     areas = [SettingsArea(**area) for area in AREAS]
-    return ServerConfigSettingsResponse(areas=areas, settings=_operator_groups_last(settings), cards=cards)
+    return ServerConfigSettingsResponse(
+        areas=areas, settings=_operator_groups_last(settings), cards=cards, stored_issues=stored_issues
+    )
 
 
 def _operator_groups_last(settings: list[SettingEntry]) -> list[SettingEntry]:

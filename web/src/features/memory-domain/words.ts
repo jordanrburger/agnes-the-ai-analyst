@@ -7,7 +7,7 @@ export const KEEP_LOCAL = 'Keep a local copy'
 export const itemsCount = (n: number): string => pluralize(n, 'item')
 
 export const askPrompt = (domain: MemoryDomain): string =>
-  `Tell me what you know about ${domain.name ?? domain.slug} from our corporate memory.`
+  `Tell me what you know about ${domain.name ?? domain.slug} from our company memory.`
 
 export const availability = (
   domain: MemoryDomain,

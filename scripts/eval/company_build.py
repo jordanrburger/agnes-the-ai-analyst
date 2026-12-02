@@ -5,9 +5,9 @@ import json
 import os
 import re
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -20,17 +20,23 @@ from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.bench_memory.env import default_base_url
 from scripts.eval.corpus_gen import EVERYONE, load_company, load_jsonl
-from scripts.eval.extraction_score import score_extraction, score_markdown
+from scripts.eval.extraction_score import case_completeness, saved_ids, score_extraction, score_markdown
 from scripts.eval.lock import Lock, LockMismatch, load_lock, tree_digest, verify_lock, write_lock
 from src.corporate_memory.check_expect import normalise_text
 from src.llm_pricing import call_cost_usd
 
 BUILD_KEY = "build"
+ONTOLOGY_KEY = "ontology"
+TABLE_RELATIONSHIPS_KEY = "extraction_table_relationships"
+TABLE_ROW_EDGES_KEY = "extraction_table_row_edges"
+TABLE_REASK_KEY = "extraction_table_reask"
+CANONICAL_ID_PREFIX_KEY = "extraction_canonical_id_prefix"
 BUILD_DIR = "saved_build"
 ONTOLOGY_FILE = "ontology.yaml"
 EXTRACTED_FILE = "extracted.jsonl"
 MANIFEST_FILE = "manifest.json"
 PROVIDER_SCRIPTED = "scripted"
+LOAD_REPORT_FILE = "graph_load.json"
 PROVIDERS = ("anthropic", "vertex", PROVIDER_SCRIPTED)
 COLLECTION_PREFIX = "Outfitters documents"
 SKILL_FILE = Path(__file__).resolve().parents[2] / ".claude" / "skills" / "ontology-building" / "SKILL.md"
@@ -357,6 +363,66 @@ def build_settings(lock: Lock) -> tuple[str, str, dict[str, float]]:
     return str(lock.raw["extraction_model"]), str(lock.raw["ontology_model"]), estimate
 
 
+def _lock_flag(lock: Lock, key: str) -> bool:
+    value = lock.raw.get(key, False)
+    if not isinstance(value, bool):
+        raise LockMismatch(f"{lock.path.name}: {key} must be true or false")
+    return value
+
+
+def table_relationships(lock: Lock) -> bool:
+    return _lock_flag(lock, TABLE_RELATIONSHIPS_KEY)
+
+
+def table_row_edges(lock: Lock) -> bool:
+    return _lock_flag(lock, TABLE_ROW_EDGES_KEY)
+
+
+def table_reask(lock: Lock) -> bool:
+    return _lock_flag(lock, TABLE_REASK_KEY)
+
+
+def build_reask(models: Sequence[Mapping[str, Any]], enabled: bool) -> Any:
+    from connectors.sharepoint.facts_table_reask import ReaskBudget, TableReask, table_shape
+
+    return TableReask(shape=table_shape(models), budget=ReaskBudget()) if enabled else None
+
+
+def canonical_id_prefix(lock: Lock) -> bool:
+    return _lock_flag(lock, CANONICAL_ID_PREFIX_KEY)
+
+
+def ontology_gate(result: Any, vocabulary: tuple[set[str], set[str]], canonical_ids: bool) -> tuple[int, int]:
+    from connectors.sharepoint.facts_ontology import canonicalise_id_prefixes, drop_off_ontology
+
+    canonicalised = canonicalise_id_prefixes(result, vocabulary[0]) if canonical_ids else 0
+    return canonicalised, drop_off_ontology(result, vocabulary)
+
+
+def extraction_system_prompt(prompt_text: str, ontology_text: str, relationships: bool, row_edges: bool = False) -> str:
+    from connectors.sharepoint.facts_extraction import build_system_prompt
+
+    if row_edges:
+        system = build_system_prompt(
+            prompt_text, ontology_text, table_relationships=relationships, table_row_edges=True
+        )
+        if system == build_system_prompt(prompt_text, ontology_text, table_relationships=relationships):
+            raise BuildRefused(f"the lock pins {TABLE_ROW_EDGES_KEY}, and turning it on leaves the prompt unchanged")
+        return system
+    if not relationships:
+        return build_system_prompt(prompt_text, ontology_text)
+    try:
+        system = build_system_prompt(prompt_text, ontology_text, table_relationships=True)
+    except TypeError as exc:
+        raise BuildRefused(
+            f"the lock pins {TABLE_RELATIONSHIPS_KEY}, and this checkout's build_system_prompt has no "
+            "table_relationships argument"
+        ) from exc
+    if system == build_system_prompt(prompt_text, ontology_text):
+        raise BuildRefused(f"the lock pins {TABLE_RELATIONSHIPS_KEY}, and turning it on leaves the prompt unchanged")
+    return system
+
+
 def table_part_limits(lock: Lock) -> tuple[int, int] | None:
     parts = lock.raw.get("extraction_table_parts")
     if parts is None:
@@ -369,7 +435,7 @@ def table_part_limits(lock: Lock) -> tuple[int, int] | None:
     return rows, chars
 
 
-def document_work(document: Document, limits: tuple[int, int] | None) -> Any:
+def document_work(document: Document, limits: tuple[int, int] | None, reask: Any = None) -> Any:
     from connectors.sharepoint.facts_extraction import _Work, build_user_message
     from connectors.sharepoint.facts_table_parts import with_table_parts
 
@@ -386,11 +452,24 @@ def document_work(document: Document, limits: tuple[int, int] | None) -> Any:
         user_message=build_user_message(metadata, document.text),
         sent_chars=len(document.text),
     )
-    return with_table_parts(work, text=document.text, metadata=metadata, limits=limits)
+    return with_table_parts(work, text=document.text, metadata=metadata, limits=limits, reask=reask)
 
 
-def document_calls(documents: Iterable[Document], limits: tuple[int, int] | None) -> int:
-    return sum(max(1, len(document_work(d, limits).parts or ())) for d in documents)
+def reask_call_bound(enabled: bool) -> int:
+    from connectors.sharepoint.facts_table_reask import DEFAULT_MAX_PER_RUN
+
+    return DEFAULT_MAX_PER_RUN if enabled else 0
+
+
+def document_call_bound(work: Any, reask: Any = None) -> int:
+    calls = max(1, len(work.parts or ()))
+    if reask is not None and work.parts:
+        calls += min(len(work.parts), reask.budget.max_per_document)
+    return calls
+
+
+def document_calls(documents: Iterable[Document], limits: tuple[int, int] | None, reask: Any = None) -> int:
+    return sum(document_call_bound(document_work(d, limits, reask), reask) for d in documents)
 
 
 def reserve_calls(budget: Budget, kind: str, calls: int) -> float:
@@ -719,12 +798,37 @@ def graph_problems(
     fixture: Fixture,
     read_type_map: Callable[[str], httpx.Response],
     askers: Iterable[str],
+    *,
+    merged_away: Mapping[str, int] | None = None,
+    read_all: Callable[[], Mapping[str, Any]] | None = None,
+    attached: int = 0,
 ) -> list[str]:
     audience_of = {d.id: d.audience for d in fixture.documents}
     total = expected_counts(build.extracted, audience_of, None)
     if not total:
         return ["the saved build holds no nodes"]
     problems: list[str] = []
+    if merged_away is not None:
+        if read_all is None:
+            raise ValueError("merged_away needs read_all")
+        seen_all = {str(t["type"]): int(t["count"]) for t in read_all().get("types") or []}
+        for name in sorted(set(total) | set(seen_all) | set(merged_away)):
+            left = total.get(name, 0) - merged_away.get(name, 0)
+            held = seen_all.get(name, 0)
+            if held > left or (not attached and held != left):
+                problems.append(
+                    f"the whole graph has {held} of type {name}; the saved build says "
+                    f"{total.get(name, 0)}, less {merged_away.get(name, 0)} the resolver merged away, is {left}"
+                )
+        if attached:
+            most = sum(total.values()) - sum(merged_away.values())
+            least = most - attached
+            if not least <= sum(seen_all.values()) <= most:
+                problems.append(
+                    f"the whole graph has {sum(seen_all.values())} nodes; the saved build says {sum(total.values())}, "
+                    f"less {sum(merged_away.values())} merged away and up to {attached} names joined as written, "
+                    f"is {least} to {most}"
+                )
     for email in sorted(set(askers)):
         response = read_type_map(email)
         if response.status_code == 404:
@@ -737,6 +841,8 @@ def graph_problems(
         if not wanted:
             problems.append(f"{email} can read no document that has facts in the saved build")
         for name in sorted(set(wanted) | set(seen)):
+            if merged_away is not None and seen.get(name, 0) <= wanted.get(name, 0):
+                continue
             if seen.get(name, 0) != wanted.get(name, 0):
                 problems.append(
                     f"{email} sees {seen.get(name, 0)} of type {name}, the saved build says {wanted.get(name, 0)}"
@@ -744,13 +850,14 @@ def graph_problems(
     return problems
 
 
-def identity_problems(build: SavedBuild, fixture: Fixture, driver: Any) -> list[str]:
+def identity_problems(build: SavedBuild, fixture: Fixture, driver: Any, *, merged: bool = False) -> list[str]:
     audience_of = {d.id: d.audience for d in fixture.documents}
     problems: list[str] = []
     type_map = driver.call("GET", "/api/graph/type-map")
     seen_edges = {str(t["type"]): int(t["count"]) for t in type_map.get("edge_types") or []}
     wanted_edges = expected_edge_counts(build.extracted)
-    if seen_edges != wanted_edges:
+    over = any(seen_edges.get(name, 0) > wanted_edges.get(name, 0) for name in set(seen_edges) | set(wanted_edges))
+    if (over or not merged) and seen_edges != wanted_edges:
         problems.append(f"the stack's edge types are {seen_edges}, the saved build says {wanted_edges}")
     claimed = expected_ids(build.extracted, audience_of, None)
     for name, named in sorted(expected_ids(build.extracted, audience_of, None, endpoints_need_a_claim=False).items()):
@@ -795,7 +902,16 @@ def require_built_graph(
         ) as client:
             return client.get("/api/graph/type-map", headers={"Authorization": f"Bearer {tokens[email]}"})
 
-    problems = graph_problems(build, fixture, read_type_map, askers)
+    merged_away, attached = loaded_resolution(driver, build, fixture)
+    problems = graph_problems(
+        build,
+        fixture,
+        read_type_map,
+        askers,
+        merged_away=merged_away,
+        read_all=lambda: driver.call("GET", "/api/graph/type-map"),
+        attached=attached,
+    )
     if problems:
         raise BuildRefused("the stack's graph does not match the saved build: " + "; ".join(problems))
     unscoped = unscoped_collections(driver, lock, fixture)
@@ -804,18 +920,108 @@ def require_built_graph(
             f"the eval agent {lock.raw['eval_agent']!r} is not scoped to {', '.join(unscoped)}, so it would read "
             "nothing from the graph; run load-build, and delete the graph arm agents if they predate it"
         )
-    problems = identity_problems(build, fixture, driver)
+    problems = identity_problems(build, fixture, driver, merged=merged_away is not None)
     if problems:
         raise BuildRefused("the stack's graph is not the saved build: " + "; ".join(problems))
     return build
 
 
+def loaded_resolution(driver: Driver, build: SavedBuild, fixture: Fixture) -> tuple[dict[str, int] | None, int]:
+    audience_of = {d.id: d.audience for d in fixture.documents}
+    total = sum(expected_counts(build.extracted, audience_of, None).values())
+    live = graph_counts(driver)
+    seen = sum(live["types"].values())
+    if not seen or seen >= total:
+        return None, 0
+    instance_dir = getattr(driver, "instance_dir", None)
+    path = Path(instance_dir) / LOAD_REPORT_FILE if instance_dir is not None else None
+    if path is None or not path.exists():
+        raise BuildRefused(
+            f"the graph holds {seen} nodes, the saved build {total}, and no load-build report on this stack accounts "
+            "for the difference; load the build onto a fresh stack with run_eval load-build"
+        )
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if report.get("build") != build_digest(build):
+        raise BuildRefused(f"{path} is the load report of another build; load this build onto a fresh stack")
+    if report.get("graph") != live:
+        raise BuildRefused(
+            f"the graph changed since load-build verified it: {path} records {report.get('graph')}, "
+            f"the stack now holds {live}"
+        )
+    return {str(k): int(v) for k, v in (report.get("merged_away") or {}).items()}, int(report.get("attached") or 0)
+
+
+def graph_counts(driver: Any) -> dict[str, dict[str, int]]:
+    type_map = driver.call("GET", "/api/graph/type-map")
+    return {key: {str(t["type"]): int(t["count"]) for t in type_map.get(key) or []} for key in ("types", "edge_types")}
+
+
+def build_digest(build: SavedBuild) -> str:
+    digest = hashlib.sha256()
+    for row in build.extracted:
+        digest.update(json.dumps(row, sort_keys=True).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def record_load(driver: Any, build: SavedBuild, merged_away: Mapping[str, int] | None, attached: int) -> None:
+    instance_dir = getattr(driver, "instance_dir", None)
+    if instance_dir is None:
+        return
+    report = {
+        "build": build_digest(build),
+        "ontology_sha256": hashlib.sha256(build.ontology_text.encode("utf-8")).hexdigest(),
+        "merged_away": dict(merged_away or {}),
+        "attached": attached,
+        "graph": graph_counts(driver),
+    }
+    (Path(instance_dir) / LOAD_REPORT_FILE).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+
+
+IDENTITY_ROLES = {"true": True, "alias": "alias", "person_name": "person_name"}
+
+
+def parse_identity(flags: Iterable[str]) -> dict[tuple[str, str], Any]:
+    out: dict[tuple[str, str], Any] = {}
+    for flag in flags:
+        target, _, role = flag.partition("=")
+        type_, _, attr = target.partition(".")
+        if not type_ or not attr or role not in IDENTITY_ROLES:
+            raise BuildRefused(f"--identity expects type.attr=true|alias|person_name, got {flag!r}")
+        out[(type_, attr)] = IDENTITY_ROLES[role]
+    return out
+
+
+def with_identity(ontology_text: str, identity: Mapping[tuple[str, str], Any]) -> str:
+    if not identity:
+        return ontology_text
+    ontology = yaml.safe_load(ontology_text)
+    for (type_, attr), role in identity.items():
+        attrs = ((ontology.get("node_types") or {}).get(type_) or {}).get("attrs") or {}
+        if attr not in attrs:
+            raise BuildRefused(f"the build's ontology has no attribute {type_}.{attr} to mark with identity")
+        attrs[attr] = {**(attrs[attr] or {}), "identity": role}
+    return yaml.safe_dump(ontology, sort_keys=False, allow_unicode=True)
+
+
 def load_build(
-    driver: Driver, lock: Lock, *, log: Callable[[str], None] = print, source_status: bool = False
+    driver: Driver,
+    lock: Lock,
+    *,
+    identity: Mapping[tuple[str, str], Any] | None = None,
+    log: Callable[[str], None] = print,
+    source_status: bool = False,
 ) -> dict[str, Any]:
     verify_lock(lock)
     build = pinned_build(lock)
     fixture = load_fixture(lock)
+    if identity:
+        build = SavedBuild(
+            ontology=build.ontology,
+            ontology_text=with_identity(build.ontology_text, identity),
+            extracted=build.extracted,
+            manifest=build.manifest,
+        )
+        log(f"load-build: identity {', '.join(f'{t}.{a}={r}' for (t, a), r in sorted(identity.items()))}")
     return load_saved(driver, fixture, build, lock, log=log, source_status=source_status)
 
 
@@ -838,6 +1044,44 @@ def load_saved(
     return ingest_and_verify(driver, fixture, build, collections, log=log, source_status=source_status)
 
 
+@dataclass
+class Ingest:
+    written: int = 0
+    rejected: list[dict[str, Any]] = field(default_factory=list)
+    pruned: int = 0
+    pruned_rejections: list[dict[str, Any]] = field(default_factory=list)
+    resolution: dict[str, Counter[str]] = field(default_factory=lambda: defaultdict(Counter))
+
+
+def ingest_rows(
+    driver: Driver,
+    fixture: Fixture,
+    rows: Sequence[dict[str, Any]],
+    collections: Mapping[str, str],
+    *,
+    prune: bool = False,
+    source_status: bool = False,
+) -> Ingest:
+    documents = {d.id: d for d in fixture.documents}
+    ingest = Ingest()
+    for row in rows:
+        document = documents[str(row["doc_id"])]
+        report = ingest_document(driver, document, row, collections, source_status=source_status)
+        rejected = list(report.get("claims_rejected") or [])
+        if rejected and prune:
+            ingest.pruned_rejections += [
+                {"doc_id": row["doc_id"], "reason": r.get("reason"), "row": r.get("row")} for r in rejected
+            ]
+            ingest.pruned += prune_rejected(row, rejected)
+            add_resolution(ingest.resolution, report)
+            report = ingest_document(driver, document, row, collections, source_status=source_status)
+            rejected = list(report.get("claims_rejected") or [])
+        ingest.written += int(report.get("claims_written") or 0)
+        ingest.rejected += [dict(r) | {"doc_id": row["doc_id"]} for r in rejected]
+        add_resolution(ingest.resolution, report)
+    return ingest
+
+
 def ingest_and_verify(
     driver: Driver,
     fixture: Fixture,
@@ -847,13 +1091,24 @@ def ingest_and_verify(
     log: Callable[[str], None] = print,
     source_status: bool = False,
 ) -> dict[str, Any]:
-    documents = {d.id: d for d in fixture.documents}
-    written = 0
-    rejected: list[dict[str, Any]] = []
-    for row in build.extracted:
-        report = ingest_document(driver, documents[str(row["doc_id"])], row, collections, source_status=source_status)
-        written += int(report.get("claims_written") or 0)
-        rejected += [dict(r) | {"doc_id": row["doc_id"]} for r in report.get("claims_rejected") or []]
+    ingest = ingest_rows(driver, fixture, build.extracted, collections, source_status=source_status)
+    return verify_ingest(driver, fixture, build, ingest, log=log)
+
+
+def verify_ingest(
+    driver: Driver,
+    fixture: Fixture,
+    build: SavedBuild,
+    ingest: Ingest,
+    *,
+    log: Callable[[str], None] = print,
+) -> dict[str, Any]:
+    written = ingest.written
+    rejected = ingest.rejected
+    resolution = ingest.resolution
+    resolved = {key: dict(sorted(counts.items())) for key, counts in sorted(resolution.items())}
+    if resolved:
+        log(f"build: resolution {json.dumps(resolved, sort_keys=True)}")
     if rejected:
         raise BuildFailed(f"the stack rejected {len(rejected)} claims of the saved build: {rejected[:5]}")
     people = driver.people()
@@ -866,11 +1121,78 @@ def ingest_and_verify(
         )
 
     askers = [u["email"] for u in load_company()["users"]]
-    problems = graph_problems(build, fixture, read_type_map, askers) or identity_problems(build, fixture, driver)
+    merged = sum(resolution["merged"].values())
+    attached = sum(resolution["attached"].values()) - resolution["counts"].get("attaches_dropped", 0)
+    merged_away = resolver_merged_away(driver, merged) if merged else ({} if attached else None)
+    problems = graph_problems(
+        build,
+        fixture,
+        read_type_map,
+        askers,
+        merged_away=merged_away,
+        read_all=lambda: driver.call("GET", "/api/graph/type-map"),
+        attached=attached,
+    ) or identity_problems(build, fixture, driver, merged=bool(merged or attached))
     if problems:
         raise BuildFailed("the loaded graph does not match the saved build: " + "; ".join(problems))
+    record_load(driver, build, merged_away, attached)
     log(f"build: loaded {written} claims from {len(build.extracted)} documents; all {len(askers)} askers match")
-    return {"claims_written": written, "documents": len(build.extracted), "askers_checked": len(askers)}
+    return {
+        "claims_written": written,
+        "documents": len(build.extracted),
+        "askers_checked": len(askers),
+        "resolution": resolved,
+    }
+
+
+def resolver_merged_away(driver: Driver, merged: int) -> dict[str, int]:
+    by_type: Counter[str] = Counter()
+    cursor: str | None = None
+    while True:
+        params: dict[str, str | int] = {"limit": 200, **({"cursor": cursor} if cursor else {})}
+        response = httpx.get(
+            f"{driver.admin.base_url}/api/admin/graph/merges",
+            params=params,
+            headers={"Authorization": f"Bearer {driver.admin.token}"},
+            timeout=60.0,
+        )
+        if response.status_code == 404:
+            raise BuildFailed(
+                f"the resolver merged {merged} nodes while loading, and the merge log is off; turn on "
+                "graph_merge_tools so load-build can account for each merge by type"
+            )
+        response.raise_for_status()
+        page = response.json()
+        for entry in page.get("data") or []:
+            if (
+                entry.get("kind") == "merge"
+                and str(entry.get("applied_by") or "").startswith(RESOLVER_ACTOR)
+                and not entry.get("undone_at")
+            ):
+                by_type[str(entry["type"])] += 1
+        cursor = page.get("next_cursor")
+        if not page.get("has_more") or not cursor:
+            break
+    if sum(by_type.values()) != merged:
+        raise BuildFailed(
+            f"the ingest reports {merged} resolver merges, the merge log holds {sum(by_type.values())}: {dict(by_type)}"
+        )
+    return dict(sorted(by_type.items()))
+
+
+def add_resolution(totals: dict[str, Counter[str]], report: Mapping[str, Any]) -> None:
+    found = report.get("resolution") or {}
+    for key in ("attached", "not_attached", "merged"):
+        totals[key].update({str(k): int(v) for k, v in (found.get(key) or {}).items()})
+    for key in ("merges_refused", "merges_over_cap", "attaches_dropped", "proposed"):
+        if found.get(key):
+            totals["counts"][key] += int(found[key])
+    for item in report.get("review_items") or []:
+        if item.get("type") == "possible_duplicate_of":
+            totals["review_reasons"][str(item.get("reason") or "unknown")] += 1
+
+
+RESOLVER_ACTOR = "system:graph-resolver"
 
 
 def _checkpoint(
@@ -880,8 +1202,13 @@ def _checkpoint(
     provider: str,
     document: Document,
     limits: tuple[int, int] | None = None,
+    *,
+    reask: bool = False,
+    canonical_ids: bool = False,
 ) -> Path:
     parts = "" if limits is None else f"\ntable_parts={limits[0]},{limits[1]}"
+    parts += "\ntable_reask=on" if reask else ""
+    parts += "\ncanonical_id_prefix=on" if canonical_ids else ""
     key = hashlib.sha256(f"{system_prompt}\n{model}\n{provider}{parts}".encode()).hexdigest()[:16]
     return cache_dir / "build" / key / f"{document.id}-{document.sha256[:12]}.json"
 
@@ -889,6 +1216,14 @@ def _checkpoint(
 def _ontology_cost_file(cache_dir: Path, ontology_text: str) -> Path:
     key = hashlib.sha256(ontology_text.encode()).hexdigest()[:16]
     return cache_dir / "build" / f"ontology-{key}.json"
+
+
+def pinned_ontology_text(lock: Lock) -> str | None:
+    if ONTOLOGY_KEY not in (lock.raw.get("files") or {}):
+        return None
+    text = lock.file(ONTOLOGY_KEY).read_text(encoding="utf-8")
+    parse_ontology(text)
+    return text
 
 
 def author_ontology(
@@ -901,8 +1236,17 @@ def author_ontology(
     provider: str,
     *,
     log: Callable[[str], None],
+    pinned: str | None = None,
 ) -> str:
     path = out / ONTOLOGY_FILE
+    if pinned is not None:
+        if path.exists() and path.read_text(encoding="utf-8") != pinned:
+            raise BuildRefused(f"{path} differs from the ontology the lock pins; delete it to build again")
+        log("build: using the ontology the lock pins; no ontology call")
+        out.mkdir(parents=True, exist_ok=True)
+        path.write_text(pinned, encoding="utf-8")
+        budget.settle("ontology", 0.0, 0.0)
+        return pinned
     if path.exists():
         log(f"build: reusing the ontology already at {path}")
         text = path.read_text(encoding="utf-8")
@@ -944,6 +1288,32 @@ def author_ontology(
     return text
 
 
+def part_replies(calls: Sequence[Mapping[str, Any]], replies: Sequence[str]) -> list[dict[str, Any]]:
+    seen: Counter[Any] = Counter()
+    out: list[dict[str, Any]] = []
+    for call, reply in zip(calls, replies):
+        part = call.get("part")
+        seen[part] += 1
+        out.append({"part": part, "attempt": seen[part], "reply": reply})
+    return out
+
+
+def empty_parts(work: Any) -> list[int]:
+    return [p.part.position for p in work.parts or () if p.part and getattr(p.part, "empty", False)]
+
+
+def reasked_parts(work: Any) -> tuple[int, int]:
+    parts = [p.part for p in work.parts or () if p.part]
+    return sum(1 for p in parts if getattr(p, "reasked", False)), sum(
+        1 for p in parts if getattr(p, "reask_capped", False)
+    )
+
+
+def parts_asked_again(calls: Sequence[Mapping[str, Any]]) -> int:
+    counts = Counter(call.get("part") for call in calls if call.get("part"))
+    return sum(1 for n in counts.values() if n > 1)
+
+
 def extract_all(
     fixture: Fixture,
     models: list[dict[str, Any]],
@@ -954,16 +1324,21 @@ def extract_all(
     provider: str,
     *,
     limits: tuple[int, int] | None = None,
+    relationships: bool = False,
+    row_edges: bool = False,
+    reask: bool = False,
+    canonical_ids: bool = False,
     log: Callable[[str], None],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    from connectors.sharepoint.facts_extraction import _Extractor, build_system_prompt, extract_one
-    from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology
+    from connectors.sharepoint.facts_extraction import _Extractor, extract_one
+    from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
     from connectors.sharepoint.facts_prompt import PROMPT_VERSION, prompt_fingerprint, resolve_extraction_prompt
 
     prompt_text, origin = resolve_extraction_prompt()
     if origin != "builtin":
         raise BuildRefused(f"the extraction prompt in force is the {origin} one; a build uses the product default")
-    system = build_system_prompt(prompt_text, render_ontology(models))
+    system = extraction_system_prompt(prompt_text, render_ontology(models), relationships, row_edges)
+    table_reask = build_reask(models, reask)
     vocabulary = ontology_vocabulary(models)
     extractor = _Extractor(system_prompt=system, model=model, client=GuardedClient(client, require_streams=True))
     extracted: list[dict[str, Any]] = []
@@ -975,21 +1350,32 @@ def extract_all(
         "truncated_replies": 0,
         "documents_in_parts": 0,
         "table_parts": 0,
+        "table_parts_asked_again": 0,
+        "table_parts_empty": 0,
+        "table_parts_reasked": 0,
+        "table_reasks_capped": 0,
     }
+    if canonical_ids:
+        totals["ids_canonicalised"] = 0
     truncated_documents: list[str] = []
     for index, document in enumerate(fixture.documents, 1):
-        checkpoint = _checkpoint(cache_dir, system, model, provider, document, limits)
+        checkpoint = _checkpoint(
+            cache_dir, system, model, provider, document, limits, reask=reask, canonical_ids=canonical_ids
+        )
         if checkpoint.exists():
             saved = json.loads(checkpoint.read_text(encoding="utf-8"))
             budget.settle("extract", 0.0, float(saved.get("cost_usd") or 0.0))
         else:
-            work = document_work(document, limits)
-            estimate = reserve_calls(budget, "extract", max(1, len(work.parts or ())))
+            from scripts.eval.extraction_sample import RecordingExtractor
+
+            work = document_work(document, limits, table_reask)
+            estimate = reserve_calls(budget, "extract", document_call_bound(work, table_reask))
             before = extractor.usage_snapshot()
             truncated_before = extractor.truncated_replies
+            recorder = RecordingExtractor(extractor)
             cost = estimate
             try:
-                result = extract_one(extractor, work)
+                result = extract_one(recorder, work)
             finally:
                 after = extractor.usage_snapshot()
                 cost = call_cost_usd(
@@ -1000,7 +1386,7 @@ def extract_all(
                     cache_creation_tokens=after["cache_creation_input_tokens"] - before["cache_creation_input_tokens"],
                 )
                 budget.settle("extract", estimate, cost)
-            off_ontology = drop_off_ontology(result, vocabulary)
+            canonicalised, off_ontology = ontology_gate(result, vocabulary, canonical_ids)
             saved = {
                 "doc_id": document.id,
                 "nodes": result.nodes,
@@ -1013,14 +1399,20 @@ def extract_all(
                     "truncated_replies": extractor.truncated_replies - truncated_before,
                     "documents_in_parts": int(bool(work.parts)),
                     "table_parts": len(work.parts or ()),
+                    "table_parts_asked_again": parts_asked_again(recorder.calls),
+                    "table_parts_empty": len(empty_parts(work)),
+                    **dict(zip(("table_parts_reasked", "table_reasks_capped"), reasked_parts(work))),
+                    **({"ids_canonicalised": canonicalised} if canonical_ids else {}),
                 },
+                "empty_parts": empty_parts(work),
                 "usage": {k: after[k] - before[k] for k in after},
                 "cost_usd": cost,
+                "replies": part_replies(recorder.calls, recorder.replies),
             }
             checkpoint.parent.mkdir(parents=True, exist_ok=True)
             checkpoint.write_text(json.dumps(saved, sort_keys=True), encoding="utf-8")
         for key, value in saved["counts"].items():
-            totals[key] += int(value)
+            totals[key] = totals.get(key, 0) + int(value)
         if saved["counts"].get("truncated_replies"):
             truncated_documents.append(document.id)
         extracted.append({"doc_id": saved["doc_id"], "nodes": saved["nodes"], "edges": saved["edges"]})
@@ -1035,6 +1427,10 @@ def extract_all(
         "extraction_prompt_version": PROMPT_VERSION,
         "extraction_prompt_fingerprint": prompt_fingerprint(system),
         "extraction_table_parts": None if limits is None else {"max_rows": limits[0], "max_chars": limits[1]},
+        TABLE_RELATIONSHIPS_KEY: relationships,
+        **({TABLE_ROW_EDGES_KEY: True} if row_edges else {}),
+        **({TABLE_REASK_KEY: True} if reask else {}),
+        **({CANONICAL_ID_PREFIX_KEY: True} if canonical_ids else {}),
     }
     log(f"build: truncated_replies={totals['truncated_replies']} in {len(truncated_documents)} documents")
     return extracted, summary
@@ -1057,18 +1453,24 @@ def build_company(
     train = ontology_documents(fixture)
     scripted = request.provider == PROVIDER_SCRIPTED
     system, user = ontology_prompt(train, fixture.question_shapes)
-    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT
+    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT, prompt_fingerprint
 
+    relationships = table_relationships(lock)
+    row_edges, reask = table_row_edges(lock), table_reask(lock)
+    rules = extraction_system_prompt(DEFAULT_EXTRACTION_PROMPT, "", relationships, row_edges)
     longest = max(len(d.text) for d in fixture.documents)
-    per_document = document_estimate(len(DEFAULT_EXTRACTION_PROMPT) * 2, longest, extraction_model, estimate)
-    ontology_cost = ontology_estimate(system, user, ontology_model, estimate)
-    calls = document_calls(fixture.documents, table_part_limits(lock))
+    per_document = document_estimate(len(rules) * 2, longest, extraction_model, estimate)
+    pinned_ontology = pinned_ontology_text(lock)
+    ontology_cost = 0.0 if pinned_ontology is not None else ontology_estimate(system, user, ontology_model, estimate)
+    calls = document_calls(fixture.documents, table_part_limits(lock)) + reask_call_bound(reask)
     total = round(per_document * calls + ontology_cost, 2)
     key = f"${request.api_key_env}" if request.provider == "anthropic" else request.provider
     log(
         f"build-company: command=`{request.command}` documents={len(fixture.documents)} "
         f"ontology_input={len(train)} training documents provider={request.provider} key={key} "
-        f"extraction_model={extraction_model} ontology_model={ontology_model} est=${total:.2f} cap=${request.max_usd:.2f}"
+        f"extraction_model={extraction_model} ontology_model={ontology_model} est=${total:.2f} cap=${request.max_usd:.2f} "
+        f"table_relationships={'on' if relationships else 'off'} table_row_edges={'on' if row_edges else 'off'} "
+        f"table_reask={'on' if reask else 'off'} rules_fingerprint={prompt_fingerprint(rules)}"
     )
     if request.plan_only:
         return {
@@ -1081,6 +1483,10 @@ def build_company(
             "over_cap": total > request.max_usd and not scripted,
             "ontology_estimate_usd": ontology_cost,
             "per_document_estimate_usd": per_document,
+            TABLE_RELATIONSHIPS_KEY: relationships,
+            TABLE_ROW_EDGES_KEY: row_edges,
+            TABLE_REASK_KEY: reask,
+            "rules_fingerprint": prompt_fingerprint(rules),
         }
     if total > request.max_usd and not scripted:
         raise BuildRefused(f"the estimate ${total:.2f} is over the cap ${request.max_usd:.2f}; raise --max-usd")
@@ -1103,7 +1509,15 @@ def build_company(
     await_indexed(driver, fixture, collections)
 
     ontology_text = author_ontology(
-        out, fixture, ontology_client, ontology_call_model, budget, request.cache_dir, request.provider, log=log
+        out,
+        fixture,
+        ontology_client,
+        ontology_call_model,
+        budget,
+        request.cache_dir,
+        request.provider,
+        log=log,
+        pinned=pinned_ontology,
     )
     leaks = heldout_leaks(ontology_text, fixture)
     if leaks:
@@ -1120,21 +1534,14 @@ def build_company(
         request.cache_dir,
         request.provider,
         limits=table_part_limits(lock),
+        relationships=relationships,
+        row_edges=row_edges,
+        reask=reask,
+        canonical_ids=canonical_id_prefix(lock),
         log=log,
     )
 
-    documents = {d.id: d for d in fixture.documents}
-    pruned = 0
-    written = 0
-    rejections: list[dict[str, Any]] = []
-    for row in extracted:
-        report = ingest_document(driver, documents[str(row["doc_id"])], row, collections)
-        rejected = list(report.get("claims_rejected") or [])
-        if rejected:
-            rejections += [{"doc_id": row["doc_id"], "reason": r.get("reason"), "row": r.get("row")} for r in rejected]
-            pruned += prune_rejected(row, rejected)
-            report = ingest_document(driver, documents[str(row["doc_id"])], row, collections)
-        written += int(report.get("claims_written") or 0)
+    ingest = ingest_rows(driver, fixture, extracted, collections, prune=True)
     usage_cost = round(budget.spent(), 4)
     manifest = {
         **summary,
@@ -1143,9 +1550,9 @@ def build_company(
         "ontology_model": ontology_model,
         "lock_version": lock.raw.get("version"),
         "documents": len(fixture.documents),
-        "claims_written": written,
-        "claims_pruned_after_rejection": pruned,
-        "rejections": rejections,
+        "claims_written": ingest.written,
+        "claims_pruned_after_rejection": ingest.pruned,
+        "rejections": ingest.pruned_rejections,
         "cost_usd": usage_cost,
         "ontology_provenance": {
             "input_documents": [d.id for d in train],
@@ -1156,7 +1563,7 @@ def build_company(
     }
     write_build(out, ontology_text, extracted, manifest)
     build = read_build(out)
-    outcome = ingest_and_verify(driver, fixture, build, collections, log=log)
+    outcome = verify_ingest(driver, fixture, build, ingest, log=log)
     log(f"build: saved to {out}; cost ${usage_cost:.2f}")
     return manifest | {"verified": outcome, "out": str(out), "tree_sha256": tree_digest(out)}
 
@@ -1173,10 +1580,40 @@ def pin_build(lock_path: Path, build: Path, *, version: str) -> Lock:
     return write_lock(spec, lock_path)
 
 
-def score_build(lock: Lock) -> dict[str, Any]:
+def score_build(lock: Lock, *, graph_dsn: str | None = None) -> dict[str, Any]:
     build = pinned_build(lock)
     fixture = load_fixture(lock)
     score = score_extraction(fixture.facts, build.extracted, fixture.heldout_facts)
+    has_evidence = "evidence" in (lock.raw.get("files") or {})
+    if graph_dsn is not None and not has_evidence:
+        raise BuildRefused(f"{lock.path.name} pins no evidence, so there are no cases to read the graph for")
+    if has_evidence:
+        evidence = load_jsonl(lock.file("evidence"))
+        score["case_completeness"] = case_completeness(fixture.facts, build.extracted, evidence)
+        if graph_dsn is not None:
+            from scripts.eval.graph_reader import mixed_nodes, read_graph
+
+            graph = read_graph(graph_dsn)
+            aliases = graph["aliases"]
+            saved = saved_ids(build.extracted)
+            unaliased = sorted(saved - set(aliases))
+            foreign = sorted(set(aliases) - saved)
+            if unaliased or foreign:
+                raise BuildRefused(
+                    f"the graph is not this build fully loaded: {len(unaliased)} of its {len(saved)} names have no "
+                    f"node {unaliased[:5]}, and {len(foreign)} of the graph's names are not in it {foreign[:5]}; "
+                    "score a fresh stack that load-build filled with this build"
+                )
+            mixed = mixed_nodes(fixture.facts, aliases)
+            score["graph"] = {
+                "case_completeness": case_completeness(
+                    fixture.facts, build.extracted, evidence, node_of=lambda i: aliases.get(i, i)
+                ),
+                "resolver_merges": graph["resolver_merges"],
+                "duplicate_review_edges": graph["duplicate_review_edges"],
+                "mixed_nodes": len(mixed),
+                "mixed_node_examples": mixed[:20],
+            }
     return score | {"build_provider": build.manifest.get("provider")}
 
 

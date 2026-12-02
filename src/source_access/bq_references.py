@@ -19,10 +19,20 @@ logger = logging.getLogger(__name__)
 INCOMPLETE_REFERENCE_COUNT = 50
 
 UNVERIFIED_HINT = (
-    "BigQuery did not report which tables this statement reads (a script, dynamic SQL, or more than "
-    f"{INCOMPLETE_REFERENCE_COUNT - 1} tables), so Agnes does not run it under the service identity while some "
-    "BigQuery tables read as each person. Rewrite it as a single SELECT over registered tables."
+    "BigQuery did not give Agnes a complete list of the tables this statement reads (for example, it reads more "
+    f"than {INCOMPLETE_REFERENCE_COUNT - 1} tables), so Agnes does not run it under the service identity while "
+    "some BigQuery tables read as each person. Rewrite it as a single SELECT over fewer registered tables."
 )
+
+UNREPORTED_HINT = (
+    "BigQuery reported no tables for this statement, or for a view it reads, so Agnes does not run it under the "
+    "service identity while some BigQuery tables read as each person. If it reads a view over a view in a linked "
+    "dataset, BigQuery does not report that view's source tables: an admin can make the view read its source "
+    "tables directly, or have the share expose the table rather than a view."
+)
+
+_UNREPORTED = "no tables reported"
+_INCOMPLETE = "incomplete table list"
 
 UNPARSED_HINT = (
     "Agnes could not read which tables this statement names, so it does not run it under the service identity "
@@ -123,7 +133,8 @@ class ReferenceVerdict:
     service: tuple[str, ...] = ()
     passthrough: tuple[str, ...] = ()
     unregistered: tuple[str, ...] = ()
-    unverified: bool = False
+    unverified: str | None = None
+    unreported: tuple[str, ...] = ()
 
     def merged(self, other: ReferenceVerdict) -> ReferenceVerdict:
         return ReferenceVerdict(
@@ -131,6 +142,7 @@ class ReferenceVerdict:
             passthrough=tuple(sorted(set(self.passthrough) | set(other.passthrough))),
             unregistered=tuple(sorted(set(self.unregistered) | set(other.unregistered))),
             unverified=self.unverified or other.unverified,
+            unreported=tuple(sorted(set(self.unreported) | set(other.unreported))),
         )
 
 
@@ -384,9 +396,19 @@ def _table_reference(
     return (parts[0], parts[1], parts[2])
 
 
+@dataclass(frozen=True)
+class NamedObjects:
+    references: tuple[NamedReference, ...]
+    loose: frozenset[NamedReference]
+
+
 def named_references(
     sql: str, *, job_project: str | None, refuse_information_schema: bool = False
 ) -> tuple[NamedReference, ...]:
+    return named_objects(sql, job_project=job_project, refuse_information_schema=refuse_information_schema).references
+
+
+def named_objects(sql: str, *, job_project: str | None, refuse_information_schema: bool = False) -> NamedObjects:
     import sqlglot
     from sqlglot import exp
 
@@ -403,8 +425,10 @@ def named_references(
     statement = statements[0]
     _refuse_synthesized_names(statement, sql)
     found: dict[NamedReference, None] = {}
+    plain: set[NamedReference] = set()
     parsed: set[tuple[str, ...]] = set()
     scopes: dict[int, frozenset[str]] = {}
+    ranges = _range_variables(statement)
     for table in statement.find_all(exp.Table):
         raw = _raw_parts(table)
         if raw:
@@ -414,8 +438,18 @@ def named_references(
         )
         if ref is not None:
             found[ref] = None
+            if isinstance(table.parent, (exp.From, exp.Join)) and not (raw and raw[0].lower() in ranges):
+                plain.add(ref)
     _refuse_dropped_tables(sql, parsed)
-    return tuple(found)
+    return NamedObjects(references=tuple(found), loose=frozenset(found) - plain)
+
+
+def _range_variables(statement: Any) -> frozenset[str]:
+    from sqlglot import exp
+
+    names = {str(alias.name).lower() for alias in statement.find_all(exp.TableAlias) if alias.name}
+    names |= {str(table.name).lower() for table in statement.find_all(exp.Table) if table.name and not table.alias}
+    return frozenset(names)
 
 
 def _refuse_synthesized_names(statement: Any, sql: str) -> None:
@@ -547,8 +581,10 @@ class RegistryTargets:
     ) -> ReferenceVerdict:
         refs = dry_run.referenced
         statement_type = (dry_run.statement_type or "").upper()
+        if refs == () and statement_type == "SELECT":
+            return ReferenceVerdict(unverified=_UNREPORTED)
         if not refs or len(refs) >= INCOMPLETE_REFERENCE_COUNT or statement_type != "SELECT":
-            return ReferenceVerdict(unverified=True)
+            return ReferenceVerdict(unverified=_INCOMPLETE)
         service: set[str] = set()
         passthrough: set[str] = set()
         unregistered: set[str] = set()
@@ -572,6 +608,61 @@ class RegistryTargets:
             passthrough=tuple(sorted(passthrough)),
             unregistered=tuple(sorted(unregistered)),
         )
+
+    def classify_unreported(
+        self,
+        named: NamedObjects,
+        dry_run: DryRun,
+        *,
+        probe: Callable[[NamedReference, bool], DryRun | None],
+        object_type: Callable[[Reference], str | None],
+    ) -> ReferenceVerdict:
+        reported = dry_run.referenced or ()
+        verdict = ReferenceVerdict()
+        for ref in named.references:
+            if _listed(ref, reported):
+                continue
+            if any(p is not None and _UNSAFE_TABLE_CHARACTERS.search(p) for p in ref):
+                return ReferenceVerdict(unverified=_INCOMPLETE)
+            probed = probe(ref, ref in named.loose)
+            if probed is None:
+                continue
+            found = self.classify_referenced(probed, object_type=object_type)
+            if found.unverified:
+                return ReferenceVerdict(
+                    unverified=found.unverified, unreported=tuple(sorted(self._service_labels(ref)))
+                )
+            verdict = verdict.merged(found)
+        return verdict
+
+
+def _listed(ref: NamedReference, reported: Iterable[Reference]) -> bool:
+    project, dataset, table = ref
+    return any(
+        _same_project(project, r[0]) and dataset == r[1] and _table_matches(r[2], table, case_sensitive=True)
+        for r in reported
+    )
+
+
+def _object_probe_sql(ref: Iterable[str | None], *, filter_column: str | None = None) -> str:
+    where = f" WHERE `{filter_column}` IS NOT NULL" if filter_column else ""
+    return f"SELECT 1 FROM `{'.'.join(p for p in ref if p)}`{where}"
+
+
+def _object_dry_run(run: Callable[[str], DryRun], ref: Iterable[str | None]) -> DryRun:
+    from connectors.bigquery.access import plain_partition_filter_column
+
+    try:
+        return run(_object_probe_sql(ref))
+    except Exception as exc:
+        column = plain_partition_filter_column(exc)
+        if column is None:
+            raise
+    result = run(_object_probe_sql(ref, filter_column=column))
+    memo = _DRY_RUNS.get()
+    if memo is not None:
+        memo[_object_probe_sql(ref)] = result
+    return result
 
 
 def _names_information_schema(refs: Iterable[Reference] | None) -> bool:
@@ -616,13 +707,11 @@ def gate_active(snapshot: Any = None) -> bool:
 
 def _refuse(user: Any, verdict: ReferenceVerdict) -> None:
     from app.auth.session_binding import acting_user_id
-    from src.source_access.refusals import mixed_enforcement_refusal
+    from src.source_access.refusals import mixed_enforcement_refusal, tables_visible_to
 
     if verdict.passthrough:
         if verdict.service:
             raise mixed_enforcement_refusal(user, passthrough=verdict.passthrough, service=verdict.service)
-        from src.source_access.refusals import tables_visible_to
-
         named = {"tables": list(verdict.passthrough)} if tables_visible_to(user, verdict.passthrough) else {}
         raise SourceAccessRefusal(
             "passthrough_path_unsupported",
@@ -631,7 +720,11 @@ def _refuse(user: Any, verdict: ReferenceVerdict) -> None:
             **named,
         )
     if verdict.unverified:
-        raise SourceAccessRefusal("passthrough_path_unsupported", hint=UNVERIFIED_HINT, user_id=acting_user_id(user))
+        logger.info("service BigQuery statement refused: the dry run gave %s", verdict.unverified)
+        hint = UNREPORTED_HINT if verdict.unverified == _UNREPORTED else UNVERIFIED_HINT
+        views = list(verdict.unreported)
+        shown: dict[str, Any] = {"tables": views} if views and tables_visible_to(user, views) else {}
+        raise SourceAccessRefusal("passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user), **shown)
 
 
 def classify_statement(
@@ -642,6 +735,7 @@ def classify_statement(
     job_project: str | None,
     targets: RegistryTargets,
     object_type: Callable[[Reference], str | None],
+    probe: Callable[[NamedReference, bool], DryRun | None],
     refuse_information_schema: bool = False,
 ) -> ReferenceVerdict:
     from app.auth.session_binding import acting_user_id
@@ -649,27 +743,39 @@ def classify_statement(
 
     refuse_pipe_syntax(user, sql)
     try:
-        named = named_references(sql, job_project=job_project, refuse_information_schema=refuse_information_schema)
-    except InformationSchemaReference:
+        named = named_objects(sql, job_project=job_project, refuse_information_schema=refuse_information_schema)
+    except InformationSchemaReference as err:
         logger.info("service BigQuery statement refused: names INFORMATION_SCHEMA")
         raise SourceAccessRefusal(
             "passthrough_path_unsupported", hint=INFORMATION_SCHEMA_HINT, user_id=acting_user_id(user)
-        )
-    except StatementTooLarge:
+        ) from err
+    except StatementTooLarge as err:
         logger.info("service BigQuery statement refused: larger than %d bytes", MAX_STATEMENT_BYTES)
-        raise SourceAccessRefusal("passthrough_path_unsupported", hint=TOO_LARGE_HINT, user_id=acting_user_id(user))
+        raise SourceAccessRefusal("passthrough_path_unsupported", hint=TOO_LARGE_HINT, user_id=acting_user_id(user)) from err
     except UnparseableStatement as exc:
         logger.info("service BigQuery statement refused: unparseable (%s)", exc)
-        raise SourceAccessRefusal("passthrough_path_unsupported", hint=UNPARSED_HINT, user_id=acting_user_id(user))
-    first = targets.classify_named(named)
+        raise SourceAccessRefusal("passthrough_path_unsupported", hint=UNPARSED_HINT, user_id=acting_user_id(user)) from exc
+    first = targets.classify_named(named.references)
     _refuse(user, first)
+
+    def _refuse_metadata(refs: Iterable[Reference] | None) -> None:
+        if refuse_information_schema and _names_information_schema(refs):
+            logger.info("service BigQuery statement refused: reads INFORMATION_SCHEMA")
+            raise SourceAccessRefusal(
+                "passthrough_path_unsupported", hint=INFORMATION_SCHEMA_HINT, user_id=acting_user_id(user)
+            )
+
+    def _checked_probe(ref: NamedReference, loose: bool) -> DryRun | None:
+        probed = probe(ref, loose)
+        if probed is not None:
+            _refuse_metadata(probed.referenced)
+        return probed
+
     checked = dry_run()
-    if refuse_information_schema and _names_information_schema(checked.referenced):
-        logger.info("service BigQuery statement refused: reads INFORMATION_SCHEMA")
-        raise SourceAccessRefusal(
-            "passthrough_path_unsupported", hint=INFORMATION_SCHEMA_HINT, user_id=acting_user_id(user)
-        )
+    _refuse_metadata(checked.referenced)
     verdict = first.merged(targets.classify_referenced(checked, object_type=object_type))
+    _refuse(user, verdict)
+    verdict = verdict.merged(targets.classify_unreported(named, checked, probe=_checked_probe, object_type=object_type))
     _refuse(user, verdict)
     return verdict
 
@@ -720,15 +826,28 @@ def assert_service_statement(
         return None
     targets = RegistryTargets.load(snapshot)
 
-    def _dry_run() -> DryRun:
+    def _run(statement: str, parameters: list | None) -> DryRun:
         memo = _DRY_RUNS.get()
-        known = memo.get(sql) if memo is not None and not query_parameters else None
+        known = memo.get(statement) if memo is not None and not parameters else None
         if known is not None:
-            _note_source_bases(bq, sql, known)
+            _note_source_bases(bq, statement, known)
             return known
+        return service_dry_run(bq, statement, labels=labels, query_parameters=parameters)
+
+    def _dry_run() -> DryRun:
         try:
-            return service_dry_run(bq, sql, labels=labels, query_parameters=query_parameters)
+            return _run(sql, query_parameters)
         except Exception as exc:
+            raise _dry_run_refusal(user, exc) from exc
+
+    from connectors.bigquery.access import dry_run_rejected_statement
+
+    def _probe(ref: NamedReference, loose: bool) -> DryRun | None:
+        try:
+            return _object_dry_run(lambda statement: _run(statement, None), ref)
+        except Exception as exc:
+            if loose and dry_run_rejected_statement(exc):
+                return None
             raise _dry_run_refusal(user, exc) from exc
 
     return classify_statement(
@@ -738,6 +857,7 @@ def assert_service_statement(
         job_project=str(bq.projects.billing or "") or None,
         targets=targets,
         object_type=object_type_lookup(bq, targets.version),
+        probe=_probe,
         refuse_information_schema=refuse_information_schema,
     )
 
@@ -794,9 +914,8 @@ def _admit_service_row(user: Any, row: Mapping[str, Any], *, snapshot: Any, targ
         raise SourceAccessRefusal(
             "passthrough_path_unsupported", hint=DRY_RUN_FAILED_HINT, user_id=acting_user_id(user)
         )
-    path = ".".join(target)
     try:
-        checked = service_dry_run(bq, f"SELECT 1 FROM `{path}`")
+        checked = _object_dry_run(lambda statement: service_dry_run(bq, statement), target)
     except Exception as exc:
         raise _dry_run_refusal(user, exc) from exc
     verdict = targets.classify_referenced(checked, object_type=object_type_lookup(bq, targets.version))

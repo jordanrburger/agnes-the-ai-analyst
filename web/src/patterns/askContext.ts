@@ -1,4 +1,12 @@
-export type AskContextKind = 'artifact' | 'agent' | 'table' | 'collection' | 'document' | 'metric'
+export type AskContextKind =
+  | 'artifact'
+  | 'agent'
+  | 'table'
+  | 'collection'
+  | 'document'
+  | 'metric'
+  | 'data_app'
+  | 'code'
 
 export interface AskContext {
   kind: AskContextKind
@@ -13,6 +21,8 @@ const KINDS = new Set<AskContextKind>([
   'collection',
   'document',
   'metric',
+  'data_app',
+  'code',
 ])
 
 export const ASK_CONTEXT_NOUN: Record<AskContextKind, string> = {
@@ -22,6 +32,8 @@ export const ASK_CONTEXT_NOUN: Record<AskContextKind, string> = {
   collection: 'collection',
   document: 'document',
   metric: 'metric',
+  data_app: 'app',
+  code: 'code',
 }
 
 const MAX_LABEL = 80
@@ -71,6 +83,10 @@ function fromPath(path: string, search: URLSearchParams): Omit<AskContext, 'labe
     return { kind: 'collection', id: parts[1] }
   if (parts[0] === 'metric-catalog' && parts.length > 1)
     return { kind: 'metric', id: parts.slice(1).join('/') }
+  if (parts[0] === 'apps' && parts[1] === 'view' && parts[2] && parts.length === 3) {
+    const tab = search.get('tab')
+    return { kind: 'data_app', id: tab ? `${parts[2]}/${tab}` : parts[2] }
+  }
   if (parts[0] === 'agents' && parts.length === 1 && search.get('open')) {
     return { kind: 'agent', id: search.get('open') ?? '' }
   }

@@ -46,9 +46,10 @@ contract.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Coroutine
 from datetime import UTC, datetime
 from typing import Any
 
@@ -73,9 +74,16 @@ from app.api.data_apps import (
     release_op_lease,
     rotation_eligible,
     same_origin_serving_allowed,
+    settle_readiness,
     try_acquire_op_lease,
 )
-from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers, viewer_credential_claims, viewer_via
+from app.auth.data_app_viewer import (
+    VIEWER_HEADER_PREFIX,
+    build_screenshot_viewer_headers,
+    build_viewer_headers,
+    viewer_credential_claims,
+    viewer_via,
+)
 from app.auth.dependencies import _get_db, get_current_user, request_credential_token
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user
@@ -84,10 +92,13 @@ from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_binding import request_chat_session_id
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
+from app.middleware.request_id import preserve_error_body
+from app.render import app_screenshot_grants
+from app.render.app_screenshot_grants import AppShotPass
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps import alerts as app_alerts
 from src.data_apps import files, files_service, files_store, usage
-from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
+from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, comes_back_on_wake
 from src.repositories import data_apps_repo
 from src.source_access.refusals import SourceAccessRefusal
 
@@ -182,11 +193,11 @@ _HOP_BY_HOP = {
 # the `access_token` session cookie (same reasoning, plus it may now carry
 # `Domain=.<parent>` in subdomain mode — see `session_cookie_domain()` — so
 # it would otherwise ride straight into a container we don't control).
-_CREDENTIAL_HEADERS = {"authorization", "cookie"}
+_CREDENTIAL_HEADERS = {"authorization", "cookie", "x-storageapi-token"}
 
 _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
 _AGNES_MAIN_HOST_COOKIE_NAMES = _AGNES_COOKIE_NAMES | {"session"}
-_AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview")
+_AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview", "__host-agnes_")
 _MAX_COOKIE_ATTRIBUTE_BYTES = 1024
 _MAIN_HOST_DROPPED_RESPONSE_HEADERS = frozenset(
     {
@@ -448,6 +459,9 @@ async def _spawn_wake(fn, row: dict, slug: str, holder: str) -> None:
     task.add_done_callback(_WAKE_TASKS.discard)
 
 
+_REDEPLOY_ON_RESUME = frozenset({(404, "absent"), (409, "not_paused")})
+
+
 async def _trigger_wake(app_row: dict) -> None:
     """Wake a sleeping app — at most one in-flight runner-mutating
     operation per app at a time, enforced by the ``dataapp:op:{slug}``
@@ -502,23 +516,55 @@ async def _trigger_wake(app_row: dict) -> None:
         raise
     if app_row.get("sleep_mode") == "pause" and not renew_on_wake:
 
-        def _resume_and_release() -> None:
+        def _resume_and_release() -> bool:
+            gone = False
             try:
                 try:
                     _runner().resume(slug)
                 except (RunnerUnavailable, RunnerError) as exc:
+                    if isinstance(exc, RunnerError) and (exc.status_code, exc.detail) in _REDEPLOY_ON_RESUME:
+                        fresh = repo.get(app_row["id"])
+                        gone = fresh is not None and fresh["state"] == app_row["state"]
+                        return gone
                     detail = getattr(exc, "detail", None) or str(exc)
                     app_alerts.mark_error(repo, app_row["id"], detail, reason_code="resume_failed")
-                    return
+                    return False
                 repo.set_state(app_row["id"], "running")
+                return False
             finally:
-                release_op_lease(slug, holder)
+                if not gone:
+                    release_op_lease(slug, holder)
 
-        await run_in_threadpool(_resume_and_release)
-        return
+        if not await run_in_threadpool(_resume_and_release):
+            return
 
     repo.set_state(app_row["id"], "deploying", "waking")
     await _spawn_wake(_renew_or_resume if renew_on_wake else redeploy_current, app_row, slug, holder)
+
+
+def _claim_gone(app_id: str) -> dict | None:
+    repo = data_apps_repo()
+    fresh = repo.get(app_id)
+    if fresh is None or fresh["state"] != "running":
+        return None
+    repo.set_state(app_id, "deploying", "waking")
+    return fresh
+
+
+async def _restart_gone(app_row: dict) -> None:
+    slug = app_row["slug"]
+    acquired, holder = await run_in_threadpool(try_acquire_op_lease, slug)
+    if not acquired:
+        return
+    try:
+        fresh = await run_in_threadpool(_claim_gone, app_row["id"])
+    except Exception:
+        await run_in_threadpool(release_op_lease, slug, holder)
+        raise
+    if fresh is None:
+        await run_in_threadpool(release_op_lease, slug, holder)
+        return
+    await _spawn_wake(redeploy_current, fresh, slug, holder)
 
 
 def _renew_or_resume(row: dict) -> None:
@@ -642,16 +688,38 @@ def _readiness_poll_url(request: Request, slug: str) -> str:
     is configured, instead of relying on this function alone to prevent the
     loop.
     """
+    return f"{_agnes_origin(request) or ''}/api/data-apps/{slug}/readiness"
+
+
+def _agnes_origin(request: Request) -> str | None:
     if not request.scope.get("agnes_data_app_subdomain"):
-        return f"/api/data-apps/{slug}/readiness"
+        return ""
     from app.auth.public_url import pinned_public_base_url
     from app.instance_config import get_public_url
 
-    base = (get_public_url() or pinned_public_base_url() or "").rstrip("/")
-    return f"{base}/api/data-apps/{slug}/readiness" if base else f"/api/data-apps/{slug}/readiness"
+    return (get_public_url() or pinned_public_base_url() or "").rstrip("/") or None
 
 
-def _waking_response(request: Request, slug: str, accepts_json: bool, *, grace_seconds: int) -> Response:
+_WAKING_STYLESHEETS = ("css/design-tokens.css", "css/look-next.css", "css/color-scales.css", "css/color-roles.css")
+
+
+def _waking_stylesheets(origin: str | None) -> list[str]:
+    if origin is None:
+        return []
+    from app.web.static_assets import static_url
+
+    return [f"{origin}{static_url(path)}" for path in _WAKING_STYLESHEETS]
+
+
+async def _waking_response(
+    request: Request,
+    slug: str,
+    accepts_json: bool,
+    *,
+    grace_seconds: int,
+    app_name: str | None = None,
+    woke: bool = True,
+) -> Response:
     """The holding page (or its JSON equivalent).
 
     ``grace_seconds`` is the page's give-up horizon, decided by the caller
@@ -664,14 +732,25 @@ def _waking_response(request: Request, slug: str, accepts_json: bool, *, grace_s
     """
     if accepts_json:
         return JSONResponse({"status": "waking"}, status_code=503)
+    return await run_in_threadpool(_render_waking_page, request, slug, grace_seconds, app_name, woke)
+
+
+def _render_waking_page(request: Request, slug: str, grace_seconds: int, app_name: str | None, woke: bool) -> Response:
+    from app.instance_config import get_instance_theme
     from app.web.shell_templates import templates
 
+    origin = _agnes_origin(request)
     return templates.TemplateResponse(
         request,
         "data_app_waking.html",
         {
             "slug": slug,
-            "readiness_url": _readiness_poll_url(request, slug),
+            "app_name": app_name,
+            "woke": woke,
+            "app_page_url": None if origin is None else f"{origin}/apps/detail/{slug}",
+            "instance_theme": get_instance_theme(),
+            "stylesheets": _waking_stylesheets(origin),
+            "readiness_url": f"{origin or ''}/api/data-apps/{slug}/readiness",
             "start_grace_seconds": max(0, int(grace_seconds)),
             # The states this proxy would still serve from. The readiness
             # probe returns the row's `state` alongside `ready`, so handing
@@ -814,7 +893,13 @@ async def _serve_if_listening_again(
     return response
 
 
-async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[str, str] | None = None) -> Response:
+async def _proxy(
+    request: Request,
+    slug: str,
+    path: str,
+    viewer_headers: dict[str, str] | None = None,
+    timeout: httpx.Timeout | None = None,
+) -> Response:
     """Stream-proxy one request to ``agnes-dataapp-<slug>``'s runtime
     container. ``viewer_headers`` (``build_viewer_headers``) are added after
     the caller's own `x-agnes-viewer*` headers have been stripped.
@@ -852,6 +937,7 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[st
             headers=headers,
             params=request.query_params,
             content=request.stream(),
+            timeout=timeout if timeout is not None else httpx.USE_CLIENT_DEFAULT,
         )
         resp = await client.send(upstream_request, stream=True)
     except (httpx.ConnectError, httpx.ConnectTimeout):
@@ -883,7 +969,7 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[st
     for set_cookie in resp.headers.get_list("set-cookie"):
         if not _cookie_leaves_app_host(set_cookie, host, app_path, default_path_in_app):
             response.headers.append("set-cookie", set_cookie)
-    return response
+    return preserve_error_body(request.scope, response)
 
 
 async def _stream_object(stream) -> AsyncIterator[bytes]:
@@ -961,6 +1047,51 @@ async def _audit_access(slug: str, user: dict) -> None:
     )
 
 
+_SCREENSHOT_METHODS = frozenset({"GET", "HEAD", "POST"})
+
+
+def _screenshot_refusal(detail: str, status_code: int = 403, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse(
+        {"detail": detail}, status_code=status_code, headers={"Cache-Control": "no-store", **(headers or {})}
+    )
+
+
+def _screenshot_timeout() -> httpx.Timeout:
+    from app.render.settings import preview_settings
+
+    return httpx.Timeout(connect=5, read=preview_settings().timeout_seconds, write=30, pool=5)
+
+
+def _screenshot_forwarding(row: dict[str, Any]) -> tuple[dict[str, str], httpx.Timeout]:
+    return build_screenshot_viewer_headers(row), _screenshot_timeout()
+
+
+async def _check_screenshot(connection: Request | WebSocket, slug: str, token: str) -> AppShotPass | str:
+    if connection.scope.get("agnes_data_app_subdomain") != slug:
+        return app_screenshot_grants.REFUSED
+    return await run_in_threadpool(
+        app_screenshot_grants.check_app_screenshot, token, host=connection.url.hostname or "", slug=slug
+    )
+
+
+async def _serve_screenshot_request(request: Request, slug: str, path: str, token: str) -> Response:
+    if request.method.upper() not in _SCREENSHOT_METHODS:
+        return _screenshot_refusal("method_not_allowed", 405, {"Allow": ", ".join(sorted(_SCREENSHOT_METHODS))})
+    checked = await _check_screenshot(request, slug, token)
+    if not isinstance(checked, AppShotPass):
+        return _screenshot_refusal(checked)
+    row = checked.row
+    if path == files.FILES_URL_SEGMENT or path.startswith(f"{files.FILES_URL_SEGMENT}/"):
+        return await _serve_app_file(request, row, path[len(files.FILES_URL_SEGMENT) + 1 :])
+    if row["state"] != "running":
+        return _screenshot_refusal("app_not_running", 503)
+    viewer_headers, timeout = await run_in_threadpool(_screenshot_forwarding, row)
+    try:
+        return await _proxy(request, slug, path, viewer_headers, timeout=timeout)
+    except (httpx.ConnectError, httpx.TimeoutException):
+        return _screenshot_refusal("app_not_running", 503)
+
+
 @router.get("/apps/{slug}")
 async def proxy_redirect_trailing_slash(slug: str, request: Request):
     qs = f"?{request.url.query}" if request.url.query else ""
@@ -993,6 +1124,10 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     serving path (wave 3C, spec §7).
     """
     _feature_gate()
+
+    shot_token = request.cookies.get(app_screenshot_grants.COOKIE_NAME)
+    if shot_token is not None and app_screenshot_grants.is_app_shot_token(shot_token):
+        return await _serve_screenshot_request(request, slug, path, shot_token)
 
     # Subdomain-origin requests are rewritten by DataAppSubdomainMiddleware to
     # `/apps/<slug>/<original path>` before they reach this catch-all route —
@@ -1063,6 +1198,9 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     _touch(row)
 
     state = row["state"]
+    if state == "deploying" and _recheck_due(row["id"]):
+        state, _ready = await run_in_threadpool(settle_readiness, row)
+        row = {**row, "state": state}
 
     if state == "running":
         # Minted HERE and nowhere earlier: after RBAC, after the same-origin
@@ -1081,7 +1219,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             response = await _proxy(request, slug, path, viewer_headers)
             _record_open_if_tracked(request, row, user, via_preview, response, path)
             return response
-        except (httpx.ConnectError, httpx.ConnectTimeout):
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             # A refused connection is not proof the app is broken, and this
             # is a latch: nothing clears `error` except a redeploy, because
             # the `state == "error"` branch below only reports the stored
@@ -1097,12 +1235,6 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             # unreachable` to every caller, until an unrelated redeploy
             # happened to reset it.
             #
-            # So ask the runner what is actually true before latching. A
-            # container that is up but not yet listening is *starting*, and
-            # the honest answer is the same "waking" page a sleeping app
-            # gets. Only a container that is genuinely gone or stopped is an
-            # error worth remembering.
-            #
             # The "starting" verdict is TIME-BOUNDED. The runner's status
             # contract is `running | paused | stopped | absent`, so a live
             # container whose app process died or wedged without exiting
@@ -1112,19 +1244,34 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             # Past the grace window a container that still is not listening
             # has stopped being "slow to boot" and become broken.
             try:
-                container = (await run_in_threadpool(_runner().status, slug)).get("container")
+                status = await run_in_threadpool(_runner().status, slug)
             except (RunnerUnavailable, RunnerError):
-                container = None  # runner itself is down — say nothing about the app
+                status = {}
+            container = status.get("container")
             if container == "paused":
                 # Paused is the pause-mode sleep state, not a fault: fall
                 # through to the sleeping branch's wake rather than recording
                 # an error the caller would have to redeploy away.
                 await _trigger_wake(row)
                 # Wake just triggered: the boot starts now, so the full window.
-                return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
+                return await _waking_response(
+                    request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS, app_name=row.get("name")
+                )
             if container == "running" and _within_start_grace(row):
                 # Already booting when we got here — only the remainder is left.
-                return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
+                return await _waking_response(
+                    request,
+                    slug,
+                    accepts_json,
+                    grace_seconds=_remaining_start_grace(row),
+                    app_name=row.get("name"),
+                    woke=False,
+                )
+            if comes_back_on_wake(status):
+                await _restart_gone(row)
+                return await _waking_response(
+                    request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS, app_name=row.get("name")
+                )
             if container is not None:
                 detail = _NOT_LISTENING_DETAIL if container == "running" else f"container {container}"
                 await run_in_threadpool(
@@ -1132,26 +1279,33 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
                         data_apps_repo(), row["id"], detail, reason_code="container_unreachable"
                     )
                 )
-            raise HTTPException(status_code=502, detail="container_unreachable")
+            raise HTTPException(status_code=502, detail="container_unreachable") from exc
 
     if state == "sleeping":
         await _trigger_wake(row)
         # Wake just triggered: the boot starts now, so the full window.
-        return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
+        return await _waking_response(
+            request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS, app_name=row.get("name")
+        )
 
     if state == "deploying":
         # The deploy started before this page load; hand over what is left of
         # its window, not a fresh one per viewer.
-        return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
+        return await _waking_response(
+            request,
+            slug,
+            accepts_json,
+            grace_seconds=_remaining_start_grace(row),
+            app_name=row.get("name"),
+            woke=row.get("state_detail") == "waking",
+        )
 
     if state in ("stopped", "created"):
         return _not_running_response(slug, state, accepts_json)
 
     if state == "error":
         if row.get("state_detail") == _NOT_LISTENING_DETAIL and _recheck_due(row["id"]):
-            recovered = await _serve_if_listening_again(
-                request, slug, path, row, user, via_preview, credential_claims
-            )
+            recovered = await _serve_if_listening_again(request, slug, path, row, user, via_preview, credential_claims)
             if recovered is not None:
                 return recovered
         return _error_response(row)
@@ -1184,6 +1338,9 @@ def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[dict | None, bo
         return _resolve_proxy_caller(websocket, slug, conn)
 
 
+_WS_MAX_MESSAGE_BYTES = 200 * 1024 * 1024
+
+
 @router.websocket("/apps/{slug}/{path:path}")
 async def proxy_ws(websocket: WebSocket, slug: str, path: str):
     from app.instance_config import feature_enabled
@@ -1192,7 +1349,12 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
         await websocket.close(code=4404, reason="data_apps_disabled")
         return
 
-    user, via_preview, credential_claims = _ws_resolve_caller(websocket, slug)
+    shot_token = websocket.cookies.get(app_screenshot_grants.COOKIE_NAME)
+    if shot_token is not None and app_screenshot_grants.is_app_shot_token(shot_token):
+        await _proxy_screenshot_ws(websocket, slug, path, shot_token)
+        return
+
+    user, via_preview, credential_claims = await run_in_threadpool(_ws_resolve_caller, websocket, slug)
     if user is None:
         await websocket.close(code=4403, reason="forbidden")
         return
@@ -1239,21 +1401,86 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
         await websocket.close(code=4403, reason=refusal.reason)
         return
 
-    await websocket.accept()
+    await _bridge_ws(websocket, slug, path, viewer_headers)
 
+
+_SCREENSHOT_WS_RECHECK_S = 5.0
+
+
+async def _settled(task: asyncio.Future) -> Any:
+    while not task.done():
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait({task})
+    return None if task.cancelled() or task.exception() is not None else task.result()
+
+
+async def _screenshot_ws_guard(token: str, still_valid: Callable[[], bool], interval_s: float) -> str:
+    loop = asyncio.get_running_loop()
+    revoked = asyncio.Event()
+
+    def on_revoke() -> None:
+        loop.call_soon_threadsafe(revoked.set)
+
+    registering = asyncio.ensure_future(run_in_threadpool(app_screenshot_grants.watch_ws, token, on_revoke))
+    unwatch: Callable[[], None] | None = None
+    try:
+        unwatch = await asyncio.shield(registering)
+        while True:
+            if revoked.is_set():
+                return "screenshot_revoked"
+            if not await run_in_threadpool(still_valid):
+                return "screenshot_ended"
+            try:
+                await asyncio.wait_for(revoked.wait(), timeout=interval_s)
+            except TimeoutError:
+                continue
+    finally:
+        if unwatch is None:
+            unwatch = await _settled(registering)
+        if unwatch is not None:
+            await _settled(asyncio.ensure_future(run_in_threadpool(unwatch)))
+
+
+async def _proxy_screenshot_ws(websocket: WebSocket, slug: str, path: str, token: str) -> None:
+    checked = await _check_screenshot(websocket, slug, token)
+    if not isinstance(checked, AppShotPass):
+        await websocket.close(code=4403, reason=checked)
+        return
+    if checked.row["state"] != "running":
+        await websocket.close(code=4404, reason="app_not_running")
+        return
+    viewer_headers = await run_in_threadpool(build_screenshot_viewer_headers, checked.row)
+    host = websocket.url.hostname or ""
+
+    def still_valid() -> bool:
+        return isinstance(app_screenshot_grants.check_app_screenshot(token, host=host, slug=slug), AppShotPass)
+
+    await _bridge_ws(
+        websocket, slug, path, viewer_headers, guard=_screenshot_ws_guard(token, still_valid, _SCREENSHOT_WS_RECHECK_S)
+    )
+
+
+async def _bridge_ws(
+    websocket: WebSocket,
+    slug: str,
+    path: str,
+    viewer_headers: dict[str, str],
+    guard: Coroutine[Any, Any, str] | None = None,
+) -> None:
     query = f"?{websocket.url.query}" if websocket.url.query else ""
     upstream_url = f"ws://agnes-dataapp-{slug}:8888/{path}{query}"
 
     import websockets
 
-    # No CALLER headers (incl. `Authorization`/`Cookie`) are forwarded to the
-    # upstream handshake at all — same credential-hygiene guarantee as the
-    # HTTP proxy's `_CREDENTIAL_HEADERS` strip, trivially satisfied here since
-    # this bridge never builds a header dict from `websocket.headers`. The
-    # ONLY headers added are the proxy's own viewer identity headers
-    # (`app/auth/data_app_viewer.py`), exactly as on the HTTP path.
     try:
-        async with websockets.connect(upstream_url, additional_headers=viewer_headers) as upstream:
+        async with websockets.connect(
+            upstream_url,
+            additional_headers=viewer_headers,
+            subprotocols=list(websocket.scope.get("subprotocols") or []) or None,
+            max_size=_WS_MAX_MESSAGE_BYTES,
+            max_queue=1,
+        ) as upstream:
+            await websocket.accept(subprotocol=upstream.subprotocol)
 
             async def client_to_upstream() -> None:
                 try:
@@ -1283,7 +1510,16 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
                     except Exception:
                         pass
 
-            await asyncio.gather(client_to_upstream(), upstream_to_client(), return_exceptions=True)
+            pumps = asyncio.gather(client_to_upstream(), upstream_to_client(), return_exceptions=True)
+            try:
+                if guard is None:
+                    await pumps
+                else:
+                    owned, guard = guard, None
+                    await _pump_until_guard_ends(websocket, upstream, pumps, owned)
+            finally:
+                pumps.cancel()
+                await _settled(pumps)
     except Exception:
         # Broad on purpose: covers plain connect failures (OSError — refused/
         # unreachable/DNS) as well as the `websockets` library's own
@@ -1297,3 +1533,23 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
             await websocket.close(code=1011, reason="upstream_unreachable")
         except Exception:
             pass
+    finally:
+        if guard is not None:
+            guard.close()
+
+
+async def _pump_until_guard_ends(websocket: WebSocket, upstream: Any, pumps: asyncio.Future, guard: Coroutine) -> None:
+    watcher = asyncio.ensure_future(guard)
+    try:
+        done, _pending = await asyncio.wait({watcher, pumps}, return_when=asyncio.FIRST_COMPLETED)
+        if watcher in done:
+            with contextlib.suppress(Exception):
+                await websocket.close(code=4403, reason=watcher.result())
+            with contextlib.suppress(Exception):
+                await upstream.close()
+            pumps.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await pumps
+    finally:
+        watcher.cancel()
+        await _settled(watcher)

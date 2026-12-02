@@ -80,8 +80,6 @@ guardrails:
   review_model: "haiku"
 
   review_max_bytes: 262144
-  review_per_file_max_bytes: 65536
-  review_max_file_bytes: 262144
 
   # v30: per-submitter daily cap on inline-blocked uploads. Rejects
   # the upload at the API boundary (HTTP 429) when a single submitter
@@ -89,6 +87,12 @@ guardrails:
   # disk + admin-queue spam from a bot looping on malformed ZIPs.
   # Set to 0 to disable.
   blocked_quota_per_day: 50
+
+  # Per-user cap on new LLM reviews started by the pre-submit dry-run
+  # in any hour; half is available at once, the rest refills evenly.
+  # A dry-run that reuses a recent verdict does not count. Set to 0 to
+  # disable.
+  dryrun_reviews_per_hour: 30
 
   # v30: how many days to keep blocked-bundle bytes on disk before
   # the daily TTL job purges them. Submission row + bundle_sha256 +
@@ -195,8 +199,8 @@ with file + line + reason so the uploader can fix and resubmit.
 
 A single-shot agentic review over the baked plugin tree. Reads the
 manifest, primary doc, and every text file in the bundle (capped at
-50 KB total prompt payload, with the most signal-dense files
-prioritised). The model returns strict JSON:
+256 KB total prompt payload and 64 KB per file, with the most
+signal-dense files prioritised). The model returns strict JSON:
 
 ```json
 {
@@ -216,26 +220,19 @@ Medium findings under a safe verdict pass through (the "noise but no
 exploit" band you opt into when picking Haiku). Operators who want a
 stricter floor pin Sonnet or Opus.
 
-#### Rollout switch `store_review_gates`
+#### Review gates
 
-Off by default (`features.store_review_gates`). Off, the review is exactly
-the previous one: 50 KB budget (8 KB per file), one call, and the rule
-above. On:
+The review is gated as follows.
 
-- **Budget.** The review uses a 256 KiB total byte budget by default, reading
-  up to 64 KiB per file. Admins can change `guardrails.review_max_bytes`
-  (65536 to 2952000), `guardrails.review_per_file_max_bytes` (8192 to 2952000),
-  and `guardrails.review_max_file_bytes` (262144 to 2952000) in
-  `/admin/server-config`; the next review uses the saved limits without a
-  restart. Smaller model context windows reduce the effective total budget,
-  reserving 6000 response tokens and 10000 tokens for the system prompt,
-  schema and framing at approximately 3 bytes/token. Unknown context windows
-  use a conservative 200000-token allowance, limiting the total to 552000 bytes.
+- **Budget.** The review reads whole files, manifests, docs and scripts
+  first, up to `guardrails.review_max_bytes` UTF-8 bytes (256 KiB by
+  default, 65536 to 2952000, live). The budget never exceeds what the first
+  review model and its second opinion can take: (context window − 16000
+  tokens) × 3 bytes, counting 200000 tokens for a model of unknown window.
   The verdict records what it read in `llm_findings.coverage`
-  (`total_bytes`, `reviewed_bytes`, `clipped_files`, `omitted_files`; a file
-  over `guardrails.review_max_file_bytes` (256 KiB by default), and any archive or compiled file (`.zip`, `.tar`, `.gz`, `.7z`,
-  `.pyc`, `.pyo`, `.so`, `.dylib`, `.dll`), is never read and counts as
-  omitted).
+  (`total_bytes`, `reviewed_bytes`, `omitted_files`; a file over the budget,
+  and any archive or compiled file (`.zip`, `.tar`, `.gz`, `.7z`, `.pyc`,
+  `.pyo`, `.so`, `.dylib`, `.dll`), is never read and counts as omitted).
 - **Unseen content.** The prompt no longer tells the model to answer
   `medium` when files were omitted; it says content it was not shown never
   raises the risk, and each finding carries `unseen_content`.
@@ -269,7 +266,8 @@ above. On:
   `bundle_sha256`, among its last 20 reviews, reviewed with the same
   configured model) reuses
   that verdict (`reused_earlier_review`) instead of asking the model again,
-  so the same files get the same answer. An admin's rescan or Retry LLM
+  so the same files get the same answer. A verdict that could not read the
+  whole bundle is not reused, so a raised budget applies. An admin's rescan or Retry LLM
   always asks the model again.
 - **Hints converge.** A content-quality issue whose description already
   follows a rewrite an earlier review of the same item suggested for that
@@ -280,19 +278,14 @@ above. On:
   to updates of an existing item; the pre-check before a first upload has no
   earlier review to compare against.
 
-The switch changes what an instance approves (fewer false-positive blocks,
-and an incompletely read bundle always waits for an admin), which is why it
-is a rollout switch.
-
 Cost: scales with the chosen tier and the bundle (estimated at 4
 characters per token, ~2k output tokens per call). A 200 KB bundle is about
-14k input tokens at the 50 KB budget and about 55k with
-`store_review_gates` on: roughly $0.0024 → $0.0065 per review on Haiku 5.5,
-$0.05 → $0.13 on Sonnet 5.5, $0.10 → $0.26 on Opus 5.5. A second opinion
+55k input tokens: roughly $0.0065 per review on Haiku 5.5,
+$0.13 on Sonnet 5.5, $0.26 on Opus 5.5. A second opinion
 runs only when the first review would block on security and adds one call
 on the next tier: about $0.13 for that 200 KB bundle on Sonnet after Haiku,
-about $0.03 for a 20 KB one. An unchanged resubmission costs nothing, unless the earlier review could not read the whole bundle; that one is reviewed again.
-Bundles under 50 KB that pass cost the same either way. Re-uploads (PUT with a
+about $0.03 for a 20 KB one. A reused verdict costs nothing.
+Re-uploads (PUT with a
 new bundle) re-run the review; description-only edits do not.
 
 The system prompt explicitly tells the model to ignore Jinja-style
@@ -551,11 +544,39 @@ The bundle bytes are extracted to a scratch dir, baked into a throwaway
 plugin tree, checked, and wiped in `finally` — identical lifecycle to the
 `/entities/preview` wizard step.
 
-**Deferred (tracked on #317):** a per-submitter dry-run quota (so the
-endpoint can't be looped to burn unlimited LLM tokens) and
-identical-bundle verdict caching (`bundle_sha256 + review_model` →
-reuse the previous verdict). Until those land, the auth gate plus the
-HTTP-level rate limiter bound abuse. The endpoint is REST-only: it's a
+**What a dry-run review costs.** A dry-run that asks the reviewer the same
+question as one in the last 15 minutes reuses that verdict instead of
+calling the model again; `llm_findings.reused_earlier_review` is then
+`true`. "The same question" is a hash of everything the model would be
+sent: the review prompt and schema, the routed review models, and the
+bundle payload with its submission metadata (type, name, description).
+Any change to the bundle, its name or description, or the review model
+gets a new review. A verdict whose call failed is never reused. The
+skill linter's craft review (SL010), which the dry-run also runs for a
+skill, including with `lint_only`, is reused the same way, keyed by its
+own prompt, model and duplicate candidates. Both are kept in the
+coordination key/value store (`src/store_guardrails/dryrun_review.py`),
+so they live in the app process by default and in Redis where the
+instance runs one.
+
+Each user may start at most `guardrails.dryrun_reviews_per_hour` new
+security reviews in any hour (default 30, `0` disables the cap), and as
+many new craft reviews. Half of the allowance is available at once and
+the rest refills evenly, so the default is 15 in a row and then one
+every four minutes. A reused verdict does not count, a review whose call
+failed does. Over the cap the security review answers `429` with
+`detail.code = "dryrun_review_rate_limited"` and a `Retry-After` header;
+the upload wizard and the skill builder then skip the pre-check and
+upload, which runs the regular review. Over the cap the craft review is
+skipped and the linter falls back to its rule-based checks (SL011,
+SL012), as it does when the model is unavailable. Both rules also cover
+the `dry_run` pre-check of `POST /api/store/entities/from-markdown`.
+
+An upload through `POST /api/store/entities` never reads these verdicts:
+it is reviewed by the pipeline above. The skill builder is the one
+exception, and it was before: its save passes the token of its own
+pre-check, bound to the exact content, so that review is not paid twice.
+The endpoint is REST-only: it's a
 web-form helper with no analyst CLI/MCP analogue (the real create
 endpoint carries the triple-surface contract).
 

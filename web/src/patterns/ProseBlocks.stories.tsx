@@ -1,8 +1,11 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { Button } from '@keboola/design'
+import { useState } from 'react'
 import {
   CapabilityChip,
   CapabilityGrid,
   DiagramFigure,
+  DiagramViewer,
   DividerBand,
   ScreenshotFigure,
 } from './ProseBlocks'
@@ -69,6 +72,31 @@ export const Diagram: Story = {
       source={'flowchart LR\n  A[Client] --> B[API] --> C[Worker]'}
     />
   ),
+}
+
+const WIDE_FLOW =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 220">' +
+  Array.from(
+    { length: 8 },
+    (_, step) =>
+      `<rect x="${step * 200 + 10}" y="80" width="160" height="60" rx="8" fill="none" stroke="currentColor"/><text x="${step * 200 + 90}" y="115" text-anchor="middle" fill="currentColor" font-size="14">Step ${step + 1}</text>`,
+  ).join('') +
+  '</svg>'
+
+function ViewerStory() {
+  const [open, setOpen] = useState(true)
+  return (
+    <>
+      <Button variant="secondary" onClick={() => setOpen(true)}>
+        Open the diagram
+      </Button>
+      <DiagramViewer open={open} name="Order flow" svg={WIDE_FLOW} onClose={() => setOpen(false)} />
+    </>
+  )
+}
+
+export const Viewer: Story = {
+  render: () => <ViewerStory />,
 }
 
 export const Divider: Story = {

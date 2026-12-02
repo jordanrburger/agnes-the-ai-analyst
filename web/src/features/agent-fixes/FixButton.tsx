@@ -25,6 +25,7 @@ export interface FixButtonProps {
   variant?: 'primary' | 'secondary' | 'invisible'
   label?: string
   onResolved?: (outcome: FixOutcome) => void
+  onUndone?: () => void
   onFollow?: (href: string) => void
   signIn?: FixDeps['signIn']
 }
@@ -40,6 +41,7 @@ export function FixButton({
   variant = 'secondary',
   label,
   onResolved,
+  onUndone,
   onFollow = follow,
   signIn,
 }: FixButtonProps) {
@@ -54,7 +56,10 @@ export function FixButton({
         label: 'Undo',
         onClick: () =>
           void undo()
-            .then(refresh)
+            .then(() => {
+              onUndone?.()
+              refresh()
+            })
             .catch((error: unknown) => toast(failureText(error), 'error')),
       }
     if (runAgain)

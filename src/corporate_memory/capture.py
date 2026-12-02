@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
-from src.corporate_memory.usage import ANALYST_SOURCE
+from src.corporate_memory.usage import ANALYST_SOURCE, CHAT_SOURCE
 
 import logging
 import time
@@ -14,7 +14,7 @@ from typing import Any
 
 from sqlalchemy.engine import Connection
 
-from app.instance_config import get_memory_config
+from app.instance_config import get_memory_config, memory_keep_quoted_min_chars
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
 from src.corporate_memory.agent_capture import capturing_agent, route_agent
@@ -34,7 +34,12 @@ from src.corporate_memory.signal_pass import (
     missing_knowledge_draft,
 )
 from src.corporate_memory.signal_routing import OUTCOME_STORED, dropped, route_signal
-from src.corporate_memory.withdrawal import finish_superseded, reconcile_superseded
+from src.corporate_memory.withdrawal import (
+    KEPT_REASON,
+    finish_superseded,
+    quoted_in,
+    reconcile_superseded,
+)
 from src.db_transient import is_transient_db_error
 from src.repositories import client_sessions_repo, memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
@@ -139,7 +144,10 @@ def _said_at(record: ConversationRecord, quote: str) -> int:
         (
             index
             for index, message in enumerate(record.messages)
-            if message.role == "user" and not message.by_other_person and wanted in " ".join(message.content.split())
+            if message.role == "user"
+            and not message.by_other_person
+            and not message.by_agent
+            and wanted in " ".join(message.content.split())
         ),
         default=-1,
     )
@@ -294,6 +302,7 @@ def store_signals(
     knowledge_signals: list[dict[str, Any]] | None = None,
     agent_rows: Sequence[dict[str, Any]] = (),
     recapture: bool = False,
+    still_quoted: Callable[[dict], bool],
 ) -> bool:
     superseded: list[dict[str, Any]] = []
 
@@ -309,6 +318,7 @@ def store_signals(
                 thread_id=thread_id,
                 conversation_end=conversation_end,
                 prompt_version=prompt_version,
+                still_quoted=still_quoted,
             )
         except Exception as exc:
             raise ReconcileFailed(f"{source}/{thread_id}") from exc
@@ -324,6 +334,7 @@ def store_signals(
         knowledge_signals=knowledge_signals,
         agent_rows=agent_rows,
         **({"same_end_recapture": True} if recapture else {}),
+        reconcile_without_superseded=True,
     )
     for result in superseded:
         outcome = finish_superseded(result)
@@ -341,14 +352,30 @@ def store_signals(
                 result="success",
                 client_kind="system",
             )
-        if outcome["withdrawn_evidence"] or outcome["repointed_evidence"]:
+        for proposal_id, kept in sorted(outcome["kept"].items()):
+            log_safe(
+                user_id=None,
+                action="memory.evidence_kept",
+                resource=f"improvement_proposal:{proposal_id}",
+                params={
+                    "source": source,
+                    "thread_id": thread_id,
+                    "prompt_version": prompt_version,
+                    "kept": kept,
+                    "reason": KEPT_REASON,
+                },
+                result="success",
+                client_kind="system",
+            )
+        if outcome["withdrawn_evidence"] or outcome["repointed_evidence"] or outcome["kept_evidence"]:
             logger.info(
-                "memory-signals: re-read of %s/%s at v%d withdrew %d and re-pointed %d evidence rows",
+                "memory-signals: re-read of %s/%s at v%d withdrew %d, re-pointed %d and kept %d evidence rows",
                 source,
                 thread_id,
                 prompt_version,
                 outcome["withdrawn_evidence"],
                 outcome["repointed_evidence"],
+                outcome["kept_evidence"],
             )
     return stored
 
@@ -369,13 +396,26 @@ def capture_signals(
     if repo is None:
         return CaptureStatus.OFF
     owner = _personal_owner_or_none(record, arrived_at)
-    agent = _capturing_agent_or_none(record, arrived_at)
+    keep = not recapture and _keeps_unchanged_capture(repo, record, prompt_version)
+    if keep and owner is None:
+        logger.info(
+            "memory-signals: %s/%s is captured at v%d for this end; keeping its signals",
+            record.source,
+            record.thread_id,
+            prompt_version,
+        )
+        return CaptureStatus.STALE
+    agent = None if keep else _capturing_agent_or_none(record, arrived_at)
     dispatch = _dispatch(record, refs, extractor, deadline, owner, agent)
     if dispatch.skipped or dispatch.failed:
         return _record_incomplete(
             repo, record, refs, prompt_version, skipped=dispatch.skipped, failed=dispatch.failed
         )
     row_model = extractor_model(extractor) or model
+    if keep:
+        if owner is not None:
+            _store_personal(repo, record, dispatch.personal, owner, prompt_version, row_model)
+        return CaptureStatus.STALE
     try:
         with analyst_mark_held(record) as private:
             if private:
@@ -394,6 +434,7 @@ def capture_signals(
                     for draft in dispatch.lessons
                 ],
                 recapture=recapture,
+                still_quoted=quoted_in(record.messages, min_chars=memory_keep_quoted_min_chars()),
             )
     except Exception as exc:
         logger.exception("memory-signals: could not store the signals of %s/%s", record.source, record.thread_id)
@@ -412,6 +453,20 @@ def capture_signals(
     if stored and owner is not None:
         _store_personal(repo, record, dispatch.personal, owner, prompt_version, row_model)
     return CaptureStatus.STORED if stored else CaptureStatus.STALE
+
+
+def _keeps_unchanged_capture(repo: Any, record: ConversationRecord, prompt_version: int) -> bool:
+    if record.conversation_end is None or record.source != CHAT_SOURCE:
+        return False
+    return bool(
+        repo.captured_at_end(
+            source=record.source,
+            thread_id=record.thread_id,
+            prompt_version=prompt_version,
+            conversation_end=record.conversation_end,
+            reader=MemoryReader.organisation(),
+        )
+    )
 
 
 def _transient(exc: BaseException | None) -> bool:

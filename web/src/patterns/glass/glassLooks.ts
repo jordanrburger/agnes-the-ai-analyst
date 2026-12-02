@@ -1,5 +1,6 @@
 import { agentColorFor } from '../identityColors'
 import { createApiClient } from '../../api/client'
+import { afterFrame } from '../../afterFrame'
 
 export const GLASS_COLORS = [
   'cobalt',
@@ -224,8 +225,8 @@ export function refreshLooks(force = false): Promise<void> {
   if (inFlight) return force ? inFlight.then(() => refreshLooks(true)) : inFlight
   if (!force && now - lastFetch < 20000) return Promise.resolve()
   lastFetch = now
-  inFlight = createApiClient('')
-    .GET('/api/v1/agents/avatar-looks')
+  inFlight = afterFrame(2)
+    .then(() => createApiClient('').GET('/api/v1/agents/avatar-looks'))
     .then(({ data }) => {
       for (const [id, raw] of Object.entries(data?.looks ?? {})) {
         const look = parseLook(id, raw)

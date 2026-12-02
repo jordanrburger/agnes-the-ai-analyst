@@ -1,0 +1,107 @@
+name: Prompt checks
+
+on:
+  pull_request:
+    branches: [main, integration]
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+  workflow_dispatch:
+
+concurrency:
+  group: prompt-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  decide:
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Tell whether the diff touches a registered prompt surface
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          args=()
+          case "$EVENT" in
+            pull_request) args=(--base "$PR_BASE" --head "$PR_HEAD") ;;
+            merge_group) args=(--base "$MQ_BASE" --head "$MQ_HEAD") ;;
+          esac
+          if [ "$DRAFT" = true ]; then
+            args+=(--draft)
+          fi
+          if ! python3 -m scripts.ci.prompt_checks decide "${args[@]}" > "$RUNNER_TEMP/scope.txt"; then
+            echo "::warning title=Prompt checks::could not tell whether the diff touches a prompt surface; running the checks"
+            printf 'run=true\n# reason: the scope could not be decided\n' > "$RUNNER_TEMP/scope.txt"
+          fi
+          cat "$RUNNER_TEMP/scope.txt"
+          grep '^run=' "$RUNNER_TEMP/scope.txt" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Prompt checks"
+            sed -n 's/^run=\(.*\)$/- Run: \1/p; s/^# reason: \(.*\)$/- \1/p; s/^# surface: \(.*\)$/- Surface: `\1`/p' "$RUNNER_TEMP/scope.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  prompt-checks:
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.run == 'true' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-2cpu' || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: true
+
+      - name: Install Python dependencies
+        id: deps
+        run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Render every branch of the analyst prompt template
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
+          python -m scripts.ci.prompt_checks render | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Commands the prompts name have an MCP counterpart
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
+          python -m pytest tests/test_instruction_surface_parity.py -q -p no:cacheprovider
+
+      - name: Report the analyst prompt size
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
+          python -m scripts.ci.prompt_checks size ${BASE:+--base "$BASE"} >> "$GITHUB_STEP_SUMMARY"

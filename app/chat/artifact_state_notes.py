@@ -11,28 +11,28 @@ _TITLE_MAX = 120
 _WRITE_TOOLS = {"artifact_create": "id", "artifact_update": "artifact_id"}
 
 
-def chat_artifact_ids(messages: list[Any], *, engine: bool) -> list[str]:
+def chat_artifact_ids(messages: list[Any]) -> list[str]:
     ids: list[str] = []
     for message in messages:
         for part in getattr(message, "parts", None) or []:
-            artifact_id = _written_artifact_id(part, engine=engine)
+            artifact_id = _written_artifact_id(part)
             if artifact_id and artifact_id not in ids:
                 ids.append(artifact_id)
     return ids
 
 
-def _written_artifact_id(part: Any, *, engine: bool) -> str | None:
+def _written_artifact_id(part: Any) -> str | None:
     if not isinstance(part, dict) or part.get("type") != "tool" or part.get("is_error") is True:
         return None
-    key = _WRITE_TOOLS.get(bare_tool_name(part.get("tool"), engine=engine) or "")
+    key = _WRITE_TOOLS.get(bare_tool_name(part.get("tool")) or "")
     if key is None:
         return None
-    result = _as_object(part.get("result"))
+    result = tool_result_object(part.get("result"))
     value = result.get(key) if isinstance(result, dict) else None
     return value if isinstance(value, str) and value else None
 
 
-def _as_object(result: Any) -> Any:
+def tool_result_object(result: Any) -> Any:
     if isinstance(result, str):
         try:
             result = json.loads(result)
@@ -40,7 +40,7 @@ def _as_object(result: Any) -> Any:
             return None
     if isinstance(result, dict) and isinstance(result.get("content"), list):
         texts = [b.get("text") for b in result["content"] if isinstance(b, dict) and b.get("type") == "text"]
-        return _as_object("".join(t for t in texts if isinstance(t, str))) if texts else None
+        return tool_result_object("".join(t for t in texts if isinstance(t, str))) if texts else None
     return result
 
 
@@ -86,4 +86,13 @@ def note_for(changes: list[tuple[str, str, str]]) -> str:
     return "[Agnes note, not written by the user. Since your last turn:\n" + "\n".join(lines) + "]\n\n"
 
 
-__all__ = ["AVAILABLE", "TRASHED", "chat_artifact_ids", "current_states", "note_for", "state_changes", "unsaid"]
+__all__ = [
+    "AVAILABLE",
+    "TRASHED",
+    "chat_artifact_ids",
+    "current_states",
+    "note_for",
+    "state_changes",
+    "tool_result_object",
+    "unsaid",
+]

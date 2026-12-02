@@ -56,15 +56,6 @@ def workdirs(engine):
     return UserWorkdirPgRepository(engine)
 
 
-@pytest.fixture
-def participants(engine):
-    from src.repositories.chat_session_participants_pg import (
-        ChatSessionParticipantPgRepository,
-    )
-
-    return ChatSessionParticipantPgRepository(engine)
-
-
 # --- sessions --------------------------------------------------------------
 
 
@@ -172,10 +163,6 @@ def test_cache_tokens_round_trip(sessions, messages):
 
 
 def test_session_and_daily_totals_charge_cache_writes_only(sessions, messages):
-    """`input + output + cache_creation`, cache reads excluded — the shared
-    budget definition (`src.llm_pricing.budget_tokens`). The daily aggregate
-    is what the live counter re-seeds from after a restart, so if it counted
-    a different in-total the re-seed would move a user's remaining budget."""
     s = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
     messages.append_message(
         session_id=s.id,
@@ -187,7 +174,16 @@ def test_session_and_daily_totals_charge_cache_writes_only(sessions, messages):
         cache_creation_tokens=50,  # must be charged
     )
     assert messages.session_total_tokens(s.id) == 350
-    assert messages.daily_anthropic_tokens("u@x.com") == (150, 200)
+    assert messages.daily_usage_by_model("u@x.com") == [
+        {
+            "model": None,
+            "tokens_in": 100,
+            "tokens_out": 200,
+            "cache_read_tokens": 1_000_000,
+            "cache_creation_tokens": 50,
+            "spend_usd": 0.0,
+        }
+    ]
 
 
 def test_cost_breakdown_groups_by_session_and_model(sessions, messages):
@@ -643,9 +639,18 @@ def test_session_total_and_daily_tokens(sessions, messages):
     s = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
     messages.append_message(session_id=s.id, role="user", content="a", tokens_in=5, tokens_out=7)
     messages.append_message(session_id=s.id, role="assistant", content="b", tokens_in=3, tokens_out=4)
-    assert messages.session_total_tokens(s.id) == 19
-    tin, tout = messages.daily_anthropic_tokens("u@x.com")
-    assert (tin, tout) == (8, 11)
+    messages.append_message(
+        session_id=s.id, role="assistant", content="c", tokens_in=1, tokens_out=2, model="claude-haiku-5-5"
+    )
+    messages.append_message(
+        session_id=s.id, role="assistant", content="d", tokens_in=9, tokens_out=9, model="mixed", spend_usd=0.25
+    )
+    assert messages.session_total_tokens(s.id) == 40
+    by_model = {
+        row["model"]: (row["tokens_in"], row["tokens_out"], row["spend_usd"])
+        for row in messages.daily_usage_by_model("u@x.com")
+    }
+    assert by_model == {None: (8, 11, 0.0), "claude-haiku-5-5": (1, 2, 0.0), "mixed": (0, 0, 0.25)}
 
 
 # --- archive / delete ------------------------------------------------------
@@ -825,9 +830,7 @@ def test_workdir_upsert_get_delete(workdirs):
 
 def test_session_flags_default_false(sessions):
     s = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
-    assert s.is_co_session is False
     assert s.ephemeral is False
-    assert sessions.get_session(s.id).is_co_session is False
 
 
 def test_agent_id_round_trip(sessions):
@@ -857,146 +860,6 @@ def test_sender_email_round_trip(sessions, messages):
     messages.append_message(session_id=s.id, role="user", content="hi", sender_email="b@x.com")
     got = messages.list_messages(s.id)[0]
     assert got.sender_email == "b@x.com"
-
-
-def test_participant_add_list_role_remove(sessions, participants):
-    s = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
-    participants.add_session_participant(session_id=s.id, user_email="o@x.com", user_id="u-o", role="owner")
-    participants.add_session_participant(session_id=s.id, user_email="c@x.com", user_id="u-c", role="collaborator")
-    active = participants.get_session_participants(s.id)
-    assert {p.user_email for p in active} == {"o@x.com", "c@x.com"}
-    participants.update_participant_role(s.id, "c@x.com", "owner")
-    assert all(p.role == "owner" for p in participants.get_session_participants(s.id) if p.user_email == "c@x.com")
-    participants.remove_participant(s.id, "c@x.com")
-    assert {p.user_email for p in participants.get_session_participants(s.id)} == {"o@x.com"}
-
-
-def test_list_sessions_for_participant(sessions, participants):
-    s = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
-    participants.add_session_participant(session_id=s.id, user_email="c@x.com", user_id="u-c", role="collaborator")
-    found = participants.list_sessions_for_participant("c@x.com")
-    assert s.id in {x.id for x in found}
-
-
-def test_participant_session_hydration_matches_main_repo(sessions, participants):
-    """Regression: the participants-repo ``_row_to_session`` must hydrate the
-    sandbox lifecycle columns (sandbox_id / runner_pid / sandbox_paused_at)
-    exactly like ``chat_sessions_pg._row_to_session``.
-
-    A prior gap silently defaulted the three fields to None, so a co-session
-    with a live sandbox looked sandbox-less when reached via the participant
-    path — latent breakage for pause/resume takeover of co-driven sessions.
-    """
-    s = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
-    participants.add_session_participant(session_id=s.id, user_email="c@x.com", user_id="u-c", role="collaborator")
-    # Give the session a live sandbox ref plus a paused marker.
-    sessions.set_sandbox_ref(s.id, sandbox_id="sbx_co", runner_pid=4242)
-    ts = datetime(2026, 6, 10, 12, 0, tzinfo=timezone.utc)
-    sessions.set_sandbox_paused_at(s.id, ts)
-
-    via_main = sessions.get_session(s.id)
-    via_participant = next(x for x in participants.list_sessions_for_participant("c@x.com") if x.id == s.id)
-
-    # Field-for-field equality (ChatSession is a dataclass).
-    assert via_participant == via_main
-    # ...and the sandbox fields are actually populated, not trivially both-None.
-    assert via_participant.sandbox_id == "sbx_co"
-    assert via_participant.runner_pid == 4242
-    assert via_participant.sandbox_paused_at is not None
-
-
-def test_fork_session_as_co_session_pg(sessions, participants, messages):
-    s0 = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
-    s1 = participants.fork_session_as_co_session(
-        s0.id,
-        owner_email="o@x.com",
-        owner_user_id="u-o",
-        invitee_email="c@x.com",
-        invitee_user_id="u-c",
-        seed_summary="prior context",
-    )
-    assert sessions.get_session(s0.id).is_co_session is False  # source untouched
-    assert s1.is_co_session is True and s1.ephemeral is True
-    parts = participants.get_session_participants(s1.id)
-    assert {(p.user_email, p.role) for p in parts} == {("o@x.com", "owner"), ("c@x.com", "collaborator")}
-    seeded = messages.list_messages(s1.id)
-    assert seeded and seeded[0].content == "prior context"  # summary, not raw clone
-    # rollup maintained: the seeded system message bumped message_count.
-    assert sessions.get_session(s1.id).message_count == 1
-
-
-def test_hard_delete_cascades_participants(sessions, participants, engine):
-    s = sessions.create_session(user_email="gone@x.com", surface=Surface.WEB)
-    participants.add_session_participant(session_id=s.id, user_email="gone@x.com", user_id="u-g", role="owner")
-    sessions.hard_delete_user_sessions("gone@x.com")
-    with engine.connect() as conn:
-        remaining = conn.execute(
-            sa.text("SELECT COUNT(*) FROM chat_session_participants WHERE session_id = :sid"),
-            {"sid": s.id},
-        ).scalar()
-    assert remaining == 0  # ON DELETE CASCADE
-
-
-def test_co_session_coexists_with_owner_other_surfaces(sessions, participants):
-    """A co-session for an owner does not collide with that owner's existing
-    web / slack_dm / slack_thread sessions."""
-    web = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
-    dm = sessions.create_session(user_email="o@x.com", surface=Surface.SLACK_DM, slack_channel_id="D1")
-    co = participants.fork_session_as_co_session(
-        web.id,
-        owner_email="o@x.com",
-        owner_user_id="u-o",
-        invitee_email="c@x.com",
-        invitee_user_id="u-c",
-    )
-    ids = {s.id for s in sessions.list_sessions("o@x.com")}
-    assert {web.id, dm.id, co.id} <= ids
-
-
-# --- Task 9: fork_session_as_co_session contract + fork_co_session_to_private ---
-
-
-def test_fork_session_as_co_session_no_messages_copied(sessions, participants, messages):
-    """SR-8: fork_session_as_co_session must NOT copy transcript messages."""
-    s0 = sessions.create_session(user_email="a@example.com", surface=Surface.WEB)
-    messages.append_message(session_id=s0.id, role="user", content="secret data")
-    s1 = participants.fork_session_as_co_session(
-        s0.id,
-        owner_email="a@example.com",
-        owner_user_id="ua",
-        invitee_email="b@example.com",
-        invitee_user_id="ub",
-    )
-    assert s1.is_co_session is True and s1.ephemeral is True
-    # SR-8: no transcript blind-clone
-    assert messages.list_messages(s1.id) == []
-    again = sessions.get_session(s0.id)
-    assert again.is_co_session is False and again.ephemeral is False
-    rows = participants.get_session_participants(s1.id)
-    by_role = {r.role: r for r in rows}
-    assert by_role["owner"].user_id == "ua"
-    assert by_role["collaborator"].user_id == "ub"
-
-
-def test_fork_co_session_to_private_copies_transcript(sessions, participants, messages):
-    """fork_co_session_to_private: fresh private session with co-session transcript."""
-    s0 = sessions.create_session(user_email="a@example.com", surface=Surface.WEB)
-    s1 = participants.fork_session_as_co_session(
-        s0.id,
-        owner_email="a@example.com",
-        owner_user_id="ua",
-        invitee_email="b@example.com",
-        invitee_user_id="ub",
-    )
-    messages.append_message(session_id=s1.id, role="assistant", content="hi from co")
-    priv_id = participants.fork_co_session_to_private(
-        source_session_id=s1.id,
-        owner_email="b@example.com",
-    )
-    priv = sessions.get_session(priv_id)
-    assert priv.is_co_session is False and priv.ephemeral is False
-    assert priv.user_email == "b@example.com"
-    assert any(m.content == "hi from co" for m in messages.list_messages(priv_id))
 
 
 # ---------------------------------------------------------------------------
@@ -1274,20 +1137,25 @@ def test_hard_delete_session_takes_its_children_and_nothing_else(_chat_env):
     assert repo.hard_delete_session(doomed.id) is False
 
 
-def test_hard_delete_session_removes_participants(_chat_env):
-    """A co-session's participant rows go with it. On DuckDB they are deleted
-    explicitly (the FK would otherwise block the parent delete); on Postgres the
-    0017 CASCADE does it. Same observable outcome."""
+def test_hard_delete_session_removes_participants(_chat_env, state_backend):
+    if state_backend != "duckdb":
+        pytest.skip("Postgres dropped chat_session_participants in 0638")
     repo = _chat_env
     s = repo.create_session(user_email="owner@example.com", surface=Surface.WEB)
-    repo.add_session_participant(session_id=s.id, user_email="owner@example.com", user_id="u1", role="owner")
-    repo.add_session_participant(session_id=s.id, user_email="mate@example.com", user_id="u2", role="collaborator")
-    assert len(repo.get_session_participants(s.id)) == 2
+    repo._conn.executemany(
+        "INSERT INTO chat_session_participants (id, session_id, user_email, user_id, role) VALUES (?, ?, ?, ?, ?)",
+        [("p1", s.id, "owner@example.com", "u1", "owner"), ("p2", s.id, "mate@example.com", "u2", "collaborator")],
+    )
 
+    def count() -> int:
+        return repo._conn.execute(
+            "SELECT COUNT(*) FROM chat_session_participants WHERE session_id = ?", [s.id]
+        ).fetchone()[0]
+
+    assert count() == 2
     assert repo.hard_delete_session(s.id) is True
     assert repo.get_session(s.id) is None
-    assert repo.get_session_participants(s.id) == []
-    assert repo.list_sessions_for_participant("mate@example.com") == []
+    assert count() == 0
 
 
 # ---------------------------------------------------------------------------
@@ -1356,63 +1224,6 @@ def test_session_responses_carry_agent_id_on_postgres(engine, monkeypatch):
     assert listed.status_code == 200, listed.text
     row = next(s for s in listed.json() if s["id"] == created.json()["id"])
     assert row["agent_id"] == agent_id
-
-
-# --- Both forks are session CREATORS: they must honour a caller-owned id ---
-
-
-def test_both_forks_honour_an_explicit_session_id_pg(sessions, participants):
-    """`chat.provider: kai-agent` requires every session id to be a uuid (the
-    engine's own chat column is one), so `ChatManager.create_session` and the
-    Slack twin thread `engine_session_id(config)` into the repo.
-
-    A fork is a creator too. Both fork methods used to mint `chat_<hex>`
-    unconditionally on BOTH backends, so on an engine instance co-drive was
-    dead on arrival — the forked row could never spawn, and the error card
-    told the user the conversation "predates" a provider it was seconds
-    younger than. The id decision has to reach every creator, not the two that
-    happened to be in view.
-    """
-    import uuid
-
-    s0 = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
-
-    co_id = str(uuid.uuid4())
-    co = participants.fork_session_as_co_session(
-        s0.id,
-        owner_email="o@x.com",
-        owner_user_id="u-o",
-        invitee_email="c@x.com",
-        invitee_user_id="u-c",
-        session_id=co_id,
-    )
-    assert co.id == co_id
-    assert uuid.UUID(co.id)
-
-    priv_id = str(uuid.uuid4())
-    got = participants.fork_co_session_to_private(
-        source_session_id=co.id,
-        owner_email="o@x.com",
-        session_id=priv_id,
-    )
-    assert got == priv_id
-    assert uuid.UUID(got)
-
-
-def test_both_forks_still_mint_the_default_shape_without_one_pg(sessions, participants):
-    """Non-vacuity: omitting the id keeps the repo's own `chat_<hex>`, so this
-    is a threading change rather than a change of default."""
-    s0 = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
-    co = participants.fork_session_as_co_session(
-        s0.id,
-        owner_email="o@x.com",
-        owner_user_id="u-o",
-        invitee_email="c@x.com",
-        invitee_user_id="u-c",
-    )
-    assert co.id.startswith("chat_")
-    priv = participants.fork_co_session_to_private(source_session_id=co.id, owner_email="o@x.com")
-    assert priv.startswith("chat_")
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,18 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, PrimaryKeyConstraint, String, Text, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    PrimaryKeyConstraint,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -17,6 +28,8 @@ class AgentContact(Base):
     user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     added_by_user_id: Mapped[str] = mapped_column(String, nullable=False)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    is_backup: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    added_as_contact: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
 
     __table_args__ = (PrimaryKeyConstraint("agent_id", "user_id"), Index("ix_agent_contacts_user", "user_id"))
 
@@ -43,6 +56,10 @@ class AgentQuestion(Base):
     answer_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     late_answer_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     late_answer_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    answered_by_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    handover_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint("state IN ('open', 'answered', 'expired', 'cancelled')", name="ck_agent_questions_state"),
@@ -56,4 +73,29 @@ class AgentQuestion(Base):
             "expires_at",
             postgresql_where=text("state = 'open'"),
         ),
+        Index(
+            "ix_agent_questions_handover",
+            "handover_at",
+            postgresql_where=text("state = 'open' AND handover_at IS NOT NULL"),
+        ),
+    )
+
+
+class AgentQuestionHop(Base):
+    __tablename__ = "agent_question_hops"
+
+    question_id: Mapped[str] = mapped_column(
+        String, ForeignKey("agent_questions.id", ondelete="CASCADE"), primary_key=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    role: Mapped[str] = mapped_column(String, nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    handed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    card_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("role IN ('owner', 'backup', 'manager')", name="ck_agent_question_hops_role"),
+        Index("ix_agent_question_hops_user", "user_id"),
+        Index("ix_agent_question_hops_message", "card_message_id"),
     )

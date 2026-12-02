@@ -187,3 +187,102 @@ def test_every_artifact_route_treats_a_stack_admin_like_a_person_without_access(
         if as_stack_admin.status_code != as_person.status_code or MARKER in as_stack_admin.text:
             wider.append((method, path, as_person.status_code, as_stack_admin.status_code))
     assert wider == []
+
+
+def _public(env) -> dict:
+    created = env["client"].post(
+        "/api/artifacts",
+        json={"markdown": "# public\n\nbody", "title": "Public plan", "visibility": "public"},
+        headers=env["owner"],
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+def _audit_params(action: str, key: str) -> list[dict]:
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action=action)
+    return [params for params in (row.get("params") or {} for row in rows) if key in params]
+
+
+def test_overview_sections_answer_admins_only_and_match_usage(env):
+    from app.services.artifacts_overview import SECTIONS, reset_cache
+
+    reset_cache()
+    client = env["client"]
+    _public(env)
+    assert client.get("/api/admin/artifacts/overview", headers=env["owner"]).status_code == 403
+    assert client.get("/api/admin/artifacts/overview", params={"window": 5}, headers=env["session"]).status_code == 422
+    bodies = {}
+    for section in SECTIONS:
+        response = client.get(
+            "/api/admin/artifacts/overview", params={"section": section, "window": 30}, headers=env["session"]
+        )
+        assert response.status_code == 200, (section, response.text)
+        bodies[section] = response.json()
+        assert bodies[section]["section"] == section and bodies[section]["as_of"]
+    usage = client.get("/api/admin/artifacts/usage", headers=env["session"]).json()["instance"]
+    tiles = bodies["usage"]["tiles"]
+    assert (tiles["artifacts"], tiles["versions"], tiles["recorded_version_bytes"]) == (
+        usage["artifacts"],
+        usage["versions"],
+        usage["bytes"],
+    )
+    assert bodies["exposure"]["tiles"]["public_link_active"]["without_password"] == 1
+    conditions = {row["id"]: row for row in bodies["attention"]["conditions"]}
+    assert conditions["public_links_without_password"]["count"] == 1
+
+
+def test_admin_turns_off_a_public_link_without_widening_access(env):
+    from app.services.artifacts_overview import reset_cache
+    from src.repositories import artifacts_repo
+
+    reset_cache()
+    client = env["client"]
+    artifact = _public(env)
+    path = f"/api/admin/artifacts/{artifact['id']}/public-link/off"
+    before = artifacts_repo().get(artifact["id"])
+    assert client.post(path, json={"reason": "leaked"}, headers=env["owner"]).status_code == 403
+    assert client.post(path, json={"reason": "   "}, headers=env["session"]).status_code == 422
+
+    reason = "Shared outside by mistake"
+    response = client.post(path, json={"reason": reason}, headers=env["session"])
+    assert response.status_code == 200, response.text
+    assert response.json()["public_link_active"] is False
+
+    after = artifacts_repo().get(artifact["id"])
+    assert (after["visibility"], after["instance_audience"]) == ("instance", "shared")
+    assert after["share_id"] != before["share_id"]
+    [params] = _audit_params("artifact.public_link.admin_off", "reason_chars")
+    assert params["reason_chars"] == len(reason) and params["reason_ref"]
+    assert reason not in str(params)
+    again = client.post(path, json={"reason": reason}, headers=env["session"])
+    assert again.status_code == 409
+
+
+def test_admin_retries_failed_previews_of_current_versions(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import artifact_previews_repo
+
+    artifact = env["artifact"]
+    previews = artifact_previews_repo()
+    previews.enqueue(artifact["id"], 1, "new_version")
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_previews SET status = 'failed', attempts = 3 WHERE artifact_id = :a"),
+            {"a": artifact["id"]},
+        )
+    client = env["client"]
+    path = "/api/admin/artifacts/previews/retry-failed"
+    assert client.post(path, json={"reason": "stuck"}, headers=env["owner"]).status_code == 403
+
+    response = client.post(path, json={"reason": "stuck renders"}, headers=env["session"])
+    assert response.status_code == 200, response.text
+    assert response.json() == {"requeued": 1, "remaining": 0, "cap": 500}
+    row = previews.get(artifact["id"], 1)
+    assert (row["status"], row["attempts"]) == ("queued", 0)
+    assert client.post(path, json={"reason": "again"}, headers=env["session"]).json()["requeued"] == 0
+    assert [p["requeued"] for p in _audit_params("artifact.preview.admin_retry", "requeued")] in ([0, 1], [1, 0])

@@ -64,6 +64,7 @@ from typing import Any, Dict, List
 # `app.auth.microsoft_group_sync.requests.get` directly.
 import requests
 
+from app.auth.group_sources.group_labels import ENTRA_ADDED_BY, entra_description
 from app.auth.group_sync import GroupFetchUnavailable
 from src.entra_identity import entra_group_name
 
@@ -106,7 +107,7 @@ _MAX_PAGES = 50
 #: creates — also the ONLY ``created_by`` value :func:`_ensure_entra_group`
 #: will rename-in-place during the identity-scheme migration (never an
 #: unrelated admin-created group that happens to share a legacy name).
-MICROSOFT_SYNC_SENTINEL = "system:microsoft-sync"
+MICROSOFT_SYNC_SENTINEL = ENTRA_ADDED_BY
 
 
 def group_sync_enabled() -> bool:
@@ -261,7 +262,7 @@ def _ensure_entra_group(ug_repo: Any, group: Dict[str, str], adopt_legacy: bool)
     mail = group.get("mail") or ""
     display_name = group.get("displayName") or ""
     label = mail or display_name or object_id
-    description = f"Mirrored from Microsoft Entra group {label} ({object_id})"
+    description = entra_description(label, object_id)
 
     for legacy_key in (mail.strip().lower(), display_name.strip().lower()) if adopt_legacy else ():
         if not legacy_key:

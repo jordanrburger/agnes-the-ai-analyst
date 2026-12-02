@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import pytest
 import yaml
 
 from app.api import admin
-from app.api.server_config_layout import AREAS, CARDS, FIELDS, only_when
+from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
 from app.api.server_config_settings import ServerConfigUpdateResponse
-from app.instance_config import reset_cache
+from app.instance_config import get_value, reset_cache
 from app.secrets import _state_dir
+from src.artifacts import search_preset
+from src.artifacts.search_models import endpoint_embeddings_config, reranker_config
 
 SETTINGS_URL = "/api/admin/server-config/settings"
 
@@ -142,14 +145,9 @@ def test_operator_settings_sit_in_the_operator_area():
     assert FIELDS["features.agent_run_cancel"]["area"] in operator_areas
 
 
-def test_only_when_folds_by_a_switch_in_another_area():
-    assert FIELDS["chat.pdf_conversion.timeout_s"]["area"] != FIELDS["features.chat_pdf_conversion"]["area"]
-    assert only_when("chat.pdf_conversion.timeout_s") == {"key": "features.chat_pdf_conversion", "values": [True]}
-
-
 def test_settings_cards_carry_a_link(seeded_app):
     body = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app)).json()
-    assert [c["card_id"] for c in body["cards"]] == [c["card_id"] for c in CARDS]
+    assert [c["card_id"] for c in body["cards"]] == [c["card_id"] for c in CARDS if card_shown(c["card_id"])]
     for card in body["cards"]:
         assert card["href"].startswith(("/admin/server-config/", "/admin/initial-workspace"))
     assert [a["id"] for a in body["areas"]] == [a["id"] for a in AREAS]
@@ -375,3 +373,181 @@ def test_operator_area_lists_its_own_groups_before_moved_ones_in_menu_order(seed
     moved = [g for g in groups if g in area_names]
     assert groups[: len(groups) - len(moved)] == [g for g in groups if g not in area_names]
     assert moved == sorted(moved, key=area_names.index)
+
+
+def test_people_group_lists_offer_each_group_by_its_exact_name(seeded_app):
+    from src.repositories import user_groups_repo
+
+    groups = user_groups_repo()
+    group = groups.create(name="Payroll Leads W12", description="Mixed case", created_by="test")
+    try:
+        rows = _settings(seeded_app)
+        for key in ("people.unlisted_groups", "people.hidden_groups"):
+            labels = rows[key]["option_labels"] or {}
+            assert labels.get("Payroll Leads W12", [None])[0] == "Payroll Leads W12", key
+            assert "payroll leads w12" not in labels, key
+    finally:
+        groups.delete(group["id"])
+
+
+def test_people_group_lists_recognise_a_stored_group_id(seeded_app):
+    from app.api.server_config_settings import _with_stored_group_ids
+    from src.repositories import user_groups_repo
+
+    groups = user_groups_repo()
+    group = groups.create(name="Payroll Leads W12b", description="By id", created_by="test")
+    try:
+        labels = _with_stored_group_ids({"Other": ["Other", ""]}, [group["id"], "nope"])
+        assert labels[group["id"]][0] == "Payroll Leads W12b"
+        assert "nope" not in labels
+    finally:
+        groups.delete(group["id"])
+
+
+def test_directory_sync_settings_are_shown_with_the_people_switch():
+    for key in ("directory.sync.enabled", "directory.sync.departure_grace_days", "directory.sources"):
+        assert only_when(key) == {"key": "features.people", "values": [True]}
+
+
+def test_apps_per_person_is_saved_from_admin_and_bounded(seeded_app):
+    client = seeded_app["client"]
+    auth = _auth(seeded_app)
+    sections = {"data_apps": {"max_apps_per_user": 20}}
+    response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+    assert response.status_code == 200, response.text
+    assert response.json()["restart_required"] is False
+    assert _settings(seeded_app)["data_apps.max_apps_per_user"]["value"] == 20
+    from app.api.data_apps import _effective_config
+
+    assert _effective_config()["max_apps_per_user"] == 20
+    sections = {"data_apps": {"max_apps_per_user": 0}}
+    response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+    assert response.status_code == 422
+
+
+def test_owner_sleep_limits_are_saved_from_admin_and_bounded(seeded_app):
+    client = seeded_app["client"]
+    auth = _auth(seeded_app)
+    sections = {"data_apps": {"max_idle_timeout_s": 7200}, "features": {"data_app_owner_pause": False}}
+    response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+    assert response.status_code == 200, response.text
+    assert response.json()["restart_required"] is False
+    settings = _settings(seeded_app)
+    assert settings["data_apps.max_idle_timeout_s"]["value"] == 7200
+    assert settings["features.data_app_owner_pause"]["value"] is False
+    for bad in (59, 172801):
+        sections = {"data_apps": {"max_idle_timeout_s": bad}}
+        response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+        assert response.status_code == 422, bad
+
+
+_SEARCH_MODEL = "search.embeddings.builtin_model"
+_PRESET = {
+    "embeddings_url": "https://gpu.example.com/v1/embeddings",
+    "embeddings_model": "example/embed",
+    "dimensions": 768,
+    "reranker_url": "https://gpu.example.com/v1/rerank",
+    "reranker_model": "example/rerank",
+    "reranker_prompt_template": "qwen3",
+}
+
+
+def _choose_search_model(seeded_app, value):
+    sections = {"search": {"embeddings": {"builtin_model": value}}}
+    return seeded_app["client"].post("/api/admin/server-config", headers=_auth(seeded_app), json={"sections": sections})
+
+
+@pytest.mark.parametrize(
+    ("overlay", "reason"),
+    [
+        ({"search": {"keboola_gpu": _PRESET}}, search_preset.NOT_SWITCHED_ON),
+        ({"features": {"keboola_gpu_search": True}}, search_preset.NOT_SET_UP),
+        (
+            {
+                "features": {"keboola_gpu_search": True},
+                "search": {"keboola_gpu": {**_PRESET, "reranker_model": ""}},
+            },
+            search_preset.NOT_SET_UP,
+        ),
+    ],
+)
+def test_keboola_gpu_is_greyed_out_and_refused_without_the_switch_or_the_preset(seeded_app, overlay, reason):
+    _write_overlay(overlay)
+    row = _settings(seeded_app)[_SEARCH_MODEL]
+    assert row["unavailable_options"] == {"keboola-gpu": reason}
+    assert row["value"] != "keboola-gpu"
+    response = _choose_search_model(seeded_app, "keboola-gpu")
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == {"error": "search_model_unavailable", "message": reason}
+    assert yaml.safe_load((_state_dir() / "instance.yaml").read_text()) == overlay
+
+
+def test_keboola_gpu_fills_the_endpoint_and_a_built_in_model_empties_it(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gpu.example.com:443")
+    client, auth = seeded_app["client"], _auth(seeded_app)
+
+    def save(sections):
+        response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+        assert response.status_code == 200, response.text
+
+    without_reranker = {**_PRESET, "reranker_url": "", "reranker_model": ""}
+    old_reranker = {"url": "https://gpu.example.com/old/rerank", "model": "old/rerank"}
+    moved_reranker = {**_PRESET, "reranker_model": "example/rerank-2"}
+    _write_overlay(
+        {
+            "features": {"keboola_gpu_search": True},
+            "search": {
+                "keboola_gpu": without_reranker,
+                "embeddings": {"builtin_model": "bge-m3", "dimensions": 384},
+                "reranker": old_reranker,
+            },
+        }
+    )
+    save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
+    assert reranker_config() is None
+
+    save({"search": {"keboola_gpu": {**without_reranker, "dimensions": None}}})
+    save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
+    assert endpoint_embeddings_config().dimensions == 1024
+
+    save({"search": {"keboola_gpu": _PRESET}})
+    save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
+    row = _settings(seeded_app)[_SEARCH_MODEL]
+    assert (row["value"], row["unavailable_options"]) == ("keboola-gpu", None)
+    assert get_value("search", "embeddings", "builtin_model") == "bge-m3"
+    embeddings, reranker = endpoint_embeddings_config(), reranker_config()
+    assert (embeddings.url, embeddings.model, embeddings.dimensions) == (
+        _PRESET["embeddings_url"],
+        "example/embed",
+        768,
+    )
+    assert (reranker.url, reranker.model, reranker.prompt_template) == (
+        _PRESET["reranker_url"],
+        "example/rerank",
+        "qwen3",
+    )
+
+    save({"search": {"keboola_gpu": moved_reranker}})
+    assert _settings(seeded_app)[_SEARCH_MODEL]["value"] != "keboola-gpu"
+    save({"search": {"embeddings": {"builtin_model": "bge-small"}}})
+    assert (endpoint_embeddings_config(), reranker_config()) == (None, None)
+
+    save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
+    exported = client.get("/api/admin/server-config/overlay", headers=auth).json()["sections"]
+    save({"search": exported["search"]})
+    assert endpoint_embeddings_config().url == _PRESET["embeddings_url"]
+    save({"search": {"embeddings": {"builtin_model": "bge-small"}}})
+    assert (endpoint_embeddings_config(), reranker_config()) == (None, None)
+
+    save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
+    save({"search": {"reranker": {"model": "own/rerank"}}})
+    save({"features": {"keboola_gpu_search": False}})
+    row = _settings(seeded_app)[_SEARCH_MODEL]
+    assert row["unavailable_options"] == {"keboola-gpu": search_preset.STILL_IN_USE}
+    own_url = "https://gpu.example.com/own/embeddings"
+    save({"search": {"embeddings": {"builtin_model": "bge-small", "url": own_url, "model": "own/embed"}}})
+    assert reranker_config().model == "own/rerank"
+    assert endpoint_embeddings_config().url == own_url
+
+    save({"search": {"embeddings": {"builtin_model": "bge-m3"}}})
+    assert endpoint_embeddings_config().url == own_url

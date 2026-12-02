@@ -59,9 +59,25 @@ def transcript_basis(provenance: RunProvenance, caller_id: str, conn: Any = None
         return BASIS_STARTER
     if provenance.clear and caller_id == provenance.owner_id == provenance.principal_id:
         return BASIS_OWNER
-    if can_read_transcripts(caller_id, conn) and getattr(provenance.session, "knowledge_repository_touched_at", None) is None:
+    session = provenance.session
+    if (
+        can_read_transcripts(caller_id, conn)
+        and getattr(session, "knowledge_repository_touched_at", None) is None
+        and getattr(session, "private_since", None) is None
+    ):
         return BASIS_ADMIN
     return None
+
+
+def transcript_visibility(run: dict[str, Any], caller: dict[str, Any], basis: str) -> Any | None:
+    if basis != BASIS_ADMIN or not run.get("session_id"):
+        return None
+    from app.auth.session_sensitivity import sensitivity_on, visibility
+
+    if not sensitivity_on():
+        return None
+    vis = visibility(caller, "chat", str(run["session_id"]), via="agent_run_transcript")
+    return None if vis.whole else vis
 
 
 def started_and_ran_as(
@@ -72,6 +88,11 @@ def started_and_ran_as(
     if not run.get("session_id"):
         return True
     return run_provenance(run, agent, cache).principal_id == caller_id
+
+
+def ran_as_owner(run: dict[str, Any], agent: dict[str, Any], cache: dict[str, str | None]) -> bool:
+    provenance = run_provenance(run, agent, cache)
+    return provenance.clear and provenance.principal_id == provenance.owner_id
 
 
 def transcript_scope(run: dict[str, Any]) -> str:

@@ -413,3 +413,50 @@ def test_introspection_lookalikes_are_allowed(sql, seeded_app):
 )
 def test_embedded_catalog_statement_words_in_literals_or_names_stay_allowed(sql):
     _assert_select_only(sql)
+
+
+@pytest.mark.parametrize(
+    ("sql", "allowed"),
+    [
+        ("select workload, model from llm_calls", True),
+        ("select created_by, updated_at, deleted, copy_count, attach_id from t", True),
+        ("select last_update, soft_delete, reload, recall from t", True),
+        ('select "load", "delete me" from t', True),
+        ("select x from t where note = 'please load data'", True),
+        ("LoAd httpfs", False),
+        ("select 1 from t where x = 1 /* INSTALL */", False),
+        ("with a as (select 1)\ninsert\tinto t select * from a", False),
+        ("with a as (select 1)/**/insert/**/into t select * from a", False),
+        ('with a as (select 1) "x"insert into t select 1', False),
+        ("with a as (select 1) copy t to 'x.csv'", False),
+        ("select t.attach from t", False),
+    ],
+)
+def test_dml_ddl_keywords_match_whole_tokens_on_every_duckdb_guard(sql, allowed):
+    from src.remote_query import RemoteQueryError, _validate_sql
+
+    for guard, refusal in ((_assert_select_only, HTTPException), (_validate_sql, RemoteQueryError)):
+        if allowed:
+            guard(sql.strip().lower())
+        else:
+            with pytest.raises(refusal):
+                guard(sql.strip().lower())
+
+
+@pytest.mark.parametrize(
+    ("sql", "allowed"),
+    [
+        ("select * from `kbc-merge-prod.ds.update_log`", True),
+        ("select * from `p.ds.t` where note = 'x' and `delete` = 1", True),
+        ("with a as (select 1) delete from t where true", False),
+        ("select 1 from t /* merge */", False),
+    ],
+)
+def test_bigquery_guard_ignores_keywords_inside_backticked_identifiers(sql, allowed):
+    from src.remote_query import RemoteQueryError, _validate_bq_sql
+
+    if allowed:
+        _validate_bq_sql(sql)
+    else:
+        with pytest.raises(RemoteQueryError):
+            _validate_bq_sql(sql)

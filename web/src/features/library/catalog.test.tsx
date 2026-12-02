@@ -67,7 +67,7 @@ describe('Plugins catalog', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
-  it('opens the sign-in panel from Sign in or Reconnect, and shows Ready for a shared one', async () => {
+  it('opens the sign-in panel from Sign in or Reconnect, and shows Connected for a shared one', async () => {
     const c = ctx()
     const expired = at(
       'mcp_source',
@@ -83,7 +83,7 @@ describe('Plugins catalog', () => {
         ctx={c}
       />,
     )
-    expect(screen.getByText('Ready')).toBeInTheDocument()
+    expect(screen.getByText('Connected')).toBeInTheDocument()
   })
 
   it('says what a skill does from its own line, else the first sentence', () => {

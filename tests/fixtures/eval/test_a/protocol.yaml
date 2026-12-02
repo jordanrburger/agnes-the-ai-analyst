@@ -1,0 +1,24 @@
+version: test-a-1
+design: docs/superpowers/specs/2026-11-15-test-a-platform-vs-context-design.md
+arms:
+  agnes: C
+  plain: P
+headline_tiers: [medium, wide, layer]
+guard_tiers: [narrow]
+runs:
+  headline: 2
+  guard: 1
+answer_model: claude-sonnet-5-5
+answer_budget_usd: 6
+answer_time_limit_s: 900
+thresholds:
+  agnes_better_gap: 0.15
+  level_below: 0.15
+  claude_better_gap: 0.10
+  cheaper_ratio: 0.5
+  narrow_guard: 0.10
+  wrong_rise: 0.10
+  judge_agreement: 0.8
+resamples: 10000
+seed: 2022
+held_out_seed_from: 20261115

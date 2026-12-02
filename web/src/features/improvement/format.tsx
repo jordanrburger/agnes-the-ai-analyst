@@ -9,6 +9,7 @@ import {
   skillChecked,
   type CheckSubject,
 } from './check-state'
+import { autopilotOn, HELD_FOR_PEOPLE } from './autopilot'
 import { itemPath } from './paths'
 import type { Domain, ProposalSummary } from './types'
 import { pluralize } from '../../patterns/pluralize'
@@ -86,6 +87,20 @@ const EVIDENCE_VERBS: Record<string, string> = {
 }
 
 const REVIEWER_KIND = 'reviewer'
+
+const BRIEF_HEADINGS: ReadonlySet<string> = new Set([
+  'What is wrong or missing',
+  'What it should look like',
+  'Who ran into it',
+])
+
+export function statementExcerpt(statement: string | null | undefined): string {
+  const first = (statement ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line && !BRIEF_HEADINGS.has(line))
+  return first ? first.replace(/^- /, '') : ''
+}
 
 export function statusTone(status: string): StatusTone {
   if (status === 'applied' || status === 'verified') return 'ready'
@@ -206,6 +221,7 @@ export interface NextStep {
   href?: string
   action?: NextStepAction
   secondaryAction?: NextStepAction
+  obvious?: boolean
 }
 
 export const SKILL_NOT_APPLIED =
@@ -287,7 +303,7 @@ export function nextStep(
   if (!WAITING_STATUSES.includes(proposal.status)) return null
   if (proposal.target_kind === 'skill') return skillStep(proposal)
   const shared = proposal.shared_with
-  if (shared.kind === 'admins_only' && shared.unshared_domains.length > 0) {
+  if (!autopilotOn() && shared.kind === 'admins_only' && shared.unshared_domains.length > 0) {
     const known = shared.unshared_domains.filter((id) => !isUnknownDomain(domains, id))
     const first = known[0]
     if (first === undefined)
@@ -329,6 +345,13 @@ export function nextStep(
       detail:
         'Retire proposals are not checked. Read why it was proposed, then retire it or keep it.',
       action: { kind: 'approve', label: 'Retire' },
+    }
+  if (autopilotOn())
+    return {
+      label: HELD_FOR_PEOPLE,
+      detail: 'Agnes did not decide this one. Read the statement and approve or reject it.',
+      action: { kind: 'approve', label: 'Approve' },
+      obvious: true,
     }
   const check = checkState(proposal)
   if (proposal.needs_person === 'recheck_failed') return recheckStep(proposal)
@@ -382,6 +405,7 @@ export function nextStep(
     label: 'Ready to approve',
     detail: 'The checks passed. Read the statement and approve it.',
     action: { kind: 'approve', label: 'Approve' },
+    obvious: true,
   }
 }
 
@@ -404,11 +428,12 @@ export function decisionWarnings(
   >,
 ): DecisionWarning[] {
   const warnings: DecisionWarning[] = []
-  if (proposal.target_kind === 'memory') warnings.push(...checkWarnings(proposal))
+  if (proposal.target_kind === 'memory' && !autopilotOn()) warnings.push(...checkWarnings(proposal))
   if (proposal.directive_findings.length > 0)
     warnings.push({ code: 'directive', text: 'It reads as an instruction to an agent.' })
   const shared = proposal.shared_with
   if (
+    !autopilotOn() &&
     proposal.target_kind === 'memory' &&
     shared.kind === 'admins_only' &&
     shared.unshared_domains.length > 0

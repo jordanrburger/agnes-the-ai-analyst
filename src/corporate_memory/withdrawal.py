@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, NamedTuple
 
 from sqlalchemy.engine import Connection
 
+from src.anonymization import redact_contact_details
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.knowledge_directive_scan import scan_for_agent_directives
@@ -15,6 +16,10 @@ from src.repositories import improvement_proposals_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_WITHDRAWAL, normalise_statement
 from src.repositories.memory_items_pg import ITEM_ACTIVE
 from src.repositories.memory_signals_pg import signal_key
+from src.session_analysis.record import Message
+from src.session_analysis.signals import USER_EVIDENCE_KINDS
+
+KEPT_REASON = "quote still in the conversation"
 
 RETIRE_REASON = "its only evidence, a Kai note, was deleted upstream"
 RETIRE_REASON_CHANGED = "its only evidence, a Kai note, was changed upstream"
@@ -168,8 +173,25 @@ def withdraw_evidence(signals: Sequence[dict], *, changed: bool = False) -> dict
     return out
 
 
+def _folded(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def quoted_in(messages: Sequence[Message], *, min_chars: int) -> Callable[[dict], bool]:
+    said = [(message.role, _folded(redact_contact_details(message.content or ""))) for message in messages]
+
+    def still_quoted(evidence: dict) -> bool:
+        quote = _folded(evidence.get("evidence_quote") or "")
+        if len(quote) < min_chars:
+            return False
+        users_only = evidence.get("signal_kind") in USER_EVIDENCE_KINDS
+        return any(quote in text for role, text in said if role == "user" or not users_only)
+
+    return still_quoted
+
+
 def _pair_superseded(
-    superseded: Sequence[dict], current: Sequence[dict]
+    superseded: Sequence[dict], current: Sequence[dict], *, subject_end: datetime | None = None
 ) -> tuple[dict[tuple[str, str], dict], set[tuple[str, str]]]:
     by_subject = {signal_key(row.get("signal_kind"), row.get("subject")): row for row in current}
     by_kind_and_statement = {
@@ -182,8 +204,9 @@ def _pair_superseded(
     unmatched: set[tuple[str, str]] = set()
     for old in superseded:
         key = (str(old.get("signal_kind") or ""), normalise_statement(old.get("statement")))
+        same_state = subject_end is None or old.get("conversation_end") == subject_end
         match = (
-            by_subject.get(signal_key(old.get("signal_kind"), old.get("subject")))
+            (by_subject.get(signal_key(old.get("signal_kind"), old.get("subject"))) if same_state else None)
             or by_kind_and_statement.get(key)
             or by_statement.get(key[1])
         )
@@ -203,10 +226,26 @@ def reconcile_superseded(
     thread_id: str,
     conversation_end: datetime,
     prompt_version: int,
+    still_quoted: Callable[[dict], bool],
 ) -> dict[str, Any]:
     proposals = improvement_proposals_repo()
     items = memory_items_repo()
-    repoint, withdraw = _pair_superseded(superseded, current)
+    superseded = [
+        *superseded,
+        *proposals.kept_signal_evidence(
+            source=source,
+            thread_id=thread_id,
+            conversation_end=conversation_end,
+            conn=conn,
+            reader=MemoryReader.organisation(),
+        ),
+    ]
+    repoint, withdraw = _pair_superseded(superseded, current, subject_end=conversation_end)
+    subjects: dict[tuple[str, str], str | None] = {}
+    for old in superseded:
+        subjects.setdefault(
+            (str(old.get("signal_kind") or ""), normalise_statement(old.get("statement"))), old.get("subject")
+        )
     changed = proposals.supersede_signal_evidence(
         source=source,
         thread_id=thread_id,
@@ -214,6 +253,8 @@ def reconcile_superseded(
         repoint=repoint,
         withdraw=withdraw,
         conn=conn,
+        keep=still_quoted,
+        subjects=subjects,
     )
     out: dict[str, Any] = {
         "source": source,
@@ -221,6 +262,7 @@ def reconcile_superseded(
         "prompt_version": prompt_version,
         "repointed": changed["repointed"],
         "withdrawn": changed["withdrawn"],
+        "kept": changed["kept"],
         "retire_proposals": [],
         "update_proposals": [],
         "recheck_items": [],
@@ -244,10 +286,15 @@ def finish_superseded(result: dict[str, Any]) -> dict[str, Any]:
         for row in result[outcome]:
             counts = proposals.setdefault(row["proposal_id"], {"withdrawn": 0, "repointed": 0})
             counts[outcome] += 1
+    kept: dict[str, int] = {}
+    for row in result.get("kept", ()):
+        kept[row["proposal_id"]] = kept.get(row["proposal_id"], 0) + 1
     return {
         "proposals": proposals,
+        "kept": kept,
         "withdrawn_evidence": len(result["withdrawn"]),
         "repointed_evidence": len(result["repointed"]),
+        "kept_evidence": len(result.get("kept", ())),
         "retire_proposals": result["retire_proposals"],
         "update_proposals": result["update_proposals"],
         "checks": request_memory_checks(result["retire_proposals"] + result["update_proposals"]),

@@ -88,6 +88,16 @@ def test_escalate_origin_unless_private_admits_a_session_that_is_not_private(rep
     assert repo.get_session(s.id).origin == ("foreign_driver" if pg else None)
 
 
+def test_list_agent_computer_sessions_returns_the_agents_computer_runners(repo):
+    on_computer = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="ag1")
+    repo.set_sandbox_ref(on_computer.id, sandbox_id="computer:c1:s", runner_pid=1)
+    in_docker = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="ag1")
+    repo.set_sandbox_ref(in_docker.id, sandbox_id="docker-sbx", runner_pid=2)
+    other_agent = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="ag2")
+    repo.set_sandbox_ref(other_agent.id, sandbox_id="computer:c1:t", runner_pid=3)
+    assert [s.id for s in repo.list_agent_computer_sessions("ag1")] == [on_computer.id]
+
+
 def test_set_title_if_unset_fills_only_an_empty_title(repo):
     s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
     assert repo.get_session(s.id).title in (None, "")
@@ -700,6 +710,59 @@ def test_the_bound_lookup_never_answers_an_unbound_or_foreign_row(repo):
     assert repo.find_profile_session("reader@x.com", "artifact-discuss", "shr_abc", artifact_bound=True) is None
 
 
+def test_the_designer_lookup_answers_the_newest_on_pg_and_nothing_on_duckdb(repo):
+    made = repo.create_session(
+        user_email="editor@x.com", surface=Surface.WEB, profile="workflow-designer", profile_subject_id="wf-1"
+    )
+    found = repo.find_profile_sessions("editor@x.com", "workflow-designer", "wf-1")
+    assert [s.id for s in found] == ([] if _is_duckdb(repo) else [made.id])
+    assert repo.find_profile_sessions("someone.else@x.com", "workflow-designer", "wf-1") == []
+
+
+def test_app_ask_conversations_list_every_live_one_with_messages_newest_first(repo):
+    def made(subject: str, *, messages: bool = True, archived: bool = False, user: str = "fin@x.com"):
+        s = repo.create_session(
+            user_email=user, surface=Surface.WEB, profile="data-app-ask", profile_subject_id=subject
+        )
+        if messages:
+            _seed_message(repo, s.id, datetime.now(UTC))
+        if archived:
+            repo.archive_session(s.id)
+        return s
+
+    first = made("cfo")
+    second = made("cfo")
+    made("cfo", messages=False)
+    made("cfo", archived=True)
+    made("other-app")
+    made("cfo", user="someone.else@x.com")
+    found = [s.id for s in repo.list_profile_conversations("fin@x.com", "data-app-ask", "cfo")]
+    assert found == ([] if _is_duckdb(repo) else [second.id, first.id])
+
+
+def test_an_app_ask_conversation_past_the_limit_is_left_out_of_the_list_but_still_found_by_id(repo):
+    made = []
+    for minutes in range(3):
+        s = repo.create_session(
+            user_email="fin@x.com", surface=Surface.WEB, profile="data-app-ask", profile_subject_id="cfo"
+        )
+        _seed_message(repo, s.id, datetime.now(UTC) + timedelta(minutes=minutes))
+        made.append(s)
+    listed = [s.id for s in repo.list_profile_conversations("fin@x.com", "data-app-ask", "cfo", 2)]
+    if _is_duckdb(repo):
+        assert listed == []
+        return
+    assert listed == [made[2].id, made[1].id]
+    oldest = repo.get_session(made[0].id)
+    assert oldest is not None
+    assert (oldest.user_email, oldest.profile, oldest.profile_subject_id, oldest.archived) == (
+        "fin@x.com",
+        "data-app-ask",
+        "cfo",
+        False,
+    )
+
+
 _INVALID_SESSION_IDS = ["..", "a/b", "a\\b", ".hidden", "x" * 129, "chat\x00x", "chat_abc\n"]
 
 
@@ -708,17 +771,6 @@ def _session_count(repo) -> int:
         return repo._conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0]
     with repo._engine.connect() as conn:
         return conn.execute(sa.text("SELECT COUNT(*) FROM chat_sessions")).scalar_one()
-
-
-@pytest.fixture(params=["duckdb", "pg"])
-def fork_repo(request, tmp_path):
-    if request.param == "duckdb":
-        repo = _make_duckdb_repo(tmp_path)
-        return repo, repo
-    from src.repositories.chat_session_participants_pg import ChatSessionParticipantPgRepository
-
-    sessions = _make_pg_repo(request.getfixturevalue("pg_engine_at_head"))
-    return sessions, ChatSessionParticipantPgRepository(sessions._engine)
 
 
 @pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
@@ -733,46 +785,6 @@ def test_create_session_accepts_both_minted_id_shapes(repo):
     engine = str(uuid.uuid4())
     assert repo.create_session(user_email="u@x.com", surface=Surface.WEB, session_id=minted).id == minted
     assert repo.create_session(user_email="u@x.com", surface=Surface.WEB, session_id=engine).id == engine
-
-
-@pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
-def test_fork_methods_refuse_an_unsafe_session_id(fork_repo, bad):
-    sessions, forks = fork_repo
-    s0 = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
-    with pytest.raises(ValueError):
-        forks.fork_session_as_co_session(
-            s0.id,
-            owner_email="o@x.com",
-            owner_user_id="o1",
-            invitee_email="i@x.com",
-            invitee_user_id="i1",
-            session_id=bad,
-        )
-    assert _session_count(sessions) == 1
-    co = forks.fork_session_as_co_session(
-        s0.id, owner_email="o@x.com", owner_user_id="o1", invitee_email="i@x.com", invitee_user_id="i1"
-    )
-    with pytest.raises(ValueError):
-        forks.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x.com", session_id=bad)
-    assert _session_count(sessions) == 2
-
-
-def test_fork_methods_accept_a_minted_uuid(fork_repo):
-    sessions, forks = fork_repo
-    s0 = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
-    co_id, private_id = str(uuid.uuid4()), str(uuid.uuid4())
-    co = forks.fork_session_as_co_session(
-        s0.id,
-        owner_email="o@x.com",
-        owner_user_id="o1",
-        invitee_email="i@x.com",
-        invitee_user_id="i1",
-        session_id=co_id,
-    )
-    assert co.id == co_id
-    assert forks.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x.com", session_id=private_id) == (
-        private_id
-    )
 
 
 def test_list_delegated_children_follows_the_link_only_where_it_is_stored(repo, request):
@@ -791,26 +803,12 @@ def test_list_delegated_children_follows_the_link_only_where_it_is_stored(repo, 
     assert repo.list_delegated_children("no-such-parent", "u@x.com") == []
 
 
-def _participants(repo):
-    if hasattr(repo, "add_session_participant"):
-        return repo
-    from src.repositories.chat_session_participants_pg import ChatSessionParticipantPgRepository
-
-    return ChatSessionParticipantPgRepository(repo._engine)
-
-
-def test_openable_session_ids_is_owner_or_live_participant(repo):
+def test_openable_session_ids_is_owner_only(repo):
     mine = repo.create_session(user_email="me@x.com", surface=Surface.WEB)
-    joined = repo.create_session(user_email="other@x.com", surface=Surface.WEB)
-    left = repo.create_session(user_email="other@x.com", surface=Surface.WEB)
     foreign = repo.create_session(user_email="other@x.com", surface=Surface.WEB)
-    participants = _participants(repo)
-    participants.add_session_participant(session_id=joined.id, user_email="me@x.com", user_id="u_me", role="driver")
-    participants.add_session_participant(session_id=left.id, user_email="me@x.com", user_id="u_me", role="driver")
-    participants.remove_participant(left.id, "me@x.com")
-    ids = [mine.id, joined.id, left.id, foreign.id, "chat_missing"]
-    assert repo.openable_session_ids(ids, "me@x.com") == {mine.id, joined.id}
-    assert repo.openable_session_ids(ids, "other@x.com") == {joined.id, left.id, foreign.id}
+    ids = [mine.id, foreign.id, "chat_missing"]
+    assert repo.openable_session_ids(ids, "me@x.com") == {mine.id}
+    assert repo.openable_session_ids(ids, "other@x.com") == {foreign.id}
     assert repo.openable_session_ids([], "me@x.com") == set()
 
 
@@ -832,6 +830,15 @@ def test_list_agent_sessions_is_scoped_and_newest_first(repo):
     ids = [s.id for s in repo.list_agent_sessions("u@x.com", "a1")]
     assert ids == [second.id, first.id]
     assert repo.list_agent_sessions("u@x.com", "missing") == []
+
+
+def test_agent_was_used_by_anyones_message_to_it(repo):
+    repo.create_session(user_email="owner@x.com", surface=Surface.WEB, agent_id="a1")
+    assert repo.agent_was_used("a1") is False
+    grantee = repo.create_session(user_email="grantee@x.com", surface=Surface.WEB, agent_id="a1")
+    _seed_message(repo, grantee.id, _BASE)
+    assert repo.agent_was_used("a1") is True
+    assert repo.agent_was_used("a2") is False
 
 
 def test_runner_protocol_proof_matches_current_refs_and_survives_only_reuse(repo):
@@ -892,35 +899,25 @@ def test_gateway_publication_refuses_native_attestation_and_duckdb_mutation(repo
     assert repo.get_session(session.id) == before
 
 
-def test_fixed_protocol_cannot_be_downgraded_without_replacing_refs(repo, request):
+def test_retired_protocol_cannot_be_downgraded_without_replacing_refs(repo, request):
     session = repo.create_session(user_email="fixed@example.test", surface=Surface.WEB)
     pg = request.node.callspec.params["repo"] == "pg"
-    owner = {}
-    if pg:
-        from src.repositories.chat_turns_pg import ChatTurnsPgRepository
-
-        turns = ChatTurnsPgRepository(repo._engine)
-        generation = turns.acquire_owner(session.id, "fixed-owner", 60)
-        owner = {"owner_gateway": "fixed-owner", "owner_generation": generation}
-    assert (
-        repo.compare_and_set_runner_ref(
-            session.id,
-            sandbox_id="fixed-box",
-            runner_pid=4,
-            expected_sandbox_id=None,
-            expected_runner_pid=None,
-            new_protocol_version=0,
-            **owner,
-        )
-        is pg
-    )
     if not pg:
-        assert repo.get_session(session.id).relay_protocol_version is None
         return
-    assert repo.get_session(session.id).relay_protocol_version == 0
-    assert not repo.confirm_runner_protocol(session.id, sandbox_id="fixed-box", runner_pid=4, version=2, **owner)
-    assert not repo.confirm_runner_protocol(session.id, sandbox_id="fixed-box", runner_pid=4, version=0, **owner)
-    assert repo.confirm_runner_protocol(session.id, sandbox_id="fixed-box", runner_pid=4, version=4, **owner)
+    from src.repositories.chat_turns_pg import ChatTurnsPgRepository
+
+    turns = ChatTurnsPgRepository(repo._engine)
+    generation = turns.acquire_owner(session.id, "fixed-owner", 60)
+    owner = {"owner_gateway": "fixed-owner", "owner_generation": generation}
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE chat_sessions SET sandbox_id = 'fixed-box', runner_pid = 4, relay_protocol_version = 4 "
+                "WHERE id = :id"
+            ),
+            {"id": session.id},
+        )
+    assert repo.get_session(session.id).relay_protocol_version == 4
     for version in (2, 3):
         assert not repo.confirm_runner_protocol(
             session.id, sandbox_id="fixed-box", runner_pid=4, version=version, **owner

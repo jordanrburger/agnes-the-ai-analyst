@@ -22,6 +22,7 @@ TEST_DEF = re.compile(r"^\s*(async\s+)?def\s+test_")
 PR_NUMBER = re.compile(r"#(\d+)")
 DURATIONS_FILE = ".test_durations"
 RATCHET_FILE = "tests/test_value_ratchet_frozen.json"
+EXPENSIVE_SET_FILE = "scripts/dev/test_health_expensive_set.json"
 TOP_PR_COUNT = 5
 P90 = 0.9
 CI_EVENT = "merge_group"
@@ -255,6 +256,95 @@ def ratchet_section(repo: Path, start_rev: str | None, end_rev: str) -> dict[str
     return {"start": start, "end": end}
 
 
+def seconds_per_test(durations: dict[str, float]) -> dict[str, float]:
+    totals: dict[str, float] = {}
+    for key, value in durations.items():
+        nodeid = key.split("[", 1)[0]
+        totals[nodeid] = totals.get(nodeid, 0.0) + float(value)
+    return totals
+
+
+def file_seconds(durations: dict[str, float], files: set[str]) -> float:
+    return sum(float(value) for key, value in durations.items() if key.split("::", 1)[0] in files)
+
+
+def hardware_scale(
+    durations: dict[str, float], baseline: dict[str, float], excluded: set[str]
+) -> tuple[float | None, int, int]:
+    pairs = [
+        (float(durations[key]), float(baseline[key]))
+        for key in durations.keys() & baseline.keys()
+        if key.split("::", 1)[0] not in excluded and float(durations[key]) > 0 and float(baseline[key]) > 0
+    ]
+    ratios = [end / start for end, start in pairs]
+    remeasured = sum(1 for end, start in pairs if end != start)
+    return (statistics.median(ratios) if ratios else None), len(ratios), remeasured
+
+
+def seconds_section(
+    durations: dict[str, float],
+    kinds: dict[str, dict[str, tuple[str, ...]]],
+    expensive: dict[str, Any],
+    baseline: dict[str, float] | None,
+) -> dict[str, Any]:
+    per_test = seconds_per_test(durations)
+    by_kind = {}
+    for category, per_file in sorted(kinds.items()):
+        nodeids = [nodeid for ids in per_file.values() for nodeid in ids]
+        measured = [per_test[nodeid] for nodeid in nodeids if nodeid in per_test]
+        by_kind[category] = {"tests": len(nodeids), "measured": len(measured), "seconds": round(sum(measured), 1)}
+    files = set(expensive["files"])
+    seconds = file_seconds(durations, files)
+    measured_files = {key.split("::", 1)[0] for key in durations}
+    expensive_set: dict[str, Any] = {
+        "files": len(files),
+        "unmeasured_files": sorted(files - measured_files),
+        "seconds": round(seconds, 1),
+        "baseline_rev": expensive["baseline_rev"],
+        "baseline_seconds": None,
+        "hardware_scale": None,
+        "compared_tests": 0,
+        "remeasured_tests": 0,
+        "scaled_seconds": None,
+        "delta_seconds": None,
+    }
+    if baseline is not None:
+        baseline_seconds = file_seconds(baseline, files)
+        scale, compared, remeasured = hardware_scale(durations, baseline, files)
+        expensive_set["baseline_seconds"] = round(baseline_seconds, 1)
+        expensive_set["compared_tests"] = compared
+        expensive_set["remeasured_tests"] = remeasured
+        if scale:
+            expensive_set["hardware_scale"] = round(scale, 4)
+            expensive_set["scaled_seconds"] = round(seconds / scale, 1)
+            expensive_set["delta_seconds"] = round(seconds / scale - baseline_seconds, 1)
+    return {"by_kind": by_kind, "expensive_set": expensive_set}
+
+
+def seconds_report(repo: Path, end_rev: str) -> tuple[dict[str, Any] | None, list[str]]:
+    durations = show_json(repo, end_rev, DURATIONS_FILE)
+    expensive = show_json(repo, end_rev, EXPENSIVE_SET_FILE)
+    if not isinstance(durations, dict) or not isinstance(expensive, dict):
+        return None, [f"seconds skipped: {DURATIONS_FILE} or {EXPENSIVE_SET_FILE} is missing at {end_rev[:10]}"]
+    baseline = show_json(repo, expensive["baseline_rev"], DURATIONS_FILE)
+    notes = ["test kinds are classified on the working tree, not on the window end"]
+    if not isinstance(baseline, dict):
+        baseline = None
+        notes.append(f"no {DURATIONS_FILE} at the expensive-set baseline {expensive['baseline_rev'][:10]}")
+    from tests.test_test_value_ratchet import detect
+
+    section = seconds_section(durations, detect(), expensive, baseline)
+    expensive_set = section["expensive_set"]
+    if baseline is not None and expensive_set["remeasured_tests"] == 0:
+        notes.append(
+            f"{DURATIONS_FILE} has not been re-measured since the baseline {expensive['baseline_rev'][:10]}: "
+            "the expensive-set change only counts added and removed tests"
+        )
+    if expensive_set["unmeasured_files"]:
+        notes.append("expensive-set files without a recorded duration: " + ", ".join(expensive_set["unmeasured_files"]))
+    return section, notes
+
+
 def iso(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -436,6 +526,7 @@ def build_report(
     explicit_until: bool = False,
     with_coverage: bool = False,
     with_mutation: bool = False,
+    with_seconds: bool = False,
 ) -> dict[str, Any]:
     window = resolve_window(repo, since, until)
     prs = [pr_stats(repo, *merge) for merge in merge_commits(repo, window["start_rev"], window["end_rev"])]
@@ -448,6 +539,7 @@ def build_report(
         "summary": summarize(prs),
         "durations": durations_section(repo, window["start_rev"], window["end_rev"]),
         "ratchet": ratchet_section(repo, window["start_rev"], window["end_rev"]),
+        "seconds": None,
         "ci": None,
         "coverage": None,
         "mutation": None,
@@ -456,6 +548,9 @@ def build_report(
     }
     if report["ratchet"] is None:
         report["notes"].append(f"{RATCHET_FILE} exists at neither end of the window")
+    if with_seconds:
+        report["seconds"], notes = seconds_report(repo, window["end_rev"])
+        report["notes"].extend(notes)
     if with_ci:
         report["ci"], notes = ci_section(repo, window, explicit_until)
         report["notes"].extend(notes)
@@ -492,6 +587,46 @@ def pr_label(pr: dict[str, Any]) -> str:
 
 def name_list(label: str, names: list[str]) -> list[str]:
     return [f"{label}: " + ", ".join(f"`{name}`" for name in names), ""] if names else []
+
+
+def render_seconds(seconds: dict[str, Any] | None) -> list[str]:
+    if seconds is None:
+        return []
+    lines = [
+        "## Seconds by kind",
+        "",
+        "Recorded seconds of the tests each value-ratchet kind flags, from `.test_durations` at the window end.",
+        "",
+        "| Kind | Tests | Measured | Seconds |",
+        "| --- | --- | --- | --- |",
+    ]
+    for category, row in seconds["by_kind"].items():
+        lines.append(f"| {category} | {row['tests']} | {row['measured']} | {fmt(row['seconds'])} |")
+    expensive = seconds["expensive_set"]
+    scale = expensive["hardware_scale"]
+    lines += [
+        "",
+        "## Expensive set",
+        "",
+        f"Whole-file seconds of the {expensive['files']} files in `{EXPENSIVE_SET_FILE}`. The change against the "
+        "baseline holds only when both were measured the same way: a baseline rebuilt from sharded merge-queue "
+        "times charges Postgres session setup to other tests than the unsharded weekly refresh does.",
+        "",
+        "| Metric | Value |",
+        "| --- | --- |",
+        f"| Seconds at the window end | {fmt(expensive['seconds'])} |",
+        f"| Baseline seconds (`{expensive['baseline_rev'][:10]}`) | {fmt(expensive['baseline_seconds'])} |",
+        (
+            f"| Hardware scale, median end/baseline over {expensive['compared_tests']} tests outside the set "
+            f"| {fmt(scale if scale is None else str(scale))} |"
+        ),
+        f"| Tests outside the set re-measured since the baseline | {fmt(expensive['remeasured_tests'])} |",
+        f"| Files in the set without a recorded duration | {fmt(len(expensive['unmeasured_files']))} |",
+        f"| Seconds scaled to the baseline hardware | {fmt(expensive['scaled_seconds'])} |",
+        f"| Change against the baseline | {signed(expensive['delta_seconds'])} |",
+        "",
+    ]
+    return lines
 
 
 def render_coverage(coverage: dict[str, Any] | None) -> list[str]:
@@ -595,6 +730,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             end = (ratchet["end"] or {}).get(category)
             lines.append(f"| {category} | {fmt(start)} | {fmt(end)} |")
         lines.append("")
+    lines += render_seconds(report["seconds"])
     ci = report["ci"]
     if ci:
         others = ", ".join(f"{name} {count}" for name, count in ci["other_conclusions"].items()) or "none"
@@ -645,6 +781,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=f"add a sampled mutation score per area via {MUTATION_PROBE} (skipped with a note when it is absent)",
     )
+    parser.add_argument(
+        "--with-seconds",
+        action="store_true",
+        help=(
+            "add recorded seconds per value-ratchet kind and the seconds of the fixed expensive set "
+            f"({EXPENSIVE_SET_FILE}), scaled to the hardware of its baseline measurement"
+        ),
+    )
     parser.add_argument("--markdown", type=Path, help="write the markdown report here instead of stdout")
     parser.add_argument("--json", type=Path, help="also write the full report as JSON here")
     args = parser.parse_args(argv)
@@ -657,6 +801,7 @@ def main(argv: list[str] | None = None) -> int:
             explicit_until=args.until is not None,
             with_coverage=args.with_coverage,
             with_mutation=args.with_mutation,
+            with_seconds=args.with_seconds,
         )
     except ReportError as exc:
         print(f"test_health_report: {exc}", file=sys.stderr)

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import html
 import logging
 
 logger = logging.getLogger(__name__)
@@ -67,18 +66,21 @@ def _one_line(text: str) -> str:
 
 
 def _email(sender: str, title: str, excerpt_text: str, link: str | None) -> tuple[str, str, str]:
-    subject = f"{_one_line(sender)} replied in “{_one_line(title)}”"
-    text = f"{sender} replied in a comment thread you are part of on “{title}”:\n\n“{excerpt_text}”"
-    body = (
-        f"<p>{html.escape(sender)} replied in a comment thread you are part of on “{html.escape(title)}”:</p>"
-        f"<blockquote>{html.escape(excerpt_text)}</blockquote>"
+    from app.auth.email_templates import Quote, compose_email
+
+    sender, title = _one_line(sender), _one_line(title)
+    subject = f"{sender} replied in “{title}”"
+    text, body = compose_email(
+        kind="Reply",
+        preheader=_one_line(excerpt_text)[:140],
+        heading=f"{sender} replied in “{title}”",
+        blocks=[Quote(sender, excerpt_text)],
+        cta=("Open reply", link) if link else None,
+        why=(
+            "You're getting this because you're in this comment thread. "
+            "You can choose which comments email you on your profile, under Notifications."
+        ),
     )
-    if link:
-        text += f"\n\n{link}"
-        body += f'<p><a href="{html.escape(link)}">Open the reply</a></p>'
-    footer = "You can choose which artifact comments email you on your profile, under Notifications."
-    text += f"\n\n{footer}"
-    body += f"<p>{html.escape(footer)}</p>"
     return subject, text, body
 
 

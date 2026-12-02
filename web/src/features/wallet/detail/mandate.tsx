@@ -6,6 +6,7 @@ import {
   type DetailSection,
   type OverflowMenuItem,
   type PageHeaderStatus,
+  type FailedQuery,
   type QueryLike,
 } from '../../../patterns'
 import { mandatesApi, type FinanceMandate } from '../api/mandates'
@@ -24,7 +25,7 @@ export const MANDATE_NOT_FOUND = 'This Spending Mandate does not exist'
 
 const NOT_FOUND = new ApiError(MANDATE_NOT_FOUND, 404)
 
-export function useMandateRecord(mandateId: string): QueryLike<FinanceMandate> {
+export function useMandateRecord(mandateId: string): QueryLike<FinanceMandate> & FailedQuery {
   const api = useWalletApi()
   const valid = validId(mandateId) !== undefined
   const query = useQuery({
@@ -32,7 +33,8 @@ export function useMandateRecord(mandateId: string): QueryLike<FinanceMandate> {
     queryFn: () => mandateDetailApi(api).get(mandateId),
     enabled: valid,
   })
-  if (!valid) return { data: undefined, isPending: false, isError: true, error: NOT_FOUND }
+  const refetch = query.refetch
+  if (!valid) return { refetch, data: undefined, isPending: false, isError: true, error: NOT_FOUND }
   return query
 }
 

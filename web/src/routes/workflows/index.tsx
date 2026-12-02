@@ -1,50 +1,60 @@
-import { useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
-import { useMemo } from 'react'
-import { humanError } from '../../api/errorMessages'
+import { createFileRoute, redirect } from '@tanstack/react-router'
+import { useCallback, useMemo, useState } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
-import { ORDERINGS, ownerOf, searchText, workflowColumns } from '../../features/workflows/columns'
-import { LIST_KEY } from '../../features/workflows/keys'
-import { workflowState } from '../../features/workflows/present'
+import { ownerColumns, ownerFacet } from '../../features/workflows/columns'
+import { PERSONAL_WORKFLOWS, WorkflowsList } from '../../features/workflows/WorkflowsList'
+import {
+  activeView,
+  inView,
+  VIEW_DESCRIPTIONS,
+  VIEW_IDS,
+  VIEW_LABELS,
+  validateWorkflowsSearch,
+  type ViewId,
+  type WorkflowsSearch,
+} from '../../features/workflows/listState'
+import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
 import type { WorkflowListItem } from '../../features/workflows/types'
-import { IndexPage, Note, type FacetSelection } from '../../patterns'
-
-interface WorkflowsSearch {
-  q?: string
-  state?: string
-  owner?: string
-  sort?: string
-}
-
-function text(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '' ? value : undefined
-}
-
-function validateSearch(raw: Record<string, unknown>): WorkflowsSearch {
-  const sort = text(raw.sort)
-  return {
-    ...(text(raw.q) && { q: text(raw.q) }),
-    ...(text(raw.state) && { state: text(raw.state) }),
-    ...(text(raw.owner) && { owner: text(raw.owner) }),
-    ...(sort && ORDERINGS.some((o) => o.id === sort) && sort !== 'updated' && { sort }),
-  }
-}
-
-function split(value: string | undefined): string[] {
-  return value ? value.split(',').filter(Boolean) : []
-}
+import { SERVICE_WORKFLOWS_PAGE } from '../../features/workflows/paths'
+import { useLookNext } from '../../patterns/look'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/workflows/')({
-  validateSearch,
+  validateSearch: validateWorkflowsSearch,
+  beforeLoad: ({ context, search }) => {
+    if (search.view === 'service' && context.bootstrap.user.is_admin)
+      throw redirect({ href: SERVICE_WORKFLOWS_PAGE, replace: true })
+  },
   component: WorkflowsRoute,
 })
 
+const EMPTY = (
+  <>
+    <p>There are no workflows you can open yet.</p>
+    <p>
+      Start one with New workflow, from a template or your own words, or ask your agent to turn a
+      repeating process into a workflow.
+    </p>
+  </>
+)
+
+const VIEW_EMPTY: Partial<Record<ViewId, { title: string; message: string }>> = {
+  mine: {
+    title: 'No workflows of yours yet',
+    message:
+      'Start one with New workflow, from a template or your own words. The ones others shared with you are under All and Shared with me.',
+  },
+  shared: {
+    title: 'Nothing shared with you yet',
+    message: 'When someone shares a workflow with you or one of your groups, it shows here.',
+  },
+}
+
 function WorkflowsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const client = useMemo(() => workflowsApi(api), [api])
-  const workflows = useQuery({ queryKey: LIST_KEY, queryFn: client.list })
   const viewer = useMemo(
     () => ({
       id: bootstrap.user.id,
@@ -53,88 +63,64 @@ function WorkflowsRoute() {
     }),
     [bootstrap.user],
   )
-  const columns = useMemo(() => workflowColumns(viewer), [viewer])
-  const update = (patch: Partial<WorkflowsSearch>) =>
-    void navigate({
-      resetScroll: false,
-      replace: true,
-      search: (prev: WorkflowsSearch) => ({ ...prev, ...patch }),
-    })
-  const selection: FacetSelection = { state: split(search.state), owner: split(search.owner) }
+  const canAuthor = bootstrap.flags?.guards.agent_workflows_authoring === true
+  const [creating, setCreating] = useState(false)
+  const onSearchChange = useCallback(
+    (patch: Partial<WorkflowsSearch>, options?: { replace?: boolean }) =>
+      void navigate({
+        resetScroll: false,
+        replace: options?.replace,
+        search: (prev: WorkflowsSearch) => ({ ...prev, ...patch }),
+      }),
+    [navigate],
+  )
+
+  const lookNext = useLookNext()
+  const view = activeView(search)
+  const views = useMemo(
+    () => ({
+      items: VIEW_IDS.map((id) => ({
+        id,
+        label: VIEW_LABELS[id],
+        href: id === 'all' ? '/workflows' : `/workflows?view=${id}`,
+        hint: VIEW_DESCRIPTIONS[id],
+        keep: (row: WorkflowListItem) => inView(id, row, viewer),
+        empty: VIEW_EMPTY[id],
+      })),
+      active: view,
+      onSelect: (id: string) =>
+        onSearchChange(
+          { view: id === 'all' ? undefined : (id as WorkflowsSearch['view']) },
+          { replace: true },
+        ),
+    }),
+    [viewer, view, onSearchChange],
+  )
+  const extraFacets = useMemo(() => [ownerFacet(viewer)], [viewer])
+  const extraColumns = useMemo(() => ownerColumns(viewer), [viewer])
 
   return (
-    <IndexPage<WorkflowListItem>
-      header={{
-        title: 'Workflows',
-        count: 'auto',
-        subtitle:
-          'Processes written down as steps, checked before they can run and run with one person’s rights.',
-      }}
-      search={{
-        label: 'Search workflows',
-        placeholder: 'Search by name or owner',
-        value: search.q ?? '',
-        onChange: (next) => update({ q: next.trim() === '' ? undefined : next }),
-        searchText,
-      }}
-      facets={{
-        label: 'Filter workflows',
-        noun: 'workflow',
-        list: [
-          {
-            key: 'state',
-            label: 'State',
-            values: (row: WorkflowListItem) => [workflowState(row).label],
-            order: ['Active', 'Paused', 'Draft'],
-          },
-          {
-            key: 'owner',
-            label: 'Owner',
-            values: (row: WorkflowListItem) => [ownerOf(row, viewer)],
-          },
-        ],
-        selection,
-        onChange: (next: FacetSelection) =>
-          update({
-            state: (next.state ?? []).join(',') || undefined,
-            owner: (next.owner ?? []).join(',') || undefined,
-          }),
-      }}
-      display={{
-        ordering: {
-          items: ORDERINGS,
-          value: search.sort ?? 'updated',
-          onChange: (next) => update({ sort: next === 'updated' ? undefined : next }),
-        },
-      }}
-      notice={
-        workflows.data?.truncated ? (
-          <Note role="status" tone="warn">
-            Showing the most recently changed workflows; the list may be incomplete. Narrow it with
-            the search and filters.
-          </Note>
-        ) : undefined
+    <WorkflowsList
+      api={api}
+      viewer={viewer}
+      search={search}
+      onSearchChange={onSearchChange}
+      onOpen={(href) => void navigate({ href })}
+      include={PERSONAL_WORKFLOWS}
+      title="Workflows"
+      subtitle={lookNext ? undefined : VIEW_DESCRIPTIONS[view]}
+      primaryAction={
+        canAuthor ? { label: 'New workflow', onClick: () => setCreating(true) } : undefined
       }
-      query={{
-        data: workflows.data?.rows,
-        isPending: workflows.isPending,
-        isError: workflows.isError,
-        error: workflows.error,
-      }}
-      body={{
-        columns,
-        rowKey: (row) => row.artifact_id,
-        messages: {
-          loading: 'Loading workflows…',
-          empty: (
-            <>
-              <p>There are no workflows you can open yet.</p>
-              <p>Ask your agent to turn a repeating process into a workflow, then open it here.</p>
-            </>
-          ),
-          failed: workflows.error ? 'Failed to load: ' + humanError(workflows.error) : undefined,
-        },
-      }}
+      views={views}
+      extraFacets={extraFacets}
+      extraColumns={extraColumns}
+      messages={{ empty: EMPTY }}
+      dialogs={
+        canAuthor ? (
+          <NewWorkflowDialog open={creating} client={client} onClose={() => setCreating(false)} />
+        ) : null
+      }
     />
   )
 }

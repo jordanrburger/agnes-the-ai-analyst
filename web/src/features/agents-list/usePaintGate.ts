@@ -1,7 +1,7 @@
 import { useRouterState } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { releasePaint } from '../../chrome/history/sessionStatus'
 
-export const HISTORY_PAINTED_MESSAGE = 'agnes:history-painted'
 export const PAINT_GATE_TIMEOUT_MS = 2500
 
 function openedByLink(): boolean {
@@ -23,34 +23,23 @@ function destination(pathname: string, search: string): string {
   return `${pathname}|${params.get('open')}|${rest.join(',')}`
 }
 
-export function usePaintGate(): boolean {
+export function usePaintGate(): { open: boolean; release: () => void } {
   const [open, setOpen] = useState(() => !openedByLink())
   const original = useRef(destination(window.location.pathname, window.location.search))
   const current = useRouterState({
     select: (state) => destination(state.location.pathname, state.location.searchStr),
   })
+  const release = useCallback(() => {
+    setOpen(true)
+    releasePaint()
+  }, [])
   useEffect(() => {
     if (current !== original.current) setOpen(true)
   }, [current])
   useEffect(() => {
     if (open) return
-    const release = () => setOpen(true)
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return
-      const data: unknown = event.data
-      if (
-        data &&
-        typeof data === 'object' &&
-        (data as { type?: unknown }).type === HISTORY_PAINTED_MESSAGE
-      )
-        release()
-    }
-    window.addEventListener('message', onMessage)
     const timer = window.setTimeout(release, PAINT_GATE_TIMEOUT_MS)
-    return () => {
-      window.removeEventListener('message', onMessage)
-      window.clearTimeout(timer)
-    }
-  }, [open])
-  return open
+    return () => window.clearTimeout(timer)
+  }, [open, release])
+  return { open, release }
 }

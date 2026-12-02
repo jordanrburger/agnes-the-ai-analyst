@@ -1,8 +1,11 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
 import { ApiError } from '../../api/errors'
 import type { WorkflowsApi } from './api'
-import { RUNS_LIST_KEY, RUNS_SUMMARY_KEY } from './keys'
+import { READINESS_ALL, RUNS_LIST_KEY, RUNS_SUMMARY_KEY, SHOW_KEY } from './keys'
+import { endedBadlyKey } from './runs'
 import { filterKey, type RunQuery } from './runsFilter'
+import type { WorkflowRun } from './types'
 
 export const RUNS_POLL_MS = 10000
 export const SUMMARY_POLL_MS = 30000
@@ -43,4 +46,18 @@ export function useRunsSummary(
     placeholderData: keepPreviousData,
     refetchInterval: (query) => pollUnless(query.state.error, SUMMARY_POLL_MS),
   })
+}
+
+export function useShowFollowsRuns(artifactId: string, runs: readonly WorkflowRun[] | undefined) {
+  const queryClient = useQueryClient()
+  const seen = useRef<string | null>(null)
+  const key = runs ? endedBadlyKey(runs) : null
+  useEffect(() => {
+    if (key === null) return
+    if (seen.current !== null && seen.current !== key) {
+      void queryClient.invalidateQueries({ queryKey: SHOW_KEY(artifactId) })
+      void queryClient.invalidateQueries({ queryKey: READINESS_ALL(artifactId) })
+    }
+    seen.current = key
+  }, [key, artifactId, queryClient])
 }

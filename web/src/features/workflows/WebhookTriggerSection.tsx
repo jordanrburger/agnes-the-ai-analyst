@@ -2,10 +2,12 @@ import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { placeErrors } from '../../api/errorMessages'
 import {
   ConfirmAction,
   CopyValue,
   FactList,
+  LoadFailed,
   Note,
   ResultDialog,
   StateView,
@@ -26,6 +28,15 @@ const PROVIDERS: { value: WebhookProvider; label: string }[] = [
   { value: 'github', label: 'GitHub webhook (your GitHub secret)' },
   { value: 'linear', label: 'Linear webhook (your Linear secret)' },
 ]
+
+const SECRET_CODES = ['invalid_secret']
+
+const ARM_FIELDS = {
+  provider: ['secret_not_allowed'],
+  secret: SECRET_CODES,
+  rate_limit_per_hour: [],
+  max_concurrent_runs: [],
+}
 
 const DEFAULT_RATE_LIMIT_PER_HOUR = 60
 const DEFAULT_MAX_OPEN_RUNS = 3
@@ -92,11 +103,14 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
     setSenderSecret('')
     setProvider('agnes')
     setProblem(undefined)
+    if (!arm.isPending) arm.reset()
+    if (!rotate.isPending) rotate.reset()
   }
   const fail = (error: unknown) => {
     setSenderSecret('')
     setProblem(workflowError(error))
   }
+  const failInPlace = () => setSenderSecret('')
   const shown = (result: { secret?: string | null; fire_url?: string | null }, done: string) => {
     setFireUrl(result.fire_url ?? null)
     if (result.secret) setSecret(result.secret)
@@ -104,6 +118,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
   }
 
   const arm = useMutation({
+    meta: { success: { inPlace: true } },
     gcTime: 0,
     mutationFn: () =>
       client.armWebhookTrigger(id, {
@@ -119,9 +134,10 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
       arm.reset()
       return refresh()
     },
-    onError: fail,
+    onError: failInPlace,
   })
   const rotate = useMutation({
+    meta: { success: { inPlace: true } },
     gcTime: 0,
     mutationFn: () => client.rotateWebhookTriggerSecret(id, ownSecret ? senderSecret.trim() : null),
     onSuccess: (result) => {
@@ -131,8 +147,11 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
       rotate.reset()
       return refresh()
     },
-    onError: fail,
+    onError: failInPlace,
   })
+  const armProblems = placeErrors(arm.error, ARM_FIELDS)
+  const rotated = placeErrors(rotate.error, { secret: SECRET_CODES })
+  const secretError = arming ? armProblems.at('secret') : rotated.at('secret')
   const disarm = useMutation({
     mutationFn: () => client.disarmWebhookTrigger(id),
     onSuccess: () => {
@@ -170,13 +189,13 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
           },
           {
             label: 'Last 24 hours',
-            value: `Started ${data.accepted_24h} · Ignored ${data.ignored_24h} · Over the limit ${data.rate_limited_24h} · Refused ${data.rejected_24h}`,
+            value: `Started ${data.accepted_24h} · Ignored ${data.ignored_24h} · Over the hourly limit ${data.rate_limited_24h} · Too many open runs or an old address ${data.rejected_24h}. Calls with a wrong signature or an old timestamp are refused and not counted; the audit log keeps them.`,
           },
         ]
       : []
 
   const secretField = (
-    <FormGroup>
+    <FormGroup state={secretError ? 'error' : 'default'}>
       <Label htmlFor="workflow-webhook-trigger-secret">Your sender's signing secret</Label>
       <TextInput
         id="workflow-webhook-trigger-secret"
@@ -185,6 +204,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         value={senderSecret}
         onValueChange={setSenderSecret}
       />
+      {secretError && <FormGroup.Error role="alert">{secretError}</FormGroup.Error>}
     </FormGroup>
   )
 
@@ -248,9 +268,13 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         </Note>
       )}
       {trigger.isPending ? (
-        <StateView state="loading" size="inline" message="Loading…" />
+        <StateView state="loading" size="inline" message="Loading the start settings…" />
       ) : trigger.isError ? (
-        <StateView state="failed" size="inline" message={workflowError(trigger.error)} />
+        <LoadFailed
+          what="the start settings"
+          query={trigger}
+          reason={workflowError(trigger.error)}
+        />
       ) : armed ? (
         <>
           <FactList facts={facts} layout="properties" label="Start from another system" />
@@ -275,7 +299,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
       )}
       <ConfirmAction
         open={arming}
-        title="Turn on starting from another system?"
+        title={jira ? 'Turn on starting from Jira?' : 'Turn on starting from another system?'}
         body={
           jira
             ? 'You get the address for Jira to call and a signing secret shown once.'
@@ -290,7 +314,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
           openValue === null
         }
         tone="primary"
-        error={problem}
+        error={armProblems.rest}
         initialFocusId="workflow-webhook-trigger-provider"
         onCancel={() => {
           setArming(false)
@@ -299,7 +323,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         onConfirm={() => arm.mutate()}
       >
         {!jira && (
-          <FormGroup>
+          <FormGroup state={armProblems.at('provider') ? 'error' : 'default'}>
             <Label htmlFor="workflow-webhook-trigger-provider">Who signs the calls</Label>
             <Select
               id="workflow-webhook-trigger-provider"
@@ -307,10 +331,13 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
               value={provider}
               onValueChange={(value) => setProvider(value as WebhookProvider)}
             />
+            {armProblems.at('provider') && (
+              <FormGroup.Error role="alert">{armProblems.at('provider')}</FormGroup.Error>
+            )}
           </FormGroup>
         )}
         {!jira && provider !== 'agnes' && secretField}
-        <FormGroup>
+        <FormGroup state={armProblems.at('rate_limit_per_hour') ? 'error' : 'default'}>
           <Label htmlFor="workflow-webhook-trigger-rate">Most calls an hour (1 to 10,000)</Label>
           <TextInput
             id="workflow-webhook-trigger-rate"
@@ -319,8 +346,11 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
             value={rateLimit}
             onValueChange={setRateLimit}
           />
+          {armProblems.at('rate_limit_per_hour') && (
+            <FormGroup.Error role="alert">{armProblems.at('rate_limit_per_hour')}</FormGroup.Error>
+          )}
         </FormGroup>
-        <FormGroup>
+        <FormGroup state={armProblems.at('max_concurrent_runs') ? 'error' : 'default'}>
           <Label htmlFor="workflow-webhook-trigger-open">Most open runs at once (1 to 50)</Label>
           <TextInput
             id="workflow-webhook-trigger-open"
@@ -329,6 +359,9 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
             value={maxOpen}
             onValueChange={setMaxOpen}
           />
+          {armProblems.at('max_concurrent_runs') && (
+            <FormGroup.Error role="alert">{armProblems.at('max_concurrent_runs')}</FormGroup.Error>
+          )}
         </FormGroup>
       </ConfirmAction>
       <ConfirmAction
@@ -344,7 +377,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         busy={rotate.isPending}
         confirmDisabled={ownSecret && senderSecret.trim() === ''}
         tone="danger"
-        error={problem}
+        error={rotated.rest}
         onCancel={() => {
           setRotating(false)
           reset()
@@ -355,7 +388,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
       </ConfirmAction>
       <ConfirmAction
         open={disarming}
-        title="Turn off starting from another system?"
+        title={jira ? 'Turn off starting from Jira?' : 'Turn off starting from another system?'}
         body="Calls are refused from now on. Runs already started continue. Turning it on again makes a new secret."
         confirmLabel="Turn off"
         busyLabel="Turning off…"

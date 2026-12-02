@@ -239,3 +239,130 @@ def test_only_an_admin_unbinds_also_with_the_switch_off_and_the_account_token_is
     assert _detail(env)["bound_apps"] == []
     again = _identity(env, admin, "service_account:sync-hr")
     assert (again.status_code, again.json()["detail"]["error"]) == (409, "data_app_service_identity_disabled")
+
+
+def test_a_service_app_is_shared_only_by_an_admin_who_confirms(env):
+    from src.repositories import user_groups_repo
+
+    client, owner, admin = env["client"], env["owner"], env["admin"]
+    authors = user_groups_repo().get_by_name("App authors")["id"]
+
+    def share(headers: dict, group_ids: list[str], confirm: bool = False):
+        body = {"group_ids": group_ids, "confirm_broad_share": confirm}
+        return client.put("/api/sharing/data_app/sync", json=body, headers=headers)
+
+    assert share(owner, [authors]).status_code == 200
+    bind = {"data_identity": "service_account:sync-hr"}
+    asked = client.patch("/api/data-apps/sync", json=bind, headers=admin)
+    assert (asked.status_code, asked.json()["detail"]["error"]) == (409, "service_app_share_needs_confirmation")
+    assert asked.json()["detail"]["group_ids"] == [authors]
+    bound = client.patch("/api/data-apps/sync", json={**bind, "confirm_broad_share": True}, headers=admin)
+    assert bound.status_code == 200, bound.text
+
+    assert share(owner, []).status_code == 200
+    refused = share(owner, [authors], confirm=True)
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (403, "service_app_share_admin_only")
+    assert "Sync HR" in refused.json()["detail"]["message"]
+    unconfirmed = share(admin, [authors])
+    assert (unconfirmed.status_code, unconfirmed.json()["detail"]["error"]) == (
+        409,
+        "service_app_share_needs_confirmation",
+    )
+    raw_grant = {"group_id": authors, "resource_type": "data_app", "resource_id": "sync"}
+    bypass = client.post("/api/admin/grants", json=raw_grant, headers=admin)
+    assert (bypass.status_code, bypass.json()["detail"]["error"]) == (422, "use_service_app_sharing")
+    assert share(admin, [authors], confirm=True).status_code == 200
+    assert share(admin, [authors]).status_code == 200
+    audited = [params for _actor, params in _audit("data_app.broad_share_confirmed")]
+    assert [p.get("service_account_id") for p in audited] == [env["account"]["id"]] * 2
+
+    listed = client.get("/api/data-apps", headers=owner).json()
+    assert {app["slug"]: (app["service_account"] or {}).get("name") for app in listed} == {
+        "erp": None,
+        "sync": "Sync HR",
+    }
+
+
+def _listed(env, headers: dict, **params) -> set[str]:
+    answered = env["client"].get("/api/data-apps", params=params, headers=headers)
+    assert answered.status_code == 200, answered.text
+    return {app["slug"] for app in answered.json()}
+
+
+def test_a_service_app_is_listed_only_to_people_it_is_shared_with(env):
+    from src.repositories import user_groups_repo
+
+    client, owner, admin, analyst = env["client"], env["owner"], env["admin"], env["analyst"]
+    _bind(env)
+
+    for view in ("all", "mine", "shared"):
+        assert "sync" not in _listed(env, owner, view=view)
+        assert "sync" not in _listed(env, analyst, view=view)
+        assert "sync" not in _listed(env, admin, view=view)
+    assert _listed(env, owner) == {"erp"}
+    assert "sync" in _listed(env, admin, view="instance")
+    assert client.get("/api/data-apps/sync", headers=owner).status_code == 200
+    assert client.get("/api/data-apps/sync", headers=analyst).status_code == 200
+
+    authors = user_groups_repo().get_by_name("App authors")["id"]
+    shared = client.put(
+        "/api/sharing/data_app/sync", json={"group_ids": [authors], "confirm_broad_share": True}, headers=admin
+    )
+    assert shared.status_code == 200, shared.text
+    assert _listed(env, owner) == {"erp", "sync"}
+    assert "sync" in _listed(env, owner, view="mine")
+    assert "sync" not in _listed(env, analyst)
+    assert "sync" not in _listed(env, admin)
+
+    everyone = client.put(
+        "/api/sharing/data_app/sync", json={"group_ids": ["everyone"], "confirm_broad_share": True}, headers=admin
+    )
+    assert everyone.status_code == 200, everyone.text
+    assert "sync" in _listed(env, analyst)
+    assert "sync" in _listed(env, admin)
+
+
+def test_an_admin_lists_every_service_app_with_its_account(env):
+    client, admin = env["client"], env["admin"]
+    _bind(env)
+
+    every = client.get("/api/admin/data-apps/usage", headers=admin).json()["apps"]
+    assert {a["slug"]: (a["service_account"] or {}).get("name") for a in every} == {"sync": "Sync HR", "erp": None}
+    only = client.get("/api/admin/data-apps/usage", params={"service": "true"}, headers=admin).json()
+    assert ([a["slug"] for a in only["apps"]], only["total"]) == (["sync"], 1)
+    assert only["apps"][0]["service_account"]["id"] == env["account"]["id"]
+    assert client.get("/api/admin/data-apps/usage", params={"service": "true"}, headers=env["owner"]).status_code == 403
+
+
+def test_an_admin_opens_an_unshared_service_app_under_admin(env):
+    client, admin, owner = env["client"], env["admin"], env["owner"]
+    _bind(env)
+
+    assert client.get("/api/data-apps/sync", headers=admin).json()["opens_in_admin"] is True
+    assert "opens_in_admin" not in client.get("/api/data-apps/sync", headers=owner).json()
+    assert "opens_in_admin" not in client.get("/api/data-apps/erp", headers=admin).json()
+    moved = client.get("/apps/detail/sync?file=app.py", headers=admin, follow_redirects=False)
+    assert (moved.status_code, moved.headers["location"]) == (302, "/admin/apps/sync?file=app.py")
+    assert client.get("/apps/detail/sync", headers=owner, follow_redirects=False).status_code == 200
+    assert client.get("/apps/detail/erp", headers=admin, follow_redirects=False).status_code == 200
+    assert client.get("/admin/apps/sync", headers=admin, follow_redirects=False).status_code == 200
+    assert client.get("/admin/apps/sync", headers=owner, follow_redirects=False).status_code == 403
+
+    shared = client.put(
+        "/api/sharing/data_app/sync", json={"group_ids": ["everyone"], "confirm_broad_share": True}, headers=admin
+    )
+    assert shared.status_code == 200, shared.text
+    assert "opens_in_admin" not in client.get("/api/data-apps/sync", headers=admin).json()
+    assert client.get("/apps/detail/sync", headers=admin, follow_redirects=False).status_code == 200
+
+
+def test_a_share_and_a_bind_of_one_app_take_turns(env):
+    from app.api.data_apps import audience_lease
+
+    client, owner, admin = env["client"], env["owner"], env["admin"]
+    with audience_lease("sync"):
+        shared = client.put("/api/sharing/data_app/sync", json={"group_ids": []}, headers=owner)
+        bound = client.patch("/api/data-apps/sync", json={"data_identity": "service_account:sync-hr"}, headers=admin)
+    assert (shared.status_code, shared.json()["detail"]) == (409, "operation_in_progress")
+    assert (bound.status_code, bound.json()["detail"]) == (409, "operation_in_progress")
+    assert client.put("/api/sharing/data_app/sync", json={"group_ids": []}, headers=owner).status_code == 200

@@ -42,6 +42,7 @@ from src.agent_runs import (
     ATTENTION_TRIGGER_KINDS,
     STUCK_AFTER,
     SUPERSEDED_BY,
+    TASK_YIELD,
     TERMINAL_STATUSES,
     WAIT_YIELD,
     WAIT_YIELD_KEY,
@@ -52,17 +53,27 @@ from src.repositories.jobs_pg import decode_job_row
 
 logger = logging.getLogger(__name__)
 
-_COLS = (
+_BASE_COLS = (
     "id, agent_id, owner_user_id, trigger_kind, trigger_ref, triggered_by_user_id, "
     "prompt, job_id, session_id, status, summary, outcome_json, attention_reason, attention_tool, "
     "acknowledged_at, acknowledged_by, stuck_dismissed_at, stuck_dismissed_by, error_code, error_message, "
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
     "started_at, finished_at, duration_ms, turn_id, dispatched_at, "
     "cancel_requested_at, cancel_requested_by, cancel_signalled_at, cancel_signal_attempts, cancel_confirmed_at, "
-    "completion_verified_at, compactions, end_detail, report_kind, headline"
+    "completion_verified_at, compactions, end_detail, report_kind, headline, home_session_id"
 )
 
+_TASK_YIELD_COL = (
+    "(SELECT tr.yield_kind FROM agent_task_runs tr WHERE tr.run_id = agent_runs.id AND tr.yielded_at IS NOT NULL "
+    "AND (tr.yield_kind = 'ask' OR (tr.yield_kind = 'deliver' AND tr.yield_receipt IS NOT NULL))) AS "
+    f"{TASK_YIELD}"
+)
+
+_COLS = f"{_BASE_COLS}, {_TASK_YIELD_COL}"
+
 SESSION_PURGE_CANCELLER = "system:session_purge"
+ACCOUNT_EMAIL_CHANGE_CANCELLER = "system:account_email_change"
+MERGE_CANCELLER = "system:account_merge"
 CANCELLED_BY_USER = "cancelled_by_user"
 CANCELLED_BY_SESSION_PURGE = "session_purged"
 
@@ -247,16 +258,18 @@ def open_run_on(
     session_id: str | None = None,
     started_at: datetime | None = None,
     turn_id: str | None = None,
+    home_session_id: str | None = None,
 ) -> None:
     conn.execute(
         sa.text(
             """
             INSERT INTO agent_runs
               (id, agent_id, owner_user_id, trigger_kind, trigger_ref,
-               triggered_by_user_id, prompt, job_id, session_id, status, started_at, turn_id)
+               triggered_by_user_id, prompt, job_id, session_id, status, started_at, turn_id, home_session_id)
             VALUES
               (:id, :agent_id, :owner_user_id, :trigger_kind, :trigger_ref,
-               :triggered_by_user_id, :prompt, :job_id, :session_id, :status, :started_at, :turn_id)
+               :triggered_by_user_id, :prompt, :job_id, :session_id, :status, :started_at, :turn_id,
+               :home_session_id)
             """
         ),
         {
@@ -272,6 +285,7 @@ def open_run_on(
             "status": status,
             "started_at": started_at or datetime.now(UTC),
             "turn_id": turn_id,
+            "home_session_id": home_session_id,
         },
     )
 
@@ -394,10 +408,11 @@ def close_run_row_on(
                 WHEN outcome_json IS NOT NULL
                      AND jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object'
                      AND ((CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
-                          OR (CAST(outcome_json AS JSONB) -> '_agnes_step_refusal') IS NOT NULL)
+                          OR (CAST(outcome_json AS JSONB) -> '_agnes_step_refusal') IS NOT NULL
+                          OR (CAST(outcome_json AS JSONB) -> '_agnes_data_reads') IS NOT NULL)
                 THEN CAST(
                   (CASE
-                     WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN (CASE WHEN trigger_ref LIKE 'workflow:%' THEN CAST(:outcome AS JSONB) - '_agnes_step_refusal' ELSE CAST(:outcome AS JSONB) END)
+                     WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN (CASE WHEN trigger_ref LIKE 'workflow:%' THEN CAST(:outcome AS JSONB) - '_agnes_step_refusal' - '_agnes_data_reads' ELSE CAST(:outcome AS JSONB) END)
                      ELSE jsonb_build_object('value', CAST(:outcome AS JSONB))
                    END)
                   || (CASE WHEN (CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
@@ -406,9 +421,12 @@ def close_run_row_on(
                   || (CASE WHEN (CAST(outcome_json AS JSONB) -> '_agnes_step_refusal') IS NOT NULL
                            THEN jsonb_build_object('_agnes_step_refusal', CAST(outcome_json AS JSONB) -> '_agnes_step_refusal')
                            ELSE '{{}}'::jsonb END)
+                  || (CASE WHEN (CAST(outcome_json AS JSONB) -> '_agnes_data_reads') IS NOT NULL
+                           THEN jsonb_build_object('_agnes_data_reads', CAST(outcome_json AS JSONB) -> '_agnes_data_reads')
+                           ELSE '{{}}'::jsonb END)
                   AS JSON)
                 WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object'
-                THEN CAST((CASE WHEN trigger_ref LIKE 'workflow:%' THEN CAST(:outcome AS JSONB) - '_agnes_step_refusal' ELSE CAST(:outcome AS JSONB) END) AS JSON)
+                THEN CAST((CASE WHEN trigger_ref LIKE 'workflow:%' THEN CAST(:outcome AS JSONB) - '_agnes_step_refusal' - '_agnes_data_reads' ELSE CAST(:outcome AS JSONB) END) AS JSON)
                 ELSE CAST(:outcome AS JSON)
               END,
               attention_reason = COALESCE(:attention_reason, attention_reason),
@@ -786,6 +804,16 @@ def _decode(row: Any | None) -> dict[str, Any] | None:
     return d
 
 
+def _data_reads(outcome: Any) -> list[dict[str, Any]]:
+    if isinstance(outcome, str):
+        try:
+            outcome = json.loads(outcome)
+        except ValueError:
+            return []
+    reads = outcome.get("_agnes_data_reads") if isinstance(outcome, dict) else None
+    return [read for read in reads if isinstance(read, dict)] if isinstance(reads, list) else []
+
+
 class AgentRunsPgRepository:
     """Postgres store for agent runs. No DuckDB twin by design (see module docstring)."""
 
@@ -808,6 +836,7 @@ class AgentRunsPgRepository:
         session_id: str | None = None,
         started_at: datetime | None = None,
         turn_id: str | None = None,
+        home_session_id: str | None = None,
     ) -> None:
         """Record that something decided to run this agent."""
         with self._engine.begin() as conn:
@@ -825,6 +854,7 @@ class AgentRunsPgRepository:
                 session_id=session_id,
                 started_at=started_at,
                 turn_id=turn_id,
+                home_session_id=home_session_id,
             )
 
     def open_run_id_for_session(self, session_id: str) -> str | None:
@@ -1028,6 +1058,53 @@ class AgentRunsPgRepository:
             )
         return bool(res.rowcount)
 
+    def step_data_reads(self, session_id: str) -> list[dict[str, Any]] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT outcome_json FROM agent_runs WHERE session_id = :sid AND trigger_ref LIKE 'workflow:%' "
+                    "ORDER BY started_at DESC NULLS LAST LIMIT 1"
+                ),
+                {"sid": session_id},
+            ).first()
+        if row is None:
+            return None
+        return _data_reads(row[0])
+
+    def record_step_data_read(
+        self, session_id: str, entry: dict[str, Any], *, max_queries: int, max_rows: int
+    ) -> bool | None:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT id, outcome_json FROM agent_runs WHERE session_id = :sid AND trigger_ref LIKE 'workflow:%' "
+                    "ORDER BY started_at DESC NULLS LAST LIMIT 1 FOR UPDATE"
+                ),
+                {"sid": session_id},
+            ).first()
+            if row is None:
+                return None
+            reads = _data_reads(row[1])
+            rows_used = sum(int(read.get("rows") or 0) for read in reads)
+            if len(reads) >= max_queries or rows_used + int(entry.get("rows") or 0) > max_rows:
+                return False
+            conn.execute(
+                sa.text(
+                    """
+                    UPDATE agent_runs SET outcome_json = CAST(
+                      (CASE
+                         WHEN outcome_json IS NULL THEN '{}'::jsonb
+                         WHEN jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object' THEN CAST(outcome_json AS JSONB)
+                         ELSE jsonb_build_object('value', CAST(outcome_json AS JSONB))
+                       END) || jsonb_build_object('_agnes_data_reads', CAST(:reads AS JSONB))
+                      AS JSON)
+                    WHERE id = :id
+                    """
+                ),
+                {"id": row[0], "reads": json.dumps([*reads, entry], default=str)},
+            )
+        return True
+
     def acknowledge(self, id: str, user_id: str) -> bool:
         """Mark that a human has seen this run's question or failure."""
         with self._engine.begin() as conn:
@@ -1037,6 +1114,19 @@ class AgentRunsPgRepository:
                     "WHERE id = :id AND acknowledged_at IS NULL"
                 ),
                 {"now": datetime.now(UTC), "by": user_id, "id": id},
+            )
+        return bool(res.rowcount)
+
+    def unacknowledge(self, id: str, user_id: str) -> bool:
+        """Undo this user's own Dismiss of a finished schedule run."""
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET acknowledged_at = NULL, acknowledged_by = NULL "
+                    "WHERE id = :id AND acknowledged_by = :by AND trigger_kind = 'schedule' "
+                    f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NOT NULL"
+                ),
+                {"id": id, "by": user_id},
             )
         return bool(res.rowcount)
 
@@ -1086,7 +1176,9 @@ class AgentRunsPgRepository:
             res = conn.execute(sa.text("DELETE FROM agent_runs WHERE agent_id = :a"), {"a": agent_id})
         return int(res.rowcount or 0)
 
-    def fence_sessions(self, session_ids: list[str], *, user_id: str | None = None) -> int:
+    def fence_sessions(
+        self, session_ids: list[str], *, user_id: str | None = None, canceller: str = SESSION_PURGE_CANCELLER
+    ) -> int:
         wanted = [s for s in dict.fromkeys(session_ids) if s]
         if not wanted and not user_id:
             return 0
@@ -1097,7 +1189,7 @@ class AgentRunsPgRepository:
                     "WHERE (session_id = ANY(:ids) OR owner_user_id = :u OR triggered_by_user_id = :u) "
                     f"AND status NOT IN ({_TERMINAL_SQL}) AND cancel_requested_at IS NULL"
                 ),
-                {"ids": wanted, "u": user_id, "now": datetime.now(UTC), "purge": SESSION_PURGE_CANCELLER},
+                {"ids": wanted, "u": user_id, "now": datetime.now(UTC), "purge": canceller},
             )
         return int(res.rowcount or 0)
 
@@ -1118,6 +1210,10 @@ class AgentRunsPgRepository:
                     "acknowledged_at = COALESCE(acknowledged_at, :now) WHERE session_id = ANY(:ids)"
                 ),
                 {"ids": wanted, "now": datetime.now(UTC), "purge": SESSION_PURGE_CANCELLER},
+            )
+            conn.execute(
+                sa.text("UPDATE agent_runs SET home_session_id = NULL WHERE home_session_id = ANY(:ids)"),
+                {"ids": wanted},
             )
         return int(res.rowcount or 0)
 
@@ -1149,6 +1245,14 @@ class AgentRunsPgRepository:
                 {"sid": session_id, "tid": turn_id},
             ).first()
         return row.end_detail if row is not None and isinstance(row.end_detail, dict) else None
+
+    def run_id_for_turn(self, session_id: str, turn_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id FROM agent_runs WHERE session_id = :sid AND turn_id = :tid LIMIT 2"),
+                {"sid": session_id, "tid": turn_id},
+            ).all()
+        return str(rows[0].id) if len(rows) == 1 else None
 
     def record_end_facts(
         self,
@@ -1607,6 +1711,29 @@ class AgentRunsPgRepository:
             )
         return [d for d in (_decode(r) for r in reversed(rows)) if d is not None]
 
+    def list_homed_in(
+        self, agent_id: str, owner_user_id: str, session_id: str, *, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM agent_runs WHERE agent_id = :agent_id AND owner_user_id = :owner "
+                        "AND home_session_id = :session_id "
+                        "ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT :limit"
+                    ),
+                    {
+                        "agent_id": agent_id,
+                        "owner": owner_user_id,
+                        "session_id": session_id,
+                        "limit": max(1, min(int(limit), 500)),
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        return [d for d in (_decode(r) for r in reversed(rows)) if d is not None]
+
     def next_success_id(self, trigger_ref: str, after_started_at: datetime) -> str | None:
         """The first succeeded run of this schedule that started after
         ``after_started_at`` — the run that cleared an earlier failure."""
@@ -1627,7 +1754,7 @@ class AgentRunsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT DISTINCT ON (session_id) id, session_id, trigger_kind, status, error_code, outcome_json, "
-                    "compactions, end_detail, finished_at FROM agent_runs WHERE session_id IN :ids "
+                    f"compactions, end_detail, finished_at, {_TASK_YIELD_COL} FROM agent_runs WHERE session_id IN :ids "
                     "ORDER BY session_id, started_at DESC NULLS LAST, id DESC"
                 ).bindparams(sa.bindparam("ids", expanding=True)),
                 {"ids": wanted},
@@ -1719,7 +1846,7 @@ class AgentRunsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_COLS} FROM ("
+                        f"SELECT {_BASE_COLS}, {TASK_YIELD} FROM ("
                         f"SELECT {_COLS}, ROW_NUMBER() OVER ("
                         "PARTITION BY trigger_ref ORDER BY finished_at DESC, id DESC) AS rn "
                         "FROM agent_runs "
@@ -1797,6 +1924,16 @@ class AgentRunsPgRepository:
                 .all()
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
+
+    def count_budget_stops_since(self, agent_id: str, since: datetime) -> int:
+        sql = (
+            "SELECT COUNT(*) FROM agent_runs WHERE agent_id = :a AND finished_at >= :since AND "
+            "(error_code = 'run_budget_exhausted' OR "
+            "(jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object' "
+            "AND (CAST(outcome_json AS JSONB) -> '_agnes_budget_stop') IS NOT NULL))"
+        )
+        with self._engine.connect() as conn:
+            return int(conn.execute(sa.text(sql), {"a": agent_id, "since": since}).scalar() or 0)
 
     def list_recent_for_owner(
         self, owner_user_id: str, *, since: datetime, limit: int = MAX_LIMIT

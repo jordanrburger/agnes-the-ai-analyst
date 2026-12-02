@@ -8,6 +8,10 @@ from contextlib import contextmanager
 from fastapi import HTTPException
 
 
+class HostMemoryFull(ValueError):
+    pass
+
+
 def memory_bytes(value):
     if isinstance(value, bool):
         raise TypeError("A bounded Docker memory limit is required")
@@ -18,10 +22,15 @@ def memory_bytes(value):
 
 
 def check_capacity(client, requested, reserve, replaced_id=None):
+    import docker.errors
+
     total = 0
     runner_ids = set()
-    for container in client.containers.list(all=True):
-        container.reload()
+    for container in client.containers.list(all=True, ignore_removed=True):
+        try:
+            container.reload()
+        except docker.errors.NotFound:
+            continue
         attrs = container.attrs
         state = attrs.get("State") or {}
         if not (state.get("Running") or state.get("Paused") or state.get("Restarting")):
@@ -36,7 +45,7 @@ def check_capacity(client, requested, reserve, replaced_id=None):
         total += memory_bytes((attrs.get("HostConfig") or {}).get("Memory", 0))
     available = int(client.info()["MemTotal"])
     if available <= 0 or total + memory_bytes(requested) + reserve > available:
-        raise ValueError("The host cannot reserve another bounded container")
+        raise HostMemoryFull("The host cannot reserve another bounded container")
 
 
 def _reserve():
@@ -69,7 +78,7 @@ def admission(client, requested, *, replace_name=None, start_container=None, ser
     try:
         reserve = _reserve()
     except (ValueError, OSError) as exc:
-        raise HTTPException(status_code=503, detail="host_memory_capacity_exceeded") from exc
+        raise HTTPException(status_code=503, detail="host_memory_admission_unavailable") from exc
     if reserve == 0 and not serialize:
         yield existing()
         return
@@ -83,8 +92,10 @@ def admission(client, requested, *, replace_name=None, start_container=None, ser
             reserve = _reserve()
             if reserve > 0:
                 check_capacity(client, requested, reserve, str(old.id) if old is not None else None)
-        except (ValueError, KeyError, TypeError, OSError) as exc:
+        except HostMemoryFull as exc:
             raise HTTPException(status_code=503, detail="host_memory_capacity_exceeded") from exc
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            raise HTTPException(status_code=503, detail="host_memory_admission_unavailable") from exc
         yield old
     finally:
         os.close(descriptor)

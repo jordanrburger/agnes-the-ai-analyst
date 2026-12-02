@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
+import { pageOpens } from '../../routeGate'
 import { useMemo, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
@@ -20,6 +21,7 @@ import {
   writeMode,
 } from '../../features/user-memory/format'
 import { PromoteNoteDialog } from '../../features/user-memory/PromoteNoteDialog'
+import { QuestionOffersSetting } from '../../features/user-memory/QuestionOffersSetting'
 import {
   AddNoteForm,
   MemoryModeChoice,
@@ -29,6 +31,7 @@ import {
   ConfirmAction,
   IndexPage,
   IndexSection,
+  LoadFailed,
   Note,
   RowActions,
   StateView,
@@ -36,7 +39,9 @@ import {
   useLookNext,
 } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
+import { autopilotOn } from '../../features/improvement/autopilot'
 import { pluralize } from '../../patterns/pluralize'
+import { brandNames } from '../../brand'
 
 const KEY = ['user-memory'] as const
 
@@ -106,18 +111,24 @@ function UserMemoriesRoute() {
         row.status === 'pending' ? 'suggest' : 'promote',
         statement,
       ),
-    onSuccess: () => {
+    onSuccess: (_data, { row }) => {
       setPromoting(null)
-      toast.success('Sent to your organization for review')
+      toast.success(
+        row.status === 'pending' && autopilotOn()
+          ? 'Sent to the Brain. It is checked within a few minutes.'
+          : 'Sent to your organization for review',
+      )
       return refresh()
     },
   })
   const add = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (content: string) => client.add(agentId ?? '', content),
     onSuccess: refresh,
     onError: fail,
   })
   const remove = useMutation({
+    meta: { success: 'Note deleted.' },
     mutationFn: (id: string) => client.remove(agentId ?? '', id),
     onSuccess: () => {
       setDeleting(null)
@@ -126,6 +137,7 @@ function UserMemoriesRoute() {
     onError: fail,
   })
   const setMode = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (mode: WriteMode) => client.setMode(agentId ?? '', mode),
     onSuccess: (_agent, mode) =>
       queryClient.setQueryData<AgentRow | null>([...KEY, 'agent', userId], (prev) =>
@@ -194,7 +206,7 @@ function UserMemoriesRoute() {
   const sections = agent.isPending ? (
     <StateView state="loading" message="Loading…" />
   ) : agent.isError ? (
-    <StateView state="failed" message={'Failed to load: ' + failureText(agent.error)} />
+    <LoadFailed what="your memory settings" query={agent} />
   ) : !agent.data ? (
     <StateView state="empty" message={NO_AGENT_TEXT} action={<StartConversationLink />} />
   ) : (
@@ -206,6 +218,7 @@ function UserMemoriesRoute() {
           onModeChange={(mode) => setMode.mutate(mode)}
         />
       </SectionCard>
+      <QuestionOffersSetting client={client} />
       {pending.length > 0 && (
         <SectionCard id="waiting" title="Waiting for you" meta={String(pending.length)}>
           <IndexSection
@@ -219,7 +232,7 @@ function UserMemoriesRoute() {
       )}
       <SectionCard
         id="notes"
-        title="Notes"
+        title="My notes"
         meta={active.length > 0 ? pluralize(active.length, 'note', 'notes') : undefined}
       >
         <div className="tw:flex tw:flex-col tw:gap-6">
@@ -266,10 +279,15 @@ function UserMemoriesRoute() {
   return (
     <IndexPage
       nav={settingsNav(bootstrap, 'memory')}
+      secondaryAction={
+        pageOpens(bootstrap, '/memory/items')
+          ? { label: 'Company memory I get', href: '/memory/items' }
+          : undefined
+      }
       header={{
         eyebrow: lookNext ? undefined : 'Settings',
-        title: 'Memory',
-        subtitle: `Notes ${bootstrap.instance.brand_short || bootstrap.instance.brand} uses at the start of every conversation. Only you can see them.`,
+        title: 'My memory',
+        subtitle: `Notes ${brandNames(bootstrap.instance).short} uses at the start of every conversation. Only you can see them.`,
       }}
       notice={
         overBudget ? (

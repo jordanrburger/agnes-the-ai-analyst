@@ -14,20 +14,36 @@ import { DialogShell } from '../../patterns/DialogShell'
 import { COMPUTERS_KEY, computerKey, computersApi } from './api'
 import type { Computer } from './model'
 
-export function SitesSection({ computer }: { computer: Computer }) {
+export function SitesSection({
+  computer,
+  prefill,
+  onPrefillDone,
+}: {
+  computer: Computer
+  prefill?: string
+  onPrefillDone?: () => void
+}) {
   const client = useQueryClient()
   const inputId = useId()
   const [adding, setAdding] = useState(false)
   const [site, setSite] = useState('')
+  const [fromLink, setFromLink] = useState(false)
   const sites = computer.allowed_sites ?? []
   useEffect(() => {
-    if (adding) setSite('')
-  }, [adding])
+    if (!prefill) return
+    setSite(prefill)
+    setFromLink(true)
+    setAdding(true)
+  }, [prefill])
+  const close = () => {
+    setAdding(false)
+    if (fromLink) onPrefillDone?.()
+  }
   const save = useMutation({
     mutationFn: (next: string[]) => computersApi.setSites(computer.id, next),
     meta: { success: 'Allowed sites saved', errorShownInline: true },
     onSuccess: (fresh) => {
-      setAdding(false)
+      close()
       client.setQueryData(computerKey(fresh.id), fresh)
       void client.invalidateQueries({ queryKey: COMPUTERS_KEY })
     },
@@ -64,7 +80,11 @@ export function SitesSection({ computer }: { computer: Computer }) {
           variant="secondary"
           disabled={drop.isPending}
           disabledReason={drop.isPending ? 'Saving the list…' : undefined}
-          onClick={() => setAdding(true)}
+          onClick={() => {
+            setSite('')
+            setFromLink(false)
+            setAdding(true)
+          }}
         >
           Add a site
         </Button>
@@ -107,21 +127,25 @@ export function SitesSection({ computer }: { computer: Computer }) {
       <DialogShell
         open={adding}
         title="Add an allowed site"
-        body="The browser may open this site and no other once the list is not empty."
+        body={
+          fromLink
+            ? "An agent's browser on this computer was refused this site. Add it and conversations that start from now on can open it."
+            : 'The browser may open this site and no other once the list is not empty.'
+        }
         initialFocusId={inputId}
         error={save.error ? humanError(save.error) : undefined}
         onDismiss={() => {
           save.reset()
-          setAdding(false)
+          close()
         }}
-        dirty={typed.length > 0}
+        dirty={typed.length > 0 && !fromLink}
         actions={
           <>
             <Button
               variant="invisible"
               onClick={() => {
                 save.reset()
-                setAdding(false)
+                close()
               }}
               disabled={save.isPending}
             >

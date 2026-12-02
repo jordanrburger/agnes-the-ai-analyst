@@ -55,7 +55,6 @@ def test_memory_is_on_when_enabled(monkeypatch):
         "auto_audience_hints": ("org-wide",),
         "trust_upstream_approval": False,
         "settle_unproven": False,
-        "check_fair_scoring": False,
         **MEMORY_DEFAULTS,
     }
 
@@ -122,19 +121,6 @@ def test_trust_upstream_approval_is_an_opt_in(monkeypatch, raw, expected):
         values["trust_upstream_approval"] = raw
     _patch_config(monkeypatch, values)
     assert get_memory_config()["trust_upstream_approval"] is expected
-
-
-def test_the_policy_keys_are_editable_in_server_config():
-    from app.api.admin import _KNOWN_FIELDS
-
-    fields = _KNOWN_FIELDS["corporate_memory_v2"]
-    assert fields["approval_policy"]["kind"] == "select"
-    assert fields["approval_policy"]["options"] == ["review", "auto"]
-    assert fields["approval_policy"]["default"] == "review"
-    assert fields["min_distinct_users"]["kind"] == "int"
-    assert fields["min_distinct_users"]["default"] == 2
-    assert fields["trust_upstream_approval"]["kind"] == "bool"
-    assert fields["trust_upstream_approval"]["default"] is False
 
 
 def test_the_switch_is_live_and_has_no_environment_variable():

@@ -15,6 +15,7 @@ from src.knowledge_repository import privacy, settings, storage
 from src.knowledge_repository.indexer import ensure_current, link_key
 from src.knowledge_repository.owner_shares import StopFilter, stop_filter
 from src.knowledge_repository.reader import RepositoryReader
+from src.search.words import words
 from src.knowledge_repository.search import (
     MAX_K,
     PAGE_CHARS,
@@ -37,7 +38,6 @@ _HTML_ATTR = re.compile(
     r"""\b(href|src)([ \t]*=[ \t]*)(?:"([^"\n]{0,2048})"|'([^'\n]{0,2048})'|([^\s>"']{1,2048}))""", re.IGNORECASE
 )
 _CUT_HTML_ATTR = re.compile(r"""\b(?:href|src)[ \t]*=[ \t]*["']?[^"'\s>]{0,2048}\Z""", re.IGNORECASE)
-_QUERY_TERM = re.compile(r"[a-z0-9]+")
 _REF_DEFINITION = re.compile(r"^([ \t]*\[[^\]\n]{1,1024}\]:[ \t]*)<?(\S+?)>?([ \t].*)?$", re.MULTILINE)
 _BARE_NOTE_PATH = re.compile(r"(?<![\w/:.@-])(?:[\w@.-]+/)+[\w@.-]+\.md\b", re.IGNORECASE)
 _SLASH_TOKEN = re.compile(r"(?<![\w/:.@-])[\w@.-]+(?:/[\w@.-]+)+")
@@ -116,6 +116,7 @@ class _Names:
         self._seen: dict[str, str | None] = {}
 
     def _resolve(self, principal: str) -> str | None:
+        from app.auth.group_sources import group_labels
         from src.repositories import user_groups_repo, users_repo
 
         kind, _, value = principal.partition(":")
@@ -123,7 +124,7 @@ class _Names:
             row = users_repo().get_by_email_ci(value)
             return _display(row) if row is not None and _active_person(row) else None
         group = user_groups_repo().get(value)
-        return str(group["name"]) if group is not None and not group.get("is_system") else None
+        return group_labels.group_label(group) if group is not None and not group.get("is_system") else None
 
     def name(self, principal: str) -> str | None:
         if principal not in self._seen:
@@ -613,13 +614,14 @@ def list_shared(reader_user_id: str, *, owner: str | None, session_id: str | Non
 
 
 def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tuple[list[tuple[float, dict]], str]:
+    from src.ingest.embeddings import embed_builtin_query
     from src.ingest.retrieval import rank_chunks
 
     candidates = _index().search_candidates(reader=view.reader, query=query, path_prefix=prefix)
     if not candidates:
         return [], "low"
     view.live.prime([chunk["path"] for chunk in candidates])
-    terms = set(_QUERY_TERM.findall(query.lower()))
+    terms = set(words(query))
     current: list[dict[str, Any]] = []
     for chunk in candidates:
         path = chunk["path"]
@@ -627,7 +629,7 @@ def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tu
             continue
         rewriter = view.rewriter(path)
         text = rewriter.chunk(chunk.get("text") or "")
-        if terms & set(_QUERY_TERM.findall(text.lower())):
+        if terms & set(words(text)):
             current.append(
                 {
                     **chunk,
@@ -636,7 +638,11 @@ def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tu
                     "section_path": rewriter.line(chunk["section_path"]) if chunk.get("section_path") else None,
                 }
             )
-    return rank_chunks(current, query, k=k) if current else ([], "low")
+    return (
+        rank_chunks(current, query, k=k, q_vec=embed_builtin_query(query), builtin_vectors=True)
+        if current
+        else ([], "low")
+    )
 
 
 def _hit(view: _OwnerView, score: float, chunk: dict[str, Any], query: str, names: _Names) -> dict[str, Any]:
@@ -728,7 +734,7 @@ def search_shared(
         "source": "server",
         "scope": ORIGIN,
         "query": query,
-        "retrieval_mode": retrieval_mode(),
+        "retrieval_mode": retrieval_mode(builtin=True),
         "confidence": confidence,
         "index_pending": pending,
         "results": results,

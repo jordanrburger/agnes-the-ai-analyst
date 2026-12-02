@@ -15,6 +15,25 @@ body:has(.view-as-banner) .viewer-page {
   --viewer-page-offset: 45px;
 }
 
+body:has(.viewer-page[data-page-scroll]) {
+  overflow: visible;
+}
+
+.viewer-page[data-page-scroll] {
+  height: auto;
+  min-height: calc(100dvh - var(--app-header-height, 0px) - var(--viewer-page-offset, 0px));
+}
+
+.viewer-page[data-page-scroll] > .record-bar {
+  position: sticky;
+  top: var(--app-header-height, 0px);
+  z-index: 4;
+}
+
+.viewer-page[data-page-scroll] .viewer-page__status {
+  position: fixed;
+}
+
 .viewer-page__tab-count {
   color: var(--ds-text-muted);
   font-weight: var(--fw-400, 400);
@@ -27,10 +46,11 @@ body:has(.view-as-banner) .viewer-page {
 }
 
 .viewer-page__stage {
+  position: relative;
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   flex-direction: column;
-  min-width: 0;
+  min-width: 360px;
   min-height: 0;
   background: var(--ds-surface);
 }
@@ -56,25 +76,108 @@ body:has(.view-as-banner) .viewer-page {
   flex: 1 1 auto;
 }
 
+.viewer-page__status {
+  position: absolute;
+  bottom: var(--space-4);
+  left: 50%;
+  z-index: 3;
+  width: min(480px, calc(100% - 2 * var(--space-4)));
+  transform: translateX(-50%);
+  overflow: hidden;
+  border-radius: var(--ds-radius-btn);
+  box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
+  background: var(--ds-surface);
+}
+
+.viewer-page__status > .note {
+  margin: 0;
+}
+
 .viewer-page__panel {
+  position: relative;
   display: flex;
-  --viewer-panel-width: 400px;
-  flex: 0 0 var(--viewer-panel-width);
+  flex: 0 0 var(--viewer-panel-width, 400px);
   flex-direction: column;
+  min-width: 0;
+  max-width: calc(100% - 360px);
   min-height: 0;
   padding: var(--space-3) var(--space-4) 0;
   border-left: 1px solid var(--ds-border);
   background: var(--ds-surface);
 }
 
+.viewer-page__lead ~ .viewer-page__panel {
+  max-width: calc(100% - 560px);
+}
+
 .viewer-page__lead {
+  position: relative;
   display: flex;
-  flex: 0 0 280px;
+  flex: 0 1 var(--viewer-lead-width, 280px);
   flex-direction: column;
+  min-width: 200px;
   min-height: 0;
   padding: var(--space-3) var(--space-3) 0;
   border-right: 1px solid var(--ds-border);
   background: var(--ds-surface);
+}
+
+.viewer-page__resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.viewer-page__resize[data-edge='end'] {
+  right: -5px;
+}
+
+.viewer-page__resize[data-edge='start'] {
+  left: -5px;
+}
+
+.viewer-page__resize::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  background: transparent;
+  transition: background-color var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+.viewer-page__resize:hover::after {
+  transition-delay: 150ms;
+}
+
+.viewer-page__resize:hover::after,
+.viewer-page__resize:focus-visible::after,
+:root[data-viewer-resizing] .viewer-page__resize::after {
+  background: var(--ds-primary);
+}
+
+.viewer-page__resize:focus-visible {
+  outline: none;
+}
+
+.viewer-page__resize:focus-visible::after {
+  left: 3px;
+  width: 3px;
+  box-shadow: var(--ds-focus-halo);
+}
+
+:root[data-viewer-resizing] {
+  cursor: col-resize;
+  user-select: none;
+}
+
+:root[data-viewer-resizing] iframe {
+  pointer-events: none;
 }
 
 .viewer-page__lead .side-panel__lead {
@@ -88,18 +191,10 @@ body:has(.view-as-banner) .viewer-page {
   padding-top: var(--space-2);
 }
 
-.viewer-page__stage[data-presenting='full'] {
+.viewer-page__stage[data-presenting] {
   position: fixed;
   inset: 0;
   z-index: 80;
-}
-
-.viewer-page__stage[data-presenting='inline'] {
-  position: relative;
-}
-
-.viewer-page__stage[data-presenting='inline'] .viewer-page__present-hint {
-  position: absolute;
 }
 
 .viewer-page__stage[data-presenting]:focus {
@@ -126,13 +221,19 @@ body:has(.view-as-banner) .viewer-page {
   .viewer-page__lead {
     display: contents;
   }
+
+  .viewer-page__resize {
+    display: none;
+  }
+
+  .viewer-page__stage {
+    min-width: 0;
+  }
 }
 
-@media (max-width: 767px) {
-  .viewer-page__panel .side-panel__tabs {
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
+.viewer-page__panel .side-panel__tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 @media (max-width: 767px) {

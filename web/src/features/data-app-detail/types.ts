@@ -24,6 +24,10 @@ export type DataAppJobRun = components['schemas']['DataAppJobRunOut']
 export type DataAppJobRunsList = components['schemas']['DataAppJobRunsOut']
 export type DataAppJobRunDetail = components['schemas']['DataAppJobRunDetailOut']
 
+export interface DataAppPushAddress {
+  git_clone_url: string
+}
+
 export interface DataAppUsage {
   slug: string
   usage_tracking: boolean
@@ -85,10 +89,6 @@ export interface DataAppQueryCost {
   }[]
 }
 
-export function queryCostEnabledOf(app: object): boolean {
-  return (app as { query_cost_enabled?: boolean | null }).query_cost_enabled === true
-}
-
 export function usageTrackingOf(app: object): boolean {
   return (app as { usage_tracking?: boolean | null }).usage_tracking === true
 }
@@ -96,6 +96,7 @@ export function usageTrackingOf(app: object): boolean {
 export interface DataAppReadiness {
   state: string
   ready: boolean
+  checked?: boolean
 }
 
 export interface DataAppTable {
@@ -107,6 +108,93 @@ export interface DataAppTable {
 }
 
 export interface BroadShareConfirmation {
-  error: 'broad_share_needs_confirmation' | 'recipient_missing_package_grant'
+  error:
+    | 'broad_share_needs_confirmation'
+    | 'recipient_missing_package_grant'
+    | 'service_app_share_needs_confirmation'
   hint: string
 }
+
+export type AgentAccessStatus = 'off' | 'needs_description' | 'needs_sync' | 'ready'
+
+export interface AgentAccessProblem {
+  code: string
+  detail?: string | Record<string, unknown>
+}
+
+export interface AgentAccessParameter {
+  name: string
+  type: string
+  required: boolean
+  default?: string | number | null
+}
+
+export interface AgentAccessView {
+  name: string
+  description?: string | null
+  parameters: AgentAccessParameter[]
+  row_limit: number
+  source: string
+  tab?: string | null
+}
+
+export interface AgentAccessMetric {
+  name: string
+  label: string
+  description?: string | null
+  unit?: string | null
+  view?: string | null
+  thresholds?: { warning?: number | null; critical?: number | null } | null
+  direction?: string | null
+  tab?: string | null
+}
+
+export interface AgentAccessChart {
+  name: string
+  title: string
+  description?: string | null
+  metric?: string | null
+  goal?: string | null
+  tab?: string | null
+}
+
+export interface AgentAccessTab {
+  id: string
+  label: string
+  path: string
+  description?: string | null
+}
+
+export interface AgentAccessAction {
+  name: string
+  description?: string
+  method: string
+  parameters: AgentAccessParameter[]
+  tab?: string | null
+}
+
+export interface AgentRef {
+  id: string
+  slug: string | null
+  name: string
+  description?: string | null
+  mine?: boolean
+}
+
+export interface AgentAccess {
+  enabled: boolean
+  allowed_agents?: AgentRef[] | null
+  append_agents?: AgentRef[]
+  status: AgentAccessStatus
+  problems: AgentAccessProblem[]
+  synced_at: string | null
+  about: string | null
+  metrics: AgentAccessMetric[]
+  charts: AgentAccessChart[]
+  views: AgentAccessView[]
+  tabs: AgentAccessTab[]
+  actions?: AgentAccessAction[]
+  ui_targets?: unknown[]
+}
+
+export type AgentAccessSync = Partial<AgentAccess>

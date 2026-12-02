@@ -1,2 +1,0 @@
-### Added
-- **Admins can fill in failure signatures for conversations analysed before they existed.** Enqueue `session-failure-signatures-backfill` through `POST /api/jobs`: it rebuilds each older chat conversation from the conversation export, records Agnes's own error codes for it and reports coverage per source, with no LLM call. It runs only when started by hand, while session analysis covers chat, skips a conversation that has moved on since it was analysed, and continues from where the last run stopped.

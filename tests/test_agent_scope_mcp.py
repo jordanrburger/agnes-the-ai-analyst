@@ -34,7 +34,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
-from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal
 from app.chat.types import Surface
 from src.db import get_system_db
 from src.repositories import agents_repo, chat_session_repo
@@ -241,21 +241,6 @@ def test_admin_owned_agent_does_not_inherit_admin_passthrough(seeded_app):
     with _patch_upstream_call() as forward:
         assert _call(seeded_app["client"], token, BETA_TOOL).status_code == 403
     forward.assert_not_awaited()
-
-
-def test_co_session_principal_sees_no_passthrough_tools(seeded_app):
-    """A co-session has no single owner whose per-user MCP credentials /
-    connection grants could be resolved — fail closed rather than crash on
-    ``user["id"]``."""
-    from app.api.mcp_passthrough import _visible_passthrough_tools
-
-    principal = SessionPrincipal(
-        session_id="chat_co",
-        participant_user_ids=["u1", "u2"],
-        participant_emails=["a@example.com", "b@example.com"],
-        intersection={},
-    )
-    assert _visible_passthrough_tools(principal) == []
 
 
 def test_sse_transport_rejects_an_agent_session_token(seeded_app):

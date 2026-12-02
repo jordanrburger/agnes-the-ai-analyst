@@ -8,6 +8,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 SWITCH = "approval_levels"
+LIMIT_SWITCH = "approval_level_limit"
 ASK = "ask"
 EXCEPT_CRITICAL = "except_critical"
 EVERYTHING = "everything"
@@ -17,12 +18,16 @@ COMMAND_DISPLAY_LIMIT = 1990
 FILE_SCAN_LIMIT = 256_000
 FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
 
-_CRITICAL_TOOLS = frozenset({"agent_delete", "delete_agent", "agents_delete", "ExitPlanMode"})
+_CRITICAL_TOOLS = frozenset(
+    {"agent_delete", "delete_agent", "agents_delete", "ExitPlanMode", "data_app_agent_access_set"}
+)
+_OUTBOUND_MAIL_TOOLS = frozenset({"send_message", "forward", "reply", "create_filter"})
+_PASSWORD_TOOL = "artifact_password"
 _FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 _SHARING_TEXT = re.compile(r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access", re.IGNORECASE)
 _SENSITIVE_TEXT = re.compile(
     r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access"
-    r"|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/",
+    r"|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/|agent-access",
     re.IGNORECASE,
 )
 _INDIRECTION = re.compile(
@@ -33,6 +38,8 @@ _SEGMENT_BREAK = re.compile(r"[\n|;&]")
 _AGNES_WORD = re.compile(r"\bagnes\b", re.IGNORECASE)
 _AGENT_WORD = re.compile(r"\bagents?\b", re.IGNORECASE)
 _DELETE_WORD = re.compile(r"\b(delete|rm|remove)\b", re.IGNORECASE)
+_PASSWORD_WORD = re.compile(r"\bpassword\b", re.IGNORECASE)
+_CLEAR_FLAG = re.compile(r"--clear\b", re.IGNORECASE)
 _QUOTING = re.compile(r"[\\'\"]")
 _REACHES_AGNES = re.compile(r"\bagnes\b|\bcurl\b|\bwget\b|https?://", re.IGNORECASE)
 _SHARE_TOOL = re.compile(r"share|visibility|audience", re.IGNORECASE)
@@ -41,6 +48,7 @@ _NARROW_SHARE_TOOLS = frozenset(
     {
         "artifact_share",
         "artifact_unshare",
+        "artifact_share_check",
         "artifact_share_get",
         "data_app_share",
         "data_app_share_get",
@@ -52,6 +60,23 @@ def enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
+
+
+def instance_limit() -> str:
+    from app.switches import switch_value
+
+    value = switch_value(LIMIT_SWITCH)
+    return value if value in LEVELS else EXCEPT_CRITICAL
+
+
+def within_limit(level: str | None) -> bool:
+    return level in LEVELS and _rank(level) <= _rank(instance_limit())
+
+
+def capped(level: str | None) -> str:
+    if level not in LEVELS:
+        return ASK
+    return LEVELS[min(_rank(level), _rank(instance_limit()))]
 
 
 def bare_name(tool: Any) -> str:
@@ -83,6 +108,10 @@ def _everyone_names() -> set[str]:
     return names
 
 
+def is_everyone_target(ref: Any) -> bool:
+    return isinstance(ref, str) and ref.strip().casefold() in _everyone_names()
+
+
 def _truthy(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().casefold() in ("true", "1", "yes", "on")
@@ -105,7 +134,11 @@ def _reaches_everyone(name: str, args: dict, everyone: set[str]) -> bool:
     visibility = args.get("visibility")
     if isinstance(visibility, str) and visibility.strip().casefold() == "public":
         return True
-    if name == "artifact_create" and visibility is None and _default_visibility() == "public":
+    if (
+        name in ("artifact_create", "artifact_create_from_file")
+        and (visibility is None or (isinstance(visibility, str) and not visibility.strip()))
+        and _default_visibility() == "public"
+    ):
         return True
     audience = [v for k, v in args.items() if _AUDIENCE_KEY.search(str(k)) for v in _strings(v)]
     return any(v.strip().casefold() in everyone for v in audience)
@@ -128,9 +161,13 @@ def _deletes_agent(text: str) -> bool:
     )
 
 
+def _clears_password(text: str) -> bool:
+    return any(_PASSWORD_WORD.search(part) and _CLEAR_FLAG.search(part) for part in _SEGMENT_BREAK.split(text))
+
+
 def _mentions_critical(text: str) -> bool:
     flat = _normalized(text)
-    if _SENSITIVE_TEXT.search(text) or _SENSITIVE_TEXT.search(flat) or _deletes_agent(flat):
+    if _SENSITIVE_TEXT.search(text) or _SENSITIVE_TEXT.search(flat) or _deletes_agent(flat) or _clears_password(flat):
         return True
     return bool(_INDIRECTION.search(text) and _REACHES_AGNES.search(flat))
 
@@ -144,11 +181,19 @@ def _file_text(args: dict) -> str:
     return "\n".join(v for key in keys for v in _strings(args.get(key)))
 
 
+def _sends_mail(name: str) -> bool:
+    if name in _OUTBOUND_MAIL_TOOLS:
+        return True
+    return "gmail" in name.lower() and any(name.endswith(f"_{tool}") for tool in _OUTBOUND_MAIL_TOOLS)
+
+
 def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
     name = bare_name(tool)
     args = arguments if isinstance(arguments, dict) else None
-    if name in _CRITICAL_TOOLS:
+    if name in _CRITICAL_TOOLS or _sends_mail(name):
         return True
+    if name == _PASSWORD_TOOL:
+        return args is None or _truthy(args.get("clear"))
     if tool == "Bash":
         text = args.get("command") if args and isinstance(args.get("command"), str) else command
         return not isinstance(text, str) or _text_is_critical(text)
@@ -226,7 +271,28 @@ def effective_level(user_email: str | None, agent_id: str | None) -> str:
         if not isinstance(exc, RequiresPostgresBackend):
             logger.warning("approval level lookup failed for %s; asking", user_email, exc_info=True)
         return ASK
-    return level if level in LEVELS else ASK
+    return capped(level)
+
+
+def level_chosen(user_email: str | None, agent_id: str | None) -> bool:
+    try:
+        user_id = _user_id(user_email)
+        if user_id is None:
+            return False
+        from src.repositories import user_preferences_repo
+
+        return user_preferences_repo().chosen_approval_level(user_id, agent_id) is not None
+    except Exception:
+        logger.debug("approval level: chosen level lookup failed", exc_info=True)
+        return False
+
+
+def raises(before: str | None, after: str | None) -> bool:
+    return _rank(after) > _rank(before)
+
+
+def _rank(level: str | None) -> int:
+    return LEVELS.index(level) if level in LEVELS else 0
 
 
 def is_human_turn(user_email: str | None, session_id: str, agent_id: str | None) -> bool:
@@ -273,15 +339,22 @@ __all__ = [
     "FILE_SCAN_LIMIT",
     "FIRST_PARTY_SERVERS",
     "LEVELS",
+    "LIMIT_SWITCH",
     "SWITCH",
     "bare_name",
+    "capped",
     "effective_level",
     "enabled",
     "first_party_name",
     "frame_arguments",
+    "instance_limit",
     "is_critical",
+    "is_everyone_target",
     "is_human_turn",
+    "level_chosen",
+    "raises",
     "opens_sharing",
     "owns_agent",
     "skips_card",
+    "within_limit",
 ]

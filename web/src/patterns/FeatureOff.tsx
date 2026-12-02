@@ -21,10 +21,10 @@ export function FeatureOff({ name, what, settingHref, askHref }: FeatureOffProps
     </Button>
   ) : undefined
   const after = settingHref
-    ? 'You can turn it on in Server settings.'
+    ? 'You can turn it on in Instance settings.'
     : askHref
       ? 'An admin can turn it on for everyone.'
-      : 'An admin can turn it on in Server settings.'
+      : 'An admin can turn it on in Instance settings.'
   return (
     <div className="feature-off">
       <StateView

@@ -23,10 +23,11 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.repositories.corpus_files import _in_flight_counts
 from src.source_anchors import not_anchor_sql
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
+    from src.search.scope import RetrievalScope
 
 
 class CorpusFilesPgRepository:
@@ -115,6 +116,16 @@ class CorpusFilesPgRepository:
             )
         return self._decode_row(dict(row)) if row else None
 
+    def get_many(self, file_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not file_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM corpus_files WHERE id = ANY(:ids)"),
+                {"ids": file_ids},
+            ).mappings()
+            return {row["id"]: self._decode_row(dict(row)) for row in rows}
+
     def get_by_path(self, corpus_id: str, path: str) -> dict[str, Any] | None:
         """Fetch one file row by its ``(corpus_id, path)`` logical identity.
 
@@ -155,7 +166,7 @@ class CorpusFilesPgRepository:
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
     @staticmethod
-    def _source(scope: ReadScope | None) -> tuple[str, dict[str, Any]]:
+    def _source(scope: RetrievalScope | None) -> tuple[str, dict[str, Any]]:
         if scope is None:
             return "corpus_files", {}
         readable = scope.readable_files("cf")
@@ -196,6 +207,24 @@ class CorpusFilesPgRepository:
             params["status"] = status_norm
         return " AND ".join(where), params
 
+    def list_ids_outside_sharepoint(self, corpus_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id FROM corpus_files WHERE corpus_id = :corpus_id AND sp_origin <> 'sharepoint'"),
+                {"corpus_id": corpus_id},
+            ).all()
+        return [r[0] for r in rows]
+
+    def has_files_outside_sharepoint(self, corpus_id: str) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM corpus_files WHERE corpus_id = :corpus_id AND sp_origin <> 'sharepoint' LIMIT 1"
+                ),
+                {"corpus_id": corpus_id},
+            ).first()
+        return row is not None
+
     def list_for_corpus(
         self,
         corpus_id: str,
@@ -205,7 +234,7 @@ class CorpusFilesPgRepository:
         q: str | None = None,
         status: str | None = None,
         order: str = "oldest",
-        scope: ReadScope | None = None,
+        scope: RetrievalScope | None = None,
         folder: str | None = None,
     ) -> list[dict[str, Any]]:
         """Files for a given corpus, paginated/filtered/ordered.
@@ -236,7 +265,7 @@ class CorpusFilesPgRepository:
         *,
         q: str | None = None,
         status: str | None = None,
-        scope: ReadScope | None = None,
+        scope: RetrievalScope | None = None,
         folder: str | None = None,
     ) -> int:
         """Row count for ``list_for_corpus`` under the same ``q``/``status``
@@ -253,7 +282,7 @@ class CorpusFilesPgRepository:
         return int(row["n"]) if row else 0
 
     def subfolders(
-        self, corpus_id: str, folder: str = "", *, limit: int = 500, scope: ReadScope | None = None
+        self, corpus_id: str, folder: str = "", *, limit: int = 500, scope: RetrievalScope | None = None
     ) -> list[dict[str, Any]]:
         source_sql, source_params = self._source(scope)
         folder_norm = folder.strip("/")
@@ -279,8 +308,8 @@ class CorpusFilesPgRepository:
             for name, n, updated in rows
         ]
 
-    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: ReadScope) -> int:
-        source_sql, source_params = ("corpus_files", {}) if not scope.sp_active else self._source(scope)
+    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: RetrievalScope) -> int:
+        source_sql, source_params = self._source(scope if scope.sp_active or scope.managed_documents else None)
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
@@ -320,10 +349,12 @@ class CorpusFilesPgRepository:
             )
         return int(row["n"]) if row else 0
 
-    def count_by_corpus(self, scope: ReadScope | None = None) -> dict[str, int]:
+    def count_by_corpus(self, scope: RetrievalScope | None = None) -> dict[str, int]:
         """``corpus_id -> file count`` for every corpus that has readable
         files, in one query. See the DuckDB sibling for why this exists."""
-        source_sql, params = self._source(scope if scope is not None and scope.sp_active else None)
+        source_sql, params = self._source(
+            scope if scope is not None and (scope.sp_active or scope.managed_documents) else None
+        )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(f"SELECT corpus_id, COUNT(*) AS n FROM {source_sql} GROUP BY corpus_id"), params
@@ -331,7 +362,7 @@ class CorpusFilesPgRepository:
         return {r[0]: int(r[1]) for r in rows}
 
     def list_for_corpora(
-        self, corpus_ids: list[str], *, scope: ReadScope | None = None
+        self, corpus_ids: list[str], *, scope: RetrievalScope | None = None
     ) -> dict[str, list[dict[str, Any]]]:
         ids = [str(c) for c in dict.fromkeys(corpus_ids) if c]
         out: dict[str, list[dict[str, Any]]] = {c: [] for c in ids}
@@ -356,7 +387,9 @@ class CorpusFilesPgRepository:
             out[str(row["corpus_id"])].append(row)
         return out
 
-    def search_across_corpora(self, q: str, *, limit: int = 50, scope: ReadScope | None = None) -> list[dict[str, Any]]:
+    def search_across_corpora(
+        self, q: str, *, limit: int = 50, scope: RetrievalScope | None = None
+    ) -> list[dict[str, Any]]:
         """Mirrors the DuckDB sibling — see its docstring."""
         q_norm = (q or "").strip()
         if not q_norm:
@@ -381,7 +414,7 @@ class CorpusFilesPgRepository:
 
     def match_filenames(
         self,
-        scope: ReadScope,
+        scope: RetrievalScope,
         needles: list[str],
         *,
         extra_file_ids: list[str] | None = None,
@@ -395,7 +428,7 @@ class CorpusFilesPgRepository:
             return []
         params: dict[str, Any] = {}
         where: list[str] = []
-        if scope.sp_active:
+        if scope.sp_active or scope.managed_documents:
             readable = scope.readable_files("cf")
             params.update(readable.params)
             source_sql = readable.text
@@ -485,6 +518,21 @@ class CorpusFilesPgRepository:
         for corpus_id, status, n in rows:
             out.setdefault(corpus_id, {})[status or "pending"] = int(n)
         return out
+
+    def in_flight_counts_for_corpora(self, corpus_ids: list[str]) -> dict[str, int]:
+        if not corpus_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT corpus_id, processing_status, processing_detail, COUNT(*) AS n FROM corpus_files "
+                    "WHERE corpus_id = ANY(:ids) "
+                    "AND (processing_status IS NULL OR processing_status IN ('pending', 'processing')) "
+                    "GROUP BY corpus_id, processing_status, processing_detail"
+                ),
+                {"ids": list(corpus_ids)},
+            ).all()
+        return _in_flight_counts(rows)
 
     def top_folder_status_counts(self, corpus_id: str) -> dict[str, dict[str, int]]:
         """Mirrors the DuckDB sibling — see its docstring."""

@@ -19,6 +19,25 @@ def validate_chat_session_id(value: object) -> str:
 
 RELAY_PROTOCOL_VERSION = 2
 COPILOT_ROUTING_PROTOCOL_VERSION = 3
+COPILOT_TOOL_DENIAL_REASONS = frozenset(
+    {
+        "approval_denied",
+        "approval_gate_unavailable",
+        "bound_conversation_required",
+        "not_authorized",
+        "plan_mode",
+        "plugin_hook",
+        "root_session_required",
+        "routing_unavailable",
+        "subagent_disallowed",
+        "subagent_refused",
+        "tool_call_budget",
+        "tool_discovery_unavailable",
+        "unknown_tool",
+        "unpaired",
+    }
+)
+COPILOT_TOOL_DENIAL_FRAMES_PER_TURN = 100
 
 
 class Surface(str, Enum):
@@ -51,7 +70,6 @@ class ChatSession:
     last_message_at: Optional[datetime]
     message_count: int
     archived: bool
-    is_co_session: bool = False
     ephemeral: bool = False
     # Sandbox lifecycle refs (pause/resume). Nullable; cleared on real kill.
     # NOTE: never index these columns — DuckDB 1.5.3 FK+index bug (src/db.py).
@@ -149,6 +167,9 @@ class ChatMessage:
     #: same reasoning as ``turn_id``; None for every row from a surface that
     #: has no such id (Slack, the agent API) and on the frozen DuckDB backend.
     client_msg_id: Optional[str] = None
+    sender_agent_id: Optional[str] = None
+    sender_session_id: Optional[str] = None
+    copied_from_message_id: Optional[str] = None
 
     #: The turn's LLM latency, summed over its completions by the secret
     #: broker (app/chat/turn_usage.py): how many completions the turn made,
@@ -165,17 +186,6 @@ class ConversationHead:
     first_question: str
     questions: int
     last_speaker: str | None
-
-
-@dataclass
-class SessionParticipant:
-    id: str
-    session_id: str
-    user_email: str
-    user_id: str
-    role: str  # 'owner' | 'collaborator'
-    joined_at: Optional[datetime]
-    left_at: Optional[datetime]  # None = active
 
 
 @dataclass

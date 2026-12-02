@@ -179,7 +179,7 @@ def timeline(
         since_minutes = _parse_since(since)
     except typer.BadParameter as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(2) from e
 
     cursor_ts = cursor_id = cursor_since_ts = None
     if cursor is not None:
@@ -187,7 +187,7 @@ def timeline(
             cursor_ts, cursor_id, cursor_since_ts = _parse_cursor(cursor)
         except typer.BadParameter as e:
             typer.echo(str(e), err=True)
-            raise typer.Exit(2)
+            raise typer.Exit(2) from e
 
     params: dict = {"since_minutes": since_minutes, "limit": limit}
     if cursor_ts and cursor_id:
@@ -218,7 +218,7 @@ def timeline(
         resp = api_get("/api/admin/activity", params=params)
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     _handle_error(resp, "activity timeline")
 
@@ -275,7 +275,7 @@ def health(
         resp = api_get("/api/admin/activity/health")
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     _handle_error(resp, "activity health")
 
@@ -324,7 +324,7 @@ def sync(
         since_minutes = _parse_since(since)
     except typer.BadParameter as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(2) from e
 
     params: dict = {"since_minutes": since_minutes, "limit": limit}
 
@@ -332,7 +332,7 @@ def sync(
         resp = api_get("/api/admin/activity/sync", params=params)
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     _handle_error(resp, "activity sync")
 

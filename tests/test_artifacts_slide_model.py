@@ -107,6 +107,18 @@ def test_preamble_before_first_heading_is_slide_1():
     assert result["slides"][0]["title"] is None
 
 
+def test_title_then_one_section_is_two_slides():
+    nodes = [
+        node(tag="h1", level=1, depth=0, parent=None, text="Q3 revenue review"),
+        node(tag="p", depth=0, parent=None),
+        node(tag="h2", level=2, depth=0, parent=None, text="EMEA"),
+        node(tag="p", depth=0, parent=None),
+    ]
+    result = run_model("M.detect(nodes)", nodes=nodes)
+    assert result["rule"] == "heading"
+    assert [s["nodeIndexes"] for s in result["slides"]] == [[0, 1], [2, 3]]
+
+
 def test_single_wrapper_is_single():
     nodes = [
         node(tag="div", depth=0, parent=None),

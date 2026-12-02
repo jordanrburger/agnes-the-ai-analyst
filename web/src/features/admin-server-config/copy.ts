@@ -205,6 +205,32 @@ export const ALIAS_OPTIONS: Record<string, string[]> = {
   'data_source.type': ['csv'],
 }
 
+export const GROUP_LISTS: Record<string, { anyCase: boolean }> = {
+  'session_telemetry.required_for_groups': { anyCase: true },
+  'corporate_memory_v2.knowledge_groups': { anyCase: false },
+  'people.hidden_groups': { anyCase: false },
+  'people.unlisted_groups': { anyCase: false },
+}
+
+export const TOOL_LISTS: readonly string[] = ['mcp_edge_identity.tool_allowlist']
+
+export const TOOL_NOT_SERVED = 'Not recognised'
+
+export const TOOL_GROUP_OTHER = 'Other built-in tools'
+
+export const TOOL_NAME = {
+  test: (value: string) => /^[A-Za-z0-9_.:/-]+$/.test(value),
+  example: 'query',
+}
+
+export const EMPTY_LABELS: Record<string, string> = {
+  'auth.allowed_domain': 'any domain',
+  'graph.document_status_attributes': 'the built-in list',
+  'graph.document_status_routes': 'the built-in list',
+  'graph.provisional_document_statuses': 'the built-in list',
+  'mcp_edge_identity.tool_allowlist': 'no tools listed',
+}
+
 export const SYNONYMS: Record<string, string[]> = {
   llm: ['ai', 'model'],
   gpt: ['openai'],
@@ -295,6 +321,12 @@ export const SHOWS_IN: Record<string, string> = {
 export function consequence(change: SettingsChange): string | undefined {
   const v = change.after
   switch (change.item.key) {
+    case 'search.embeddings.builtin_model':
+      return v === 'keboola-gpu'
+        ? "Saving replaces the embedding and re-ranking model settings with this server's Keboola GPU setup. Text of documents and artifacts, and the access key stored now (search/api_key), are then sent to that service."
+        : change.before === 'keboola-gpu'
+          ? 'The embedding and re-ranking model settings that Keboola GPU filled in are emptied.'
+          : undefined
     case 'ai.provider':
       return v === 'vertex'
         ? 'AI calls go through your Google Cloud project instead of an AI key. They need the Vertex project under Advanced settings; without it, summaries, analysis and checks stop working.'

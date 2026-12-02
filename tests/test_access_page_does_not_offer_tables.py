@@ -55,8 +55,9 @@ def test_table_is_not_offered_in_the_access_picker():
     assert ResourceType.ARTIFACT not in offered, "artifacts are shared via /api/sharing/artifact, not the picker"
     assert ResourceType.TRANSCRIPT_ACCESS not in offered, "the internal-data rights are granted by a super admin only"
     assert ResourceType.AUDIT_LOG_ACCESS not in offered, "the internal-data rights are granted by a super admin only"
-    assert len(offered) == len(enabled_resource_types()) - 5, (
-        "exactly five types (table, design_system, artifact, transcript_access, audit_log_access) "
+    assert ResourceType.FULL_DATA_ACCESS not in offered, "the internal-data rights are granted by a super admin only"
+    assert len(offered) == len(enabled_resource_types()) - 6, (
+        "exactly six types (table, design_system, artifact, transcript_access, audit_log_access, full_data_access) "
         "should be withheld from the picker"
     )
 

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
-import re
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -10,6 +11,7 @@ from app.artifacts import links_view
 from src.artifacts.comment_images import plain
 from src.artifacts.errors import ArtifactError
 from src.artifacts.revision_links import backlink_counts
+from src.artifacts.sections import NO_SOURCE, OK, TOO_MANY
 
 SWITCH = "artifact_knowledge_spaces"
 
@@ -25,12 +27,11 @@ QUOTE_CHARS = 300
 NOTE_CHARS = 300
 _OMITTED_RESERVE = 3_500
 
-_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))??(?:[ \t]+#+)?[ \t]*$")
-_SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
-_NOT_PARAGRAPH = re.compile(r"^ {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t]|>|\||([-*_])(?:[ \t]*\1){2,}[ \t]*$|[ \t]*$)")
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 TITLE_JSON_CHARS = 600
 SUMMARY_JSON_CHARS = 1_500
+UNAVAILABLE = "unavailable"
+MAP_UNAVAILABLE = "map_unavailable"
+log = logging.getLogger(__name__)
 
 
 def enabled() -> bool:
@@ -63,50 +64,6 @@ def _clip_json(text: Any, budget: int) -> tuple[str | None, bool]:
     return value, cut
 
 
-def outline(text: str) -> list[dict]:
-    headings: list[dict] = []
-    fence: tuple[str, int] | None = None
-    lines = text.splitlines(keepends=True)
-    start = 0
-    if lines and lines[0].strip() == "---":
-        for index in range(1, len(lines)):
-            if lines[index].strip() in ("---", "..."):
-                start = index + 1
-                break
-    offset = sum(len(line) for line in lines[:start])
-    paragraph: tuple[list[str], int] | None = None
-    for line in lines[start:]:
-        stripped = line.rstrip("\r\n")
-        fenced = _FENCE.match(stripped)
-        if fenced:
-            run = fenced.group(1)
-            if fence is None:
-                if not (run[0] == "`" and "`" in fenced.group(2)):
-                    fence = (run[0], len(run))
-            elif run[0] == fence[0] and len(run) >= fence[1] and not fenced.group(2).strip():
-                fence = None
-            paragraph = None
-        elif fence is None:
-            underline = _SETEXT.match(stripped)
-            match = _HEADING.match(stripped)
-            if underline and paragraph is not None:
-                level = 1 if underline.group(1)[0] == "=" else 2
-                headings.append({"level": level, "text": " ".join(paragraph[0]), "offset": paragraph[1]})
-                paragraph = None
-            elif match:
-                if (match.group(2) or "").strip():
-                    headings.append({"level": len(match.group(1)), "text": match.group(2).strip(), "offset": offset})
-                paragraph = None
-            elif _NOT_PARAGRAPH.match(stripped) or stripped.startswith(("    ", "\t")):
-                paragraph = None
-            elif paragraph is None:
-                paragraph = ([stripped.strip()], offset)
-            else:
-                paragraph[0].append(stripped.strip())
-        offset += len(line)
-    return headings
-
-
 def _artifact_block(svc: Any, pub: dict, latest: int | None) -> tuple[dict, list[str]]:
     summary = svc.head_summary(pub)
     title, title_cut = _clip_json(pub.get("title"), TITLE_JSON_CHARS)
@@ -133,17 +90,78 @@ def _artifact_block(svc: Any, pub: dict, latest: int | None) -> tuple[dict, list
     return block, cuts
 
 
-def _outline_block(svc: Any, pub: dict) -> tuple[dict, list[dict]]:
+def headings_of(rows: list[dict], addressable: bool) -> list[dict]:
+    out: list[dict] = []
+    for row in rows:
+        level = int(row["level"])
+        if level == 0 or not (row.get("plain") or "").strip():
+            continue
+        item: dict[str, Any] = {"level": level, "text": row.get("plain") or "", "offset": int(row["start"])}
+        if addressable:
+            item["id"] = row["id"]
+            item["parent_id"] = row.get("parent_id")
+        out.append(item)
+    return out
+
+
+def _section_map(svc: Any, pub: dict, number: int) -> dict | None:
+    from src.artifacts.pages import home_page_id
+    from src.artifacts.section_edit import ensure_map, lookup_maps
+
+    page_id = home_page_id(str(pub["id"]))
+    found = lookup_maps([(page_id, number)]).get((page_id, number))
+    if found is not None:
+        return found
+    row = svc.repo.get_version(pub["id"], number)
+    if row is None or row.get("state") != "live":
+        return None
+    return ensure_map(svc, pub["id"], page_id, True, number, row)
+
+
+def _addressable(svc: Any, actor: Any, pub: dict) -> bool:
+    from src.artifacts.pages import PageRef, home_page_id
+    from src.artifacts.section_access import may_address_sections
+
+    return may_address_sections(svc, actor, pub, PageRef("home", home_page_id(str(pub["id"])), None))
+
+
+def _unavailable(frame: dict, reason: str) -> tuple[dict, list[dict]]:
+    return {**frame, "status": UNAVAILABLE, "_omit": (reason, 0)}, []
+
+
+def _outline_block(svc: Any, pub: dict, actor: Any) -> tuple[dict, list[dict]]:
+    from sqlalchemy.exc import SQLAlchemyError
+
     from src.artifacts.agent_access import agent_text
+    from src.repository_errors import RequiresPostgresBackend
 
     number = pub.get("head_version")
     if number is None:
-        return {"version": None, "representation": None, "total_chars": 0}, []
+        return {"version": None, "revision": None, "representation": None, "total_chars": 0, "status": NO_SOURCE}, []
+    frame: dict[str, Any] = {"version": number, "revision": number}
     try:
         text, representation = agent_text(svc, pub["id"], int(number))
     except ArtifactError as exc:
-        return {"version": number, "representation": None, "total_chars": 0, "error": exc.code}, []
-    return {"version": number, "representation": representation, "total_chars": len(text)}, outline(text)
+        return {**frame, "representation": None, "total_chars": 0, "status": UNAVAILABLE, "error": exc.code}, []
+    frame.update(representation=representation, total_chars=len(text))
+    try:
+        found = _section_map(svc, pub, int(number))
+    except ArtifactError as exc:
+        return {**frame, "status": UNAVAILABLE, "error": exc.code}, []
+    except (RequiresPostgresBackend, SQLAlchemyError):
+        log.warning("artifacts: no section map for v%s of %s", number, pub["id"], exc_info=True)
+        return _unavailable(frame, MAP_UNAVAILABLE)
+    if found is None:
+        return _unavailable(frame, MAP_UNAVAILABLE)
+    if found["status"] == TOO_MANY:
+        return {**frame, "status": TOO_MANY, "_omit": (TOO_MANY, int(found["section_count"]))}, []
+    if found["status"] != OK:
+        return {**frame, "status": found["status"]}, []
+    if representation != "author_markdown":
+        return _unavailable(frame, "not_markdown")
+    if hashlib.sha256(text.encode("utf-8")).hexdigest() != found.get("source_sha256"):
+        return _unavailable(frame, "source_mismatch")
+    return {**frame, "status": OK}, headings_of(list(found["sections"]), _addressable(svc, actor, pub))
 
 
 def _decision_item(row: dict) -> dict:
@@ -198,7 +216,7 @@ def _version_item(row: dict) -> dict:
     }
 
 
-def _live_data_block(pub: dict, level: str) -> dict | None:
+def _live_data_block(pub: dict, level: str, user: Any) -> dict | None:
     from src.artifacts.audience import require_audience
     from src.artifacts.live_data import live_data_service
 
@@ -206,7 +224,7 @@ def _live_data_block(pub: dict, level: str) -> dict | None:
     if mode == "none":
         return None
     try:
-        require_audience(pub)
+        require_audience(pub, reader=user)
     except ArtifactError as exc:
         return {"mode": mode, "error": exc.code, "queries": []}
     live = live_data_service()
@@ -350,7 +368,8 @@ def build(
 
     versions_all = svc.repo.list_versions(aid)
     latest = versions_all[0]["number"] if versions_all else None
-    outline_meta, headings = _outline_block(svc, pub)
+    outline_meta, headings = _outline_block(svc, pub, actor)
+    outline_note = outline_meta.pop("_omit", None)
 
     decision_rows = svc.decisions.list_decisions(actor=actor, artifact_id=aid)["data"]
     current = [_decision_item(r) for r in decision_rows if not r.get("superseded")]
@@ -370,7 +389,7 @@ def build(
         for r in threads
         if isinstance(r.get("selector"), dict) and len(str(r["selector"].get("exact") or "")) > QUOTE_CHARS
     }
-    live = _live_data_block(pub, level)
+    live = _live_data_block(pub, level, user)
 
     page_items = (space or {}).get("pages", [])
     backlinks_complete = (space or {}).get("backlinks_complete", True)
@@ -451,6 +470,8 @@ def build(
             omit("versions", "versions.note", cut_notes, "truncated")
         if outline_meta.get("error"):
             omit("outline", "outline", 1, outline_meta["error"])
+        if outline_note is not None:
+            omit("outline", "outline.headings", outline_note[1], outline_note[0])
         bundle["omitted"] = list(omitted)
 
     budget = max_chars - _OMITTED_RESERVE

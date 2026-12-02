@@ -177,7 +177,6 @@ def test_the_guard_fails_closed_on_every_way_to_hide_a_code():
     ("code", "link"),
     [
         ("workflow_paused", "/workflows/wf%2F1"),
-        ("egress_not_enforced", "/workflows/wf%2F1?designer=1"),
     ],
 )
 def test_the_owner_fixes_it_from_the_workflow_or_its_designer(code, link):
@@ -186,9 +185,9 @@ def test_the_owner_fixes_it_from_the_workflow_or_its_designer(code, link):
 
 
 def test_a_switch_that_is_off_is_an_admin_matter_with_no_link_for_others():
-    fix = fixes.default_fix("email_switched_off", "wf-1")
+    fix = fixes.default_fix("voice_switched_off", "wf-1")
     assert fix is not None and fix.actor == "admin"
-    check = Check("email_switched_off", "red", "local", "m", fix=fix)
+    check = Check("voice_switched_off", "red", "local", "m", fix=fix)
     admin = check.public(admin=True)
     other = check.public(admin=False)
     assert admin["fix_link"] == "/admin/server-config" and admin["fix_actor"] == "admin"
@@ -217,9 +216,9 @@ def test_each_kind_of_consent_names_its_own_action():
     agent = fixes.default_fix("agent_loan_missing", "wf-1", "Lena Lender")
     sender = fixes.default_fix("sender_consent_missing", "wf-1", "Lena Lender")
     assert lend and agent and sender
-    assert "withdrawn" in lend.text and "Settings tab" in lend.text
-    assert "agent" in agent.text and "agnes workflow consent grant" in agent.text and "Settings tab" not in agent.text
-    assert "agnes-mail" in sender.text and "Settings tab" not in sender.text
+    assert "withdrawn" in lend.text and "/workflow-consents/wf-1" in lend.text
+    assert "agnes workflow consent grant" in agent.text and "/workflow-consents/wf-1" in agent.text
+    assert "agnes-mail" in sender.text and "/workflow-consents/" not in sender.text
     assert "--operation email.send" in sender.text and "--operation run:<step>" in agent.text
 
 
@@ -237,13 +236,14 @@ def _shown(code, **viewer):
         ({"admin": True, "manage": False, "settings": False}, None, True),
     ],
 )
-@pytest.mark.parametrize("code", ["budget_cap_missing", "template_unmapped", "agent_other_owner"])
+@pytest.mark.parametrize("code", ["budget_cap_missing", "template_unmapped"])
 def test_a_designer_fix_has_no_link_for_someone_who_cannot_manage_the_workflow(code, viewer, link, asks_owner):
     fix = fixes.default_fix(code, "wf-1")
     assert fix is not None
     shown = _shown(code, **viewer)
     assert shown["fix_link"] == link
     assert (shown["fix_text"] in (fix.manage_ask_text, fix.admin_manage_ask_text)) is asks_owner
+    assert shown["fix_in_definition"] is not asks_owner
 
 
 @pytest.mark.parametrize(
@@ -256,8 +256,8 @@ def test_a_designer_fix_has_no_link_for_someone_who_cannot_manage_the_workflow(c
     ],
 )
 def test_an_instance_setting_is_only_offered_to_someone_allowed_to_write_it(viewer, link, ask):
-    action = fixes.DEFAULT_REMEDIES["email_switched_off"].text
-    shown = _shown("email_switched_off", **viewer)
+    action = fixes.DEFAULT_REMEDIES["voice_switched_off"].text
+    shown = _shown("voice_switched_off", **viewer)
     assert shown["fix_link"] == link
     assert shown["fix_text"] == (ask(action) if ask else action[:1].upper() + action[1:])
 
@@ -267,7 +267,7 @@ def test_an_instance_setting_is_only_offered_to_someone_allowed_to_write_it(view
     [
         ("mail_not_configured", "SMTP_HOST"),
         ("mail_insecure", "SMTP_USE_TLS=true"),
-        ("network_not_enforced", "chat.docker_egress_mode to none in"),
+        ("step_network_unavailable", "APPS_RUNNER_URL"),
     ],
 )
 @pytest.mark.parametrize("viewer", [{"admin": True, "settings": True}, {"admin": True, "settings": False}, {}])

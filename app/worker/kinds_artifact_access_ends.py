@@ -26,22 +26,48 @@ def _utc_text(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _target_phrase(kind: str, target_id: str) -> str:
-    if kind == "public_link":
-        return "the public link"
+def _who(kind: str, target_id: str) -> str:
     if kind == "everyone":
-        return "access for everyone"
+        return "everyone"
     if kind == "group":
+        from app.auth.group_sources import group_labels
         from src.repositories import user_groups_repo
 
         group = user_groups_repo().get(target_id)
-        name = " ".join(str((group or {}).get("name") or "").split())
-        return f"access for the group {name}" if name else "access for a group"
+        name = " ".join(group_labels.group_label(group or {}).split())
+        return f"the group {name}" if name else "a group"
     from src.notification_wording import person_name
     from src.repositories import users_repo
 
     user = users_repo().get_by_id(target_id)
-    return f"access for {person_name(user, 'a person')}" if user else "access for a person"
+    return person_name(user, "a person") if user else "a person"
+
+
+def _target_phrase(kind: str, target_id: str) -> str:
+    return "the public link" if kind == "public_link" else f"access for {_who(kind, target_id)}"
+
+
+def _access_ends_email(kind: str, target_id: str, title: str, ends_at: datetime, link: str) -> tuple[str, str, str]:
+    from app.auth.email_templates import Calendar, Text, compose_email, days_phrase, human_moment
+
+    ends = ends_at if ends_at.tzinfo else ends_at.replace(tzinfo=UTC)
+    when = days_phrase((ends.astimezone(UTC).date() - datetime.now(UTC).date()).days)
+    if kind == "public_link":
+        subject = f"The public link to “{title}” stops working {when}"
+        note = "Anyone with the link loses access then. Extend it if people still use it."
+    else:
+        who = _who(kind, target_id)
+        subject = f"{who[:1].upper()}{who[1:]} loses access to “{title}” {when}"
+        note = "Extend their access if they still need it. Otherwise you don't need to do anything."
+    text, html_body = compose_email(
+        kind="Reminder",
+        preheader=note,
+        heading=subject,
+        blocks=[Calendar(ends, title, f"Ends {human_moment(ends)}"), Text(note, note)],
+        cta=("Review access", link),
+        why=f"You're getting this because you own “{title}” and set an end date on this share.",
+    )
+    return subject, text, html_body
 
 
 def _review_link(artifact_id: str) -> str:
@@ -125,7 +151,8 @@ def _deliver(row: dict) -> list[str] | None:
         publish_notification(owner["id"], payload, inbox=False)
     except Exception:
         logger.warning("artifacts-access-ends: live notice to %s failed", owner["id"], exc_info=True)
-    failed.extend(_send_people(recipients, headline, link, "Review access"))
+    email = _access_ends_email(row["target_kind"], row["target_id"], title, ends_at, link)
+    failed.extend(_send_people(recipients, headline, link, "Review access", email=email))
     usage_telemetry.emit(
         usage_telemetry.EVENT_LIFECYCLE, artifact, attributes={"agnes.lifecycle.action": "access.ending"}
     )
@@ -180,4 +207,7 @@ def run_access_ends(payload: dict) -> dict:
         return {"status": "skipped", "reason": "artifacts_disabled"}
     repo = artifact_access_ends_repo()
     ended = _record_ended(repo)
-    return {"status": "ok", "ended": ended, **_remind(repo, _reminder_hours())}
+    from src.repositories import artifact_data_approvals_repo
+
+    lapsed = artifact_data_approvals_repo().lapse_stale(BATCH)
+    return {"status": "ok", "ended": ended, "data_approvals_lapsed": lapsed, **_remind(repo, _reminder_hours())}

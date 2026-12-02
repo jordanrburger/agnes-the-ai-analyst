@@ -156,6 +156,7 @@ class Artifact(Base):
     # 'available' (today's behaviour, the default), 'start' (the reader head
     # opens straight into presentation mode).
     presentation: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'available'"))
+    open_as: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'viewer'"))
     # -- migration 0168 -- expiry-reminder settings. ``expiry_reminder_days``
     # NULL means the instance default applies, 0 turns the reminder off; ``expiry_revision`` is bumped by
     # ArtifactService whenever ``expires_at`` or ``expiry_reminder_days``
@@ -205,6 +206,9 @@ class Artifact(Base):
     import_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     import_progress: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     home_page_id: Mapped[str] = mapped_column(Text, Computed("'ap_' || md5('home:' || id)", persisted=True))
+    link_words: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_link_words.words", name="fk_artifacts_link_words"), nullable=True
+    )
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -215,12 +219,11 @@ class Artifact(Base):
             initially="DEFERRED",
             use_alter=True,
         ),
+        UniqueConstraint("link_words", name="uq_artifacts_link_words"),
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
         Index("ix_artifacts_effective_created", text("COALESCE(original_created_at, created_at)")),
-        Index(
-            "ix_artifacts_effective_updated", text("COALESCE(last_edited_at, original_updated_at, updated_at)")
-        ),
+        Index("ix_artifacts_effective_updated", text("COALESCE(last_edited_at, original_updated_at, updated_at)")),
         CheckConstraint(
             "last_edited_at IS NULL OR original_updated_at IS NOT NULL", name="ck_artifacts_last_edited_original"
         ),
@@ -237,6 +240,7 @@ class Artifact(Base):
             postgresql_where=text("import_digest IS NOT NULL AND (import_state IS NULL OR import_state = 'importing')"),
         ),
         CheckConstraint("presentation IN ('off', 'available', 'start')", name="ck_artifacts_presentation"),
+        CheckConstraint("open_as IN ('viewer', 'full_page')", name="ck_artifacts_open_as"),
         CheckConstraint("content_kind IN ('document', 'sheet')", name="ck_artifacts_content_kind"),
         CheckConstraint(
             "expiry_reminder_days IS NULL OR (expiry_reminder_days >= 0 AND expiry_reminder_days <= 365)",
@@ -523,6 +527,16 @@ class ArtifactCounter(Base):
     value: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
 
+class ArtifactLinkWords(Base):
+    __tablename__ = "artifact_link_words"
+    __table_args__ = (Index("ix_artifact_link_words_artifact", "artifact_id"),)
+
+    words: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class ArtifactBlobDeletion(Base):
     """Durable deletion outbox.
 
@@ -594,6 +608,10 @@ class ArtifactDataSnapshot(Base):
     source_bases: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
     result_id: Mapped[str | None] = mapped_column(String, nullable=True)
     evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    source_tables: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    result_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_attempt_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_attempt_status: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class ArtifactMetricUsage(Base):
@@ -608,7 +626,6 @@ class ArtifactMetricUsage(Base):
 
 
 class ArtifactVisit(Base):
-
     __tablename__ = "artifact_visits"
 
     id: Mapped[str] = mapped_column(PG_UUID(as_uuid=False), primary_key=True)
@@ -800,7 +817,9 @@ class ArtifactWatchChannel(Base):
             "AND instruction IS NOT NULL)",
             name="ck_artifact_watch_channels_target",
         ),
-        CheckConstraint("deliver_to IN ('agnes', 'telegram', 'slack')", name="ck_artifact_watch_channels_deliver_to"),
+        CheckConstraint(
+            "deliver_to IN ('agnes', 'telegram', 'slack', 'google_chat')", name="ck_artifact_watch_channels_deliver_to"
+        ),
         CheckConstraint("digest_minutes >= 0 AND digest_minutes <= 1440", name="ck_artifact_watch_channels_digest"),
         CheckConstraint(
             "(auth_header_name IS NULL) = (auth_header_value_enc IS NULL)",
@@ -1039,9 +1058,14 @@ class ArtifactSearchSection(Base):
     heading_path: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     section_text: Mapped[str] = mapped_column("text", Text, nullable=False)
     embedding: Mapped[Any] = mapped_column(SectionEmbedding(), nullable=True)
-    model_fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
+    model_fingerprint: Mapped[str] = mapped_column(Text, primary_key=True)
     index_stamp: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    template: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    origin: Mapped[str | None] = mapped_column(Text, nullable=True)
+    section_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    section_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parser_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
@@ -1581,6 +1605,8 @@ class ArtifactRevisionOutline(Base):
     section_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     sections: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    source_kind: Mapped[str | None] = mapped_column(Text)
+    parser_settings: Mapped[Any | None] = mapped_column(JSONB)
 
 
 class ArtifactMediaConversion(Base):
@@ -1602,6 +1628,178 @@ class ArtifactMediaConversion(Base):
     skipped: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     inline_bytes_removed: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactTextEdit(Base):
+    __tablename__ = "artifact_text_edits"
+    __table_args__ = (
+        CheckConstraint("companion IN ('none', 'patched')", name="ck_artifact_text_edits_companion"),
+        Index(
+            "uq_artifact_text_edits_key",
+            "artifact_id",
+            "key_sha256",
+            unique=True,
+            postgresql_where=text("key_sha256 IS NOT NULL"),
+        ),
+        ForeignKeyConstraint(
+            ["artifact_id"], ["artifacts.id"], name="fk_artifact_text_edits_artifact", ondelete="CASCADE"
+        ),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    publish_token: Mapped[str] = mapped_column(Text, primary_key=True)
+    request_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    replacements: Mapped[int] = mapped_column(Integer, nullable=False)
+    companion: Mapped[str] = mapped_column(Text, nullable=False)
+    details: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    key_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactHtmlWorkingCopy(Base):
+    __tablename__ = "artifact_html_working_copies"
+    __table_args__ = (
+        CheckConstraint("kind IN ('html', 'composed')", name="ck_artifact_html_working_copies_kind"),
+        UniqueConstraint("artifact_id", "owner_user_id", name="uq_artifact_html_working_copies_owner"),
+        ForeignKeyConstraint(
+            ["artifact_id"], ["artifacts.id"], name="fk_artifact_html_working_copies_artifact", ondelete="CASCADE"
+        ),
+        ForeignKeyConstraint(
+            ["owner_user_id"], ["users.id"], name="fk_artifact_html_working_copies_owner", ondelete="CASCADE"
+        ),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
+    owner_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    base_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactWorkingCopyRevision(Base):
+    __tablename__ = "artifact_working_copy_revisions"
+    __table_args__ = (
+        Index(
+            "uq_artifact_working_copy_revisions_key",
+            "working_copy_id",
+            "key_sha256",
+            unique=True,
+            postgresql_where=text("key_sha256 IS NOT NULL"),
+        ),
+        ForeignKeyConstraint(
+            ["working_copy_id"],
+            ["artifact_html_working_copies.id"],
+            name="fk_artifact_working_copy_revisions_copy",
+            ondelete="CASCADE",
+        ),
+    )
+    working_copy_id: Mapped[str] = mapped_column(String, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    html: Mapped[str] = mapped_column(Text, nullable=False)
+    companion: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parts: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+    html_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    ops: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    receipt: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    restored_from: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chat_session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    turn_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    key_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactWorkingCopyMdEdit(Base):
+    __tablename__ = "artifact_working_copy_md_edits"
+    __table_args__ = (
+        Index(
+            "uq_artifact_working_copy_md_edits_key",
+            "working_copy_id",
+            "key_sha256",
+            unique=True,
+            postgresql_where=text("key_sha256 IS NOT NULL"),
+        ),
+        ForeignKeyConstraint(
+            ["working_copy_id"],
+            ["artifact_working_copies.id"],
+            name="fk_artifact_working_copy_md_edits_copy",
+            ondelete="CASCADE",
+        ),
+    )
+    working_copy_id: Mapped[str] = mapped_column(String, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    before_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    markdown_before: Mapped[str] = mapped_column(Text, nullable=False)
+    markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    ops: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    receipt: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    restored_from: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chat_session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    turn_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    key_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactPart(Base):
+    __tablename__ = "artifact_parts"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('manifest', 'design', 'behaviour', 'content', 'data')", name="ck_artifact_parts_role"
+        ),
+        ForeignKeyConstraint(["artifact_id"], ["artifacts.id"], name="fk_artifact_parts_artifact", ondelete="CASCADE"),
+        Index("ix_artifact_parts_claimed_at", "claimed_at"),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    sha256: Mapped[str] = mapped_column(Text, primary_key=True)
+    role: Mapped[str] = mapped_column(Text, nullable=False)
+    bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    claim_token: Mapped[str] = mapped_column(Text, nullable=False)
+    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactVersionPart(Base):
+    __tablename__ = "artifact_version_parts"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('manifest', 'design', 'behaviour', 'content', 'data')", name="ck_artifact_version_parts_role"
+        ),
+        ForeignKeyConstraint(
+            ["artifact_id", "number"],
+            ["artifact_versions.artifact_id", "artifact_versions.number"],
+            name="fk_artifact_version_parts_version",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["artifact_id", "sha256"],
+            ["artifact_parts.artifact_id", "artifact_parts.sha256"],
+            name="fk_artifact_version_parts_part",
+        ),
+        Index("ix_artifact_version_parts_part", "artifact_id", "sha256"),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    role: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, primary_key=True, server_default=text("''"))
+    sha256: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ArtifactLookLock(Base):
+    __tablename__ = "artifact_look_locks"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id"], ["artifacts.id"], name="fk_artifact_look_locks_artifact", ondelete="CASCADE"
+        ),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    design_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    behaviour_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    locked_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    locked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
 class ArtifactPageVersion(Base):
@@ -1707,6 +1905,45 @@ class ArtifactAccessEnd(Base):
     ended_recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ArtifactDataApproval(Base):
+    __tablename__ = "artifact_data_approvals"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'declined', 'revoked', 'lapsed', 'withdrawn')",
+            name="ck_artifact_data_approvals_status",
+        ),
+        CheckConstraint("jsonb_typeof(tables) = 'array'", name="ck_artifact_data_approvals_tables"),
+        Index(
+            "uq_artifact_data_approvals_open",
+            "artifact_id",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'approved')"),
+        ),
+        Index("ix_artifact_data_approvals_user", "user_id"),
+        Index("ix_artifact_data_approvals_identity", "identity_user_id"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    identity_user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    tables: Mapped[list] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    lapse_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    requested_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
 
 
 class ArtifactRecentOpen(Base):

@@ -124,3 +124,29 @@ def test_routes_round_trip(tmp_path, monkeypatch, pg_engine_at_head):
     rows, _cursor = audit_repo().query(action_prefix="process.restart.", limit=50)
     actions = {row["action"] for row in rows}
     assert {"process.restart.request", "process.restart.ack"} <= actions
+
+
+def test_replicas_take_turns_until_each_serves_again(repo, pg_engine_at_head):
+    row, _ = repo.create(target="api", lane=None, requested_by="admin", cooldown_seconds=0)
+    rid = row["id"]
+
+    def entry(pid):
+        return {"process_id": pid, "roles": ["api"], "lanes": [], "outcome": "restarting"}
+
+    assert repo.claim_turn(rid, entry("a:1"), turn_timeout_seconds=300) is True
+    assert repo.claim_turn(rid, entry("b:1"), turn_timeout_seconds=300) is False
+    assert repo.report_returned("a:1") == [rid]
+    assert repo.report_returned("a:1") == []
+    assert repo.claim_turn(rid, entry("b:1"), turn_timeout_seconds=300) is True
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE process_restart_requests SET acks = jsonb_set(acks, '{2,acknowledged_at}', "
+                "to_jsonb(CURRENT_TIMESTAMP - interval '10 minutes')) WHERE id = :id"
+            ),
+            {"id": rid},
+        )
+    assert repo.claim_turn(rid, entry("c:1"), turn_timeout_seconds=300) is True
+    assert repo.claim_turn(rid + 1000, entry("c:1"), turn_timeout_seconds=300) is None
+    later, _ = repo.create(target="api", lane=None, requested_by="admin", cooldown_seconds=0)
+    assert repo.claim_turn(later["id"], entry("a:1"), turn_timeout_seconds=300) is False

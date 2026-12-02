@@ -1,4 +1,5 @@
-import { Button, DropdownMenu, Sheet } from '@keboola/design'
+import { Button, Sheet } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import type { NotificationItem } from './api'
 import { copyShortcut, readToggleLabel, type RowActions, type RowMenuTarget } from './rowActions'
 
@@ -82,7 +83,7 @@ export function RowSheet({
       <Sheet.Content side="bottom">
         <Sheet.Header title={item?.title ?? 'Notification'} />
         <Sheet.Body>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div className="tw:flex tw:flex-col tw:gap-1">
             {item && (
               <Button
                 type="button"

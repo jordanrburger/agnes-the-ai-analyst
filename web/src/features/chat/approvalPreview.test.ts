@@ -49,6 +49,16 @@ describe('describePreview', () => {
     expect(out?.link).toBeUndefined()
   })
 
+  it('shows the version locks a version changes', () => {
+    const facts = [{ label: 'Follows the newest certified version', value: 'sales' }]
+    const out = describePreview(
+      { kind: 'version', new_version: 3, readable: false, facts, warnings: ['Numbers disappear'] },
+      'Agnes',
+    )
+    expect(out?.facts).toEqual(facts)
+    expect(out?.warnings).toEqual(['Numbers disappear'])
+  })
+
   it('refuses an action that will fail and marks a destructive one as danger', () => {
     const out = describePreview(
       {
