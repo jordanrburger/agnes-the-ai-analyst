@@ -1869,8 +1869,11 @@ all deliberate:
   the agent's owner deactivated or gone, the agent deleted, or the check itself
   failing), the check raises `MarketplaceIdentityUnavailable` with that cause.
   A deleted agent (`agent_unavailable`) is refused with `agent_deleted`
-  (`SessionAgentDeleted`), which the web shows read-only, since no choice can
-  make that conversation answer again. For every other cause the manager
+  (`SessionAgentDeleted`) on the chat WebSocket and `/api/chat` routes, which
+  the web and iOS show read-only, since no choice can make that conversation
+  answer again. The agent-session API (`/api/v1/sessions/{id}/…`) stops
+  earlier: `require_session_principal` answers `404 session_not_found` for a
+  deleted agent's conversation. For every other cause the manager
   refuses with `session_plugins_unverifiable`, a recoverable
   refusal carrying `cause`, `fixed_by` and `actions` on the WebSocket error
   frame and the 409 bodies. `actions` comes from the cause

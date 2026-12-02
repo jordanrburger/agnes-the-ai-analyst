@@ -411,12 +411,12 @@ class SessionRuntimeUnavailableError(BaseModel):
 
 
 class AgentPausedDetail(BaseModel):
-    kind: Literal["agent_owner_deactivated"]
+    kind: Literal["agent_owner_deactivated", "agent_deleted"]
     message: str
 
 
 class AgentPausedError(BaseModel):
-    """The conversation's agent is paused because its owner's account is deactivated; an admin can reactivate the owner or move the agent to a new owner."""
+    """The conversation's agent cannot answer: ``agent_owner_deactivated`` means it is paused because its owner's account is deactivated (an admin can reactivate the owner or move the agent to a new owner), ``agent_deleted`` that it was deleted."""
 
     detail: AgentPausedDetail
 

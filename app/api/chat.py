@@ -3844,7 +3844,7 @@ async def continue_session_without_plugins(
             status_code=409,
             detail={
                 "kind": "agent_deleted",
-                "message": "This conversation's agent was deleted. Its history and saved files remain readable; "
+                "message": "This conversation's agent was deleted. Its history remains readable; "
                 "start a new conversation to keep working.",
             },
         )

@@ -1005,7 +1005,7 @@ class SessionAgentDeleted(SessionPluginsChanged):
         self.chat_id = chat_id
         SessionRuntimeUnavailable.__init__(
             self,
-            "This conversation's agent was deleted. Its history and saved files remain readable; "
+            "This conversation's agent was deleted. Its history remains readable; "
             "start a new conversation to keep working.",
         )
 

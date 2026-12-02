@@ -443,8 +443,8 @@ command line, `agnes chat sessions continue-without-plugins <conversation>`
 makes the same choice, and an MCP client calls `chat_continue_without_plugins`.
 In Slack and Teams the reply says the same and how to choose: open the
 conversation in the web app, or run the command above. A conversation whose
-agent was deleted is refused with `agent_deleted` everywhere and can't continue
-without plugins.
+agent was deleted can't continue, with or without plugins: the chat and
+`continue-without-plugins` answer `agent_deleted`.
 
 A conversation still stops and asks you to start a new one when its plugins
 changed while it was active, or when it runs on a computer and its plugins

@@ -53,7 +53,9 @@ export function askAvailability({
 }: AskAvailabilityInput): AskAvailability {
   const settings = { href: settingsHref, label: 'App settings' }
   if (accessStatus === 'ready')
-    return readOnly ? { enabled: false, reason: ASK_READ_ONLY_REASON, link: null } : { enabled: true }
+    return readOnly
+      ? { enabled: false, reason: ASK_READ_ONLY_REASON, link: null }
+      : { enabled: true }
   if (accessFailed) {
     return {
       enabled: false,

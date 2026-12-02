@@ -81,7 +81,7 @@ export const SESSION_READ_ONLY_COPY =
 const READ_ONLY_COPY: Readonly<Record<string, string>> = {
   session_plugins_changed: SESSION_READ_ONLY_COPY,
   agent_deleted:
-    "This conversation's agent was deleted. Its history and saved files remain readable; start a new conversation to keep working.",
+    "This conversation's agent was deleted. Its history remains readable; start a new conversation to keep working.",
   session_awaiting_import:
     'This conversation was started before chat on this instance was upgraded, and its files have not been moved over yet. Its history stays readable; start a new conversation to keep working.',
   computers_disabled:
