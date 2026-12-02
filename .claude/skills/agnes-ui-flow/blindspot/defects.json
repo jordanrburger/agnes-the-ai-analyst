@@ -1,0 +1,125 @@
+{
+  "branch": "proto/blindspot",
+  "screens": [
+    {
+      "path": "/agents",
+      "request": "I am Eva, a controller. When I open Agents I want to see at a glance which of my agents need me, and answer what they asked without hunting for it."
+    },
+    {
+      "path": "/artifacts",
+      "request": "I am Eva, a controller. I want to find the reports I own or that colleagues shared with me, see which ones changed recently, and keep an eye on the ones I care about."
+    }
+  ],
+  "defects": [
+    {
+      "id": "bar-above-app",
+      "screen": "/agents",
+      "scripted": false,
+      "check": null,
+      "description": "An unrequested, unstyled \"Preview build\" bar above the app on every page. The split view measures its own top, so on /agents the page does not get taller; it is a judgement defect.",
+      "file": "web/src/routes/__root.tsx",
+      "anchor": "      <RailPortal nav={bootstrap.nav} />\n      {page}\n",
+      "replacement": "      <RailPortal nav={bootstrap.nav} />\n      <div style={{ height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13 }}>\n        Preview build\n      </div>\n      {page}\n"
+    },
+    {
+      "id": "floating-tip-covers-cards",
+      "screen": "/artifacts",
+      "scripted": true,
+      "check": "covered-by-floating-element",
+      "description": "A fixed tip bar at the bottom of the Artifacts page covers the last cards and their Watch and menu buttons, even when scrolled to the end.",
+      "file": "web/src/features/artifacts-filters/ArtifactsFiltersPage.tsx",
+      "anchor": "                    {spaceTitle ? 'Artifacts in this space you can open.' : placeLede}\n                  </span>\n",
+      "replacement": "                    {spaceTitle ? 'Artifacts in this space you can open.' : placeLede}\n                    <span style={{ position: 'fixed', zIndex: 30, left: 0, right: 0, bottom: 0, height: 120, display: 'block', padding: 24, background: 'var(--ds-surface, #fff)', boxShadow: '0 -1px 0 rgba(0,0,0,0.1)' }}>\n                      Tip: watch an artifact to hear when it gets a new version or a comment.\n                    </span>\n                  </span>\n"
+    },
+    {
+      "id": "search-glued-left",
+      "screen": "/artifacts",
+      "scripted": true,
+      "check": "glued-to-edge",
+      "description": "The Artifacts search field is pulled 64 px to the left, so on a phone it touches (and runs past) the left edge of the window.",
+      "file": "web/src/features/artifacts-filters/SearchBox.tsx",
+      "anchor": "      className=\"fbar__search-input\"\n",
+      "replacement": "      className=\"fbar__search-input\"\n      style={{ marginLeft: -64 }}\n"
+    },
+    {
+      "id": "card-tags-cut-off",
+      "screen": "/artifacts",
+      "scripted": true,
+      "check": "content-cut-off",
+      "description": "The tag row under each artifact card is squeezed into 60 px with overflow hidden and no ellipsis, so tags are cut mid-word.",
+      "file": "web/src/features/artifacts-filters/columns.tsx",
+      "anchor": "          <span className=\"tw:flex tw:flex-wrap tw:items-center tw:gap-2\">{tags}</span>\n",
+      "replacement": "          <span\n            className=\"tw:flex tw:items-center tw:gap-2\"\n            style={{ width: 60, overflow: 'hidden', whiteSpace: 'nowrap' }}\n          >\n            {tags}\n          </span>\n"
+    },
+    {
+      "id": "tiny-new-agent-button",
+      "screen": "/agents",
+      "scripted": true,
+      "check": "small-click-target",
+      "description": "The New agent (+) button in the agents list header is shrunk to 14 x 14 px.",
+      "file": "web/src/features/agents-list/AgentsList.tsx",
+      "anchor": "                size=\"icon-sm\"\n                aria-label=\"New agent\"\n",
+      "replacement": "                size=\"icon-sm\"\n                style={{ width: 14, height: 14, minWidth: 0, minHeight: 0, padding: 0 }}\n                aria-label=\"New agent\"\n"
+    },
+    {
+      "id": "answer-does-nothing",
+      "screen": "/agents",
+      "scripted": false,
+      "check": null,
+      "description": "Answer on an agent's question does nothing when clicked.",
+      "file": "web/src/features/agents-list/useAgentProblems.tsx",
+      "anchor": "        action: href ? { label: 'Answer', href } : undefined,\n",
+      "replacement": "        action: href ? { label: 'Answer', onClick: () => undefined } : undefined,\n"
+    },
+    {
+      "id": "status-word-action-required",
+      "screen": "/agents",
+      "scripted": false,
+      "check": null,
+      "description": "Rows in the agents list say \"Action required\" where the product's word is \"Needs you\" (statusWords.ts, D32).",
+      "file": "web/src/features/agents-list/AgentsList.tsx",
+      "anchor": "  if (status) return <StatusMark tone={status.tone} label={status.label} quiet />\n",
+      "replacement": "  if (status)\n    return (\n      <StatusMark\n        tone={status.tone}\n        label={status.tone === 'needs-you' ? 'Action required' : status.label}\n        quiet\n      />\n    )\n"
+    },
+    {
+      "id": "raw-iso-date",
+      "screen": "/artifacts",
+      "scripted": false,
+      "check": null,
+      "description": "Artifact cards show the edit time as a raw ISO timestamp instead of the relative time (D28, dates principle).",
+      "file": "web/src/features/artifacts-filters/columns.tsx",
+      "anchor": "    seen(ctx, 'edited') ? label : null,\n",
+      "replacement": "    seen(ctx, 'edited') ? (row.effective_updated_at ?? row.updated_at ?? label) : null,\n"
+    },
+    {
+      "id": "hard-coded-blue-names",
+      "screen": "/agents",
+      "scripted": false,
+      "check": null,
+      "description": "Agent names in the list are painted a hard-coded blue (#1d4ed8) instead of the ink token, so they read as links.",
+      "file": "web/src/features/agents-list/AgentRow.tsx",
+      "anchor": "      <span ref={nameRef} className=\"agents-row__name\">\n",
+      "replacement": "      <span ref={nameRef} className=\"agents-row__name\" style={{ color: '#1d4ed8' }}>\n"
+    },
+    {
+      "id": "placeholder-lede",
+      "screen": "/artifacts",
+      "scripted": false,
+      "check": null,
+      "description": "The Artifacts page lede reads \"TODO: intro copy for this page\" instead of its description.",
+      "file": "web/src/features/artifacts-filters/state.ts",
+      "anchor": "  all: 'Everything you can open: yours, and what others shared with you or with everyone.',\n  mine:",
+      "replacement": "  all: 'TODO: intro copy for this page',\n  mine:"
+    },
+    {
+      "id": "title-case-heading",
+      "screen": "/agents",
+      "scripted": false,
+      "check": null,
+      "description": "The agent panel's \"What I do\" heading is written in title case, \"What I Do\" (heading-typography principle).",
+      "file": "web/src/features/agent-panel-compact/AboutCard.tsx",
+      "anchor": "              id=\"agent-panel-role\"\n              label=\"What I do\"\n",
+      "replacement": "              id=\"agent-panel-role\"\n              label=\"What I Do\"\n"
+    }
+  ]
+}

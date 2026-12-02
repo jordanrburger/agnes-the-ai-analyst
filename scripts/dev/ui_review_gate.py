@@ -4,6 +4,7 @@ from __future__ import annotations
 import difflib
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -32,10 +33,12 @@ LISTED_PATHS = 20
 SMALL_CHANGE_LINES = 20
 PATCH_TARGETS = ("*** Add File: ", "*** Update File: ", "*** Move to: ")
 NEW_FILE_PREFIX = "*** Add File: "
+DELETE_FILE_PREFIX = "*** Delete File: "
 PATTERNS_DIR = "web/src/patterns/"
 PATTERN_FIXTURES = "web/src/patterns/fixtures/"
 STATUS_VOCABULARY = "web/src/patterns/statusWords.ts"
 PATTERN_LADDER = ".claude/rules/frontend-patterns.md"
+UI_FLOW = Path(__file__).resolve().parent / "ui_flow.py"
 
 
 def is_ui_path(rel: str) -> bool:
@@ -163,6 +166,18 @@ def edited_paths(tool_input: dict, root: Path, cwd: str) -> list[str]:
     raw = [file_path] if isinstance(file_path, str) else []
     if isinstance(command, str):
         raw += [str(Path(cwd) / target) for target in patch_targets(command)]
+    return [rel for rel in (relative_to_repo(path, root) for path in raw) if rel is not None]
+
+
+def deleted_paths(tool_input: dict, root: Path, cwd: str) -> list[str]:
+    command = tool_input.get("command")
+    if not isinstance(command, str):
+        return []
+    raw = [
+        str(Path(cwd) / line[len(DELETE_FILE_PREFIX) :].strip())
+        for line in command.splitlines()
+        if line.startswith(DELETE_FILE_PREFIX) and line[len(DELETE_FILE_PREFIX) :].strip()
+    ]
     return [rel for rel in (relative_to_repo(path, root) for path in raw) if rel is not None]
 
 
@@ -372,6 +387,52 @@ def mark_reviewed(root: Path, branch: dict, seen: dict | None = None) -> None:
     branch["pending"] = still_pending
 
 
+class FlowUnavailable(RuntimeError):
+    pass
+
+
+def ui_flow():
+    spec = importlib.util.spec_from_file_location("ui_flow", UI_FLOW)
+    if spec is None or spec.loader is None:
+        raise FlowUnavailable(f"{UI_FLOW} could not be loaded")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("ui_flow", module)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as error:
+        raise FlowUnavailable(f"{UI_FLOW} failed to load: {error!r}") from error
+    return module
+
+
+def flow_stop(root: Path, branch_name: str, session_edited_ui: bool) -> dict | None:
+    flow = ui_flow()
+    if not flow.is_prototype_branch(root) and not session_edited_ui:
+        return None
+    stamp = flow.change_stamp(root)
+    if stamp is None:
+        return None
+    with locked_state(branch_name) as branch:
+        if branch.get("flow_released") == stamp:
+            return None
+        held = branch.get("flow_holds")
+        holds = held if isinstance(held, int) and branch.get("flow_held_stamp") == stamp else 0
+        last = branch.get("flow_held_at")
+        waited = not isinstance(last, (int, float)) or time.time() - last >= flow.HOLD_SPACING_SECONDS
+        if holds >= flow.MAX_HOLDS and waited:
+            branch["flow_released"] = stamp
+            branch["flow_holds"] = 0
+            return {"systemMessage": flow.unmet_summary(root)}
+        reason = flow.stop_reason(root, last_hold=holds + 1 >= flow.MAX_HOLDS)
+        if reason is None:
+            branch["flow_holds"] = 0
+            return None
+        if waited or holds == 0:
+            branch["flow_holds"] = holds + 1
+            branch["flow_held_at"] = time.time()
+        branch["flow_held_stamp"] = stamp
+    return {"decision": "block", "reason": reason}
+
+
 def is_reviewer(payload: dict) -> bool:
     return str(payload.get("agent_type", "")).endswith(REVIEWER)
 
@@ -410,7 +471,12 @@ def handle(event: str, payload: dict) -> dict | None:
 
     if event in ("pre-edit", "codex-pre-edit"):
         codex = event == "codex-pre-edit"
-        ui_paths = [p for p in edited_paths(tool_input, root, cwd) if is_ui_path(p)]
+        edited = edited_paths(tool_input, root, cwd)
+        all_paths = edited + deleted_paths(tool_input, root, cwd)
+        refusal = ui_flow().pre_edit_reason(root, all_paths) if all_paths else None
+        if refusal is not None:
+            return deny(refusal)
+        ui_paths = [p for p in edited if is_ui_path(p)]
         if not ui_paths:
             return None
         prune_old_state()
@@ -428,6 +494,7 @@ def handle(event: str, payload: dict) -> dict | None:
             if decision is not None and decision["hookSpecificOutput"]["permissionDecision"] == "deny":
                 return decision
             session["turn_touched"] = True
+            session["ui_edited"] = True
         with locked_state(branch_name) as branch:
             pending = _list(branch, "pending")
             pending.extend(p for p in ui_paths if p not in pending)
@@ -442,43 +509,69 @@ def handle(event: str, payload: dict) -> dict | None:
         return None
 
     if event == "stop":
-        if not has_state(session_name):
-            return None
-        stop_hook_active = bool(payload.get("stop_hook_active"))
-        with locked_state(session_name) as session:
-            turn_touched = bool(session.get("turn_touched"))
-            held_at = session.get("held_at")
-            session["turn_touched"] = False
-            session["held_at"] = None
-        with locked_state(branch_name) as branch:
-            if stop_hook_active:
-                ran_at = branch.get("review_ran_at")
-                if isinstance(held_at, (int, float)) and isinstance(ran_at, (int, float)) and ran_at >= held_at:
-                    mark_reviewed(root, branch)
-                return None
-            pending = [p for p in _list(branch, "pending") if isinstance(p, str)]
-            if not turn_touched or not pending:
-                return None
-            changed, new_files = pending_change(root, pending, _dict(branch, "reviewed"))
-            if changed == 0 and not new_files:
-                branch["pending"] = []
-                return None
-            decision = stop_decision(turn_touched, pending, stop_hook_active, changed, new_files)
-        if decision is not None:
-            with locked_state(session_name) as session:
-                session["held_at"] = time.time()
-        return decision
+        edited_ui = has_state(session_name) and session_edited_ui(session_name)
+        held = ui_stop(root, session_name, branch_name, bool(payload.get("stop_hook_active")))
+        return held if held is not None else flow_stop(root, branch_name, edited_ui)
     return None
+
+
+def session_edited_ui(session_name: str) -> bool:
+    with locked_state(session_name) as session:
+        return bool(session.get("ui_edited"))
+
+
+def failure(event: str, payload: dict, error: BaseException) -> dict | None:
+    message = (
+        f"The UI gate failed ({event}): {error!r}. This is a gate error, not a pass: stop, report this message to "
+        "the person with the command you ran, and propose a fix of the cause. Do not work around the gate."
+    )
+    if event in ("pre-edit", "codex-pre-edit"):
+        return deny(message)
+    if event == "stop":
+        if payload.get("stop_hook_active"):
+            return {"systemMessage": message}
+        return {"decision": "block", "reason": message}
+    return {"systemMessage": message}
+
+
+def ui_stop(root: Path, session_name: str, branch_name: str, stop_hook_active: bool) -> dict | None:
+    if not has_state(session_name):
+        return None
+    with locked_state(session_name) as session:
+        turn_touched = bool(session.get("turn_touched"))
+        held_at = session.get("held_at")
+        session["turn_touched"] = False
+        session["held_at"] = None
+    with locked_state(branch_name) as branch:
+        if stop_hook_active:
+            ran_at = branch.get("review_ran_at")
+            if isinstance(held_at, (int, float)) and isinstance(ran_at, (int, float)) and ran_at >= held_at:
+                mark_reviewed(root, branch)
+            return None
+        pending = [p for p in _list(branch, "pending") if isinstance(p, str)]
+        if not turn_touched or not pending:
+            return None
+        changed, new_files = pending_change(root, pending, _dict(branch, "reviewed"))
+        if changed == 0 and not new_files:
+            branch["pending"] = []
+            return None
+        decision = stop_decision(turn_touched, pending, stop_hook_active, changed, new_files)
+    if decision is not None:
+        with locked_state(session_name) as session:
+            session["held_at"] = time.time()
+    return decision
 
 
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
         return 0
+    payload: dict = {}
     try:
-        payload = json.loads(sys.stdin.read() or "{}")
-        decision = handle(argv[1], payload if isinstance(payload, dict) else {})
-    except (OSError, ValueError, TypeError, AttributeError, KeyError):
-        return 0
+        raw = json.loads(sys.stdin.read() or "{}")
+        payload = raw if isinstance(raw, dict) else {}
+        decision = handle(argv[1], payload)
+    except Exception as error:  # noqa: BLE001
+        decision = failure(argv[1], payload, error)
     if decision is not None:
         sys.stdout.write(json.dumps(decision))
     return 0

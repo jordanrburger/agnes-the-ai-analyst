@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pathlib
 import subprocess
 
 import pytest
@@ -95,3 +96,59 @@ def test_only_failures_absent_from_the_base_block():
 def test_failed_ids_reads_the_pytest_short_summary():
     output = "FAILED tests/a.py::test_one[x y] - assert 1 == 2\nERROR tests/b.py::test_two\n3 failed"
     assert failed_ids(output) == ["tests/a.py::test_one[x y]", "tests/b.py::test_two"]
+
+
+def test_a_release_of_another_branch_repository_or_checkout_is_refused(tmp_path, monkeypatch):
+    from scripts.dev import pre_pr_guards
+
+    _repo(tmp_path)
+    pre_pr_guards._git(tmp_path, "remote", "add", "origin", "https://github.com/org/agnes.git")
+    pre_pr_guards._git(tmp_path, "checkout", "-qb", "feature/clean")
+    url = "https://github.com/org/agnes/pull/14"
+    heads = {
+        "12": ("feature/ui", "org/agnes"),
+        "13": ("feature/clean", "fork/agnes"),
+        url: ("feature/clean", "org/agnes"),
+    }
+
+    def head_of(root, target, repo=None):
+        branch, owner = heads.get(target, (target, None))
+        return pre_pr_guards.PrHead(branch, owner)
+
+    monkeypatch.setattr(pre_pr_guards, "pr_head", head_of)
+    assert not pre_pr_guards.readies("gh pr merge 12 --disable-auto")
+    other = tmp_path.parent / f"{tmp_path.name}-ui"
+    pre_pr_guards._git(tmp_path, "worktree", "add", "-q", "-b", "feature/ui", str(other))
+    for command in (
+        "gh pr ready 12",
+        "gh pr ready 13",
+        "gh pr create --head fork:feature/clean --title x",
+        "bash -c 'gh pr merge 12'",
+        "gh -R org/other pr ready feature/clean",
+        f"cd {other} && gh pr ready 12",
+    ):
+        code, message = pre_pr_guards.ui_flow_check(command, tmp_path)
+        assert code == 2 and "[wrong-checkout]" in message, command
+    assert pre_pr_guards.ui_flow_check("gh pr ready feature/clean", tmp_path)[0] == 0
+    assert pre_pr_guards.ui_flow_check(f"gh pr ready {url}", tmp_path)[0] == 0
+    monkeypatch.setattr(pre_pr_guards, "pr_head", lambda root, target, repo=None: None)
+    assert "[target-unknown]" in pre_pr_guards.ui_flow_check("gh pr ready 99", tmp_path)[1]
+
+
+def test_codex_runs_the_release_checks_before_a_shell_command(tmp_path, monkeypatch):
+    import json
+
+    from scripts import codex_hook
+    from scripts.dev import pre_pr_guards
+
+    _repo(tmp_path)
+    pre_pr_guards._git(tmp_path, "checkout", "-qb", "proto/demo")
+    payload = {"cwd": str(tmp_path), "tool_name": "Bash", "tool_input": {"command": "gh pr ready"}}
+    monkeypatch.setattr(
+        codex_hook,
+        "PR_GUARDS_SCRIPT",
+        str(pathlib.Path(__file__).resolve().parents[1] / "scripts/dev/pre_pr_guards.py"),
+    )
+    denied = json.loads(codex_hook.pr_release_gate(str(tmp_path), payload))
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert codex_hook.pr_release_gate(str(tmp_path), {**payload, "tool_input": {"command": "gh pr view"}}) == ""

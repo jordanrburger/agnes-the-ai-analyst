@@ -4,12 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,6 +23,17 @@ WORKERS = "4"
 BASE_REF = "origin/main"
 SEPARATORS = frozenset({";", "&&", "||", "|", "&", "\n", "(", ")"})
 PR_SUBCOMMANDS = frozenset({"create", "ready"})
+PROTOTYPE_BRANCH_PREFIX = "proto/"
+PROTOTYPE_PR_HINT = re.compile(r"\bgh\b.*\bpr\b", re.DOTALL)
+PROTOTYPE_PR_ACTIONS = frozenset({"merge", "ready", "create", "new"})
+PROTOTYPE_PR_CREATE = frozenset({"create", "new"})
+PRINTERS = frozenset({"echo", "printf", ":", "true"})
+LINE_CONTINUATION = re.compile(r"\\\r?\n")
+PR_VALUE_FLAGS = frozenset(
+    {"--title", "-t", "--body", "-b", "--body-file", "-F", "--base", "-B", "--head", "-H", "--label", "-l"}
+    | {"--reviewer", "-r", "--assignee", "-a", "--milestone", "-m", "--project", "-p", "--template", "-T"}
+    | {"--repo", "-R", "--subject", "--match-head-commit", "--author-email", "-A"}
+)
 GH_VALUE_FLAGS = frozenset({"-R", "--repo"})
 WRAPPERS = frozenset({"env", "command", "exec", "time", "nohup"})
 CACHE_NAME = "agnes-pre-pr-guards-passed"
@@ -237,12 +250,329 @@ def failures_on_base(root: Path, failed: list[str]) -> list[str] | None:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def _gh_pr_invocation(rest: list[str]) -> tuple[str, list[str]] | None:
+    args: list[str] = []
+    index = 1
+    while index < len(rest) and len(args) < 2:
+        token = rest[index]
+        if token in GH_VALUE_FLAGS:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        args.append(token)
+        index += 1
+    if len(args) != 2 or args[0] != "pr" or args[1] not in PROTOTYPE_PR_ACTIONS:
+        return None
+    flags: list[str] = []
+    tail = rest[index:]
+    position = 0
+    while position < len(tail):
+        token = tail[position]
+        if token in PR_VALUE_FLAGS:
+            position += 2
+            continue
+        if token.startswith("-"):
+            flags.append(token)
+        position += 1
+    return args[1], flags
+
+
+@dataclass(frozen=True)
+class PrTarget:
+    action: str
+    flags: list[str]
+    target: str | None
+    head: str | None
+    repo: str | None
+    directory: Path
+
+
+def _option(tokens: list[str], names: tuple[str, ...]) -> str | None:
+    for index, token in enumerate(tokens):
+        if token in names and index + 1 < len(tokens):
+            return tokens[index + 1]
+        for name in names:
+            if name.startswith("--") and token.startswith(f"{name}="):
+                return token.split("=", 1)[1]
+    return None
+
+
+def _gh_pr_target(rest: list[str], directory: Path) -> PrTarget | None:
+    invocation = _gh_pr_invocation(rest)
+    if invocation is None:
+        return None
+    action = invocation[0]
+    tail = rest[rest.index(action) + 1 :]
+    target: str | None = None
+    position = 0
+    while position < len(tail):
+        token = tail[position]
+        if token in PR_VALUE_FLAGS:
+            position += 2
+            continue
+        if not token.startswith("-") and target is None:
+            target = token
+        position += 1
+    head = _option(tail, ("--head", "-H"))
+    repo = _option(rest, ("--repo", "-R"))
+    return PrTarget(action, invocation[1], target, head, repo, directory)
+
+
+def _pr_targets(command: str, directory: Path, depth: int = 0) -> list[PrTarget]:
+    if depth > MAX_SHELL_DEPTH:
+        return []
+    found: list[PrTarget] = []
+    for segment in _segments(command):
+        rest, _skip = _strip_prefix(segment)
+        if not rest:
+            continue
+        program = os.path.basename(rest[0])
+        if program in ("cd", "pushd") and len(rest) > 1:
+            directory = (directory / os.path.expanduser(rest[1])).resolve()
+        elif program in SHELLS:
+            script = _shell_script(rest)
+            if script is not None:
+                found += _pr_targets(script, directory, depth + 1)
+        elif program == "eval":
+            found += _pr_targets(" ".join(rest[1:]), directory, depth + 1)
+        elif program == "gh":
+            target = _gh_pr_target(rest, directory)
+            if target is not None:
+                found.append(target)
+    return found
+
+
+def _pr_invocations(command: str, depth: int = 0) -> list[tuple[str, list[str]]]:
+    if depth > MAX_SHELL_DEPTH:
+        return []
+    found: list[tuple[str, list[str]]] = []
+    for segment in _segments(command):
+        rest, _skip = _strip_prefix(segment)
+        if not rest:
+            continue
+        program = os.path.basename(rest[0])
+        if program in SHELLS:
+            script = _shell_script(rest)
+            if script is not None:
+                found += _pr_invocations(script, depth + 1)
+        elif program == "eval":
+            found += _pr_invocations(" ".join(rest[1:]), depth + 1)
+        elif program == "gh":
+            invocation = _gh_pr_invocation(rest)
+            if invocation is not None:
+                found.append(invocation)
+    return found
+
+
+def _unparsed_pr_command(command: str, depth: int = 0) -> bool:
+    if depth > MAX_SHELL_DEPTH:
+        return True
+    for segment in _segments(command):
+        rest, _skip = _strip_prefix(segment)
+        if not rest or os.path.basename(rest[0]) in PRINTERS:
+            continue
+        program = os.path.basename(rest[0])
+        nested = _shell_script(rest) if program in SHELLS else " ".join(rest[1:]) if program == "eval" else None
+        if nested is not None and _unparsed_pr_command(nested, depth + 1):
+            return True
+        names = [os.path.basename(token) for token in rest]
+        if "gh" not in names:
+            continue
+        after = [token for token in names[names.index("gh") + 1 :] if not token.startswith("-")]
+        if "pr" in after and any(token in PROTOTYPE_PR_ACTIONS for token in after[after.index("pr") + 1 :][:1]):
+            return True
+    return False
+
+
+def _is_draft(flags: list[str]) -> bool:
+    return any(flag in ("--draft", "--draft=true", "-d") for flag in flags)
+
+
+def prototype_refusal(command: str, root: Path) -> str | None:
+    if not PROTOTYPE_PR_HINT.search(command):
+        return None
+    branch = (_git(root, "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
+    if not branch.startswith(PROTOTYPE_BRANCH_PREFIX):
+        return None
+    command = LINE_CONTINUATION.sub(" ", command)
+    invocations = _pr_invocations(command)
+    for action, flags in invocations or ([("merge", [])] if _unparsed_pr_command(command) else []):
+        if action in PROTOTYPE_PR_CREATE and _is_draft(flags):
+            continue
+        if action == "ready" and "--undo" in flags:
+            continue
+        return (
+            f"{branch} is a prototype branch: it is never merged and never marked ready. A prototype is handed "
+            "over as a running local Agnes and a handoff note; a frontend developer rebuilds it for production. "
+            "If the person asked for a pull request to carry the prototype, open it with `gh pr create --draft`."
+        )
+    return None
+
+
+def _ui_flow():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ui_flow", Path(__file__).resolve().parent / "ui_flow.py")
+    if spec is None or spec.loader is None:
+        raise RuntimeError("scripts/dev/ui_flow.py could not be loaded")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("ui_flow", module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def readies(command: str) -> bool:
+    command = LINE_CONTINUATION.sub(" ", command)
+    invocations = _pr_invocations(command)
+    if not invocations and _unparsed_pr_command(command):
+        return True
+    for action, flags in invocations:
+        if action in PROTOTYPE_PR_CREATE and not _is_draft(flags):
+            return True
+        if action == "ready" and "--undo" not in flags:
+            return True
+        if action == "merge" and "--disable-auto" not in flags:
+            return True
+    return False
+
+
+def _is_release(action: str, flags: list[str]) -> bool:
+    if action in PROTOTYPE_PR_CREATE:
+        return not _is_draft(flags)
+    if action == "ready":
+        return "--undo" not in flags
+    return action == "merge" and "--disable-auto" not in flags
+
+
+@dataclass(frozen=True)
+class PrHead:
+    branch: str
+    repo: str | None
+
+
+GITHUB_REPO = re.compile(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
+
+
+def checkout_repo(root: Path) -> str | None:
+    found = GITHUB_REPO.search((_git(root, "remote", "get-url", "origin") or "").strip())
+    return found.group(1).lower() if found else None
+
+
+def pr_head(root: Path, target: str, repo: str | None = None) -> PrHead | None:
+    if not (target.isdigit() or target.startswith(("http://", "https://", "#"))):
+        return PrHead(target, repo.lower() if repo else None)
+    scope = ["-R", repo] if repo else []
+    query = '.headRefName + " " + .headRepositoryOwner.login + "/" + .headRepository.name'
+    fields = "headRefName,headRepository,headRepositoryOwner"
+    try:
+        result = subprocess.run(
+            ["gh", "pr", "view", target.lstrip("#"), *scope, "--json", fields, "-q", query],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    parts = result.stdout.split()
+    return PrHead(parts[0], parts[1].lower()) if result.returncode == 0 and len(parts) == 2 else None
+
+
+def _refused(code: str, why: str) -> str:
+    return (
+        f"UI flow: [{code}] {why}, so this command was not run. Change to that branch's checkout in a command of "
+        "its own, then run it there without a number or --head, after `ui_flow.py status` says every step is met."
+    )
+
+
+def release_refusal(command: str, root: Path) -> str | None:
+    branch = (_git(root, "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
+    mine = checkout_repo(root)
+    for found in _pr_targets(LINE_CONTINUATION.sub(" ", command), root):
+        if not _is_release(found.action, found.flags):
+            continue
+        top = (_git(found.directory, "rev-parse", "--show-toplevel") or "").strip()
+        if not top or Path(top).resolve() != root.resolve():
+            return _refused("wrong-checkout", f"the command moves to {found.directory} before releasing a pull request")
+        if found.repo and found.repo.lower() != mine:
+            return _refused("wrong-checkout", f"it releases a pull request of {found.repo}, not of {mine}")
+        named = found.head if found.action in PROTOTYPE_PR_CREATE else found.target
+        if named is None:
+            continue
+        owner, _sep, name = named.rpartition(":") if found.action in PROTOTYPE_PR_CREATE else ("", "", named)
+        if owner and mine and owner.lower() != mine.split("/")[0]:
+            return _refused("wrong-checkout", f"its head {named} is in another owner's repository")
+        head = pr_head(root, name, found.repo)
+        if head is None:
+            return _refused("target-unknown", f"the branch of pull request {named} could not be found")
+        if head.repo is not None and head.repo != mine:
+            return _refused("wrong-checkout", f"pull request {named} comes from {head.repo}, not from {mine}")
+        if head.branch != branch:
+            return _refused("wrong-checkout", f"it releases {head.branch}, but this checkout is on {branch}")
+    return None
+
+
+def ui_flow_check(command: str, root: Path) -> tuple[int, str]:
+    if not PROTOTYPE_PR_HINT.search(command) or not readies(command) or _git(root, "rev-parse", "--git-dir") is None:
+        return 0, ""
+    try:
+        refusal = release_refusal(command, root)
+        if refusal is not None:
+            return 2, refusal
+        return _flow_ready(_ui_flow(), root)
+    except Exception as error:  # noqa: BLE001
+        return 2, (
+            f"UI flow: the check before a ready pull request failed ({error!r}), so this command was not run. "
+            "Stop, report this to the person and propose a fix of the cause; do not work around it."
+        )
+
+
+def _flow_ready(flow, checkout: Path) -> tuple[int, str]:
+    if flow.mode_of(checkout) != flow.IMPLEMENTATION:
+        return 0, ""
+    todos = flow.ready_todos(checkout)
+    notes = [
+        f"UI flow: {skip.path} was left out of the flow as non-visual ({skip.reason}); say so in the PR body."
+        for skip in flow.skipped(checkout).values()
+    ]
+    tooling = flow.tooling_reason(checkout)
+    if tooling is not None:
+        notes.append(
+            f"UI flow: rules, gates, agents or skills changed on this branch ({tooling}); say so in the PR body."
+        )
+    if not todos:
+        return 0, "\n".join(notes)
+    return 2, "\n".join(
+        [
+            f"UI flow: {checkout} changes UI and is not ready for review yet ({flow.SKILL}). Still to do:",
+            *(f"- [{todo.code}] {todo.text}" for todo in todos),
+            "A draft pull request is allowed meanwhile (`gh pr create --draft`). Put the note in the PR body under "
+            '"Checked in the running app".',
+            *notes,
+        ]
+    )
+
+
 def decide(payload: dict, root: Path, environ: Mapping[str, str] | None = None) -> tuple[int, str]:
     environ = os.environ if environ is None else environ
     tool_input = payload.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
         return 0, ""
+    refusal = prototype_refusal(command, root)
+    if refusal is not None:
+        return 2, refusal
+    flow_code, flow_message = ui_flow_check(command, root)
+    if flow_code != 0:
+        return flow_code, flow_message
+    code, message = guards_lane(command, root, environ)
+    return code, "\n".join(part for part in (flow_message, message) if part)
+
+
+def guards_lane(command: str, root: Path, environ: Mapping[str, str]) -> tuple[int, str]:
     is_pr, skip_in_command = match(command)
     if not is_pr:
         return 0, ""

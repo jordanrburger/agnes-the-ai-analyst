@@ -82,7 +82,7 @@ def test_session_start_hook_runs_the_claude_command():
 def test_edit_hooks_dispatch_to_codex_hook():
     codex = _hooks(".codex/hooks.json")
     for event, sub, expected in (
-        ("PreToolUse", "pre-tool-use", "Edit|Write"),
+        ("PreToolUse", "pre-tool-use", "Edit|Write|Bash"),
         ("PostToolUse", "post-tool-use", "Edit|Write|Bash"),
         ("Stop", "stop", ""),
         ("SubagentStop", "subagent-stop", ""),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
+import types
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "dev" / "ui_review_gate.py"
@@ -78,6 +79,8 @@ def test_a_session_is_held_once_per_real_change_and_released_only_by_a_review(tm
     gate._git(str(repo), "add", "-A")
     gate._git(str(repo), *git, "commit", "-qm", "base")
     gate._git(str(repo), "checkout", "-qb", "feature")
+    monkeypatch.setattr(gate, "flow_stop", lambda *args: None)
+    monkeypatch.setattr(gate, "ui_flow", lambda: types.SimpleNamespace(pre_edit_reason=lambda root, paths: None))
 
     def event(name: str, **extra: object) -> dict | None:
         return gate.handle(name, {"session_id": "s1", "cwd": str(repo), **extra})
