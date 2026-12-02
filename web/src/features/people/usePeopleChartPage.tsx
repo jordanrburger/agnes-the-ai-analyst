@@ -9,7 +9,8 @@ import { PEOPLE_SUBTITLE } from './PeopleIndex'
 import { PeopleToolbar } from './PeopleToolbar'
 import { usePeopleAside } from './PersonPanel'
 import { ReportingTree } from './ReportingTree'
-import { chartScope, includeAgents, isLit } from './peopleScope'
+import { chartScope, includeAgents, isLit, teamShaped } from './peopleScope'
+import { ChartShapeSwitch, TeamChart, type ChartShape } from './TeamChart'
 import { personId } from './useReportingLines'
 import type { GroupsLayer } from './useGroupsLayer'
 import { useMineUnit } from './useMineUnit'
@@ -50,7 +51,23 @@ export function usePeopleChartPage({
   const groups = isLit(search, isAdmin, 'groups')
   const lit = groups && hovered && layer.coloured.includes(hovered) ? hovered : undefined
   const scope = chartScope(search, { isAdmin, mine, coloured: layer.coloured })
-  const waiting = scope.waiting === true || (groups && layer.deciding)
+  const teamShape = teamShaped(search, isAdmin)
+  const noUnitOfMine = search.who === 'mine' && mine.none === true
+  const waiting = !teamShape && (scope.waiting === true || (groups && layer.deciding))
+  const pickShape = (shape: ChartShape) =>
+    go(
+      shape === 'tree'
+        ? { shape: 'tree', ...(noUnitOfMine && { who: undefined }) }
+        : {
+            shape: undefined,
+            from: undefined,
+            hl: undefined,
+            groups: undefined,
+            who: search.who === 'unit' ? 'mine' : search.who,
+            unit: undefined,
+          },
+      true,
+    )
   const openPerson = (picked: string | undefined) =>
     void navigate({
       href: personPanelHref(search, 'chart', picked),
@@ -116,8 +133,22 @@ export function usePeopleChartPage({
       <OrgChartReserve>
         <StateView state="loading" message="Loading the org chart" />
       </OrgChartReserve>
+    ) : teamShape ? (
+      <TeamChart
+        focus={search.focus}
+        includeAgents={includeAgents(search)}
+        viewer={email ?? undefined}
+        isAdmin={isAdmin}
+        selected={selected}
+        shape="team"
+        onShape={pickShape}
+        onFocus={(focus) => go({ focus }, true)}
+        onOpenPerson={openPerson}
+        onOpenAgent={openAgent}
+      />
     ) : (
       <ReportingTree
+        display={<ChartShapeSwitch shape="tree" onShape={pickShape} />}
         show={includeAgents(search) ? 'agents' : 'people'}
         groups={scope.groups}
         accessGroups={scope.accessGroups}

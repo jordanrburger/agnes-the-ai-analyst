@@ -79,10 +79,12 @@ What to do:
   `/api/admin/kai/e2b-key` are gone.
 - The `customer-instance` module no longer runs the engine. Its per-instance
   `kai_agent_*` and `kai_sandbox_*` fields are ignored, the module-level
-  `kai_agent_*` and `kai_sandbox_image` inputs are ignored for one release and
-  then removed, and `chat_provider = "kai-agent"` fails the plan. Delete those
-  inputs from the root module and set `chat_provider = "docker"`. The one
-  exception is `kai_agent_jwt_secret` on a root whose VM ran the engine: it
+  `kai_agent_image`, `kai_sandbox_image`, `kai_agent_model`,
+  `kai_agent_utility_model` and `kai_agent_env` inputs are removed (a root that
+  still passes one fails the plan with an unsupported argument), and
+  `chat_provider = "kai-agent"` fails the plan. Delete those inputs from the
+  root module and set `chat_provider = "docker"`. The one exception is
+  `kai_agent_jwt_secret` on a root whose VM ran the engine: it
   keeps the VM's read access to that secret, which the VM's old startup script
   needs at every boot, so delete it in the apply that recreates the VM with
   `-replace`, or after.

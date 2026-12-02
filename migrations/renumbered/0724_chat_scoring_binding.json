@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0723_artifact_query_timing"
+    "0723_artifact_query_timing",
+    "0724_brief_document_subject"
   ],
-  "stamp": "0725_chat_scoring_binding"
+  "stamp": "0726_chat_scoring_binding"
 }

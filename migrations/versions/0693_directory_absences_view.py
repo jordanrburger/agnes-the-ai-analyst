@@ -17,7 +17,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 VIEW = """
-CREATE VIEW directory_absences_view AS
+CREATE OR REPLACE VIEW directory_absences_view AS
 SELECT DISTINCT
        lower(p.primary_email) AS email,
        COALESCE(NULLIF(btrim(u.name), ''), NULLIF(btrim(o.name), '')) AS name,

@@ -232,8 +232,16 @@ def fallback_sentence(item: dict) -> str:
 
 
 def fallback_page(title: str, items: list[dict]) -> Draft:
-    kept = [item for item in items if isinstance(item, dict) and item.get("id")]
-    paragraphs = [[Sentence(fallback_sentence(item), (str(item["id"]),), ())] for item in kept]
-    ids = tuple(str(item["id"]) for item in kept)
-    sections = [Section("", ids, paragraphs)] if paragraphs else []
+    groups: dict[str, list[dict]] = {}
+    for item in items:
+        if isinstance(item, dict) and item.get("id"):
+            groups.setdefault(" ".join(str(item.get("subject") or "").split()), []).append(item)
+    sections = [
+        Section(
+            heading,
+            tuple(str(item["id"]) for item in group),
+            [[Sentence(fallback_sentence(item), (str(item["id"]),), ())] for item in group],
+        )
+        for heading, group in groups.items()
+    ]
     return Draft(title=title, in_short=[], sections=sections)

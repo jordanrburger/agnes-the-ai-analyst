@@ -64,6 +64,7 @@ class _Tools:
 @pytest.fixture(autouse=True)
 def _fresh_verdicts():
     admission._verdicts.clear()
+    admission._timeouts.clear()
 
 
 def _fetches(**over):
@@ -352,3 +353,156 @@ def test_the_owner_only_chat_pin_exemption_never_covers_a_version_with_fetches(m
     over = {"schema": 1, "queries": [{"name": "value", "sql": sql, "max_rows": 1, "over": "fetches"}]}
     stored["over"] = json.dumps(over).encode()
     assert not owner_only_data._version_runs_only_the_pinned_query({"queries_key": "over"}, key)
+
+
+def _counted_child(monkeypatch):
+    from src import schema_evaluation
+
+    calls = []
+
+    def child(*args, **kwargs):
+        calls.append(1)
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", child)
+    return calls
+
+
+def test_a_schema_check_is_reused_for_a_day_and_redone_when_the_schema_changes(monkeypatch):
+    from cachetools import TTLCache
+
+    now = [0.0]
+    monkeypatch.setattr(
+        admission,
+        "_verdicts",
+        TTLCache(maxsize=admission.VERDICT_CACHE_SIZE, ttl=admission.VERDICT_TTL_S, timer=lambda: now[0]),
+    )
+    calls = _counted_child(monkeypatch)
+
+    assert _admit().schema_checked
+    now[0] = 23 * 3600
+    assert _admit().schema_checked
+    assert len(calls) == 1
+
+    assert _admit(tool={**TOOL, "input_schema": {**SCHEMA, "title": "changed"}}).schema_checked
+    assert len(calls) == 2
+
+    now[0] = 25 * 3600
+    assert _admit().schema_checked
+    assert len(calls) == 3
+
+
+def test_a_requests_missing_schema_checks_run_together_on_the_bounded_pool(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from src import schema_evaluation
+    from tests._wait import wait_until
+
+    lock = threading.Lock()
+    release = threading.Event()
+    running = peak = 0
+
+    held: list[int] = []
+
+    def child(*args, **kwargs):
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+            held.append(schema_evaluation._evaluations_held)
+        release.wait(10)
+        with lock:
+            running -= 1
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", child)
+    workers = schema_evaluation._EVALUATION_WORKERS
+    checks = [
+        ({"q": "x"}, {**SCHEMA, "title": f"schema {n}"}, ())
+        for n in range(schema_evaluation._EVALUATION_ADMISSION_LIMIT + 4)
+    ]
+    with ThreadPoolExecutor(max_workers=1) as caller:
+        done = caller.submit(admission.prefetch_verdicts, checks)
+        try:
+            wait_until(lambda: running == workers)
+        finally:
+            release.set()
+        assert done.result(timeout=10) == len(checks)
+    assert peak == workers
+    assert max(held) <= workers
+    calls = _counted_child(monkeypatch)
+    for arguments, schema, ignored in checks:
+        assert admission._verdict(arguments, schema, ignored).kind == "ok"
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "unfit",
+    [
+        pytest.param({"source": {**SOURCE, "scope": "shared"}}, id="shared_source"),
+        pytest.param({"tool": {**TOOL, "mutating": True}}, id="mutating_tool"),
+        pytest.param({"tool": {**TOOL, "enabled": False}}, id="disabled_tool"),
+    ],
+)
+def test_an_ineligible_input_tool_is_never_queued_for_a_schema_check(monkeypatch, unfit):
+    from src import refresh_auth_cache
+    from src.artifacts import mcp_fetch
+    from src.semantic import certified_query_inputs
+
+    source = unfit.get("source", SOURCE)
+    tool = unfit.get("tool", TOOL)
+    monkeypatch.setattr(refresh_auth_cache, "mcp_source_by_name", lambda repo, name: source)
+    monkeypatch.setattr(mcp_fetch, "passthrough_tool", lambda src, name: tool if tool.get("enabled", True) else None)
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: object())
+    query = {
+        "inputs": [
+            {
+                "name": "issues",
+                "source": "github",
+                "tool": "search_issues",
+                "arguments": {"q": "is:open"},
+                "rows_path": "items",
+                "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+            }
+        ]
+    }
+    assert certified_query_inputs.schema_checks(query, [], {}) == []
+    monkeypatch.setattr(refresh_auth_cache, "mcp_source_by_name", lambda repo, name: SOURCE)
+    monkeypatch.setattr(mcp_fetch, "passthrough_tool", lambda src, name: TOOL)
+    assert len(certified_query_inputs.schema_checks(query, [], {})) == 1
+
+
+def test_a_timed_out_schema_check_is_reused_for_a_minute_and_a_real_mismatch_for_a_day(monkeypatch):
+    from cachetools import TTLCache
+
+    from src import schema_evaluation
+    from src._subprocess_runner import SubprocessJobError
+
+    now = [0.0]
+    monkeypatch.setattr(
+        admission,
+        "_timeouts",
+        TTLCache(maxsize=admission.VERDICT_CACHE_SIZE, ttl=admission.TIMEOUT_TTL_S, timer=lambda: now[0]),
+    )
+    calls = []
+
+    def starved(*args, **kwargs):
+        calls.append("timeout")
+        raise SubprocessJobError("timed out", exit_code=None, stderr="")
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", starved)
+    assert admission.prefetch_verdicts([({"q": "x"}, SCHEMA, ())]) == 1
+    assert admission._verdict({"q": "x"}, SCHEMA).kind == "unevaluable"
+    assert calls == ["timeout"]
+
+    def mismatch(*args, **kwargs):
+        calls.append("mismatch")
+        return {"verdict": "mismatch", "message": "q is not a string"}
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", mismatch)
+    now[0] = admission.TIMEOUT_TTL_S + 1
+    assert admission._verdict({"q": "x"}, SCHEMA).kind == "mismatch"
+    now[0] += 10 * admission.TIMEOUT_TTL_S
+    assert admission._verdict({"q": "x"}, SCHEMA).kind == "mismatch"
+    assert calls == ["timeout", "mismatch"]
