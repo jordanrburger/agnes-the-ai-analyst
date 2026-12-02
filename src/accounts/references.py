@@ -29,7 +29,6 @@ REPOSITORY_SHARE_CONFIG = "mirrors a principal of the owner's repository share c
 PREPARED_FOR_ACCOUNT = "encrypted for this account's id; the survivor's own numbers are prepared again"
 PREPARED_CONSENT = "a reader's own opt-in to keep their numbers; the survivor opts in again"
 READER_VERIFIED = "access verified through this account's own sign-in to the source; the survivor verifies again"
-SCORED_ACCESS = "expected answers were written for this account's access; the survivor is added to the set again"
 
 
 @dataclass(frozen=True)
@@ -252,7 +251,7 @@ _AGENT_REFS: tuple[Ref, ...] = (
     *_moves("agent_tool_approvals", "created_by"),
     *_moves("agent_triggers", "created_by"),
     *_moves("brain_score_sets", "created_by"),
-    *_keeps("brain_score_personas", "user_id", SCORED_ACCESS, "user_id"),
+    _handler("brain_score_personas", "user_id", "brain_score_persona_archive"),
     *_moves("brain_score_personas", "created_by"),
     *_moves("brain_score_questions", "created_by"),
     *_moves("brain_score_expectations", "updated_by"),
@@ -773,6 +772,14 @@ def _chat_shared_reads_owners(conn: Connection, old: str, new: str) -> tuple[int
     return len(rows), 0
 
 
+def _brain_score_persona_archive(conn: Connection, old: str, new: str) -> tuple[int, int]:
+    archived = conn.execute(
+        sa.text("UPDATE brain_score_personas SET archived_at = now() WHERE user_id = :old AND archived_at IS NULL"),
+        {"old": old},
+    ).rowcount
+    return int(archived or 0), 0
+
+
 def _scope_for(value: Any, old: str, new: str) -> Any:
     if not isinstance(value, str):
         return value
@@ -946,6 +953,7 @@ HANDLERS: dict[str, Callable[[Connection, str, str], tuple[int, int]]] = {
     "chat_mentioned_user_ids": _chat_mentioned_user_ids,
     "wallet_notice_recipients": _wallet_notice_recipients,
     "chat_shared_reads_owners": _chat_shared_reads_owners,
+    "brain_score_persona_archive": _brain_score_persona_archive,
     "artifact_authorship": _artifact_authorship,
     "memory_revision_scope": _memory_revision_scope,
     "improvement_proposal_scope": _improvement_proposal_scope,
