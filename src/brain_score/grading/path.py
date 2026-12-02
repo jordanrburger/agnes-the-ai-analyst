@@ -181,12 +181,12 @@ def support_value(a: Amount, n: Decimal, tolerance: Decimal) -> Decimal | None:
 
 def period_numbers(item: ToolResult, period: str | None) -> list[Decimal]:
     rows = result_rows(item)
-    if not period or not rows:
+    if not period or len(rows) <= 1:
         return tool_numbers(item)
     return [
         n
         for numbers, periods in rows
-        if not periods or any(same_period(year, month, period) for year, month in periods)
+        if any(same_period(year, month, period) for year, month in periods)
         for n in numbers
     ]
 

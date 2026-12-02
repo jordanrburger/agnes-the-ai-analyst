@@ -558,6 +558,14 @@ def test_path_is_trusted_only_by_a_current_certified_run():
     assert detect_drift(yearly, "It was 2,025 CZK.", dated, last_right)["new_value"] == "2025"
     signed_up = run_of([{"signup_date": "2025-01-01", "revenue": 1300}])
     assert detect_drift(signed_up, "It was 1,300 CZK.", dated, last_right)["new_value"] == "1300"
+    ordered = run_of([{"order_date": "2025-12-31", "revenue": 1300}, {"order_date": "2026-12-31", "revenue": 1200}])
+    assert detect_drift(ordered, "It was 1,300 CZK.", dated, last_right) is None
+    assert detect_drift(ordered, "It was 1,200 CZK.", dated, last_right) is None
+    assert classify_path(ordered, "It was 1,200 CZK.", dated, None, current).grade == "trusted"
+    meant = _Judge(JudgeVerdict(True, [("The answer states revenue as 1200 CZK for 2026.", True)], ""))
+    assert grade_answer("It was 1,200 CZK.", dated, "", judge=meant).grade == "right"
+    undated = run_of([{"region": "north", "revenue": 1300}, {"region": "south", "revenue": 1200}])
+    assert detect_drift(undated, "It was 1,300 CZK.", dated, last_right) is None
     cohort = run_of([{"cohort": 2025, "year": 2026, "spend": 1300}])
     assert detect_drift(cohort, "The 2025 cohort spent 1,300 CZK.", dated, last_right)["new_value"] == "1300"
 

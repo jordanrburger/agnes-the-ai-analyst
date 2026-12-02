@@ -21,9 +21,7 @@ _STAMP = re.compile(
 )
 _FENCE = re.compile(r"<<<[^\n]*")
 _DRY_FLAG = re.compile(r"(?<!\S)--dry-run(?![\w-])")
-_PERIOD_NAMES = frozenset({"date", "fiscalyear"})
-_PERIOD_ENDINGS = ("year", "period", "month", "quarter", "rok", "obdobi", "mesic")
-_SEPARATORS = re.compile(r"[_\-\s]+")
+_PERIOD_WORDS = ("year", "fy", "fiscal", "period", "month", "quarter", "date", "datum", "rok", "obdobi", "mesic", "den")
 _ISO_PERIOD = re.compile(r"((?:19|20)\d{2})(?:-(0[1-9]|1[0-2])(?:-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?)?)?")
 DOCUMENT_READS = frozenset(
     {"knowledge_search", "brain_page", "knowledge_repository_read", "shared_knowledge_read", "collection_file_read"}
@@ -218,9 +216,8 @@ def _column_names(parsed: dict[str, Any]) -> list[str | None]:
 
 
 def _period_column(name: str) -> bool:
-    folded = "".join(ch for ch in unicodedata.normalize("NFKD", name) if not unicodedata.combining(ch))
-    key = _SEPARATORS.sub("", folded.lower())
-    return key in _PERIOD_NAMES or key.endswith(_PERIOD_ENDINGS)
+    folded = "".join(ch for ch in unicodedata.normalize("NFKD", name) if not unicodedata.combining(ch)).lower()
+    return any(word in folded for word in _PERIOD_WORDS)
 
 
 def _cell_period(name: str | None, value: Any, wide: bool) -> tuple[str, int | None] | None:
