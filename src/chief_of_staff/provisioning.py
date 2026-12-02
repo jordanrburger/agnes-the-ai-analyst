@@ -7,11 +7,10 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 SWITCH = "chief_of_staff"
-DISABLED_CODE = "chief_of_staff_disabled"
-NOT_AVAILABLE_CODE = "chief_of_staff_not_available"
-UNDELETABLE_CODE = "chief_of_staff_undeletable"
-SLUG = "chief-of-staff"
-NAME = "Chief of Staff"
+DISABLED_CODE = "agent_setup_disabled"
+NOT_AVAILABLE_CODE = "agent_not_available"
+UNDELETABLE_CODE = "default_agent_undeletable"
+NAME = "Your agent"
 INSTRUCTIONS_PATH = Path(__file__).with_name("instructions.md")
 CHIEF_OF_STAFF_TOOLS: tuple[str, ...] = (
     "task_wait",
@@ -26,7 +25,7 @@ PRESETS: dict[str, Any] = {
     "schedules": [],
 }
 GREETING = (
-    "I am your Chief of Staff. Ask me about your data, your work and the people around you. "
+    "I am your own agent. Ask me about your data, your work and the people around you. "
     "Tell me how you want me to work, and I keep it."
 )
 
@@ -41,19 +40,28 @@ def enabled() -> bool:
 def require_enabled() -> None:
     from fastapi import HTTPException
 
-    if not enabled():
+    from app.switches import switch_value
+    from src.repositories import RequiresPostgresBackend, use_pg
+
+    if not switch_value(SWITCH):
         raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
+    if not use_pg():
+        raise RequiresPostgresBackend("the default agent's own setup")
 
 
 def instructions() -> str:
     return INSTRUCTIONS_PATH.read_text(encoding="utf-8").strip()
 
 
+def _brand() -> str:
+    from app.instance_config import get_instance_brand
+
+    return get_instance_brand() or NAME
+
+
 def display_name(agent: dict[str, Any]) -> str:
     if agent.get("is_default"):
-        from app.instance_config import get_instance_brand
-
-        return get_instance_brand() or NAME
+        return _brand()
     return str(agent.get("name") or NAME)
 
 
@@ -88,7 +96,7 @@ def apply_presets(agent_id: str, owner_user_id: str) -> list[dict[str, Any]]:
             current = {str(k): v for k, v in (repo.modes_for_agent(agent_id) or {}).items()}
             repo.replace(agent_id, {**plan["sign_in_modes"], **current}, owner_user_id)
     except Exception:
-        log.warning("chief of staff: presets not applied to %s", agent_id, exc_info=True)
+        log.warning("default agent: presets not applied to %s", agent_id, exc_info=True)
         return []
     return list(plan["applied"])
 
@@ -181,7 +189,7 @@ def ensure_chief_of_staff(user_id: str) -> dict[str, Any] | None:
     with bindings.engine.begin() as conn:
         bindings.lock_user(conn, user_id)
         binding = bindings.get_in(conn, user_id)
-        previous = agents.get_by_id(str(binding["agent_id"])) if binding else None
+        previous = bindings.bound_agent_in(conn, str(binding["agent_id"])) if binding else None
         if binding is None:
             bindings.insert(conn, user_id, str(default["id"]))
             action = "chief_of_staff.bound"
@@ -212,7 +220,7 @@ def ensure_if_enabled(user_id: str) -> dict[str, Any] | None:
     try:
         return ensure_chief_of_staff(user_id)
     except Exception:
-        log.warning("chief of staff: could not ensure one for %s", user_id, exc_info=True)
+        log.warning("default agent: could not ensure one for %s", user_id, exc_info=True)
         return None
 
 
@@ -226,10 +234,23 @@ def home_route(user_id: str) -> str | None:
     agent = ensure_if_enabled(user_id)
     if agent is None or _operator_home_route():
         return None
+    if not _chat_runtime_on():
+        return None
     from src.personal_agent.conversation import link, resolve_main
 
     session_id = resolve_main(str(user_id))
-    return link(session_id) if session_id else "/chat"
+    return link(session_id) if session_id else None
+
+
+def _chat_runtime_on() -> bool:
+    try:
+        from app.chat.config import load_chat_config
+        from app.secrets import _state_dir
+
+        return bool(load_chat_config(_state_dir() / "instance.yaml").enabled)
+    except Exception:
+        log.warning("default agent: could not read whether chat is on", exc_info=True)
+        return False
 
 
 def is_chief_of_staff(agent: dict[str, Any]) -> bool:
@@ -255,18 +276,18 @@ def owner_section(agent: dict[str, Any]) -> str:
         owner = users_repo().get_by_id(str(agent["owner_user_id"])) or {}
         binding = binding_for(str(agent["owner_user_id"])) or {}
     except Exception:
-        log.warning("chief of staff: owner section unavailable for %s", agent.get("id"), exc_info=True)
+        log.warning("default agent: owner section unavailable for %s", agent.get("id"), exc_info=True)
         return ""
     name = owner_label(owner)
     first = name.split()[0] if " " in name else name
     email = str(owner.get("email") or "").strip()
     who = f"{name} ({email})" if email and email != name else name
     about = str(binding.get("about") or "").strip() or (
-        f"Nothing yet. {first} fills this in with `agnes cos about` or the Claude Code import "
-        "(`agnes cos import-guide`). Until then, learn it from your memory notes and the conversation."
+        f"Nothing yet. {first} fills this in with `agnes my-agent about` or the Claude Code import "
+        "(`agnes my-agent import-guide`). Until then, learn it from your memory notes and the conversation."
     )
     return (
-        f"You are the Chief of Staff of {who}. You work for {first} and act as {first}, with {first}'s own "
+        f"You work for {who} as their own agent in {_brand()}. You act as {first}, with {first}'s own "
         f"accounts, data access and memory. Below, {first} is the person who owns you.\n\n"
         f"## About {name}\n\n{about}\n\n"
     )
@@ -285,10 +306,10 @@ def default_craft(agent: dict[str, Any] | None) -> str:
         guide = guide_section(agent)
         making = making_section(agent)
     except Exception:
-        log.warning("chief of staff: craft unavailable for %s", agent.get("id"), exc_info=True)
+        log.warning("default agent: craft unavailable for %s", agent.get("id"), exc_info=True)
         return ""
     tone = str(agent.get("tone") or "").strip() or "concise"
-    return f"# Your role: Chief of Staff\n\n{intro}{instructions()}\n\nTone: {tone}.\n{guide}{making}"
+    return f"# Working for your owner\n\n{intro}{instructions()}\n\nTone: {tone}.\n{guide}{making}"
 
 
 def _audit(user_id: str, action: str, agent_id: str, params: dict[str, Any]) -> None:
@@ -297,4 +318,4 @@ def _audit(user_id: str, action: str, agent_id: str, params: dict[str, Any]) -> 
 
         log_safe(user_id=user_id, action=action, resource=f"agent:{agent_id}", params=params)
     except Exception:
-        log.warning("chief of staff: audit %s failed", action, exc_info=True)
+        log.warning("default agent: audit %s failed", action, exc_info=True)

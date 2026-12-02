@@ -10,6 +10,8 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from app.auth.scoring_identity import REFUSAL_CODE as SCORING_REFUSAL_CODE
+from app.auth.scoring_identity import session_id_is_scoring
 from src.knowledge_repository import lease, sandbox_route
 from src.knowledge_repository.service import RepositoryRefusal
 from src.repositories import chat_session_repo
@@ -116,6 +118,8 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
         """Take the writer lease for this run (`agnes:<run id>`) or conversation (`201`), or renew it (`200`); the server keeps it."""
         if await asyncio.to_thread(session_id_is_outside_text, row.get("session_id")):
             return _refused(403, "outside_text_run")
+        if await asyncio.to_thread(session_id_is_scoring, row.get("session_id")):
+            return _refused(403, SCORING_REFUSAL_CODE)
         owner = await _resolve(row)
         if isinstance(owner, JSONResponse):
             return owner
@@ -151,6 +155,10 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
             return _refused(404, "git_path_not_supported")
         if service == _RECEIVE_PACK and await asyncio.to_thread(session_id_is_outside_text, row.get("session_id")):
             refusal = _refused(403, "outside_text_run")
+            await asyncio.to_thread(_audit_refusal, row, service, refusal)
+            return refusal
+        if service == _RECEIVE_PACK and await asyncio.to_thread(session_id_is_scoring, row.get("session_id")):
+            refusal = _refused(403, SCORING_REFUSAL_CODE)
             await asyncio.to_thread(_audit_refusal, row, service, refusal)
             return refusal
         owner = await _resolve(row)

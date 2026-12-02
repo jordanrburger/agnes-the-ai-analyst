@@ -154,6 +154,20 @@ const scenarios = {
     return {pending, rows, manifests: count('GET /'), prepared: count('GET /p/sh1/prepared'), reads: count('GET /a')};
   },
 
+  async a_blocked_early_manifest_is_asked_again() {
+    attrs['data-prepared'] = '1';
+    const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
+    routes = {'GET /': [manifest], 'GET /nope': [[404, {error: 'no_such_query'}]],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: new Date(clock + 3600000).toISOString(), snapshots: {a: {columns: ['n'], rows: [[7]]}}, refused: {}}]]};
+    window.__agnesDataStart = {share: 'sh1', token: 'tok0', data: Promise.reject(new TypeError('Failed to fetch')),
+      prepared: Promise.reject(new TypeError('Failed to fetch'))};
+    const Agnes = load();
+    await settle();
+    const rows = (await Agnes.data('a')).rows;
+    const unknown = await Agnes.data('nope').then(() => null, e => e.code);
+    return {rows, unknown, manifests: count('GET /'), prepared: count('GET /p/sh1/prepared'), reads: count('GET /a') + count('GET /nope')};
+  },
+
   async an_unlisted_query_is_refused_without_asking_the_server() {
     routes = {'GET /': [MANIFEST]};
     const Agnes = load();
@@ -1546,6 +1560,13 @@ def test_prepared_rows_are_never_served_after_an_audience_refusal():
     assert early == {
         "pending": {"manifest": 1, "prepared": 1},
         "rows": [[7]],
+        "manifests": 1,
+        "prepared": 1,
+        "reads": 0,
+    }
+    assert _run("a_blocked_early_manifest_is_asked_again") == {
+        "rows": [[7]],
+        "unknown": "no_such_query",
         "manifests": 1,
         "prepared": 1,
         "reads": 0,

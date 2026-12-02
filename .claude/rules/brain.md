@@ -72,6 +72,11 @@ then documents.
 - **Spend with sense.** Rerun scoring when the change needs it, without asking.
   Ask the Brain owner only before a paid run estimated at more than $100.
 - **Switches.** A change may ship without a switch.
+- **The Brain stays reachable.** The main menu's Brain entry always opens the
+  Brain with its side menu, and every Brain part, the knowledge graph Map
+  included, stays reachable from that side menu. A change that moves one keeps
+  a path to it. `web/src/chrome/AppRail.test.tsx` and
+  `web/src/routes/knowledge/knowledge.test.tsx` hold this.
 - **One word per thing.** A Brain screen calls each thing by its `GLOSSARY.md`
   term, the same on every screen and in the docs: Domain, Company memory,
   Semantic layer, Certified query, Domain Owner. To rename something, change
@@ -126,7 +131,12 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    change: a conversation is proposed right after capture, without memory
    domains; no checks run; `ai_judge.py` approves or rejects each proposal
    with one model call as `agnes-autopilot`. Conflicts, defined terms and
-   widening an item stay with people (`held_for_people`), except a conflict
+   widening an item stay with people (`held_for_people`); with
+   `corporate_memory_v2.autopilot_reach: everyone` (`reach.py`) knowledge is
+   proposed for everyone and a widening from a group is judged too, except in
+   a `sensitive_domains` domain, from a private conversation or holding a
+   secret; `POST /api/memory/autopilot/widenings` widens stored items once.
+   The exception to people is also a conflict
    settled by agreement: more people behind one version than behind the
    stored item (`agreement.py`). An open question a stored fact answers is
    closed by Agnes (`answered_questions.py`).
@@ -143,7 +153,7 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
 7. **Store.** Memory Items with a scope (`src/corporate_memory/scope.py`),
    Memory Notes, agent notes, definitions (`src/semantic/`), decisions
    (`src/company_decisions/`). A memory item that names a defined term waits
-   for a person (`memory_defined_term_guard`). Precedence text:
+   for a person. Precedence text:
    [`app/user_docs/brain.md`](../../app/user_docs/brain.md).
 8. **Deliver.** `delivery.py`, `app/chat/session_memory.py`,
    `src/memory_rules.py`, `cli/lib/pull.py`, `config/claude_md_template.txt`.
@@ -154,9 +164,33 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    (`sync.py`, job `brain-pages-sync`, per audience, so a page never shows more
    than a session would receive); `knowledge_search` hits carry `page_url`.
 
+**Hidden test data.** A Brain Score run that tests the loop on a real instance
+writes real rows tagged with its run id in `test_run_id`
+(`src/brain_testing/`). Every table in `TAGGED_TABLES` carries the tag; Core
+inserts stamp it from the bound run, a raw `INSERT` writes `stamp_value()`.
+Every read of a table in `GATED_TABLES` skips tagged rows unless their run is
+bound: `MemoryReader` clauses do it, any other query adds `visible(table)` or,
+in raw SQL, `visible_sql(alias)` run with `with_run(params)`. A new tagged table
+goes into `TAGGED_TABLES` with an Alembic revision. Checks:
+`tests/brain_testing/test_hidden_test_data.py` (schema, raw SQL) and the
+autouse guard in `tests/conftest.py`, which fails any test whose SQL reads a
+gated table without the gate. Chat tables are tagged but owner-scoped: only the
+Brain's own walks over chats (`list_completed_between`, the conversation
+export) skip test chats. The ops export views and `session_conversation_paths`
+skip tagged rows. Maintenance paths that must see every row (migrations,
+account merge, cleanup) run under `every_test_run()`. While a run is bound,
+nothing leaves it: `publish_notification`, push `enqueue` and job `enqueue`
+(both backends) record the effect in `brain_test_held` and do nothing else
+(`src/brain_testing/holdback.py`), so no person hears of a test and the
+runner, not the queue, calls each next step. A new channel that reaches a
+person starts with the same `holding()` check. Each loop step's decision is an
+`agnes.brain.step` span (`@brain_step(step, describe)`,
+`src/observability/brain_step.py`); a new step gets the decorator and a
+describer that reads its own return value.
+
 Switches: `session_analysis`, `corporate_memory_v2` and
-`personal_memory_capture` start off, so an instance without them has no loop;
-`chat_user_memory` and `memory_defined_term_guard` start on. Full list: `app/switches.py`. Name the
+`personal_memory_capture` start off, so an instance without them has no loop.
+Full list: `app/switches.py`. Name the
 switches your change needs in the PR.
 
 ### B. What your change does to the Brain

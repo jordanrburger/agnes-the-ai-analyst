@@ -132,6 +132,26 @@ def test_unattended_run_only_proposes_and_the_owner_confirms(settings_world):
     assert confirmed.json()["status"] == "applied"
     assert _agent(world)["system_prompt"] == "Chase late invoices."
 
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import agent_settings_changes_repo
+
+    old = agent_settings_changes_repo().create(
+        id="chg-old-template",
+        agent_id=world.agent_id,
+        owner_user_id="owner1",
+        session_id=None,
+        status="pending",
+        origin="agent",
+        critical=False,
+        patch={"values": {"lifecycle": "save_as_template"}},
+        before={},
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    retired = world.client.post(f"{PATH}/{old['id']}/confirm", headers=_auth(world.owner))
+    assert retired.status_code == 422 and retired.json()["detail"]["code"] == "templates_retired"
+    assert agent_settings_changes_repo().get(old["id"])["status"] == "pending"
+
 
 def test_critical_change_waits_for_the_owner_even_in_their_turn(settings_world):
     world = settings_world

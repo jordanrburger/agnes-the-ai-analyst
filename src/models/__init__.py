@@ -211,6 +211,7 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.data_package_quality_reports import DataPackageQualityReport
+from src.models.brain_testing import BrainTestData, BrainTestHeld
 from src.models.brain_pages import (
     BrainArea,
     BrainAssignment,
@@ -278,6 +279,15 @@ from src.models.improvement_proposals import ImprovementProposal, ImprovementPro
 from src.models.mcp_source_instructions import MCPSourceInstructions
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
+from src.models.brain_score import (
+    BrainScoreAttempt,
+    BrainScoreExpectation,
+    BrainScoreExpectationHistory,
+    BrainScorePersona,
+    BrainScoreQuestion,
+    BrainScoreRun,
+    BrainScoreSet,
+)
 from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
 from src.models.memory_detection_runs import MemoryDetectionRun
 from src.models.memory_items import (
@@ -472,6 +482,8 @@ from src.models.workflows import (
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "BrainTestData",
+    "BrainTestHeld",
     "AccessPolicyWriter",
     "AgentActionTool",
     "AgentConnectionSignIn",
@@ -769,6 +781,13 @@ __all__ = [
     "MarketplacePluginHistory",
     "MarketplacePluginVersionEvent",
     "MarketplaceRegistry",
+    "BrainScoreAttempt",
+    "BrainScoreExpectation",
+    "BrainScoreExpectationHistory",
+    "BrainScorePersona",
+    "BrainScoreQuestion",
+    "BrainScoreRun",
+    "BrainScoreSet",
     "MemoryCheck",
     "MemoryCheckAttempt",
     "MemoryCheckEvaluation",

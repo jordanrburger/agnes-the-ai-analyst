@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ChatApi } from '../chat/api'
 import type { ChatSession } from '../chat/useChatSession'
 import type { AskChat } from './askHistory'
-import { AskPill, AskSheet, conversationMenu, ResumeBar } from './AskSheet'
+import { AskSheet, conversationMenu } from './AskSheet'
 
 vi.mock('./AppAskThread', () => ({ AppAskThread: () => <div>thread</div> }))
 
@@ -23,9 +23,15 @@ const sheet = (chatId: string | null, chats: AskChat[] = []) => ({
   onArchive: vi.fn(),
   onNew: vi.fn(),
   onClose: vi.fn(),
-  onToggleMode: vi.fn(),
+  placements: {
+    current: 'bottom' as const,
+    canDockRight: false,
+    rightReason: 'Needs a wider window',
+    onPlace: vi.fn(),
+  },
   onPick: vi.fn(),
   onSend: vi.fn(),
+  onCardSend: vi.fn(),
   onAskAgain: null,
   unavailable: null,
   share: 45,
@@ -34,12 +40,15 @@ const sheet = (chatId: string | null, chats: AskChat[] = []) => ({
 })
 
 describe('AskSheet', () => {
-  it('keeps the header to the conversation, New, More and Close', async () => {
+  it('keeps the header to the conversation, New, More and Hide', async () => {
     const props = sheet('c1', [{ id: 'c1', title: 'Why is net margin down?' }])
     render(<AskSheet {...props} />)
     expect(
       screen.getByRole('button', { name: 'Why is net margin down?, switch conversation' }),
     ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New conversation' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Hide' }))
+    expect(props.onClose).toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Conversation options' }))
     expect(await screen.findByRole('menuitem', { name: /Open in full chat/ })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /Pop out as a window/ })).toBeInTheDocument()
@@ -47,8 +56,17 @@ describe('AskSheet', () => {
     expect(props.onArchive).toHaveBeenCalledWith({ id: 'c1', title: 'Why is net margin down?' })
   })
 
-  it('offers no full chat or archive before the first question', async () => {
+  it('says why the right side is not offered on a narrow window', async () => {
+    render(<AskSheet {...sheet('c1')} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Conversation options' }))
+    const right = await screen.findByRole('menuitem', { name: /Move to right side/ })
+    expect(right).toHaveAttribute('aria-disabled', 'true')
+    expect(right).toHaveTextContent('Needs a wider window')
+  })
+
+  it('offers no New, full chat or archive before the first question', async () => {
     render(<AskSheet {...sheet(null)} />)
+    expect(screen.queryByRole('button', { name: 'New conversation' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Conversation options' }))
     expect(await screen.findByRole('menuitem', { name: /Pop out as a window/ })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /Open in full chat/ })).toBeNull()
@@ -56,26 +74,23 @@ describe('AskSheet', () => {
   })
 
   it('has a way back to the app when it fills a phone screen', async () => {
-    const props = sheet('c1')
+    const props = { ...sheet('c1'), placements: null }
     render(<AskSheet {...props} backTo="Finance Overview" />)
+    expect(screen.queryByRole('button', { name: 'Hide' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Back to Finance Overview' }))
     expect(props.onClose).toHaveBeenCalled()
   })
-})
 
-describe('closed states', () => {
-  it('Continue brings the last conversation back and says what it needs', async () => {
-    const onOpen = vi.fn()
-    render(<ResumeBar title="Why is net margin down?" waiting="question" onOpen={onOpen} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Continue: Why is net margin down?' }))
-    expect(onOpen).toHaveBeenCalled()
-    expect(screen.getByText('Needs your answer')).toBeInTheDocument()
-  })
-
-  it('the pill leads with what it needs', () => {
-    render(<AskPill brand="Agnes" title="Close October" waiting="approval" onOpen={vi.fn()} />)
-    expect(screen.getByText('Needs your OK')).toBeInTheDocument()
-    expect(screen.getByText('Continue: Close October')).toBeInTheDocument()
+  it('hides on Esc, but the first Esc in a half-typed message only leaves the box', async () => {
+    const props = sheet('c1')
+    render(<AskSheet {...props} footer={<textarea aria-label="Message" />} />)
+    const box = screen.getByRole('textbox', { name: 'Message' })
+    await userEvent.type(box, 'half a question')
+    await userEvent.keyboard('{Escape}')
+    expect(props.onClose).not.toHaveBeenCalled()
+    expect(box).not.toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(props.onClose).toHaveBeenCalled()
   })
 })
 

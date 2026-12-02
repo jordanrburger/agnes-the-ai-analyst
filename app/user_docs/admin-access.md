@@ -535,6 +535,8 @@ Some things are refused whatever your instance sets. Make them yourself in the w
 
 ### Which sources are trusted
 
+This check is off unless an admin turns on **Check content from untrusted sources** on [Instance settings](/admin/server-config), in the Chat section. While it is off, a chat's changes follow only the choices above, whatever it read.
+
 A chat reads many things. Content from a source your organization trusts does not get in the way: {{ brand }}'s own data and tools, your own messages and uploads, the connectors an admin lists as trusted, mail from your organization's own domains, and web pages under the prefixes an admin lists. Everything else is untrusted: the public web, mail from other domains, and anything {{ brand }} could not tell. An admin lists the trusted sources on [Instance settings](/admin/server-config), in the Chat section.
 
 When your chat reads untrusted content, a banner says so, and every change that would run at once waits for you on a card instead. Choose **I have checked the content** once you have looked at what it read. That lifts the wait for what was read so far. Reading more untrusted content brings the banner back. Only you can choose it, and clearing the chat's context also lifts it.

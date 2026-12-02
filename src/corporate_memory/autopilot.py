@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.observability.brain_step import Step, brain_step
 from src.corporate_memory.scope import MemoryReader
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ def held_for_people(
 ) -> str | None:
     from src.corporate_memory.conflict_owner import is_conflict
     from src.corporate_memory.policy import DEFINED_TERMS_KEY, holds_promotion, widened_scope
+    from src.corporate_memory.reach import widening_allowed
     from src.repositories.improvement_proposals_pg import PASSED_TO_OWNERS_KEY
 
     from src.corporate_memory.agreement import AGREEMENT_KEY
@@ -57,7 +59,7 @@ def held_for_people(
         return HELD_CONFLICT
     if payload.get(DEFINED_TERMS_KEY):
         return HELD_DEFINED_TERMS
-    if widened_scope(proposal, target_scope) is not None:
+    if widened_scope(proposal, target_scope) is not None and not widening_allowed(proposal, target_scope):
         return HELD_WIDENS
     if payload.get("admin_only") is True:
         return HELD_ADMIN_ONLY
@@ -216,10 +218,24 @@ def _audit(settled: Settled, proposal: dict[str, Any]) -> None:
     audit_decision(settled.proposal_id, approve=settled.outcome == APPROVED, proposal=proposal, item_id=settled.item_id)
 
 
+_LABELLED_OUTCOMES = frozenset({"held", "skipped", "error"})
+
+
+def _judge_step(result: Settled, *args: Any, **kwargs: Any) -> Step:
+    return Step(
+        decision=result.outcome,
+        reason=(result.reason or None) if result.outcome in _LABELLED_OUTCOMES else None,
+        subject_ids=[result.proposal_id, result.item_id or ""],
+        counts={"trimmed": int(result.trimmed)},
+    )
+
+
+@brain_step("judge", _judge_step)
 def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
     from src.corporate_memory.ai_judge import judge
     from src.corporate_memory.review import ReviewError, decide, evidence_withdrawn
     from src.corporate_memory.policy import DEFINED_TERMS_KEY
+    from src.corporate_memory.reach import SECRET_REASON, holds_secret, reaches_everyone
     from src.corporate_memory.source_gaps import DEFINITIONS_UNREADABLE, defined_terms_named
     from src.repositories import improvement_proposals_repo
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES, TARGET_KIND_MEMORY
@@ -249,6 +265,12 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
     if not any(row.get("withdrawn_at") is None for row in proposal.get("evidence") or []):
         return done("skipped", "no visible evidence yet")
     payload = proposal.get("payload") or {}
+    if (
+        proposal.get("action") != "retire"
+        and reaches_everyone()
+        and holds_secret(payload.get("title"), payload.get("statement"))
+    ):
+        return _reject(proposal, SECRET_REASON, done)
     known = judging.terms()
     terms = [DEFINITIONS_UNREADABLE] if known is None else defined_terms_named(payload.get("entities") or [], known)
     if terms and proposal.get("action") != "retire":

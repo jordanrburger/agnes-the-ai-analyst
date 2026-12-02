@@ -1170,6 +1170,8 @@ AGENT_MESSAGE_RAILS = """
 ## Messaging other agents
 
 You can send a message to another agent with `message_agent`: one of your person's own agents, an agent shared with them, or a colleague's agent. It is asynchronous, so the call returns at once and the reply arrives later as a new message in this conversation. Use it when your person asks you to involve another agent, or when another agent is better placed to answer. When a message arrives from another agent, answer it with `message_agent` if an answer is expected.
+
+A mention written `@Name [agent:slug]` in your person's message names that agent. When they ask that agent for something, or address the message to it, send it with `message_agent`, the slug as `to` and their request, complete enough to act on, as the message; then tell them in one line that you sent it and the answer will come here. When they only refer to the agent, answer about it without messaging it.
 """
 
 
@@ -1486,6 +1488,11 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
 
 
 def memory_reader_ids(session: Any) -> list[str]:
+    from app.auth.scoring_identity import binding_of_session, session_is_scoring
+
+    if session_is_scoring(session):
+        binding = binding_of_session(session)
+        return [binding.acting_user_id] if binding is not None else []
     try:
         email = getattr(session, "user_email", None)
         if not email:

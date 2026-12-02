@@ -1,4 +1,3 @@
-import { builderRetired } from './model'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import {
   SHARING_DECLINED,
@@ -98,9 +97,7 @@ export const templatePageHref = (id: string) =>
   `/agents?${new URLSearchParams({ view: 'templates', tpl: id }).toString()}`
 
 export const templateHref = (template: Pick<AgentTemplateItem, 'id'>) =>
-  builderRetired()
-    ? templatePageHref(template.id)
-    : `/agents/build?template=${encodeURIComponent(template.id)}`
+  templatePageHref(template.id)
 
 export const allTemplates = (sections: AgentTemplateSection[]) =>
   sections.flatMap((s) => s.templates)

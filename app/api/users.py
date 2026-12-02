@@ -1158,19 +1158,6 @@ def relink_user_identity(user_id: str, user: dict = Depends(require_super_admin)
     return IdentityRelinkResponse(user_id=user_id, identity_removed=removed, snapshot_dropped=dropped)
 
 
-def require_account_changes_on() -> None:
-    from src.accounts import feature_on
-
-    if not feature_on():
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "code": "feature_disabled",
-                "message": "changing an account's email and merging accounts are turned off on this instance",
-            },
-        )
-
-
 class ChangeEmailRequest(BaseModel):
     email: str = Field(min_length=1, max_length=320)
     relink: bool = False
@@ -1210,7 +1197,6 @@ async def change_user_email(
     payload: ChangeEmailRequest,
     request: Request,
     user: dict = Depends(require_super_admin_not_agent_token),
-    _switch_on: None = Depends(require_account_changes_on),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Change an account's email and move everything keyed by the old address to the new one.
@@ -1348,14 +1334,20 @@ class AccountMergeResponse(BaseModel):
     )
     assistants_retired: list[str] = Field(
         default_factory=list,
-        description="Agents the merge folded into `assistant_kept` and retired, in order: an older separate Chief "
-        "of Staff or artifact assistant of either account first, then the merged account's default agent. Their "
+        description="Agents the merge folded into `assistant_kept` and retired, in order: an older separate "
+        "personal agent or artifact assistant of either account first, then the merged account's default agent. Their "
         "ids and slugs keep resolving to `assistant_kept`.",
     )
     workflows_paused: int = Field(
         description="Workflows of a merged account that was already deactivated before the merge, paused as they "
         "move (reason `ownership_transfer`, as a hand-over pauses them) so their schedules, triggers and activations "
         "do not run until the new owner resumes them."
+    )
+    brain_score_people_archived: int = Field(
+        default=0,
+        description="Brain Score people (`brain_score_personas`) that named the merged account, taken out of their "
+        "sets: their expected answers were written for that account's access, so they stay on it; add the original "
+        "to those sets again.",
     )
     files_status: str
     files: dict[str, str] = Field(description="What this call's files step did per path; empty when it ran none.")
@@ -1373,7 +1365,6 @@ async def merge_user_accounts(
     payload: AccountMergeRequest,
     request: Request,
     user: dict = Depends(require_super_admin_not_agent_token),
-    _switch_on: None = Depends(require_account_changes_on),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Merge a duplicate account (`merged_user_id`) into this one (the account that survives).
@@ -1459,6 +1450,7 @@ async def merge_user_accounts(
                         "agent_trigger_secrets_revoked", 0
                     ),
                     "workflows_paused": recorded.workflows_paused,
+                    "brain_score_people_archived": recorded.brain_score_people_archived,
                     "assistant_merged": dict(recorded.assistant_merged),
                     "assistants_retired": list(recorded.assistants_retired),
                 },

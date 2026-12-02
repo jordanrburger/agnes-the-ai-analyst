@@ -79,7 +79,10 @@ describe('schedule attention', () => {
     retry?.onClick?.()
     expect(onRetry).toHaveBeenCalledWith(paused)
     const budget = row({
-      attention_summary: summary({ fix: { kind: 'admin', label: 'The daily AI budget ran out' } }),
+      attention_summary: summary({
+        last_error_code: 'daily_budget',
+        fix: { kind: 'admin', label: 'Ask an admin' },
+      }),
     })
     expect(fixActions(budget, false, vi.fn(), vi.fn())).toEqual([])
     expect(needsAnAdmin(budget, false)).toBe(true)

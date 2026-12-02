@@ -135,7 +135,7 @@ export function SpaceSettings({
       try {
         const saved = (await client.saveSpaceCuration(id, body(next))) as Curation
         cache.setQueryData(curationKey, saved)
-        toast.success('Saved')
+        toast.success('Space settings saved.')
       } catch (error) {
         if (loud) toast.error(errorText(error, 'That change couldn’t be saved.'))
         await cache.invalidateQueries({ queryKey: curationKey })

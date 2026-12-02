@@ -27,6 +27,9 @@ from pathlib import Path
 # entries when they land, do NOT retroactively backfill old endpoints
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
+    "/api/admin/brain-score/sets": ("brain-score sets list", "brain_score_sets_list"),
+    "/api/admin/brain-score/runs/{run_id}": ("brain-score runs show", "brain_score_run_show"),
+    "/api/admin/brain-score/compare": ("brain-score compare", "brain_score_compare"),
     "/api/v1/monitoring/sets": ("monitoring sets list", "monitoring_sets"),
     "/api/v1/agent-flags": ("agent flag list", "flags_list"),
     "/api/v1/agent-flags/{flag_id}": ("agent flag show", "flag_get"),
@@ -827,6 +830,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/tags": ("artifact tags", "artifact_tag_list"),
     "/api/admin/artifacts/usage": ("admin artifacts usage", "admin_artifacts_usage"),
     "/api/admin/artifacts/overview": ("admin artifacts overview", "admin_artifacts_overview"),
+    "/api/admin/artifacts/inventory": ("admin artifacts inventory", "admin_artifacts_inventory"),
     "/api/admin/artifacts/{artifact_id}/public-link/off": (
         "admin artifacts public-link-off",
         "admin_artifacts_public_link_off",
@@ -877,12 +881,12 @@ _COHORT: dict[str, tuple[str, str]] = {
         "collaborative_session_questions",
     ),
     "/api/me/artifact-events": ("artifact events", "artifact_events"),
-    "/api/me/personal-agent/settings": ("artifact follow settings", "personal_agent_settings"),
-    "/api/me/personal-agent": ("personal-agent runs", "personal_agent_status"),
-    "/api/me/personal-agent/rules": ("personal-agent rules", "personal_agent_rules"),
-    "/api/me/personal-agent/digests": ("personal-agent digests", "personal_agent_digests"),
-    "/api/me/personal-agent/digests/{digest_id}": ("personal-agent digests", "personal_agent_digests"),
-    "/api/me/personal-agent/missed": ("personal-agent missed", "personal_agent_report_missed"),
+    "/api/me/artifact-updates/settings": ("artifact follow settings", "personal_agent_settings"),
+    "/api/me/artifact-updates": ("artifact updates runs", "personal_agent_status"),
+    "/api/me/artifact-updates/rules": ("artifact updates rules", "personal_agent_rules"),
+    "/api/me/artifact-updates/digests": ("artifact updates digests", "personal_agent_digests"),
+    "/api/me/artifact-updates/digests/{digest_id}": ("artifact updates digests", "personal_agent_digests"),
+    "/api/me/artifact-updates/missed": ("artifact updates missed", "personal_agent_report_missed"),
     "/api/me/knowledge-repository/lease": ("knowledge-repo lease status", "knowledge_repository_lease"),
     "/api/me/knowledge-repository/lease/renew": ("knowledge-repo lease renew", "knowledge_repository_lease"),
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
@@ -1977,23 +1981,19 @@ _EXEMPT: dict[str, str] = {
         "an admin read of one person's memory counts is never an agent tool; it is reached by "
         "`agnes admin user memory summary`"
     ),
-    "/api/v1/me/chief-of-staff": (
-        "the person's own read of their Chief of Staff, reached by `agnes cos show`; an agent already knows the "
+    "/api/me/agent": (
+        "the person's own read of their Default agent, reached by `agnes my-agent show`; an agent already knows the "
         "agent it runs as, so there is no MCP tool, and `agent_ask` without a slug reaches the same agent"
     ),
-    "/api/v1/me/chief-of-staff/about": (
-        "the person writes the About section their Chief of Staff reads, reached by `agnes cos about`; the route "
-        "refuses a chat or agent sandbox, so an MCP tool would let the agent rewrite what it is told about its owner"
+    "/api/me/agent/about": (
+        "the person writes the About section their Default agent reads, reached by `agnes my-agent about`; the "
+        "route refuses a chat or agent sandbox, so an MCP tool would let the agent rewrite what it is told about "
+        "its owner"
     ),
-    "/api/v1/me/chief-of-staff/memories": (
-        "the person reads and adds approved notes in their Chief of Staff's notebook, reached by `agnes cos "
-        "memories` and `agnes cos remember`; the route refuses a chat or agent sandbox, and an agent proposes notes "
-        "through the existing memory tools instead"
-    ),
-    "/api/v1/me/chief-of-staff/rules": (
-        "the person lists and adds standing rules for their Chief of Staff, reached by `agnes cos rules` and "
-        "`agnes cos rule`; an agent captures a rule through `remember_standing_instruction`, which keeps its own "
-        "confirmation step"
+    "/api/me/agent/instructions": (
+        "the person lists and adds Standing Instructions for their Default agent, reached by "
+        "`agnes my-agent instructions` and `agnes my-agent instruction`; an agent captures one through "
+        "`remember_standing_instruction`, which keeps its own confirmation step"
     ),
     "/api/v1/own-settings": (
         "only the agent's own session in its owner's live chat may call it, so it is MCP-only "
@@ -2019,20 +2019,20 @@ _EXEMPT: dict[str, str] = {
         "only a running unattended agent session that holds a task may pause it, so it is MCP-only (`task_wait`), "
         "like the other task tools the run itself calls"
     ),
-    "/api/me/personal-agent/rules/{rule_id}": (
+    "/api/me/artifact-updates/rules/{rule_id}": (
         "proposing the removal of a standing rule is refused unless the request carries the person's own open chat "
         "turn with their personal agent, so no CLI call or token can do it; the MCP tool `personal_agent_rule_remove` "
         "is the only way in, behind interactive approval, and it only proposes - the person applies it with "
-        "`agnes personal-agent rules confirm`"
+        "`agnes artifact updates rules confirm`"
     ),
-    "/api/me/personal-agent/rules/{rule_id}/confirmation": (
+    "/api/me/artifact-updates/rules/{rule_id}/confirmation": (
         "confirming a proposed standing rule or removal is the person's own decision and is refused to an agent "
-        "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
+        "session and to any credential that carries one, so it is CLI-reachable (`agnes artifact updates rules "
         "confirm`) and never an MCP tool: a tool an agent can call would let it approve its own proposal"
     ),
-    "/api/me/personal-agent/rules/{rule_id}/rejection": (
+    "/api/me/artifact-updates/rules/{rule_id}/rejection": (
         "rejecting a proposed standing rule or removal is the person's own decision and is refused to an agent "
-        "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
+        "session and to any credential that carries one, so it is CLI-reachable (`agnes artifact updates rules "
         "reject`) and never an MCP tool, on the same reasoning as confirm"
     ),
     "/api/decisions/{decision_id}/supersession": (
@@ -3304,7 +3304,7 @@ _EXEMPT: dict[str, str] = {
     "/api/page-data/memory-review": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/artifacts": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/chat": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
-    "/api/page-data/personal-agent": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
+    "/api/page-data/artifact-updates": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/home": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/refusal": "the refusal page client navigation draws, the same one a document load renders (D52) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/me/home/layout": "caller's own saved Home arrangement, synced across their devices - a web-only preference of the Home page, not data an agent reads or changes",
@@ -5190,6 +5190,10 @@ _EXEMPT: dict[str, str] = {
         "an admin lets Agnes judge the open memory proposals now; CLI only (agnes admin memory autopilot run), "
         "never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/autopilot/widenings": (
+        "an admin widens company memory kept for a group to everyone; CLI only "
+        "(agnes admin memory autopilot widen), never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "
         "never MCP: an agent never curates (spec §7)"
@@ -6323,6 +6327,74 @@ _EXEMPT: dict[str, str] = {
     "/api/artifacts/{artifact_id}/sheet/rebase": (
         "recovery after base_not_head, from the editor and `agnes artifact sheet rebase`; the publish tool "
         "tells the agent to hand it to the person, so no MCP tool"
+    ),
+    "/api/admin/brain-score/summary": (
+        "Brain Score authoring: the Brain menu line; the CLI shows the same score in `agnes brain-score sets "
+        "list`. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets show` and `agnes brain-score sets rename`. No"
+        " MCP tool: authoring and persona choice stay with people (spec §7). The read-only list is "
+        "the MCP tool brain_score_sets_list."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/archive": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets archive`. No MCP tool: authoring and persona "
+        "choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/unarchive": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets unarchive`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/pin": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets pin`. No MCP tool: authoring and persona "
+        "choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/questions": (
+        "Brain Score authoring; CLI surface `agnes brain-score questions add`. No MCP tool: authoring and persona"
+        " choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/questions/reorder": (
+        "Brain Score authoring; CLI surface `agnes brain-score questions reorder`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/questions/{question_id}": (
+        "Brain Score authoring; CLI surface `agnes brain-score questions edit` and `agnes brain-score questions "
+        "remove`. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/personas": (
+        "Brain Score authoring; CLI surface `agnes brain-score personas add`. No MCP tool: authoring and persona "
+        "choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/personas/{persona_id}": (
+        "Brain Score authoring; CLI surface `agnes brain-score personas remove`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/people": (
+        "Brain Score authoring: the web persona picker; the CLI `agnes brain-score personas add` takes an email "
+        "or id. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/definitions": (
+        "Brain Score authoring: the Should use picker; the CLI resolves `agnes brain-score questions add "
+        "--should-use` through it. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/runs": (
+        "POST starts a paid run as other people; CLI `agnes brain-score run`; no MCP tool under the "
+        "spending-authority exemption (CONTRIBUTING.md → API coverage). GET: CLI `agnes brain-score runs list`; "
+        "MCP reads runs through `brain_score_run_show`."
+    ),
+    "/api/admin/brain-score/runs/{run_id}/cancel": (
+        "stops a paid run started as other people; CLI `agnes brain-score runs cancel`; no MCP tool under the "
+        "spending-authority exemption (CONTRIBUTING.md → API coverage)."
+    ),
+    "/api/admin/brain-score/attempts/{attempt_id}": (
+        "one person's answer; CLI `runs show --attempt`; MCP stays at grades, spec §7"
+    ),
+    "/api/admin/brain-score/attempts/{attempt_id}/drift": (
+        "changes a person's expected answer; CLI `drift confirm|reject`; human-only like the spending-authority "
+        "exemption"
+    ),
+    "/api/admin/brain-score/attempts/{attempt_id}/review": (
+        "turns another person's graded answer into a proposal; web only, decided per answer by a person"
     ),
 }
 

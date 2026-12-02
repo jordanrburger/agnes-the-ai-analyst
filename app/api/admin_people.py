@@ -234,7 +234,7 @@ def list_orphaned_agents(
     _admin: dict = Depends(require_admin),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Agents whose owner was deactivated, oldest deactivation first, each with who could take it over: the agent's backup, then the former owner's manager from the directory, each only while they have an active account. A person's own Chief of Staff is not listed. Transfer each agent with `POST /api/admin/agents/{agent_id}/transfer-ownership` (`agnes admin agents transfer`). While the People section is switched off it answers `409 people_disabled`."""
+    """Agents whose owner was deactivated, oldest deactivation first, each with who could take it over: the agent's backup, then the former owner's manager from the directory, each only while they have an active account. A person's own Default agent is not listed. Transfer each agent with `POST /api/admin/agents/{agent_id}/transfer-ownership` (`agnes admin agents transfer`). While the People section is switched off it answers `409 people_disabled`."""
     rows = agent_place_repo().orphans()
     backups = _active_backups([r["id"] for r in rows])
     managers = _owner_managers(rows)

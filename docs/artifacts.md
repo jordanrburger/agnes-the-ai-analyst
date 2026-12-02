@@ -1769,6 +1769,52 @@ value. Other readers and other reports are not affected. A lease left by a
 process that died expires on its own, and the next refresh runs. If the
 coordination backend is unavailable the refresh runs unguarded.
 
+**Where a per-reader refresh spends its time.** Every `viewer` refresh run a
+reader host starts, progressive or inline, writes one audit row
+`artifact.data.viewer_refresh_timed` (resource `artifact:{share_id}`) when it
+ends, so a slow report open on an instance nobody can shell into is explained
+from `GET /api/admin/activity?action_prefix=artifact.data` and Datadog alone.
+The row carries the refresh request's correlation id, the same one its
+`query.local` rows carry, and is not counted as the request's own audit
+write, so it does not stand in for the route's row. A request that joins a
+run already going writes no second row; the run's `run_id` links them. Params
+hold milliseconds, counts and bounded codes only, never SQL, rows or error
+text:
+
+- `mode` (`progressive`, `inline`, or `inline_fallback` when no progressive
+  slot was free), `status` (`done`, `stopped`, `failed`), `error_type` (an
+  error code, or the exception's class name), `run_id` (progressive),
+  `served` (`ran`; `cadence` inside the cadence; `last_answer` when a waiting
+  refresh answered with another run's rows), `lease_outcome` (`acquired`,
+  `joined_finished`, `timed_out`, `unguarded`, `none`), `queries` (planned),
+  `ran` (with an entry), `busy_count` (queries that got no slot),
+  `runs_executing` and `slots_total_held` (how busy the process was when the
+  run started).
+- One-off phases: `deps_ms` (request arrival to the data token checked),
+  `handler_wait_ms` (to the route handler starting), `handler_ms` (the route's
+  own checks up to admission), `admit_ms` (their sum), `thread_start_ms`
+  (progressive: admission to the run thread starting), `setup_ms` (the run's
+  checks up to the lease), `lease_wait_ms`, `prepare_ms` (cache reads, daily
+  charge and fetch plan before the first query is scheduled),
+  `certified_ms` (the certified-input refresh, which runs alongside the
+  queries) and `certified_join_ms` (waiting for it after the queries),
+  `fetches_ms`, `commit_ms`, `keep_ms` (keeping prepared numbers after a
+  finished run), `finish_ms` (all queries done to run end) and `total_ms`.
+- Offsets from request arrival: `first_query_start_ms` (the first query
+  handed to its engine), `last_query_end_ms`, `queries_done_ms`.
+- Per-query phases as `<name>_ms_sum`, `<name>_ms_max` and `<name>_count`:
+  `queue_wait` (waiting for a parallel worker), `slot_wait` (a query slot),
+  `ready` (the reader's access re-check before a query runs), `entry_prepare`
+  (resolving the query and its tables), `query` (the engine call),
+  `entry_finish` (building the entry and its evidence), `publish` (committing
+  one entry of a progressive run) and `pg_wait` (waiting for a Postgres
+  connection, inside any of the phases above). Queries run in parallel, so a
+  `_sum` is work summed over queries, not a slice of `total_ms`.
+
+The same phases are observed into `agnes_artifact_live_phase_seconds` with
+`refresh_*` labels ([observability](observability.md)); Datadog keeps only
+sums and counts, so the audit row is the per-run record.
+
 How the query timeout binds depends on where the statement runs. A local or
 materialized read is interrupted inside DuckDB. A policied BigQuery `remote`
 read and a Databricks statement get what is left of the budget as the
@@ -3127,6 +3173,74 @@ reports kept ready is `GET /api/me/prepared-numbers` and `/me/prepared-numbers`.
 Authors and admins see no numbers and cannot switch it on for anyone; turning
 the switch off is the admin's control. The audit trail carries the consent,
 read and preparation rows without values.
+
+### Admin artifact inventory
+
+`GET /api/admin/artifacts/inventory` (Admin › Activity › Artifacts ›
+Inventory, `agnes admin artifacts inventory`, MCP `admin_artifacts_inventory`)
+lists every artifact on the instance, trashed and importing ones included, as
+metadata: title, owner and the owner's account state, sharing, status, kind,
+live data, created dates, the newest published version, opens and readers in
+the window, `opens_recorded`, last opened, last changed and last activity. It
+never returns content, summaries, tags, comments or link secrets.
+
+Titles are the one place an admin sees more than Artifact handover shows:
+every caller that passes `require_admin` as a person sees every title,
+whatever the credential (a browser session, an `agnes init` token narrowed to
+stack data, an MCP connector or a chat), protected accounts' and with super
+admin mode on included, and still cannot open the content (the content routes
+keep their rules). The one exception is Brain pages: a Brain page the admin
+cannot read stays "Hidden artifact". A caller that is not a plain person (a
+restricted or channel principal, a closed sandbox) sees every title as
+"Hidden artifact" with no per-artifact lookup, and its search never matches a
+title and its title order is by id, so it cannot probe titles through `q`,
+`sort` or the CSV. The rest of the overview keeps the handover rule.
+
+Sharing is computed with the same live predicates as the Exposure tiles (an
+ended public link, grant or guest does not count): groups are live artifact
+group grants and live group-scoped `resource_grants`, named people are live
+artifact user grants. A public link counts only while it works now: not for
+an artifact in Trash and not while `artifacts.external_access` is `deny`, the
+same rule the reader host applies, and the password flag follows it. A Brain
+page takes its reach from its Brain, through the same batched lookup the
+artifacts list uses: the company Brain is Everyone, a domain Brain is the
+groups its memory domain is granted to (Everyone when granted to everyone),
+a closed page is Private, and every Brain page is Private while Brain Pages is
+off, the same switch check the access gate makes, read per request. The
+summary is the widest level
+(`public_link > everyone > groups > people > private`); restricted to
+artifacts that are not trashed or importing, its counts match the tiles. The
+flags overlap on purpose, so `sharing=everyone` also finds a public artifact
+shared with everyone. Opens are the deduplicated reads in `artifact_reads`
+(one reader once per 15 minutes; anonymous public-link readers share one
+identity per artifact) and `opens_recorded_from` is the oldest read still
+kept, not proof that reads were recorded all along. Last changed follows the
+effective-updated rule (an edit here, else the source's edit date of an
+imported artifact, else the newest of the current version, a page edit and
+creation); last version is the newest finalized artifact version, never a
+reservation or a page version.
+
+The list is read in one read-only `REPEATABLE READ` transaction per window,
+so the rows and `opens_recorded_from` come from one snapshot and every expiry
+is judged against one captured time (statement timeout 15 s, at most 100,000
+artifacts, else `503 too_many_artifacts`). It is held in the overview's
+single-flight cache for `artifacts.admin_overview.cache_seconds` and cleared
+with it, for example when an admin turns a public link off. Filters, order and
+the CSV run over one snapshot; the CSV is the one consistent copy. The cursor
+carries the filters, the title and public-link policy it was issued under (a
+cursor from another policy is `422 cursor_mismatch`) and the last row's sort
+position (its sort value and id). It is sealed with Fernet under a key derived
+from the instance session secret for this purpose alone, so no title or owner
+appears in a URL or an access log, a changed cursor is `422 invalid_cursor`,
+and replicas, which share the secret, accept each other's cursors. The longest
+valid title gives a cursor of about 6,250 characters; the route accepts up to
+8,192, which stays inside the 16 KB request head the server reads,
+so the next page is the rows after that position in whatever snapshot answers
+it, on any API replica, even after the list was read again; a row whose sort
+value changed between pages can move or be skipped. Titles are masked
+per caller after the cache, on copies, so callers never share masked or
+unmasked rows. A JSON page also carries `csv_row_cap`, the most rows one CSV
+download holds.
 
 ### Ownership: handing over a deactivated person's artifacts
 
@@ -4880,7 +4994,7 @@ interaction clears and only a manual follow does; `skipped_limit` when an
 automatic follow was refused at `artifacts.follows.max_per_user` (500) and kept
 so the person can see it. At the cap a new automatic follow is skipped, an old
 one is never evicted. A person can turn automatic following off in
-`/api/me/personal-agent/settings` (`auto_follow`).
+`/api/me/artifact-updates/settings` (`auto_follow`).
 
 **Backfill.** The first automatic follow of a person queues
 `artifact-follow-backfill`: it follows, newest first and up to the cap,
@@ -4905,7 +5019,7 @@ still delivered.
 
 Surfaces: `GET|POST /api/me/artifact-follows`, `DELETE
 /api/me/artifact-follows/{artifact_id}`, `GET /api/me/artifact-events`,
-`GET|PATCH /api/me/personal-agent/settings`; CLI `agnes artifact follow
+`GET|PATCH /api/me/artifact-updates/settings`; CLI `agnes artifact follow
 list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list`,
 `artifact_follow_add`, `artifact_follow_remove`, `artifact_events`,
 `personal_agent_settings` (read only, no approval in chat) and
@@ -4996,7 +5110,7 @@ the title seen at the open. Being listed is not a permission: every open is
 authorised again. The person reads and changes it with their own session, PAT
 or MCP connector. The sign-in of `agnes auth login` and of the iPhone app (a `cli-login`
 token with the stack surface, unscoped, of a person) reads the list, with `GET`, and changes nothing in it but through an open,
-under the surface it has. Their own personal artifact agent only reads it, through
+under the surface it has. Their own Artifact updates only reads it, through
 `artifact_recent`, in its own conversation (recognised server-side from the
 conversation's live, not deleted and not paused agent and the person's live
 binding) or on its agent session, limited to the agent's current authority; the
@@ -5022,10 +5136,10 @@ Surfaces: `GET|DELETE /api/me/recent-artifacts`, `POST
 (count only), `artifact.recent.remove` (no artifact id), `artifact.recent.settings_update`;
 reading is not audited and recording writes no audit row.
 
-## Personal artifact agent
+## Artifact updates
 
 Each person who follows an artifact gets a **personal agent**, an ordinary agent
-profile they own (`My artifact agent`, memory writes off, never shareable:
+profile they own (`Artifact updates`, memory writes off, never shareable:
 `409 personal_agent_not_shareable`), provisioned by the `personal-agent-provision`
 job the first time a follow is made. It watches the person's event feed and tells
 them in Agnes when something matters. Its profile carries short standing
@@ -5051,9 +5165,9 @@ case-insensitively; a name with no group is ignored and logged once. There is no
 implicit Admin bypass. A person it is not offered to gets `409
 personal_artifact_agent_not_available` (`reason: "audience"`) on every
 `/api/me/artifact-follows`, `/api/me/artifact-events` and
-`/api/me/personal-agent*` route, so on the CLI and MCP tools too, and no new
+`/api/me/artifact-updates*` route, so on the CLI and MCP tools too, and no new
 follow, backfill, provisioning, wake, delivery, digest or rule change; the
-navigation entry and `/me/personal-agent` page are hidden for them. Messages and
+navigation entry and `/me/artifact-updates` page are hidden for them. Messages and
 digests not yet delivered to them are dropped, as for a user pause. Their own
 actions still record events for other followers. Their follows, checkpoint,
 rules and agent profile are kept and their ordinary chat with the agent still
@@ -5177,7 +5291,7 @@ notification does not bring it back that month. A budget deferral made before
 this rule, waiting for the 1st, is pulled in to the 15-minute retry by the next
 sweep. The daily digest and messages already staged are delivered regardless of budget.
 
-**Pause and rules.** A person pauses with `PATCH /api/me/personal-agent/settings
+**Pause and rules.** A person pauses with `PATCH /api/me/artifact-updates/settings
 {"paused": true}`: no further model calls, staged messages are dropped, the batch
 is deferred without a `retry_at` and resumes when they resume. Standing rules are
 proposed by chatting with the personal agent and applied only by the person: the
@@ -5187,7 +5301,7 @@ chat session of the caller's own personal agent, on a web or chat surface, with
 an open turn of that person and no schedule, trigger, delegation or API run
 behind it. Even then they only create a pending change (`state: proposed`, at
 most 20 at a time); the rule or removal takes effect when the person confirms it
-with `POST /api/me/personal-agent/rules/{rule_id}/confirmation` (`agnes personal-agent
+with `POST /api/me/artifact-updates/rules/{rule_id}/confirmation` (`agnes artifact updates
 rules confirm ID`) or drops it with `.../reject`. Both are refused
 (`require_human_credential`: `403 sandbox_credential_not_allowed`) to an agent
 session and to any credential that carries one, are CLI and REST only, and are never MCP tools, so
@@ -5227,30 +5341,30 @@ on the outbox event key, so a retry after a crash reuses the row and sends one
 notification. An inbox destination left `uncertain` by a crash is reconciled by
 that key on the next delivery and each destination resumes on its own.
 
-**Reading a digest.** The page `/me/personal-agent` and `GET
-/api/me/personal-agent/digests[/{digest_id}]` recheck every item's dependencies
+**Reading a digest.** The page `/me/artifact-updates` and `GET
+/api/me/artifact-updates/digests[/{digest_id}]` recheck every item's dependencies
 (artifact and comment threads) as the person, admin flag removed, on every read;
 an item that fails is shown only as "N items no longer available". Changes the
 agent judged unimportant are listed with a "Report a missed change" action: `POST
-/api/me/personal-agent/missed {event_id}` accepts only an event in the caller's
+/api/me/artifact-updates/missed {event_id}` accepts only an event in the caller's
 own dispositions (`404 event_not_found` otherwise), one report per event, counted
-as `missed_reports` in `GET /api/me/personal-agent`.
+as `missed_reports` in `GET /api/me/artifact-updates`.
 
 **Suggested chat.** `message_owner` may carry `suggest_chat` (plain text, clipped
 to 500 characters). Delivery builds the link `/chat?agent=<slug>&q=<text>` from the
-agent binding, labels the draft "Suggested by your artifact agent" and sets it as
+agent binding, labels the draft "Suggested by Artifact updates" and sets it as
 the inbox item's link. It carries no artifact or session parameter; opening it
 prefills the composer and runs nothing until the person sends it, under the usual
 interactive authorization and approval policy (ADR 0013 §8).
 
-Surfaces: `GET /api/me/personal-agent` (binding, month spend, rules, the latest
+Surfaces: `GET /api/me/artifact-updates` (binding, month spend, rules, the latest
 wakes with their disposition counts, parked items waiting and missed reports),
-`GET|POST /api/me/personal-agent/rules`, `DELETE
-/api/me/personal-agent/rules/{rule_id}` (`202` and `204`; the proposal appears in `GET`),
-`POST /api/me/personal-agent/rules/{rule_id}/confirmation|rejection`, `GET
-/api/me/personal-agent/digests` and `/digests/{digest_id}`, `POST
-/api/me/personal-agent/missed`; the page `/me/personal-agent`; CLI `agnes
-personal-agent runs|rules [confirm|reject ID]|digests|missed` and `agnes artifact
+`GET|POST /api/me/artifact-updates/rules`, `DELETE
+/api/me/artifact-updates/rules/{rule_id}` (`202` and `204`; the proposal appears in `GET`),
+`POST /api/me/artifact-updates/rules/{rule_id}/confirmation|rejection`, `GET
+/api/me/artifact-updates/digests` and `/digests/{digest_id}`, `POST
+/api/me/artifact-updates/missed`; the page `/me/artifact-updates`; CLI `agnes
+artifact updates runs|rules [confirm|reject ID]|digests|missed` and `agnes artifact
 follow settings --pause|--resume`; MCP `personal_agent_status`,
 `personal_agent_rules`, `personal_agent_digests`, `personal_agent_report_missed`,
 `personal_agent_rule_set`, `personal_agent_rule_remove`. Audit:
@@ -6303,6 +6417,41 @@ account — without them only webhooks and the agent are reached. Only the
 title leaves; watchers are not notified. With workspace usage telemetry on,
 each delivered reminder is also an `agnes.artifact.lifecycle` event
 (`expiry.expiring`/`expiry.expired`).
+
+### Instances without Draft/Final (`features.artifact_status`)
+
+The `artifact_status` setting (on by default, a permanent per-instance
+choice, read on every call) turns Draft/Final status and valid-until dates
+off. `src/artifacts/lifecycle.py` is its only reader and holds the policy:
+
+- **Reads.** `lifecycle.project` nulls `status` (except `trashed`),
+  `expires_at` and every `expiry_*` field in `ArtifactsService._public`, so
+  REST, MCP, the CLI and Space member payloads carry `null`. The reader host
+  (status bar, reader menu, guest pages, `/p/{share}/meta`, the agent
+  instructions), decisions, the personal agent's reads, the link graph,
+  workflows and the admin hand-over list project the same way. Facets
+  answer `null` for the draft and final buckets. `GET /api/page-data/artifacts`
+  and the viewer's `status_bars` carry `status_enabled`.
+- **Writes.** `update_settings` refuses `status` draft/final, `expires_at`
+  (an explicit `null` too) and the three reminder fields with
+  `409 artifact_status_disabled` before any write, and re-checks the setting
+  under the row lock in `_write_settings`, so a write admitted before an
+  admin turned it off still fails. List and facet filters on `draft` or
+  `final`, and new webhooks or watches on `final` or `expiry`, are refused
+  the same way. Trash, restore and purge are unchanged.
+- **Effects.** `lifecycle.content_frozen` replaces every Final freeze check,
+  so a stored Final is editable. The expiry reminder job does nothing:
+  it neither claims new notices nor delivers claimed ones, which deliver once
+  it is back on. Queued `final` or `expiry` webhook deliveries and expiry
+  watch deliveries are dropped, retries included. `artifact_expiry` inbox
+  rows are hidden from the list, the counts and a single read, never
+  resolved. Follower `status` events are skipped in the event feed and so in
+  personal-agent batches.
+- **Kept on purpose.** Stored values are never rewritten; new artifacts
+  still store `draft`. The owner-only chat pin decision
+  (`src/artifacts/owner_only_data.py`) reads the stored status. Transfer
+  export and import carry stored values verbatim. Usage telemetry keeps
+  its attributes.
 
 ## Decisions
 
@@ -7916,7 +8065,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Sheets | `artifact_sheet_create` (`title`, `xlsx_base64` up to 2 MiB; private), `artifact_sheet_read` (`range`, `sheet` name or position from 1; untrusted cell data with the draft's `revision` and `generation`), `artifact_sheet_write` (`cells` of `{cell, input, sheet?}`, `base_revision`/`generation` default to the current draft, `idempotency_key` is sent as `mutation_id` and needs the `base_revision` and `generation` of the write it retries; a stale base is refused with `409 stale_revision`), `artifact_sheet_publish` (`revision` and `generation`, default the current ones; the result names the pair, and a retry with that pair returns the version the first call made). Only with `artifact_sheets`; importing into, exporting, resetting or rebasing a Sheet draft and its change log have no tool and stay CLI and editor actions |
 | Nearby artifacts | `artifact_nearby` (`page_id`, `heading`, `limit`; only with `better_search`) — the artifacts, Pages or sections closest to one; see [Nearby artifacts](#nearby-artifacts) |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
-| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_data_approvals`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
+| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_inventory`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_data_approvals`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
 `artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
@@ -10044,6 +10193,7 @@ agnes artifact sheet reset <id> --to-version N [--yes]     # owners and managers
 
 agnes admin artifacts usage [--json]
 agnes admin artifacts overview [--section attention|usage|exposure|live_data|reading|services] [--window 7|30|90] [--page N] [--query TEXT] [--json]
+agnes admin artifacts inventory [TERM] [--sharing private|people|groups|everyone|public_link] [--guests|--no-guests] [--owner-state active|deactivated|unknown] [--owner <user>] [--status draft|final|trashed] [--kind document|sheet|space] [--live-data|--no-live-data] [--max-opens N] [--inactive-days N] [--min-age-days N] [--window 7|30|90] [--sort FIELD] [--desc|--asc] [--limit N] [--cursor C | --all] [--json | --csv]
 agnes admin artifacts public-link-off <id> --reason "…"
 agnes admin artifacts previews-retry --reason "…"
 agnes admin artifacts transfer <id> --to <user-id>
@@ -10681,8 +10831,8 @@ trail (`space`, `space_path`, `space_position`, `space_offset`,
 `space_limit`, `space_q`; dropped unless each has the shape the Space reader
 accepts, and checked against Space membership where the trail is shown) and
 the five `utm_*` tags; a URL fragment rides the redirect as browsers keep it.
-Opening the head document (`/p/{s}`) is followed for the personal artifact
-agent on the forward exactly as the reader followed it before (the same
+Opening the head document (`/p/{s}`) is followed for Artifact updates
+on the forward exactly as the reader followed it before (the same
 `follow_on_open` rules: a person's own top-level click, not a view-as
 session, not an agent), a Space whose home is its index included; a version, a Page, the review page or the viewer's
 own frames never follow. `?reader=once` (the viewer's Print) serves the

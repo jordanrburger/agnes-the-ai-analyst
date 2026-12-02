@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Computer screen</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #11131a; overflow: hidden; }
+  #screen { position: absolute; inset: 0; }
+  #state {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 16px; text-align: center; color: #aab1c2;
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; pointer-events: none;
+  }
+  #state[hidden] { display: none; }
+</style>
+<script type="module">
+  import RFB from './core/rfb.js';
+
+  const params = new URLSearchParams(window.location.search);
+  const viewOnly = params.get('view_only') !== '0';
+  const path = params.get('path') || 'websockify';
+  const url = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/${path}`;
+  const screen = document.getElementById('screen');
+  const state = document.getElementById('state');
+  const words = {
+    connecting: 'Connecting to the screen…',
+    lost: 'The screen is not answering. Trying again…',
+  };
+  let delay = 1000;
+
+  function tell(kind) {
+    state.hidden = kind === 'connected';
+    if (kind !== 'connected') state.textContent = words[kind];
+    try {
+      window.parent.postMessage({ type: 'agnes-computer-screen', state: kind }, window.location.origin);
+    } catch {
+      void 0;
+    }
+  }
+
+  function connect() {
+    tell('connecting');
+    const rfb = new RFB(screen, url);
+    rfb.viewOnly = viewOnly;
+    rfb.scaleViewport = true;
+    rfb.background = '#11131a';
+    rfb.addEventListener('connect', () => {
+      delay = 1000;
+      tell('connected');
+      if (!viewOnly) rfb.focus();
+    });
+    rfb.addEventListener('disconnect', () => {
+      tell('lost');
+      window.setTimeout(connect, delay);
+      delay = Math.min(delay * 2, 15000);
+    });
+  }
+
+  connect();
+</script>
+</head>
+<body>
+<div id="screen"></div>
+<div id="state">Connecting to the screen…</div>
+</body>
+</html>

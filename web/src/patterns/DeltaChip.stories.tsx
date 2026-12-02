@@ -23,3 +23,13 @@ export const Neutral: Story = {
 export const FullSentence: Story = {
   args: { movement: 'flat', tone: 'neutral', text: 'Same as last week', short: undefined },
 }
+
+export const IconOnly: Story = {
+  args: {
+    movement: 'down',
+    tone: 'bad',
+    text: 'worse than last run',
+    short: undefined,
+    iconOnly: true,
+  },
+}

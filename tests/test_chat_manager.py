@@ -9392,6 +9392,7 @@ def _admin_env(monkeypatch, rows=(), marks=()):
         lambda: SimpleNamespace(get_by_email=lambda e: {"id": "uid-1"}),
     )
     monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: True)
+    monkeypatch.setattr("app.chat.outside_observer.outside_content_checks_on", lambda: True)
     return changes, outside
 
 

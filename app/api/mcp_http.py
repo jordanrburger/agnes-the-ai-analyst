@@ -55,6 +55,7 @@ from app.api.mcp.foundation_tools import (
     attach_server_instructions,
     register_foundation_tools,
 )
+from app.auth.scoring_identity import is_scoring_caller
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.middleware.single_response import SingleResponseMiddleware
 from src.mcp_tooling import surface_tool_failure_reasons
@@ -167,7 +168,7 @@ class _AuthMiddleware:
         # Its own reason: the credential is live and valid, it is this SURFACE
         # that refuses it, which is a different thing to tell the caller than
         # "your token is bad" (mirrors `agent_pat_wrong_surface`).
-        if isinstance(user, PRINCIPAL_TYPES):
+        if isinstance(user, PRINCIPAL_TYPES) or is_scoring_caller(user):
             await _send_401(scope, send, PRINCIPAL_WRONG_SURFACE)
             return
 

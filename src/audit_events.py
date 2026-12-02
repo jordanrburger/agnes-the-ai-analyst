@@ -111,7 +111,8 @@ CATALOG: dict[str, AuditEvent] = {
         "An SSO sign-in asserted a different email than the account holds and the account kept its email; the "
         "reason says why (email_taken: merge the other account into this one; address_has_references: records "
         "already exist under the asserted address, an admin changes the email with change-email after its dry run; "
-        "privileged_address, not_a_person, invalid_email).",
+        "privileged_address, not_a_person, invalid_email; other_email_sign_in: Google, Microsoft or Keboola sign-in, "
+        "which find the account by email, is offered too, so an admin changes the email with change-email).",
     ),
     "slack.bind": AuditEvent("slack.bind", "auth", "A Slack account was bound to an Agnes user."),
     "teams.bind": AuditEvent("teams.bind", "auth", "A Microsoft Teams account was linked to an Agnes user."),
@@ -3568,6 +3569,19 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin let Agnes judge open memory proposals now: approved ones were stored by Agnes, rejected ones "
         "closed with a reason, and conflicts were held for people.",
     ),
+    "memory.reach_widening_run": AuditEvent(
+        "memory.reach_widening_run",
+        "mutation",
+        "An admin widened company memory kept for a group to everyone under Brain autopilot, or listed what "
+        "would widen in a dry run; items in a sensitive domain, holding a secret or from a private conversation "
+        "kept their reach.",
+    ),
+    "memory.reach_widened": AuditEvent(
+        "memory.reach_widened",
+        "mutation",
+        "One memory item got a revision that reaches everyone instead of a group, or one open memory proposal "
+        "kept for a group was proposed for everyone, by an admin's reach widening under Brain autopilot.",
+    ),
     "memory.proposal_retargeted": AuditEvent(
         "memory.proposal_retargeted",
         "mutation",
@@ -5300,6 +5314,13 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read one section of the instance-wide artifacts overview (counts, owners, states; no content).",
     ),
+    "artifact.admin.inventory": AuditEvent(
+        "artifact.admin.inventory",
+        "read",
+        "An admin read or downloaded the artifact inventory, the instance-wide list of artifacts with their "
+        "titles, owners, sharing and opens (no content); params carry the format, window, sort, the names of "
+        "the filters used, the search's length, the row counts and whether every title was shown.",
+    ),
     "artifact.public_link.admin_off": AuditEvent(
         "artifact.public_link.admin_off",
         "mutation",
@@ -5399,48 +5420,48 @@ CATALOG: dict[str, AuditEvent] = {
     "chief_of_staff.bound": AuditEvent(
         "chief_of_staff.bound",
         "mutation",
-        "The server made a person's default agent their Chief of Staff and bound it to them as their personal agent.",
+        "The server bound a person's Default agent to them as the one agent that works for them.",
     ),
     "chief_of_staff.merged": AuditEvent(
         "chief_of_staff.merged",
         "mutation",
-        "The server merged a person's separate Chief of Staff (or artifact agent) into their default agent; params hold "
+        "The server merged a person's separate older agent into their Default agent; params hold "
         "the retired agent id and the counts of what moved, never any content.",
     ),
     "chief_of_staff.about.update": AuditEvent(
         "chief_of_staff.about.update",
         "mutation",
-        "A person replaced the About section of their Chief of Staff (the text is not recorded).",
+        "A person replaced the About section of their Default agent (the text is not recorded).",
     ),
     "personal_agent.settings.update": AuditEvent(
         "personal_agent.settings.update",
         "mutation",
-        "A user changed their personal artifact agent settings (automatic following, digest time, time zone).",
+        "A user changed their Artifact updates settings (automatic following, digest time, time zone).",
     ),
     "personal_agent.missed.report": AuditEvent(
         "personal_agent.missed.report",
         "mutation",
-        "A user reported a change their personal artifact agent judged unimportant as one it should have told them about.",
+        "A user reported a change their Artifact updates judged unimportant as one it should have told them about.",
     ),
     "personal_agent.rule.set": AuditEvent(
         "personal_agent.rule.set",
         "mutation",
-        "A user's chat turn proposed a standing rule for their personal artifact agent; it takes effect only when the user confirms it (the rule text is not recorded).",
+        "A user's chat turn proposed a standing rule for their Artifact updates; it takes effect only when the user confirms it (the rule text is not recorded).",
     ),
     "personal_agent.rule.remove": AuditEvent(
         "personal_agent.rule.remove",
         "mutation",
-        "A user's chat turn proposed removing a standing rule of their personal artifact agent; it takes effect only when the user confirms it.",
+        "A user's chat turn proposed removing a standing rule of their Artifact updates; it takes effect only when the user confirms it.",
     ),
     "personal_agent.rule.confirm": AuditEvent(
         "personal_agent.rule.confirm",
         "mutation",
-        "A user confirmed a proposed standing rule or removal for their personal artifact agent with their own credential.",
+        "A user confirmed a proposed standing rule or removal for their Artifact updates with their own credential.",
     ),
     "personal_agent.rule.reject": AuditEvent(
         "personal_agent.rule.reject",
         "mutation",
-        "A user rejected a proposed standing rule or removal for their personal artifact agent.",
+        "A user rejected a proposed standing rule or removal for their Artifact updates.",
     ),
     "artifact.watch.list_all": AuditEvent(
         "artifact.watch.list_all", "read", "An admin listed every user's watches on an artifact (support)."
@@ -6597,6 +6618,125 @@ CATALOG: dict[str, AuditEvent] = {
         "user.daily_budget_topup.remove",
         "mutation",
         "An admin removed the extra AI budget given to one person for the current UTC day.",
+    ),
+    "brain_score.request_refused": AuditEvent(
+        "brain_score.request_refused",
+        "system",
+        "A Brain Score attempt asked for something that changes state or mints a credential, and was refused "
+        "because an attempt is read-only.",
+    ),
+    "brain_score.authority_lost": AuditEvent(
+        "brain_score.authority_lost",
+        "auth",
+        "A Brain Score attempt stopped acting as its person: the admin who started it is no longer an active "
+        "admin allowed to view as that person, the person is gone or deactivated, the attempt's conversation "
+        "is closed, or the credential no longer matches the attempt it was issued for.",
+    ),
+    "brain_score_set.create": AuditEvent(
+        "brain_score_set.create",
+        "mutation",
+        "An admin created a Brain Score set.",
+    ),
+    "brain_score_set.update": AuditEvent(
+        "brain_score_set.update",
+        "mutation",
+        "An admin renamed a Brain Score set.",
+    ),
+    "brain_score_set.archive": AuditEvent(
+        "brain_score_set.archive",
+        "mutation",
+        "An admin archived a Brain Score set.",
+    ),
+    "brain_score_set.unarchive": AuditEvent(
+        "brain_score_set.unarchive",
+        "mutation",
+        "An admin brought an archived Brain Score set back.",
+    ),
+    "brain_score_set.pin": AuditEvent(
+        "brain_score_set.pin",
+        "mutation",
+        "An admin pinned a Brain Score set, so the Brain menu shows its score.",
+    ),
+    "brain_score_set.read": AuditEvent(
+        "brain_score_set.read",
+        "read",
+        "An admin read a Brain Score set with the expected answers they may see.",
+    ),
+    "brain_score.people_search": AuditEvent(
+        "brain_score.people_search",
+        "read",
+        "An admin searched the people they may view as, by name or email, to add one to a Brain Score set.",
+    ),
+    "brain_score_question.create": AuditEvent(
+        "brain_score_question.create",
+        "mutation",
+        "An admin added a question with its expected answers to a Brain Score set.",
+    ),
+    "brain_score_question.update": AuditEvent(
+        "brain_score_question.update",
+        "mutation",
+        "An admin changed a Brain Score question or its expected answers.",
+    ),
+    "brain_score_question.archive": AuditEvent(
+        "brain_score_question.archive",
+        "mutation",
+        "An admin removed a question from a Brain Score set.",
+    ),
+    "brain_score_question.reorder": AuditEvent(
+        "brain_score_question.reorder",
+        "mutation",
+        "An admin put the questions of a Brain Score set in a new order.",
+    ),
+    "brain_score_persona.add": AuditEvent(
+        "brain_score_persona.add",
+        "mutation",
+        "An admin added a person whose access Brain Score runs use to a set.",
+    ),
+    "brain_score_persona.remove": AuditEvent(
+        "brain_score_persona.remove",
+        "mutation",
+        "An admin removed a persona from a Brain Score set.",
+    ),
+    "artifact.data.viewer_refresh_timed": AuditEvent(
+        "artifact.data.viewer_refresh_timed",
+        "system",
+        "Where the time of one per-reader live-data refresh went, written once when the run ends (params carry "
+        "milliseconds per phase, counts, a mode, a status and a bounded error code, never SQL, rows or error text).",
+    ),
+    "brain_score.run.start": AuditEvent(
+        "brain_score.run.start",
+        "mutation",
+        "An admin priced a Brain Score run, or confirmed it as a paid run.",
+    ),
+    "brain_score.run.cancel": AuditEvent(
+        "brain_score.run.cancel",
+        "mutation",
+        "An admin cancelled a Brain Score run.",
+    ),
+    "brain_score.run.read": AuditEvent(
+        "brain_score.run.read",
+        "read",
+        "An admin read a finished Brain Score run and its grid.",
+    ),
+    "brain_score.attempt.read": AuditEvent(
+        "brain_score.attempt.read",
+        "read",
+        "An admin read one Brain Score answer, with its content when allowed to view as that person.",
+    ),
+    "brain_score.run.compare": AuditEvent(
+        "brain_score.run.compare",
+        "read",
+        "An admin compared two Brain Score runs.",
+    ),
+    "brain_score.drift.decide": AuditEvent(
+        "brain_score.drift.decide",
+        "mutation",
+        "An admin confirmed or rejected a changed Brain Score answer.",
+    ),
+    "brain_score.review.send": AuditEvent(
+        "brain_score.review.send",
+        "mutation",
+        "An admin sent a Brain Score diagnosis to Brain review as an improvement proposal.",
     ),
 }
 

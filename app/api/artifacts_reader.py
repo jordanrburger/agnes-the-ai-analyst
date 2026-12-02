@@ -123,9 +123,11 @@ from app.file_response import DisconnectAwareFileResponse
 from src.artifacts import (
     covers,
     engagement,
+    lifecycle,
     original_dates,
     previews,
     recent_opens,
+    refresh_timing,
     row_cap,
     usage_telemetry,
     verified_metrics,
@@ -494,7 +496,9 @@ _LIVE = Depends(live_data_dependency)
 
 
 def _data(request: Request, share_id: str) -> DataContext:
-    return verify_data_token(request, share_id)
+    context = verify_data_token(request, share_id)
+    refresh_timing.token_checked(request)
+    return context
 
 
 _DATA = Depends(_data)
@@ -1070,7 +1074,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
     payload: dict[str, Any] = {
         "share_id": pub["share_id"],
         "title": pub["title"],
-        "status": pub["status"],
+        "status": lifecycle.visible_status(pub["status"]),
         "visibility": pub["visibility"],
         "head_version": pub["head_version"],
         "head_mode": pub["head_mode"],
@@ -1082,7 +1086,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "content_system": _visible_content_system(pub.get("content_system_ref"), ctx),
         "writing_style": _visible_content_system(pub.get("writing_style_ref"), ctx),
         "protected": password_active(pub),
-        "expires_at": _iso_expiry(pub.get("expires_at")),
+        "expires_at": _iso_expiry(pub.get("expires_at")) if lifecycle.status_enabled() else None,
         "presentation": pub.get("presentation") or "available",
         "updated_at": str(original_dates.effective_updated(pub) or ""),
         "your_level": ctx.level,
@@ -1293,7 +1297,6 @@ def llms_txt() -> Response:
     to know what it is holding. The machine-readable twin is ``/context``.
     """
     from app.instance_config import get_public_url
-    from app.switches import switch_value
 
     base = _host_origin()
     main = get_public_url().rstrip("/")
@@ -1399,8 +1402,7 @@ Before publishing a version (Editors): read /meta and /versions, send the
 is refused with 409 base_not_head: re-read, re-apply, publish), always send `markdown_source` alongside HTML,
 always send a one-to-two sentence `summary` and a few `keywords` (they are
 what the artifacts list shows and searches).
-{"Final marks a completed creation phase; ordinary edit permissions still apply, and updates keep the Final status." if switch_value("artifact_settings_redesign") else 'Stop if the artifact status is "final" (its versions are frozen).'}
-"""
+{_final_instruction()}"""
     if embed_support.embeds_enabled():
         body += (
             "\nEmbeds: in an HTML page, mark a link with the bare attribute data-agnes-embed, "
@@ -2227,8 +2229,8 @@ def _menu_tail(
         selection_comment=knowledge_enabled()
         and (page is not None or number is None or number == pub.get("head_version")),
         presentation=presentation if presentation is not None else str(pub.get("presentation") or "available"),
-        status=str(pub.get("status") or "draft"),
-        expires_at=_iso_expiry(pub.get("expires_at")),
+        status=lifecycle.visible_status(str(pub.get("status") or "draft")),
+        expires_at=_iso_expiry(pub.get("expires_at")) if lifecycle.status_enabled() else None,
         discuss_url=discuss_url,
         ask_url=ask_url,
         version=number if number is not None else pub.get("head_version"),
@@ -2605,6 +2607,19 @@ def _present_tail(ctx: ReaderContext, *, head: bool = False, entry: str | None =
     return ("\n" + tag).encode("utf-8")
 
 
+def _final_instruction() -> str:
+    from app.switches import switch_value
+
+    if not lifecycle.status_enabled():
+        return ""
+    if switch_value("artifact_settings_redesign"):
+        return (
+            "Final marks a completed creation phase; ordinary edit permissions still apply, and updates keep the "
+            "Final status.\n"
+        )
+    return 'Stop if the artifact status is "final" (its versions are frozen).\n'
+
+
 def _iso_expiry(value: Any) -> str | None:
     """``expires_at`` as a T-separated ISO-8601 string, or ``None``.
 
@@ -2681,13 +2696,14 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
     from app.instance_config import artifacts_config
 
     status_bars_cfg = artifacts_config()
+    status_on = lifecycle.status_enabled()
     tag = pages.status_bar_script_tag(
-        status=str(pub.get("status") or "draft"),
+        status=str(pub.get("status") or "draft") if status_on else pages.STATUS_NONE,
         owner_name=owner_name,
         owner_email=owner_email,
         may_finalize=may_finalize,
         detail_url=detail_url,
-        expires_at=_iso_expiry(pub.get("expires_at")),
+        expires_at=_iso_expiry(pub.get("expires_at")) if status_on else None,
         hold_state=hold_state,
         hold_message=hold_message,
         support_url=support_url,
@@ -3001,7 +3017,12 @@ def _guest_validity(pub: dict) -> dict | None:
     from app.switches import switch_value
 
     iso = _iso_expiry(pub.get("expires_at"))
-    if not iso or pub.get("status") == "trashed" or not switch_value("artifact_settings_redesign"):
+    if (
+        not iso
+        or pub.get("status") == "trashed"
+        or not switch_value("artifact_settings_redesign")
+        or not lifecycle.status_enabled()
+    ):
         return None
     try:
         moment = datetime.fromisoformat(iso.replace("Z", "+00:00"))
@@ -3140,7 +3161,7 @@ def _guest_reader(
         page_title=page_title,
         version=shown,
         latest_version=None if page_id else int(head),
-        status=str(pub.get("status") or ""),
+        status=str(lifecycle.visible_status(pub.get("status")) or ""),
         link_ends_at=_iso_expiry(pub.get("public_link_ends_at")),
         valid_until=_guest_validity(pub),
         owner_name=_guest_owner_name(ctx),
@@ -3948,13 +3969,10 @@ def version_embed(
         return _embed_gate_response(request, share_id, "unavailable")
     stream = _delivered(_linked(readable, ctx.artifact, version.get("source_type")), ctx, number)
     data = _data_tags(ctx, number, version=version) if mode in ("ask", "view") else None
-    head = (
-        (data[0] if data is not None else b"")
-        + (_document_scripts() if mode == "view" else b"")
-        + _ai_snippet(ctx, number)
-    )
+    head = (_document_scripts() if mode == "view" else b"") + _ai_snippet(ctx, number)
     if scheme in pages.PREVIEW_SCHEMES:
         head = (pages.preview_scheme_script_tag(scheme) + "\n").encode("utf-8") + head
+    head = (data[0] if data is not None else b"") + head
     body = _with_head_snippet(stream, head, paper=mode == "view")
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
@@ -4885,7 +4903,7 @@ def live(ctx: ReaderContext = _META) -> Response:
         "versions_count": len(versions),
         "comment_threads": len(visible),
         "comment_replies": sum(len(thread.get("replies") or []) for thread in visible),
-        "status": ctx.artifact["status"],
+        "status": lifecycle.visible_status(ctx.artifact["status"]),
     }
     response = JSONResponse(payload)
     apply_chrome_headers(response)
@@ -4944,7 +4962,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
                 "head_version": head,
                 "reader_version": reader_version_if_behind({**ctx.artifact, "head_version": head}),
                 "head_mode": ctx.artifact["head_mode"],
-                "status": ctx.artifact["status"],
+                "status": lifecycle.visible_status(ctx.artifact["status"]),
                 # Only an Editor publishes; everyone else comments.
                 "may_publish": ctx.actor is not None and at_least(ctx.level, "manage"),
                 "versions": payload,
@@ -5738,7 +5756,7 @@ def list_comments(
     response = JSONResponse(
         {
             "share_id": ctx.share_id,
-            "status": ctx.artifact["status"],
+            "status": lifecycle.visible_status(ctx.artifact["status"]),
             "head_version": ctx.artifact.get("head_version"),
             "comments_open": bool(ctx.artifact.get("comments_open", True)),
             "comments_visible": bool(ctx.artifact.get("comments_visible", True)),
@@ -6443,6 +6461,7 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
     plus ``next_allowed_at``, because the caller is a panel rendering itself,
     and a ``429`` would just make it show nothing.
     """
+    entered = refresh_timing.clock()
     mode = ctx.artifact.get("data_mode") or "none"
     if mode == "none":
         raise ArtifactError("data_disabled", 409, "this artifact does not have live data")
@@ -6459,7 +6478,7 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
         if progressive:
             from app.artifacts import viewer_refresh_runs
 
-            run = viewer_refresh_runs.start(ctx, live, request)
+            run = viewer_refresh_runs.start(ctx, live, request, entered)
             if run is not None:
                 return _data_json(
                     {
@@ -6471,10 +6490,28 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
                     },
                     status_code=202,
                 )
-        answer = live.refresh_viewer(ctx.artifact, viewer=ctx.user)
-        from src.artifacts import prepared_numbers
+        timing = refresh_timing.begin(
+            "inline_fallback" if progressive else "inline",
+            user_id=ctx.user_id,
+            share_id=str(ctx.artifact.get("share_id") or ""),
+            entered=entered,
+            request=request,
+        )
+        refresh_timing.admitted(timing, entered)
+        status, failure = "failed", None
+        try:
+            with refresh_timing.active(timing):
+                answer = live.refresh_viewer(ctx.artifact, viewer=ctx.user)
+                from src.artifacts import prepared_numbers
 
-        prepared_numbers.keep_after_open(live, ctx.artifact, ctx.user, ctx.claims, request)
+                with refresh_timing.phase("keep_ms"):
+                    prepared_numbers.keep_after_open(live, ctx.artifact, ctx.user, ctx.claims, request)
+            status = "done"
+        except Exception as exc:
+            failure = exc
+            raise
+        finally:
+            refresh_timing.finish(timing, status=status, error_type=refresh_timing.error_code(failure))
         return _data_body(_viewer_refresh_answer(request, ctx, live, answer))
     from src.artifacts.live_data import shared_refresh_pending
 
@@ -6548,6 +6585,7 @@ def _prepared_gate(request: Request, ctx: DataContext, live: Any) -> None:
 
 
 @router.get("/p/{share_id}/prepared", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def prepared_numbers_read(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
     """The reader's own prepared numbers of this report, for their browser only.
 
@@ -6590,6 +6628,7 @@ def prepared_numbers_read(request: Request, ctx: DataContext = _DATA, live=_LIVE
 
 
 @router.get("/p/{share_id}/prepared/state", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def prepared_numbers_state(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
     """Whether this reader keeps their numbers of this report ready. Never a number."""
     from src.artifacts import prepared_numbers

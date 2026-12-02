@@ -87,7 +87,7 @@ Loom) and richer layout than Markdown gives.
 
 **Answer:** Yes. One `BuilderShell` pattern (conversation pane + live
 configuration) for every builder, its look taken from Evgeniia's latest
-agent builder redesign (agent sharing #3477, approval cards #3933).
+redesign (agent sharing #3477, approval cards #3933).
 **Why:** Eight builders diverge visually unless they share one host.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q6)
 
@@ -290,7 +290,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D39: Is the default assistant an agent in the Agents list?
 
-**Answer:** No. The default assistant (the brand, "Agnes") is the chat: every conversation starts with it and it uses everything the person can reach. Agents are the person's AI colleagues, each with a job of its own, so `/agents` lists only them. The default appears first and on its own in the chat agent picker, above a "Your agents" group, and stays in Admin → Agents, where admins manage each person's default (tokens of people who left). A link to the default's detail opens New chat. With no agents at all, `/agents` explains what agents are across the whole page (`AgentsWelcome`): three traits, "Describe a job" (handed to the builder in sessionStorage, never the URL, and never sent until the person sends it) and up to three templates. With none of their own but some shared, the same welcome sits in the detail pane of Mine (in the list itself on a phone, where the pane is hidden), and the list keeps one plain line so there is one call to action. "Draft agent" needs a description; "Start blank" is the way in without one.
+**Answer:** No. The default assistant (the brand, "Agnes") is the chat: every conversation starts with it and it uses everything the person can reach. Agents are the person's AI colleagues, each with a job of its own, so `/agents` lists only them. The default appears first and on its own in the chat agent picker, above a "Your agents" group, and stays in Admin → Agents, where admins manage each person's default (tokens of people who left). A link to the default's detail opens New chat. With no agents at all, `/agents` explains what agents are across the whole page (`AgentsWelcome`): three traits, "Describe a job" (opens Agnes with the brief ready in the message box, never in the URL, and never sent until the person sends it) and **+**. With none of their own but some shared, the same welcome sits in the detail pane of Mine (in the list itself on a phone, where the pane is hidden), and the list keeps one plain line so there is one call to action.
 **Why:** The pinned default row repeated the chat's greeting, offered no action (no edit, share or schedule), took the first row from the agent that needed the person, and made "agent" mean any assistant. Flagship assistants (ChatGPT, Claude, Gemini, Microsoft 365 Copilot, Glean, Notion) keep the default out of the list where custom agents are managed.
 Where the instance turns on the Chief of Staff, the default is the person's Chief of Staff and the answer stays the same: it is the chat, not a row in `/agents`. Its Chief of Staff settings live on its agent panel (About, Schedules) and on `/me/personal-agent`, and its unattended output lands in one pinned home conversation in the chat list.
 **Source:** `web/src/features/agents-list/AgentsWelcome.tsx`, `web/src/routes/agents/index.tsx`, `web/src/features/chat/agentChoices.ts`; Agnes and the Agents Team proposal (2026-10-13); Chief of Staff as the default agent (keboola/agnes-the-ai-analyst#8922)
@@ -303,8 +303,8 @@ Where the instance turns on the Chief of Staff, the default is the person's Chie
 
 ### D41: Can a draft agent be shared?
 
-**Answer:** No. Only a ready agent is shared: on a draft, Share opens the Share dialog without changing anything; the dialog says "Saving shares it and marks it ready.", and Save marks it ready (name and role required) only when it adds a group or Everyone, so Cancel leaves it a draft. A missing role keeps the dialog open with a link to the builder. The server refuses to add groups to a draft for everyone, admins included. Testing with colleagues means marking it ready and sharing with a small group. Shares made before this rule stay and can still be removed; a shared agent can't go back to draft.
-**Why:** A shared draft looked half agent, half template to the person receiving it, and an admin approving a request approved something its owner was still changing.
+**Answer:** No. Only a ready agent is shared: on a draft, Share opens the Share dialog without changing anything; the dialog says "Saving shares it and marks it ready.", and Save marks it ready (name and role required) only when it adds a group or Everyone, so Cancel leaves it a draft. A missing role keeps the dialog open and says so. The server refuses to add groups to a draft for everyone, admins included. Testing with colleagues means marking it ready and sharing with a small group. Shares made before this rule stay and can still be removed; a shared agent can't go back to draft.
+**Why:** A shared draft looked unfinished to the person receiving it, and an admin approving a request approved something its owner was still changing.
 **Source:** `app/services/library_sharing.py` (`agent_is_ready`), `app/api/agents_admin.py`, `web/src/features/share-dialog/ShareDialog.tsx` (`save`); Agnes and the Agents Team proposal (2026-10-13)
 
 ### D42: How does a page show what kind of thing an item is?

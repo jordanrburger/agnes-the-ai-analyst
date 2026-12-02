@@ -92,7 +92,12 @@ import { formatBytes } from '../../patterns/numberFormat'
 import { parseEnv } from './env'
 import { useSecretsQuery, useTablesQuery } from './queries'
 import { sectionVisibility } from './sectionVisibility'
-import { IDLE_TIMEOUT_DEFAULT, formatIdleTimeout } from './summaries'
+import {
+  IDLE_TIMEOUT_DEFAULT,
+  accessSummary,
+  formatIdleTimeout,
+  identitySummary,
+} from './summaries'
 import type { SectionSummaries } from './useSectionSummaries'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
@@ -682,7 +687,7 @@ function DescriptionOverrideSection({
       onSubmit: async (values) => {
         const description = typeof values.description === 'string' ? values.description : ''
         await client.patch(app.slug, { description, confirm_broad_share: false })
-        toast('Saved', 'success')
+        toast('Description override saved.', 'success')
         await queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
       },
     },
@@ -1187,7 +1192,7 @@ export function FilesSection({
                 files_cache_ttl_s: filesCacheSecondsToSave(values),
                 confirm_broad_share: false,
               })
-              toast('Saved', 'success')
+              toast('Caching settings saved.', 'success')
               await queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
             },
           },
@@ -1506,7 +1511,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'access',
       icon: <Users aria-hidden size={16} />,
       title: 'People & access',
-      meta: 'Who can open it and who can change sharing',
+      meta: accessSummary(app),
       collapsible: 'closed',
       body: (
         <AccessSection
@@ -1523,7 +1528,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'identity',
       icon: <Database aria-hidden size={16} />,
       title: 'Data identity',
-      meta: 'Whose data the app shows its viewers',
+      meta: identitySummary(app),
       collapsible: 'closed',
       body: (
         <IdentitySection

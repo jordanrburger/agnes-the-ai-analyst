@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from src.artifacts.follows import feed_scan_limit, max_per_user
+from src.artifacts.lifecycle import status_enabled
 
 FOLLOW_STATES_SHOWN: tuple[str, ...] = ("active", "skipped_limit")
 THREAD_KINDS = frozenset({"comment", "mention"})
@@ -95,8 +96,11 @@ def authorized_feed(user: dict, *, after: int, limit: int) -> dict[str, Any]:
     )
     delivered: list[dict[str, Any]] = []
     next_after = after
+    status_on = status_enabled()
     for event in candidates:
         next_after = int(event["position"])
+        if event["kind"] == "status" and not status_on:
+            continue
         artifact = access.artifact(event["artifact_id"])
         if artifact is None:
             continue

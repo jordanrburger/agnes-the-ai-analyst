@@ -3882,6 +3882,65 @@ FIELDS: dict[str, _Field] = {
         "each closed block once. Turn off only if answers display "
         "oddly. On by default.",
     },
+    "features.brain_score": {
+        "label": "Brain Score",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "control": "toggle",
+        "help": "Lets admins write question sets and the answers expected from each persona. Stored sets are kept when it is off. On by default.",
+    },
+    "brain_score.weights.trusted": {
+        "label": "Points for a right answer by a trusted path",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "Share of a question's points an answer earns when a trusted path gave it. Between 0 and 1.",
+    },
+    "brain_score.weights.sourced": {
+        "label": "Points for a right answer by a cited source",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "Share of a question's points an answer earns when a source the assistant cites but does not trust yet gave it. Between 0 and 1.",
+    },
+    "brain_score.weights.improvised": {
+        "label": "Points for a right answer from nothing stored",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "Share of a question's points an answer earns when it rests on nothing stored. Between 0 and 1.",
+    },
+    "brain_score.weights.wrong": {
+        "label": "Points for a wrong answer",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "Share of a question's points a wrong answer earns. Between 0 and 1.",
+    },
+    "brain_score.default_budget_usd": {
+        "label": "Run budget",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "How much one Brain Score run may spend by default. Between 0 and 1000.",
+    },
+    "brain_score.parallel_attempts": {
+        "label": "People asked at once",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "help": "How many personas Brain Score asks at the same time. Between 1 and 4.",
+    },
+    "brain_score.attempt_timeout_s": {
+        "label": "Time limit per question",
+        "area": "knowledge",
+        "group": "Brain Score",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long one question may take before it is given up. Between 60 and 3600.",
+    },
     "features.adoption_usage_export": {
         "label": "Usage export",
         "area": "server",
@@ -3953,15 +4012,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows Report a problem in the menus, along with the My reports "
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
-    },
-    "features.semantic_source_vault_token_enabled": {
-        "label": "Store semantic source git tokens in the vault",
-        "area": "knowledge",
-        "group": "Semantic layer",
-        "tier": "advanced",
-        "help": "Lets admins paste the access token of a private-repository semantic source on the source "
-        "instead of naming a server environment variable. On by default.",
-        "control": "toggle",
     },
     "features.data_app_autoscaling_enabled": {
         "label": "Autoscale hosted app backends",
@@ -5271,15 +5321,6 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
-    "features.memory_defined_term_guard": {
-        "label": "Keep changes to agreed definitions out of automatic approval",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
-        "and is offered to the metric's owner as a suggested change. On by default.",
-        "control": "toggle",
-    },
     "features.brain_fast_path": {
         "label": "Fast path for corrections",
         "area": "knowledge",
@@ -5467,22 +5508,13 @@ FIELDS: dict[str, _Field] = {
         "next group sync. Off: a group appears when its first member is synced.",
         "control": "toggle",
     },
-    "features.agent_builder_retired": {
-        "label": "Retire the agent builder",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "+ on the Agents page creates an agent that asks for its job and names itself after it; the agent "
-        "panel sets it up and the rest is changed by asking it in its chat; the agent builder is gone. Off by default.",
-        "control": "toggle",
-    },
     "features.simple_agents_list": {
         "label": "Simple agents list",
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
         "help": "The Agents page lists Agnes first with her own conversation, then your agents by recent activity, "
-        "with a mark only when one needs you. Rename and delete are in each row's menu. Off by default.",
+        "with a mark only when one needs you. Rename and delete are in each row's menu. On by default.",
         "control": "toggle",
     },
     "features.quick_search": {
@@ -5558,7 +5590,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person can ask an agent in a live chat to create a new agent for them, and it is created at once "
         "without an approval card, or create and edit agents from Claude and the CLI. The new agent never gets "
-        "more access than the person has. Off by default.",
+        "more access than the person has. On by default.",
         "control": "toggle",
     },
     "features.chat_artifact_sharing": {
@@ -5781,6 +5813,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Which AI tier reviews uploads. Haiku is cheapest and fastest. Sonnet "
         "and Opus catch subtler problems at higher cost per upload.",
+    },
+    "guardrails.review_max_bytes": {
+        "label": "Upload review size",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "bytes",
+        "control": "number",
+        "help": "How much of an upload the AI check reads. A larger upload waits for an admin. "
+        "Default 256 KiB, up to 1968000 bytes. A larger size costs more per check.",
     },
     "guardrails.blocked_quota_per_day": {
         "label": "Blocked uploads per person per day",
@@ -6819,6 +6861,15 @@ FIELDS: dict[str, _Field] = {
         "and remains editable. An optional webhook notifies downstream processes when it becomes Final.",
         "control": "toggle",
     },
+    "features.artifact_status": {
+        "label": "Draft/Final status and valid-until dates",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Authors mark artifacts Draft or Final and set a valid-until date with reminders. Off: no status or "
+        "valid-until appears anywhere and stored values return when it is turned back on.",
+        "control": "toggle",
+    },
     "features.artifact_reader_version": {
         "label": "Keep readers on the last approved version",
         "area": "integrations",
@@ -7173,14 +7224,14 @@ FIELDS: dict[str, _Field] = {
         "instead of its owner's.",
         "control": "toggle",
     },
-    "features.account_email_change_and_merge": {
-        "label": "Change account emails and merge duplicate accounts",
+    "features.sso_email_follow": {
+        "label": "Follow the email the identity provider asserts",
         "area": "access",
         "group": "Sign-in",
         "tier": "advanced",
-        "help": "An admin can change an account's email and merge a duplicate account into the original, and an "
-        "account linked through the External SSO Sign-in takes the new email its identity provider asserts when "
-        "that is safe. Postgres only.",
+        "help": "An account linked through the External SSO Sign-in takes the new email its identity provider "
+        "asserts when that is safe. Turn off to keep every account's email as it is; admins can still change an "
+        "email or merge accounts by hand. Postgres only.",
         "control": "toggle",
     },
     "features.data_app_screenshots": {
@@ -7300,15 +7351,6 @@ FIELDS: dict[str, _Field] = {
         "help": "New chats begin with a short summary of the person's tables, so answers come faster.",
         "control": "toggle",
         "essential": 10,
-    },
-    "features.chat_user_memory": {
-        "label": "Remember each person's preferences",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "basic",
-        "help": "Chat keeps notes about a person and uses them next time. Each person can undo a note or turn it off.",
-        "control": "toggle",
-        "essential": 9,
     },
     "features.graph_merge_tools": {
         "label": "Knowledge Graph merge tools",
@@ -8094,16 +8136,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Agnes follows the artifacts each person interacts with and records every change, for the person's artifact feed and personal agent. Off by default.",
     },
     "features.chief_of_staff_enabled": {
-        "label": "Give everyone a Chief of Staff",
+        "label": "One agent per person",
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "Every person in the personal agent audience gets one personal agent of their own, lands on it after sign-in and reaches it with agnes ask. It runs on the instance chat model with no per-person budget yet. Off by default.",
+        "help": "Each person's Default agent works for them with their own context, connections and memory; they land on it after sign-in and reach it with agnes ask. It runs on the instance chat model with no per-person budget yet. Off by default.",
     },
     "personal_agent.model": {
         "label": "Personal agent model",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Model every personal agent uses for its background wakes. Chat with the agent uses the instance default model.",
         "control": "model",
@@ -8111,7 +8153,7 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.autonomous_budget_usd": {
         "label": "Personal agent monthly budget",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "unit": "USD",
         "help": "Most one person's personal agent may spend per calendar month on its own wakes. Spend is reserved before each model call.",
@@ -8119,14 +8161,14 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.max_wakes_per_day": {
         "label": "Personal agent wakes per day",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Most wakes one person's personal agent starts in a UTC day, including retries.",
     },
     "personal_agent.batch_window_minutes": {
         "label": "Collect events for",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "unit": "minutes",
         "help": "Changes within this window reach the personal agent together in one wake.",
@@ -8134,35 +8176,35 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.max_model_calls": {
         "label": "Model calls per wake",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Most model calls in one wake.",
     },
     "personal_agent.max_tool_calls": {
         "label": "Tool calls per wake",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Most tool calls in one wake.",
     },
     "personal_agent.max_input_tokens": {
         "label": "Input tokens per call",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Upper bound on one model call's input; a larger request is not sent.",
     },
     "personal_agent.max_output_tokens": {
         "label": "Output tokens per call",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Upper bound on one model call's output.",
     },
     "personal_agent.wake_deadline_seconds": {
         "label": "Wake time limit",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "unit": "seconds",
         "help": "A wake still running after this long stops and leaves its remaining events for later.",
@@ -8170,14 +8212,14 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.instance_concurrency": {
         "label": "Wakes running at once",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Most personal agent wakes running at the same time on this instance.",
     },
     "personal_agent.rules_max_chars": {
         "label": "Standing rules size",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "unit": "characters",
         "help": "Most characters of standing rules one person's personal agent keeps.",
@@ -8185,14 +8227,14 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.default_digest_time": {
         "label": "Default digest time",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Local time, HH:MM, of the daily digest for everyone who has not chosen their own.",
     },
     "personal_agent.default_timezone": {
         "label": "Default digest time zone",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own.",
     },
@@ -8313,21 +8355,21 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
-        "help": "Only members of these groups get a personal artifact agent. Group names, case-insensitive; empty means everyone.",
+        "help": "Only members of these groups get Artifact updates. Group names, case-insensitive; empty means everyone.",
     },
     "personal_agent.exclude_groups": {
         "label": "No personal agent for these groups",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
-        "help": "Members of these groups get no personal artifact agent. Their follows, rules and agent are kept and automation resumes when they are no longer excluded.",
+        "help": "Members of these groups get no Artifact updates. Their follows, rules and agent are kept and automation resumes when they are no longer excluded.",
     },
     "personal_agent.group_precedence": {
         "label": "When a person is in both lists",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "exclude keeps a person in both lists out; include lets membership of an include group win. An empty include list never overrides an exclusion.",
     },
@@ -8336,7 +8378,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "A person talks to an agent in one conversation that keeps its full history, instead of a new chat each time. Off by default.",
+        "help": "A person talks to an agent in one conversation that keeps its full history, instead of a new chat each time. On by default.",
     },
     "features.chat_channels_enabled": {
         "label": "Let a team talk with a shared agent in a channel",
@@ -8518,7 +8560,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "A person's lasting preferences for an agent are recorded when they say them, applied in every run of that agent for them, and shown and edited in Agnes. Personal artifact agent rules become standing instructions. Off by default.",
+        "help": "A person's lasting preferences for an agent are recorded when they say them, applied in every run of that agent for them, and shown and edited in Agnes. Artifact updates rules become standing instructions. Off by default.",
     },
     "standing_instructions.max_count": {
         "label": "Standing instructions per person and agent",
@@ -8544,9 +8586,9 @@ FIELDS: dict[str, _Field] = {
     "features.personal_agent_digest_enabled": {
         "label": "Send the daily personal agent digest",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
-        "help": "Once a day, at each person's digest time, their personal agent sends one summary of what it parked and what it judged unimportant. Applies only while the personal artifact agent is on.",
+        "help": "Once a day, at each person's digest time, their personal agent sends one summary of what it parked and what it judged unimportant. Applies only while Artifact updates is on.",
     },
     "features.watch_channel_edit": {
         "label": "Let people edit their watch channels",
@@ -8716,6 +8758,29 @@ FIELDS: dict[str, _Field] = {
             "team": ["One team, group or project", ""],
         },
     },
+    "corporate_memory_v2.autopilot_reach": {
+        "label": "Who Brain autopilot knowledge reaches",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Under Brain autopilot. Everyone: company knowledge reaches everyone, and the autopilot may widen knowledge "
+        "kept for a group, except knowledge in a sensitive domain, holding a secret or from a private conversation. "
+        "Run the reach widening once to widen what is already kept for a group.",
+        "control": "radio",
+        "option_labels": {
+            "groups": ["The groups it was kept for", "Widening it to everyone waits for a person"],
+            "everyone": ["Everyone", "Except sensitive domains and secrets"],
+        },
+    },
+    "corporate_memory_v2.sensitive_domains": {
+        "label": "Sensitive domains",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Memory domains whose knowledge stays with its group when Brain autopilot knowledge reaches "
+        "everyone, for example HR or Legal. Name each by its id, slug or name.",
+        "control": "chips",
+    },
     "corporate_memory_v2.trust_upstream_approval": {
         "label": "Trust notes Kai already approved",
         "area": "knowledge",
@@ -8725,15 +8790,6 @@ FIELDS: dict[str, _Field] = {
         "once its memory check passes.",
         "control": "toggle",
     },
-    "corporate_memory_v2.check_early_stop": {
-        "label": "Stop memory checks that cannot succeed",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "End a memory check as soon as the proposal can no longer be verified, instead of paying for every "
-        "remaining attempt. The proposal ends as unverified with the reason no lift.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.settle_unproven": {
         "label": "Settle proposals checks show no gain for",
         "area": "knowledge",
@@ -8741,15 +8797,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Under automatic approval, close a new item the assistant already answers right without, and draft "
         "checks again once when they fail with and without it.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.proposal_merge": {
-        "label": "Merge related memory proposals",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
-        "task, and let reviewers merge two waiting proposals of one domain.",
         "control": "toggle",
     },
     "corporate_memory_v2.question_domain_coverage": {
@@ -8974,8 +9021,8 @@ for _category, _label in _CHAT_ADMIN_CATEGORY_LABELS.items():
         "area": "chat",
         "group": _CHAT_ADMIN_GROUP,
         "tier": "advanced",
-        "help": "What the chat does when it wants to make this kind of change. Content the chat read from an "
-        "untrusted source turns Run at once into Ask the person.",
+        "help": "What the chat does when it wants to make this kind of change. With Check content from untrusted "
+        "sources on, content the chat read from an untrusted source turns Run at once into Ask the person.",
         "control": "radio",
         "option_labels": _CHAT_ADMIN_POLICY_LABELS,
     }
@@ -8998,6 +9045,16 @@ _CHAT_ADMIN_TRUST_FIELDS: dict[str, tuple[str, str]] = {
         "Trusted web addresses",
         "Address prefixes, such as https://docs.example.com/, whose pages the chat trusts.",
     ),
+}
+FIELDS["chat_admin_trust.enabled"] = {
+    "label": "Check content from untrusted sources",
+    "area": "chat",
+    "group": _CHAT_ADMIN_GROUP,
+    "tier": "advanced",
+    "help": "When the chat reads an untrusted source, such as a web page or mail from another domain, a banner "
+    "says so and changes that would run at once wait for the person until they check the content. "
+    "The trusted sources below apply only while this is on.",
+    "control": "toggle",
 }
 for _key, (_label, _help) in _CHAT_ADMIN_TRUST_FIELDS.items():
     FIELDS[f"chat_admin_trust.{_key}"] = {

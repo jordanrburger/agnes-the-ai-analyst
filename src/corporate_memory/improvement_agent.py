@@ -8,6 +8,7 @@ from typing import Any
 
 from app.worker.kinds_session_data_requests import FILED_OUTCOMES, file_found_report
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
+from src.observability.brain_step import Step, brain_step
 from src.anonymization import redact_contact_details
 from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.autopilot import APPROVED, REJECTED, Judging, autopilot_on, settle_quietly
@@ -82,12 +83,12 @@ from src.corporate_memory.proposal_combine import (
     MAX_COMBINE_CANDIDATES,
     combinable,
     judge_combination,
-    merge_enabled,
 )
 from src.corporate_memory.question_join import QuestionGroups, join_question
 from src.corporate_memory.remark_sort import Placement, sort_remark
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
 from src.corporate_memory.review import auto_apply_if_allowed, combine_into
+from src.corporate_memory.reach import sensitive_domain_ids, reaches_everyone, widened_scope_for
 from src.corporate_memory.scope import ALL, MemoryReader
 from src.corporate_memory.source_gaps import (
     DEFINITIONS_UNREADABLE,
@@ -318,6 +319,8 @@ class _Run:
         }
         self.reopened: set[str] = set()
         self.autopilot = autopilot_on()
+        self.reach_everyone = self.autopilot and reaches_everyone()
+        self.sensitive_domains = sensitive_domain_ids() if self.reach_everyone else frozenset()
         self.domains = [] if self.autopilot else _offered_domains()
         self.tables = _table_ids() if self.autopilot else []
         groups = user_groups_repo().list_all()
@@ -616,6 +619,11 @@ class _Run:
             return f"An author in {author.group} would change knowledge everyone receives, so a person decides."
         return ""
 
+    def _reach_scope(self, scope: str, domain_ids: list[str], decision: Decision, signal: dict) -> str:
+        if not self.reach_everyone or _target_kind(signal) != TARGET_KIND_MEMORY:
+            return scope
+        return widened_scope_for(scope, domain_ids, (decision.title, decision.statement), self.sensitive_domains)
+
     def _write(self, decision: Decision, signal: dict, reopen: dict[str, str] | None = None) -> None:
         decision = _report_fallback(decision, signal, self.index)
         defined_terms = self._defined_terms_of(signal)
@@ -627,7 +635,7 @@ class _Run:
             "title": decision.title,
             "statement": decision.statement,
             "entities": _entities(signal),
-            "scope": _proposed_scope(decision, author),
+            "scope": self._reach_scope(_proposed_scope(decision, author), domain_ids, decision, signal),
             "audience_hint": signal.get("audience_hint"),
             "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),
@@ -1051,7 +1059,6 @@ class _Run:
             or signal.get("approved_upstream")
             or self._defined_terms_of(signal)
             or self._author_scope(signal).held_reason
-            or not merge_enabled()
         ):
             return False
         domain_ids = _domain_ids(decision, signal)
@@ -1292,6 +1299,16 @@ class _Run:
                     return
 
 
+def _propose_step(result: dict, *args: Any, **kwargs: Any) -> Step:
+    proposal_ids = [str(i) for i in result.get("proposal_ids") or []]
+    return Step(
+        decision="proposed" if proposal_ids else "none",
+        subject_ids=[str(kwargs.get("thread_id") or ""), *proposal_ids],
+        counts={k: v for k, v in result.items() if k in ("conversations", "signals") and isinstance(v, int)},
+    )
+
+
+@brain_step("propose", _propose_step)
 def improve_conversation(
     extractor,
     *,

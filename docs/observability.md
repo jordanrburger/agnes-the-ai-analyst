@@ -356,8 +356,8 @@ system identities keep their usual scope (principals get 403 on the table).
 Whoever should see usage data still needs the `agnes-usage` grant, which the
 table joins on the first boot that registers it, so for "everyone sees
 everyone's sessions" grant the package to Everyone as well. A query over
-`agnes_sessions_everyone` copies every visible session row
-per request, as an admin's query already does, up to the 1,000,000-row
+`agnes_sessions_everyone` copies the visible session rows its `WHERE` keeps
+through a time range or an `=`/`IN` on a text column, up to the 1,000,000-row
 materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —
@@ -827,7 +827,7 @@ Each row carries the call's **context**
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
 `session_analysis`, `artifacts`, `wallet`, `personal_agent`, `chat_channels`, `agent_review`,
-`issue_triage`, `home`, `voice_summary`, `voice_call`; the vocabulary is `WORKLOADS` in that file),
+`issue_triage`, `home`, `voice_summary`, `voice_call`, `brain_score`; the vocabulary is `WORKLOADS` in that file),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -844,6 +844,14 @@ A call a model route sent to its cascade or to a fallback model carries
 `route_hop` (`cascade` or `fallback`, null otherwise; span attribute
 `agnes.route_hop`). A fallback is its own row beside the call that failed,
 which keeps its `status` and `error_type` (see [Fallback](llm-routing.md#fallback)).
+
+Brain Score runs write the `brain_score` workload with four purposes:
+`derive_checks` (reading an expected answer when a question is saved),
+`answer` (the model turns of a scored chat as the persona),
+`answer_judge` (grading an answer against its expected answer) and
+`diagnosis` (why a miss happened). A run's calls carry its `job_id`, so
+`agnes admin telemetry llm-calls --job-id <id>` shows what one run cost; the
+run's own cost figure sums the same rows.
 
 ### Reading it
 
@@ -1483,7 +1491,7 @@ sample identically — see the table below.
 | `agnes_artifact_preview_outcomes_total` | Counter | `reason` (`new_version`, `backfill`), `outcome` | Per-replica | `sum() by (...)` — additive. |
 | `agnes_artifact_preview_recycles_total` | Counter | `reason` | Per-replica | `sum() by (...)` — additive. |
 | `agnes_artifact_searches_total` | Counter | `mode` (`semantic`, `degraded`), `partial` (`true`, `false`) | Per-replica | `sum() by (...)` — additive. Artifact searches ranked by relevance; the share of `degraded` is the first abort figure of a `better_search` rollout. Shipped to Datadog as `agnes.artifact.searches.count`. |
-| `agnes_artifact_live_phase_seconds` | Histogram | `phase` (`version`, `audience`, `hold`, `manifest`, `viewer_cache`, `entitlement`, `fetch_gate`, `approvals`, `refresh_state`, `frame`) | Per-replica | `sum() by (phase)` — additive. Time each step of answering an artifact's live-data state took, recorded only when the step ran; `manifest` covers `viewer_cache`, `entitlement` and `fetch_gate`, and the steps inside `manifest` also run for the artifact data routes. What runs before `version` (the read-access check, the rate limit and building the live-data service) is not timed as a step: it is the rest of the route's `agnes_http_request_duration_seconds`. Shipped to Datadog as `agnes.artifact.live_phase_seconds.sum` and `.count`, without buckets. |
+| `agnes_artifact_live_phase_seconds` | Histogram | `phase` (`version`, `audience`, `hold`, `manifest`, `viewer_cache`, `entitlement`, `fetch_gate`, `approvals`, `refresh_state`, `frame`; per-reader refresh runs: `refresh_admit`, `refresh_deps`, `refresh_handler_wait`, `refresh_handler`, `refresh_thread_start`, `refresh_setup`, `refresh_lease_wait`, `refresh_prepare`, `refresh_queue_wait`, `refresh_slot_wait`, `refresh_ready`, `refresh_entry_prepare`, `refresh_query`, `refresh_entry_finish`, `refresh_publish`, `refresh_pg_wait`, `refresh_certified`, `refresh_certified_join`, `refresh_fetches`, `refresh_commit`, `refresh_keep`, `refresh_finish`, `refresh_total`) | Per-replica | `sum() by (phase)` — additive for the live-data-state steps only. Time each step of answering an artifact's live-data state took, recorded only when the step ran; `manifest` covers `viewer_cache`, `entitlement` and `fetch_gate`, and the steps inside `manifest` also run for the artifact data routes. What runs before `version` (the read-access check, the rate limit and building the live-data service) is not timed as a step: it is the rest of the route's `agnes_http_request_duration_seconds`. The `refresh_*` labels get one observation per per-reader refresh run when it ends: `refresh_admit` is `refresh_deps` + `refresh_handler_wait` + `refresh_handler`, the per-query labels (`refresh_queue_wait` through `refresh_pg_wait`) observe the run's sum over its queries, which run in parallel and overlap, and `refresh_pg_wait` overlaps every other phase, so the `refresh_*` labels do not add up to `refresh_total`. The per-run record is the `artifact.data.viewer_refresh_timed` audit row ([artifacts](artifacts.md)). Shipped to Datadog as `agnes.artifact.live_phase_seconds.sum` and `.count`, without buckets. |
 | `agnes_search_model_calls_total` | Counter | `endpoint` (`embeddings`, `reranker`), `result` (`ok`, `error`, `timeout`, `paused`) | Per-replica | `sum() by (...)` — additive. Search-time calls to the embedding and re-ranking models, Collections retrieval through the same endpoint included (not indexing, not the admin check); a call cut short by the search deadline counts as `timeout`, an answer the checks reject as `error`; `paused` is a search that skipped the model because it is paused after repeated failures. Shipped as `agnes.search.model_calls.count`. |
 | `agnes_workflow_runs_open` | Gauge | `state` (`queued`, `running`, `waiting_for_approval`, `blocked`, `outcome_unknown`) | **Global.** Live root workflow runs that have not ended, sampled at scrape time from `workflow_runs` (`_WorkflowRunsCollector`). Shipped as `agnes.workflow.runs_open`. | `max() by (state)`; alert on `blocked` or `outcome_unknown` staying above zero. |
 | `agnes_workflow_runs_oldest_open_age_seconds` | Gauge | `state` | **Global.** Age of the oldest open live run in each state, 0 when none: from its creation, and for `blocked` from when it became blocked (`blocked_since`). A blocked run fails after `workflows.blocked_run_max_minutes`, so `blocked` stays under that limit plus about 15 minutes; a run waiting for a person may age for days. Shipped as `agnes.workflow.runs_oldest_open_age_seconds`. | `max() by (state)` |
@@ -1946,6 +1954,15 @@ does.
   event `agnes.feedback` (`agnes.verdict`, `agnes.has_comment`), parented
   under the turn's own span context when it is still the turn the feedback
   is about.
+- **One `agnes.brain.step <step>` span per Brain loop decision** (kind
+  `INTERNAL`, `src/observability/brain_step.py`): `fast_path`, `analyse`,
+  `capture`, `propose`, `judge`, `store` and `page_placement`. It carries
+  `agnes.brain.decision` (the step's outcome, such as `held` or `stored`),
+  `agnes.brain.reason`, `agnes.brain.subject_ids` (the conversation,
+  proposal and item ids, at most 50), the step's counts as `agnes.brain.<name>`,
+  and `agnes.test_run_id` when a Brain Score run is bound. The model calls the
+  step makes open as its children. Labels and ids only, never text; a span
+  that cannot be opened or described never fails the step.
 
 | attribute | on | carries |
 |---|---|---|
@@ -1961,7 +1978,7 @@ does.
 | `agnes.response_truncated` | broker | the usage was recovered from the stream's head/tail edges because the full mirror overflowed — tokens, cost and stop reason are still exact; only the content SUMMARY (never exported unless the policy allows it) was cut |
 | `agnes.prompt_chars`, `agnes.completion_chars` | both | sizes of the exchange, never text |
 | `agnes.cost_usd` | both | the price `src/llm_pricing.py` computed for the call, at the same rates the matching `llm_calls` row was priced at — a collector never has to re-implement the price table |
-| `agnes.kind` | both | `completion` (the broker), `generation` (a server-side call), `turn`, `tool`, or `feedback` |
+| `agnes.kind` | both | `completion` (the broker), `generation` (a server-side call), `turn`, `tool`, `feedback`, or `brain_step` |
 | `agnes.tool_calls` | turn | how many tool calls the turn made, set when the turn span closes |
 
 **Identity minimisation.** `agnes.user_email` is not exported on any span —

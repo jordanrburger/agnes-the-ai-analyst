@@ -580,6 +580,16 @@ auth:
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 #   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
 
+# brain_score:
+#   weights:
+#     trusted: 1.0              # share of a question's points, each 0-1
+#     sourced: 0.75
+#     improvised: 0.5
+#     wrong: 0.0
+#   default_budget_usd: 15.0    # per run, 0-1000
+#   parallel_attempts: 2        # people asked at once, 1-4
+#   attempt_timeout_s: 600      # per question, 60-3600
+
 # company_decisions:
 #   enabled: false
 #   bundle_token_budget: 4000   # tokens, 500-50000; size cap of the decisions file delivered to agents
@@ -627,7 +637,7 @@ auth:
 #                                      # rollup tables are never touched.
 
 # --- Feature flags (optional) ---
-# See docs/feature-flags.md for the full inventory and resolution order.
+# The registry, app/switches.py, lists every switch; docs/feature-flags.md gives the resolution order.
 # features:
 #   stack_auto_membership: false     # Stack membership mode. true (the default since
 #                                    # Wave 0, 2026-08): auto-membership — every granted
@@ -1139,6 +1149,8 @@ ai:
 #   # sonnet — ~$0.015/review, deeper reasoning, fewer false negatives
 #   # opus   — ~$0.075/review, only for high-stakes deployments
 #   review_model: "haiku"
+#
+#   review_max_bytes: 262144   # bytes the LLM review reads, 65536-1968000
 #
 #   # Per-submitter daily cap on inline-blocked uploads. Bounds disk +
 #   # admin-queue spam. Set to 0 to disable. Default 50.

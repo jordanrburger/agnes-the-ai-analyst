@@ -2,7 +2,12 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
 import type { TranscriptItem } from './model'
-import { useDesignerAsks, useWorkflowBridge, withoutPendingClear } from './useWorkflowBridge'
+import {
+  useDesignerAsks,
+  useWorkflowBridge,
+  withoutPendingClear,
+  withPrefill,
+} from './useWorkflowBridge'
 import { WORKING_COPY_WAIT_MS, WorkingCopyMissing } from './workflowPropose'
 
 const call = (id: string, artifact: string, tool = 'mcp__agnes__workflow_update') =>
@@ -235,5 +240,17 @@ describe('withoutPendingClear', () => {
     expect(withoutPendingClear(failed)).toBe(failed)
     const plain = [question]
     expect(withoutPendingClear(plain)).toBe(plain)
+  })
+})
+
+describe('withPrefill', () => {
+  it('fills an empty box with the ask', () => {
+    expect(withPrefill('', 'Add an approval step')).toBe('Add an approval step')
+    expect(withPrefill('  ', 'h')).toBe('h')
+  })
+  it('keeps an unsent draft: a typed letter carries it on, a longer ask goes after it', () => {
+    expect(withPrefill('Rename the second', ' ')).toBe('Rename the second ')
+    expect(withPrefill('Rename the second', 's')).toBe('Rename the seconds')
+    expect(withPrefill('Rename the second', 'Add a step')).toBe('Rename the second\n\nAdd a step')
   })
 })

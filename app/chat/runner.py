@@ -322,6 +322,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "admin_access_picture",
         "admin_artifacts_data_approvals",
         "admin_artifacts_deactivated_owners",
+        "admin_artifacts_inventory",
         "admin_artifacts_overview",
         "admin_artifacts_owned_by",
         "admin_artifacts_usage",
@@ -473,6 +474,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_watch_channel_list",
         "artifact_watch_list",
         "artifact_webhook_list",
+        "brain_score_compare",
+        "brain_score_run_show",
+        "brain_score_sets_list",
         "cant_answer_reports_list",
         "catalog",
         "certified_queries_list",
@@ -996,7 +1000,11 @@ def _vault_extension_config(home: str) -> str | None:
             {
                 "browser": {
                     "launchOptions": {
-                        "args": [f"--disable-extensions-except={target}", f"--load-extension={target}"],
+                        "args": [
+                            f"--disable-extensions-except={target}",
+                            f"--load-extension={target}",
+                            "--hide-crash-restore-bubble",
+                        ],
                         "ignoreDefaultArgs": ["--disable-extensions"],
                     }
                 }

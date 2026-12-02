@@ -12,6 +12,7 @@ OTHER_USER = {"id": "webuser2", "email": "webuser2@test.com", "is_admin": False}
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     app, repo = _make_app(tmp_path, monkeypatch)
+    monkeypatch.setattr("app.chat.agent_conversations.conversations_enabled", lambda: False)
     from src.repositories import agents_repo, users_repo
 
     users_repo().create(id=TEST_USER["id"], email=TEST_USER["email"], name="Owner")

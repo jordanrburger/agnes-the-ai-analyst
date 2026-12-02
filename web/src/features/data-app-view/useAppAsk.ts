@@ -15,6 +15,7 @@ export interface AppAsk {
   setValue: (value: string) => void
   started: boolean
   ask: (text: string) => void
+  askFromCard: (text: string) => void
   openChat: (id: string | null, agentId?: string | null) => void
   agentId: string | null
 }
@@ -87,6 +88,14 @@ export function useAppAsk({ api, brand, viewerEmail, slug, appName, tab }: Optio
     },
     [send, slug],
   )
+  const sendFromCard = session.sendFromCard
+  const askFromCard = useCallback(
+    (text: string) => {
+      const { tab: now, appName: name } = current.current
+      sendFromCard(withAskContext(text, appAskContext(slug, name, now)))
+    },
+    [sendFromCard, slug],
+  )
 
   return {
     session,
@@ -96,6 +105,7 @@ export function useAppAsk({ api, brand, viewerEmail, slug, appName, tab }: Optio
     setValue,
     started: session.state.items.length > 0,
     ask,
+    askFromCard,
     agentId,
     openChat: (id: string | null, agent?: string | null) => {
       setAgentId(id === null ? null : (agent ?? null))

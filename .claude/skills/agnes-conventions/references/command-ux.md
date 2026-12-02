@@ -41,6 +41,8 @@ work — that is worse than not having the flag.
 | `agnes collections document-counts` | The visible Collection inventory, revision checks and prepared file contents live on the server. |
 | `agnes auth token setup-bundle list` | The server tracks which Cowork setup bundles are still exchangeable. Text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes monitoring sets list\|show`, `selection`, `brief`, `evaluation` and `findings list` | indicator sets, personal selection and saved assessments are server app-state, never pulled locally; text output labels `source: server` and JSON labels `origin: server`. |
+| `agnes brain-score sets list\|show` | Brain Score sets live only on the server; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes brain-score runs list\|show`, `agnes brain-score compare` | Brain Score runs, their answers and comparisons live only on the server; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes agent flag list\|show` | Agent flags (findings and actions agents raised for a person) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes memory waiting` | Review assignments (questions asked of you, proposals you may decide, decision requests for your domains) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin user daily-budget show` | One person's daily AI budget, today's extra budget and today's spend are server app-state and in-memory counters, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
@@ -92,6 +94,7 @@ work — that is worse than not having the flag.
 | `agnes chat conversation [show] <agent>` | your one conversation with an agent is per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes wallet discover` | the x402 discovery catalog is mirrored into server app-state on a schedule and searched there, never pulled locally; output names the server searched and the snapshot's refresh time, warns on stderr when the snapshot is stale, and ends with `source: server`. |
 | `agnes admin artifacts deactivated-owners` and `agnes admin artifacts owned-by` | who owns which artifacts, and which owners are deactivated, is server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin artifacts inventory` | every artifact's owner, sharing, reads and versions are server app-state, never pulled locally; text output ends with `source: server`, and `--csv` writes `source: server` to stderr. |
 | `agnes admin service-account show` | a service account, its groups, grants and tokens are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin apps usage` | apps, their usage and the service accounts they run as are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin issue connector list\|show` | Issue Connectors, their settings and health are server app-state, never pulled locally; text output ends with `source: server`. |

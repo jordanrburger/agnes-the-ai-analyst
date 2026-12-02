@@ -61,3 +61,16 @@ def test_ensure_semantic_drafter_user_is_not_an_admin(fresh_db):
     user = ensure_semantic_drafter_user()
     group_names = user_group_members_repo().list_group_names_for_user(user["id"])
     assert "Admin" not in group_names
+
+
+def test_brain_score_runner_is_a_system_identity_outside_everyone(fresh_db):
+    from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL, ensure_brain_score_runner_user
+    from src.repositories import user_group_members_repo
+    from src.service_accounts import SYSTEM_IDENTITY_EMAILS, SYSTEM_IDENTITY_KIND, is_system_identity
+
+    user = ensure_brain_score_runner_user()
+    assert user.get("kind") in (None, SYSTEM_IDENTITY_KIND)
+    assert is_system_identity(user)
+    assert BRAIN_SCORE_RUNNER_USER_EMAIL in SYSTEM_IDENTITY_EMAILS
+    assert "Everyone" not in user_group_members_repo().list_group_names_for_user(user["id"])
+    assert ensure_brain_score_runner_user()["id"] == user["id"]

@@ -1893,9 +1893,9 @@
       "rationale": "The web account menu no longer lists watches; they are reached from Settings \u203a Notifications. The desktop menu keeps its own entry."
     },
     "menu.your_artifact_agent": {
-      "text": "Your artifact agent",
+      "text": "Artifact updates",
       "vars": [],
-      "rationale": "The web account menu no longer lists the artifact agent; it is reached from Settings \u203a Notifications and the command palette. The desktop menu keeps its own entry."
+      "rationale": "The web account menu no longer lists Artifact updates; they are reached from Settings \u203a Notifications and the command palette. The desktop menu keeps its own entry."
     },
     "rail.admin_tag": {
       "text": "Admin",

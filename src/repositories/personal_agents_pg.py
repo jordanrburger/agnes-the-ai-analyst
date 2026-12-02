@@ -57,7 +57,7 @@ _NAME_LIMIT = 200
 def _free_name(name: str, taken: set[str]) -> str:
     index = 1
     while True:
-        suffix = " (Chief of Staff)" if index == 1 else f" (Chief of Staff {index})"
+        suffix = " (moved)" if index == 1 else f" (moved {index})"
         candidate = name[: _NAME_LIMIT - len(suffix)] + suffix
         if candidate not in taken:
             return candidate
@@ -168,6 +168,10 @@ class PersonalAgentsPgRepository:
             .mappings()
             .first()
         )
+        return dict(row) if row else None
+
+    def bound_agent_in(self, conn: Connection, agent_id: str) -> dict[str, Any] | None:
+        row = conn.execute(sa.text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
         return dict(row) if row else None
 
     def get_by_agent(self, agent_id: str) -> dict[str, Any] | None:

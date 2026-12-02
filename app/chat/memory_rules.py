@@ -192,9 +192,10 @@ def delivered_memory_refs(session: Any, *, owner: dict | None = None, selection:
     user_email = getattr(session, "user_email", None)
     if not user_email or not getattr(session, "id", None):
         return []
+    from app.auth.scoring_identity import is_scoring_runner
     from src.corporate_memory.check_sessions import is_check_runner
 
-    if is_check_runner(user_email):
+    if is_check_runner(user_email) or is_scoring_runner(user_email):
         return []
     from app.chat.session_memory import delivered_refs, select_session_memory
     from src.repositories import users_repo
@@ -272,13 +273,14 @@ def record_session_decision_delivery(
         in_file = set(DECISION_ID_IN_TEXT_RE.findall(rendered))
         if not in_file:
             return 0
+        from app.auth.scoring_identity import is_scoring_runner
         from app.auth.system_users import is_check_runner
         from src.company_decisions.delivery import bundle_for
         from src.company_decisions.usage import record_delivered
         from src.repositories import users_repo
         from src.repositories.company_decision_usage_pg import SOURCE_CHAT
 
-        if is_check_runner(session.user_email):
+        if is_check_runner(session.user_email) or is_scoring_runner(session.user_email):
             return 0
         person = owner or users_repo().get_by_email(session.user_email)
         if not person:

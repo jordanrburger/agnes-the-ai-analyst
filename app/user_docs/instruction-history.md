@@ -1,6 +1,6 @@
 ---
 title: Instruction history
-summary: See every earlier version of an agent's instructions and restore one, without losing the version you replace.
+summary: List every earlier version of an agent's instructions and restore one with the CLI, without losing the version you replace.
 section: Building with Agnes
 order: 13
 requires: agent_instruction_history
@@ -12,7 +12,7 @@ Every time an agent's **Instructions** change, {{ brand }} keeps the earlier
 version. Each version is an *Instruction Revision*: the text, when it changed,
 who changed it, and how:
 
-- **Edited**: someone saved new instructions, in the builder, the CLI or the
+- **Edited**: someone saved new instructions, in the agent's chat, the CLI or the
   API.
 - **Restored**: someone brought back an earlier version.
 - **Starting point**: the instructions the agent already had when the history
@@ -23,26 +23,23 @@ never deleted.
 
 ## Seeing the history
 
-Open the agent in the builder at `/agents` and expand **Instruction history**
-under **More settings**. Only the agent's owner sees the section. It shows the
-latest six versions, newest first, with the newest marked **Current**. **View**
-shows a version's full text. List older versions from the CLI (below).
+List the versions from the CLI with `agnes agent revisions` (below). Only the
+agent's owner can see them. They come newest first, and `show` prints a
+version's full text.
 
 If the agent takes its instructions from an artifact or from a file in the
-template repository, the section says so: the versions listed are the
-instructions it keeps as a fallback, not the ones it follows.
+template repository, the versions listed are the instructions it keeps as a
+fallback, not the ones it follows.
 
 ## Restoring a version
 
-Select **Restore** on a version. The agent follows it from the next
-conversation it starts, and a conversation already running keeps what it
-started with. The restore is saved as a new version, so the one you replaced
-stays in the history and you can restore it in turn.
-
-Save or discard unsaved changes in the builder before restoring.
+Restore a version with `agnes agent revisions restore`. The agent follows it
+from the next conversation it starts, and a conversation already running keeps
+what it started with. The restore is saved as a new version, so the one you
+replaced stays in the history and you can restore it in turn.
 
 Only the agent's owner can restore. An agent that follows an artifact or a
-file in the template repository has no **Restore**: restore an earlier version
+file in the template repository cannot be restored: restore an earlier version
 of the artifact, or change the file.
 
 ## From the CLI

@@ -1477,6 +1477,15 @@ def _run_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 
 
+def _artifact_status_delivery_dropped(payload: dict) -> bool:
+    from src.artifacts.lifecycle import STATUS_EVENTS, status_enabled
+
+    kinds = set((payload.get("body") or {}).get("kinds") or [])
+    if not payload.get("expiry") and not STATUS_EVENTS.intersection(kinds):
+        return False
+    return not status_enabled()
+
+
 def _artifact_owner_deactivated(webhook: dict) -> bool:
     from src.artifacts.service import service as artifacts_service
 
@@ -1530,6 +1539,9 @@ def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
 
         if held := delivery_held():
             return held
+    if _artifact_status_delivery_dropped(payload):
+        logger.info("artifact-webhook-deliver %s: Draft/Final status is turned off — dropped", webhook_id)
+        return None
     # An expiry reminder's delivery carries what it was queued for; if the
     # artifact's expiry settings changed since, it is dropped, never sent.
     expiry = payload.get("expiry")
@@ -2543,6 +2555,12 @@ def _run_corporate_memory_checks(payload: dict) -> dict | Deferred:
     return run_corporate_memory_checks(payload)
 
 
+def _run_brain_score(payload: dict, claim: ClaimContext) -> dict:
+    from app.worker.kinds_brain_score import run_brain_score_job
+
+    return run_brain_score_job(payload, claim)
+
+
 def _run_corporate_memory_rechecks(payload: dict) -> dict:
     from app.worker.kinds_memory_rechecks import run_corporate_memory_rechecks
 
@@ -3069,6 +3087,12 @@ def _run_ops_export(payload: dict) -> dict:
         days=int(days) if days else None,
         trigger=str(payload.get("trigger") or "scheduler"),
     )
+
+
+def _run_brain_test_cleanup(payload: dict) -> dict:
+    from app.worker.kinds_brain_test_cleanup import run_brain_test_cleanup
+
+    return run_brain_test_cleanup(payload)
 
 
 def _run_extraction_runs_prune(payload: dict) -> dict:
@@ -4122,6 +4146,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="brain-test-cleanup",
+            handler=_run_brain_test_cleanup,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="jobs-prune",
             handler=_run_jobs_prune,
             lane=LIGHT_LANE,
@@ -4712,6 +4745,17 @@ def register_all_kinds() -> None:
                 lane=AGENT_LANE,
                 lease_seconds=900,
                 retry_in_seconds=600,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="brain-score-run",
+                handler=_run_brain_score,
+                lane=AGENT_LANE,
+                lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+                retry_in_seconds=None,
+                transient_retry_in_seconds=60,
+                takes_claim=True,
             )
         )
     else:

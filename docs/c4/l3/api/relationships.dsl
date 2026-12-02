@@ -660,3 +660,6 @@ apiArtifactsPreparedNumbers -> apiConfig "The switch, the morning window and the
 apiArtifactsReader -> apiArtifactsPreparedNumbers "Hands the reader their prepared numbers, switches them off, renders the trusted consent page and keeps the result of a completed refresh" "in-process"
 apiArtifacts -> apiArtifactsPreparedNumbers "The person's consent from the artifact viewer and their list of reports kept ready" "in-process"
 apiMcpSources -> apiArtifactsPreparedNumbers "Switches prepared numbers off when the person disconnects a source" "in-process"
+apiBrainScore -> appState "Brain Score sets, questions, Expected answers, Personas, runs, attempts and their grades" "SQL"
+apiBrainScore -> wkRuntime "Queues brain-score-run after the admin confirms the price" "job queue"
+apiMcp -> apiBrainScore "brain_score_sets_list, brain_score_run_show and brain_score_compare over loopback with the caller's bearer, for admins" "HTTP"

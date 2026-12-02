@@ -338,9 +338,9 @@ def _require_avatars_enabled() -> None:
 
 
 def _avatar_writer(user: dict[str, Any]) -> str | None:
-    from app.auth.view_as import active_ticket
+    from src.source_access.principal import is_view_as
 
-    return None if active_ticket() is not None else str(user["id"])
+    return None if is_view_as(user) else str(user["id"])
 
 
 def _avatar_for(
@@ -927,10 +927,10 @@ def _validated_agent_name(value: Any) -> str:
 
 
 def _placeholder_name(payload: CreateAgentRequest) -> str:
-    from app.instance_config import get_agent_builder_retired
+    from src.agent_chat_setup import switch as chat_setup
     from src.agent_chat_setup.names import PLACEHOLDER_AGENT_NAME
 
-    if payload.created_via == "agents_plus" and get_agent_builder_retired():
+    if payload.created_via == "agents_plus" and chat_setup.available():
         return PLACEHOLDER_AGENT_NAME
     return ""
 
@@ -1901,10 +1901,10 @@ def agent_avatar_looks(
     (`builtin:<slug>`). The default agent is left out: it draws Agnes's own mark. Answers 404 while the
     avatar switch is off.
     """
-    from app.auth.view_as import active_ticket
+    from src.source_access.principal import is_view_as
 
     _require_avatars_enabled()
-    return looks_payload_for_user(user, write=active_ticket() is None)
+    return looks_payload_for_user(user, write=not is_view_as(user))
 
 
 @router.put(
@@ -2931,7 +2931,7 @@ def refuse_undeletable(row: dict[str, Any]) -> None:
     from src.chief_of_staff.provisioning import UNDELETABLE_CODE, is_chief_of_staff
 
     if is_chief_of_staff(row):
-        raise _err(409, UNDELETABLE_CODE, "your Chief of Staff is your personal agent and cannot be deleted")
+        raise _err(409, UNDELETABLE_CODE, "your own agent cannot be deleted")
     from src.personal_agent.provisioning import is_personal_agent
 
     if is_personal_agent(str(row.get("id") or "")):

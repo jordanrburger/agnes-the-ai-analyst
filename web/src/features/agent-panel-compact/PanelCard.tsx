@@ -8,6 +8,7 @@ export function PanelCard({
   meta,
   actions,
   summary,
+  expanded = false,
   children,
 }: {
   card: CardKey
@@ -15,9 +16,11 @@ export function PanelCard({
   meta?: ReactNode
   actions?: ReactNode
   summary?: ReactNode
+  expanded?: boolean
   children: ReactNode
 }) {
-  const [open, setOpen] = useState(() => cardOpen(card))
+  const [remembered, setOpen] = useState(() => cardOpen(card))
+  const open = remembered || expanded
   return (
     <SectionCard
       id={`agent-panel-${card}`}

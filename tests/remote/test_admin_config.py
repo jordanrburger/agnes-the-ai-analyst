@@ -39,11 +39,6 @@ CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
 EXCLUDED_FROM_SWEEP = {
-    "account_email_change_and_merge": (
-        "gates the POST routes that change an account's email or merge two accounts; they need a super admin "
-        "when super admin mode is on, which the admin persona need not be, and a shared instance has no "
-        "account the sweep may rename or merge"
-    ),
     "unit_groups": (
         "its routes are admin-only and sit behind the people and directory switches too, which the sweep's personas "
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
@@ -65,6 +60,7 @@ EXCLUDED_FROM_SWEEP = {
     "chat_admin_policy_audit_trail": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_deletes_and_purges": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_other_admin": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_outside_content": "only changes whether an admin's own web chat records what it read from outside and holds its admin changes; the personas hold person tokens and run no chat, so there is nothing to probe; covered by tests/db_pg/test_chat_admin_change_service_pg.py",
     "session_sensitivity_http_gzip": (
         "gates no page or route, only how the rating job encodes its request to an HTTP provider; covered by "
         "tests/session_sensitivity/test_http_provider.py and tests/session_analysis/test_sensitivity.py"
@@ -110,7 +106,6 @@ EXCLUDED_FROM_SWEEP = {
     "standing_instructions": "a personal-agent turn while it is on copies legacy rules into standing instructions",
     "corporate_memory_v2": "a scheduler reconciliation while it is on registers the memory jobs",
     "artifact_comment_emails": "while on, queued reply emails go out and mention emails follow the none preference",
-    "agent_conversations": "a scheduled agent run while it is on creates its owner's main conversation",
     "agent_artifact_reach": "widens what every running agent may read and comment on, an authority surface",
     "plugins_destination": "a guardrail approval finishing while it is on installs the entity into its author's stack",
     "voice_calls": "with voice credentials configured, a call while it is on is admitted and billed",
@@ -315,6 +310,10 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "brain_score": SweptFlag(
+        ("features", "brain_score"),
+        (StatusProbe("admin", "/api/admin/brain-score/sets", (404,), (200,), off_code="brain_score_disabled"),),
+    ),
     "google_chat_notifications": SweptFlag(
         ("google_chat", "enabled"),
         (StatusProbe("admin", "/api/admin/google-chat", (404,), (200,), off_code="google_chat_disabled"),),
@@ -347,7 +346,7 @@ SWEEP: dict[str, SweptFlag] = {
         surface_needs_on=("agent_profiles",),
     ),
     "agent_run_cancel": SweptFlag(("features", "agent_run_cancel")),
-    "agent_topics": SweptFlag(("features", "agent_topics_enabled"), inert_while_off=("agent_conversations",)),
+    "agent_topics": SweptFlag(("features", "agent_topics_enabled")),
     "agent_workflows": SweptFlag(
         ("features", "agent_workflows"),
         (StatusProbe("analyst_a", "/api/workflows/{slug_prefix}none", (404,), (404,), off_code="feature_disabled"),),
@@ -375,6 +374,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "artifact_data_approvals": SweptFlag(("features", "artifact_data_approvals")),
     "artifact_settings_redesign": SweptFlag(("features", "artifact_settings_redesign")),
+    "artifact_status": SweptFlag(("features", "artifact_status")),
     "artifact_access_request_context": SweptFlag(("features", "artifact_access_request_context")),
     "artifact_quick_share": SweptFlag(("features", "artifact_quick_share")),
     "artifact_knowledge_spaces": SweptFlag(
@@ -427,11 +427,11 @@ SWEEP: dict[str, SweptFlag] = {
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
     "autonomous_agent": SweptFlag(
         ("features", "autonomous_agent_enabled"),
-        inert_while_off=("agent_conversations", "agent_topics", "agent_job_durable_runs"),
+        inert_while_off=("agent_topics", "agent_job_durable_runs"),
     ),
-    "chat_channels": SweptFlag(("features", "chat_channels_enabled"), inert_while_off=("agent_conversations",)),
+    "chat_channels": SweptFlag(("features", "chat_channels_enabled")),
     "channel_shared_context": SweptFlag(
-        ("features", "channel_shared_context_enabled"), inert_while_off=("chat_channels", "agent_conversations")
+        ("features", "channel_shared_context_enabled"), inert_while_off=("chat_channels",)
     ),
     "chat_clear_command": SweptFlag(("features", "chat_clear_command_enabled")),
     "desktop_app_download": SweptFlag(
@@ -545,13 +545,7 @@ SWEEP: dict[str, SweptFlag] = {
     "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_images": SweptFlag(("features", "mcp_passthrough_images")),
     "mcp_skill_read": SweptFlag(("features", "mcp_skill_read")),
-    "memory_check_early_stop": SweptFlag(
-        ("corporate_memory_v2", "check_early_stop"), inert_while_off=("corporate_memory_v2",)
-    ),
     "memory_promotion": SweptFlag(("memory", "promotion_enabled"), inert_while_off=("corporate_memory_v2",)),
-    "memory_defined_term_guard": SweptFlag(
-        ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
-    ),
     "brain_fast_path": SweptFlag(
         ("features", "brain_fast_path"), inert_while_off=("session_analysis", "corporate_memory_v2")
     ),
@@ -602,9 +596,6 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_question_decide": SweptFlag(
         ("corporate_memory_v2", "question_decide"), inert_while_off=("corporate_memory_v2",)
     ),
-    "memory_proposal_merge": SweptFlag(
-        ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
-    ),
     "memory_settle_unproven": SweptFlag(
         ("corporate_memory_v2", "settle_unproven"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -635,7 +626,6 @@ SWEEP: dict[str, SweptFlag] = {
     "chat_views": SweptFlag(("features", "chat_views")),
     "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
-    "agent_builder_retired": SweptFlag(("features", "agent_builder_retired")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (

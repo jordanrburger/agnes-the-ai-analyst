@@ -329,9 +329,7 @@ current: [Admin guide: the directory](/documentation/admin-directory).
 
 A person's address can change (a rename, a move to another identity provider).
 These tools keep their chats, files, tokens and access with them. Both need
-the `account_email_change_and_merge` switch on in **Instance settings** and an
-instance on Postgres; until the switch is on, both answer `404 feature_disabled`.
-Run them from the CLI as an admin.
+an instance on Postgres. Run them from the CLI as an admin.
 
 1. **No account under the new address yet.** Before the person's first
    sign-in under the new address, run
@@ -356,7 +354,10 @@ account's linked sign-in identity, its group-sync links and its SharePoint
 membership snapshot, so the next sign-in links the new one.
 
 With single sign-on, an account follows the address its identity provider
-asserts at sign-in only when nothing is stored under that address yet. When
+asserts at sign-in only when nothing is stored under that address yet and the
+instance offers no Google, Microsoft or Keboola sign-in (those find the
+account by email, so renaming it would split the person in two; the audit log
+then records `other_email_sign_in` and you run `change-email` yourself). When
 chats, uploads, access lists, workflow people or connection owners already
 name it, the account keeps its email and the audit log records
 `sso.identity.email_drift` with `address_has_references`; run `change-email`
@@ -369,6 +370,11 @@ What to know before you run them:
   cannot be reactivated.
 - **Running conversations stop.** A rename or a merge stops the person's
   running conversations; the conversations themselves are kept.
+- **Brain Score people.** Where the duplicate is a person a Brain Score set
+  asks as, the merge takes them out of that set
+  (`brain_score_people_archived`): their expected answers were written for
+  the duplicate's access, so they do not move. Add the original to the set
+  again and write its expected answers.
 - **If moving the files fails.** The rename is saved first and the
   person's folders move right after it. When the move fails, the account
   already has the new address and the unfinished move is recorded: the
@@ -405,7 +411,7 @@ What to know before you run them:
   account's default agent is its personal assistant. When only the duplicate
   has one, it moves to the original whole. When both have one, the
   duplicate's is merged into the original's, and so is an older separate
-  Chief of Staff or artifact assistant still bound to either account: their
+  personal agent or artifact assistant still bound to either account: their
   conversations, notes, schedules and runs, standing instructions, priorities,
   artifact follows and saved credentials move over, their agent keys are
   revoked, their webhooks are turned off, their open tasks that clash are
@@ -769,7 +775,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   (`keboola_crm`, or `keboola_crm_2` when taken), and `agnes admin mcp source
   add --display-name "Keboola CRM"` does the same. The technical name names the
   source's tables and tools and stays as it is when you rename the source
-  under **Advanced settings**. To register one tool
+  under **Advanced settings**, which, while closed, shows the source's
+  transport, endpoint URL or command, and whether it is enabled. To register one tool
   by hand, `agnes admin mcp tool register` takes the tool's argument schema
   with `--input-schema`, as JSON or `@file.json`; without it the tool is
   offered with no arguments. The schema must be a JSON object whose
@@ -837,7 +844,10 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   where you can pick several of each, and by one submitter. The search and
   filters stay in the page address, so a reload or a shared link keeps them.
   Open a submission to read its review findings, override a blocked review,
-  rescan it or download its bundle. Overriding or rescanning an item its
+  rescan it or download its bundle. For a submission held as too large to
+  review in full, raise **Upload review size** in
+  [Instance settings](/admin/server-config) and use **Retry review**.
+  Overriding or rescanning an item its
   owner kept to themselves does not publish it, and a rescan or retry that
   would put a blocked version of such an item back in use is refused:
   override it or ask the owner for a fixed version.
@@ -1853,7 +1863,7 @@ requests cannot start on their machine. With the `quiet_telemetry` switch on
 (the default; [Instance settings](/admin/server-config)), the
 [Telemetry](/admin/telemetry) page shows a **Telemetry gone quiet** section:
 everyone who holds a telemetry token minted before the quiet window, had a
-Claude Code or Codex session uploaded within it and from whom no telemetry
+Claude Code or Codex session that ran within it uploaded and from whom no telemetry
 arrived in it, with when their telemetry last arrived (None retained when none of
 their retained sessions carries telemetry)
 and when their last session was uploaded. Using the CLI alone does not count. The
@@ -2041,10 +2051,35 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   review. **Reading** shows reads, visits and what was never read; visits
   are kept only as long as their retention. **Services** shows the preview
   queue now and **Retry failed previews** (at most 500 at a time, with a
-  reason). You see owners, sizes and counts, never content; a title shows
-  only where Artifact handover would show it, everything else is "Hidden
-  artifact". The same numbers: `agnes admin artifacts overview --section usage`
+  reason). You see owners, sizes and counts, never content; in these tabs a
+  title shows only where Artifact handover would show it, everything else is
+  "Hidden artifact". The same numbers: `agnes admin artifacts overview --section usage`
   and the `admin_artifacts_overview` tool.
+  **Inventory** lists every artifact on the instance, trashed and importing
+  ones included, with its title, owner, sharing, status, newest version,
+  opens and readers in the window, and last activity, so you can find what
+  nobody uses or what is shared too widely. Admins see every title here,
+  also from the CLI or an agent and with super admin mode on, and never the
+  content. The one exception is Brain pages: a Brain page you cannot read
+  shows as "Hidden artifact". Search by title, owner, email or artifact id; the Filter menu
+  narrows by sharing, guests, status, kind, owner, live data, opens, how
+  long nothing happened and how long the artifact has been here (an
+  imported artifact is new here even when its source is old); the Display
+  menu orders the list. Sharing names the widest way an artifact is shared
+  now (Public link, Everyone, Groups, Named people, else Private); ended
+  links, grants and guests do not count, a public link of an artifact in
+  Trash or while external access is off does not count, and a Brain page
+  takes its reach from its Brain. **Opens** count reads in the window,
+  one reader once per 15 minutes, and everyone without a sign-in on a public
+  link counts as one reader; "Not recorded" means the artifact's opens are
+  not being recorded (open counts are off and readership is off for it), so
+  0 never proves nobody read it. Under the list you see since when reads are
+  kept. **Download CSV** gets every matching artifact with the same filters,
+  at most 50,000 at a time, all from one moment. **Load more** continues
+  after the last row you have, so an artifact whose activity changed while
+  you paged can move. Filter by owner with a user id or an exact email. The
+  same list:
+  `agnes admin artifacts inventory` and the `admin_artifacts_inventory` tool.
 - [Data approvals](/admin/artifact-data-approvals): shown where **Live data
   decided per person** is on. Everyone an admin allowed to see the live data of
   one artifact although its service account may not serve them: the person, the

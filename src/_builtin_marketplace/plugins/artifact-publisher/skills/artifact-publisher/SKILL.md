@@ -730,6 +730,12 @@ name people only if the user asked for it.
   `artifact_settings(id, status="final", expires_at="2026-12-31", expiry_reminder_days=7)`.
   Reopening clears the date. Only the owner or an admin may pick an agent
   to receive the reminder (`expiry_reminder_agent_id`).
+- **Instances without Draft/Final.** Status, the validity date and reminders
+  exist only when the instance uses them. Otherwise `status` and
+  `expires_at` read `null` (a trashed artifact still says `trashed`), nothing
+  is frozen, and setting any of them answers `409 artifact_status_disabled`
+  with nothing saved: leave those fields out and tell the user the instance
+  does not use Draft/Final.
 - **Presentation.** Mark each slide with `<section class="slide">` (or a
   `data-slide` attribute), at least two, never nested. A new artifact built
   that way opens as a presentation; for an existing one set
@@ -825,6 +831,7 @@ the screenshots and read the findings.
 | `404 artifact_not_found` / `not_found` | You cannot open it. For a public link, read it through the reader host (`references/reader-host.md`); otherwise ask the owner to share it with the user. |
 | `403 insufficient_level` | Publishing: post a document comment instead. Commenting: ask the owner for the Commenter role. |
 | `409 finalized` | Tell the user it is final; an Editor may reopen it on request. |
+| `409 artifact_status_disabled` | The instance does not use Draft/Final or valid-until dates. Drop `status`, `expires_at` and the reminder fields (and a `draft`/`final` filter or a `final`/`expiry` webhook or watch event) and retry; tell the user. |
 | `409 retention_full` | Document: ask first, delete enough old versions to fall below the limit, or ask an admin to raise it in Server config. Page: ask an admin to raise it in Server config. |
 | `413 too_large` | Load libraries from `/_static/` instead of inlining them; shrink embedded images; or ask an admin to raise `artifacts.limits.max_html_bytes` in Server config. |
 | `422 invalid_queries` | Fix the queries named in the findings (`artifact-live-data`). |

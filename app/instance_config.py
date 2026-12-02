@@ -1330,12 +1330,6 @@ def get_artifact_viewer_enabled() -> bool:
     return bool(switch_value("artifact_viewer"))
 
 
-def get_semantic_source_vault_token_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("semantic_source_vault_token"))
-
-
 def get_data_app_alert_cooldown_minutes() -> int:
     raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60
@@ -1379,14 +1373,6 @@ def get_agent_first_prompts_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("agent_first_prompts"))
-
-
-def get_agent_builder_retired() -> bool:
-    from app.switches import switch_value
-
-    from src.agent_chat_setup.switch import available
-
-    return bool(switch_value("agent_builder_retired")) and available()
 
 
 def get_simple_agents_list_enabled() -> bool:
@@ -3043,6 +3029,13 @@ def get_guardrails_review_model() -> str:
     return resolve_model_tier(raw)
 
 
+GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS = (256 * 1024, 64 * 1024, 1_968_000)
+
+
+def get_guardrails_review_max_bytes() -> int:
+    return _strict_bounded_int("guardrails", "review_max_bytes", GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS)
+
+
 def get_mcp_source_url_strict() -> bool:
     """Whether an MCP source's ``url`` must be https to a public address.
 
@@ -3107,12 +3100,16 @@ COMPANY_DECISIONS_BOUNDS: dict[str, tuple[int, int, int]] = {
 }
 
 
-def _company_decisions_int(key: str) -> int:
-    default, lo, hi = COMPANY_DECISIONS_BOUNDS[key]
-    raw = get_value("company_decisions", key, default=default)
+def _strict_bounded_int(section: str, key: str, bounds: tuple[int, int, int]) -> int:
+    default, lo, hi = bounds
+    raw = get_value(section, key, default=default)
     if not isinstance(raw, int) or isinstance(raw, bool):
         return default
     return max(lo, min(hi, raw))
+
+
+def _company_decisions_int(key: str) -> int:
+    return _strict_bounded_int("company_decisions", key, COMPANY_DECISIONS_BOUNDS[key])
 
 
 def get_company_decisions_request_file_per_minute() -> int:
@@ -3180,9 +3177,7 @@ def get_guardrails_stuck_review_grace_seconds() -> int:
     write, the row would otherwise sit at pending_llm forever — admin
     queue surfaces it indefinitely; submitter never gets a verdict.
 
-    Default 1800s (30 min) comfortably exceeds the Sonnet/Opus p99
-    wall time for the configured ``MAX_REVIEW_BYTES`` payload. Set to
-    0 to disable the reaper entirely.
+    Default 1800s (30 min). Set to 0 to disable the reaper entirely.
     """
     val = get_value("guardrails", "stuck_review_grace_seconds", default=1800)
     try:
@@ -4639,6 +4634,50 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
     if math.isnan(value) or math.isinf(value):
         return default
     return min(max(value, lo), hi)
+
+
+BRAIN_SCORE_BUDGET_BOUNDS = (15.0, 0.0, 1000.0)
+BRAIN_SCORE_PARALLEL_BOUNDS = (2, 1, 4)
+BRAIN_SCORE_TIMEOUT_BOUNDS = (600, 60, 3600)
+BRAIN_SCORE_WEIGHT_DEFAULTS: dict[str, float] = {"trusted": 1.0, "sourced": 0.75, "improvised": 0.5, "wrong": 0.0}
+
+
+@dataclass(frozen=True)
+class BrainScoreSettings:
+    weights: dict[str, float]
+    default_budget_usd: float
+    parallel_attempts: int
+    attempt_timeout_s: int
+
+
+def get_brain_score_settings() -> BrainScoreSettings:
+    raw_weights = get_value("brain_score", "weights", default=None)
+    source = raw_weights if isinstance(raw_weights, dict) else {}
+    weights = {
+        key: _clamped_float(source.get(key, default), default=default, lo=0.0, hi=1.0)
+        for key, default in BRAIN_SCORE_WEIGHT_DEFAULTS.items()
+    }
+    budget, budget_lo, budget_hi = BRAIN_SCORE_BUDGET_BOUNDS
+    parallel, parallel_lo, parallel_hi = BRAIN_SCORE_PARALLEL_BOUNDS
+    timeout, timeout_lo, timeout_hi = BRAIN_SCORE_TIMEOUT_BOUNDS
+    return BrainScoreSettings(
+        weights=weights,
+        default_budget_usd=_clamped_float(
+            get_value("brain_score", "default_budget_usd", default=budget), default=budget, lo=budget_lo, hi=budget_hi
+        ),
+        parallel_attempts=clamped_int(
+            get_value("brain_score", "parallel_attempts", default=parallel),
+            default=parallel,
+            lo=parallel_lo,
+            hi=parallel_hi,
+        ),
+        attempt_timeout_s=clamped_int(
+            get_value("brain_score", "attempt_timeout_s", default=timeout),
+            default=timeout,
+            lo=timeout_lo,
+            hi=timeout_hi,
+        ),
+    )
 
 
 def memory_fast_path_catch_target() -> float:

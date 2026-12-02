@@ -269,6 +269,10 @@ def check_events(events: Any, *, manages: bool = False) -> list[str]:
     (``None`` means the default, new versions)."""
     if events is None:
         return list(DEFAULT_WATCH_EVENTS)
+    from src.artifacts.lifecycle import refuse_status_events
+
+    if isinstance(events, list) and all(e in WATCH_EVENTS for e in events):
+        refuse_status_events(events)
     allowed = allowed_events(manages)
     if not isinstance(events, list) or not events or any(e not in allowed for e in events):
         raise InvalidContent(
@@ -731,6 +735,10 @@ def fan_out(artifact: dict, kind: str, *, repo: Any = None, comment_author: str 
     Editors and the thread's author (``comment_author``)."""
     repo = repo if repo is not None else _repo()
     if kind in MANAGER_WATCH_EVENTS and not manager_events_enabled():
+        return
+    from src.artifacts.lifecycle import STATUS_EVENTS, status_enabled
+
+    if kind in STATUS_EVENTS and not status_enabled():
         return
     try:
         watches = [

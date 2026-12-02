@@ -53,6 +53,55 @@ export interface FrameLocation {
   title: string | null
   period: string | null
   company: string | null
+  params: Record<string, string> | null
+}
+
+export const AGNES_SEARCH_KEYS: ReadonlySet<string> = new Set([
+  'tab',
+  'chat',
+  'settings',
+  'ops',
+  'ask',
+  'flag',
+])
+const PASS_KEY = /^[a-z][a-z0-9_]{0,31}$/
+const PASS_VALUE = /^[A-Za-z0-9 ._:+-]{1,128}$/
+export const PASS_MAX = 5
+
+export function passParams(raw: Record<string, unknown>): Record<string, string> | undefined {
+  const entries = Object.entries(raw).filter(
+    ([key, value]) =>
+      !AGNES_SEARCH_KEYS.has(key) &&
+      PASS_KEY.test(key) &&
+      typeof value === 'string' &&
+      PASS_VALUE.test(value),
+  ) as [string, string][]
+  return entries.length ? Object.fromEntries(entries.slice(0, PASS_MAX)) : undefined
+}
+
+export function passKey(pass: Record<string, string> | undefined | null): string {
+  if (!pass) return ''
+  return new URLSearchParams(Object.entries(pass).sort(([a], [b]) => a.localeCompare(b))).toString()
+}
+
+export function agnesSearch<T extends Record<string, unknown>>(search: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(search).filter(([key]) => AGNES_SEARCH_KEYS.has(key)),
+  ) as Partial<T>
+}
+
+export function withPass(path: string, pass: Record<string, string> | undefined): string {
+  if (!pass) return path
+  const hashAt = path.indexOf('#')
+  const hash = hashAt >= 0 ? path.slice(hashAt) : ''
+  const bare = hashAt >= 0 ? path.slice(0, hashAt) : path
+  const queryAt = bare.indexOf('?')
+  const existing = new URLSearchParams(queryAt >= 0 ? bare.slice(queryAt + 1) : '')
+  const extra = new URLSearchParams(Object.entries(pass).filter(([key]) => !existing.has(key)))
+  const text = extra.toString()
+  if (!text) return path
+  const separator = queryAt < 0 ? '?' : /[?&]$/.test(bare) ? '' : '&'
+  return `${bare}${separator}${text}${hash}`
 }
 
 function locationText(value: unknown): string | null {
@@ -71,6 +120,12 @@ export function locationFromFrame(data: unknown): FrameLocation | null {
     title: locationText(message.title),
     period: locationText(message.period),
     company: locationText(message.company),
+    params:
+      typeof message.params === 'object' &&
+      message.params !== null &&
+      !Array.isArray(message.params)
+        ? (passParams(message.params as Record<string, unknown>) ?? {})
+        : null,
   }
 }
 

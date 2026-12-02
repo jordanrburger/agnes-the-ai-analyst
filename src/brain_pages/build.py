@@ -337,14 +337,14 @@ class PageBuilder:
                 refs[str(item["id"])] = ref
         plain = {ref: titles.get((f"{ref[0]}{SEP}{tag}", ref[1])) or humanize(ref[1]) for ref in refs.values()}
         named = Counter(plain.values())
-        labels: dict[tuple[str, str], str] = {}
-        for ref, title in plain.items():
-            area = str((self.areas.get(f"{ref[0]}{SEP}{tag}") or {}).get("title") or humanize(ref[0]))
-            labels[ref] = title if named[title] == 1 else f"{title} ({area})"
+        areas = {
+            ref: str((self.areas.get(f"{ref[0]}{SEP}{tag}") or {}).get("title") or humanize(ref[0])) for ref in plain
+        }
+        labels = {ref: title if named[title] == 1 else f"{title} ({areas[ref]})" for ref, title in plain.items()}
         clashing = Counter(labels.values())
-        for ref, label in labels.items():
+        for ref, label in list(labels.items()):
             if clashing[label] > 1:
-                labels[ref] = f"{label[:-1]}, {humanize(ref[1])})" if label.endswith(")") else label
+                labels[ref] = f"{plain[ref]} ({areas[ref]}, {ref[0]}/{ref[1]})"
         return {item_id: labels[ref] for item_id, ref in refs.items()}
 
     def _pages(self) -> list[Page]:

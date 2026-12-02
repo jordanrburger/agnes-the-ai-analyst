@@ -141,7 +141,7 @@ def _gate_wallet() -> bool:
     return bool(switch_value("wallet"))
 
 
-def _gate_chat_user_memory() -> bool:
+def _gate_user_memory() -> bool:
     from app.chat.user_memory import chat_user_memory_available
 
     return chat_user_memory_available()
@@ -261,6 +261,16 @@ def _gate_knowledge() -> bool:
     from app.instance_config import get_knowledge_enabled
 
     return bool(get_knowledge_enabled())
+
+
+def _gate_brain_score() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("brain_score"))
+
+
+def _gate_brain_score_pages() -> bool:
+    return _gate_knowledge() and _gate_brain_score()
 
 
 def _gate_knowledge_repository_sharing() -> bool:
@@ -508,7 +518,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "wallet": _gate_wallet,
     "channel_shared_context": _gate_channel_shared_context,
     "collaborative_sessions": _gate_collaborative_sessions,
-    "chat_user_memory": _gate_chat_user_memory,
+    "user_memory": _gate_user_memory,
     "chat_data_overview": _gate_chat_data_overview,
     "agent_conversations": _gate_agent_conversations,
     "agent_topics": _gate_agent_topics,
@@ -536,6 +546,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "directory": _gate_directory,
     "ops_export": _gate_ops_export,
     "knowledge": _gate_knowledge,
+    "brain_score": _gate_brain_score,
+    "brain_score_pages": _gate_brain_score_pages,
     "knowledge_repository": _gate_knowledge_repository,
     "knowledge_repository_sharing": _gate_knowledge_repository_sharing,
     "scout_runtime": _gate_scout_runtime,
@@ -656,6 +668,7 @@ GATED_PATHS: dict[str, str] = {
     "/artifacts": "artifacts",
     "/decisions": "company_decisions",
     "/knowledge": "knowledge",
+    "/knowledge/score": "brain_score_pages",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
     "/me/issues?scope=shared": "issue_reports",

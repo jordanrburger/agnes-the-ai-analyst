@@ -3,12 +3,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
-import { AppLink, SidePanel } from '../../patterns'
+import { SidePanel } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import { adminAgentsApi } from '../admin-agents/api'
-import { templatePageHref } from '../agents-list/templateModel'
 import { SHARE_QUERY_KEY, useAgentInventory } from './api'
 import { MemberNames } from './Members'
 import {
@@ -233,10 +232,7 @@ export function TemplateRequestCard({
       {request.resource_description ? (
         <p className="agents-template-request__lead">{request.resource_description}</p>
       ) : null}
-      <p className="agents-template-request__meta">
-        {age ? `Asked ${age} · ` : ''}
-        <AppLink href={templatePageHref(request.resource_id)}>Open the template</AppLink>
-      </p>
+      {age ? <p className="agents-template-request__meta">{`Asked ${age}`}</p> : null}
       <TemplateRequestActions api={api} request={request} onDecided={onDecided} />
     </div>
   )
@@ -320,9 +316,6 @@ export function TemplateRequestReview({
             <dt>What they get</dt>
             <dd>{TEMPLATE_GETS}</dd>
           </dl>
-          <p className="agents-template-request__meta">
-            <AppLink href={templatePageHref(request.resource_id)}>Open the template</AppLink>
-          </p>
         </div>
       )}
       <DeclineDialog

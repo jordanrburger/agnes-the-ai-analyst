@@ -2483,7 +2483,12 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
     from app.instance_config import (
         AGENT_FINDINGS_FLOAT_BOUNDS,
         AGENT_FINDINGS_INT_BOUNDS,
+        BRAIN_SCORE_BUDGET_BOUNDS,
+        BRAIN_SCORE_PARALLEL_BOUNDS,
+        BRAIN_SCORE_TIMEOUT_BOUNDS,
+        BRAIN_SCORE_WEIGHT_DEFAULTS,
         COMPANY_DECISIONS_BOUNDS,
+        GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS,
         MEMORY_CHECK_BUDGET_BOUNDS,
         MEMORY_CHECK_MARGIN_BOUNDS,
         MEMORY_CHECK_PARALLEL_BOUNDS,
@@ -2513,6 +2518,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
     from src.mcp_tooling import MIN_PASSTHROUGH_MAX_CHARS
 
     rules: dict[tuple[str, ...], _BoundedNumberRule] = {}
+    rules[("guardrails", "review_max_bytes")] = (int, *GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS[1:])
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("auth", "cli_elevation_max_minutes")] = (int, MIN_ELEVATION_MINUTES, MAX_ELEVATION_MINUTES)
     rules[("mcp", "passthrough_max_chars")] = (int, MIN_PASSTHROUGH_MAX_CHARS, None)
@@ -2587,6 +2593,11 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         ("fast_path_catch_target", MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS),
     ):
         rules[("corporate_memory_v2", key)] = (float, flo, fhi)
+    rules[("brain_score", "default_budget_usd")] = (float, BRAIN_SCORE_BUDGET_BOUNDS[1], BRAIN_SCORE_BUDGET_BOUNDS[2])
+    rules[("brain_score", "parallel_attempts")] = (int, BRAIN_SCORE_PARALLEL_BOUNDS[1], BRAIN_SCORE_PARALLEL_BOUNDS[2])
+    rules[("brain_score", "attempt_timeout_s")] = (int, BRAIN_SCORE_TIMEOUT_BOUNDS[1], BRAIN_SCORE_TIMEOUT_BOUNDS[2])
+    for key in BRAIN_SCORE_WEIGHT_DEFAULTS:
+        rules[("brain_score", "weights", key)] = (float, 0.0, 1.0)
     for key in ("max_members", "max_open_threads", "turn_lease_seconds", "message_max_chars", "max_scope_items"):
         rules[("chat_channels", key)] = (int, 1, None)
     for key in ("max_count", "max_chars"):
@@ -5838,6 +5849,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "document_sources",
     "instance",
+    "brain_score",
     "session_telemetry",
     "data_source",
     "email",
@@ -6316,6 +6328,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "collections": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
+    "brain_score": "live",
     "company_decisions": "live",
     "memory": "live",
     "semantic_layer": "live",
@@ -6620,6 +6633,49 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": REVIEWED_MANIFESTS_HELP,
         },
     },
+    "brain_score": {
+        "weights": {
+            "kind": "object",
+            "hint": "Points a Brain Score answer earns, by how it was reached. Each between 0 and 1.",
+            "fields": {
+                "trusted": {
+                    "kind": "float",
+                    "default": 1.0,
+                    "hint": "Points for an answer a trusted path gives, as a share of the question's points. Between 0 and 1. Read on every call.",
+                },
+                "sourced": {
+                    "kind": "float",
+                    "default": 0.75,
+                    "hint": "Points for a right answer found by a source the assistant cites but does not trust yet. Between 0 and 1. Read on every call.",
+                },
+                "improvised": {
+                    "kind": "float",
+                    "default": 0.5,
+                    "hint": "Points for a right answer that rests on nothing stored. Between 0 and 1. Read on every call.",
+                },
+                "wrong": {
+                    "kind": "float",
+                    "default": 0.0,
+                    "hint": "Points for a wrong answer. Between 0 and 1. Read on every call.",
+                },
+            },
+        },
+        "default_budget_usd": {
+            "kind": "float",
+            "default": 15.0,
+            "hint": "How many US dollars one Brain Score run may spend by default. Between 0 and 1000. Read on every call.",
+        },
+        "parallel_attempts": {
+            "kind": "int",
+            "default": 2,
+            "hint": "How many people Brain Score asks at once. Between 1 and 4. Read on every call.",
+        },
+        "attempt_timeout_s": {
+            "kind": "int",
+            "default": 600,
+            "hint": "Seconds one Brain Score question may take before it is given up. Between 60 and 3600. Read on every call.",
+        },
+    },
     "session_telemetry": {
         "required_for_groups": {
             "kind": "array",
@@ -6659,7 +6715,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 24,
             "hint": (
                 "Window (1-720 hours) for quiet telemetry: a person whose telemetry token is older than this, "
-                "who had a Claude Code or Codex session uploaded within it and from whom no "
+                "who had a Claude Code or Codex session that ran within it uploaded and from whom no "
                 "session telemetry arrived within it is listed as gone quiet. Needs the quiet_telemetry switch. "
                 "Read on every call."
             ),
@@ -7654,6 +7710,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "chat_admin_trust": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Check content an admin's own chat reads from outside the trusted sources. On: such content shows a "
+                "banner and holds every admin change that would run at once for the person's approval until they "
+                "choose I have checked the content. Off: the chat admin policy alone decides. Read on every request."
+            ),
+        },
         "trusted_connectors": {
             "kind": "array",
             "item_kind": "string",
@@ -8871,7 +8936,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "claude-haiku-5-5",
             "hint": (
-                "The model every personal artifact agent uses for its background wakes; chat with the agent uses the instance default model. Read on every wake, so a save applies without a restart."
+                "The model Artifact updates uses for its background wakes; chat with the agent uses the instance default model. Read on every wake, so a save applies without a restart."
             ),
         },
         "autonomous_budget_usd": {
@@ -8955,7 +9020,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "item_kind": "string",
             "default": None,
             "hint": (
-                "Group names whose members get the personal artifact agent. Empty means everyone. Names are case-insensitive; a name with no matching group is ignored. Read on every call."
+                "Group names whose members get Artifact updates. Empty means everyone. Names are case-insensitive; a name with no matching group is ignored. Read on every call."
             ),
         },
         "exclude_groups": {
@@ -8963,7 +9028,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "item_kind": "string",
             "default": None,
             "hint": (
-                "Group names whose members do not get the personal artifact agent. Empty means nobody is excluded. Read on every call."
+                "Group names whose members do not get Artifact updates. Empty means nobody is excluded. Read on every call."
             ),
         },
         "group_precedence": {
@@ -9715,7 +9780,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "follows": {
             "kind": "object",
-            "hint": "Artifact follows and the event feed behind the personal artifact agent.",
+            "hint": "Artifact follows and the event feed behind Artifact updates.",
             "fields": {
                 "max_per_user": {
                     "kind": "int",
@@ -11228,6 +11293,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "matches no group makes that knowledge wait for a person. Read at the start of each improvement run."
             ),
         },
+        "autopilot_reach": {
+            "kind": "select",
+            "options": ["groups", "everyone"],
+            "default": "groups",
+            "hint": (
+                "Under Brain autopilot: who company knowledge reaches. groups (default): an item kept for a group "
+                "stays with it, and widening it waits for a person. everyone: new and changed knowledge reaches "
+                "everyone and the autopilot may widen an item kept for a group, except an item in a sensitive_domains domain, "
+                "one holding a secret (which the autopilot rejects) or one from a private conversation. "
+                "POST /api/memory/autopilot/widenings widens the items already kept for a group. Read on every call."
+            ),
+        },
+        "sensitive_domains": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Memory Domains (id, slug or name) whose knowledge keeps its group reach when autopilot_reach is "
+                "everyone, for example HR or Legal. Read on every call."
+            ),
+        },
         "check_daily_budget_usd": {
             "kind": "float",
             "default": 5.0,
@@ -11286,14 +11372,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
-        "check_early_stop": {
-            "kind": "bool",
-            "default": _flag_default("corporate_memory_v2", "check_early_stop", False),
-            "hint": (
-                "Stop a memory check once the proposal can no longer be verified, instead of running every "
-                "remaining attempt and the neighbouring-item checks."
-            ),
-        },
         "settle_unproven": {
             "kind": "bool",
             "default": False,
@@ -11301,14 +11379,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Under approval_policy: auto, settle proposals whose checks show no gain: a new item the "
                 "assistant already answers right without closes as already known, and checks that fail with "
                 "and without it are drafted again once before the proposal waits for a person."
-            ),
-        },
-        "proposal_merge": {
-            "kind": "bool",
-            "default": _flag_default("corporate_memory_v2", "proposal_merge", False),
-            "hint": (
-                "Keep one piece of knowledge in one proposal: combine knowledge about the same task into the "
-                "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
             ),
         },
         "question_domain_coverage": {
@@ -12593,7 +12663,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "inprocess_llm_runtime_enabled", False),
             "hint": (
-                "In-process LLM runtime: the server's own LLM calls under ai: and the personal artifact agent's "
+                "In-process LLM runtime: the server's own LLM calls under ai: and Artifact updates' "
                 "wakes run on one provider-neutral runtime inside Agnes. ON adds the google and openai AI "
                 "providers, Gemini models on vertex and models that are not Claude for the personal agent. OFF "
                 "keeps the existing Anthropic, Vertex and OpenAI-compatible clients and refuses google and "
@@ -12813,7 +12883,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "personal_artifact_agent_enabled", False),
             "hint": (
-                "Personal artifact agent: record artifact changes as events and follow artifacts automatically "
+                "Artifact updates: record artifact changes as events and follow artifacts automatically "
                 "from what a person creates, publishes, comments on, is mentioned in or is shared. OFF records "
                 "nothing and answers 409 personal_artifact_agent_disabled on the follow routes. Turn on only "
                 "once every API process and worker runs a release that carries it."
@@ -12821,21 +12891,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "chief_of_staff_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "chief_of_staff_enabled", False),
+            "default": _flag_default("features", "chief_of_staff_enabled", True),
             "hint": (
-                "Chief of Staff: every person in the personal agent audience gets one personal agent, bound to "
-                "them, that they land on after sign-in and that answers agnes ask without an agent name. OFF "
-                "makes none and answers 404 chief_of_staff_disabled on its routes. Postgres only."
+                "One agent per person: each person's Default agent works for them, bound to them; they land on "
+                "it after sign-in and it answers agnes ask without an agent name. OFF binds none and answers "
+                "404 agent_setup_disabled on its routes. Postgres only."
             ),
         },
         "agent_conversations_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_conversations_enabled", False),
+            "default": _flag_default("features", "agent_conversations_enabled", True),
             "hint": (
                 "Agent conversations: one main conversation per person and agent that keeps its full history "
-                "and renews its sandbox between turns. OFF keeps every agent chat a separate session and the "
-                "conversation routes answer 409 agent_conversations_disabled. Turn on only once every gateway, "
-                "API process and worker runs a release that carries it."
+                "and renews its sandbox between turns. ON by default. OFF keeps every agent chat a separate "
+                "session and the conversation routes answer 409 agent_conversations_disabled."
             ),
         },
         "agent_panel_enabled": {
@@ -12937,7 +13006,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Standing instructions: lasting preferences a person gives an agent, kept per person and agent "
                 "and applied in every run of that agent for that person. OFF records and applies nothing and "
-                "personal artifact agent rules work as before. Turn on only once every gateway, API process "
+                "Artifact updates rules work as before. Turn on only once every gateway, API process "
                 "and worker runs a release that carries it."
             ),
         },
@@ -12945,9 +13014,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "personal_agent_digest_enabled", True),
             "hint": (
-                "Daily digest of the personal artifact agent: the changes it parked and a count of those it judged "
+                "Daily digest of Artifact updates: the changes it parked and a count of those it judged "
                 "unimportant arrive once a day at each person's local digest time. OFF composes and delivers no "
-                "digest and parked items wait. Only has an effect while the personal artifact agent is on."
+                "digest and parked items wait. Only has an effect while Artifact updates is on."
             ),
         },
         "stack_auto_membership": {
@@ -13290,15 +13359,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
-        "semantic_source_vault_token_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "semantic_source_vault_token_enabled", True),
-            "hint": (
-                "Lets an admin store the git token of a private-repository semantic source in the vault, on the "
-                "source's page or with `agnes admin semantic source set-secret`. ON by default. OFF: only a server "
-                "environment variable named in token_env gives a source a credential."
-            ),
-        },
         "unsaved_changes_guard": {
             "kind": "bool",
             "default": _flag_default("features", "unsaved_changes_guard", False),
@@ -13342,22 +13402,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
-        "agent_builder_retired": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_builder_retired", False),
-            "hint": (
-                "Retire the agent builder: + creates an agent that names itself after its job, the agent panel "
-                "sets it up and the rest is changed by asking the agent in its chat; builder links open the "
-                "agent's chat. OFF by default. "
-                "Takes effect on the next page load."
-            ),
-        },
         "simple_agents_list": {
             "kind": "bool",
-            "default": _flag_default("features", "simple_agents_list", False),
+            "default": _flag_default("features", "simple_agents_list", True),
             "hint": (
                 "Simple agents list: Agnes first with her own conversation, then your agents by recent activity, "
-                "rename and delete in a row menu. OFF by default. Takes effect on the next page load."
+                "rename and delete in a row menu. ON by default. Takes effect on the next page load."
             ),
         },
         "agent_first_prompts": {
@@ -13387,10 +13437,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "agent_chat_setup": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_chat_setup", False),
+            "default": _flag_default("features", "agent_chat_setup", True),
             "hint": (
                 "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
-                "OFF by default. Takes effect on the next request."
+                "ON by default. Takes effect on the next request."
             ),
         },
         "chat_artifact_sharing": {
@@ -13506,15 +13556,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "members of a responder group work the reports assigned to their group on My reports, get a Needs "
                 "you item when one is assigned or its reporter replies, and can reassign them and mark them "
                 "duplicates. OFF by default. Takes effect on the next report."
-            ),
-        },
-        "memory_defined_term_guard": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_defined_term_guard", False),
-            "hint": (
-                "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
-                "and is offered to the metric's owner as a suggested change. ON by default. Takes effect on the "
-                "next run of the improvement agent."
             ),
         },
         "memory_team_hint_scope": {
@@ -13680,7 +13721,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_instruction_history", False),
             "hint": (
-                "Show each agent's owner every earlier version of its instructions in the builder, the CLI and "
+                "Show each agent's owner every earlier version of its instructions in the CLI and "
                 "the API, and let them restore one. Versions are recorded whether this is on or off. OFF by "
                 "default. Takes effect on the next request."
             ),
@@ -13960,6 +14001,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "content protection stays in force while off. Takes effect on the next request."
             ),
         },
+        "artifact_status": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_status", True),
+            "hint": (
+                "Artifact Draft/Final status and valid-until dates with their reminders. ON by default. Off hides "
+                "them everywhere and refuses setting them; stored values return when it is turned back on. Takes "
+                "effect on the next request."
+            ),
+        },
         "artifact_space_reader": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_space_reader", False),
@@ -14018,20 +14068,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "or a lost server ends a running answer as interrupted instead of leaving it "
                 "spinning. ON by default. Needs a Postgres-backed instance. A deploy then ends "
                 "running answers instead of pausing them. Turn it off to keep pausing them."
-            ),
-        },
-        "chat_user_memory": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_user_memory", True),
-            "hint": (
-                "Web chat remembers its user between "
-                "conversations: the agent saves a note automatically, the user can "
-                "undo or edit it, and saved notes load into that user's own later "
-                "conversations, never a shared one or one started without memory. "
-                "Each user can choose to be asked before a note is saved or turn "
-                "memory off for themselves. ON by default. Requires a Postgres-backed "
-                "instance and agent profiles. Turning it off keeps saved notes and "
-                "stops using them."
             ),
         },
         "graph_merge_tools": {
@@ -15152,6 +15188,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "review. Haiku is the cheapest and fastest; Sonnet / "
                 "Opus catch subtler prompt-injection + vague descriptions "
                 "at proportionally higher per-upload cost."
+            ),
+        },
+        "review_max_bytes": {
+            "kind": "int",
+            "default": 256 * 1024,
+            "hint": (
+                "Bytes of an upload the AI review reads; a larger upload waits for an admin. "
+                "Default 262144 (256 KiB), 65536 to 1968000. A review model with a smaller context "
+                "window lowers it. A larger budget costs more per review."
             ),
         },
         "blocked_quota_per_day": {
@@ -16549,6 +16594,9 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("mcp", "source_url_runtime_enforce"): (
         "it is ignored; credentialed HTTP and SSE MCP calls always check the source url's scheme and literal IP. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "agent_builder_retired"): (
+        "it is ignored; the agent builder is gone on every instance. Send null to remove a leftover value."
     ),
     ("features", "agents_inbox_next_enabled"): (
         "it is ignored; the Agents and Inbox workflow is on every instance. Send null to remove a leftover value."
