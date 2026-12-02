@@ -380,19 +380,21 @@ def _lexical_scores(q_terms: set[str], texts: list[str], groups: Sequence[frozen
         if members:
             units.append(members)
             grouped |= members
-    units += [frozenset({term}) for term in q_terms - grouped]
-    idf = {unit: _idf(sum(1 for toks in tokensets if unit & toks), n) for unit in units}
-    total_mass = sum(idf.values()) or 1.0
+    idf = {term: _idf(sum(1 for toks in tokensets if term in toks), n) for term in q_terms - grouped}
+    unit_idf = [(unit, _idf(sum(1 for toks in tokensets if not unit.isdisjoint(toks)), n)) for unit in units]
+    total_mass = (sum(idf.values()) + sum(weight for _unit, weight in unit_idf)) or 1.0
     out: list[float] = []
     for tokens, toks in zip(token_lists, tokensets):
-        if not q_terms & toks:
+        matched = q_terms & toks
+        if not matched:
             out.append(0.0)
             continue
-        counts = Counter(t for t in tokens if t in q_terms)
-        score = 0.0
-        for unit in units:
-            count = sum(counts[t] for t in unit)
-            score += idf[unit] * (count / (count + _TF_SATURATION))
+        counts = Counter(t for t in tokens if t in matched)
+        score = sum(idf[t] * (counts[t] / (counts[t] + _TF_SATURATION)) for t in matched - grouped)
+        for unit, weight in unit_idf:
+            count = sum(counts[t] for t in unit & matched)
+            if count:
+                score += weight * (count / (count + _TF_SATURATION))
         out.append(score / total_mass)
     return out
 
