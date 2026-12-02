@@ -489,7 +489,7 @@ def _memory_candidates_sql(where: str, *, pages: bool) -> str:
           SELECT scored.*, row_number() OVER (PARTITION BY artifact_id ORDER BY sim DESC, page_id, ordinal) AS rn
             FROM scored
         ), top AS (
-          SELECT artifact_id FROM ranked WHERE rn = 1 ORDER BY sim DESC, artifact_id LIMIT :limit
+          SELECT artifact_id FROM ranked WHERE rn = 1 AND near ORDER BY sim DESC, artifact_id LIMIT :limit
         ), counted AS (
           SELECT artifact_id, max(rn) AS found FROM ranked GROUP BY artifact_id
         ), short AS (
