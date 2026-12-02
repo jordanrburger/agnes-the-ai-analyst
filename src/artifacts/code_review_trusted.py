@@ -46,7 +46,7 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "latest request, and window.AgnesComponents.bindings() lists, per connected component, whether it drew "
         "its latest request, its query names and each query's outcome (state, reason code and row count, never "
         "values). "
-        "It marks each drawn KPI value and table with fixed binding attributes for Agnes.trace and Ask Agnes: "
+        "It marks each drawn KPI value and table with fixed binding attributes for the number trace and Pick: "
         "data-agnes-query (the query or dataset name), data-agnes-source (component or static), data-agnes-result "
         "(the server-issued result id of the rows it drew, never for a static dataset) and data-agnes-key-field "
         "(the key attribute), and each value and table cell with data-agnes-field (its column name) and "

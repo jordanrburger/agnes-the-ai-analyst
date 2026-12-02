@@ -608,13 +608,13 @@ def _resolve_queries(
             continue
         rows = result.get("rows") or []
         columns = [str(c) for c in (result.get("columns") or [])]
-        binding = sel.binding if sel.binding is not None and sel.binding.query == name else None
-        ordered, hit = _ordered(list(rows), columns, binding, sel.keys)
+        cell_binding = sel.binding if sel.binding is not None and sel.binding.query == name else None
+        ordered, hit = _ordered(list(rows), columns, cell_binding, sel.keys)
         bounded, cut, cells_cut, rows_dropped = _bound(ordered)
         # What the block actually shows: a key counts as matched only when
         # a rendered row carries it; a match the bounds dropped is reported
         # apart, never implied by ``matched_keys``.
-        _, shown = _ordered(bounded, columns, binding, sel.keys)
+        _, shown = _ordered(bounded, columns, cell_binding, sel.keys)
         omitted_matches = [k for k in hit if k not in shown]
         resolved.append(
             QueryData(
