@@ -624,6 +624,44 @@ class MemoryEvidenceSummaryOut(BaseModel):
     signal_kinds: dict[str, int]
 
 
+class MemoryAgreedTermOut(BaseModel):
+    kind: Literal["metric", "glossary term"] = Field(
+        description="Whether the agreed definition is a metric or a glossary term."
+    )
+    name: str = Field(description="The metric's or glossary term's own name.")
+
+
+class MemoryHeldTermOut(BaseModel):
+    named: str = Field(description="The name in the proposal that matched an agreed definition.")
+    terms: list[MemoryAgreedTermOut] = Field(
+        description="The agreed definitions that name matches today; empty when it no longer matches any."
+    )
+
+
+class MemoryHeldForPeopleOut(BaseModel):
+    reason: Literal[
+        "conflict",
+        "defined_terms",
+        "widens_item",
+        "admin_only",
+        "promotion",
+        "passed_to_owners",
+        "restricted_source",
+    ] = Field(
+        description="Why Brain autopilot leaves it to a person: conflict (it contradicts a stored item and is not "
+        "settled by agreement), defined_terms (it names an agreed definition), widens_item (it would reach more "
+        "people than the item does now), admin_only (an admin moved it from a source gap or the semantic layer), "
+        "promotion (a Memory Note suggested for everyone), passed_to_owners (a curator asked the Decision Owners), "
+        "restricted_source (the readers of its evidence files are unknown)."
+    )
+    explanation: str = Field(description="The reason in plain words, for a reviewer.")
+    defined_terms: list[MemoryHeldTermOut] = Field(
+        default_factory=list,
+        description="For defined_terms: each name in the proposal that matched, with the agreed definitions it "
+        "matches. Empty for any other reason.",
+    )
+
+
 class MemoryProposalOut(MemoryProposalSummaryOut):
     evidence: list[MemoryEvidenceOut]
     evidence_withheld: bool = Field(
@@ -638,6 +676,13 @@ class MemoryProposalOut(MemoryProposalSummaryOut):
         description="Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations "
         "sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of "
         "people; empty when Topic Findings are off.",
+    )
+    held_for_people: MemoryHeldForPeopleOut | None = Field(
+        None,
+        description="While Brain autopilot is on: why it leaves this open memory proposal to a person instead of "
+        "deciding it. It is the reason the proposal waits; `evaluation` and `verification` keep the last check run, "
+        "which autopilot does not use. Null when autopilot is off, the proposal is decided, or autopilot would "
+        "decide it on its next sweep.",
     )
     conflict_request: ProposalConflictRequestOut | None = Field(
         None,
@@ -1693,6 +1738,7 @@ def _proposal(
                 "evidence_withheld": True,
                 "evidence_summary": _evidence_summary(rows, evidence),
                 "verification": _verification(latest, reviewer),
+                "held_for_people": _held_for_people(row),
                 "conflict_request": _conflict_request(row, reviewer),
             }
         )
@@ -1722,9 +1768,22 @@ def _proposal(
             "evidence": _evidence_list(rows, names, reviewer),
             "verification": _verification(latest, reviewer),
             "topic_findings": _teaching_findings(rows),
+            "held_for_people": _held_for_people(row),
             "conflict_request": _conflict_request(row, reviewer),
         }
     )
+
+
+def _held_for_people(row: dict[str, Any]) -> dict[str, Any] | None:
+    from src.corporate_memory.autopilot import autopilot_on, held_explained
+
+    if row["target_kind"] != TARGET_KIND_MEMORY or row["status"] not in OPEN_STATUSES or not autopilot_on():
+        return None
+    try:
+        return held_explained(row)
+    except Exception:
+        logger.warning("memory review: could not say why %s waits for a person", row["id"], exc_info=True)
+        return None
 
 
 def _conflict_request(row: dict[str, Any], reviewer: _Reviewer) -> ProposalConflictRequestOut | None:

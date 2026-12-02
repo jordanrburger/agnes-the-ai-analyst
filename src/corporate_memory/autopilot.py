@@ -79,6 +79,53 @@ def held_reason(proposal: dict[str, Any]) -> str | None:
     )
 
 
+HELD_EXPLANATIONS = {
+    HELD_CONFLICT: "It contradicts a stored Memory Item and no version has more people behind it, "
+    "so a person settles which one stands.",
+    HELD_DEFINED_TERMS: "It names a term an agreed definition already defines, so a person decides whether it "
+    "changes what that term means.",
+    HELD_WIDENS: "Approving it would let the item reach more people than it does now, so an admin decides.",
+    HELD_ADMIN_ONLY: "An admin moved it here from a source gap or the semantic layer, so an admin decides.",
+    HELD_PROMOTION: "Its owner suggested a personal Memory Note for everyone, so a person decides whether it "
+    "becomes company memory.",
+    HELD_PASSED_TO_OWNERS: "A Memory Curator asked the Decision Owners of its domains to decide it.",
+    HELD_RESTRICTED_SOURCE: "Agnes cannot tell who may read the files its evidence comes from, so a person "
+    "decides who it reaches.",
+}
+DEFINITIONS_UNREADABLE_EXPLANATION = (
+    "The agreed definitions could not be read when Agnes looked at it, so a person decides."
+)
+
+
+def _held_terms(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+    from src.corporate_memory.policy import DEFINED_TERMS_KEY
+    from src.corporate_memory.source_gaps import DEFINITIONS_UNREADABLE, agreed_terms_matched, load_defined_term_index
+
+    named = [str(name) for name in payload.get(DEFINED_TERMS_KEY) or []]
+    unreadable = DEFINITIONS_UNREADABLE in named
+    named = [name for name in named if name != DEFINITIONS_UNREADABLE]
+    index = load_defined_term_index() if named else {}
+    terms = [
+        {
+            "named": name,
+            "terms": [{"kind": t.kind, "name": t.name} for t in agreed_terms_matched(name, index or {})],
+        }
+        for name in named
+    ]
+    return terms, unreadable
+
+
+def held_explained(proposal: dict[str, Any]) -> dict[str, Any] | None:
+    reason = held_reason(proposal)
+    if reason is None:
+        return None
+    if reason != HELD_DEFINED_TERMS:
+        return {"reason": reason, "explanation": HELD_EXPLANATIONS[reason], "defined_terms": []}
+    terms, unreadable = _held_terms(proposal.get("payload") or {})
+    explanation = DEFINITIONS_UNREADABLE_EXPLANATION if unreadable and not terms else HELD_EXPLANATIONS[reason]
+    return {"reason": reason, "explanation": explanation, "defined_terms": terms}
+
+
 @dataclass
 class Settled:
     proposal_id: str

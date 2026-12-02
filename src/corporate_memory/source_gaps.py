@@ -138,8 +138,26 @@ def defined_term_guard_on() -> bool:
     return bool(switch_value("memory_defined_term_guard"))
 
 
-def defined_term_names(model_rows: Iterable[Mapping], metric_rows: Iterable[Mapping]) -> frozenset[str]:
-    names: set[str] = set()
+@dataclass(frozen=True, order=True)
+class AgreedTerm:
+    kind: str
+    name: str
+
+
+METRIC_TERM = "metric"
+GLOSSARY_TERM = "glossary term"
+
+
+def _add(index: dict[str, set[AgreedTerm]], names: Iterable[str], term: AgreedTerm) -> None:
+    for name in names:
+        if name:
+            index.setdefault(name, set()).add(term)
+
+
+def defined_term_index(
+    model_rows: Iterable[Mapping], metric_rows: Iterable[Mapping]
+) -> dict[str, frozenset[AgreedTerm]]:
+    index: dict[str, set[AgreedTerm]] = {}
     for row in model_rows:
         document = row.get("document_json")
         if row.get("status") != VALID_MODEL or not isinstance(document, Mapping):
@@ -147,29 +165,49 @@ def defined_term_names(model_rows: Iterable[Mapping], metric_rows: Iterable[Mapp
         for model in document.get("semantic_model") or []:
             if not isinstance(model, Mapping):
                 continue
-            metrics = [m for m in model.get("metrics") or [] if isinstance(m, Mapping)]
-            names.update(_singular(normalise_name(metric.get("name"))) for metric in metrics)
-            names.update(_singular(normalise_name(entry.get("term"))) for entry in glossary_entries(dict(model)))
+            for metric in (m for m in model.get("metrics") or [] if isinstance(m, Mapping)):
+                name = str(metric.get("name") or "").strip()
+                _add(index, [_singular(normalise_name(name))], AgreedTerm(METRIC_TERM, name))
+            for entry in glossary_entries(dict(model)):
+                term = str(entry.get("term") or "").strip()
+                _add(index, [_singular(normalise_name(term))], AgreedTerm(GLOSSARY_TERM, term))
     for row in metric_rows:
+        shown = str(row.get("display_name") or row.get("name") or row.get("id") or "").strip()
         for key in ("id", "name", "display_name"):
-            names |= _term_variants(row.get(key))
-    return frozenset(names - {""})
+            _add(index, _term_variants(row.get(key)), AgreedTerm(METRIC_TERM, shown))
+    return {name: frozenset(terms) for name, terms in index.items()}
 
 
-def load_defined_terms() -> frozenset[str] | None:
+def defined_term_names(model_rows: Iterable[Mapping], metric_rows: Iterable[Mapping]) -> frozenset[str]:
+    return frozenset(defined_term_index(model_rows, metric_rows))
+
+
+def load_defined_term_index() -> dict[str, frozenset[AgreedTerm]] | None:
     if not defined_term_guard_on():
-        return frozenset()
+        return {}
     from src.repositories import metric_repo, semantic_model_repo
 
     try:
-        return defined_term_names(semantic_model_repo().list_all(), metric_repo().list())
+        return defined_term_index(semantic_model_repo().list_all(), metric_repo().list())
     except Exception:
         logger.exception("memory-improvement: agreed definitions unreadable; every lesson this run waits for a person")
         return None
 
 
+def load_defined_terms() -> frozenset[str] | None:
+    index = load_defined_term_index()
+    return None if index is None else frozenset(index)
+
+
 def defined_terms_named(entities: Iterable[Any], terms: frozenset[str]) -> list[str]:
     return sorted({str(entity).strip() for entity in entities if _term_variants(entity) & terms})
+
+
+def agreed_terms_matched(entity: Any, index: Mapping[str, frozenset[AgreedTerm]]) -> list[AgreedTerm]:
+    matched: dict[tuple[str, str], AgreedTerm] = {}
+    for term in sorted({term for name in _term_variants(entity) for term in index.get(name, ())}):
+        matched.setdefault((term.kind, _singular(normalise_name(term.name))), term)
+    return list(matched.values())
 
 
 def gap_kind(payload: Mapping[str, Any]) -> str:

@@ -53,3 +53,16 @@ def test_a_qualified_field_does_not_count_as_a_metric_named_after_its_table():
     assert defined_terms_named(["orders.revenue"], terms) == []
     assert defined_terms_named(["Orders metric"], terms) == ["Orders metric"]
 
+
+
+def test_a_held_name_says_which_agreed_definition_it_matched():
+    from src.corporate_memory.source_gaps import AgreedTerm, agreed_terms_matched, defined_term_index
+
+    model = {"semantic_model": [{"name": "m", "metrics": [{"name": "Churn"}]}]}
+    index = defined_term_index(
+        [{"status": "valid", "document_json": model}],
+        [{"id": "shop/orders", "name": "orders", "display_name": "Orders"}],
+    )
+    assert agreed_terms_matched("Orders metric", index) == [AgreedTerm("metric", "Orders")]
+    assert agreed_terms_matched("churns", index) == [AgreedTerm("metric", "Churn")]
+    assert agreed_terms_matched("VM replacement", index) == []
