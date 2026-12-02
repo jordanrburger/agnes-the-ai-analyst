@@ -896,7 +896,8 @@ def stop_reason(root: Path, last_hold: bool = False) -> str | None:
         + "\n".join(f"- [{item.code}] {item.text}" for item in todos)
         + "".join(stale)
         + "\nThen give the person the result in your last message: the link, what to try, what is simulated and "
-        "the few defects that matter most, in plain words. Ids, pixel values and the full list stay in the note."
+        "the few defects that matter most, in plain words. Ids, pixel values and the full list stay in the "
+        "note; name the note by its file name, not its full path."
         + (
             "\nThe person may already have read a message from you this turn. Do not repeat it: after these steps "
             "say only what changed since, in a sentence or two."

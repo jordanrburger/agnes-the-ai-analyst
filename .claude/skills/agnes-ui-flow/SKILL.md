@@ -135,7 +135,7 @@ counts; the gate prints each exact path. The scripts are in
    message gives the person the result in their language: the link, what to
    try, what is simulated and the few defects that matter most, in plain
    words, plus your questions. Finding ids, pixel values and the full list
-   stay in the note; say where it is.
+   stay in the note; name the note by its file name, not its full path.
 7. **No silent failure.** When the app does not start, a capture fails, the
    reviewer cannot run or the gate errors: stop, report exactly what failed
    with its output, and propose a fix of the cause. Never work around it: no

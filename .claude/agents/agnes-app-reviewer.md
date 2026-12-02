@@ -80,8 +80,13 @@ judged without it, and list each such change in a `Data changed:` line of
 your reply. Do that setup before you look (and undo a
 scenario after), and say in the state's line that you saw the condition (the
 long title, the empty list); a state whose condition you could not see is a
-finding, not `fine`. Run each command yourself with your own label
-(`--label review-<id>` instead of the `after-…` it prints), read
+finding, not `fine`. The builder has already captured every state under the
+`after-…` label its command prints (`<run dir>/evidence/look/<label>/`), and
+the gate refuses captures older than the code, so read those screenshots
+first instead of taking them again. Run a state's command yourself, with
+your own label (`--label review-<id>`), only when its capture is missing,
+when what it shows does not match the state's description, or when you need
+to click further than the builder did. Read
 the screenshots at every width and theme, and judge the state the way you
 judged the page: a popover, menu or dialog is a screen of its own. Look
 hardest at what shows only after a click and only with certain data: a
