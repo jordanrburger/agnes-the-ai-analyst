@@ -45,9 +45,9 @@ CANCELLED_ERROR = "cancelled"
 ATTEMPT_FAILED = "attempt_failed"
 RUN_ENDED = "run_ended"
 _MICRO = Decimal("0.000001")
-_DIAGNOSED = frozenset({"wrong", "leak", "asked_back"})
-_UNSUPPORTED_RIGHT = frozenset({"improvised", "none"})
-_UNGRADED = frozenset({"error", "skipped_budget"})
+_DIAGNOSED = frozenset({"wrong", "leak", "incomplete", "error", "needs_review", "changed", "asked_back"})
+_STOPPED = frozenset({"skipped_budget", "cancelled", "skipped"})
+_UNGRADED = frozenset({"error", *_STOPPED})
 _GRADING_PURPOSES = ("answer_judge", "diagnosis")
 _STOP_STATUS = {
     "budget": "stopped_budget",
@@ -198,7 +198,7 @@ def _result(run_id: str) -> dict:
 
 def _coverage(run_id: str, planned: int) -> dict:
     attempts = brain_score_repo().list_attempts(run_id)
-    return {"done": sum(1 for a in attempts if a["status"] in ("done", "error")), "planned": planned}
+    return {"done": sum(1 for a in attempts if a["status"] == "done"), "planned": planned}
 
 
 def _recover_reclaim(ctx: _Run) -> None:
@@ -313,9 +313,21 @@ def _drift(ctx: _Run, slot: dict, trace: list[ToolResult], answer: str, checks: 
     return {**found, "definition_name": definition_name(str(found["kind"]), str(found["id"]))}
 
 
+def _stop_grade(ctx: _Run) -> str:
+    if ctx.stop.status == "stopped_budget":
+        return "skipped_budget"
+    return "cancelled" if ctx.stop.reason == "cancelled" else "skipped"
+
+
+def _stopped(ctx: _Run, outcome: AttemptOutcome) -> bool:
+    return outcome.error == CANCELLED_ERROR or (ctx.stop.is_set() and outcome.error == ctx.stop.reason)
+
+
 def _graded(ctx: _Run, slot: dict, outcome: AttemptOutcome, expectation: dict, question: dict) -> _Graded:
     trace = build_trace(outcome.messages)
     answer = final_answer(outcome.answer, outcome.messages)
+    if outcome.error and _stopped(ctx, outcome):
+        return _Graded("skipped", _stop_grade(ctx), None, {}, None, trace, answer)
     if outcome.error:
         return _Graded("error", "error", None, {}, None, trace, answer)
     checks = Checks.from_json(expectation["checks"])
@@ -346,8 +358,7 @@ def _diagnosis(
     question: dict,
 ) -> dict | None:
     path = graded.path.grade if graded.path else "none"
-    missed = graded.answer_grade in _DIAGNOSED or (graded.answer_grade == "right" and path in _UNSUPPORTED_RIGHT)
-    if not missed:
+    if graded.answer_grade not in _DIAGNOSED:
         return None
     try:
         with llm_context(
@@ -415,7 +426,9 @@ def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome) -> No
         drift=graded.drift,
         drift_state="open" if graded.drift else None,
         diagnosis=diagnosis,
-        error=_error_reason(ctx, outcome) if graded.status == "error" else None,
+        error=None
+        if graded.status == "done" or graded.answer_grade == "skipped_budget"
+        else _error_reason(ctx, outcome),
         finished_at=_now(),
     )
     _write_coverage(ctx)
@@ -510,14 +523,15 @@ def _dispatch(ctx: _Run, persona_ids: list[str]) -> None:
 
 def _skip_rest(ctx: _Run, persona_ids: list[str]) -> None:
     repo = brain_score_repo()
-    budget = ctx.stop.status == "stopped_budget"
+    grade = _stop_grade(ctx)
+    budget = grade == "skipped_budget"
     for persona_id in persona_ids:
         while (slot := repo.claim_next_slot(ctx.run_id, persona_id)) is not None:
             repo.record_attempt(
                 slot["id"],
                 status="skipped",
-                answer_grade="skipped_budget" if budget else "error",
-                original_answer_grade="skipped_budget" if budget else "error",
+                answer_grade=grade,
+                original_answer_grade=grade,
                 error=None if budget else ctx.stop.reason,
                 finished_at=_now(),
             )

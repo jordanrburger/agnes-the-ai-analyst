@@ -8,11 +8,22 @@ from typing import cast
 
 from src.brain_score.types import Breakdown, Outcome, PairAnswerGrade, PairResult, PathGradeName, Weights
 
-_HELD_OUT = frozenset({"needs_review", "changed", "error", "skipped_budget"})
+_HELD_OUT = frozenset({"needs_review", "changed", "error", "skipped_budget", "cancelled", "skipped"})
 _MISSED = frozenset({"wrong", "incomplete", "asked_back", "leak"})
 _GOOD = frozenset({"right", "correctly_refused"})
-_NOT_GRADED = frozenset({"error", "skipped_budget"})
-_WORST_FIRST = ("error", "skipped_budget", "leak", "changed", "needs_review", "wrong", "incomplete", "asked_back")
+_NOT_GRADED = frozenset({"error", "skipped_budget", "cancelled", "skipped"})
+_WORST_FIRST = (
+    "error",
+    "skipped_budget",
+    "cancelled",
+    "skipped",
+    "leak",
+    "changed",
+    "needs_review",
+    "wrong",
+    "incomplete",
+    "asked_back",
+)
 _PATH_ORDER = ("none", "improvised", "sourced", "trusted")
 
 

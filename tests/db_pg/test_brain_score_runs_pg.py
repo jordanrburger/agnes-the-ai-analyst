@@ -198,7 +198,7 @@ def test_a_run_grades_every_slot_and_scores_it(scored_set, monkeypatch):
     assert run["coverage"] == {"done": 4, "planned": 4}
     assert sorted(a["answer_grade"] for a in grades.values()) == ["correctly_refused", "leak", "right", "wrong"]
     assert executor.max_parallel_per_persona == 1
-    assert len(diagnoser.contexts) == 3
+    assert len(diagnoser.contexts) == 2
     assert all((c.workload, c.purpose, c.job_id) == ("brain_score", "diagnosis", "job_1") for c in diagnoser.contexts)
     assert {c.session_id for c in diagnoser.contexts} <= {a["chat_id"] for a in grades.values()}
 
@@ -210,8 +210,8 @@ def test_judge_and_diagnosis_calls_are_charged_to_their_attempt(scored_set, monk
     executor = StubExecutor(ANSWERS, Decimal("0.10"))
     run_brain_score(run_id, executor=executor, judge=StubJudge(), diagnoser=CostlyDiagnoser())
     costs = sorted(Decimal(str(a["cost_usd"])) for a in brain_score_repo().list_attempts(run_id))
-    assert costs == [Decimal("0.10"), Decimal("0.35"), Decimal("0.35"), Decimal("0.35")]
-    assert Decimal(str(brain_score_repo().get_run(run_id)["cost_usd"])) == Decimal("1.15")
+    assert costs == [Decimal("0.10"), Decimal("0.10"), Decimal("0.35"), Decimal("0.35")]
+    assert Decimal(str(brain_score_repo().get_run(run_id)["cost_usd"])) == Decimal("0.90")
 
 
 def test_a_reservation_over_budget_stops_dispatch_and_leaves_no_score(scored_set, monkeypatch):
@@ -229,6 +229,28 @@ def test_a_reservation_over_budget_stops_dispatch_and_leaves_no_score(scored_set
     assert sum(a["answer_grade"] == "skipped_budget" and a["status"] == "skipped" for a in attempts) == 3
     assert Decimal(str(run["cost_usd"])) == Decimal("0.40")
     assert Decimal(str(run["reserved_usd"])) == 0
+
+
+class CancellingExecutor(StubExecutor):
+    def run(self, *, binding, should_stop, on_session_created, **kwargs):
+        self.calls.append(binding.acting_user_id)
+        on_session_created(f"chat_{len(self.calls)}")
+        brain_score_repo().transition_run(binding.run_id, ("running",), "cancelled", stop_reason="cancelled")
+        assert should_stop()
+        return AttemptOutcome(f"chat_{len(self.calls)}", "", [], False, runner.CANCELLED_ERROR, Decimal("0"))
+
+
+def test_an_answer_stopped_in_flight_is_skipped_and_not_counted_as_run(scored_set, monkeypatch):
+    _settings(monkeypatch, parallel_attempts=1)
+    run_id = _confirmed_run(scored_set)
+    diagnoser = StubDiagnoser()
+    run_brain_score(run_id, executor=CancellingExecutor({}), judge=StubJudge(), diagnoser=diagnoser)
+    run = brain_score_repo().get_run(run_id)
+    attempts = brain_score_repo().list_attempts(run_id)
+    assert run["status"] == "cancelled"
+    assert {(a["status"], a["answer_grade"], a["error"]) for a in attempts} == {("skipped", "cancelled", "cancelled")}
+    assert run["coverage"] == {"done": 0, "planned": 4}
+    assert diagnoser.contexts == []
 
 
 def test_losing_authority_stops_the_run_before_the_next_attempt(scored_set, monkeypatch):
@@ -335,6 +357,35 @@ def test_attempt_and_compare_omit_content_for_an_admin_without_view_as(scored_se
     assert compare["comparable"] is True
     assert [ch["to"] for ch in compare["changes"]] == ["right"]
     assert all("from_answer" not in ch and "to_answer" not in ch and ch["content_hidden"] for ch in compare["changes"])
+
+
+class FixingDiagnoser(StubDiagnoser):
+    def diagnose(self, **kwargs):
+        super().diagnose(**kwargs)
+        target = "set" if kwargs["answer_grade"] == "leak" else "brain"
+        return {**DIAGNOSIS, "suggested_fix": "Define revenue as invoiced 1 200 CZK.", "target": target}
+
+
+def test_a_sent_diagnosis_waits_in_needs_review_and_one_aimed_at_the_set_is_refused(scored_set, monkeypatch):
+    _settings(monkeypatch)
+    monkeypatch.setattr("app.api.memory_review.delivery_enabled", lambda: True)
+    run_id = _confirmed_run(scored_set)
+    run_brain_score(run_id, executor=StubExecutor(ANSWERS), judge=StubJudge(), diagnoser=FixingDiagnoser())
+    c, h = scored_set["client"], scored_set["admin_headers"]
+    wrong = _attempt(run_id, persona="persona_jan", question="q_rev", scored_set=scored_set)["id"]
+    sent = c.post(f"/api/admin/brain-score/attempts/{wrong}/review", headers=h)
+    assert sent.status_code == 200
+    proposal_id = sent.json()["proposal_id"]
+    assert sent.json()["proposal_url"] == f"/admin/improvement/proposals/{proposal_id}"
+    proposal = c.get(f"/api/memory/proposals/{proposal_id}", headers=h)
+    assert proposal.status_code == 200
+    assert "1 200" not in str(proposal.json())
+    listed = c.get("/api/memory/proposals?status=open", headers=h).json()
+    assert proposal_id in [p["id"] for p in listed["proposals"]]
+    leak = _attempt(run_id, persona="persona_jan", question="q_sal", scored_set=scored_set)["id"]
+    refused = c.post(f"/api/admin/brain-score/attempts/{leak}/review", headers=h)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["error"] == "diagnosis_targets_set"
 
 
 def test_runs_show_exits_by_the_run(scored_set, cli_client_both, monkeypatch):

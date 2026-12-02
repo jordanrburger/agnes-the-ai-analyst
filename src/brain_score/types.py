@@ -11,7 +11,7 @@ GRADER_VERSION: str = "1"
 Outcome = Literal["answer", "refuse"]
 AnswerGradeName = Literal["right", "wrong", "asked_back", "correctly_refused", "leak", "needs_review", "incomplete"]
 PathGradeName = Literal["trusted", "sourced", "improvised", "none"]
-PairAnswerGrade = AnswerGradeName | Literal["changed", "error", "skipped_budget"]
+PairAnswerGrade = AnswerGradeName | Literal["changed", "error", "skipped_budget", "cancelled", "skipped"]
 
 
 @dataclass(frozen=True)
