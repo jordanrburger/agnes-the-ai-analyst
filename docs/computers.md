@@ -71,13 +71,15 @@ While there is no pool `agnes` and `/dev/disk/by-id/google-agnes-computers` is a
 | A btrfs filesystem labelled `agnes` whose read-only mount shows the Incus folders | The pool is recovered |
 | Anything else, or a disk that cannot be read | An error in the log; the disk is left untouched and the sidecar does not start |
 
-A recovery writes the disk's UUID to `/var/lib/incus/agnes-computers-recovery`, removes the sidecar container and its compose profile, and prepares the bridge and both profiles with `boot.autostart=false` on `agnes-computer`. It then imports every machine, volume and snapshot through Incus' recover API and checks that none is left out. It restores what the import loses on home volumes, the owner mapping of containers and the size limit, before any machine may start, then removes the guard and the file. If it is cut off, the next tick goes on from the file. Recovered computers are asleep until their next use.
+A recovery writes the disk's UUID to `/var/lib/incus/agnes-computers-recovery`, removes the sidecar container and its compose profile, and prepares the bridge and both profiles with `boot.autostart=false` on `agnes-computer`. It then imports every machine, volume and snapshot through Incus' recover API and checks that none is left out. It restores what the import loses on home volumes, the owner mapping of containers and the size limit, before any machine may start, then removes the guard and the file. If it is cut off, the next tick goes on from the file. Recovered computers are asleep until their next use. Before it finishes, it deletes the images the replaced host left on the disk, because Incus no longer knows them; a failed delete is only logged.
 
 Cases that need an operator; the log names each:
 
 - A pool creation cut off before Incus wrote its folders. The disk holds no computers yet. Check that, then clear it (`wipefs -a`) and the next tick creates the pool; a pool left `Pending` or `Errored` is deleted first.
 - An import Incus refuses, for example because of a damaged `backup.yaml`. Nothing is imported partly on purpose, and the sidecar stays down, because it would create an empty home for a computer whose volume is missing.
 - A recovery whose disk was detached or swapped.
+- A pool that stays unusable for about a minute and a half, for example because its disk was removed. The sidecar is stopped, and no pool or image is created in its place.
+- The bridge `incusbr0` not starting within a few minutes. The script first removes a `dnsmasq.pid` that a reset left empty, which stops Incus from starting the bridge.
 
 When the disk is made larger, the next tick grows the pool. A host that already has its pool on the boot disk keeps it; move it by hand (Move the pool to a dedicated disk).
 

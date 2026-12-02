@@ -8,9 +8,13 @@ STATE_DIR="${STATE_DIR:-/data/state}"
 INCUS_DIR="${AGNES_INCUS_DIR:-/var/lib/incus}"
 INCUS_TIMEOUT=120
 INCUS_IMPORT_TIMEOUT=600
+WAIT_SECONDS=5
+POOL_WAIT_ATTEMPTS=18
+NETWORK_WAIT_ATTEMPTS=30
 DISK="${AGNES_COMPUTERS_DISK:-/dev/disk/by-id/google-agnes-computers}"
 BLANK_BYTES=$((65 * 1024 * 1024))
 POOL_DIR="$INCUS_DIR/storage-pools/agnes"
+NETWORK_DIR="$INCUS_DIR/networks/incusbr0"
 RECOVERY_MARKER="$INCUS_DIR/agnes-computers-recovery"
 POOL_GIB=24
 ZABBLY_KEY=/etc/apt/keyrings/zabbly.asc
@@ -218,9 +222,73 @@ disk_uuid() {
   blkid -p -s UUID -o value "$DISK"
 }
 
+pool_usable() {
+  if [ "$POOL_STATUS" != Created ]; then
+    return 1
+  fi
+  case "$POOL_SOURCE" in
+    /*) [ -e "$POOL_SOURCE" ] ;;
+    ????????-????-????-????-????????????) findfs "UUID=$POOL_SOURCE" >/dev/null 2>&1 ;;
+  esac
+}
+
+await_pool() {
+  local attempt
+  for attempt in $(seq 1 "$POOL_WAIT_ATTEMPTS"); do
+    if pool_usable; then
+      return 0
+    fi
+    case "$POOL_STATUS" in
+      Pending | Errored)
+        hold_sidecar
+        fail "the pool agnes is in state $POOL_STATUS, left by a creation that was cut off; check it and the Computers disk $DISK by hand"
+        ;;
+    esac
+    if [ "$attempt" -lt "$POOL_WAIT_ATTEMPTS" ]; then
+      sleep "$WAIT_SECONDS"
+      pool_info
+    fi
+  done
+  hold_sidecar
+  fail "the pool agnes cannot be used (state ${POOL_STATUS:-missing}, source ${POOL_SOURCE:-unknown}); is its disk attached? Nothing is created in its place"
+}
+
+network_info() {
+  NETWORK_STATUS="$(run_incus query '/1.0/networks?recursion=1' | python3 -c '
+import json, sys
+
+for network in json.load(sys.stdin):
+    if network["name"] == "incusbr0" and network["managed"]:
+        print(network["status"])
+')"
+}
+
 network() {
-  if ! run_incus network show incusbr0 >/dev/null 2>&1; then
+  local attempt changed=0
+  network_info
+  if [ -z "$NETWORK_STATUS" ]; then
     run_incus network create incusbr0 ipv4.address=10.77.0.1/24 ipv4.nat=true ipv6.address=none
+    changed=1
+    network_info
+  fi
+  for attempt in $(seq 1 "$NETWORK_WAIT_ATTEMPTS"); do
+    if [ "$NETWORK_STATUS" = Created ]; then
+      break
+    fi
+    changed=1
+    if [ -n "$(find "$NETWORK_DIR" -maxdepth 1 -name dnsmasq.pid -type f -empty ! -newermt '30 seconds ago' -print -delete)" ]; then
+      log "removed the empty dnsmasq.pid of incusbr0, left by a reset, so that Incus can start the network"
+    fi
+    if [ "$attempt" -lt "$NETWORK_WAIT_ATTEMPTS" ]; then
+      sleep "$WAIT_SECONDS"
+      network_info
+    fi
+  done
+  if [ "$NETWORK_STATUS" != Created ]; then
+    fail "the network incusbr0 is in state ${NETWORK_STATUS:-missing}, so no computer could start; see journalctl -u incus"
+  fi
+  if [ "$changed" = 1 ] && [ -d "$NETWORK_DIR" ]; then
+    find "$NETWORK_DIR" -exec sync {} +
   fi
 }
 
@@ -333,8 +401,50 @@ repair_volumes() {
   done <<<"$volumes"
 }
 
+known_images() {
+  local images volumes
+  images="$(run_incus query '/1.0/images?recursion=1&all-projects=true')" || return 1
+  volumes="$(run_incus query '/1.0/storage-pools/agnes/volumes/image')" || return 1
+  python3 -c '
+import json, sys
+
+images, volumes = (json.loads(text) for text in sys.argv[1:])
+for name in [image["fingerprint"] for image in images] + [url.rsplit("/", 1)[1].split("?")[0] for url in volumes]:
+    print(name[:64])
+' "$images" "$volumes"
+}
+
+prune_images() {
+  local known path name
+  exec 8>"$IMAGE_LOCK" || return 1
+  if ! flock -n 8; then
+    log "an image is being built; the images left on the Computers disk stay"
+    return 0
+  fi
+  if ! known="$(known_images)"; then
+    log "cannot list the images Incus knows; the images left on the Computers disk stay"
+    return 0
+  fi
+  for path in "$POOL_DIR"/images/*; do
+    name="${path##*/}"
+    if [ -L "$path" ] || [ ! -d "$path" ] || [[ ! "$name" =~ ^[0-9a-f]{64}(_(btrfs|ext4|xfs))?$ ]]; then
+      continue
+    fi
+    if grep -qxF "${name:0:64}" <<<"$known"; then
+      continue
+    fi
+    timeout "$INCUS_TIMEOUT" btrfs property set -ts "$path" ro false >/dev/null 2>&1 || true
+    if timeout "$INCUS_TIMEOUT" btrfs subvolume delete "$path" >/dev/null 2>&1; then
+      log "deleted the image $name that the replaced host left on the Computers disk"
+    else
+      log "cannot delete the image $name that the replaced host left on the Computers disk"
+    fi
+  done
+}
+
 recover_pool() {
   local body known='{"pools":[{"name":"agnes"}]}' unknown found
+  hold_sidecar
   if [ ! -e "$DISK" ]; then
     fail "recovering the pool agnes is not finished and the Computers disk $DISK is not attached"
   fi
@@ -343,7 +453,9 @@ recover_pool() {
     fail "the Computers disk $DISK is not the one whose recovery was started; it is left untouched"
   fi
   log "recovering the pool agnes from $DISK"
-  hold_sidecar
+  if [ -n "$POOL_STATUS" ]; then
+    await_pool
+  fi
   network
   default_profile
   guarded_computer_profile
@@ -364,6 +476,7 @@ recover_pool() {
     fail "$unknown volumes on the Computers disk were not imported"
   fi
   repair_volumes
+  (prune_images) || log "could not clean up the images left on the Computers disk"
   run_incus query -X PATCH /1.0/profiles/agnes-computer -d '{"config":{"boot.autostart":""}}' >/dev/null
   rm "$RECOVERY_MARKER"
   sync "$INCUS_DIR"
@@ -389,11 +502,11 @@ pool() {
       recover_pool
       grow_pool
     fi
-  elif [ -e "$DISK" ]; then
-    case "$POOL_STATUS" in
-      Pending | Errored) fail "the pool agnes is in state $POOL_STATUS, left by a creation that was cut off; check it and the Computers disk $DISK by hand" ;;
-    esac
-    grow_pool
+  else
+    await_pool
+    if [ -e "$DISK" ]; then
+      grow_pool
+    fi
   fi
 }
 

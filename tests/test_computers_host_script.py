@@ -52,12 +52,16 @@ def test_a_host_without_computers_on_is_left_alone(tmp_path, instance_yaml):
 DISK_TOOLS = {
     "timeout": 'shift; exec "$@"',
     "udevadm": "exit 0",
+    "sleep": "exit 0",
     "blkid": 'case "$*" in *"-s UUID"*) echo disk-uuid ;; *) printf "%b" "$BLKID_OUT"; exit "$BLKID_RC" ;; esac',
     "unshare": 'printf "%b" "$LISTING"; exit "$MOUNT_RC"',
     "docker": 'echo "docker $*" >> "$CALLS"; case "$1" in ps) echo running ;; esac',
     "incus": r"""echo "incus $*" >> "$CALLS"
 case "$*" in
   "query /1.0/storage-pools?recursion=1") echo "$POOLS" ;;
+  "query /1.0/networks?recursion=1")
+    if [ -f "$PID_FILE" ]; then status=Unavailable; else status=Created; fi
+    echo "[{\"name\": \"incusbr0\", \"managed\": true, \"status\": \"$status\"}]" ;;
   "query /1.0/profiles/default") echo '{"devices": {"eth0": {"type": "nic", "network": "incusbr0"}}}' ;;
   "query /1.0/profiles") echo '[]' ;;
   *recover/validate*) echo '{"DependencyErrors": ["a profile"], "UnknownVolumes": null}' ;;
@@ -77,6 +81,7 @@ def _run_with_disk(
     mount_rc: int = 0,
     pools: str = "[]",
     marker: str | None = None,
+    dnsmasq_pid: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
     for folder in ("app", "state", "bin", "incus"):
         (tmp_path / folder).mkdir()
@@ -93,9 +98,15 @@ def _run_with_disk(
         stub = tmp_path / "bin" / tool
         stub.write_text(f"#!/bin/sh\n{body}\n")
         stub.chmod(0o755)
+    pid_file = tmp_path / "incus" / "networks" / "incusbr0" / "dnsmasq.pid"
+    pid_file.parent.mkdir(parents=True)
+    if dnsmasq_pid is not None:
+        pid_file.write_text(dnsmasq_pid)
+        os.utime(pid_file, (0, 0))
     calls = tmp_path / "calls"
     env = {
         **os.environ,
+        "PID_FILE": str(pid_file),
         "AGNES_APP_DIR": str(tmp_path / "app"),
         "AGNES_INCUS_DIR": str(tmp_path / "incus"),
         "AGNES_COMPUTERS_DISK": str(disk),
@@ -132,6 +143,8 @@ def test_a_blank_computers_disk_gets_the_pool_without_force(tmp_path):
         ({"blkid": (POOL_DISK, 0), "listing": "photos\\n"}, "no Incus folder"),
         ({"blkid": (POOL_DISK, 0), "listing": "", "mount_rc": 32}, "cannot be mounted"),
         ({"pools": '[{"name": "agnes", "status": "Pending", "config": {}}]'}, "cut off"),
+        ({"pools": '[{"name": "agnes", "status": "Unavailable", "config": {}}]'}, "cannot be used"),
+        ({"pools": '[{"name": "agnes", "status": "Created", "config": {"source": "/no/disk"}}]'}, "cannot be used"),
         ({"content": None, "marker": "disk-uuid\n"}, "not attached"),
         ({"marker": "another-uuid\n"}, "not the one"),
     ],
@@ -146,6 +159,8 @@ def test_a_blank_computers_disk_gets_the_pool_without_force(tmp_path):
         "btrfs-without-incus-data",
         "unmountable",
         "pool-creation-cut-off",
+        "pool-unavailable",
+        "pool-whose-disk-was-pulled",
         "recovery-without-its-disk",
         "recovery-with-another-disk",
     ],
@@ -155,7 +170,7 @@ def test_a_computers_disk_that_is_not_understood_is_left_alone(tmp_path, case, r
 
     assert result.returncode == 1
     assert reason in result.stderr
-    assert not [call for call in calls if "storage create" in call or "recover" in call or call.startswith("docker")]
+    assert not [call for call in calls if "storage create" in call or "recover" in call or "compose" in call]
 
 
 def test_a_recovery_that_cannot_finish_keeps_its_marker_and_the_sidecar_down(tmp_path):
@@ -170,6 +185,18 @@ def test_a_recovery_that_cannot_finish_keeps_its_marker_and_the_sidecar_down(tmp
     validated = next(i for i, call in enumerate(calls) if "recover/validate" in call)
     assert guarded < validated
     assert not [call for call in calls if "recover/import" in call or "compose" in call]
+
+
+@pytest.mark.parametrize("pid", ["", "1234\n"], ids=["empty", "written"])
+def test_only_an_empty_dnsmasq_pid_is_removed_and_no_import_runs_without_the_network(tmp_path, pid):
+    result, calls, root = _run_with_disk(tmp_path, marker="disk-uuid\n", dnsmasq_pid=pid)
+
+    kept = (root / "incus" / "networks" / "incusbr0" / "dnsmasq.pid").exists()
+    validated = any("recover/validate" in call for call in calls)
+    assert result.returncode != 0
+    assert (kept, validated) == ((False, True) if pid == "" else (True, False))
+    assert ("incusbr0 is in state Unavailable" in result.stderr) == (pid != "")
+    assert (root / "incus" / "agnes-computers-recovery").exists()
 
 
 BUILD_IMAGE = SCRIPT.parents[1] / "dev" / "lab" / "build-image.sh"
