@@ -3948,13 +3948,10 @@ def version_embed(
         return _embed_gate_response(request, share_id, "unavailable")
     stream = _delivered(_linked(readable, ctx.artifact, version.get("source_type")), ctx, number)
     data = _data_tags(ctx, number, version=version) if mode in ("ask", "view") else None
-    head = (
-        (data[0] if data is not None else b"")
-        + (_document_scripts() if mode == "view" else b"")
-        + _ai_snippet(ctx, number)
-    )
+    head = (_document_scripts() if mode == "view" else b"") + _ai_snippet(ctx, number)
     if scheme in pages.PREVIEW_SCHEMES:
         head = (pages.preview_scheme_script_tag(scheme) + "\n").encode("utf-8") + head
+    head = (data[0] if data is not None else b"") + head
     body = _with_head_snippet(stream, head, paper=mode == "view")
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
