@@ -44466,6 +44466,7 @@ export interface components {
         };
         MemoryAutopilotRunOut: {
             approved: number;
+            budget_used?: number | null;
             error: number;
             held: number;
             open: number;

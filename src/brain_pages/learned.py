@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import quote
 
 from src.brain_pages.load import EVIDENCE_LIMIT, HIDDEN_EVIDENCE, People, org_reader
+from src.corporate_memory.agreement import AGREEMENT_KEY
 
 SWITCH = "brain_learned_page"
 PAGE_PATH = "/brain/learned"
@@ -351,7 +352,7 @@ def _refused_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
     sources = _sources(viewer, (str(r["id"]) for r in rows))
     events = []
     for row in rows:
-        if row.get("action") == RESOLVE_CONFLICT and row.get("decided_by") != AUTOPILOT_ACTOR:
+        if row.get("action") == RESOLVE_CONFLICT and (row.get("decided_by") != AUTOPILOT_ACTOR or _lost_agreement(row)):
             continue
         payload = row.get("payload") or {}
         events.append(
@@ -593,9 +594,14 @@ def _kept_statement(viewer: Viewer, item: Mapping[str, Any] | None, kept: Mappin
     return str(kept.get("statement") or "") or None
 
 
+def _lost_agreement(proposal: Mapping[str, Any]) -> bool:
+    agreement = (proposal.get("payload") or {}).get(AGREEMENT_KEY)
+    return isinstance(agreement, dict) and bool(agreement.get("lost_to"))
+
+
 def _settled_in_review(row: Mapping[str, Any], proposals: dict[str, dict]) -> bool:
     proposal = proposals.get(str(row.get("origin_ref") or "")) or {}
-    return proposal.get("status") in (STATUS_APPLIED, STATUS_REJECTED)
+    return proposal.get("status") in (STATUS_APPLIED, STATUS_REJECTED) and not _lost_agreement(proposal)
 
 
 def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
