@@ -22,6 +22,7 @@ from src.brain_score.grading.numbers import (
     normalise,
     readings,
     rounded_match,
+    with_table_scales,
 )
 from src.brain_score.types import AnswerGrade, AnswerGradeName, Checks, ExpectedValue
 
@@ -245,7 +246,9 @@ def _read(answer: str, checks: Checks) -> _Reading:
     text = unicodedata.normalize("NFC", answer)
     units = {v.unit for v in (*checks.values, *checks.known_wrong) if v.unit}
     amounts = [
-        a for a in find_amounts(text) if not _is_period(a) or any(counted(text, a.start, a.end, u) for u in units)
+        a
+        for a in with_table_scales(text, find_amounts(text))
+        if not _is_period(a) or any(counted(text, a.start, a.end, u) for u in units)
     ]
     counts = tuple((a.start, a.end) for a in amounts if _is_period(a))
     clauses = _clauses(text)

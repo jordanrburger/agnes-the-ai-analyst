@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { clampShare, readShare, saveShare } from './SplitHandle'
+import { clampShare, readLegacyAskMode, readShare, saveShare } from './askDockPrefs'
 
-describe('conversation share', () => {
+describe('Ask dock preferences', () => {
   beforeEach(() => window.localStorage.clear())
 
   it('keeps the app and the conversation usable', () => {
@@ -16,5 +16,11 @@ describe('conversation share', () => {
     expect(readShare()).toBe(35)
     window.localStorage.setItem('agnes.app-ask.share', 'abc')
     expect(readShare()).toBe(45)
+  })
+
+  it('reads the old floating choice so it carries over', () => {
+    expect(readLegacyAskMode()).toBe('dock')
+    window.localStorage.setItem('agnes.app-ask.mode', 'float')
+    expect(readLegacyAskMode()).toBe('float')
   })
 })

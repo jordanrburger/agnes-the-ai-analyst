@@ -356,8 +356,8 @@ system identities keep their usual scope (principals get 403 on the table).
 Whoever should see usage data still needs the `agnes-usage` grant, which the
 table joins on the first boot that registers it, so for "everyone sees
 everyone's sessions" grant the package to Everyone as well. A query over
-`agnes_sessions_everyone` copies every visible session row
-per request, as an admin's query already does, up to the 1,000,000-row
+`agnes_sessions_everyone` copies the visible session rows its `WHERE` keeps
+through a time range or an `=`/`IN` on a text column, up to the 1,000,000-row
 materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —

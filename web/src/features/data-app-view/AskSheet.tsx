@@ -1,22 +1,8 @@
-import { Button } from '@keboola/design'
-import {
-  Archive,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  PanelBottom,
-  PictureInPicture2,
-  Plus,
-  RotateCw,
-  Sparkles,
-  X,
-} from 'lucide-react'
-import { forwardRef, type ReactNode } from 'react'
-import { chatColumn } from '../../patterns'
-import { IconButton } from '../../patterns/IconButton'
-import { OverflowMenu, type OverflowMenuItem } from '../../patterns/OverflowMenu'
+import { Archive, Check, MessagesSquare, Plus, RotateCw } from 'lucide-react'
+import { useRef, type ReactNode } from 'react'
+import { DockHeader, dockEscape, type DockPlacements } from '../../patterns/AgnesDock'
+import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { formatTimestamp } from '../../patterns/timeFormat'
-import { StatusMark } from '../../patterns/StatusMark'
 import { AppAskThread } from './AppAskThread'
 import type { AskChat } from './askHistory'
 import type { Waiting } from './askModel'
@@ -40,9 +26,8 @@ export interface AskSheetProps {
   onArchive: (chat: AskChat) => void
   onNew: () => void
   onClose: () => void
-  floating?: boolean
+  placements?: DockPlacements | null
   backTo?: string | null
-  onToggleMode?: (() => void) | null
   onPick: (text: string) => void
   onSend: (text: string) => void
   onCardSend: (text: string) => void
@@ -71,9 +56,8 @@ export function AskSheet({
   onArchive,
   onNew,
   onClose,
-  floating = false,
+  placements = null,
   backTo = null,
-  onToggleMode = null,
   onPick,
   onSend,
   onCardSend,
@@ -84,6 +68,7 @@ export function AskSheet({
   share,
   footer,
 }: AskSheetProps) {
+  const region = useRef<HTMLElement | null>(null)
   const menu = conversationMenu({
     chats,
     chatId,
@@ -99,20 +84,8 @@ export function AskSheet({
       ? [
           {
             label: 'Open in full chat',
+            icon: <MessagesSquare aria-hidden size={14} />,
             href: `/chat?session=${encodeURIComponent(chatId)}`,
-          },
-        ]
-      : []),
-    ...(onToggleMode
-      ? [
-          {
-            label: floating ? 'Dock under the app' : 'Pop out as a window',
-            icon: floating ? (
-              <PanelBottom aria-hidden size={14} />
-            ) : (
-              <PictureInPicture2 aria-hidden size={14} />
-            ),
-            onSelect: onToggleMode,
           },
         ]
       : []),
@@ -121,7 +94,6 @@ export function AskSheet({
           {
             label: 'Archive this conversation',
             icon: <Archive aria-hidden size={14} />,
-            separator: true,
             onSelect: () => onArchive(current),
           },
         ]
@@ -129,57 +101,23 @@ export function AskSheet({
   ]
   return (
     <section
+      ref={region}
+      tabIndex={-1}
       aria-label={`${brand} conversation`}
-      className={`tw:flex tw:min-h-0 tw:min-w-0 tw:flex-col tw:bg-background ${share === undefined ? 'tw:flex-1' : ''}`}
+      className={`tw:flex tw:min-h-0 tw:min-w-0 tw:flex-col tw:bg-background tw:outline-none ${share === undefined ? 'tw:flex-1' : 'tw:border-t tw:border-border'}`}
       style={share === undefined ? undefined : { flex: `${share} 1 0%` }}
+      onKeyDown={(event) => dockEscape(event, onClose, () => region.current)}
     >
-      {backTo && (
-        <Button
-          type="button"
-          variant="invisible"
-          size="small"
-          className="tw:shrink-0 tw:justify-start tw:self-start"
-          onClick={onClose}
-        >
-          <ChevronDown aria-hidden size={14} />
-          {`Back to ${backTo}`}
-        </Button>
-      )}
-      <header className="tw:flex tw:min-w-0 tw:shrink-0 tw:px-3 tw:py-1.5">
-        <div
-          className="tw:mx-auto tw:flex tw:w-full tw:min-w-0 tw:items-center tw:gap-1"
-          style={chatColumn}
-        >
-          <span className="tw:flex tw:min-w-0 tw:flex-1">
-            <OverflowMenu
-              label="Conversations about this app"
-              align="start"
-              items={menu}
-              trigger={
-                <Button
-                  type="button"
-                  variant="invisible"
-                  size="small"
-                  className="tw:min-w-0 tw:max-w-full"
-                  aria-label={`${title}, switch conversation`}
-                >
-                  <span className="tw:min-w-0 tw:truncate" title={title}>
-                    {title}
-                  </span>
-                  <ChevronDown aria-hidden size={14} className="tw:shrink-0" />
-                </Button>
-              }
-            />
-          </span>
-          <IconButton label="New conversation" variant="invisible" size="icon-sm" onClick={onNew}>
-            <Plus aria-hidden size={16} />
-          </IconButton>
-          <OverflowMenu label="Conversation options" variant="invisible" items={more} />
-          <IconButton label={`Close ${brand}`} variant="invisible" size="icon-sm" onClick={onClose}>
-            <X aria-hidden size={16} />
-          </IconButton>
-        </div>
-      </header>
+      <DockHeader
+        title={title}
+        switcher={{ label: 'Conversations about this app', items: menu }}
+        onNew={chatId ? onNew : null}
+        placements={placements}
+        more={more}
+        onHide={onClose}
+        backTo={backTo}
+        wide={share !== undefined}
+      />
       <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
         <AppAskThread
           session={session}
@@ -203,59 +141,10 @@ export function AskSheet({
   )
 }
 
-const NEEDS: Record<Exclude<Waiting, null>, string> = {
+export const NEEDS: Record<Exclude<Waiting, null>, string> = {
   question: 'Needs your answer',
   approval: 'Needs your OK',
 }
-
-export const ResumeBar = forwardRef<
-  HTMLButtonElement,
-  { title: string; waiting: Waiting; onOpen: () => void }
->(function ResumeBar({ title, waiting, onOpen }, ref) {
-  return (
-    <div className="tw:shrink-0 tw:bg-background tw:px-3 tw:pt-2">
-      <div className="tw:mx-auto tw:flex tw:min-w-0 tw:items-center tw:gap-2" style={chatColumn}>
-        <Button
-          ref={ref}
-          type="button"
-          variant="invisible"
-          size="small"
-          className="tw:min-w-0"
-          onClick={onOpen}
-        >
-          <ChevronUp aria-hidden size={14} />
-          <span className="tw:truncate" title={`Continue: ${title}`}>{`Continue: ${title}`}</span>
-        </Button>
-        {waiting && <StatusMark tone="needs-you" label={NEEDS[waiting]} />}
-      </div>
-    </div>
-  )
-})
-
-export const AskPill = forwardRef<
-  HTMLButtonElement,
-  { brand: string; title: string | null; waiting: Waiting; onOpen: () => void }
->(function AskPill({ brand, title, waiting, onOpen }, ref) {
-  const label = title ? `Continue: ${title}` : `Ask ${brand} about this app`
-  return (
-    <Button
-      ref={ref}
-      type="button"
-      variant="secondary"
-      className="tw:max-w-80 tw:rounded-full"
-      onClick={onOpen}
-    >
-      {waiting ? (
-        <StatusMark tone="needs-you" label={NEEDS[waiting]} />
-      ) : (
-        <Sparkles aria-hidden size={14} className="tw:shrink-0" />
-      )}
-      <span className="tw:min-w-0 tw:truncate" title={label}>
-        {label}
-      </span>
-    </Button>
-  )
-})
 
 export const MENU_CHATS = 10
 
