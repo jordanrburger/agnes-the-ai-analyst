@@ -12874,9 +12874,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "chief_of_staff_enabled", True),
             "hint": (
-                "Chief of Staff: every person in the personal agent audience gets one personal agent, bound to "
-                "them, that they land on after sign-in and that answers agnes ask without an agent name. OFF "
-                "makes none and answers 404 chief_of_staff_disabled on its routes. Postgres only."
+                "One agent per person: each person's Default agent works for them, bound to them; they land on "
+                "it after sign-in and it answers agnes ask without an agent name. OFF binds none and answers "
+                "404 agent_setup_disabled on its routes. Postgres only."
             ),
         },
         "agent_conversations_enabled": {
@@ -13991,6 +13991,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Focused artifact settings and an editable Final stage marking creation-phase completion. "
                 "An opt-in final webhook can notify downstream processes. OFF by default; existing Final "
                 "content protection stays in force while off. Takes effect on the next request."
+            ),
+        },
+        "artifact_status": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_status", True),
+            "hint": (
+                "Artifact Draft/Final status and valid-until dates with their reminders. ON by default. Off hides "
+                "them everywhere and refuses setting them; stored values return when it is turned back on. Takes "
+                "effect on the next request."
             ),
         },
         "artifact_space_reader": {

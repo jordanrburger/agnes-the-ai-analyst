@@ -10,6 +10,7 @@ from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from src.artifacts.comment_images import plain
 from src.artifacts.errors import ArtifactError
+from src.artifacts.lifecycle import visible_status
 from src.artifacts.revision_links import backlink_counts
 from src.artifacts.sections import NO_SOURCE, OK, TOO_MANY
 
@@ -73,7 +74,7 @@ def _artifact_block(svc: Any, pub: dict, latest: int | None) -> tuple[dict, list
         "id": pub["id"],
         "share_id": pub.get("share_id"),
         "title": title,
-        "status": pub.get("status"),
+        "status": visible_status(pub.get("status")),
         "visibility": pub.get("visibility"),
         "head_mode": pub.get("head_mode"),
         "head_version": pub.get("head_version"),

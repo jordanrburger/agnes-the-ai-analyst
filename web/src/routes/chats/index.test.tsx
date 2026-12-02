@@ -146,7 +146,7 @@ describe('/chats bulk actions', () => {
     '%s on a selection with the home chat acts only on the ordinary chats',
     async (action, method, confirm) => {
       const rows = [
-        { ...chat('h', 'Chief of Staff', 'Agnes', true, NOW), home: true },
+        { ...chat('h', 'Weekly planning', 'Agnes', true, NOW), home: true },
         chat('b', 'Revenue by region', 'Agnes', true, NOW),
         chat('d', 'Glossary for churn', 'Agnes', false, NOW),
       ]
@@ -161,7 +161,7 @@ describe('/chats bulk actions', () => {
       })
       mount()
       await screen.findByText('Glossary for churn', undefined, { timeout: 10_000 })
-      for (const title of ['Chief of Staff', 'Revenue by region', 'Glossary for churn']) {
+      for (const title of ['Weekly planning', 'Revenue by region', 'Glossary for churn']) {
         fireEvent.click(screen.getByRole('checkbox', { name: `Select ${title}` }))
       }
       const bar = screen.getByRole('group', { name: 'Actions for selected chats' })

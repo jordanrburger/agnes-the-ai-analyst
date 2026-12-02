@@ -1375,7 +1375,7 @@ def test_edit_entry_routes_a_sheet_to_the_sheet_editor(monkeypatch, on, status, 
     from app import switches
     from app.artifacts.edit_entry import edit_entry, sheet_editor_path
 
-    flags = {"artifact_sheets": on, "artifact_settings_redesign": redesign}
+    flags = {"artifact_sheets": on, "artifact_settings_redesign": redesign, "artifact_status": True}
     monkeypatch.setattr(switches, "switch_value", lambda name: flags.get(name, False))
     artifact = {"id": "art_1", "share_id": "art_1", "title": "Budget", "status": status, "content_kind": "sheet"}
     entry = edit_entry(None, {"id": OWNER}, artifact, "manage")

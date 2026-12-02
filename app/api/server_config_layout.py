@@ -6870,6 +6870,15 @@ FIELDS: dict[str, _Field] = {
         "and remains editable. An optional webhook notifies downstream processes when it becomes Final.",
         "control": "toggle",
     },
+    "features.artifact_status": {
+        "label": "Draft/Final status and valid-until dates",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Authors mark artifacts Draft or Final and set a valid-until date with reminders. Off: no status or "
+        "valid-until appears anywhere and stored values return when it is turned back on.",
+        "control": "toggle",
+    },
     "features.artifact_reader_version": {
         "label": "Keep readers on the last approved version",
         "area": "integrations",
@@ -8121,11 +8130,11 @@ FIELDS: dict[str, _Field] = {
         "help": "Agnes follows the artifacts each person interacts with and records every change, for the person's artifact feed and personal agent. Off by default.",
     },
     "features.chief_of_staff_enabled": {
-        "label": "Give everyone a Chief of Staff",
+        "label": "One agent per person",
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "Every person in the personal agent audience gets one personal agent of their own, lands on it after sign-in and reaches it with agnes ask. It runs on the instance chat model with no per-person budget yet. Off by default.",
+        "help": "Each person's Default agent works for them with their own context, connections and memory; they land on it after sign-in and reach it with agnes ask. It runs on the instance chat model with no per-person budget yet. Off by default.",
     },
     "personal_agent.model": {
         "label": "Personal agent model",

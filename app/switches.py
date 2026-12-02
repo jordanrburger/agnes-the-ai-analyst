@@ -1016,8 +1016,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
-            "a calendar card) and its rail item. On, Home comes first in the sidebar, and one 'Ask or "
-            "search' field replaces New chat and Search (⌘K and ⇧⌘O open it). The sidebar groups its rows "
+            "a calendar card) and its rail item. On, the sidebar leads with one 'Ask or "
+            "search' field, then Home; the field replaces New chat and Search (⌘K and "
+            "⇧⌘O open it). The sidebar groups its rows "
             "and moves Wallet into the account menu. Unset, it follows new_look: whoever "
             "sees the new look gets Home. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
@@ -3618,9 +3619,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Chief of Staff: each person's default agent becomes their Chief of Staff, bound to them, and works "
-            "with their own context, connections and memory. It is bound when they sign in or first ask for it "
-            "(`GET /api/v1/me/chief-of-staff`); a person who already had a separate Chief of Staff or artifact "
+            "One agent per person: each person's Default agent works for them, bound to them, with their own "
+            "context, connections and memory. It is bound when they sign in or first ask for it "
+            "(`GET /api/me/agent`); a person who already had a separate personal agent or artifact "
             "agent has it merged once into the default and retired: its conversations, schedules, tasks, notes, "
             "credentials and settings move, its agent keys are revoked and its webhooks disabled. The "
             "`personal_agent` settings `include_groups` and `exclude_groups` decide who gets one. People land on "
@@ -3634,7 +3635,7 @@ SWITCHES: tuple[Switch, ...] = (
             "unattended work (`my_task_start`) and pausing its task until a later time (`task_wait`); the last "
             "two also need `autonomous_agent`. Built-in templates with presets connect their sources when an "
             "agent is made from them. Off (the default): nobody gets one, its routes answer "
-            "`404 chief_of_staff_disabled` and those tools are not offered. Postgres only. Read on every request."
+            "`404 agent_setup_disabled` and those tools are not offered. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -4714,6 +4715,24 @@ SWITCHES: tuple[Switch, ...] = (
             "phase while content, pages and Spaces remain editable. An opt-in final webhook can notify "
             "downstream processes of the current published version. Off preserves the existing layout and Final "
             "content protection. Read on every request."
+        ),
+    ),
+    Switch(
+        name="artifact_status",
+        purpose="config",
+        config_keys=("features", "artifact_status"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact Draft/Final status and valid-until dates. On: authors mark an artifact Draft or Final, set a "
+            "valid-until date with reminders, and readers see the draft and expiry notices. Off: no status or "
+            "valid-until appears anywhere, setting them is refused with artifact_status_disabled, Final no longer "
+            "freezes content, expiry reminders and Final or Expiry webhooks stay silent. Stored values are kept and "
+            "return when it is turned back on. Trash and access end dates are unaffected. Read on every request."
         ),
     ),
     Switch(

@@ -593,7 +593,7 @@ so it sees exactly what that person would see here.
 
 ## Asking who handles something
 
-Ask your Chief of Staff, or any agent you work with, "who handles refunds?" or
+Ask {{ brand }}, or any agent you work with, "who handles refunds?" or
 "who can take the Stripe reconciliation now?". The agent calls the route, which
 matches your words against everyone's Responsibilities the way Find a person
 ranks them, and answers with:
@@ -669,7 +669,7 @@ two things that need an admin:
 - **N agents have no active accountable person · Transfer.** When a person's account is
   deactivated, their agents are listed, each with a choice of "Backup · ‹name›"
   or "Manager · ‹name›", only while that person's account is active; a person's
-  own Chief of Staff is never listed. **Transfer** moves each agent on its own:
+  own Default agent is never listed. **Transfer** moves each agent on its own:
   it keeps its configuration, schedules, memories and the groups it is shared
   with, its run history moves to the new owner, and from then on it reaches
   only what the new owner can; its live agent tokens are revoked and its

@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { spacePath, spaceViewHints, readerVersion } from '../../../features/artifact-detail/model'
+import { artifactStatusOn } from '../../../features/artifact-detail/settings'
 import { DetailPage, ViewerPage } from '../../../patterns'
 import {
   useArtifactDetailPage,
@@ -71,6 +72,7 @@ function ArtifactRoute() {
     bootstrap.flags?.guards.agent_profiles !== false,
     bootstrap.artifacts?.sheets === true,
     !viewerOn,
+    artifactStatusOn(bootstrap.artifacts),
   )
   if (viewerOn) {
     const { page, overlays } = viewer

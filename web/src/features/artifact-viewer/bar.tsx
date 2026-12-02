@@ -119,10 +119,14 @@ export function Marks({
 }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
+  const control =
+    status && !reader && (artifact.status === 'draft' || artifact.status === 'final')
+      ? status
+      : undefined
   return (
     <>
-      {space ? null : status && !reader ? (
-        <StatusControl artifact={artifact} actions={status} />
+      {space ? null : control ? (
+        <StatusControl artifact={artifact} actions={control} />
       ) : (
         <>
           {artifact.status === 'draft' && <StatusMark tone="draft" />}
