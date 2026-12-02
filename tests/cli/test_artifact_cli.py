@@ -497,11 +497,28 @@ def test_usage_errors_exit_2_without_a_write(runner, api, argv):
     ],
 )
 def test_settings_flags_map_to_the_patch_body(runner, api, flags, expected_json):
+    api.route("GET", "/api/page-data/artifacts", httpx.Response(200, json={"status_enabled": True}))
     api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
     result = runner.invoke(app, ["artifact", "settings", "p1", *flags])
     assert result.exit_code == 0, result.output
     patch_call = next(c for c in api.calls if c[0] == "PATCH")
     assert patch_call[2]["json"] == expected_json
+
+
+@pytest.mark.parametrize("status_on", [False, True])
+def test_settings_with_a_lifecycle_field_changes_nothing_while_status_is_off(runner, api, status_on):
+    api.route("GET", "/api/page-data/artifacts", httpx.Response(200, json={"status_enabled": status_on}))
+    api.route("PUT", "/api/artifacts/p1/visibility", httpx.Response(200, json={"id": "p1", "visibility": "public"}))
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "status": "draft"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--status", "draft", "--visibility", "public"])
+    writes = [c[0] for c in api.calls if c[0] != "GET"]
+    if status_on:
+        assert result.exit_code == 0, result.output
+        assert writes == ["PUT", "PATCH"]
+    else:
+        assert result.exit_code == 1
+        assert writes == []
+        assert "Draft/Final status and valid-until dates are turned off" in result.output
 
 
 def test_links_prints_every_reader_url(runner, api):

@@ -844,7 +844,10 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   where you can pick several of each, and by one submitter. The search and
   filters stay in the page address, so a reload or a shared link keeps them.
   Open a submission to read its review findings, override a blocked review,
-  rescan it or download its bundle. Overriding or rescanning an item its
+  rescan it or download its bundle. For a submission held as too large to
+  review in full, raise **Upload review size** in
+  [Instance settings](/admin/server-config) and use **Retry review**.
+  Overriding or rescanning an item its
   owner kept to themselves does not publish it, and a rescan or retry that
   would put a blocked version of such an item back in use is refused:
   override it or ask the owner for a fixed version.
@@ -1860,7 +1863,7 @@ requests cannot start on their machine. With the `quiet_telemetry` switch on
 (the default; [Instance settings](/admin/server-config)), the
 [Telemetry](/admin/telemetry) page shows a **Telemetry gone quiet** section:
 everyone who holds a telemetry token minted before the quiet window, had a
-Claude Code or Codex session uploaded within it and from whom no telemetry
+Claude Code or Codex session that ran within it uploaded and from whom no telemetry
 arrived in it, with when their telemetry last arrived (None retained when none of
 their retained sessions carries telemetry)
 and when their last session was uploaded. Using the CLI alone does not count. The

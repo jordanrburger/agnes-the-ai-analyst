@@ -30,6 +30,7 @@ from app.api.artifacts_models import (
 from app.artifacts.access import human_id
 from app.auth.access import require_admin, require_admin_not_agent_token
 from app.auth.super_admin import guard_ownership_transfer, require_super_admin
+from src.artifacts import lifecycle
 from src.audit_helpers import log_safe
 from src.workflows.handover import audit as audit_workflow_handover
 
@@ -179,16 +180,18 @@ def transfer_ownership(
     )
     if locked.get("leaver"):
         row = locked["row"]
-        return {
-            **row,
-            "owner_user_id": new_owner,
-            "expiry_reminder_agent_id": None,
-            "share_generation": int(row.get("share_generation") or 0) + 1,
-        }
+        return lifecycle.project(
+            {
+                **row,
+                "owner_user_id": new_owner,
+                "expiry_reminder_agent_id": None,
+                "share_generation": int(row.get("share_generation") or 0) + 1,
+            }
+        )
     updated = repo.get(artifact_id)
     if not at_least(effective_level(user, updated), "manage"):
         return JSONResponse({"id": artifact_id, "owner_user_id": new_owner, "title": None, "title_hidden": True})
-    return updated
+    return lifecycle.project(updated)
 
 
 # ---------------------------------------------------------------------------

@@ -84,6 +84,11 @@ class Finalized(_Coded):
     STATUS = 409
 
 
+class StatusDisabled(_Coded):
+    CODE = "artifact_status_disabled"
+    STATUS = 409
+
+
 class RetentionFull(_Coded):
     """The version cap (``max_live_versions``) is reached.
 
@@ -465,6 +470,7 @@ CODE_STATUS: dict[str, int] = {
     cls.CODE: cls.STATUS
     for cls in (
         UnknownAsset,
+        StatusDisabled,
         NotFound,
         Finalized,
         RetentionFull,

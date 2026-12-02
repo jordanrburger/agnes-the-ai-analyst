@@ -721,6 +721,36 @@ def _call(fn_name: str, *args, responses: dict[str, Any] | None = None, **kwargs
     return result, client
 
 
+@pytest.mark.parametrize("status_on", [False, True])
+def test_artifact_settings_with_status_changes_nothing_while_status_is_off(status_on):
+    mod = _import_mod()
+    order: list[str] = []
+
+    def verb(name):
+        async def send(url, **kwargs):
+            order.append(name)
+            return _mock_resp({"id": "P1"})
+
+        return send
+
+    with (
+        patch("app.api.mcp_http._current_token") as tv,
+        patch("httpx.AsyncClient") as MC,
+        patch("src.artifacts.lifecycle.status_enabled", return_value=status_on),
+    ):
+        tv.get.return_value = "tok"
+        client = MC.return_value.__aenter__.return_value
+        client.patch, client.put = verb("patch"), verb("put")
+        if status_on:
+            _run(mod.artifact_settings(REF, status="final", visibility="public"))
+        else:
+            with pytest.raises(httpx.HTTPStatusError) as refused:
+                _run(mod.artifact_settings(REF, status="final", visibility="public"))
+            assert refused.value.response.status_code == 409
+            assert refused.value.response.json()["detail"]["error"] == "artifact_status_disabled"
+    assert order == (["put", "patch"] if status_on else [])
+
+
 _ROUTE_CASES = [
     # (tool, args, kwargs, verb, url suffix, json body or None to skip)
     # The viewer-data security review: status, re-run, admin override.

@@ -6612,6 +6612,19 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin removed the extra AI budget given to one person for the current UTC day.",
     ),
+    "brain_score.request_refused": AuditEvent(
+        "brain_score.request_refused",
+        "system",
+        "A Brain Score attempt asked for something that changes state or mints a credential, and was refused "
+        "because an attempt is read-only.",
+    ),
+    "brain_score.authority_lost": AuditEvent(
+        "brain_score.authority_lost",
+        "auth",
+        "A Brain Score attempt stopped acting as its person: the admin who started it is no longer an active "
+        "admin allowed to view as that person, the person is gone or deactivated, the attempt's conversation "
+        "is closed, or the credential no longer matches the attempt it was issued for.",
+    ),
     "brain_score_set.create": AuditEvent(
         "brain_score_set.create",
         "mutation",
@@ -6671,6 +6684,36 @@ CATALOG: dict[str, AuditEvent] = {
         "brain_score_persona.remove",
         "mutation",
         "An admin removed a persona from a Brain Score set.",
+    ),
+    "brain_score.run.start": AuditEvent(
+        "brain_score.run.start",
+        "mutation",
+        "An admin priced a Brain Score run, or confirmed it as a paid run.",
+    ),
+    "brain_score.run.cancel": AuditEvent(
+        "brain_score.run.cancel",
+        "mutation",
+        "An admin cancelled a Brain Score run.",
+    ),
+    "brain_score.run.read": AuditEvent(
+        "brain_score.run.read",
+        "read",
+        "An admin read a finished Brain Score run and its grid.",
+    ),
+    "brain_score.attempt.read": AuditEvent(
+        "brain_score.attempt.read",
+        "read",
+        "An admin read one Brain Score answer, with its content when allowed to view as that person.",
+    ),
+    "brain_score.run.compare": AuditEvent(
+        "brain_score.run.compare",
+        "read",
+        "An admin compared two Brain Score runs.",
+    ),
+    "brain_score.drift.decide": AuditEvent(
+        "brain_score.drift.decide",
+        "mutation",
+        "An admin confirmed or rejected a changed Brain Score answer.",
     ),
 }
 

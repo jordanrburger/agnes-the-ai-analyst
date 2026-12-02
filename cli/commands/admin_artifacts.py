@@ -183,7 +183,7 @@ def owned_by(
             continue
         codes = ", ".join(w["code"] for w in row.get("warnings") or [])
         typer.echo(
-            f"{row['id']:<40} {row['status']:<8} {row['data_mode']:<8} {row.get('title') or ''}"
+            f"{row['id']:<40} {row.get('status') or '-':<8} {row['data_mode']:<8} {row.get('title') or ''}"
             + (f"  [{codes}]" if codes else "")
         )
     for code, count in sorted((body.get("warning_counts") or {}).items()):

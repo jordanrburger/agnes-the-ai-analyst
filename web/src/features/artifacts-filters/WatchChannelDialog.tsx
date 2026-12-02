@@ -47,6 +47,7 @@ export interface WatchChannelDialogProps {
   agentProfiles: boolean
   canManage?: boolean
   quick?: boolean
+  statusEvents?: boolean
   onWatched: (
     channelId: string,
     isDefault: boolean,
@@ -66,6 +67,7 @@ export function WatchChannelDialog({
   agentProfiles,
   canManage = false,
   quick = false,
+  statusEvents = true,
   onWatched,
 }: WatchChannelDialogProps) {
   const api = watchChannelApi(client)
@@ -112,6 +114,7 @@ export function WatchChannelDialog({
               artifactId={artifact.id}
               canManage={canManage}
               quick={quick}
+              statusEvents={statusEvents}
               channels={channels.data}
               channelsError={channels.error}
               taken={taken}
@@ -153,6 +156,7 @@ interface WatchFormProps {
   artifactId: string
   canManage: boolean
   quick: boolean
+  statusEvents: boolean
   channels: WatchChannelsResponse | undefined
   channelsError: unknown
   taken: ReadonlySet<string> | undefined
@@ -176,6 +180,7 @@ function WatchForm({
   artifactId,
   canManage,
   quick,
+  statusEvents,
   channels,
   channelsError,
   taken,
@@ -198,7 +203,7 @@ function WatchForm({
     read: false,
     expiry: false,
   })
-  const offered = watchEventsFor(canManage && channels?.manager_events === true)
+  const offered = watchEventsFor(canManage && channels?.manager_events === true, statusEvents)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [advanced, setAdvanced] = useState(false)

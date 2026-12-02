@@ -246,11 +246,12 @@ def _agent_notes(session: Any, agent: dict) -> list[dict]:
 
 
 def organisation_subject(session: Any, owner: dict | None) -> Any:
+    from app.auth.scoring_identity import session_is_scoring
     from app.chat.session_identity import content_principal, narrows_the_caller
 
     if session is None or not getattr(session, "user_email", None):
         return None
-    if getattr(session, "agent_id", None):
+    if getattr(session, "agent_id", None) or session_is_scoring(session):
         if owner is None:
             return None
         principal = content_principal(session, owner)

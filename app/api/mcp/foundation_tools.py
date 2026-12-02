@@ -44,6 +44,8 @@ from app.api.mcp.monitoring_tools import MONITORING_TOOL_NAMES, register_monitor
 from app.roles import gateway_origin, is_gateway_path
 from app.switches import get_switch
 from src.artifacts import edit_ops
+from src.artifacts import lifecycle as artifact_lifecycle
+from src.artifacts.errors import StatusDisabled
 from src.artifacts.recent_opens import PRIVATE_HISTORY_TOOL_NAMES
 from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
@@ -1221,6 +1223,9 @@ def _compose_access_picture(
 
 FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     *MONITORING_TOOL_NAMES,
+    "brain_score_sets_list",
+    "brain_score_run_show",
+    "brain_score_compare",
     "server_info",
     "catalog",
     "collections_list",
@@ -2377,8 +2382,17 @@ CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
+BRAIN_SCORE_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "brain_score_sets_list",
+        "brain_score_run_show",
+        "brain_score_compare",
+    }
+)
+
 ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
     {
+        *BRAIN_SCORE_TOOL_NAMES,
         "activity",
         "content_system_import_examples",
         "contribute_skill",
@@ -2649,6 +2663,7 @@ CAPABILITIES_TOOL_NAMES = frozenset(
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (frozenset(MONITORING_TOOL_NAMES), "features", "monitored_indicators", "", False),
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", get_switch("graph").default),
+    (BRAIN_SCORE_TOOL_NAMES, "features", "brain_score", "", get_switch("brain_score").default),
     (
         frozenset({"knowledge_repository_lease"})
         | KNOWLEDGE_REPOSITORY_TOOL_NAMES
@@ -5101,6 +5116,63 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def brain_score_sets_list() -> dict:
+        """List the Brain Score sets with their latest score and run state (admin only, server-only data).
+
+        Starting, cancelling and authoring are not MCP tools: they spend money and answer as other people, so
+        they stay with people (CLI ``agnes brain-score run``).
+
+        Mirrors ``GET /api/admin/brain-score/sets`` and ``agnes brain-score sets list``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/brain-score/sets", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "brain_score_sets_list", hint="archive sets you no longer use")
+
+    @tool(read_only=True)
+    async def brain_score_run_show(run_id: str) -> dict:
+        """Show one Brain Score run: its status, score, cost and the grade of every question and persona (admin only).
+
+        Grades only, no answer text. Starting, cancelling and authoring are not MCP tools (spending and
+        impersonation stay with people; CLI ``agnes brain-score run``). Server-only data.
+
+        Args:
+            run_id: The run id.
+
+        Mirrors ``GET /api/admin/brain-score/runs/{run_id}`` and ``agnes brain-score runs show``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/brain-score/runs/{_path_segment(run_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "brain_score_run_show", hint="read one run at a time")
+
+    @tool(read_only=True)
+    async def brain_score_compare(run_id: str, against: str = "") -> dict:
+        """Compare two Brain Score runs: the questions and personas whose grade changed (admin only).
+
+        Answer text appears only where you may view as that persona, as in the REST route. Starting, cancelling
+        and authoring are not MCP tools (spending and impersonation stay with people; CLI ``agnes brain-score
+        run``). Server-only data.
+
+        Args:
+            run_id: The newer run.
+            against: The run to compare with; empty means the previous finished run of the same set.
+
+        Mirrors ``GET /api/admin/brain-score/compare`` and ``agnes brain-score compare``.
+        """
+        params = {"run": run_id, **({"against": against} if against else {})}
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/brain-score/compare", params=params, headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "brain_score_compare", hint="compare runs of one set")
 
     @tool(read_only=True)
     async def cant_answer_reports_list(limit: int = 50, offset: int = 0) -> dict:
@@ -11954,7 +12026,7 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="List People Whose Telemetry Went Quiet")
     async def admin_telemetry_quiet() -> dict:
-        """People with a telemetry token whose Claude Code or Codex sessions were uploaded recently but whose telemetry stopped arriving (admin only).
+        """People with a telemetry token whose recent Claude Code or Codex sessions were uploaded but whose telemetry stopped arriving (admin only).
 
         Mirrors ``GET /api/admin/telemetry/quiet`` and ``agnes admin telemetry quiet``.
         """
@@ -18350,7 +18422,9 @@ def register_foundation_tools(
         readable link to give a person (``https://<agnes>/a/<four-words>``, ``null`` before the first published
         version) and ``share_markdown`` the same link titled, ``[Title](share_url)``, for notes and messages.
         ``status`` is the DOCUMENT's ``"draft"`` /
-        ``"final"`` / ``"trashed"`` — read it before calling
+        ``"final"`` / ``"trashed"`` if this instance uses Draft/Final, else
+        ``null`` (``"trashed"`` still shows) and ``expires_at`` is ``null`` too —
+        read it before calling
         ``artifact_update``/``artifact_comment``, both of which 409 once
         it is ``"final"``. Mirrors
         ``GET /api/artifacts/{id}`` and ``agnes artifact show``. 404
@@ -18387,7 +18461,9 @@ def register_foundation_tools(
 
         Args:
             status: Filter by document status (``"draft"`` | ``"final"`` |
-                    ``"trashed"``). Omit for all statuses.
+                    ``"trashed"``). Omit for all statuses. ``"draft"`` and
+                    ``"final"`` work only if this instance uses Draft/Final,
+                    else ``409 artifact_status_disabled``.
             limit:  Max rows to return (default 50, max 200).
             view:   ``"mine"`` (you own it), ``"shared"`` (someone else's,
                     reachable through one of your groups, a Commenter/Editor
@@ -18563,7 +18639,9 @@ def register_foundation_tools(
         ``origin`` filters as there; ``origins`` counts every origin and ignores it.
         ``spaces`` counts each space you can read the same way and ignores ``space``.
 
-        Returns ``{"status": {"draft", "final", "trashed"}, "topics":
+        Returns ``{"status": {"draft", "final", "trashed"}`` (``draft`` and ``final`` are ``null``,
+        and filtering on them answers ``409 artifact_status_disabled``, unless this instance uses
+        Draft/Final), ``"topics":
         [{"topic", "count"}], "owners": [{"user_id", "name", "count"}],
         "agents": [{"agent_id", "name", "count"}], "made_by_my_agents",
         "origins": [{"origin", "count"}] (absent while the import is off),
@@ -21184,6 +21262,8 @@ def register_foundation_tools(
                              (opt-in, when focused artifact settings are enabled)
                              notifies a Draft-to-Final creation-phase completion
                              and identifies the current published version.
+                             ``expiry`` and ``final`` exist only if this instance
+                             uses Draft/Final, else ``409 artifact_status_disabled``.
                              ``engagement`` (opt-in) sends a measured visit's
                              numbers when it closes. ``certification`` (opt-in)
                              says a certified query this artifact uses was
@@ -21500,7 +21580,9 @@ def register_foundation_tools(
                              ``["version"]``. A comment change reaches you
                              only for comments you may see. ``read`` and
                              ``expiry`` only while you can manage the artifact
-                             (owner or Editor).
+                             (owner or Editor). ``expiry`` exists only if this
+                             instance uses Draft/Final, else
+                             ``409 artifact_status_disabled``.
 
         Mirrors ``POST /api/artifacts/{id}/watches`` and ``agnes artifact watch add``.
         """
@@ -21556,7 +21638,9 @@ def register_foundation_tools(
                              ``comment``, ``read``, ``expiry``. Kinds the watch
                              already has stay allowed; adding ``read`` or
                              ``expiry`` needs you to manage the artifact
-                             (owner or Editor).
+                             (owner or Editor). ``expiry`` exists only if this
+                             instance uses Draft/Final, else
+                             ``409 artifact_status_disabled``.
 
         Mirrors ``PATCH /api/artifacts/{id}/watches/{watch_id}`` and
         ``agnes artifact watch update``.
@@ -22519,6 +22603,9 @@ def register_foundation_tools(
         page's single Save does. Setting ``status="final"`` freezes the
         document: no more versions or comments until it is set back to
         ``"draft"``. Ask the user before making a document public or final.
+        ``status``, ``expires_at`` and the ``expiry_*`` fields exist only if this
+        instance uses Draft/Final; otherwise passing any of them answers
+        ``409 artifact_status_disabled`` and nothing is saved, so leave them out.
 
         Args:
             artifact_id:       The artifact's id, share id, or reader link.
@@ -22680,6 +22767,17 @@ def register_foundation_tools(
             fields["everyone_ends_at"] = everyone_value
         if link_given and visibility != "public":
             raise ValueError("public_link_ends_at needs visibility='public' in the same call")
+        if ("status" in fields or any(k in fields for k in artifact_lifecycle.LIFECYCLE_FIELDS)) and not (
+            await asyncio.to_thread(artifact_lifecycle.status_enabled)
+        ):
+            refused = StatusDisabled(artifact_lifecycle.DISABLED_MESSAGE, hint=artifact_lifecycle.DISABLED_HINT)
+            _raise_for_status_with_detail(
+                httpx.Response(
+                    refused.status,
+                    json={"detail": refused.as_dict()},
+                    request=httpx.Request("PATCH", f"{base_url}/api/artifacts/{_path_segment(artifact_id)}"),
+                )
+            )
         result: dict | None = None
         if visibility is not None:
             visibility_body: dict[str, Any] = {"visibility": visibility}

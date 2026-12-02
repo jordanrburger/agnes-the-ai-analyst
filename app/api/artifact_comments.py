@@ -49,6 +49,7 @@ from app.api.artifacts_models import (
 from app.artifacts import access
 from app.artifacts.access import human_id, require_artifact_level, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
+from src.artifacts import lifecycle
 from src.artifacts.errors import ArtifactError
 from src.artifacts.selectors import MAX_BODY_CHARS as _MAX_REPLY_CHARS
 from src.audit_helpers import log_safe
@@ -157,7 +158,7 @@ def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: 
         "id": pub["id"],
         "share_id": pub["share_id"],
         "title": pub.get("title"),
-        "status": pub.get("status"),
+        "status": lifecycle.visible_status(pub.get("status")),
         "head_version": pub.get("head_version"),
         "url": svc.reader_urls(pub).get("url"),
         "share_url": svc.reader_urls(pub).get("share_url"),
@@ -249,7 +250,7 @@ def _resolve_link_words(words: str, user: Any, svc: Any) -> dict:
         "id": pub["id"],
         "share_id": pub["share_id"],
         "title": pub.get("title"),
-        "status": pub.get("status"),
+        "status": lifecycle.visible_status(pub.get("status")),
         "head_version": pub.get("head_version"),
         "url": urls.get("url"),
         "share_url": urls.get("share_url"),

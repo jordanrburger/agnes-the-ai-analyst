@@ -824,6 +824,7 @@ from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_route_compare import router as admin_route_compare_router
 from app.api.brain_score import router as brain_score_router
+from app.api.brain_score_runs import router as brain_score_runs_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.own_groups import router as own_groups_router
 from app.api.service_problems import router as service_problems_router
@@ -2380,6 +2381,13 @@ async def lifespan(app):
         except Exception as e:
             logger.warning("Could not seed memory-check-runner user: %s", e)
 
+        try:
+            from app.auth.system_users import ensure_brain_score_runner_user
+
+            await asyncio.to_thread(ensure_brain_score_runner_user)
+        except Exception as e:
+            logger.warning("Could not seed brain-score-runner user: %s", e)
+
         from app.services.admin_queue_notify import request_refresh
 
         request_refresh()
@@ -3774,6 +3782,10 @@ def create_app() -> FastAPI:
 
     app.add_middleware(AdminGateClosedMiddleware)
 
+    from app.middleware.scoring_readonly import ScoringReadOnlyMiddleware
+
+    app.add_middleware(ScoringReadOnlyMiddleware)
+
     # Refuse an oversized Artifacts write body before it is buffered (the
     # `max_html_bytes` check only runs after the JSON is parsed).
     from app.middleware.artifacts_body_limit import ArtifactsBodyLimitMiddleware
@@ -4464,6 +4476,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_usage_router)
     app.include_router(admin_route_compare_router)
     app.include_router(brain_score_router)
+    app.include_router(brain_score_runs_router)
     app.include_router(admin_usage_summary_router)
     app.include_router(conversations_export_router)
     app.include_router(admin_reports_router)
