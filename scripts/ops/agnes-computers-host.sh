@@ -12,7 +12,7 @@ WAIT_SECONDS=5
 POOL_WAIT_ATTEMPTS=18
 NETWORK_WAIT_ATTEMPTS=30
 DISK="${AGNES_COMPUTERS_DISK:-/dev/disk/by-id/google-agnes-computers}"
-BLANK_BYTES=$((65 * 1024 * 1024))
+DISK_EXPECTED="${AGNES_COMPUTERS_DISK_EXPECTED:-/etc/agnes-computers-disk}"
 POOL_DIR="$INCUS_DIR/storage-pools/agnes"
 NETWORK_DIR="$INCUS_DIR/networks/incusbr0"
 RECOVERY_MARKER="$INCUS_DIR/agnes-computers-recovery"
@@ -75,6 +75,29 @@ computers_enabled() {
 run_incus() {
   timeout "$INCUS_TIMEOUT" incus "$@" </dev/null
 }
+
+INCUS_PY='
+import json, subprocess, sys
+
+
+def warn(text):
+    print("agnes-computers-host: " + text, file=sys.stderr)
+
+
+def stop(text):
+    warn(text)
+    sys.exit(1)
+
+
+def query(path):
+    try:
+        done = subprocess.run(
+            ["timeout", "120", "incus", "query", path], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, check=True
+        )
+        return json.loads(done.stdout)
+    except (subprocess.CalledProcessError, ValueError):
+        stop("Incus does not answer " + path)
+'
 
 image_wanted() {
   computers_config | cut -d' ' -f2
@@ -159,12 +182,57 @@ for pool in json.load(sys.stdin):
   POOL_SOURCE="${info#* }"
 }
 
+read_blank() {
+  python3 - "$DISK" <<'PY'
+import os
+import sys
+
+MIB = 1024 * 1024
+HEAD = 65 * MIB
+THIRD_SUPERBLOCK = 256 * 1024 * MIB
+SAMPLES = 1024
+SAMPLE = 64 * 1024
+
+
+def zeros(fd, offset, length):
+    while length:
+        data = os.pread(fd, min(length, MIB), offset)
+        if not data:
+            raise OSError("short read")
+        if data.strip(b"\0"):
+            return False
+        offset += len(data)
+        length -= len(data)
+    return True
+
+
+try:
+    fd = os.open(sys.argv[1], os.O_RDONLY)
+    size = os.lseek(fd, 0, os.SEEK_END)
+    if size < HEAD + MIB:
+        sys.exit(1)
+    spans = [(0, HEAD), (size - MIB, MIB)]
+    if size >= THIRD_SUPERBLOCK + SAMPLE:
+        spans.append((THIRD_SUPERBLOCK, SAMPLE))
+    spans += [((size - SAMPLE) * i // SAMPLES // SAMPLE * SAMPLE, SAMPLE) for i in range(SAMPLES)]
+    blank = all(zeros(fd, offset, length) for offset, length in spans)
+except OSError as exc:
+    print(f"agnes-computers-host: {exc}", file=sys.stderr)
+    sys.exit(2)
+sys.exit(0 if blank else 1)
+PY
+}
+
+pool_on_disk() {
+  [ "$POOL_SOURCE" = "$DISK" ] || [ "$POOL_SOURCE" = "$(disk_uuid)" ]
+}
+
 classify_disk() {
   local probed rc=0 listing folder mount_point
   probed="$(blkid -p -o export "$DISK")" || rc=$?
   if [ "$rc" = 2 ] && [ -z "$probed" ]; then
     local differs=0
-    cmp -s -n "$BLANK_BYTES" "$DISK" /dev/zero || differs=$?
+    read_blank || differs=$?
     case "$differs" in
       0) DISK_STATE=blank; return 0 ;;
       1) fail "the Computers disk $DISK is not blank but holds no filesystem blkid recognises; it is left untouched" ;;
@@ -179,7 +247,7 @@ classify_disk() {
   fi
   mount_point="$(mktemp -d)"
   rc=0
-  listing="$(unshare --mount sh -c 'mount -o ro,nosuid,nodev,noexec,subvolid=5 "$1" "$2" && ls -1 "$2"' sh "$DISK" "$mount_point")" || rc=$?
+  listing="$(unshare --mount sh -c 'mount -o ro,rescue=nologreplay,nosuid,nodev,noexec,subvolid=5 "$1" "$2" && ls -1 "$2"' sh "$DISK" "$mount_point")" || rc=$?
   rmdir "$mount_point"
   if [ "$rc" != 0 ]; then
     fail "the btrfs filesystem on the Computers disk $DISK cannot be mounted read-only; it is left untouched"
@@ -204,7 +272,7 @@ create_loop_pool() {
 
 grow_pool() {
   local size used
-  if [ "$POOL_STATUS" != Created ] || { [ "$POOL_SOURCE" != "$DISK" ] && [ "$POOL_SOURCE" != "$(disk_uuid)" ]; }; then
+  if [ "$POOL_STATUS" != Created ] || ! pool_on_disk; then
     return 0
   fi
   if ! size="$(blockdev --getsize64 "$DISK")" \
@@ -322,18 +390,29 @@ print(json.dumps({"name": "agnes-computer", "config": {"boot.autostart": "false"
   fi
 }
 
+rewrite_env() {
+  local dropped=$1 new="$ENV_FILE.computers-new"
+  shift
+  if ! cp -p "$ENV_FILE" "$new" \
+    || ! awk -v dropped="$dropped" '$0 !~ dropped' "$ENV_FILE" > "$new" \
+    || ! printf '%s\n' "$@" >> "$new" \
+    || ! sync "$new" \
+    || ! mv "$new" "$ENV_FILE" \
+    || ! sync "$APP_DIR"; then
+    rm -f "$new"
+    fail "cannot rewrite $ENV_FILE; it is left as it was"
+  fi
+}
+
 hold_sidecar() {
-  local containers profiles kept tmp
+  local containers profiles kept
   profiles="$(sed -n 's/^COMPOSE_PROFILES=//p' "$ENV_FILE" | tail -n 1)"
   case ",$profiles," in
     *,computers,*)
       kept=",$profiles,"
       kept="${kept//,computers,/,}"
       kept="${kept#,}"
-      tmp="$(mktemp)"
-      { grep -v '^COMPOSE_PROFILES=' "$ENV_FILE" || true; printf 'COMPOSE_PROFILES=%s\n' "${kept%,}"; } > "$tmp"
-      cat "$tmp" > "$ENV_FILE"
-      rm -f "$tmp"
+      rewrite_env '^COMPOSE_PROFILES=' "COMPOSE_PROFILES=${kept%,}"
       ;;
   esac
   containers="$(docker ps -aq --filter "name=^${SIDECAR}\$")"
@@ -365,67 +444,157 @@ print(len(found["UnknownVolumes"] or []))
 '
 }
 
-subordinate_ids() {
-  awk -F: -v file="$1" '$1 == "root" && $3 >= 65536 { print $2, $3; found = 1; exit }
-    END { if (!found) { print "agnes-computers-host: no usable root line in " file > "/dev/stderr"; exit 1 } }' "$1"
+volume_repairs() {
+  python3 -c "$INCUS_PY"'
+import os
+
+pool = sys.argv[1]
+
+
+def read_range(path):
+    for line in open(path):
+        name, base, count = line.strip().split(":")
+        if name == "root" and int(count) >= 65536:
+            return int(base), int(count)
+    stop("no usable root line in " + path)
+
+
+def host_map():
+    (uid, uids), (gid, gids) = read_range("/etc/subuid"), read_range("/etc/subgid")
+    return json.dumps(
+        [
+            {"Isuid": True, "Isgid": False, "Hostid": uid, "Nsid": 0, "Maprange": uids},
+            {"Isuid": False, "Isgid": True, "Hostid": gid, "Nsid": 0, "Maprange": gids},
+        ]
+    )
+
+
+def covers(text, owner):
+    return any(e["Isuid"] and e["Hostid"] <= owner < e["Hostid"] + e["Maprange"] for e in json.loads(text))
+
+
+def machine_map(config):
+    for key in ("volatile.last_state.idmap", "volatile.idmap.current", "volatile.idmap.next"):
+        if json.loads(config.get(key) or "[]"):
+            return config[key]
+
+
+homes = [
+    v
+    for v in query("/1.0/storage-pools/agnes/volumes/custom?recursion=1")
+    if "/" not in v["name"] and v["content_type"] == "filesystem"
+]
+if not homes:
+    sys.exit(0)
+maps = {}
+for machine in query("/1.0/instances?recursion=1"):
+    if machine["type"] == "container":
+        for device in machine["devices"].values():
+            if device.get("type") == "disk" and device.get("pool") == "agnes" and device.get("source"):
+                maps[device["source"]] = machine_map(machine["config"])
+shown = subprocess.run(
+    ["btrfs", "qgroup", "show", "-r", "--raw", pool],
+    stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"},
+)
+limits = {}
+if shown.returncode == 0:
+    for line in shown.stdout.splitlines():
+        fields = line.split()
+        if len(fields) >= 4 and fields[0].startswith("0/"):
+            limits[fields[0]] = fields[3]
+elif "quotas not enabled" in shown.stderr:
+    warn("the pool has no btrfs quotas, so its volumes keep no size limit")
+else:
+    stop("cannot read the size limits of the pool agnes: " + shown.stderr.strip())
+for home in homes:
+    name, config = home["name"], home["config"]
+    path = os.path.join(pool, "custom", "default_" + name)
+    owner = os.stat(path).st_uid
+    if not config.get("volatile.idmap.last"):
+        known = next((m for m in (maps.get(name), host_map()) if m and covers(m, owner)), None)
+        if known:
+            print(name, "volatile.idmap.last", known, sep="\t")
+        elif owner >= 65536:
+            stop(f"the volume {name} belongs to uid {owner}, which no known id range covers")
+    if not config.get("size"):
+        root = subprocess.run(
+            ["btrfs", "inspect-internal", "rootid", path], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        limit = limits.get("0/" + root, "none")
+        if limit == "none":
+            warn(f"the volume {name} has no size limit on the disk, so it gets none")
+        else:
+            print(name, "size", limit + "B", sep="\t")
+' "$POOL_DIR"
 }
 
 repair_volumes() {
-  local volumes uids gids base range gid_base gid_range map quotas volume dir owner last id size
-  volumes="$(run_incus storage volume list agnes type=custom -f csv -c n)"
-  if [ -z "$volumes" ]; then
+  local repairs volume key value
+  repairs="$(volume_repairs)"
+  if [ -z "$repairs" ]; then
     return 0
   fi
-  uids="$(subordinate_ids /etc/subuid)"
-  gids="$(subordinate_ids /etc/subgid)"
-  read -r base range <<<"$uids"
-  read -r gid_base gid_range <<<"$gids"
-  map="[{\"Isuid\":true,\"Isgid\":false,\"Hostid\":$base,\"Nsid\":0,\"Maprange\":$range},{\"Isuid\":false,\"Isgid\":true,\"Hostid\":$gid_base,\"Nsid\":0,\"Maprange\":$gid_range}]"
-  if ! quotas="$(btrfs qgroup show -r --raw "$POOL_DIR")"; then
-    log "the pool has no readable btrfs quotas, so the volumes keep no size limit"
-    quotas=
-  fi
-  while read -r volume; do
-    dir="$POOL_DIR/custom/default_$volume"
-    owner="$(stat -c %u "$dir")"
-    last="$(run_incus storage volume get agnes "$volume" volatile.idmap.last)"
-    if [ "$owner" -ge "$base" ] && [ "$owner" -lt $((base + range)) ] && [ -z "$last" ]; then
-      run_incus storage volume set agnes "$volume" volatile.idmap.last "$map"
-    fi
-    id="$(btrfs inspect-internal rootid "$dir")"
-    size="$(awk -v group="0/$id" '$1 == group { print $4 }' <<<"$quotas")"
-    last="$(run_incus storage volume get agnes "$volume" size)"
-    if [ -n "$size" ] && [ "$size" != none ] && [ -z "$last" ]; then
-      run_incus storage volume set agnes "$volume" size "${size}B"
-    fi
-  done <<<"$volumes"
+  while IFS=$'\t' read -r volume key value; do
+    run_incus storage volume set agnes "$volume" "$key" "$value"
+  done <<<"$repairs"
+}
+
+check_snapshots() {
+  python3 -c "$INCUS_PY"'
+import os
+
+pool = sys.argv[1]
+machines = {}
+for machine in query("/1.0/instances?recursion=2&all-projects=true"):
+    project = machine.get("project") or "default"
+    name = machine["name"] if project == "default" else project + "_" + machine["name"]
+    machines[name] = {s["name"].rsplit("/", 1)[-1] for s in machine.get("snapshots") or []}
+
+
+def home_snapshots(parent):
+    project, name = parent.split("_", 1)
+    listed = query(f"/1.0/storage-pools/agnes/volumes/custom/{name}/snapshots?project={project}")
+    return {url.split("?")[0].rsplit("/", 1)[-1] for url in listed}
+
+
+missing = []
+for folder, registered in (
+    ("containers-snapshots", lambda parent: machines.get(parent, set())),
+    ("virtual-machines-snapshots", lambda parent: machines.get(parent, set())),
+    ("custom-snapshots", home_snapshots),
+):
+    top = os.path.join(pool, folder)
+    for parent in sorted(os.listdir(top)) if os.path.isdir(top) else []:
+        on_disk = set(os.listdir(os.path.join(top, parent)))
+        if on_disk:
+            missing += [f"{folder}/{parent}/{name}" for name in sorted(on_disk - registered(parent))]
+if missing:
+    stop("snapshots on the Computers disk were not imported: " + ", ".join(missing))
+' "$POOL_DIR"
 }
 
 known_images() {
-  local images volumes
-  images="$(run_incus query '/1.0/images?recursion=1&all-projects=true')" || return 1
-  volumes="$(run_incus query '/1.0/storage-pools/agnes/volumes/image')" || return 1
-  python3 -c '
-import json, sys
-
-images, volumes = (json.loads(text) for text in sys.argv[1:])
-for name in [image["fingerprint"] for image in images] + [url.rsplit("/", 1)[1].split("?")[0] for url in volumes]:
-    print(name[:64])
-' "$images" "$volumes"
+  python3 -c "$INCUS_PY"'
+for image in query("/1.0/images?recursion=1&all-projects=true"):
+    print(image["fingerprint"])
+for url in query("/1.0/storage-pools/agnes/volumes/image"):
+    print(url.rsplit("/", 1)[1][:64])
+'
 }
 
 prune_images() {
-  local known path name
+  local known path name found
   exec 8>"$IMAGE_LOCK" || return 1
   if ! flock -n 8; then
     log "an image is being built; the images left on the Computers disk stay"
     return 0
   fi
+  found=("$POOL_DIR"/images/*)
   if ! known="$(known_images)"; then
     log "cannot list the images Incus knows; the images left on the Computers disk stay"
     return 0
   fi
-  for path in "$POOL_DIR"/images/*; do
+  for path in "${found[@]}"; do
     name="${path##*/}"
     if [ -L "$path" ] || [ ! -d "$path" ] || [[ ! "$name" =~ ^[0-9a-f]{64}(_(btrfs|ext4|xfs))?$ ]]; then
       continue
@@ -454,6 +623,9 @@ recover_pool() {
   fi
   log "recovering the pool agnes from $DISK"
   if [ -n "$POOL_STATUS" ]; then
+    if ! pool_on_disk; then
+      fail "the pool agnes is not on the Computers disk whose recovery was started (its source is ${POOL_SOURCE:-unknown})"
+    fi
     await_pool
   fi
   network
@@ -475,6 +647,7 @@ recover_pool() {
   if [ "$unknown" != 0 ]; then
     fail "$unknown volumes on the Computers disk were not imported"
   fi
+  check_snapshots
   repair_volumes
   (prune_images) || log "could not clean up the images left on the Computers disk"
   run_incus query -X PATCH /1.0/profiles/agnes-computer -d '{"config":{"boot.autostart":""}}' >/dev/null
@@ -491,6 +664,9 @@ pool() {
   if [ -e "$RECOVERY_MARKER" ]; then
     recover_pool
     grow_pool
+  elif [ -z "$POOL_STATUS" ] && [ ! -e "$DISK" ] && [ -e "$DISK_EXPECTED" ]; then
+    hold_sidecar
+    fail "this host is set up with a Computers disk (per $DISK_EXPECTED), but $DISK is not attached; no pool is created on the boot disk"
   elif [ -z "$POOL_STATUS" ] && [ ! -e "$DISK" ]; then
     create_loop_pool
   elif [ -z "$POOL_STATUS" ]; then
@@ -572,7 +748,7 @@ data_nosuid() {
 }
 
 env_lines() {
-  local gid profiles wanted tmp
+  local gid profiles wanted
   gid="$(getent group incus-admin | cut -d: -f3)"
   if [ -z "$gid" ]; then
     log "the incus-admin group is missing"
@@ -586,11 +762,7 @@ env_lines() {
   if grep -qxF "INCUS_GID=$gid" "$ENV_FILE" && grep -qxF "COMPOSE_PROFILES=$wanted" "$ENV_FILE"; then
     return 1
   fi
-  tmp="$(mktemp)"
-  grep -v -E '^(INCUS_GID|COMPOSE_PROFILES)=' "$ENV_FILE" > "$tmp" || true
-  printf 'INCUS_GID=%s\nCOMPOSE_PROFILES=%s\n' "$gid" "$wanted" >> "$tmp"
-  cat "$tmp" > "$ENV_FILE"
-  rm -f "$tmp"
+  rewrite_env '^(INCUS_GID|COMPOSE_PROFILES)=' "INCUS_GID=$gid" "COMPOSE_PROFILES=$wanted"
 }
 
 sidecar() {
@@ -601,7 +773,8 @@ sidecar() {
 }
 
 image_current() {
-  local flavour=$1 release=$2 sha=$3 name kind
+  local flavour=$1 release=$2 sha=$3 name kind aliases
+  aliases="$(run_incus image alias list --format csv | cut -d, -f1)" || return 2
   while read -r name; do
     case "$name" in agnes-computer/*) ;; *) continue ;; esac
     case "$name" in */container) kind=container ;; *) kind=vm ;; esac
@@ -610,7 +783,7 @@ image_current() {
     name="${name%/container}"
     [ "${name%%[+_]*}" = "$release" ] || continue
     [ "$(cat "$IMAGE_DIR/sha-$name-$flavour" 2>/dev/null)" = "$sha" ] && return 0
-  done < <(run_incus image alias list --format csv | cut -d, -f1)
+  done <<<"$aliases"
   return 1
 }
 
@@ -653,7 +826,14 @@ image() {
   fi
   sha="$(sha256sum "$work/app/computer/cloud-init.yaml" | cut -d' ' -f1)"
   local failed="$IMAGE_DIR/failed-$tag-$flavour"
-  if image_current "$flavour" "$release" "$sha" \
+  local current=0
+  image_current "$flavour" "$release" "$sha" || current=$?
+  if [ "$current" = 2 ]; then
+    log "cannot list the computer images; none is built this tick"
+    exec 9>&-
+    return 0
+  fi
+  if [ "$current" = 0 ] \
     || { [ -f "$failed" ] && [ "$(cat "$failed")" = "$sha" ] \
       && [ $(( $(date +%s) - $(stat -c %Y "$failed") )) -lt "$IMAGE_RETRY_SECONDS" ]; }; then
     exec 9>&-
@@ -675,14 +855,22 @@ image() {
       if "$@"; then
         rm -f "$failed"
         printf "%s\n" "$sha" > "$record"
-        timeout 120 incus image alias list --format csv </dev/null | cut -d, -f1 | while read -r old; do
+        echo "$(date -u +%FT%TZ) published $alias"
+        if ! aliases=$(timeout 120 incus image alias list --format csv </dev/null); then
+          echo "$(date -u +%FT%TZ) cannot list the images, so the older ones stay"
+          aliases=
+        fi
+        printf "%s\n" "$aliases" | cut -d, -f1 | while read -r old; do
           case "$old" in "$alias") continue ;; agnes-computer/*) ;; *) continue ;; esac
           case "$old" in */container) kind=container ;; *) kind=vm ;; esac
           if [ "$kind" = "$flavour" ]; then
-            timeout 120 incus image delete "$old" </dev/null && echo "$(date -u +%FT%TZ) deleted the older image $old"
+            if timeout 120 incus image delete "$old" </dev/null; then
+              echo "$(date -u +%FT%TZ) deleted the older image $old"
+            else
+              echo "$(date -u +%FT%TZ) cannot delete the older image $old"
+            fi
           fi
         done
-        echo "$(date -u +%FT%TZ) published $alias"
       else
         timeout 900 "$build" "${clean[@]}" || true
         printf "%s\n" "$sha" > "$failed"

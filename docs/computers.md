@@ -67,17 +67,21 @@ While there is no pool `agnes` and `/dev/disk/by-id/google-agnes-computers` is a
 
 | On the disk | What happens |
 |---|---|
-| Nothing: blkid recognises nothing and the first 65 MiB read as zeros (that covers the second btrfs superblock) | The pool is created on it, without forcing a format |
+| Nothing: blkid recognises nothing, and the first 65 MiB, the end, the third btrfs superblock and 1024 samples spread over the disk all read as zeros | The pool is created on it, without forcing a format |
 | A btrfs filesystem labelled `agnes` whose read-only mount shows the Incus folders | The pool is recovered |
 | Anything else, or a disk that cannot be read | An error in the log; the disk is left untouched and the sidecar does not start |
 
-A recovery writes the disk's UUID to `/var/lib/incus/agnes-computers-recovery`, removes the sidecar container and its compose profile, and prepares the bridge and both profiles with `boot.autostart=false` on `agnes-computer`. It then imports every machine, volume and snapshot through Incus' recover API and checks that none is left out. It restores what the import loses on home volumes, the owner mapping of containers and the size limit, before any machine may start, then removes the guard and the file. If it is cut off, the next tick goes on from the file. Recovered computers are asleep until their next use. Before it finishes, it deletes the images the replaced host left on the disk, because Incus no longer knows them; a failed delete is only logged.
+The startup script writes `/etc/agnes-computers-disk` while `computers_disk_gb` is above 0. With that file, a host that has no pool and does not see the disk stops with an error and creates no pool on the boot disk. A running VM whose startup script is older has no such file and creates the boot-disk pool as before. After the disk is retired the file stays until the VM is recreated; it has no effect while a pool exists.
+
+A recovery writes the disk's UUID to `/var/lib/incus/agnes-computers-recovery`, removes the sidecar container and its compose profile, and prepares the bridge and both profiles with `boot.autostart=false` on `agnes-computer`. It then imports every machine, volume and snapshot through Incus' recover API and checks that none is left out, snapshots included. It restores what the import loses on home volumes, the owner mapping of containers and the size limit, before any machine may start, then removes the guard and the file. If it is cut off, the next tick goes on from the file. Recovered computers are asleep until their next use. Before it finishes, it deletes the images the replaced host left on the disk, because Incus no longer knows them; a failed delete is only logged.
 
 Cases that need an operator; the log names each:
 
-- A pool creation cut off before Incus wrote its folders. The disk holds no computers yet. Check that, then clear it (`wipefs -a`) and the next tick creates the pool; a pool left `Pending` or `Errored` is deleted first.
+- A pool creation cut off before Incus wrote its folders. The disk holds no computers yet. Check that first. Then delete a pool left `Pending` or `Errored` (`incus storage delete agnes`), clear the disk (`wipefs -a /dev/disk/by-id/google-agnes-computers`) and create the pool by hand (`incus storage create agnes btrfs source=/dev/disk/by-id/google-agnes-computers`). The tick does not do it, because a cleared disk still holds other bytes and is not blank to it.
 - An import Incus refuses, for example because of a damaged `backup.yaml`. Nothing is imported partly on purpose, and the sidecar stays down, because it would create an empty home for a computer whose volume is missing.
-- A recovery whose disk was detached or swapped.
+- A recovery whose disk was detached or swapped, or a pool `agnes` made elsewhere meanwhile.
+- Snapshots on the disk that Incus did not import, because a reset cut the import off at the wrong moment. Replace the VM again: a new Incus imports everything from the start.
+- A home whose files belong to an id range neither its machine nor the host knows, or size limits that cannot be read. The next tick tries again.
 - A pool that stays unusable for about a minute and a half, for example because its disk was removed. The sidecar is stopped, and no pool or image is created in its place.
 - The bridge `incusbr0` not starting within a few minutes. The script first removes a `dnsmasq.pid` that a reset left empty, which stops Incus from starting the bridge.
 
@@ -180,12 +184,12 @@ With `max_running` set, capacity is checked under a lock (`admit_start`). Size t
 
 Only for a host whose pool is already on the boot disk. A host that had the disk attached before computers were turned on needs none of this. An operator does this on the host; a session never does. The pool keeps its name `agnes`, so nothing in `instance.yaml` changes.
 
-Only the home folders move. Files elsewhere on a machine, such as packages installed on its root disk, are not kept.
+Only the home folders move. Files elsewhere on a machine, such as packages installed on its root disk, are not kept. **Restore points (snapshots) are lost**: a restore needs the machine's own snapshot, which goes with the machine. Tell the owners first.
 
 **No computer may start between steps 2 and 7**: it would get a new empty home. Do not reboot the host in that time, because the startup script puts the cron line back.
 
 1. Attach a dedicated disk of 100 GiB or more. On the GCE module (`infra/modules/customer-instance`, infra-v1.54.0 or later), set `computers_disk_gb`. The apply attaches it, without replacing the VM, as `/dev/disk/by-id/google-agnes-computers`.
-2. Pause the host script: save root's crontab (`crontab -l > <crontab-file>`) and remove its line that runs `agnes-auto-upgrade.sh` or `agnes-computers-tick.sh`. Wait for a run in progress to end (`flock /var/lock/agnes-auto-upgrade.lock true`), hibernate every computer (`GET /api/admin/computers` shows none running), then stop the sidecar: `docker stop agnes-computers-runner-1`.
+2. Pause the host script: save root's crontab (`crontab -l > <crontab-file>`) and remove its line that runs `agnes-auto-upgrade.sh` or `agnes-computers-tick.sh`. Wait for a run in progress to end (`flock /var/lock/agnes-auto-upgrade.lock true`) and for an image build to end (`flock /run/agnes-computer-image.lock true`, up to three hours). Check that `incus list` shows no build instance (`agnes-computer-build`, `agnes-computer-build-c`). Then hibernate every computer (`GET /api/admin/computers` shows none running), then stop the sidecar: `docker stop agnes-computers-runner-1`.
 3. Export each home volume to a place with enough room, outside the pool and outside `/data`: `incus storage volume export agnes agnes-c-<id12>-home <file>`.
 4. Verify the exports before deleting anything. There must be one file for each volume in `incus storage volume list agnes type=custom`, and `tar -tf <file> > /dev/null` must read each file to its end without an error.
 5. Delete the machines (`incus delete agnes-c-<id12>`; their rows stay in the app), then the home volumes (`incus storage volume delete agnes agnes-c-<id12>-home`), because a pool that still holds volumes cannot be deleted. Remove the `root` device from the profiles `default` and `agnes-computer` (`incus profile device remove <profile> root`), then delete the pool: `incus storage delete agnes`.
@@ -198,7 +202,9 @@ The disk works like the data disk, but without daily snapshots. **Grow it only.*
 
 ### Retire the dedicated disk
 
-1. Follow steps 2 to 9 above, with one change: in step 6 create the pool on the boot disk, `incus storage create agnes btrfs size=24GiB`. It must have room for all the homes.
+Restore points are lost here too.
+
+1. Follow steps 2 to 9 above, waits and checks included, with one change: in step 6 create the pool on the boot disk, `incus storage create agnes btrfs size=24GiB`. It must have room for all the homes.
 2. Check that `incus storage show agnes` no longer names the disk.
 3. Set `computers_disk_gb` to 0 and apply. Terraform detaches and deletes the disk.
 

@@ -82,6 +82,7 @@ def _run_with_disk(
     pools: str = "[]",
     marker: str | None = None,
     dnsmasq_pid: str | None = None,
+    expected: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
     for folder in ("app", "state", "bin", "incus"):
         (tmp_path / folder).mkdir()
@@ -92,6 +93,8 @@ def _run_with_disk(
         with disk.open("wb") as handle:
             handle.write(content)
             handle.truncate(70 * 1024 * 1024)
+    if expected:
+        (tmp_path / "expected").write_text("100\n")
     if marker is not None:
         (tmp_path / "incus" / "agnes-computers-recovery").write_text(marker)
     for tool, body in DISK_TOOLS.items():
@@ -110,6 +113,7 @@ def _run_with_disk(
         "AGNES_APP_DIR": str(tmp_path / "app"),
         "AGNES_INCUS_DIR": str(tmp_path / "incus"),
         "AGNES_COMPUTERS_DISK": str(disk),
+        "AGNES_COMPUTERS_DISK_EXPECTED": str(tmp_path / "expected"),
         "STATE_DIR": str(tmp_path / "state"),
         "CALLS": str(calls),
         "BLKID_OUT": blkid[0],
@@ -135,6 +139,15 @@ def test_a_blank_computers_disk_gets_the_pool_without_force(tmp_path):
     [
         ({"content": b"data"}, "not blank"),
         ({"content": b"\0" * (64 * 1024 * 1024 + 64) + b"_BHRfS_M"}, "not blank"),
+        ({"content": b"\0" * (70 * 1024 * 1024 - 1) + b"x"}, "not blank"),
+        ({"content": None, "expected": True}, "not attached"),
+        (
+            {
+                "pools": '[{"name": "agnes", "status": "Created", "config": {"source": "/no/disk"}}]',
+                "marker": "disk-uuid\n",
+            },
+            "not on the Computers disk",
+        ),
         ({"blkid": ("", 8)}, "cannot tell"),
         ({"blkid": ("", 127)}, "cannot tell"),
         ({"blkid": ("TYPE=ext4\\n", 0)}, "something other"),
@@ -151,6 +164,9 @@ def test_a_blank_computers_disk_gets_the_pool_without_force(tmp_path):
     ids=[
         "unrecognised-data",
         "only-the-second-btrfs-superblock",
+        "data-only-at-the-end",
+        "expected-disk-not-attached",
+        "recovery-with-another-pool",
         "ambiguous",
         "no-blkid",
         "ext4",

@@ -1134,6 +1134,7 @@ resource "google_compute_instance" "vm" {
     upgrade_mode              = each.value.upgrade_mode
     upgrade_schedule          = each.value.upgrade_schedule
     upgrade_max_defer_seconds = each.value.upgrade_max_defer_seconds
+    computers_disk_gb         = each.value.computers_disk_gb
     tls_mode                  = each.value.tls_mode
     domain                    = each.value.domain
     domain_alias              = each.value.domain_alias

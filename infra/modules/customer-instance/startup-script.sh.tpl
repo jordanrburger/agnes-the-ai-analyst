@@ -360,6 +360,12 @@ if [ "$DOCKER_LOG_ROTATION_WRITTEN" = "1" ]; then
     systemctl restart docker
 fi
 
+if [ "${computers_disk_gb}" -gt 0 ]; then
+    echo "${computers_disk_gb}" > /etc/agnes-computers-disk
+else
+    rm -f /etc/agnes-computers-disk
+fi
+
 # --- 2. Persistent data disk mount ---
 DATA_DEV="/dev/disk/by-id/google-data"
 DATA_MNT="/data"
@@ -2278,16 +2284,19 @@ cd /opt/agnes
 if [ -f runtime-control/chat-runtime-host.json ] || [ -f runtime-control/chat-runtime-host.pending.json ]; then
   exit 0
 fi
-if [ ! -x scripts/ops/agnes-computers-host.sh ]; then
+if [ ! -e scripts/ops/agnes-computers-host.sh ]; then
   exit 0
 fi
 exec 9>/var/lock/agnes-auto-upgrade.lock
 flock -n 9 || exit 0
 
 STATE_DIR="$(sed -n 's/^STATE_DIR=//p' .env | head -n 1 | tr -d "\"'")"
-if ! STATE_DIR="$${STATE_DIR:-/data/state}" timeout 900 scripts/ops/agnes-computers-host.sh; then
-  logger -t agnes-computers-tick "computers host setup failed; its reason is in /var/log/agnes-computers-host.log"
+STATUS=0
+STATE_DIR="$${STATE_DIR:-/data/state}" timeout 900 scripts/ops/agnes-computers-host.sh || STATUS=$?
+if [ "$STATUS" != 0 ]; then
+  logger -t agnes-computers-tick "computers host setup failed ($STATUS); its reason is in /var/log/agnes-computers-host.log" || true
 fi
+exit "$STATUS"
 COMPUTERSTICKEOF
     chmod 0755 /usr/local/bin/agnes-computers-tick.sh
     COMPUTERS_CRON_LINE="*/5 * * * * /usr/local/bin/agnes-computers-tick.sh >> /var/log/agnes-computers-host.log 2>&1"
