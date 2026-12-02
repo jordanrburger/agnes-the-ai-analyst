@@ -314,8 +314,8 @@ pg_quick_check() {
     work=$(mktemp -d) || return 1
     if ! pg_restore_from_dump "$dump_file" --list > "$work/toc" \
         || ! pg_restore_from_dump "$dump_file" --schema-only -f - > "$work/schema.sql" \
-        || ! encoding=$(sed -n "s/^SET client_encoding = '\([A-Za-z0-9_]*\)';\$/\1/p" "$work/schema.sql") \
-        || [ -z "$encoding" ] \
+        || ! encoding=$(awk -F "'" '/^SET client_encoding = / { print $2; exit }' "$work/schema.sql") \
+        || ! [[ "$encoding" =~ ^[A-Za-z0-9_]+$ ]] \
         || ! agnes_quick_check_skip_list "$dump_file" "$encoding" > "$work/skip" \
         || ! QUICK_CHECK_WORK="$work" awk 'BEGIN { work = ENVIRON["QUICK_CHECK_WORK"]; out = work "/skipped"; printf "" > out; while ((got = (getline key < (work "/skip"))) > 0) { if ((getline shown < (work "/skip")) <= 0) exit 1; mark = substr(key, 1, 1); key = substr(key, 2); if (key in known) { if (mark == "+" || (key in skipped)) exit 1; continue } known[key] = 1; if (mark == "+") skipped[key] = shown } if (got < 0) exit 1 } $2 == "0" && $4 == "TABLE" && $5 == "DATA" { tail = substr($0, index($0, " TABLE DATA ") + 12); hits = 0; hit_skipped = 0; for (i = 1; i <= length(tail); i++) if (substr(tail, i, 1) == " ") { key = substr(tail, 1, i - 1); if (key in known) { hits++; found = key; if (key in skipped) hit_skipped = 1 } } if (hit_skipped && hits > 1) exit 1; if (hit_skipped) { print skipped[found] > out; next } } { print }' "$work/toc" > "$work/filtered" \
         || ! docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container" < "$work/filtered"; then
