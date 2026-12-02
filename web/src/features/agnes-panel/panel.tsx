@@ -260,7 +260,7 @@ function scrollBox(el: HTMLElement | null): HTMLElement | null {
 
 const PINNED_SLACK = 24
 
-function ThreadEnd({ follow }: { follow: string }) {
+export function ThreadEnd({ follow }: { follow: string }) {
   const end = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   useEffect(() => {
