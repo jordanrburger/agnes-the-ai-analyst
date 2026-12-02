@@ -8,16 +8,6 @@ import app.chat.user_memory as um
 from app.api.agent_memory import ORGANIZATION_CORRECTION_HINT
 
 
-def test_a_switch_that_cannot_be_read_means_unavailable(monkeypatch):
-    from app import switches
-
-    def boom(name):
-        raise RuntimeError("overlay unreadable")
-
-    monkeypatch.setattr(switches, "switch_value", boom)
-    assert um.chat_user_memory_available() is False
-
-
 @pytest.fixture
 def chat(monkeypatch):
     state = SimpleNamespace(

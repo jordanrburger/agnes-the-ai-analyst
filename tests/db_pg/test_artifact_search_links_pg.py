@@ -1619,6 +1619,33 @@ def test_home_windows_follow_the_map_then_the_decisions_and_the_pgvector_path_ca
     assert all(s["parser_version"] == rows[0]["parser_version"] for s in eight[:3])
 
 
+def test_semantic_candidates_score_only_the_sections_the_index_returned(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifacts_repo
+
+    _switches_on(monkeypatch, "better_search")
+    sections, config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _sectioned(c, me)
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    assert sections.ensure_vector_index(config.dimensions)
+
+    found = artifacts_repo().semantic_candidates(
+        artifacts_repo().get(aid)["owner_user_id"],
+        query_vector="[1,0,0,0]",
+        fingerprint=config.fingerprint,
+        dimensions=config.dimensions,
+        include_pages=True,
+        include_everyone=True,
+        include_ids=[aid],
+        windows=8,
+        limit=1,
+        ann_sections=1,
+    )
+
+    assert [(entry["id"], len(entry["sections"])) for entry in found] == [(aid, 1)]
+
+
 def test_the_memory_path_returns_up_to_eight_addressed_windows(state_backend, seeded_app_both, array_sections):
     _skip_unless_pg(state_backend)
     from src.artifacts import section_vectors

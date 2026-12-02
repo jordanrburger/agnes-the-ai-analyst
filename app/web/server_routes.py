@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -41,7 +42,7 @@ async def index(request: Request, user: dict | None = Depends(get_optional_user)
     if user:
         from app.auth._common import resolve_post_login_redirect
 
-        return RedirectResponse(url=resolve_post_login_redirect(user["id"]), status_code=302)
+        return RedirectResponse(url=await asyncio.to_thread(resolve_post_login_redirect, user["id"]), status_code=302)
     return RedirectResponse(url="/login", status_code=302)
 
 

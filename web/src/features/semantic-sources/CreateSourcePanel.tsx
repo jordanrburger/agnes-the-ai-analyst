@@ -70,7 +70,6 @@ export interface CreateSourcePanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   busy: boolean
-  vaultToken?: boolean
   powerbiImport?: boolean
   onSubmit: (body: CreateSemanticSourceRequest, token?: string) => void
   onValidationError: (message: string) => void
@@ -83,7 +82,6 @@ export function CreateSourcePanel({
   open,
   onOpenChange,
   busy,
-  vaultToken = false,
   powerbiImport = false,
   onSubmit,
   onValidationError,
@@ -143,7 +141,7 @@ export function CreateSourcePanel({
       if (trimmedRef) config.ref = trimmedRef
       const trimmedTokenEnv = tokenEnv.trim()
       if (trimmedTokenEnv) config.token_env = trimmedTokenEnv
-      const trimmedToken = vaultToken ? token.trim() : ''
+      const trimmedToken = token.trim()
       return {
         body: { name: trimmedName, kind, adapter: format, config, enabled: true },
         token: trimmedToken || undefined,
@@ -307,29 +305,22 @@ export function CreateSourcePanel({
                 autoComplete="off"
               />
             </FormGroup>
-            {vaultToken && (
-              <FormGroup>
-                <Label htmlFor="new-token">
-                  Access token <span>(optional, private repos)</span>
-                </Label>
-                <PasswordInput
-                  id="new-token"
-                  autoComplete="new-password"
-                  value={token}
-                  onValueChange={setToken}
-                  placeholder="Paste the token"
-                />
-                <FormGroup.Help>Stored encrypted and never shown again.</FormGroup.Help>
-              </FormGroup>
-            )}
+            <FormGroup>
+              <Label htmlFor="new-token">
+                Access token <span>(optional, private repos)</span>
+              </Label>
+              <PasswordInput
+                id="new-token"
+                autoComplete="new-password"
+                value={token}
+                onValueChange={setToken}
+                placeholder="Paste the token"
+              />
+              <FormGroup.Help>Stored encrypted and never shown again.</FormGroup.Help>
+            </FormGroup>
             <FormGroup>
               <Label htmlFor="new-token-env">
-                Token environment variable{' '}
-                <span>
-                  {vaultToken
-                    ? '(advanced, used when no token is stored)'
-                    : '(optional, private repos)'}
-                </span>
+                Token environment variable <span>(advanced, used when no token is stored)</span>
               </Label>
               <TextInput
                 id="new-token-env"

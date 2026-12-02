@@ -13170,6 +13170,55 @@
         "title": "AnswerOut",
         "type": "object"
       },
+      "AppCandidate": {
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "app_name": {
+            "title": "App Name",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "app",
+          "app_name",
+          "metric",
+          "label",
+          "description",
+          "pinned"
+        ],
+        "title": "AppCandidate",
+        "type": "object"
+      },
       "AppMenuItem": {
         "properties": {
           "aliases": {
@@ -89072,7 +89121,8 @@
             "enum": [
               "artifact",
               "usage",
-              "metric"
+              "metric",
+              "app"
             ],
             "title": "Kind",
             "type": "string"
@@ -89118,7 +89168,8 @@
                   "held",
                   "usage_off",
                   "metrics_off",
-                  "metric_gone"
+                  "metric_gone",
+                  "app_off"
                 ],
                 "type": "string"
               },
@@ -89153,6 +89204,30 @@
           "available"
         ],
         "title": "HomePin",
+        "type": "object"
+      },
+      "HomePinApp": {
+        "properties": {
+          "app": {
+            "description": "A hosted app's slug from `tile-candidates`.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "App",
+            "type": "string"
+          },
+          "metric": {
+            "description": "A metric the app declares, from `tile-candidates`.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Metric",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "metric"
+        ],
+        "title": "HomePinApp",
         "type": "object"
       },
       "HomePinCreate": {
@@ -108926,7 +109001,7 @@
           },
           "can_merge": {
             "default": false,
-            "description": "Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.",
+            "description": "Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide.",
             "title": "Can Merge",
             "type": "boolean"
           },
@@ -109472,7 +109547,7 @@
           },
           "can_merge": {
             "default": false,
-            "description": "Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.",
+            "description": "Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide.",
             "title": "Can Merge",
             "type": "boolean"
           },
@@ -110002,6 +110077,61 @@
         "title": "MemoryProposalTopicOut",
         "type": "object"
       },
+      "MemoryReachKeptOut": {
+        "properties": {
+          "from_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Scope"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "item",
+              "proposal"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "sensitive_domain",
+              "secret",
+              "private_source",
+              "deleted_domain"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "reason"
+        ],
+        "title": "MemoryReachKeptOut",
+        "type": "object"
+      },
       "MemoryReachPreviewOut": {
         "properties": {
           "reaches_almost_no_one": {
@@ -110018,6 +110148,116 @@
           "reaches_almost_no_one"
         ],
         "title": "MemoryReachPreviewOut",
+        "type": "object"
+      },
+      "MemoryReachWidenedOut": {
+        "properties": {
+          "from_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Scope"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "MemoryReachWidenedOut",
+        "type": "object"
+      },
+      "MemoryReachWideningIn": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "title": "MemoryReachWideningIn",
+        "type": "object"
+      },
+      "MemoryReachWideningOut": {
+        "properties": {
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryReachWidenedOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "kept": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryReachKeptOut"
+            },
+            "title": "Kept",
+            "type": "array"
+          },
+          "kept_narrow": {
+            "title": "Kept Narrow",
+            "type": "integer"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryReachWidenedOut"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "widened_items": {
+            "title": "Widened Items",
+            "type": "integer"
+          },
+          "widened_proposals": {
+            "title": "Widened Proposals",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dry_run",
+          "widened_items",
+          "widened_proposals",
+          "kept_narrow",
+          "items",
+          "proposals",
+          "kept"
+        ],
+        "title": "MemoryReachWideningOut",
         "type": "object"
       },
       "MemoryResources": {
@@ -115126,6 +115366,17 @@
       },
       "MonitoringSourceOut": {
         "properties": {
+          "app": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App"
+          },
           "artifact_id": {
             "anyOf": [
               {
@@ -115163,10 +115414,22 @@
             "enum": [
               "metric",
               "artifact",
-              "usage"
+              "usage",
+              "app"
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric"
           },
           "metric_id": {
             "anyOf": [
@@ -174169,6 +174432,14 @@
       },
       "TileCandidateList": {
         "properties": {
+          "apps": {
+            "description": "Numbers hosted apps declare as metrics that the caller may read and pin; empty while the `agent_data_app_access` switch is off.",
+            "items": {
+              "$ref": "#/components/schemas/AppCandidate"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
           "candidates": {
             "items": {
               "$ref": "#/components/schemas/TileCandidate"
@@ -293691,6 +293962,92 @@
         ]
       }
     },
+    "/api/me/home/apps/{slug}/numbers/{metric}": {
+      "get": {
+        "description": "A hosted app's number for the caller's Home: the stored value while it is fresh, else read from the app.\n\nThe value is stored per pin, so two people never share one reading, and a read never starts or wakes an\napp. While the app is asleep or down the stored value comes back with `stale: true` and the reason in\n`refusal.kind`; with no stored value `error` carries the reason in words. Needs the number to be pinned\nby the caller.",
+        "operationId": "app_number_api_me_home_apps__slug__numbers__metric__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "metric",
+            "required": true,
+            "schema": {
+              "title": "Metric",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Ask the app again now, at most once a minute.",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Ask the app again now, at most once a minute.",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactQueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "App Number",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
     "/api/me/home/day/brief": {
       "post": {
         "description": "A short cited brief on one of the caller's meetings or issues from\ntoday's Home lists, written on request from what their own connections\nreturn (the item, the meeting's previous occurrence, related issues) and\nthe Home numbers the page sends, and kept for the rest of the day.",
@@ -294290,6 +294647,72 @@
           }
         },
         "summary": "Create Pin",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
+    "/api/me/home/pins/app": {
+      "post": {
+        "description": "Pin one number a hosted app declares as a metric to the caller's Home; no artifact is involved.\n\n`404 app_number_not_found` for an unknown app or metric, an app the caller cannot open, an app whose agent\naccess is off or not synced, a metric that needs input, or the `agent_data_app_access` switch off.",
+        "operationId": "create_app_pin_api_me_home_pins_app_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomePinApp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create App Pin",
         "tags": [
           "me-home"
         ]
@@ -299949,6 +300372,72 @@
         ]
       }
     },
+    "/api/memory/autopilot/widenings": {
+      "post": {
+        "description": "Widen group-kept company memory to everyone. Admins only; `404` while `brain_autopilot` is off.\n\nRuns only when `corporate_memory_v2.autopilot_reach` is `everyone` (`409` `autopilot_reach_is_groups`\notherwise). Every active memory item kept for a group gets a new revision that reaches everyone, and every\nopen memory proposal kept for a group is proposed for everyone, so applying it does not narrow the item\nagain. An item or proposal stays as it is when it is in a domain listed under\n`corporate_memory_v2.sensitive_domains`, when its title or statement holds a secret, or when it came from a\nprivate conversation, or when it is linked to a deleted domain; `kept` lists each with its reason. Each widened item or proposal is audited as\n`memory.reach_widened`. Safe to re-run: what already reaches everyone is left alone. With `dry_run: true`\nnothing changes and the response lists what would.",
+        "operationId": "widen_memory_reach_api_memory_autopilot_widenings_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryReachWideningIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryReachWideningOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Widen Memory Reach",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/bundle": {
       "get": {
         "description": "Token-budgeted bundle of memory items for AI agent injection.\n\nEvery active memory item in the caller's audience and granted domains, the\nranked core set within the token budget (``approved``; ``mandatory`` is\nalways empty and kept for older clients). Empty while\n``corporate_memory_v2`` is off.\n\nWith ``?domain=<slug>`` the response is ``text/markdown``: the\ndeterministic per-domain bundle ``agnes pull`` writes to\n``~/.claude/memory/<slug>/bundle.md``, whose md5 the sync manifest\ncarries. RBAC: the caller must have a ``MEMORY_DOMAIN`` grant on the\ndomain (admins bypass per ``can_access``).",
@@ -302551,7 +303040,7 @@
     },
     "/api/memory/proposals/{proposal_id}/merge": {
       "post": {
-        "description": "Merge another waiting memory proposal into this one, which keeps the given combined statement.\n\nFor two proposals that state one piece of knowledge, such as a recipe and its caveat. Needs a person's\ncredential and the right to decide both: an admin, or a curator of every domain they name. Both must be waiting\nmemory proposals that are not being checked (`409 proposal_evaluating`, `409 proposal_not_open`), name the same\ndomains (`422 different_domains`) and the same scope (`422 different_scope`), and be the same action on the\nsame target: two `create`s, or two `update`s of one item, neither naming a contradicted item\n(`422 not_mergeable`). This proposal keeps both\nevidence sets and the reviewer's statement, goes back to `drafted` with the checks drafted for the old\nstatement retired, and its checks are requested as after an edit (`checks`). The other proposal closes as\n`merged` with `merged_into` naming this one, so it is never approved or delivered. `expected_statement` and\n`expected_other_statement` are what the reviewer saw; a different current one is `409 statement_changed`.\n`404 proposal_merge_disabled` while proposal merging is off.",
+        "description": "Merge another waiting memory proposal into this one, which keeps the given combined statement.\n\nFor two proposals that state one piece of knowledge, such as a recipe and its caveat. Needs a person's\ncredential and the right to decide both: an admin, or a curator of every domain they name. Both must be waiting\nmemory proposals that are not being checked (`409 proposal_evaluating`, `409 proposal_not_open`), name the same\ndomains (`422 different_domains`) and the same scope (`422 different_scope`), and be the same action on the\nsame target: two `create`s, or two `update`s of one item, neither naming a contradicted item\n(`422 not_mergeable`). This proposal keeps both\nevidence sets and the reviewer's statement, goes back to `drafted` with the checks drafted for the old\nstatement retired, and its checks are requested as after an edit (`checks`). The other proposal closes as\n`merged` with `merged_into` naming this one, so it is never approved or delivered. `expected_statement` and\n`expected_other_statement` are what the reviewer saw; a different current one is `409 statement_changed`.",
         "operationId": "merge_memory_proposal_api_memory_proposals__proposal_id__merge_post",
         "parameters": [
           {

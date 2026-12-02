@@ -779,10 +779,14 @@ def test_view_code_renders_live_data_and_counts_as_a_read(hosts, live_artifact, 
     calls: list[dict] = []
     monkeypatch.setattr(reader_state["service"], "record_read", lambda **kw: calls.append(kw), raising=False)
     chat_switch["on"] = False
-    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}&view=1", headers=HTML)
+    response = hosts["reader"].get(
+        f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}&view=1&scheme=light", headers=HTML
+    )
     assert response.status_code == 200, response.text
     body = response.content
     assert b"data-token" in body
+    assert body.index(b"<script") == body.index(b"<script data-share=")
+    assert body.index(b"__agnesDataStart") < body.index(b"/_static/preview-scheme.js")
     assert b"ask-helper.js" not in body
     assert b"reader-menu.js" not in body
     assert (

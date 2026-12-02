@@ -148,10 +148,11 @@ const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
   return isDataMode(mode) ? mode : 'none'
 }
 
-const subscriptionsMeta = (hooks: readonly unknown[] = [], watching: readonly unknown[] = []) =>
-  hooks.length + watching.length > 0
-    ? pluralize(hooks.length + watching.length, 'webhook')
-    : undefined
+const subscriptionsMeta = (hooks?: readonly unknown[], watching?: readonly unknown[]) =>
+  hooks && watching ? pluralize(hooks.length + watching.length, 'webhook') : undefined
+
+const watchMeta = (watching?: readonly unknown[]) =>
+  watching ? (watching.length > 0 ? 'Watching' : 'Not watching') : undefined
 
 const DECISIONS_ANCHOR = 'pd-decisions'
 const CONNECTION_SECTIONS = new Set([
@@ -1480,7 +1481,7 @@ export function useArtifactDetailPage(
                 {
                   id: 'pd-notifications',
                   title: 'Watch this artifact',
-                  meta: (watches.data ?? []).length > 0 ? 'Watching' : undefined,
+                  meta: watchMeta(watches.data),
                   collapsible: 'closed' as const,
                   body: (
                     <WatchSection

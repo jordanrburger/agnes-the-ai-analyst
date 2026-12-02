@@ -329,9 +329,7 @@ current: [Admin guide: the directory](/documentation/admin-directory).
 
 A person's address can change (a rename, a move to another identity provider).
 These tools keep their chats, files, tokens and access with them. Both need
-the `account_email_change_and_merge` switch on in **Instance settings** and an
-instance on Postgres; until the switch is on, both answer `404 feature_disabled`.
-Run them from the CLI as an admin.
+an instance on Postgres. Run them from the CLI as an admin.
 
 1. **No account under the new address yet.** Before the person's first
    sign-in under the new address, run
@@ -356,7 +354,10 @@ account's linked sign-in identity, its group-sync links and its SharePoint
 membership snapshot, so the next sign-in links the new one.
 
 With single sign-on, an account follows the address its identity provider
-asserts at sign-in only when nothing is stored under that address yet. When
+asserts at sign-in only when nothing is stored under that address yet and the
+instance offers no Google, Microsoft or Keboola sign-in (those find the
+account by email, so renaming it would split the person in two; the audit log
+then records `other_email_sign_in` and you run `change-email` yourself). When
 chats, uploads, access lists, workflow people or connection owners already
 name it, the account keeps its email and the audit log records
 `sso.identity.email_drift` with `address_has_references`; run `change-email`
@@ -774,7 +775,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   (`keboola_crm`, or `keboola_crm_2` when taken), and `agnes admin mcp source
   add --display-name "Keboola CRM"` does the same. The technical name names the
   source's tables and tools and stays as it is when you rename the source
-  under **Advanced settings**. To register one tool
+  under **Advanced settings**, which, while closed, shows the source's
+  transport, endpoint URL or command, and whether it is enabled. To register one tool
   by hand, `agnes admin mcp tool register` takes the tool's argument schema
   with `--input-schema`, as JSON or `@file.json`; without it the tool is
   offered with no arguments. The schema must be a JSON object whose
@@ -973,8 +975,10 @@ HTTP 422 without saving.
 **Backup schedules.** On a VM deployed with the Terraform module, the nightly
 backup restores everything except the rows of the tables in
 **Tables skipped by the quick check** into a scratch database, and reads those
-rows from the dump without loading them. Also list any table that references a
-skipped table through a foreign key, or the check fails on a healthy dump.
+rows from the dump without loading them. Tables that reference a skipped table
+through a foreign key or are partitions of one, directly or through other tables,
+are skipped too, once the VM runs the current backup script; until then, keep
+listing them, such as `corpus_chunk_vectors`.
 **Full restore test schedule** sets when
 the backup is restored completely, by default every Sunday at 19:00 UTC. It needs
 free disk about the size of the database while it runs. If it fails or is

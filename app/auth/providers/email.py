@@ -1,5 +1,6 @@
 """Email magic link auth provider for FastAPI."""
 
+import asyncio
 import logging
 import os
 import secrets
@@ -443,7 +444,7 @@ async def confirm_magic_link(
         return {"redirect": "/auth/sso/login" + (f"?next={quote(target, safe='')}" if target else "")}
     user = _consume_token(body.email, body.token)
     audit_login_success(user["id"], provider="email", request=request)
-    target = safe_next_path(body.next, user_id=user["id"])
+    target = await asyncio.to_thread(safe_next_path, body.next, user_id=user["id"])
     target = await sign_in_landing(request, user["id"], target, provider="email")
     response.set_cookie(
         key="access_token",
