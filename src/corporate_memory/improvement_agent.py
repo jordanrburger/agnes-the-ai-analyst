@@ -8,6 +8,7 @@ from typing import Any
 
 from app.worker.kinds_session_data_requests import FILED_OUTCOMES, file_found_report
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
+from src.observability.brain_step import Step, brain_step
 from src.anonymization import redact_contact_details
 from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.autopilot import APPROVED, REJECTED, Judging, autopilot_on, settle_quietly
@@ -1298,6 +1299,16 @@ class _Run:
                     return
 
 
+def _propose_step(result: dict, *args: Any, **kwargs: Any) -> Step:
+    proposal_ids = [str(i) for i in result.get("proposal_ids") or []]
+    return Step(
+        decision="proposed" if proposal_ids else "none",
+        subject_ids=[str(kwargs.get("thread_id") or ""), *proposal_ids],
+        counts={k: v for k, v in result.items() if k in ("conversations", "signals") and isinstance(v, int)},
+    )
+
+
+@brain_step("propose", _propose_step)
 def improve_conversation(
     extractor,
     *,
