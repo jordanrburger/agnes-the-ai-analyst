@@ -1275,9 +1275,9 @@ def test_a_progressive_viewer_refresh_records_one_timing_row_without_counting_as
 
     def started(*args, **kwargs):
         run = start(*args, **kwargs)
-        deadline = time.monotonic() + 5
-        while not timing_rows() and time.monotonic() < deadline:
-            time.sleep(0.02)
+        for thread in threading.enumerate():
+            if thread.name == "artifact-viewer-refresh":
+                thread.join(timeout=5)
         return run
 
     counted = audit_fallback.audit_written_count
