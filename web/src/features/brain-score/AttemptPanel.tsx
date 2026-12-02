@@ -2,6 +2,7 @@ import { Button, ButtonInline, Collapsible } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
+import type { TranscriptEvent } from '../../patterns/TranscriptView'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { brandNames } from '../../brand'
@@ -19,6 +20,7 @@ import {
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
+import type { JsonValue } from '../../api/chatFrames'
 import {
   attemptDrift,
   attemptTools,
@@ -30,11 +32,14 @@ import {
   type AttemptDetail,
   type AttemptDrift,
   type AttemptTool,
+  type Diagnosis,
   type DriftDecision,
   type SetDetail,
 } from './api'
+import { stepLabels } from '../chat/stepLabels'
 import { stripTrailerFences } from '../chat/trailerFences'
-import { cellResult } from './marks'
+import { proposalPath } from '../improvement/paths'
+import { cellResult, type CellResult } from './marks'
 import { ResultWord } from './RunGrid'
 import { personaName, useRefreshSet } from './setView'
 
@@ -51,19 +56,11 @@ const PATH_WORD: Record<string, string> = {
   trusted: 'Trusted',
   sourced: 'Sourced',
   improvised: 'Improvised',
-  none: '—',
 }
 
 const DEFINITION_KIND: Record<AttemptDrift['kind'], string> = {
   certified_query: 'certified query',
   metric: 'metric',
-}
-
-const TOOL_WORD: Record<string, string> = {
-  certified_query_run: 'Certified query',
-  metric_get: 'Metric',
-  query: 'SQL query',
-  glossary_search: 'Glossary search',
 }
 
 const TOOL_KIND: Record<string, ResourceKind> = {
@@ -77,14 +74,17 @@ const ANSWERED: ReadonlySet<string> = new Set(['done', 'error'])
 
 const muted = 'tw:m-0 tw:text-sm tw:text-muted-foreground'
 
-const proposalHref = (id: string): string => `/admin/improvement/proposals/${id}`
+const NOT_MISSED: ReadonlySet<CellResult> = new Set(['right', 'refused'])
 
-const sentence = (value: string): string =>
-  value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ')
+const resultOf = (attempt: AttemptDetail): CellResult =>
+  cellResult({ grade: attempt.answer_grade, leak: attempt.leak, status: attempt.status })
+
+const missDiagnosis = (attempt: AttemptDetail): Diagnosis | null =>
+  NOT_MISSED.has(resultOf(attempt)) ? null : (attempt.diagnosis ?? null)
 
 function toolName(tool: AttemptTool): string {
-  const word = TOOL_WORD[tool.tool] ?? sentence(tool.tool)
-  return tool.terms.length > 0 ? `${word}: ${tool.terms.join(', ')}` : word
+  const past = stepLabels(tool.tool, tool.params as Record<string, JsonValue>).past
+  return tool.terms.length > 0 ? `${past} for “${tool.terms.join('”, “')}”` : past
 }
 
 function toolDetail(tool: AttemptTool): string | undefined {
@@ -95,20 +95,14 @@ function toolDetail(tool: AttemptTool): string | undefined {
 
 function StatusLine({ attempt, persona }: { attempt: AttemptDetail; persona: string }) {
   const parts = [
-    attempt.path_grade ? (PATH_WORD[attempt.path_grade] ?? attempt.path_grade) : null,
+    attempt.path_grade ? (PATH_WORD[attempt.path_grade] ?? null) : null,
     `as ${persona}`,
     attempt.steps === null ? null : pluralize(attempt.steps, 'step'),
     attempt.cost_usd === null ? null : formatUsd(attempt.cost_usd),
   ].filter(Boolean)
   return (
     <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-1.5">
-      <ResultWord
-        result={cellResult({
-          grade: attempt.answer_grade,
-          leak: attempt.leak,
-          status: attempt.status,
-        })}
-      />
+      <ResultWord result={resultOf(attempt)} />
       <span className="tw:text-sm tw:text-muted-foreground">· {parts.join(' · ')}</span>
     </div>
   )
@@ -222,13 +216,21 @@ function ToolsSection({ tools, brand }: { tools: AttemptTool[]; brand: string })
               title={toolDetail(tool)}
               size="sm"
               state={tool.ok ? undefined : 'broken'}
-              stateLabel={tool.ok ? undefined : 'This call failed'}
+              stateLabel={tool.ok ? undefined : 'Failed'}
             />
           ))}
         </div>
       )}
     </SidePanelSection>
   )
+}
+
+function shownEvents(events: TranscriptEvent[]): TranscriptEvent[] {
+  return events.flatMap((event) => {
+    if (event.kind !== 'text' || event.role === 'user') return [event]
+    const text = stripTrailerFences(event.text)
+    return text ? [{ ...event, text }] : []
+  })
 }
 
 function ConversationSection({ attempt }: { attempt: AttemptDetail }) {
@@ -247,7 +249,7 @@ function ConversationSection({ attempt }: { attempt: AttemptDetail }) {
         <ButtonInline>Conversation</ButtonInline>
       </Collapsible.Trigger>
       <Collapsible.Content>
-        <TranscriptView events={events} />
+        <TranscriptView events={shownEvents(events)} linkable={false} />
       </Collapsible.Content>
     </Collapsible>
   )
@@ -267,7 +269,7 @@ function Content({
   const question = set.questions.find((q) => q.id === attempt.question_id)
   const drift = attemptDrift(attempt)
   const tools = attemptTools(attempt)
-  const diagnosis = attempt.diagnosis ?? null
+  const diagnosis = missDiagnosis(attempt)
   return (
     <div className="tw:flex tw:flex-col tw:gap-6">
       <StatusLine attempt={attempt} persona={name} />
@@ -320,7 +322,10 @@ function useAttemptActions(api: ApiClient, set: SetDetail, attempt: AttemptDetai
       toast.success('Sent to review.', {
         action: {
           label: 'Open',
-          onClick: () => void router.navigate({ href: proposalHref(sent.proposal_id) }),
+          onClick: () =>
+            void router.navigate({
+              href: sent.proposal_url,
+            }),
         },
       })
     },
@@ -355,16 +360,31 @@ function Footer({
 }) {
   const drift = attemptDrift(attempt)
   const proposal = attempt.review_proposal_id
+  const diagnosis = missDiagnosis(attempt)
+  const fixesSet = diagnosis?.target === 'set'
+  const sent = actions.review.data
   const busy = actions.drift.isPending
   const items: ReactNode[] = []
   if (proposal) {
     items.push(
       <span key="sent" className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
         <span className="tw:text-muted-foreground">Sent to review</span>
-        <AppLink href={proposalHref(proposal)}>Open</AppLink>
+        <AppLink href={sent?.proposal_id === proposal ? sent.proposal_url : proposalPath(proposal)}>
+          Open
+        </AppLink>
       </span>,
     )
-  } else if (attempt.diagnosis) {
+  } else if (fixesSet) {
+    items.push(
+      <Button
+        key="expected"
+        variant="secondary"
+        onClick={() => onEditQuestion(attempt.question_id)}
+      >
+        Edit expected answer
+      </Button>,
+    )
+  } else if (diagnosis) {
     items.push(
       <Button
         key="review"
@@ -402,7 +422,7 @@ function Footer({
       </Button>,
     )
   }
-  if (attempt.answer_grade === 'asked_back') {
+  if (attempt.answer_grade === 'asked_back' && !fixesSet) {
     items.push(
       <Button key="edit" variant="secondary" onClick={() => onEditQuestion(attempt.question_id)}>
         Edit question

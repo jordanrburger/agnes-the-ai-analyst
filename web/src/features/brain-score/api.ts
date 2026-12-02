@@ -43,6 +43,7 @@ export interface AttemptDrift {
 }
 
 export type ReviewSent = Schemas['BrainScoreReviewOut']
+export type Diagnosis = Schemas['BrainScoreDiagnosisOut']
 
 export const brainScoreAvailable = (bootstrap: Pick<Bootstrap, 'switches' | 'user'>): boolean =>
   bootstrap.user.is_admin === true &&

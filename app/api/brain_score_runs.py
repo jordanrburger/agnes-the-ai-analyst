@@ -110,6 +110,7 @@ class BrainScoreDiagnosisOut(BaseModel):
     explanation: str
     suggested_fix: str
     confidence: str
+    target: Literal["brain", "set"] = "brain"
 
 
 class BrainScoreAttemptOut(BaseModel):
@@ -158,6 +159,7 @@ class BrainScoreDriftDecisionOut(BaseModel):
 
 class BrainScoreReviewOut(BaseModel):
     proposal_id: str
+    proposal_url: str
 
 
 class BrainScoreCompareChangeOut(BaseModel):
@@ -294,12 +296,14 @@ def send_to_review(
 ):
     """Send a miss's diagnosis to Brain review as an improvement proposal, without the answer's figures.
 
-    The proposal is held at the persona's own scope for a person to widen, is decided by admins only, and points at
-    the attempt through a reviewer evidence row. A second call returns the same `proposal_id`. `404 no_diagnosis`,
-    `403 content_hidden` without the view-as right, `409 review_in_progress` while another call is sending it.
-    Needs a person's own credential.
+    The proposal waits in Brain's Needs review queue for an admin: its scope is held for the admin to choose who gets
+    it, it is decided by admins only, and it points at the attempt through a reviewer evidence row. `proposal_url` is
+    the page that shows it. A second call returns the same proposal. `404 no_diagnosis`, `403 content_hidden`
+    without the view-as right, `409 diagnosis_targets_set` when the diagnosis says the Brain Score set itself needs
+    the fix, `409 review_in_progress` while another call is sending it. Needs a person's own credential.
     """
-    return {"proposal_id": _served(lambda: review.send_to_review(attempt_id, user=admin))}
+    proposal_id = _served(lambda: review.send_to_review(attempt_id, user=admin))
+    return {"proposal_id": proposal_id, "proposal_url": review.proposal_url(proposal_id)}
 
 
 @router.get("/compare", response_model=BrainScoreCompareOut, response_model_exclude_unset=True)

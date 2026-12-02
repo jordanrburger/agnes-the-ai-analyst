@@ -393,6 +393,9 @@ const MESSAGES: Record<string, Message> = {
     sentence(info.message) || 'You may not view as this person, so you cannot act on their answer.',
   no_diagnosis: (info) =>
     sentence(info.message) || 'This answer has no diagnosis to send to review.',
+  diagnosis_targets_set: (info) =>
+    sentence(info.message) ||
+    'This miss is in the set, not in the Brain. Edit the expected answer instead.',
   review_in_progress: (info) =>
     sentence(info.message) || 'This answer is already being sent to review.',
   brain_score_disabled: (info) =>

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import quote
 
 from src.anonymization import redact_contact_details
 from src.audit_helpers import log_safe
@@ -9,10 +10,12 @@ from src.brain_score.service import BrainScoreRefusal
 from src.brain_score.types import Checks
 from src.corporate_memory.improvement_decision import within_ceiling
 from src.corporate_memory.policy import SCOPE_HELD_KEY
+from src.corporate_memory.scope import ALL
 from src.repositories import brain_score_repo, improvement_proposals_repo
 from src.repositories.improvement_proposals_pg import PROPOSAL_ACTIONS, TARGET_KIND_MEMORY
 
 FIGURE = "[figure]"
+HELD_REASON = "Brain Score found this answering as one person, so an admin decides who gets it."
 SUBJECT_MAX = 200
 TITLE_MAX = 120
 _NUMBER = re.compile(r"\d+(?:[.,'   ]\d+)*")
@@ -74,6 +77,10 @@ def _forbidden(attempt: dict) -> list[str]:
     return list(Checks.from_json(expectation["checks"]).forbidden)
 
 
+def proposal_url(proposal_id: str) -> str:
+    return f"/admin/improvement/proposals/{quote(proposal_id, safe='')}"
+
+
 def _existing(attempt_id: str) -> str | None:
     found = (brain_score_repo().get_attempt(attempt_id) or {}).get("review_proposal_id")
     return str(found) if found else None
@@ -92,12 +99,22 @@ def send_to_review(attempt_id: str, *, user: dict) -> str:
     diagnosis = attempt["diagnosis"]
     if not isinstance(diagnosis, dict) or not str(diagnosis.get("suggested_fix") or "").strip():
         raise BrainScoreRefusal(404, "no_diagnosis", "This answer has no diagnosis to send to review.")
+    if diagnosis.get("target") == "set":
+        raise BrainScoreRefusal(
+            409,
+            "diagnosis_targets_set",
+            "The diagnosis says the Brain Score set needs the fix, not the Brain: correct the expected answer or the "
+            "question instead of sending it to review.",
+        )
     if attempt["review_proposal_id"]:
         return str(attempt["review_proposal_id"])
     forbidden = _forbidden(attempt)
     question = repo.get_question(attempt["question_id"]) or {}
     fix = within_ceiling(redact_contact_details(_figures_out(str(diagnosis["suggested_fix"]).strip(), forbidden)))
-    reason = within_ceiling(redact_contact_details(_figures_out(str(diagnosis.get("explanation") or ""), forbidden)))
+    explanation = within_ceiling(
+        redact_contact_details(_figures_out(str(diagnosis.get("explanation") or ""), forbidden))
+    )
+    reason = f"{explanation} {HELD_REASON}".strip()
     with repo.transaction() as conn:
         if not repo.claim_review(attempt_id, conn=conn):
             found = _existing(attempt_id)
@@ -113,13 +130,14 @@ def send_to_review(attempt_id: str, *, user: dict) -> str:
                 "title": _title(fix),
                 "statement": fix,
                 "reason": reason,
-                "scope": f"user:{persona_user_id}",
+                "scope": ALL,
                 SCOPE_HELD_KEY: True,
                 "admin_only": True,
                 "domain_ids": [],
                 "brain_score": {
                     "run_id": attempt["run_id"],
                     "attempt_id": attempt_id,
+                    "persona_user_id": persona_user_id,
                     "gap_kind": diagnosis.get("gap_kind"),
                     "confidence": diagnosis.get("confidence"),
                 },
