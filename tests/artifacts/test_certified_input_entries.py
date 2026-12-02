@@ -1216,3 +1216,38 @@ def test_the_longest_learned_entry_starts_first_and_replays_follow_their_leader(
     ]
     pairs = _order(list(plans.values()), 2)
     assert [names[index] for index in pairs][:4] == ["a_long", "cold_one", "cold_paged", "a_plus_own"]
+
+
+def test_an_access_change_after_the_run_keeps_the_measured_attempt(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.coordination.memory import MemoryCoordinationBackend
+    from src.artifacts import query_timing
+
+    attempt = "2026-12-01T10:00:00+00:00"
+    done = {"rows": [[1]], "error": None, "refreshed_at": attempt, "last_attempt_at": attempt}
+    monkeypatch.setattr(certified_input_live, "_cached_one", lambda *a, **k: None)
+    monkeypatch.setattr(certified_input_live, "_execute", lambda run, query: (done, ["[1]"], 1.0))
+    ticks = iter([0.0, 3.0])
+    monkeypatch.setattr(query_timing, "_clock", lambda: next(ticks, 999.0))
+    run = certified_input_live.Run(
+        live=SimpleNamespace(limits={"query_timeout_s": 5}, cache=MemoryCoordinationBackend()),
+        artifact={"id": "a1"},
+        manifest=SimpleNamespace(hash="h"),
+        viewer={"id": "u1"},
+        http_request=None,
+        attempt=attempt,
+        expires_at="2026-12-02T10:00:00+00:00",
+        ttl_s=60,
+        enforcement_mode="service",
+        watch=SimpleNamespace(proceed=lambda: True, holds=lambda: False),
+    )
+
+    entry = certified_input_live._refresh_entry(run, SimpleNamespace(name="q"))
+
+    assert entry["reason"] == "access_changed" and entry["rows"] == []
+    assert (entry["result_duration_ms"], entry["last_attempt_duration_ms"], entry["last_attempt_status"]) == (
+        None,
+        3000,
+        "failed",
+    )

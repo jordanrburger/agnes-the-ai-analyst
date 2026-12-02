@@ -17832,6 +17832,34 @@
             ],
             "title": "Last Attempt At"
           },
+          "last_attempt_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the latest attempt took, failed ones included, in milliseconds; null when not measured.",
+            "title": "Last Attempt Duration Ms"
+          },
+          "last_attempt_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the latest attempt produced the result shown; failed keeps an earlier result, if any.",
+            "title": "Last Attempt Status"
+          },
           "last_error": {
             "anyOf": [
               {
@@ -17940,6 +17968,18 @@
             "description": "Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | budget_exhausted, source, connect_url?}.",
             "title": "Refusal"
           },
+          "result_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the run that produced the result shown took, in milliseconds; null when not measured.",
+            "title": "Result Duration Ms"
+          },
           "revoked": {
             "anyOf": [
               {
@@ -18021,6 +18061,18 @@
             ],
             "description": "Always false: a query over its row cap is an error, never part of its rows.",
             "title": "Truncated"
+          },
+          "withheld": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when a result exists but is not shown to you; its counts and timing are hidden.",
+            "title": "Withheld"
           }
         },
         "required": [
@@ -18285,6 +18337,34 @@
             "description": "What to change when error_code is set.",
             "title": "Hint"
           },
+          "last_attempt_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the latest attempt took, failed ones included, in milliseconds; null when not measured.",
+            "title": "Last Attempt Duration Ms"
+          },
+          "last_attempt_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the latest attempt produced the result shown; failed keeps an earlier result, if any.",
+            "title": "Last Attempt Status"
+          },
           "last_error": {
             "anyOf": [
               {
@@ -18306,6 +18386,18 @@
               }
             ],
             "title": "Refreshed At"
+          },
+          "result_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the run that produced the result shown took, in milliseconds; null when not measured.",
+            "title": "Result Duration Ms"
           },
           "row_count": {
             "anyOf": [
@@ -20088,6 +20180,34 @@
             "description": "The effective filters and resolved time range, or the resolved parameters (`params`).",
             "title": "Filters"
           },
+          "last_attempt_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the latest attempt took, failed ones included, in milliseconds; null when not measured.",
+            "title": "Last Attempt Duration Ms"
+          },
+          "last_attempt_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the latest attempt produced the result shown; failed keeps an earlier result, if any.",
+            "title": "Last Attempt Status"
+          },
           "max_wait_s": {
             "anyOf": [
               {
@@ -20121,6 +20241,18 @@
               }
             ],
             "title": "Name"
+          },
+          "result_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the run that produced the result shown took, in milliseconds; null when not measured.",
+            "title": "Result Duration Ms"
           },
           "result_id": {
             "anyOf": [
@@ -23508,6 +23640,435 @@
         "title": "ArtifactLiveCursorsChoice",
         "type": "object"
       },
+      "ArtifactLiveDataQueryStatus": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_attempt_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the latest attempt took, failed ones included, in milliseconds; null when not measured.",
+            "title": "Last Attempt Duration Ms"
+          },
+          "last_attempt_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the latest attempt produced the result shown; failed keeps an earlier result, if any.",
+            "title": "Last Attempt Status"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refreshed At"
+          },
+          "refusal_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal Kind"
+          },
+          "result_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the run that produced the result shown took, in milliseconds; null when not measured.",
+            "title": "Result Duration Ms"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "stale_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Age of the result shown, in seconds.",
+            "title": "Stale Seconds"
+          },
+          "state": {
+            "description": "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a result exists but is not shown, and its counts and timing are hidden; failed: the latest attempt left no result; refused: the caller's access refuses it; not_run: no attempt on record (for personal results, none kept).",
+            "enum": [
+              "ready",
+              "withheld",
+              "failed",
+              "refused",
+              "not_run"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state"
+        ],
+        "title": "ArtifactLiveDataQueryStatus",
+        "type": "object"
+      },
+      "ArtifactLiveDataStatus": {
+        "description": "Live-data state of one version for the calling person, token or agent, with each query's state and timing.",
+        "properties": {
+          "as_of_due": {
+            "default": false,
+            "description": "The oldest numbers shown are older than one cadence or from an earlier UTC day.",
+            "title": "As Of Due",
+            "type": "boolean"
+          },
+          "can_refresh": {
+            "default": false,
+            "title": "Can Refresh",
+            "type": "boolean"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataContact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed_updates": {
+            "description": "Queries that still show numbers although their last update failed.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Updates",
+            "type": "array"
+          },
+          "has_fetches": {
+            "default": false,
+            "title": "Has Fetches",
+            "type": "boolean"
+          },
+          "held": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataHeld"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "last_attempt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataAttempt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing_columns": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataMissingColumn"
+            },
+            "title": "Missing Columns",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "none",
+              "shared",
+              "viewer"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "next_allowed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Allowed At"
+          },
+          "not_computed": {
+            "description": "Queries with no numbers yet.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Computed",
+            "type": "array"
+          },
+          "oldest_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the oldest numbers shown were fetched (their as_of, else their refresh).",
+            "title": "Oldest As Of"
+          },
+          "oldest_refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Refreshed At"
+          },
+          "queries": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactLiveDataQueryStatus"
+            },
+            "title": "Queries",
+            "type": "array"
+          },
+          "reader": {
+            "description": "self: the person in their own browser session; anyone else gets no per-reader state.",
+            "enum": [
+              "self",
+              "view_as",
+              "non_interactive"
+            ],
+            "title": "Reader",
+            "type": "string"
+          },
+          "readers_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Managers only: which version readers see.",
+            "title": "Readers Note"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_live_data",
+                  "held",
+                  "not_observable_to_this_credential",
+                  "never_run",
+                  "no_kept_result",
+                  "version_not_current"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), not_observable_to_this_credential (per-reader results belong to the person in their own browser session), never_run (shared: no query ran under the current settings), no_kept_result (personal: nothing is kept for you, because nothing ran yet or what ran has expired), version_not_current (live data belongs to served_version, not the version asked for).",
+            "title": "Reason"
+          },
+          "refresh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataRefreshState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refresh_min_interval_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Min Interval S"
+          },
+          "refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refreshed At"
+          },
+          "refusals": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataRefusal"
+            },
+            "title": "Refusals",
+            "type": "array"
+          },
+          "scope": {
+            "description": "shared: the artifact's one shared result; personal: the calling person's own results; none: nothing this credential may observe.",
+            "enum": [
+              "shared",
+              "personal",
+              "none"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "served_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version whose live data readers get and this answer describes.",
+            "title": "Served Version"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stale_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Seconds"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "withheld": {
+            "description": "Queries whose numbers are not shown.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Withheld",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "version",
+          "reader",
+          "scope"
+        ],
+        "title": "ArtifactLiveDataStatus",
+        "type": "object"
+      },
       "ArtifactMentionablePeopleResponse": {
         "properties": {
           "data": {
@@ -25448,6 +26009,34 @@
             ],
             "description": "Viewer mode only: the caller's own source connection that refused the query (credential_missing or credential_expired)."
           },
+          "last_attempt_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the latest attempt took, failed ones included, in milliseconds; null when not measured.",
+            "title": "Last Attempt Duration Ms"
+          },
+          "last_attempt_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the latest attempt produced the result shown; failed keeps an earlier result, if any.",
+            "title": "Last Attempt Status"
+          },
           "mode": {
             "title": "Mode",
             "type": "string"
@@ -25479,6 +26068,18 @@
             ],
             "description": "Queries over fetches: why no numbers are shown (kind, source).",
             "title": "Refusal"
+          },
+          "result_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the run that produced the result shown took, in milliseconds; null when not measured.",
+            "title": "Result Duration Ms"
           },
           "row_count": {
             "title": "Row Count",
@@ -51101,9 +51702,18 @@
       "ConnectorCommentCreate": {
         "additionalProperties": false,
         "properties": {
+          "attachment_count": {
+            "default": 0,
+            "description": "Files that follow on `POST /comments/{comment_id}/uploads`; the comment waits for them before it goes on to the support tracker.",
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Attachment Count",
+            "type": "integer"
+          },
           "body": {
+            "default": "",
+            "description": "May be empty when `attachment_count` announces files.",
             "maxLength": 8000,
-            "minLength": 1,
             "title": "Body",
             "type": "string"
           },
@@ -51164,8 +51774,7 @@
         },
         "required": [
           "message_id",
-          "poster",
-          "body"
+          "poster"
         ],
         "title": "ConnectorCommentCreate",
         "type": "object"
@@ -51701,6 +52310,12 @@
             ],
             "title": "Context"
           },
+          "expect_screenshot": {
+            "default": false,
+            "description": "A screenshot follows on `PUT /reports/{report_id}/screenshot`; the report waits for it before it goes on to the support tracker.",
+            "title": "Expect Screenshot",
+            "type": "boolean"
+          },
           "message_id": {
             "maxLength": 512,
             "minLength": 1,
@@ -51881,6 +52496,39 @@
           "data"
         ],
         "title": "ConnectorThreadRequest",
+        "type": "object"
+      },
+      "ConnectorUploadAdded": {
+        "properties": {
+          "comment_id": {
+            "title": "Comment Id",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "comment_id",
+          "filename",
+          "media_type",
+          "size_bytes"
+        ],
+        "title": "ConnectorUploadAdded",
         "type": "object"
       },
       "ConnectorsManifestResponse": {
@@ -256334,6 +256982,91 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/live-data-status": {
+      "get": {
+        "description": "Live-data state of one version for the caller, with each query's state and timing: for scripts and agents.\n\nThe same service and the same authority rule as the viewer's\n``data-status``: per-reader (``viewer`` mode) results only for a person\nin their own browser session; a personal access token, an agent or\nview-as gets the shared state, or ``scope: none`` with ``reason:\nnot_observable_to_this_credential``. ``scope`` is ``shared``,\n``personal`` or ``none``; ``reason`` tells ``never_run`` from\n``not_observable_to_this_credential``, ``held`` and ``no_live_data``.\nLive data belongs to one version, ``served_version`` (the default); any\nother version answers ``scope: none`` with ``reason:\nversion_not_current`` (or ``held``) instead of that version's numbers.\nEach query carries ``state``, ``row_count``, ``refreshed_at``,\n``stale_seconds``, ``result_duration_ms`` (the run behind the result\nshown), ``last_attempt_duration_ms`` and ``last_attempt_status``. A\nstatus read never runs a query. Never rows, SQL or error text. Behind the\n``artifacts`` switch only.",
+        "operationId": "get_live_data_status_api_artifacts__artifact_id__live_data_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The version to report on; omit for the version whose live data readers get.",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000000000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The version to report on; omit for the version whose live data readers get.",
+              "title": "Version"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactLiveDataStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Live Data Status",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/look-lock": {
       "put": {
         "description": "Lock or unlock the look of a composed artifact; the owner only.\n\n`{\"locked\": true}` stores the hashes of the design and behaviour parts of the version readers see (the\nhead, pinned or latest); from then on\nevery publish of this artifact whose design or behaviour part differs (an edit with `patch_part`, `take` or\na `from_version` with another design, an update with parts, an update with a whole HTML page or Markdown) is\nrefused with `409 look_locked` until the owner sends `{\"locked\": false}`. Text and data edits keep working.\nPinning the head, or deleting versions so that the head moves, to a version with other parts is refused\nthe same way. The lock covers the two parts, not how the page looks. A head version that is not composed answers\n`409 not_composed`. Answers `404 artifact_content_and_design_separation_disabled` while the switch is off.",
@@ -283866,6 +284599,109 @@
         ]
       }
     },
+    "/api/issue-connector/v1/comments/{comment_id}/uploads": {
+      "post": {
+        "description": "Attach one file to a comment this connector added with `attachment_count`, on a report it filed or carries.\nThe body is the file's bytes, sent as `application/octet-stream`; its name and type go in `filename` and\n`media_type`. The caps of a comment upload in the web app: at most 5 files a comment (`400 too_many_uploads`) and\nthe instance's upload size (`413 upload_too_large`). Each call adds a file, a retry included.\n`404 comment_not_found` for any other comment, `409 uploads_not_expected` for a comment that announced no files,\n`409 already_sent` once the comment has gone on to the support tracker, `409 comment_refused` once it has\nrefused it, `409 comment_sending` while it is being sent (retry), `415 unsupported_media_type`,\n`400 empty_upload`, `400 missing_filename`, `400 filename_too_long`, `409 replies_closed`,\n`409 marked_duplicate`.",
+        "operationId": "upload_connector_comment_file_api_issue_connector_v1_comments__comment_id__uploads_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "title": "Comment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "maxLength": 1024,
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "media_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Media Type"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorUploadAdded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Connector Comment File",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
     "/api/issue-connector/v1/feed": {
       "get": {
         "description": "The events of the connector's linked reports after `cursor`, oldest first. No cursor, or `from=now`, answers\nan empty page with the head cursor. `400 invalid_cursor`; `410 cursor_expired` after an admin resync or once the\nevents past the cursor were purged (7 days): catch up from `GET /links` and read on from a new head cursor.",
@@ -284264,6 +285100,75 @@
           }
         },
         "summary": "File Connector Report",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
+    "/api/issue-connector/v1/reports/{report_id}/screenshot": {
+      "put": {
+        "description": "Attach the screenshot of a report this connector filed with `expect_screenshot`, once. The body is a PNG,\nJPEG, WebP or GIF image of at most 3 MiB, sent as `application/octet-stream` and stored as a PNG.\n`404 unknown_report` for a report it did not file, `409 screenshot_not_expected` for one filed without\n`expect_screenshot`, `409 screenshot_taken` once it has one, `409 already_sent` once it has gone on to the\nsupport tracker, `409 screenshot_too_late` past 14 minutes after filing, `415 unsupported_media_type`,\n`413 screenshot_too_large`, `400 screenshot_not_image`.",
+        "operationId": "put_connector_screenshot_api_issue_connector_v1_reports__report_id__screenshot_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "title": "Report Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Connector Screenshot",
         "tags": [
           "issue-connector"
         ]

@@ -45,8 +45,10 @@ def _create_user_body_category(body: Any) -> str:
 
 
 def _brain_score_question_body_category(body: Any) -> str:
-    if not isinstance(body, dict) or body.get("remove_persona_ids"):
+    if not isinstance(body, dict):
         return "deletes_and_purges"
+    if body.get("remove_persona_ids"):
+        return "fixed:person_only"
     return "knowledge"
 
 

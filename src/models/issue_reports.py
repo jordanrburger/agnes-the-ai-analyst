@@ -130,6 +130,8 @@ TRACKER_ATTACHMENT_ID_RE = re.compile(r"\A[0-9]{1,128}\Z")
 
 WIRE_UPLOAD_MAX_BYTES = 3_500_000
 
+MAX_UPLOADS_PER_COMMENT = 5
+
 ISSUE_NUMBER_SEQ = Sequence("issue_reports_number_seq")
 
 

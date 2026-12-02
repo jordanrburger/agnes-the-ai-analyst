@@ -1410,7 +1410,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiSheetEngine` Sheet engine — Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation [subprocess]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - → `apiArtifactsBlobStore` Artifacts blob store — Uploads design-system bundle versions; probes the store [in-process]
-  - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer [in-process]
+  - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer, and per query with timing for agents [in-process]
   - → `apiArtifactsReader` Artifacts reader host — Lists who is reading an artifact page from the live-cursor rooms and applies a reader's Show/Hide choice to their open sockets [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
   - → `coordination` Coordination backend — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
@@ -1542,7 +1542,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 
 *Component · Python, DuckDB*
 
-Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows, and so does a result over the row cap, which is an error rather than partial rows.
+Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows, and so does a result over the row cap, which is an error rather than partial rows. Each query records how long the run behind its result and its latest attempt took.
 
 - Uses:
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
@@ -1559,7 +1559,7 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - → `apiProductEvents` Product events — Records product events [in-process]
   - → `apiNotify` Notifications and operator mirrors — Tells the owner when a committed shared refresh turns a query over its row cap [in-process]
 - Used by:
-  - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer [in-process]
+  - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer, and per query with timing for agents [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Serves live data and queues a refresh [in-process]
   - ← `apiArtifactsService` Artifacts service — Validates a version's queries.json at publish; runs new or changed shared-mode queries once against the row cap before writing [in-process]
   - ← `apiArtifactsPreparedNumbers` Prepared numbers — Runs a reader's refresh for a preparation through a private result cache; re-checks kept results with the serve-time checks [in-process]

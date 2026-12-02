@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0720_personal_agent_merged",
+    "0721_conflict_items_index",
+    "0722_embedding_fill"
+  ],
+  "stamp": "0723_artifact_query_timing"
+}

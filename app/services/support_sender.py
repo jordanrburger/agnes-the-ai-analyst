@@ -113,6 +113,7 @@ _BUILD_TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 #: filed WITHOUT the attachment, because a report support never sees is worse
 #: than one whose screenshot is missing.
 _SCREENSHOT_GIVE_UP_SECONDS = 900
+SCREENSHOT_ACCEPT_SECONDS = _SCREENSHOT_GIVE_UP_SECONDS - 60
 
 _IMMEDIATE_SEND_GRACE_SECONDS = 120
 

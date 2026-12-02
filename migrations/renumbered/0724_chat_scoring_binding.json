@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0723_artifact_query_timing"
+  ],
+  "stamp": "0725_chat_scoring_binding"
+}
