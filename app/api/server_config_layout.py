@@ -7341,6 +7341,16 @@ FIELDS: dict[str, _Field] = {
         "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes.",
         "control": "toggle",
     },
+    "features.collections_search_index": {
+        "label": "Collections search from the one index",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Searches Collections in the one search index instead of the chunk table's own text index and vectors. "
+        "Who may find which passage does not change. Passages not yet copied into the index are not found. Needs the "
+        "search index copy. Off by default.",
+        "control": "toggle",
+    },
     "features.session_topic_name_fit_check": {
         "label": "Recheck Conversation Topic names against their conversations",
         "area": "knowledge",
@@ -9016,6 +9026,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.artifact_search_index",), {"key": "features.better_search", "values": [True]}),
+    (("features.collections_search_index",), {"key": "features.search_index_mirror", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (
         ("session_telemetry.claims_statement_timeout_s", "session_telemetry.claims_read_timeout_s"),

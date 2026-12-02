@@ -6,6 +6,7 @@ from typing import Any
 import sqlalchemy as sa
 
 KIND = "collection_chunk"
+SWITCH = "collections_search_index"
 
 CONTENT_HASH = "encode(sha256(convert_to(COALESCE(c.text, ''), 'UTF8')), 'hex')"
 
@@ -32,6 +33,41 @@ def fingerprints() -> list[tuple[str | None, str, int]]:
     if active is not None and not any(entry[2] == active.dimensions for entry in found):
         found.append((None, active.fingerprint, active.dimensions))
     return found
+
+
+def reading_index() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(SWITCH) and switch_value("search_index_mirror"))
+
+
+def serving_fingerprint() -> str | None:
+    from src.ingest.embeddings import builtin_model_key, is_endpoint_key, key_dimension, search_vector_key
+
+    if not reading_index():
+        return None
+    key = search_vector_key() or builtin_model_key()
+    endpoint = is_endpoint_key(key)
+    dimensions = key_dimension(key)
+    return next(
+        (
+            fingerprint
+            for model_key, fingerprint, size in fingerprints()
+            if size == dimensions and (model_key is None) == endpoint and (endpoint or model_key == key)
+        ),
+        None,
+    )
+
+
+def word_rows(readable: str, fts_config: str) -> tuple[str, str]:
+    if not reading_index():
+        return readable, f"to_tsvector('{fts_config}', text)"
+    return (
+        "(SELECT rc.id, rc.file_id, rc.text, d.tsv FROM search_documents d "
+        f"JOIN {readable} ON rc.id = d.source_id AND d.content = COALESCE(rc.text, '') "
+        f"WHERE d.kind = '{KIND}') AS w",
+        "tsv",
+    )
 
 
 def sync_chunks(conn: Any, chunk_ids: Sequence[str]) -> None:
