@@ -21,6 +21,14 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     op.drop_constraint("ck_home_pins_kind", "home_pins", type_="check")
     op.create_check_constraint("ck_home_pins_kind", "home_pins", "kind IN ('artifact', 'usage', 'metric', 'app')")
+    if not op.get_context().as_sql:
+        inspector = sa.inspect(op.get_bind())
+        if inspector.has_table("home_pin_values"):
+            have = {column["name"] for column in inspector.get_columns("home_pin_values")}
+            for name in ("app_id", "source"):
+                if name not in have:
+                    op.add_column("home_pin_values", sa.Column(name, sa.String(), nullable=True))
+            return
     op.create_table(
         "home_pin_values",
         sa.Column("pin_id", sa.String(), sa.ForeignKey("home_pins.id", ondelete="CASCADE"), primary_key=True),

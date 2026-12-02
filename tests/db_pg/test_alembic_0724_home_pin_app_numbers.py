@@ -70,3 +70,34 @@ def test_an_app_pin_and_its_stored_value_exist_after_the_upgrade_and_go_with_the
     with pg_engine.connect() as conn:
         kinds = {r[0] for r in conn.execute(sa.text("SELECT kind FROM home_pins"))}
     assert kinds == {"metric"}
+
+
+def test_an_older_table_without_the_new_columns_gets_them_on_the_upgrade(pg_engine):
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, _PREV)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE home_pins DROP CONSTRAINT ck_home_pins_kind"))
+        conn.execute(
+            sa.text(
+                "ALTER TABLE home_pins ADD CONSTRAINT ck_home_pins_kind "
+                "CHECK (kind IN ('artifact', 'usage', 'metric', 'app'))"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TABLE home_pin_values (pin_id varchar PRIMARY KEY REFERENCES home_pins(id) ON DELETE CASCADE, "
+                "value double precision, previous double precision, period varchar, target double precision, "
+                "unit varchar, fetched_at timestamptz, attempted_at timestamptz NOT NULL, last_error varchar)"
+            )
+        )
+    command.upgrade(cfg, _THIS)
+    with pg_engine.connect() as conn:
+        columns = {
+            row[0]
+            for row in conn.execute(
+                sa.text("SELECT column_name FROM information_schema.columns WHERE table_name = 'home_pin_values'")
+            )
+        }
+    assert {"app_id", "source"} <= columns

@@ -326,7 +326,9 @@ def current(
         return _reading_of(_trusted(repo.get_value(pin["id"]), key))
     with _FLIGHTS[hash(pin["id"]) % len(_FLIGHTS)]:
         moment = now or datetime.now(UTC)
-        stored = _trusted(repo.get_value(pin["id"]), key)
+        raw = repo.get_value(pin["id"])
+        stored = _trusted(raw, key)
+        foreign = raw is not None and stored is None and raw.get("source") is not None
         reading = _reading_of(stored)
         if stored is not None:
             spacing = timedelta(seconds=REFRESH_COOLDOWN_SECONDS) if force else window()
@@ -335,7 +337,7 @@ def current(
         parsed, error = _run(user, resolved)
         who = {"app_id": str(resolved.row["id"]), "source": key}
         if error is not None:
-            if error == "no_access":
+            if error == "no_access" or foreign:
                 _record(pin["id"], now=moment, error=error, clear=True, **who)
                 return Reading(error=error)
             if error not in TRANSIENT:
