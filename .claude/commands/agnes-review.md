@@ -1,7 +1,7 @@
 ---
 description: Scope-gated PR/diff review. Detects which reviewers the diff touches, runs them as a Team in parallel, consolidates into one advisory report (file:line + severity, ≤15 findings). Read-only working tree; optionally posts ONE comment-only review when an open PR exists. Never approves, requests changes, merges, or edits.
 allowed-tools: Task, Bash, Read, Grep, TeamCreate, TeamDelete, TaskCreate, TaskUpdate, TaskList, TaskGet, SendMessage
-argument-hint: "[optional base ref] [--adversarial]"
+argument-hint: "[optional base ref] [--adversarial] [--body-file <drafted PR description>]"
 ---
 
 # /agnes-review — scope-gated review team
@@ -15,9 +15,26 @@ if [[ "$BASE_ARG" == *--adversarial* ]]; then
   ADVERSARIAL=true
   BASE_ARG="$(echo "$BASE_ARG" | sed 's/--adversarial//' | xargs)"
 fi
+BODY_FILE="$(echo "$BASE_ARG" | sed -nE 's/.*--body-file[[:space:]]+([^[:space:]]+).*/\1/p')"
+BASE_ARG="$(echo "$BASE_ARG" | sed -E 's/--body-file[[:space:]]+[^[:space:]]+//' | xargs)"
 BASE="${BASE_ARG:-$(git merge-base origin/main HEAD)}"
 git diff --name-only "$BASE"...HEAD
+if [[ -z "$BODY_FILE" ]]; then
+  BODY_FILE="$(mktemp "${TMPDIR:-/tmp}/pr-description.XXXXXX")"
+  gh pr view --json state,title,body \
+    --jq 'select(.state == "OPEN") | "# " + .title + "\n\n" + .body' > "$BODY_FILE" 2>/dev/null
+  [[ -s "$BODY_FILE" ]] || BODY_FILE=""
+fi
 ```
+
+The PR description is the open PR's title and body, or the drafted body the
+caller passes with `--body-file`. With neither, `BODY_FILE` stays empty and
+the description check reports itself as unverified instead of guessing.
+
+Every reviewer's rulebook is [`REVIEW.md`](../../REVIEW.md), the file Devin
+Review applies to every pull request, so a local run and Devin judge a diff
+by the same rules. Each reviewer reads the sections its playbook names; this
+command does not restate them.
 
 Map changed paths → in-scope reviewers:
 
@@ -47,14 +64,21 @@ TeamCreate(team_name="agnes-review", description="Scope-gated review")
 
 Spawn each in-scope reviewer via the Task tool: `subagent_type` = the reviewer
 name, `team_name="agnes-review"`, `run_in_background=true`, prompt = "Review
-`$BASE`...HEAD per your playbook. Return findings in your own output format. Read-only." Pass `$BASE`.
+`$BASE`...HEAD per your playbook and `REVIEW.md`. Report only findings that
+affect correctness or security or break a `REVIEW.md` rule; no findings is a
+valid result. Return findings in your own output format. Read-only." Pass
+`$BASE`. To `agnes-reviewer-rules` and `agnes-reviewer-adversarial` also pass
+`$BODY_FILE` (or say that no description exists): the rules reviewer checks
+the description against the diff, the adversarial reviewer verifies its
+claims.
 
 Wait for all reviewer tasks to complete, then spawn `agnes-review-consolidator`
 (`subagent_type="agnes-review-consolidator"`) with all reviewer findings.
 
 ## 3. Output
 
-Print the consolidator's report to the terminal. Then check for an open PR:
+Print the consolidator's report to the terminal. Remove `$BODY_FILE` if this
+command created it. Then check for an open PR:
 
 ```bash
 gh pr view --json number,state 2>/dev/null
