@@ -137,7 +137,7 @@ def begin(
         from src.audit_context import auto_duration_ms
 
         age_ms = auto_duration_ms()
-        origin = entered - (age_ms / 1000 if age_ms is not None else 0.0)
+        origin = min(entered, clock() - age_ms / 1000) if age_ms is not None else entered
         timing = RefreshTiming(mode=mode, user_id=user_id, share_id=share_id, origin=origin)
         if run_id is not None:
             timing.put("run_id", run_id)
