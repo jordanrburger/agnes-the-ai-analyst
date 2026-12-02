@@ -172,6 +172,7 @@ function Live({
 }) {
   const hand = useHand()
   const pick = useScreenPick(computer, follow, true)
+  const ownPick = useScreenPick(computer, follow, false)
   const shown = pick.shown?.display
   if (
     !computer.held &&
@@ -193,17 +194,21 @@ function Live({
         </ChatCardActions>
       </ChatCard>
     )
-  const held = Boolean(computer.held) && shown != null && computer.held_screen?.display === shown
+  const heldDisplay = computer.held_screen?.display
+  const heldElsewhere = Boolean(computer.held) && heldDisplay != null && heldDisplay !== shown
+  const held = Boolean(computer.held) && !heldElsewhere
   const blocked =
     handControl(computer).disabledReason ??
-    (computer.held ? HAND_OTHER_SCREEN_HELD : undefined) ??
+    (heldElsewhere ? HAND_OTHER_SCREEN_HELD : undefined) ??
     (shown ? undefined : NO_AGENT_SCREEN_TO_TAKE)
   return (
     <ChatCard label={`Hand request from ${asker.name}`}>
       <Head asker={asker} reason={reason} waiting={!held} />
       <ChatCardStage>
-        {held || shown ? (
+        {shown ? (
           <ComputerScreen computer={computer} pick={pick} />
+        ) : held ? (
+          <ComputerScreen computer={computer} pick={ownPick} />
         ) : (
           <StateView state="loading" message={HAND_LOOKING} />
         )}

@@ -81,6 +81,11 @@ describe('HandRequestStep', () => {
     expect(await screen.findByRole('button', { name: /hand back/i })).toBeInTheDocument()
   })
 
+  it('still offers Hand back when the held agent screen went away', async () => {
+    show({ ...OPEN, screens: [], held: true, held_screen: null })
+    expect(await screen.findByRole('button', { name: /hand back/i })).toBeInTheDocument()
+  })
+
   it('offers no Hand back on the card while another screen is held', async () => {
     show({
       ...OPEN,
