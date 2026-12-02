@@ -6662,6 +6662,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read a Brain Score set with the expected answers they may see.",
     ),
+    "brain_score.people_search": AuditEvent(
+        "brain_score.people_search",
+        "read",
+        "An admin searched the people they may view as, by name or email, to add one to a Brain Score set.",
+    ),
     "brain_score_question.create": AuditEvent(
         "brain_score_question.create",
         "mutation",

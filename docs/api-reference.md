@@ -1763,9 +1763,10 @@ holds it, and nothing is saved.
   `persona_not_a_person` for a deactivated or non-person account.
   `DELETE /personas/{persona_id}` removes one.
 - `GET /people?q=` lists at most 20 active people the caller may view as (the
-  persona picker); `GET /definitions?q=` lists at most 20 readable approved
-  metrics and certified queries (the Should use picker), and `exact=true`
-  keeps only those named exactly `q`.
+  persona picker); `GET /definitions?q=` lists at most 20 definitions for the
+  Should use picker. With metric governance on, `approved_only` is true and only
+  approved metrics and certified queries are listed; with it off, every readable
+  metric is. `exact=true` keeps only those named exactly `q`.
 
 CLI: `agnes brain-score sets list|show|create|rename|archive|unarchive|pin`,
 `questions add|edit|remove|reorder` (`--expected`, `--per-person`,

@@ -263,6 +263,16 @@ def _gate_knowledge() -> bool:
     return bool(get_knowledge_enabled())
 
 
+def _gate_brain_score() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("brain_score"))
+
+
+def _gate_brain_score_pages() -> bool:
+    return _gate_knowledge() and _gate_brain_score()
+
+
 def _gate_knowledge_repository_sharing() -> bool:
     from src.knowledge_repository.shared import enabled
 
@@ -536,6 +546,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "directory": _gate_directory,
     "ops_export": _gate_ops_export,
     "knowledge": _gate_knowledge,
+    "brain_score": _gate_brain_score,
+    "brain_score_pages": _gate_brain_score_pages,
     "knowledge_repository": _gate_knowledge_repository,
     "knowledge_repository_sharing": _gate_knowledge_repository_sharing,
     "scout_runtime": _gate_scout_runtime,
@@ -656,6 +668,7 @@ GATED_PATHS: dict[str, str] = {
     "/artifacts": "artifacts",
     "/decisions": "company_decisions",
     "/knowledge": "knowledge",
+    "/knowledge/score": "brain_score_pages",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
     "/me/issues?scope=shared": "issue_reports",

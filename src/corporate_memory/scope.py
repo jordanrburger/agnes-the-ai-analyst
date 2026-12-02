@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any
 from dataclasses import dataclass
 
 import sqlalchemy as sa
 from sqlalchemy.sql.elements import ColumnElement
 
 ALL = "all"
+SUGGESTED_SCOPE_KEY = "suggested_scope"
 
 KIND_ALL = "all"
 KIND_GROUP = "group"
@@ -84,6 +86,12 @@ def _parse_or_none(value: str) -> Scope | None:
         return Scope.parse(value)
     except ValueError:
         return None
+
+
+def suggested_persona(proposal: Mapping[str, Any]) -> str | None:
+    raw = (proposal.get("payload") or {}).get(SUGGESTED_SCOPE_KEY)
+    scope = _parse_or_none(raw) if isinstance(raw, str) else None
+    return str(scope.user_id) if scope is not None and scope.kind == KIND_USER and scope.user_id else None
 
 
 def widens(current: str, proposed: str) -> bool:
@@ -247,7 +255,14 @@ class MemoryReader:
         return self._string_clause(revisions.c.scope)
 
     def proposal_clause(self, proposals: sa.Table) -> ColumnElement[bool]:
-        return self._string_clause(proposals.c.payload["scope"].astext)
+        scope = proposals.c.payload["scope"].astext
+        if not (self.everyone and self.all_groups):
+            return self._string_clause(scope)
+        suggested = sa.and_(
+            scope == proposals.c.payload[SUGGESTED_SCOPE_KEY].astext,
+            proposals.c.payload["admin_only"].as_boolean().is_(True),
+        )
+        return sa.or_(self._string_clause(scope), suggested)
 
     def signal_clause(self, signals: sa.Table) -> ColumnElement[bool]:
         from src.repositories.memory_signals_pg import ROUTED_ORIGINS

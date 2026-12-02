@@ -43,7 +43,7 @@ import {
   SettledConflictNote,
   settledConflictSection,
 } from './conflict-sections'
-import { ReachCell } from './ReachCell'
+import { personReach, ProposalReachCell, ReachCell } from './ReachCell'
 import { RetiredItems } from './RetiredItems'
 import { movedToMemory } from './effects'
 import { SemanticEditChange } from './SemanticEditChange'
@@ -161,6 +161,13 @@ export function proposalHeader(
   conflict: ConflictState | null = null,
 ): DetailHeader {
   if (conflict) return conflictHeader(proposal, conflict, handlers, reviewHref)
+  if (proposal.content_hidden)
+    return {
+      eyebrow: 'Improvement proposal',
+      title: proposalTitle(proposal),
+      back: proposalBack(proposal, handlers.isAdmin, reviewHref),
+      status: { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
+    }
   if (isSettledConflict(proposal))
     return {
       eyebrow: CONFLICT_EYEBROW,
@@ -223,7 +230,7 @@ export function proposalNotes(
   handlers: ProposalHandlers,
   conflict: ConflictState | null = null,
 ) {
-  if (conflict) return null
+  if (conflict || proposal.content_hidden) return null
   if (isSettledConflict(proposal)) return <SettledConflictNote proposal={proposal} />
   const agnes = agnesDecision(proposal)
   const inHeader = headerActions(proposal, handlers)
@@ -385,6 +392,20 @@ function statementSection(proposal: Proposal, current: Item | null): DetailSecti
   }
 }
 
+function hiddenSection(): DetailSection {
+  return {
+    id: 'statement',
+    title: 'Statement',
+    body: (
+      <Note tone="neutral">
+        Brain Score found this answering as a person you may not view as, so its wording, evidence
+        and checks are hidden and you can&apos;t decide it. An admin who may view as that person
+        decides it.
+      </Note>
+    ),
+  }
+}
+
 function semanticSection(proposal: Proposal): DetailSection | null {
   const edit = proposal.semantic
   if (!edit) return null
@@ -434,6 +455,7 @@ export function proposalSections(
     settle?: DetailSection | null
   },
 ): DetailSection[] {
+  if (proposal.content_hidden) return [hiddenSection()]
   if (ctx.settle) return [ctx.settle, evidenceSection(proposal, ctx.isAdmin)]
   if (isSettledConflict(proposal))
     return [settledConflictSection(proposal, ctx.current), evidenceSection(proposal, ctx.isAdmin)]
@@ -666,13 +688,13 @@ function reachFacts(proposal: Proposal, domains: Domain[], showHint: boolean) {
     {
       label: 'Reaches',
       value:
-        showHint && reachNote(proposal) ? (
+        showHint && reachNote(proposal) && !personReach(proposal) ? (
           <span className="tw:flex tw:flex-col tw:items-end tw:gap-1">
             <ReachCell shared={proposal.shared_with} domains={domains} />
             <AudienceHintNote proposal={proposal} />
           </span>
         ) : (
-          <ReachCell shared={proposal.shared_with} domains={domains} />
+          <ProposalReachCell proposal={proposal} domains={domains} />
         ),
     },
     ...(autopilotOn()
