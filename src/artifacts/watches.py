@@ -269,15 +269,16 @@ def check_events(events: Any, *, manages: bool = False) -> list[str]:
     (``None`` means the default, new versions)."""
     if events is None:
         return list(DEFAULT_WATCH_EVENTS)
+    from src.artifacts.lifecycle import refuse_status_events
+
+    if isinstance(events, list) and all(e in WATCH_EVENTS for e in events):
+        refuse_status_events(events)
     allowed = allowed_events(manages)
     if not isinstance(events, list) or not events or any(e not in allowed for e in events):
         raise InvalidContent(
             f"events must be a non-empty subset of {', '.join(allowed)}",
             hint="reads and expiry reminders go only to the artifact's owner and Editors",
         )
-    from src.artifacts.lifecycle import refuse_status_events
-
-    refuse_status_events(events)
     return list(dict.fromkeys(events))
 
 

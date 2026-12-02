@@ -22687,6 +22687,8 @@ def register_foundation_tools(
         if link_given and visibility != "public":
             raise ValueError("public_link_ends_at needs visibility='public' in the same call")
         result: dict | None = None
+        if fields:
+            result = await _artifact_call("patch", f"/api/artifacts/{_path_segment(artifact_id)}", json=fields)
         if visibility is not None:
             visibility_body: dict[str, Any] = {"visibility": visibility}
             if link_given:
@@ -22694,8 +22696,6 @@ def register_foundation_tools(
             result = await _artifact_call(
                 "put", f"/api/artifacts/{_path_segment(artifact_id)}/visibility", json=visibility_body
             )
-        if fields:
-            result = await _artifact_call("patch", f"/api/artifacts/{_path_segment(artifact_id)}", json=fields)
         if result is None:
             result = await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}")
         return result

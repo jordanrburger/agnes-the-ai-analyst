@@ -147,8 +147,10 @@ import {
   ArtifactViewTabs,
   ClassicViewBar,
   hasViewChanges,
+  keepingHiddenStatus,
   sameDisplay,
   sameSearch,
+  shownView,
   viewSearch,
   useSavedViews,
   type SavedView,
@@ -434,8 +436,9 @@ export function ArtifactsFiltersPage({
       delete next[id]
       return next
     })
-  const viewChanged = activeView
-    ? !sameSearch(search, activeView.search) || !sameDisplay(display, activeView.display)
+  const shownActive = activeView ? shownView(activeView, statusOn) : undefined
+  const viewChanged = shownActive
+    ? !sameSearch(search, shownActive.search) || !sameDisplay(display, shownActive.display)
     : hasViewChanges(search) || !isDefaultDisplay(display)
   const changedIds = new Set([
     ...Object.keys(drafts).filter((id) => id !== activeView?.id),
@@ -1871,7 +1874,7 @@ export function ArtifactsFiltersPage({
   }
   const saveActiveView = () => {
     if (!activeView) return
-    savedViews.update(activeView.id, { search, display })
+    savedViews.update(activeView.id, keepingHiddenStatus({ search, display }, activeView, statusOn))
     clearDraft(activeView.id)
     onSearch({ ...search, v: activeView.id })
     toast.success(`Updated the view “${activeView.name}”`)
@@ -2675,8 +2678,7 @@ export function ArtifactsFiltersPage({
                     savedViews.update(editor.view.id, {
                       name: draft.name,
                       description: draft.description,
-                      search,
-                      display,
+                      ...keepingHiddenStatus({ search, display }, editor.view, statusOn),
                     })
                     setEditor(null)
                     clearDraft(editor.view.id)

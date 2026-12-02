@@ -384,7 +384,7 @@ def _run_watch_agent(svc: Any, artifact: dict, phase: str, notice_id: str | None
         channel,
         user,
         f"{(channel.get('instruction') or '').strip()}\n\n---\n{prompt}",
-        metadata={"artifact_ids": [artifact["id"]], "phase": phase},
+        metadata={"artifact_ids": [artifact["id"]], "phase": phase, "event": "expiry"},
         idempotency_key=f"artifact-expiry-watch:{notice_id}:{watch['id']}",
     )
     svc.watches.record_watch_status(watch["id"], "delivered")

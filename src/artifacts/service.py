@@ -4863,9 +4863,10 @@ class ArtifactsService:
             if switch_value("artifact_settings_redesign")
             else tuple(event for event in WEBHOOK_EVENTS if event != "final")
         )
+        if isinstance(events, list) and all(e in WEBHOOK_EVENTS for e in events):
+            lifecycle.refuse_status_events(events)
         if not events or not isinstance(events, list) or any(e not in allowed_events for e in events):
             raise InvalidContent(f"events must be a non-empty subset of {', '.join(allowed_events)}")
-        lifecycle.refuse_status_events(events)
         try:
             validate_and_resolve = self._webhook_url_validator()
             validate_and_resolve(url)
@@ -5184,13 +5185,14 @@ class ArtifactsService:
         if row is None or row.get("artifact_id") != artifact_id or row.get("user_id") != user_id:
             raise NotFound("no such watch")
         held = set(row.get("events") or [])
+        if isinstance(events, list) and all(e in WATCH_EVENTS for e in events):
+            lifecycle.refuse_status_events(set(events) - held)
         allowed = set(allowed_events(may_manage(level))) | held
         if not isinstance(events, list) or not events or any(e not in WATCH_EVENTS or e not in allowed for e in events):
             raise InvalidContent(
                 f"events must be a non-empty subset of {', '.join(sorted(allowed))}",
                 hint="reads and expiry reminders go only to the artifact's owner and Editors",
             )
-        lifecycle.refuse_status_events(set(events) - held)
         updated = self.watches.update_watch_events(watch_id, user_id=user_id, events=list(dict.fromkeys(events)))
         if updated is None:
             raise NotFound("no such watch")

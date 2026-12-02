@@ -1266,7 +1266,11 @@ def _run_agent_response(payload: dict) -> dict:
     """
     import asyncio
 
+    from src.artifacts.lifecycle import stops_agent_job
     from src.workflows.agent_claims import assert_managed_session_allowed
+
+    if stops_agent_job(payload):
+        raise RuntimeError("artifact_status_disabled")
 
     assert_managed_session_allowed(payload.get("agent_id"), payload.get("workflow_step"))
     if payload.get("mode") == "continue" and payload.get("chat_id"):

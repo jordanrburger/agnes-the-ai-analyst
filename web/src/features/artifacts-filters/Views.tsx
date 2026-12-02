@@ -15,13 +15,18 @@ import { LeaveGuard } from '../../patterns/leaveGuard'
 import { T } from './styles'
 import { parseDisplay, storedDisplay, type DisplayPrefs } from './Display'
 import {
+  DRAFT,
   FACET_KEYS,
+  FINAL,
   PLACE_TITLES,
   defaultSort,
   isLibraryView,
   isRecentView,
+  joinValues,
   nextSearch,
   selectionOf,
+  splitValues,
+  withoutStatusFilter,
   type FiltersSearch,
   type Place,
 } from './state'
@@ -35,6 +40,37 @@ export interface SavedView {
 }
 
 export type ViewDraft = Pick<SavedView, 'name' | 'description'>
+
+type ViewContent = Pick<SavedView, 'search' | 'display'>
+
+export function shownView(view: ViewContent, statusOn: boolean): ViewContent {
+  if (statusOn) return view
+  return {
+    search: withoutStatusFilter(view.search),
+    display: view.display.group === 'status' ? { ...view.display, group: 'none' } : view.display,
+  }
+}
+
+export function keepingHiddenStatus(
+  next: ViewContent,
+  stored: ViewContent,
+  statusOn: boolean,
+): ViewContent {
+  if (statusOn) return next
+  const values = splitValues(next.search.state)
+  const hidden = splitValues(stored.search.state).filter(
+    (v) => (v === DRAFT || v === FINAL) && !values.includes(v),
+  )
+  const state = joinValues([...values, ...hidden])
+  const search = { ...next.search }
+  if (state) search.state = state
+  else delete search.state
+  const display =
+    stored.display.group === 'status' && next.display.group === 'none'
+      ? { ...next.display, group: stored.display.group }
+      : next.display
+  return { search, display }
+}
 
 const storageKey = (me: string | null) => `agnes.artifacts-filters.views.${me ?? 'anonymous'}`
 

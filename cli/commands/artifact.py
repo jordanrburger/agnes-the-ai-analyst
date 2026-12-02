@@ -3106,16 +3106,16 @@ def settings(
     elif chat_question:
         fields["chat_suggested_questions"] = list(chat_question)
     row: dict | None = None
+    if fields:
+        resp = api_patch(f"{_BASE}/{artifact_id}", json=fields)
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        row = resp.json()
     if visibility is not None:
         visibility_body: dict[str, Any] = {"visibility": visibility}
         if link_given:
             visibility_body["ends_at"] = link_iso
         resp = api_put(f"{_BASE}/{artifact_id}/visibility", json=visibility_body)
-        if resp.status_code != 200:
-            _fail(resp, ref=artifact_id)
-        row = resp.json()
-    if fields:
-        resp = api_patch(f"{_BASE}/{artifact_id}", json=fields)
         if resp.status_code != 200:
             _fail(resp, ref=artifact_id)
         row = resp.json()

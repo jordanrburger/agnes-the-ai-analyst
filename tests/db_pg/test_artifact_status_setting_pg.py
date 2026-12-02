@@ -137,6 +137,30 @@ def test_status_and_validity_are_hidden_and_refused_while_off_and_return_when_on
     assert shown["status"] == "final" and shown["expires_at"] is not None and shown["expiry_reminder_days"] == 7
 
 
+def test_a_refused_cli_settings_change_leaves_the_sharing_as_it_was(world, monkeypatch):
+    import cli.commands.artifact as artifact_mod
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    for name, verb in (("api_get", "get"), ("api_patch", "patch"), ("api_put", "put")):
+        send = getattr(world.client, verb)
+        monkeypatch.setattr(artifact_mod, name, lambda path, _send=send, **kw: _send(path, headers=world.owner, **kw))
+    artifact = _final(world)
+    before = _stored(artifact["id"])["visibility"]
+    assert before != "public"
+    world.set_status(False)
+
+    argv = ["artifact", "settings", artifact["id"], "--visibility", "public", "--status", "draft"]
+    refused = CliRunner().invoke(app, argv)
+    assert refused.exit_code == 1, refused.output
+    assert _stored(artifact["id"])["visibility"] == before
+    world.set_status(True)
+    applied = CliRunner().invoke(app, argv)
+    assert applied.exit_code == 0, applied.output
+    stored = _stored(artifact["id"])
+    assert (stored["visibility"], stored["status"]) == ("public", "draft")
+
+
 def test_access_end_dates_and_the_bin_keep_working_while_off(world):
     artifact = _final(world)
     url = f"/api/artifacts/{artifact['id']}"
@@ -292,13 +316,12 @@ def test_decisions_and_the_personal_agent_read_no_status_while_off(world, monkey
     assert reads.get(artifact["id"])["status"] == "final"
 
 
-def test_the_handover_warning_about_the_reminder_agent_is_left_out_while_off(world):
+def test_the_handover_still_warns_that_the_reminder_agent_is_cleared_while_off(world):
     from src.artifacts.handover_warnings import Lookups, handover_warnings
 
     row = {"id": "art_1", "data_mode": "none", "expiry_reminder_agent_id": "agt_1"}
-    assert [w["code"] for w in handover_warnings(row, Lookups())] == ["expiry_reminder_agent"]
     world.set_status(False)
-    assert handover_warnings(row, Lookups()) == []
+    assert [w["code"] for w in handover_warnings(row, Lookups())] == ["expiry_reminder_agent"]
 
 
 def test_recently_opened_share_lookup_and_the_handover_list_carry_no_status_while_off(world):
@@ -353,3 +376,96 @@ def test_a_watch_cannot_gain_expiry_while_off(world, monkeypatch):
     assert refused.status_code == 409 and _error(refused) == "artifact_status_disabled", refused.text
     changed = world.client.patch(url, json={"events": ["version", "comment"]}, headers=world.owner)
     assert changed.status_code == 200 and changed.json()["events"] == ["version", "comment"], changed.text
+
+
+def test_a_queued_expiry_agent_run_stops_while_off(world, monkeypatch):
+    from app.worker import kinds_agent_run
+    from app.worker import kinds_artifact_expiry as expiry
+    from app.worker.kinds import _run_agent_response
+    from app.worker.registry import ClaimContext, HandedOff
+    from src.artifacts.lifecycle import stops_agent_job
+    from src.repositories.agent_job_protocol_pg import NOT_STARTED
+
+    sent: list[dict] = []
+    monkeypatch.setattr(
+        "app.artifacts.watch_delivery.dispatch_agent_run",
+        lambda channel, user, prompt, *, metadata, idempotency_key=None: sent.append(metadata),
+    )
+
+    def noop(*args, **kwargs):
+        return None
+
+    watches = types.SimpleNamespace(
+        get_channel=lambda _id: {"id": "ch_1", "instruction": ""}, record_watch_status=noop, record_success=noop
+    )
+    artifact = {"id": "art_1", "title": "Policy", "expires_at": VALID_UNTIL}
+    watch = {"id": "w_1", "channel_id": "ch_1", "user_id": OWNER}
+    expiry._run_watch_agent(types.SimpleNamespace(watches=watches), artifact, "expiring", "ntc_1", watch)
+    from_watch = {"metadata": {"trigger": "artifact_watch", **sent[0]}}
+    direct = {"metadata": {"trigger": expiry.AGENT_TRIGGER, "artifact_id": "art_1", "phase": "expiring"}}
+    digest = {"metadata": {"trigger": "artifact_watch", "artifact_ids": ["art_1"]}}
+    assert not any(stops_agent_job(p) for p in (from_watch, direct, digest))
+    world.set_status(False)
+    assert stops_agent_job(from_watch) and stops_agent_job(direct) and not stops_agent_job(digest)
+
+    with pytest.raises(RuntimeError, match="artifact_status_disabled"):
+        _run_agent_response({**direct, "mode": "fresh", "owner_email": EMAIL, "prompt": "remind"})
+    finalized: list[tuple] = []
+    binding = {"state": NOT_STARTED, "generation": 1, "run_id": None}
+    monkeypatch.setattr(
+        kinds_agent_run.agent_jobs, "protocol", lambda: types.SimpleNamespace(get_binding=lambda _id: binding)
+    )
+    monkeypatch.setattr(
+        kinds_agent_run.agent_jobs,
+        "finalize_job",
+        lambda job, generation, status, *, error=None, lease_token=None: finalized.append((job["id"], status, error)),
+    )
+    outcome = kinds_agent_run.start_agent_run(from_watch, ClaimContext(job_id="job_1", lease_token="lease"))
+    assert isinstance(outcome, HandedOff) and finalized == [("job_1", "failed", "artifact_status_disabled")]
+
+
+def test_an_admin_transfer_answers_without_status_or_validity_while_off(world):
+    artifact = _final(world)
+    world.set_status(False)
+    moved = world.client.post(
+        f"/api/admin/artifacts/{artifact['id']}/transfer-ownership",
+        json={"new_owner_user_id": "admin1"},
+        headers=world.admin,
+    )
+    assert moved.status_code == 200, moved.text
+    body = moved.json()
+    assert body["owner_user_id"] == "admin1"
+    assert body.get("status") is None and body.get("expires_at") is None and body.get("expiry_reminder_days") is None
+    stored = _stored(artifact["id"])
+    assert stored["status"] == "final" and stored["expires_at"] == VALID_UNTIL
+
+
+def test_status_subscriptions_are_refused_as_turned_off_before_other_event_checks(world, monkeypatch):
+    import src.artifacts.watches as watches
+    from src.artifacts.service import ArtifactsService
+
+    monkeypatch.setattr(ArtifactsService, "_webhook_url_validator", staticmethod(lambda: lambda _url: None))
+    monkeypatch.setattr(watches, "validate_url", lambda url: None)
+    world.features(artifact_settings_redesign=False, artifact_watch_manager_events=False)
+    artifact = _final(world)
+    base = f"/api/artifacts/{artifact['id']}"
+    channel = world.client.post(
+        "/api/me/artifact-watch-channels",
+        json={"name": "hook", "target_kind": "url", "url": "https://hook.example.com/watch"},
+        headers=world.owner,
+    )
+    assert channel.status_code == 201, channel.text
+    made = world.client.post(f"{base}/watches", json={"channel": "hook", "events": ["version"]}, headers=world.owner)
+    assert made.status_code == 201, made.text
+    world.set_status(False)
+
+    for refused in (
+        world.client.post(
+            f"{base}/webhooks", json={"url": "https://hook.example.com/a", "events": ["final"]}, headers=world.owner
+        ),
+        world.client.post(f"{base}/watches", json={"channel": "hook", "events": ["expiry"]}, headers=world.owner),
+        world.client.patch(f"{base}/watches/{made.json()['id']}", json={"events": ["expiry"]}, headers=world.owner),
+    ):
+        assert refused.status_code == 409 and _error(refused) == "artifact_status_disabled", refused.text
+    unknown = world.client.post(f"{base}/watches", json={"channel": "hook", "events": ["nope"]}, headers=world.owner)
+    assert unknown.status_code == 400, unknown.text
