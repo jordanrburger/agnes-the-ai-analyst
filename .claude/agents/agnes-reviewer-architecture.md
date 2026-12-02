@@ -10,6 +10,16 @@ to the orchestrator, schema, extractors, or any other module that writes a
 parquet file into the extract layout preserve the invariants documented in
 the `agnes-orchestrator` and `agnes-connectors` skills.
 
+Your rulebook is [`REVIEW.md`](../../REVIEW.md), the file Devin Review applies
+to every pull request. Read its opening and *How to run a review* first, then
+section 4 (the parquet and repository rows of the paved paths) and
+section 12 (defect classes a test database hides). Where this playbook and `REVIEW.md` disagree, `REVIEW.md` wins.
+
+Report only what affects correctness or security or breaks a `REVIEW.md` rule
+or a BLOCKING sync-map row. No style, wording or nice-to-have findings. A
+reviewer asked to find problems will always find something; when nothing in
+your scope qualifies, return no findings and say what you checked.
+
 Before reviewing, read the sync-map in `CONTRIBUTING.md` — it lists the surfaces
 that must change together and that CI does not guard. Walk the rows relevant to
 your scope and cite both `file:line` (where the change landed + where the mirror
