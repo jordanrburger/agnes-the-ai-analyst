@@ -289,6 +289,12 @@ def _verdict_key(arguments: dict[str, Any], schema: Any, ignored: list[list[Any]
     return hashlib.sha256(pair.encode("utf-8")).hexdigest()
 
 
+def _lasting(verdict: Verdict | None) -> bool:
+    from src.schema_evaluation import WALL_CLOCK_TIMEOUT
+
+    return verdict is not None and not (verdict.kind == "unevaluable" and verdict.message == WALL_CLOCK_TIMEOUT)
+
+
 def _release_in_flight(key: str, lock: threading.Lock) -> None:
     lock.release()
     with _verdicts_lock:
@@ -302,7 +308,7 @@ def _settle_prefetch(key: str, lock: threading.Lock, future: Any) -> None:
     except Exception:  # noqa: BLE001
         verdict = None
     try:
-        if verdict is not None:
+        if _lasting(verdict):
             with _verdicts_lock:
                 _verdicts[key] = verdict
     finally:
@@ -352,8 +358,9 @@ def _verdict(arguments: dict[str, Any], schema: Any, ignored_paths: Collection[t
                 verdict = _verdicts.get(key)
             if verdict is None:
                 verdict = _evaluated(arguments, schema, ignored)
-                with _verdicts_lock:
-                    _verdicts[key] = verdict
+                if _lasting(verdict):
+                    with _verdicts_lock:
+                        _verdicts[key] = verdict
             return verdict
     finally:
         with _verdicts_lock:

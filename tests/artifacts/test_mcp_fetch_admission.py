@@ -470,3 +470,30 @@ def test_an_ineligible_input_tool_is_never_queued_for_a_schema_check(monkeypatch
     monkeypatch.setattr(refresh_auth_cache, "mcp_source_by_name", lambda repo, name: SOURCE)
     monkeypatch.setattr(mcp_fetch, "passthrough_tool", lambda src, name: TOOL)
     assert len(certified_query_inputs.schema_checks(query, [], {})) == 1
+
+
+def test_a_timed_out_schema_check_is_tried_again_but_a_real_mismatch_is_remembered(monkeypatch):
+    from src import schema_evaluation
+    from src._subprocess_runner import SubprocessJobError
+
+    calls = []
+
+    def starved(*args, **kwargs):
+        calls.append("timeout")
+        raise SubprocessJobError("timed out", exit_code=None, stderr="")
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", starved)
+    first = admission._verdict({"q": "x"}, SCHEMA)
+    assert first.kind == "unevaluable"
+    second = admission._verdict({"q": "x"}, SCHEMA)
+    assert second.kind == "unevaluable"
+    assert len(calls) == 2
+
+    def mismatch(*args, **kwargs):
+        calls.append("mismatch")
+        return {"verdict": "mismatch", "message": "q is not a string"}
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", mismatch)
+    assert admission._verdict({"q": "x"}, SCHEMA).kind == "mismatch"
+    assert admission._verdict({"q": "x"}, SCHEMA).kind == "mismatch"
+    assert calls == ["timeout", "timeout", "mismatch"]
