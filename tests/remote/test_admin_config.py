@@ -373,6 +373,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "artifact_data_approvals": SweptFlag(("features", "artifact_data_approvals")),
     "artifact_settings_redesign": SweptFlag(("features", "artifact_settings_redesign")),
+    "artifact_status": SweptFlag(("features", "artifact_status")),
     "artifact_access_request_context": SweptFlag(("features", "artifact_access_request_context")),
     "artifact_quick_share": SweptFlag(("features", "artifact_quick_share")),
     "artifact_knowledge_spaces": SweptFlag(

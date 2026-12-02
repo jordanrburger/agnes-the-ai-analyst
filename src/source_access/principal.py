@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.auth.human_caller import resolve_human_caller
+from app.auth.scoring_identity import SCORING_VIA
 from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 from src.source_access.refusals import SourceAccessRefusal
 
@@ -54,7 +55,9 @@ def read_actor(user: object) -> ReadActor | None:
 
 def is_view_as(user: object) -> bool:
     actor = read_actor(user)
-    if actor is not None and (not actor.actor_user_id or actor.actor_user_id != actor.subject_user_id):
+    if actor is not None and (
+        actor.via == SCORING_VIA or not actor.actor_user_id or actor.actor_user_id != actor.subject_user_id
+    ):
         return True
     from app.auth.view_as import active_ticket
 
@@ -63,6 +66,10 @@ def is_view_as(user: object) -> bool:
 
 def refuse_view_as(user: object) -> SourceAccessRefusal:
     actor = read_actor(user)
+    if actor is not None and actor.via == SCORING_VIA:
+        from src.source_access.session_origin import BRAIN_SCORE_HINT
+
+        return _refuse(actor.actor_user_id, BRAIN_SCORE_HINT)
     return _refuse(actor.actor_user_id if actor is not None else None, VIEW_AS_HINT)
 
 

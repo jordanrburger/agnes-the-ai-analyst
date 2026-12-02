@@ -59,6 +59,21 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/v1/me/chief-of-staff": (
+        "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
+    ),
+    "GET /api/v1/me/chief-of-staff/memories": (
+        "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
+    ),
+    "GET /api/v1/me/chief-of-staff/rules": (
+        "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
+    ),
+    "GET /api/v1/own-schedules": (
+        "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
+    ),
+    "GET /api/v1/own-settings": (
+        "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
+    ),
     "GET /api/admin/brain-score/summary": (
         "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
         "typed 501 on DuckDB, before the body is validated"
@@ -74,6 +89,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/brain-score/definitions": (
         "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
         "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/compare": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the required `run` query parameter is validated"
     ),
     "GET /api/v1/me/agent-exchange-policy": (
         "sharing_rules_repo() is Postgres-only (0463_agent_exchanges, A3 ratchet); the route is refused with the typed 501 on DuckDB"
@@ -495,6 +514,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
     "GET /api/admin/artifacts/overview": (
+        "artifacts_overview_repo() is PG-only (A3 ratchet) and resolves as a route dependency, so DuckDB answers "
+        "the typed 501; see src/repositories/artifacts_overview_pg.py"
+    ),
+    "GET /api/admin/artifacts/inventory": (
         "artifacts_overview_repo() is PG-only (A3 ratchet) and resolves as a route dependency, so DuckDB answers "
         "the typed 501; see src/repositories/artifacts_overview_pg.py"
     ),

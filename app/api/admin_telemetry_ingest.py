@@ -230,7 +230,7 @@ def required_telemetry(
     dependencies=[Depends(require_admin), Depends(require_quiet_telemetry)],
 )
 def quiet_telemetry(admin: dict = Depends(require_admin)) -> dict:
-    """People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session uploaded within that window (`last_upload_at`, by `agnes push` or the session-start `agnes update`) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none of their retained sessions carries telemetry). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off."""
+    """People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session whose last event falls within that window uploaded (`last_upload_at`, by `agnes push` or the session-start `agnes update`; uploading a finished session again does not count) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none of their retained sessions carries telemetry). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off."""
     from src.session_telemetry.quiet import reception
 
     result = reception()

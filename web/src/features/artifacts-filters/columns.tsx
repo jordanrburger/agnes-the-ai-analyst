@@ -882,15 +882,25 @@ export function rowMenuItems(row: ArtifactRowData, ctx: RowContext): OverflowMen
             : { label: 'Share…', href: ctx.detailsHref(row, 'share') },
         ]
       : []
-  const lifecycle: OverflowMenuItem[] =
-    canEdit && !trashed
+  const statusItem: OverflowMenuItem[] =
+    row.status === 'draft' || row.status === 'final'
       ? [
           {
             label: row.status === 'final' ? 'Reopen as draft' : 'Mark as final',
             onSelect: () => ctx.onSetStatus(row, row.status === 'final' ? 'draft' : 'final'),
             separator: true,
           },
-          { label: 'Move to trash', onSelect: () => ctx.onTrash(row) },
+        ]
+      : []
+  const lifecycle: OverflowMenuItem[] =
+    canEdit && !trashed
+      ? [
+          ...statusItem,
+          {
+            label: 'Move to trash',
+            onSelect: () => ctx.onTrash(row),
+            separator: statusItem.length === 0,
+          },
         ]
       : []
   const restore: OverflowMenuItem[] =

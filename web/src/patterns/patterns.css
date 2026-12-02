@@ -488,6 +488,11 @@
   text-decoration: underline;
 }
 
+.title-cell__plain {
+  font-weight: var(--fw-600, 600);
+  color: var(--ds-text-muted);
+}
+
 .title-cell__desc {
   display: block;
   width: 0;
