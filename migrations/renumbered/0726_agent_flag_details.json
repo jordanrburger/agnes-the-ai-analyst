@@ -2,7 +2,9 @@
   "apply": [
     "0726_brain_score",
     "0727_chat_scoring_binding",
-    "0728_agent_flag_details"
+    "0728_brain_test_data",
+    "0729_brain_test_held",
+    "0730_agent_flag_details"
   ],
-  "stamp": "0728_agent_flag_details"
+  "stamp": "0730_agent_flag_details"
 }
