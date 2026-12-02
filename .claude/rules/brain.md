@@ -178,7 +178,12 @@ gated table without the gate. Chat tables are tagged but owner-scoped: only the
 Brain's own walks over chats (`list_completed_between`, the conversation
 export) skip test chats. The ops export views and `session_conversation_paths`
 skip tagged rows. Maintenance paths that must see every row (migrations,
-account merge, cleanup) run under `every_test_run()`.
+account merge, cleanup) run under `every_test_run()`. While a run is bound,
+nothing leaves it: `publish_notification`, push `enqueue` and job `enqueue`
+(both backends) record the effect in `brain_test_held` and do nothing else
+(`src/brain_testing/holdback.py`), so no person hears of a test and the
+runner, not the queue, calls each next step. A new channel that reaches a
+person starts with the same `holding()` check.
 
 Switches: `session_analysis`, `corporate_memory_v2` and
 `personal_memory_capture` start off, so an instance without them has no loop.

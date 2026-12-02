@@ -40,3 +40,18 @@ class BrainTestData(Base):
     deleted_by: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (Index("ix_brain_test_data_expiry", "expires_at", postgresql_where=text("deleted_at IS NULL")),)
+
+
+class BrainTestHeld(TestRunTagged, Base):
+    __tablename__ = "brain_test_held"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    effect: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str | None] = mapped_column(String, nullable=True)
+    recipient: Mapped[str | None] = mapped_column(String, nullable=True)
+    title: Mapped[str | None] = mapped_column(String, nullable=True)
+    target_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    target_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    held_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
