@@ -722,13 +722,15 @@ from an environment that can push branches but can't dispatch a workflow:
   [ "$(gh repo view "$(git remote get-url origin)" --json nameWithOwner --jq .nameWithOwner)" = "$repo" ]   # origin must be the canonical repository, not a fork
   body=/path/to/body.md   # the PR template, its Ticket section filled in
   git fetch origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release/*:refs/remotes/origin/release/*' --tags
+  git worktree add --detach "../cut-$version" origin/main
+  cd "../cut-$version"   # the checks below run from canonical main, not the starting checkout
+  trap 'cd - >/dev/null; git worktree remove --force "../cut-$version"' ERR
   scripts/ci/release_branch_absent.sh "$version"   # stops while release/2026.42 exists
   scripts/ci/unreconciled_release_cuts.sh origin/main >/dev/null   # stops while a branch cut is not merged back
   open="$(gh pr list --repo "$repo" --label release-cut --state open --json number --jq '.[].number')"
   [ -z "$open" ]   # stops while a cut PR is open
-  git worktree add --detach "../cut-$version" origin/main
-  cd "../cut-$version"
   python3 scripts/release_cut.py --version "$version" --dry-run --json | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("noop", False))'   # stops on a refused version or nothing to cut
+  trap - ERR
   git switch -c "release-cut/v$version"
   python3 scripts/release_cut.py --version "$version"
   git add CHANGELOG.md pyproject.toml server.json uv.lock
