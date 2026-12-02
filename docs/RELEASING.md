@@ -329,31 +329,33 @@ first lifts it on `main`: see
 Once `release/YYYY.W` exists, every later version of week `W` is a patch on
 that branch (`release_cut.py --patch`), never a cut from `main`.
 `daily-cut.yml` and `release-branch-cut.yml` both refuse a week-`W` version
-while the branch exists. A cut from `main` in that week would share the
-version numbers with the branch but not its code: in 2026.49, `.0` to `.5`
-lived on `release/2026.49` while `.7` and `.8` were cut from `main`, so the
-next patch of the branch could not take a number in order and the next
-release had to be tested from both lines.
+while the branch exists (`scripts/ci/release_branch_absent.sh`, which also
+stops when it cannot read the remote). A cut from `main` in that week would
+share the version numbers with the branch but not its code: in 2026.49, `.0`
+to `.5` lived on `release/2026.49` while `.7` and `.8` were cut from `main`,
+so after `.6` every patch of the branch collides with a `main` tag, and the
+next release had to be tested from both lines.
 
 To get changes onto one instance before the next week's release, pick one of:
 
 | Option | What | When |
 |---|---|---|
-| A. A pinned `main` build | A `rel-dev-trial-*` fleet manifest of one `main` build (`stable-YYYY.MM.N`), pinned on the instance with `release_channel = "none"`; outside the fleet, the instance pins that build's image. No version, no tag. | Preferred when a patch would carry too many commits or migrations. |
+| A. A pinned `main` build | A `rel-dev-trial-*` fleet manifest of one `main` build (`stable-YYYY.MM.N`), pinned on the instance with `release_channel = "none"` and no `follow_tag` (a set one overrides the pin); outside the fleet, the instance pins that build's image. No version, no tag. | Preferred when a patch would carry too many commits or migrations. |
 | B. `follow_tag` | The instance follows `daily`, `stable` or a `dev-*` tag (`release_channel = "none"`, `auto_upgrade = true`) and runs whatever that tag names. | Test and internal instances only: the instance pulls a build without waiting for its tests to pass. |
 | D. A patch | Cherry-picks on `release/YYYY.W`, cut with `release_cut.py --patch`; a migration whose parent is not the release's head is lifted on `main` first ([`migrations.md`](migrations.md#a-migration-a-patch-release-carries)). | A few fixes. |
 
 With A or B the instance has every migration of that build, so it cannot go
 back to the release line. It rejoins only on a release that carries every
-revision it has applied, and only by hand: pin that release, drop
-`follow_tag`, and set its `release_channel` back, since no stage rollout
-moves an instance on `none`. The fleet procedures are keboola/agnes-fleet's
+revision it has applied, and only by hand, since no stage rollout moves an
+instance on `none`: the channel's release and platform pair, its apply,
+verification and `post_steps`, as `references/main-build.md` step 6 says. The fleet procedures are keboola/agnes-fleet's
 `agnes-release` skill: `references/main-build.md` for A and B,
 `references/hotfix.md` for D.
 
 A patch takes the branch's version plus one (`--patch` accepts nothing
-else). If a tag already holds that number, a cut from `main` took it: stop
-and decide with the operator, never skip a number.
+else). If a tag already holds that number, fetch the branch and look at what
+the tag points at before anything else: another patch may have landed, or a
+cut from `main` took it. Decide with the operator; never skip a number.
 
 ### Ticket before PR creation
 
@@ -708,8 +710,8 @@ same pure logic `daily-cut.yml` calls — run it directly when you need a cut
 from an environment that can push branches but can't dispatch a workflow:
 
 ```bash
-git ls-remote --exit-code origin refs/heads/release/2026.42   # exit 2 (no branch) or stop: a later version of that week is a patch on it
-python3 scripts/release_cut.py --version 2026.42.0   # this week's next YYYY.W.P
+scripts/ci/release_branch_absent.sh 2026.42.0 && \
+  python3 scripts/release_cut.py --version 2026.42.0   # this week's next YYYY.W.P; refused while release/2026.42 exists
 git checkout -b release-cut/v<version>
 git add CHANGELOG.md pyproject.toml server.json uv.lock
 git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
