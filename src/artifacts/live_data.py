@@ -721,6 +721,7 @@ class LiveDataService:
             "last_error": (
                 reason if held is not None else row.get("last_error") or reason if withheld else row.get("last_error")
             ),
+            "result_id": None if withheld else row.get("result_id"),
             "verification": verification,
         }
 

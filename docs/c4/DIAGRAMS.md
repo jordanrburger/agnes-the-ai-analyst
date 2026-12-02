@@ -1980,6 +1980,7 @@ flowchart LR
   e_apiRender -->|"Builds the render image and runs one render job [HTTP]"| e_appsRunner
   e_apiRender -->|"Render jobs, findings and screenshots [SQL]"| e_appState
   e_apiRender -->|"Stores single-use render grants [in-process or Redis]"| e_coordination
+  e_apiRender -->|"Reads each traced number's stored result again under the caller's current…"| e_apiArtifactsLiveData
   e_apiArtifactsReader -->|"Redeems a render grant and holds a render-bound asset token only while the job…"| e_apiRender
   e_apiRender -->|"Takes one artifact preview screenshot at a time and asks for a recycle after a…"| e_appsRunner
   e_apiArtifactsReader -->|"Redeems an identity-less preview grant; preview-bound data and asset tokens…"| e_apiRender

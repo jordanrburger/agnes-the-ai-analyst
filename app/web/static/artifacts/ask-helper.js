@@ -304,6 +304,7 @@
       chart: chartField(parts.chart),
       section: clip(parts.section, MAX_SECTION)
     };
+    if (parts.binding && message.query && parts.binding.query === message.query) { message.binding = parts.binding; }
     var img = imageFields(parts.image);
     if (img.image) { message.image = img.image; }
     else if (img.image_error) { message.image_error = img.image_error; }
@@ -407,6 +408,19 @@
   function boundQuery(el) {
     var q = el && el.closest ? el.closest("[data-agnes-query]") : null;
     return q ? q.getAttribute("data-agnes-query") : null;
+  }
+
+  function boundCell(el) {
+    var cell = el && el.closest ? el.closest("[data-agnes-column]") : null;
+    var api = window.Agnes;
+    if (!cell || !api || typeof api.trace !== "function") { return null; }
+    try {
+      var found = api.trace({ element: cell });
+      var item = found && Array.isArray(found.elements) ? found.elements[0] : null;
+      return item && typeof item === "object" ? item : null;
+    } catch (err) {
+      return null;
+    }
   }
 
   function boundKeys(el) {
@@ -641,7 +655,7 @@
       if (keys.length === 0) { keys.push(String(hit.label)); }
       text = hit.dataset + ": " + hit.label + " = " + hit.value + (text ? " | " + text : "");
     }
-    post(pickMessage({ capture_id: captureId, text: text, query: boundQuery(el), keys: keys, chart: hit, section: sectionOf(el), image: imageOf(root) }));
+    post(pickMessage({ capture_id: captureId, text: text, query: boundQuery(el), keys: keys, chart: hit, section: sectionOf(el), image: imageOf(root), binding: hit ? null : boundCell(el) }));
   }
   document.addEventListener("click", onPick, true);
 

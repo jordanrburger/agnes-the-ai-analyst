@@ -7934,6 +7934,21 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "Time kept free for each screen size still to capture while a render waits for live data.",
     },
+    "render.trace_max_elements": {
+        "label": "Render trace size",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Most numbers a render's trace lists per screen size; the rest are counted and the trace says it was cut.",
+    },
+    "render.trace_max_bytes": {
+        "label": "Render trace storage limit",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "Largest trace kept for one screen size; numbers past it are left out and the trace says it was cut.",
+    },
     "render.retention_minutes": {
         "label": "Keep render results",
         "area": "integrations",

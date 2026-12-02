@@ -1251,6 +1251,171 @@
   }
 
   var bindingSignature = "";
+  var TRACE_FORMATS = { number: true, percent: true, currency: true, text: true };
+  var TRACE_RESULT = /^[A-Za-z0-9_-]{1,64}$/;
+  var TRACE_TEXT = 200;
+  var TRACE_SELECTOR = 300;
+  var TRACE_DEFAULT_ELEMENTS = 500;
+  var TRACE_MAX_ELEMENTS = 2000;
+
+  function markAttr(el, name, value) {
+    if (value) { el.setAttribute(name, value); } else { el.removeAttribute(name); }
+  }
+
+  function boundName(value) {
+    if (typeof value !== "string" || !value.trim()) { return ""; }
+    return value.trim().length <= 200 ? value.trim() : "";
+  }
+
+  function cssIdent(value) {
+    if (window.CSS && typeof window.CSS.escape === "function") { return window.CSS.escape(value); }
+    return String(value).replace(/^(\d)|[^A-Za-z0-9_\-\u00a0-\uffff]/g, function (match, digit) {
+      return "\\" + (digit || match).charCodeAt(0).toString(16) + " ";
+    });
+  }
+
+  function selectorOf(el) {
+    var parts = [];
+    var node = el;
+    while (node && node.nodeType === 1) {
+      if (node.id) { parts.unshift("#" + cssIdent(node.id)); break; }
+      var tag = String(node.tagName || "").toLowerCase();
+      var parent = node.parentElement;
+      if (!parent) { parts.unshift(tag); break; }
+      var index = 1;
+      for (var sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) {
+        if (sib.tagName === node.tagName) { index += 1; }
+      }
+      parts.unshift(tag + ":nth-of-type(" + index + ")");
+      node = parent;
+    }
+    var selector = parts.join(" > ");
+    return selector.length <= TRACE_SELECTOR ? selector : "";
+  }
+
+  function shownOnScreen(el) {
+    if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) { return false; }
+    if (typeof window.getComputedStyle !== "function") { return true; }
+    var own = window.getComputedStyle(el);
+    if (own.visibility === "hidden" || own.visibility === "collapse") { return false; }
+    for (var node = el; node && node.nodeType === 1; node = node.parentElement) {
+      var style = window.getComputedStyle(node);
+      if (style.display === "none" || parseFloat(style.opacity) === 0) { return false; }
+    }
+    return true;
+  }
+
+  function numberSeparators() {
+    var found = ",.";
+    try {
+      new Intl.NumberFormat().formatToParts(12345.6).forEach(function (part) {
+        if (part.type === "group") { found = part.value + found.charAt(1); }
+        if (part.type === "decimal") { found = found.charAt(0) + part.value; }
+      });
+    } catch (err) { return ",."; }
+    return found;
+  }
+
+  function nearAttr(el, root, name) {
+    var holder = typeof el.closest === "function" ? el.closest("[" + name + "]") : null;
+    if (!holder || !(holder === root || (typeof root.contains === "function" && root.contains(holder)))) { return null; }
+    return { el: holder, value: holder.getAttribute(name) };
+  }
+
+  function typedKey(found) {
+    if (!found) { return null; }
+    var type = found.el.getAttribute("data-agnes-key-type");
+    var text = String(found.value);
+    if (type === "number" && text.trim() !== "" && isFinite(Number(text))) { return Number(text); }
+    if (type === "boolean" && (text === "true" || text === "false")) { return text === "true"; }
+    return text.slice(0, 200);
+  }
+
+  function shownText(el) {
+    var text = typeof el.innerText === "string" ? el.innerText : el.textContent;
+    return String(text || "").replace(/\s+/g, " ").trim().slice(0, TRACE_TEXT);
+  }
+
+  function traceRow(found) {
+    return found && /^[0-9]{1,7}$/.test(String(found.value)) ? Number(found.value) : null;
+  }
+
+  function traceEntry(el) {
+    var root = typeof el.closest === "function" ? el.closest("[data-agnes-query],[data-agnes-dataset]") : null;
+    if (!root) { return null; }
+    var dataset = root.getAttribute("data-agnes-dataset");
+    var query = String((dataset !== null ? dataset : root.getAttribute("data-agnes-query")) || "").trim().slice(0, 64);
+    var field = boundName(el.getAttribute("data-agnes-column"));
+    if (!query || !field) { return null; }
+    var keyField = nearAttr(el, root, "data-agnes-key-field");
+    var format = nearAttr(el, root, "data-agnes-format");
+    var source = nearAttr(el, root, "data-agnes-source");
+    var result = nearAttr(el, root, "data-agnes-result");
+    var sourceName = dataset !== null ? "static" : source && source.value === "component" ? "component" : "author";
+    return {
+      selector: selectorOf(el),
+      query: query,
+      result: sourceName !== "static" && result && TRACE_RESULT.test(result.value) ? result.value : null,
+      key_field: keyField ? boundName(keyField.value) || null : null,
+      key: typedKey(nearAttr(el, root, "data-agnes-key")),
+      field: field,
+      format: format && TRACE_FORMATS[format.value] === true ? format.value : null,
+      text: shownText(el),
+      source: sourceName,
+      separators: numberSeparators(),
+      row: traceRow(nearAttr(el, root, "data-agnes-row"))
+    };
+  }
+
+  function traceElements(options) {
+    var limit = Math.floor(Number(options.max_elements));
+    limit = limit > 0 ? Math.min(limit, TRACE_MAX_ELEMENTS) : TRACE_DEFAULT_ELEMENTS;
+    if (options.element) {
+      var single = options.element.nodeType === 1 ? traceEntry(options.element) : null;
+      return { generation: requestLog.generation, scope_found: !!single, elements: single ? [single] : [], hidden: 0, untraced: 0, total: single ? 1 : 0, truncated: false };
+    }
+    var scopes = [document];
+    if (typeof options.selector === "string" && options.selector) {
+      var found = [];
+      try { found = Array.prototype.slice.call(document.querySelectorAll(options.selector)); } catch (err) { found = []; }
+      scopes = found.filter(function (s) {
+        return !found.some(function (other) { return other !== s && typeof other.contains === "function" && other.contains(s); });
+      });
+      if (!scopes.length) { return { generation: requestLog.generation, scope_found: false, elements: [], hidden: 0, untraced: 0, total: 0, truncated: false }; }
+    }
+    var within = function (selector) {
+      var out = [];
+      scopes.forEach(function (scope) {
+        if (scope !== document && typeof scope.matches === "function" && scope.matches(selector)) { out.push(scope); }
+        Array.prototype.slice.call(scope.querySelectorAll(selector)).forEach(function (el) { out.push(el); });
+      });
+      return out;
+    };
+    var cells = within("[data-agnes-column]");
+    var elements = [];
+    var hidden = 0;
+    var total = 0;
+    cells.forEach(function (el) {
+      var entry = traceEntry(el);
+      if (!entry) { return; }
+      if (!shownOnScreen(el)) { hidden += 1; return; }
+      total += 1;
+      if (elements.length < limit) { elements.push(entry); }
+    });
+    var untraced = 0;
+    within("[data-agnes-query]").forEach(function (el) {
+      if (!el.querySelector("[data-agnes-column]") && !el.hasAttribute("data-agnes-column") && shownOnScreen(el)) { untraced += 1; }
+    });
+    return {
+      generation: requestLog.generation,
+      scope_found: true,
+      elements: elements,
+      hidden: hidden,
+      untraced: untraced,
+      total: total,
+      truncated: total > elements.length
+    };
+  }
 
   function openRequests() {
     var open = 0;
@@ -1362,7 +1527,7 @@
           }
           cache[name] = body;
           fetchedAt[name] = at || Date.now();
-          return body;
+          return copyBody(body);
         });
     },
 
@@ -1379,7 +1544,7 @@
       }).then(function (result) {
         var late = refusedSince(epoch);
         if (late) { throw late; }
-        return result;
+        return copyBody(result);
       });
     },
 
@@ -1396,7 +1561,7 @@
           forgetSeed(name);
           return Agnes.data(name).then(function (fresh) { return (fresh && fresh.verification) || null; });
         }
-        return current;
+        return copyBody(current);
       });
     },
 
@@ -1583,19 +1748,33 @@
        as the reader, from the name. Bounded like the messages that carry
        them (64 / 200 characters); a blank name clears the binding. Returns
        `el` so it chains with `document.getElementById(...)`. */
-    bind: function (el, name, key) {
+    bind: function (el, name, key, opts) {
       if (!el || typeof el.setAttribute !== "function") { return el; }
       var query = name === undefined || name === null ? "" : String(name).trim().slice(0, 64);
       if (query) { el.setAttribute("data-agnes-query", query); } else { el.removeAttribute("data-agnes-query"); }
       /* The key is the ROW the element shows: binding without one means
          "no row" — a stale key from an earlier bind must not survive a
          rebind to another query. */
-      if (key !== undefined && key !== null && String(key).trim()) {
+      if (typeof key === "string") {
+        el.setAttribute("data-agnes-key", key.slice(0, 200));
+      } else if (key !== undefined && key !== null && String(key).trim()) {
         el.setAttribute("data-agnes-key", String(key).trim().slice(0, 200));
       } else {
         el.removeAttribute("data-agnes-key");
       }
+      var keyType = query && (typeof key === "number" && isFinite(key) || typeof key === "boolean") ? typeof key : "";
+      var options = query && opts && typeof opts === "object" ? opts : {};
+      markAttr(el, "data-agnes-key-type", keyType);
+      markAttr(el, "data-agnes-column", boundName(options.field));
+      markAttr(el, "data-agnes-key-field", boundName(options.key_field));
+      markAttr(el, "data-agnes-format", TRACE_FORMATS[options.format] === true ? options.format : "");
+      markAttr(el, "data-agnes-result", typeof options.result === "string" && TRACE_RESULT.test(options.result) ? options.result : "");
+      el.removeAttribute("data-agnes-source");
       return el;
+    },
+
+    trace: function (options) {
+      return traceElements(options || {});
     },
 
     formResponses: function () { return formResponses; },
