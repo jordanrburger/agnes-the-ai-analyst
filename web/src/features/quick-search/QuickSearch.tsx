@@ -39,5 +39,6 @@ export const QuickSearch = () => {
     }
   }, [])
 
+  if (round === 0) return null
   return <QuickSearchDialog key={round} open={open} onClose={() => setOpen(false)} />
 }
