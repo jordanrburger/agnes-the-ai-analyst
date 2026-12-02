@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.auth.jwt import create_access_token
+from src.brain_score.types import Checks, DerivedChecks
 from src.repositories import brain_score_repo, metric_repo, user_group_members_repo, user_groups_repo, users_repo
 
 pytestmark = pytest.mark.pg
@@ -31,7 +32,9 @@ def _seed() -> dict:
     return s
 
 
-def test_admin_without_view_as_rights_sees_no_content_and_cannot_add_that_persona(seeded_app_both, super_admin_on):
+def test_admin_without_view_as_rights_sees_no_content_and_cannot_add_that_persona(
+    seeded_app_both, super_admin_on, monkeypatch
+):
     _pg_only(seeded_app_both)
     users_repo().create(id=ROOT_ID, email=ROOT_EMAIL, name="Root")
     user_group_members_repo().add_member(ROOT_ID, user_groups_repo().get_by_name("Admin")["id"], source="system_seed")
@@ -71,6 +74,13 @@ def test_admin_without_view_as_rights_sees_no_content_and_cannot_add_that_person
     body = {"question": question["question"], "persona_ids": [mine["id"]], "per_persona": {mine["id"]: "1 CZK"}}
     stale = c.patch(path, json={**body, "repeats": 2}, headers=root)
     assert {e["persona_id"] for e in stale.json()["expectations"]} == {persona["id"], mine["id"]}, stale.text
+    rederived = Checks(outcome="answer", kind="claim", values=[], known_wrong=[], forbidden=[], statements=["x"])
+    monkeypatch.setattr(
+        "src.brain_score.service.derive_checks", lambda q, t: DerivedChecks(checks=rederived, summary=f"{q}|{t}")
+    )
+    reworded = c.patch(path, json={**body, "question": "Salaries of my reports in 2027?"}, headers=root)
+    omitted = next(e for e in reworded.json()["expectations"] if e["persona_id"] == persona["id"])
+    assert omitted["checks_summary"] == "Salaries of my reports in 2027?|386,500 CZK a month", reworded.text
     dropped = c.patch(path, json={**body, "remove_persona_ids": [persona["id"]]}, headers=root)
     assert [e["persona_id"] for e in dropped.json()["expectations"]] == [mine["id"]], dropped.text
 
