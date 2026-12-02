@@ -13,6 +13,8 @@ from typing import Any
 
 from src.repository_errors import RequiresPostgresBackend
 
+PERMANENT_DELETE_KILL_REASON = "user_delete"
+
 logger = logging.getLogger(__name__)
 
 CHAT_TRANSCRIPT_PREFIX = "chat-"

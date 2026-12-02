@@ -249,11 +249,9 @@ def _fold(parent_turn_id: str, child_session_id: str) -> None:
 
 
 async def fold_child(parent_turn_id: str | None, child_session_id: str) -> None:
-    from src.sharepoint_access.scope import sp_enforced_now
-
     if not _postgres():
         return
-    enforced = await asyncio.to_thread(sp_enforced_now)
+    enforced = await asyncio.to_thread(dependencies.protected_documents_enabled)
     try:
         if not parent_turn_id:
             raise turn_marks.TurnMarksUnavailable(child_session_id)

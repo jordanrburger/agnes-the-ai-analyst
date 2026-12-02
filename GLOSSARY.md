@@ -153,6 +153,10 @@ Ontology is stored as a semantic model.
 The shared definition of which Entity Types and Relationship Types exist, and which Attributes and evidence each is expected to have. Claim Extraction may not go beyond it: information that fits no type or Attribute is dropped, and the Ontology changes only by a human decision.
 _Avoid_: Schema (only as loose shorthand), taxonomy
 
+**Ontology Map**:
+The saved Ontology read when a question is asked: the other names of an Entity Type are added to the search, the search answer lists the terms used, and the workspace prompt names the vocabulary. Nothing is stored per passage, so changing the Ontology costs no re-embedding and no re-read of a document.
+_Avoid_: Ontology index, ontology layer
+
 **Entity Type**:
 A kind of Entity the Ontology defines, such as Company or Person. Every Node has exactly one.
 _Avoid_: Node type, fact type, class
@@ -160,6 +164,18 @@ _Avoid_: Node type, fact type, class
 **Relationship Type**:
 A kind of Relationship the Ontology defines, naming which Entity Types it connects. Every Edge has exactly one.
 _Avoid_: Edge type, relation type, predicate
+
+**Convention**:
+A rule written in an ontology file that applies to the whole Ontology, such as how to name things. The builder's import report names an imported file's `conventions` key, and publishing from the builder leaves the rules out.
+_Avoid_: Global rule, policy
+
+**Proposal**:
+The draft of Entity Types and Relationship Types the model writes into an empty ontology draft from a sample of Documents, each with an example Quote when one was found word for word in the sample. Nothing is live until an admin publishes the draft.
+_Avoid_: Suggestion, auto-ontology
+
+**Publish (ontology)**:
+Saving an ontology draft as the live Ontology. New and changed Documents use it; Documents already read change through a Re-read, except one Claim Extraction found nothing in, which the next normal pass reads again; the Ontology Map reads it at once.
+_Avoid_: Save to semantic layer, apply, activate
 
 **Ontology Curation** _(not built yet)_:
 Deciding changes to the Ontology based on what the Knowledge Graph holds, and consolidating Attribute Conflicts.
@@ -336,6 +352,13 @@ _Avoid_: Data source (that means a table source), source
 The part of a Connection, a drive or a folder, whose Documents Document Intake brings into exactly one Collection. One Collection can be fed by several Scopes, from one Connection or several.
 _Avoid_: Source scope, mapping
 
+**Reviewed Evidence Manifest**:
+An approved inventory of source text positions for complete records in specific Document revisions. It binds the reviewed records to one Connection and Collection. Agnes uses those positions to recover values and cite their original lines when computing exact answers.
+It can publish table and column names that people with Collection access can use to ask for exact answers.
+
+**Approved Calculation**:
+A named list, total or join published in a Reviewed Evidence Manifest. Its scope and rules come from the approved definition. The person opening the private result supplies their own Document access.
+
 **Token scope**:
 A limit on one Service account's token, such as `read:data`, so the token reaches only the routes its token scopes name, and never more than the account's own grants. An admin puts `read:data` on a token they mint; Agnes puts the App's own scope and the account's Job rights on the token of a Job run, and `write:sharepoint-sites:<connection-id>` on the token it mints for a Site registrar.
 _Avoid_: Permission, role, token role, grant
@@ -503,6 +526,10 @@ _Avoid_: freeze, final (a final artifact refuses every change)
 **Data approval**:
 An admin's decision that one named person may see the live data of one Artifact although its Service account may not serve them. It covers the tables and views the Artifact read when it was decided, counts only in that person's own browser, lasts as long as the share (or until its end date) and ends when the Artifact reads another table or its account, data mode or owner changes. A person who needs one and has none is left out of the sharing that would add them, or reads the document without the numbers. A group, Everyone or a public link the account may not serve is refused instead.
 _Avoid_: Data access, data permission, exception
+
+**Prepared numbers**:
+A report's query results for one reader of a per-reader Artifact (data mode viewer), kept encrypted for at most 72 hours and computed again each working-day morning with that reader's own sign-in, only after the reader switched on *Keep my numbers ready* in their own browser. Only that reader's browser session receives them; no colleague, author, admin or agent does. One morning run for one reader and report is a *preparation*. Not a snapshot, which every reader of a shared report sees.
+_Avoid_: cache, warm-up, precomputed data, snapshot
 
 **Static dataset**:
 A named JSON table stored as a Part of a Composed artifact version and embedded in its page, which charts and the page script read with `Agnes.dataset(name)`. Every reader of the artifact can read it, like its text. Not live data: it changes only with a new version.
@@ -830,22 +857,26 @@ _Avoid_: Subscribe, bookmark
 
 **App alert**:
 A message to the owner of a hosted app, and only the owner, that a production deploy succeeded or failed or that the app errored. The owner chooses per app which events alert and where they go: the Agnes bell, their own Telegram chat, Slack channels, signed webhooks. The same app error alerts once per cooldown. Not a Watch, which is a reader's subscription to an Artifact's changes.
-_Avoid_: App notification, deploy notification
+_Avoid_: Deploy notification, app error message
 
-**App signal**:
-Something a hosted app reports as needing a person, such as an open finding or a rule that fired. The app lists its kinds of signal and publishes the ones open right now; each shows as one item in the Inbox and under Needs you on Home until the app stops reporting it. A person chooses which kinds they see, and the app's owner sees every kind until they choose. Not an App alert (a deploy or error message to the owner) and not a Memory Signal.
-_Avoid_: App notification, finding (alone), Signal (alone)
+**App notification**:
+A message an app sends on its own to the Inbox of its owner or of the admins, through the app's own token or a job it runs. It names what happened and where to look, opens the app, and is either information (under Updates) or something a person has to act on (under Needs you). The same key updates the same item and the app can close it. Not an App alert, which Agnes sends about a deploy or an error.
+_Avoid_: Signal, alert (alone), app message
 
 **Watch channel**:
 A person's saved place where changes to the Artifacts they watch go: their agent, which reads the change and tells them in Agnes, Telegram, Slack or Google Chat, or a URL of theirs that gets a signed POST. It lives on their watches page and is reused across Artifacts. One of them can be their default, which a Watch without a named channel uses; only "Make default" changes it, and their first channel gets it. Not an owner's artifact change webhook, which belongs to one Artifact.
 _Avoid_: Channel (on its own), delivery target
 
 **Personal agent**:
-The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance gives everyone a Chief of Staff, it is that Chief of Staff. It is provisioned when they first follow something (or, with the Chief of Staff, when they sign in) and can never be shared or deleted by them. An admin may offer it to members of some groups only. Not the person's default agent, and not a Watch, which only delivers.
+The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance gives everyone a Chief of Staff, it is that Chief of Staff, which is the person's Default agent. It is provisioned when they first follow something (or, with the Chief of Staff, when they sign in) and can never be shared or deleted by them. An admin may offer it to members of some groups only. Not a Watch, which only delivers.
 _Avoid_: Assistant, bot, notifier
 
 **Chief of Staff**:
-A person's Personal agent where the instance gives one to everyone: it works for that person with their own context, connections and memory, reads an About section the person writes at the start of every conversation, cannot be deleted by them, answers `agnes ask` and `agnes chat` without an agent name, and is where they land after signing in. It keeps the Personal agent's artifact work. Not an agent someone builds or shares, and not the default agent of the plain chat.
+The role a person's Default agent plays where the instance gives everyone one (the `chief_of_staff` switch): it works for that person with their own context, connections and memory, reads an About section the person writes at the start of every conversation, keeps their schedules, artifact updates and digest in one pinned home conversation, answers `agnes ask` and `agnes chat` without an agent name, and is where they land after signing in. It is shown under the product brand ("Agnes"); "Chief of Staff" names the role, not a second assistant. A separate Chief of Staff or artifact agent a person had before is merged into their Default agent once and retired. Not an agent someone builds or shares.
+
+**Default agent**:
+The one agent every person has from their first sign-in, shown under the product brand ("Agnes"): every chat that names no agent runs as it, it uses the person's own memory notebook and authority, and it cannot be deleted, shared or renamed. Where the instance turns on the Chief of Staff, the Default agent is the person's Chief of Staff. It is not listed among Agents, which are the person's AI colleagues.
+_Avoid_: Agnes (as a second assistant beside the Chief of Staff), the plain chat agent
 _Avoid_: Executive assistant, CoS (in text people read)
 
 **Wake**:
@@ -919,6 +950,10 @@ _Avoid_: Clean-up tool, audit, bulk delete, duplicate finder
 **Semantic search**:
 Artifact search that ranks by meaning: the current version of each Artifact and of each of its Pages is split into **sections** at its headings, an embedding model the admin connected compares them with the query, and the result is merged with word matching and optionally re-ranked by a second model. Each result may name its **best section**, the heading of the part that matched best and, when that part is on a Page, the Page. When the model cannot answer in time the search is **degraded**: it answers with word matching only. Only Artifacts the person can open are compared.
 _Avoid_: Vector search, AI search, smart search
+
+**Keboola GPU**:
+The choice of search model that uses a model service from Keboola for Semantic search and Collections. Whoever runs the server switches it on and writes its addresses and models into the instance configuration; choosing it copies them into the search settings, and the admin adds only the access key. Text of documents and artifacts is sent to the service. Not a built-in model, which runs inside the instance.
+_Avoid_: Hosted model, GPU model, managed embeddings
 
 **Access end date**:
 The moment one way into an Artifact stops granting access: its public link, the Everyone audience, one Group or one person it is shared with. After it the Artifact opens for nobody through that way alone, while any other way (another Group, a direct share, Everyone, the public link) and the owner are unaffected. The share stays listed as ended until its owner removes it or sets a new date. Shown as **Access ends**, and **Ended on** once past. Not the Artifact's Valid until date, which says how long its content stays valid, and not an expiry that removes the share.
@@ -1127,8 +1162,12 @@ The Space where one Brain reads company memory as Brain Pages: **Brain · Compan
 _Avoid_: Brain (the rail destination), knowledge base, wiki, Area
 
 **Brain Page**:
-One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment.
+One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Under Brain autopilot it can end with a short part for definitions of its subject that nobody has settled yet, which are not facts. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment.
 _Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brain)
+
+**What the Brain learned**:
+The page in the Brain Space (`/brain/learned`, behind the `brain_learned_page` switch) that tells what changed in company memory this week and why, read from recorded events rather than from page text. It shows the open contradictions (a Disputed Memory Item with an open decision request), most people first, and for admins **Improvements**: Open Knowledge Questions asked by several people, those asked once, and missing data (open source gaps). Each change in its feed is one kind: **Learned** (a new Memory Item), **Corrected** (its statement changed), **Removed** (retired), **Contradiction settled** or, for admins only, **Refused** (an Improvement Proposal that Agnes or a person rejected). **Undo** retires the Memory Item and is offered only to people who may retire it.
+_Avoid_: Changelog, activity log, history (alone), audit log
 
 **Source Note**:
 The small marker in the margin of a Brain Page next to a sentence. Clicking it opens a card with who said it and when; the words themselves show only to Domain Owners of the item's domain and admins, and the link to the conversation only to people who may open it.
@@ -1213,6 +1252,7 @@ _Avoid_: Queue size, backlog (alone), pending count
 
 **Source Gap**:
 Something a conversation showed to be wrong in the data Agnes has, or wrong or missing in what is written down about it. It is either a fix to make, something someone must correct in the data or the documents, which goes to the owner of what it names when there is one and to the admins otherwise and never becomes memory; or knowledge, a rule a later answer must follow, which an admin may promote into a memory proposal.
+Under Brain autopilot a Source Gap is one brief per subject: a table, a table to build from data Agnes has, or an access setup. Later remarks about the same subject join it and the brief is rewritten, so a subject has one open gap. An undecided definition and a detail of one conversation never become a Source Gap; data Agnes does not have is a Data Request.
 _Avoid_: Data gap, documentation bug, knowledge gap, Data Request (the data is not in Agnes)
 
 **Can't-Answer Report**:
@@ -2008,6 +2048,14 @@ _Avoid_: dry run, preview, import job, snapshot
 One part of the company a person belongs to, named as the Directory's source names it (a team, a department, a division), with the units above it as its path. A person has one unit; the Activity center groups people by it when an admin chooses the directory as the source of teams.
 _Avoid_: Team (ambiguous with a Chat Channel's members), group (the access concept), org unit, tribe, squad
 
+**Account merge**:
+An admin folding a duplicate account of one person into the original, so the person has one account with all their chats, files, tokens and access. The report of a dry run shows what moves first. It cannot be undone, and it stops the person's running conversations (the conversations are kept).
+_Avoid_: Account linking, deduplication, account consolidation
+
+**Merged account**:
+The duplicate account left after an Account merge. It owns nothing, stays deactivated for good and cannot be reactivated; the original account carries everything.
+_Avoid_: Linked account, old account, deleted account
+
 **Reporting Lines**:
 Who reports to whom across the company, read from each person's manager in the Directory and drawn as one tree from the top down, with each agent under the person accountable for it. Nobody reports to an agent. The People tab that draws them is named **Org chart**: the drawing is the org chart, what it shows is Reporting Lines.
 _Avoid_: hierarchy, chain of command; org chart for the relationships themselves
@@ -2045,7 +2093,7 @@ What People shows from a person's Absences: a small Away mark on their card in t
 _Avoid_: out of office, OOO, unavailable, on leave, Absent
 
 **Highlight**:
-The People Display choice, under **Light up**, that lights up the cards on the Org chart, or keeps the rows on the List, that answer one question: Leads, Agents, Groups, Agent questions, Coverage gaps, Away or, for an admin with admin rights active, Needs fixing. One switch each and at most one on; with none on there is no highlight. It marks and filters; it grants nothing. **Who** above it in Display picks whose cards or rows are shown (the whole company, the reader's unit or a unit they pick).
+The People Display choice, under **Light up**, that lights up the cards on the Org chart, or keeps the rows on the List, that answer one question: Leads, Agents, Groups, Agent questions, Coverage gaps, Away or, for an admin with admin rights active, Needs fixing. One switch each, and any number can be on at once: a card or row matching any lit one lights up once, labelled with the ones it matches; with none on there is no highlight. It marks and filters; it grants nothing. **Who** above it in Display picks whose cards or rows are shown (the whole company, the reader's unit or a unit they pick).
 _Avoid_: view, lens, filter (for the Highlight itself)
 
 **People**:
@@ -2305,7 +2353,7 @@ A person's one lasting conversation with one agent, kept with its full history a
 _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), main chat, agent chat, session (a session is one chat's runtime, an Agent Conversation outlives many), topic (what a conversation is about)
 
 **Agent Topic**:
-One of several lasting conversations a person keeps with one agent next to their Agent Conversation, each with its own title, history and unread mark, for one matter such as a client or a project. The person opens it, or the agent opens it when it meets a new matter; it is private to that person. The interface lists a person's topics as "Your topics". When the matter is resolved the person marks it done (the API says closed): hidden from the list, history kept, reopenable, and the agent never posts into it. Exists only where agent topics are turned on.
+One of several lasting conversations a person keeps with one agent next to their Agent Conversation, each with its own title, history and unread mark, for one matter such as a client or a project. The person opens it, or the agent opens it when it meets a new matter; it is private to that person. The interface lists a person's topics as "Your topics". A person can start one from any finished answer with Continue from here (new topic), which copies the conversation up to that answer into it; never call this a fork or a branch. A topic started without a title is called New topic until its first answer names it. When the matter is resolved the person marks it done (the API says closed): hidden from the list, history kept, reopenable, and the agent never posts into it. A person can also delete a topic for good, unless an agent task delivers into it. Exists only where agent topics are turned on.
 _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), subject, case, folder, session (a session is one chat's runtime), topic on its own (what a conversation is about, and a session-analysis cluster)
 
 **Background Run**:
@@ -2319,6 +2367,10 @@ _Avoid_: Steering (the internal transport name), replacement run, follow-up
 **Agent Panel**:
 The side panel that shows one agent: its role and description, what it can reach and who owns it, and for its owner links on to the agent builder and their team channels with it. It opens from the agent's name in a conversation and from an agent's card on the agents page, with or without a conversation, and what it shows depends on who is looking: the owner, someone the agent is shared with, or an admin inspecting it. Someone who only belongs to a Chat Channel with the agent gets no panel. Exists only where the agent panel is turned on.
 _Avoid_: Agent details, agent drawer, agent profile (that is the agent's definition the owner edits in the builder), inspector
+
+**New Agent**:
+The name an agent made with + carries until its owner tells it its job; the agent then names itself after the job. A New Agent nobody wrote to is removed after a day.
+_Avoid_: Untitled agent, draft agent
 
 **Agent look**:
 The small bot that stands for one named agent wherever it appears: a body colour and shape that tell agents apart. Agnes chooses it from the agent's purpose and keeps it distinct from the owner's other agents; the owner can choose it by hand or let Agnes choose again. Not the agent's name or its Agent Panel.

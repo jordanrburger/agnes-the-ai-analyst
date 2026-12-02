@@ -695,6 +695,68 @@ html.agnes-presenting .pubstatus-badge {
     resize();
   }
 
+  var preparedBar = null;
+  var preparedShownKey = null;
+
+  function preparedLine(freshness) {
+    var flag = freshness && freshness.prepared;
+    if (!flag || !flag.available || freshness.mode !== "viewer") { return null; }
+    if (flag.consent && flag.state === "needs_reconsent") {
+      return { text: "This report changed. Keep your numbers ready?", link: "Keep my numbers ready" };
+    }
+    if (flag.consent && freshness.prepared_at) {
+      return { when: freshness.prepared_at, stop: true };
+    }
+    if (flag.consent && flag.state === "paused_signin") {
+      return { text: "Reconnect your sign-in to keep your numbers ready." };
+    }
+    if (flag.consent && flag.state === "paused_capacity") {
+      return { text: "Not prepared today: capacity." };
+    }
+    var offerAfter = Number(flag.offer_after_s) || 10;
+    if (!flag.consent && typeof freshness.last_refresh_s === "number" && freshness.last_refresh_s > offerAfter) {
+      return { text: "These numbers took " + freshness.last_refresh_s + " s. Keep them ready?", link: "Keep my numbers ready" };
+    }
+    return null;
+  }
+
+  function renderPrepared(freshness) {
+    var line = preparedLine(freshness);
+    var key = JSON.stringify(line);
+    if (key === preparedShownKey) { return; }
+    preparedShownKey = key;
+    if (!line) {
+      if (preparedBar) { preparedBar.parentNode.removeChild(preparedBar); preparedBar = null; resize(); }
+      return;
+    }
+    if (!preparedBar) {
+      preparedBar = el("div", "pubstatus-bar pubstatus-bar--valid");
+      preparedBar.setAttribute("role", "status");
+      stack.insertBefore(preparedBar, collapsibleGroup);
+    }
+    preparedBar.textContent = "";
+    if (line.when) {
+      preparedBar.appendChild(el("span", null, "Prepared for you "));
+      preparedBar.appendChild(whenElement(line.when));
+      preparedBar.appendChild(el("span", null, " · only you can see this "));
+      var stop = el("a", null, "Stop keeping my numbers ready");
+      stop.href = freshness.consent_url;
+      stop.target = "_blank";
+      stop.rel = "noopener";
+      preparedBar.appendChild(stop);
+    } else {
+      preparedBar.appendChild(el("span", null, line.text + " "));
+      if (line.link && freshness.consent_url) {
+        var link = el("a", null, line.link);
+        link.href = freshness.consent_url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        preparedBar.appendChild(link);
+      }
+    }
+    resize();
+  }
+
   var progressBar = null;
   var progressPhase = null;
 
@@ -792,6 +854,7 @@ html.agnes-presenting .pubstatus-badge {
         var held = freshness && freshness.held;
         renderHeld(held ? held.state : null, held ? held.message : null);
         renderFetchNotice(freshness);
+        renderPrepared(freshness);
       });
       return;
     }
@@ -801,7 +864,10 @@ html.agnes-presenting .pubstatus-badge {
   pollForAgnes(0);
 
   document.addEventListener("agnes:data-refreshing", function () {
-    if (window.Agnes && typeof window.Agnes.freshness === "function") { renderFetchNotice(window.Agnes.freshness()); }
+    if (window.Agnes && typeof window.Agnes.freshness === "function") {
+      renderFetchNotice(window.Agnes.freshness());
+      renderPrepared(window.Agnes.freshness());
+    }
   });
 
   // --- the corner badge, presentation mode's collapsed form ---

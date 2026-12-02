@@ -35,6 +35,9 @@ ORIGINS: frozenset[str] = frozenset(
     }
 )
 REFUSED_ORIGINS: frozenset[str] = ORIGINS - ALLOWED_ORIGINS
+UNATTENDED_ORIGINS: frozenset[str] = frozenset(
+    {"schedule", "webhook", "artifact_watch", "agent_pat", "service", AGENT_EXCHANGE_ORIGIN, UNKNOWN_AGENT_API}
+)
 LEGACY_SURFACE_ORIGINS: dict[str, str] = {
     "web": "session",
     "slack_dm": "slack_dm",

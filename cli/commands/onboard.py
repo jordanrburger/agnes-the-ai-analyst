@@ -1147,6 +1147,15 @@ def onboard(
     ),
 ) -> None:
     """Install and verify this analyst workspace end to end. Safe to re-run."""
+    from cli.chat_sandbox import SETUP_REASON, stop_in_chat_sandbox
+
+    stop_in_chat_sandbox(
+        "onboard",
+        SETUP_REASON,
+        json_report={"schema_version": SCHEMA_VERSION, "overall": "skipped", "steps": [], "connectors": []}
+        if as_json
+        else None,
+    )
     # This command runs `agnes init` / `agnes update` internally, and the
     # latter holds the single-instance update lock. Without the guard the root
     # callback could spawn a background `agnes update` that takes the lock

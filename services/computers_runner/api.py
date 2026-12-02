@@ -213,6 +213,11 @@ async def _up(incus: Incus, name: str, spec: ComputerSpec) -> dict:
                 await incus.ensure_profile(PROFILE)
                 await incus.launch(name, spec.image, rendered["config"], rendered["devices"], spec.kind == "vm")
             elif meta.get("status") != "Running":
+                mounted = meta.get("devices") or {}
+                wanted = {key: dev for key, dev in rendered["devices"].items() if key.startswith("share")}
+                if wanted != {key: dev for key, dev in mounted.items() if key.startswith("share")}:
+                    kept = {key: dev for key, dev in mounted.items() if not key.startswith("share")}
+                    await incus.set_devices(name, meta, {**kept, **wanted})
                 await incus.start(name)
         except IncusError:
             current = await incus.get(name)

@@ -159,7 +159,15 @@ def test_query_over_ten_words_is_422(env):
 @pytest.mark.parametrize(
     ("wallet_on", "status", "body"),
     [
-        (True, 503, {"error": "discovery_unavailable", "detail": "catalog not synced yet"}),
+        (
+            True,
+            503,
+            {
+                "error": "discovery_unavailable",
+                "detail": "catalog not synced yet",
+                "request_id": "wallet-discovery",
+            },
+        ),
         (False, 404, {"error": "wallet_disabled", "detail": "the wallet is switched off on this instance"}),
     ],
 )
@@ -167,8 +175,9 @@ def test_unsynced_catalog_refusal(env, pg_engine, monkeypatch, wallet_on, status
     monkeypatch.setattr("app.switches.switch_value", lambda name: name == "wallet" and wallet_on)
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM x402_catalog_sync"))
-    r = env["client"].get("/api/v1/wallet/services", headers=env["admin"])
+    r = env["client"].get("/api/v1/wallet/services", headers={**env["admin"], "x-request-id": "wallet-discovery"})
     assert r.status_code == status
+    assert r.headers["x-request-id"] == "wallet-discovery"
     assert r.json() == body
 
 

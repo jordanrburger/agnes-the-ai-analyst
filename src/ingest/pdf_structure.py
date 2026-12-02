@@ -156,10 +156,20 @@ class DocumentMarkdown(str):
 
     # No __slots__: a str subclass cannot declare a non-empty one.
     stats: dict[str, int]
+    pages: tuple[str, ...]
+    image_pages: frozenset[int]
 
-    def __new__(cls, text: str, stats: dict[str, int] | None = None) -> DocumentMarkdown:
+    def __new__(
+        cls,
+        text: str,
+        stats: dict[str, int] | None = None,
+        pages: tuple[str, ...] = (),
+        image_pages: frozenset[int] = frozenset(),
+    ) -> DocumentMarkdown:
         obj = super().__new__(cls, text)
         obj.stats = dict(stats) if stats else _empty_stats()
+        obj.pages = pages
+        obj.image_pages = image_pages
         return obj
 
 
@@ -820,6 +830,7 @@ def reconstruct_pdf(pdf_path: Path | str | bytes, max_pages: int | None = None) 
         body = _body_height(every_line) if document_wide else 0.0
 
         chunks: list[str] = []
+        image_pages: set[int] = set()
         for index in range(total):
             page = _safe_page(pdf, index)
             try:
@@ -842,8 +853,15 @@ def reconstruct_pdf(pdf_path: Path | str | bytes, max_pages: int | None = None) 
                     stats["degraded_pages"] += 1
                     chunks.append(_plain_text(page))
             finally:
-                _close(page)
+                try:
+                    if page is not None and chunks and not chunks[-1].strip():
+                        if next(page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE]), None) is not None:
+                            image_pages.add(index)
+                except (AttributeError, pdfium.PdfiumError):
+                    pass
+                finally:
+                    _close(page)
 
-        return DocumentMarkdown(PAGE_SEPARATOR.join(chunks), stats)
+        return DocumentMarkdown(PAGE_SEPARATOR.join(chunks), stats, tuple(chunks), frozenset(image_pages))
     finally:
         _close(pdf)

@@ -189,7 +189,7 @@ def _enable_upload_scan_ocr() -> None:
     (state / "instance.yaml").write_text("extraction:\n  scan_ocr:\n    enabled: true\n")
 
 
-def test_scanned_pdf_upload_is_transcribed_when_upload_scan_ocr_is_on(e2e_env, tmp_path, monkeypatch, no_docling):
+def test_scanned_pdf_upload_is_transcribed_when_scan_ocr_is_on(e2e_env, tmp_path, monkeypatch, no_docling):
     from src.ingest import scan_ocr
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_chunks_repo
@@ -698,8 +698,8 @@ def test_a_workbook_note_names_only_the_sheets_read_as_text(e2e_env, tmp_path, m
 
     real_open_xlsx = tabular.open_xlsx
 
-    def notes_fall_back_to_text(conn, path, *, sheet=None):
-        reader = real_open_xlsx(conn, path, sheet=sheet)
+    def notes_fall_back_to_text(conn, path, *, sheet=None, workbook=None):
+        reader = real_open_xlsx(conn, path, sheet=sheet, workbook=workbook)
         if sheet == "Notes":
             return XlsxReader(relation=reader.relation, columns_read_as_text=True)
         return reader

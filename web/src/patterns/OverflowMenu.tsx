@@ -38,7 +38,7 @@ export interface OverflowMenuProps {
   tooltip?: string
   items: OverflowMenuItem[]
   variant?: 'secondary' | 'invisible'
-  size?: 'icon' | 'icon-sm'
+  size?: 'icon' | 'icon-sm' | 'icon-xs'
   trigger?: ReactNode
   align?: 'start' | 'end'
   side?: 'bottom' | 'right'

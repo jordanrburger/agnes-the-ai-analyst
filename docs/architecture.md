@@ -2364,8 +2364,8 @@ adds a row when a `prod` deployment is recorded `succeeded` and its trigger is
 not `wake-redeploy` (a wake records its own deployment of the same code);
 resizes record no deployment and add nothing. A newer row supersedes the app's
 pending one. Every row has a deadline 15 minutes after it was queued. The
-`render-sweep` job also queues running, eligible apps with no row for their
-current deployment, no stored picture of the same `deployed_sha` and fewer than
+`render-sweep` job also queues running, eligible apps with no row waiting or
+running, no stored picture of the same `deployed_sha` and fewer than
 three tries already spent on that `deployed_sha`, within
 `render.previews.backfill_per_hour`; it takes the current succeeded `prod`
 deployment whatever its trigger, so an app that only ever woke up still gets a
@@ -2411,8 +2411,11 @@ have been opened. A usable picture (same checks as above, except that a `4xx` on
 never fails it, and, unless the first screen set the ready marker, no request to
 the app's own host answered with a `5xx`; the driver reports that as
 `own_host_server_error`, apart from its capped list of failed requests) is
-normalised to the same 1200x900 JPEG and stored in the data-app files object
-store at `data-app-screenshots/{app_id}/{deployment}-{lease}.jpg`, only when the
+normalised to the same 1200x900 JPEG and stored in the artifacts object store
+(the one artifact pictures use) at `data-app-screenshots/{app_id}/{deployment}-{lease}.jpg`,
+outside the `artifacts/` and `design-systems/` prefixes the artifact GC sweeps
+(a picture stored earlier in the data-app files store is still read from there,
+and deleting or replacing a picture removes it from both stores), only when the
 main document answered 2xx; one transaction then takes the app's advisory lock,
 a share lock on the app's row (so an owner, identity, trash or deployed-sha
 change either commits first and is seen, or waits for the store) and the row

@@ -905,6 +905,7 @@
 
 .agents-gallery__group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .agents-gallery__group-title {
@@ -2156,6 +2157,56 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   min-height: calc(2 * var(--list-row-inset) + var(--lh-13, 18px) + var(--lh-12, 16px));
 }
 
+@media (pointer: fine) {
+  :is(.agents-simple[data-compact], .agents-skeleton[data-compact])
+    .list-row:not([data-size='hero'])
+    .list-row__main {
+    min-height: 0;
+    padding-block: 6px;
+  }
+}
+
+:is(
+    .agents-simple[data-compact],
+    .agents-skeleton[data-compact],
+    .agents-skeleton__list[data-compact]
+  )
+  [data-skeleton-row]
+  .list-row__sub {
+  display: none;
+}
+
+:is(
+    .agents-simple[data-compact],
+    .agents-skeleton[data-compact],
+    .agents-skeleton__list[data-compact]
+  )
+  [data-skeleton-row]
+  .skeleton-shape[data-size='avatar'] {
+  width: 20px;
+  height: 20px;
+}
+
+@media (pointer: fine) {
+  .agents-simple .agents-topics .list-row:not([data-size='hero']) .list-row__main {
+    min-height: 24px;
+    padding-block: 3px;
+  }
+}
+
+.agents-simple .agents-topics .list-row .list-row__title {
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
+}
+
+.agents-simple
+  .agents-topics
+  .list-row:is([data-selected], [data-strong='true'], :hover)
+  .list-row__title {
+  color: var(--ds-text-primary);
+}
+
 .agents-simple .list-row:not([data-size='hero']) .list-row__end {
   min-width: var(--agents-mark-column);
   justify-content: center;
@@ -2203,6 +2254,26 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
     .list-row__action {
     opacity: 0;
     pointer-events: none;
+  }
+}
+
+@media (hover: hover) {
+  .agents-split__scroll.agents-simple
+    .list-row[data-action-reveal]:has(.agents-topic-toggle)
+    .list-row__action {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .agents-split__scroll.agents-simple
+    .list-row[data-action-reveal]:has(.agents-topic-toggle):not(
+      :hover,
+      :focus-within,
+      :has(.list-row__action [data-state='open'])
+    )
+    .list-row__action
+    > :not(.agents-topic-toggle) {
+    visibility: hidden;
   }
 }
 
@@ -2281,6 +2352,10 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
 
 :is(.agents-skeleton__head, .agents-conversation__veil) .chat-thread-header__title {
   flex: 1 1 100%;
+}
+
+.agents-skeleton[data-no-display] .agents-skeleton__display {
+  display: none;
 }
 
 .agents-skeleton[data-no-meta] .chat-thread-header__sub {

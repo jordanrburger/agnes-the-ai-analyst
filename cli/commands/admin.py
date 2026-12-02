@@ -2038,6 +2038,207 @@ def relink_identity(user_ref: str = typer.Argument(..., help="User id or email")
     )
 
 
+@admin_app.command("change-email", rich_help_panel=_SECTION_USERS)
+def change_email(
+    user_ref: str = typer.Argument(..., help="User id or current email"),
+    new_email: str = typer.Argument(..., help="The account's new email address"),
+    relink: bool = typer.Option(
+        False,
+        "--relink",
+        help="The identity provider created a new user for this person: also remove the account's linked SSO "
+        "identity, group-sync links and SharePoint membership snapshot, so the next sign-in links the new one.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would change and change nothing."),
+):
+    """Change an account's email and move everything keyed by the old address.
+
+    Chats, uploads, the chat workspace and the other records stored under the
+    email follow the account. Stops the person's running conversations first.
+    """
+    uid = _resolve_user_id(user_ref)
+    resp = api_post(
+        f"/api/users/{uid}/email",
+        json={"email": new_email, "relink": relink, "dry_run": dry_run},
+        timeout=300.0,
+    )
+    if resp.status_code != 200:
+        typer.echo(f"Failed: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    body = resp.json()
+    if body.get("replay"):
+        verb = "Would finish" if body["dry_run"] else "Finished"
+        typer.echo(
+            f"{verb} the file move of the earlier change {body['old_email']} -> {body['new_email']}; "
+            "the account already has the new address and no rows were rewritten"
+        )
+    else:
+        verb = "Would change" if body["dry_run"] else "Changed"
+        suffix = " (preview, nothing was changed)" if body["dry_run"] else ""
+        typer.echo(f"{verb} {body['old_email']} -> {body['new_email']}{suffix}")
+    for column, counts in sorted(body["rewritten"].items()):
+        if counts["before"] or counts["moved"] or counts["kept_conflict"] or counts.get("kept_invalid", 0):
+            typer.echo(
+                f"  {column}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}, "
+                f"invalid {counts.get('kept_invalid', 0)}"
+            )
+    if body["orphans_replaced"]:
+        typer.echo(f"  replaced {body['orphans_replaced']} orphaned row(s) already under the new address")
+    for column, count in sorted(body["orphans_adopted"].items()):
+        typer.echo(f"  {column}: adopted {count} row(s) already under the new address")
+    for path, outcome in sorted(body["files"].items()):
+        typer.echo(f"  file {path}: {outcome}")
+    if body["relinked"]:
+        typer.echo("  sign-in links removed; the next sign-in links the identity it asserts")
+    if body["linked_identity_warning"]:
+        typer.echo(
+            "Warning: this account has a linked SSO identity; its next SSO sign-in sets the email the "
+            "identity provider asserts.",
+            err=True,
+        )
+
+
+def _echo_merge_report(body: dict) -> None:
+    replay = bool(body.get("replay"))
+    if replay:
+        typer.echo(
+            f"{body['merged_id']} was already merged into {body['survivor_id']}; "
+            f"the account has {body['final_email']}. Counts below are from the original merge."
+        )
+    else:
+        verb = "Would merge" if body["dry_run"] else "Merged"
+        typer.echo(
+            f"{verb} {body['merged_id']} into {body['survivor_id']}; the account ends with {body['final_email']}"
+        )
+    origin = " (original merge)" if replay else ""
+    for column, counts in sorted(body["moved"].items()):
+        typer.echo(
+            f"  {column}{origin}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}, "
+            f"invalid {counts.get('kept_invalid', 0)}"
+        )
+    for table, outcome in sorted(body["identity_swaps"].items()):
+        typer.echo(f"  identity {table}: {outcome}")
+    for field, outcome in sorted(body["user_fields"].items()):
+        typer.echo(f"  field {field}: {outcome}")
+    for column, count in sorted(body["unhandled_json"].items()):
+        typer.echo(f"  unhandled mention in {column}: {'not scanned, took too long' if count < 0 else count}")
+    preview = body["dry_run"] and not replay
+    groups = {
+        key: value if isinstance(value, dict) else {"name": key, "privileged": bool(value)}
+        for key, value in (body.get("groups_brought") or {}).items()
+    }
+    for group_id, group in sorted(groups.items(), key=lambda item: item[1]["name"]):
+        typer.echo(
+            f"  group the duplicate {'would bring' if preview else 'brought'}{origin}: {group['name']} ({group_id})"
+            f"{' (privileged)' if group['privileged'] else ''}"
+        )
+    for group_id, name in sorted((body.get("owned_groups_brought") or {}).items(), key=lambda item: item[1]):
+        typer.echo(
+            f"  owned group the original {'would take over' if preview else 'took over'}{origin}: {name} ({group_id})"
+        )
+    for access in body.get("access_kept") or []:
+        typer.echo(
+            f"  access of the already deactivated duplicate, {'would stay' if preview else 'kept'} on it{origin}: "
+            f"{access}"
+        )
+    if body.get("oauth_tokens_revoked"):
+        typer.echo(
+            f"  MCP access tokens issued before the duplicate's sessions were last revoked: "
+            f"{'would revoke' if preview else 'revoked'}{origin} {body['oauth_tokens_revoked']}"
+        )
+    for table, count in sorted((body.get("deactivated_credentials_revoked") or {}).items()):
+        typer.echo(
+            f"  {table} of the already deactivated duplicate: {'would end' if preview else 'ended'}{origin} {count}"
+        )
+    if body.get("phone_numbers_released"):
+        typer.echo(
+            f"  {'would release' if preview else 'released'}{origin} {body['phone_numbers_released']} phone "
+            "number(s) of the already deactivated duplicate; the person can verify them again on the original"
+        )
+    assistant_automation = dict(body.get("default_agent_disabled") or {})
+    secrets_revoked = assistant_automation.pop("agent_trigger_secrets_revoked", 0)
+    for table, count in sorted(assistant_automation.items()):
+        typer.echo(
+            f"  {table} of the duplicate's assistants: {'would switch off' if preview else 'switched off'}{origin} "
+            f"{count}"
+        )
+    if secrets_revoked:
+        typer.echo(
+            f"  inbound trigger signing secrets of the duplicate's assistants: "
+            f"{'would revoke' if preview else 'revoked'}{origin} {secrets_revoked}; the owner rotates them to turn "
+            "the triggers on again"
+        )
+    retired = body.get("assistants_retired") or []
+    if retired:
+        typer.echo(
+            f"  personal assistant: {'would fold' if preview else 'folded'}{origin} {', '.join(retired)} into "
+            f"{body.get('assistant_kept')} and {'retire' if preview else 'retired'} them; their links follow"
+        )
+    for kind, count in sorted((body.get("assistant_merged") or {}).items()):
+        typer.echo(f"  personal assistant {kind}{origin}: {count}")
+    for kind in ("agents", "workflows"):
+        if body.get(f"{kind}_paused"):
+            typer.echo(
+                f"  {kind} of the already deactivated duplicate: {'would pause' if preview else 'paused'}{origin} "
+                f"{body[f'{kind}_paused']}"
+            )
+    if replay and body["files"]:
+        typer.echo("Moved by this run:")
+    for path, outcome in sorted(body["files"].items()):
+        typer.echo(f"  {path if path in ('files', 'merge_record') else f'file {path}'}: {outcome}")
+    if replay and not body["files"] and not body["dry_run"]:
+        typer.echo("  this run moved no files")
+    if not body["dry_run"] and body["files_status"] != "done":
+        typer.echo(
+            f"Files step {body['files_status']}: finish it with "
+            f"`agnes admin merge-accounts {body['merged_id']} --into {body['survivor_id']}`.",
+            err=True,
+        )
+
+
+@admin_app.command("merge-accounts", rich_help_panel=_SECTION_USERS)
+def merge_accounts(
+    duplicate_ref: str = typer.Argument(..., help="The duplicate account to merge away (id or email)"),
+    into: str = typer.Option(..., "--into", help="The original account that survives (id or email)"),
+    keep_email: str = typer.Option(
+        "merged",
+        "--keep-email",
+        help="Which address the surviving account ends up with: 'merged' (the duplicate's, default) or 'survivor'.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would change and change nothing."),
+    yes: bool = typer.Option(False, "--yes", help="Merge without asking for confirmation."),
+):
+    """Merge a duplicate account into the original.
+
+    Everything the duplicate owns moves to the original and the duplicate is
+    deactivated for good. Stops running conversations first. Without --yes the
+    command shows a dry run and asks before merging.
+    """
+    if keep_email not in ("merged", "survivor"):
+        typer.echo("--keep-email must be 'merged' or 'survivor'", err=True)
+        raise typer.Exit(2)
+    survivor_id = _resolve_user_id(into)
+    merged_id = _resolve_user_id(duplicate_ref)
+
+    def call(preview: bool) -> dict:
+        resp = api_post(
+            f"/api/users/{survivor_id}/merge",
+            json={"merged_user_id": merged_id, "keep_email": keep_email, "dry_run": preview},
+            timeout=600.0,
+        )
+        if resp.status_code != 200:
+            typer.echo(f"Failed: {error_detail(resp)}", err=True)
+            raise typer.Exit(1)
+        return resp.json()
+
+    if dry_run or not yes:
+        _echo_merge_report(call(True))
+        if dry_run:
+            return
+        if not typer.confirm("Merge now?"):
+            raise typer.Exit(1)
+    _echo_merge_report(call(False))
+
+
 @admin_app.command("set-name", rich_help_panel=_SECTION_USERS)
 def set_name(
     user_ref: str = typer.Argument(..., help="User id or email"),

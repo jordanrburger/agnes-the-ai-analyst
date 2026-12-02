@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.read_scope import get_read_scope
+from src.ingest.spreadsheet import XLSX_TYPING_NOTE_KEY
 from src.sharepoint_access.scope import ReadScope
 
 router = APIRouter(prefix="/api/library/collections", tags=["library"])
@@ -32,6 +33,7 @@ class CollectionFilePageResponse(BaseModel):
     size_label: str | None = None
     created_at: datetime | None = None
     processing_status: str
+    typing_note: str | None = None
     reingest_will_not_help: bool
     download_href: str | None = None
     download_label: str
@@ -237,6 +239,7 @@ def get_collection_file_page(
         size_label=state.get("file_size_display"),
         created_at=row.get("created_at"),
         processing_status=row.get("processing_status") or "pending",
+        typing_note=detail.get(XLSX_TYPING_NOTE_KEY),
         reingest_will_not_help=bool(detail.get("reingest_will_not_help")),
         download_href=download,
         download_label="Download Markdown copy" if row.get("sp_origin") == "sharepoint" else "Download",

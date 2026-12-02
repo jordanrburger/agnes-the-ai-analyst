@@ -14725,7 +14725,8 @@ class ChatManager:
             action="chat.session_killed",
             details={"session_id": chat_id, "reason": reason},
         )
-        from app.chat.session_export import PERMANENT_DELETE_KILL_REASON, export_chat_session_jsonl
+        from app.chat.session_export import export_chat_session_jsonl
+        from src.session_purge import PERMANENT_DELETE_KILL_REASON
 
         if reason == PERMANENT_DELETE_KILL_REASON:
             return

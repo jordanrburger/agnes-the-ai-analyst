@@ -316,6 +316,9 @@ def test_extraction_readiness_flips_after_a_web_save_no_restart(seeded_app, monk
     usable, err = _extraction_readiness()
     assert usable is False
     assert err["error"] == "extraction_disabled"
+    overview = client.get("/api/admin/data-sources/overview", headers=headers)
+    assert overview.status_code == 200, overview.text
+    assert overview.json()["sharepoint_available"] is False
 
     resp = client.post(
         "/api/admin/server-config",
@@ -328,6 +331,9 @@ def test_extraction_readiness_flips_after_a_web_save_no_restart(seeded_app, monk
     # write above is the only thing that changed.
     usable, err = _extraction_readiness()
     assert usable is True, err
+    overview = client.get("/api/admin/data-sources/overview", headers=headers)
+    assert overview.status_code == 200, overview.text
+    assert overview.json()["sharepoint_available"] is True
 
 
 def test_extraction_trigger_endpoint_picks_up_web_saved_switch(seeded_app, monkeypatch):

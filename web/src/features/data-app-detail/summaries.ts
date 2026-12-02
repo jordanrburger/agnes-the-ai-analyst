@@ -2,7 +2,6 @@ import { formatBytes, formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import type {
   AgentAccess,
-  AppSignals,
   DataAppDetail,
   DataAppFilesList,
   DataAppJob,
@@ -35,11 +34,6 @@ export const agentsSummary = (access: AgentAccess): string => {
   if (allowed.length === 0) return 'On · no agent picked'
   return joined('On', pluralize(allowed.length, 'agent'))
 }
-
-export const signalsSummary = (signals: AppSignals): string =>
-  signals.declared && signals.kinds.length > 0
-    ? pluralize(signals.kinds.length, 'signal')
-    : 'None declared'
 
 const sizeWord = (app: Pick<DataAppDetail, 'size' | 'resources'>): string | null => {
   const word = app.size ? SIZE_WORDS[app.size] : undefined

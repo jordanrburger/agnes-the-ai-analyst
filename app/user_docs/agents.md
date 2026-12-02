@@ -50,7 +50,8 @@ new chat has no picker and is always with it.
 
 With no agents yet, [Agents](/agents) explains what they are. Describe a job
 in a sentence and **Build it** opens the builder with your sentence ready
-to send, or start from one of the templates shown below it.
+to send, or start from one of the templates shown below it. Where your admin
+retired the agent builder, there are no templates: describe the job or start blank.
 
 ## Creating an agent in conversation
 
@@ -58,9 +59,35 @@ When your administrator has enabled this feature, you can ask {{ brand }} in you
 
 The new agent uses only the resources both you and the agent helping you can already access, narrowed to what you explicitly attach. Creation does not add a schedule or approve unattended actions. A shared conversation, delegated agent or scheduled run cannot create agents for you.
 
+## Creating and setting up an agent
+
+Where your admin retired the agent builder, you make and change agents without it:
+
+- **+** on [Agents](/agents) creates an agent at once and opens its conversation. It is called
+  **New agent** and asks what it should do for you and what it should check with you before acting.
+  When you answer, it names itself after the job, and the answer shows **Rename** and **Undo**.
+  A New agent you never wrote to is removed after a day, so a stray click leaves nothing behind.
+- There are no agent templates: no template gallery, no **Save as template** and no template
+  pages. Links to a template open [Agents](/agents).
+- The [agent panel](#the-agent-panel) beside the conversation is where you set the agent up:
+  - **About**: its name, what it's for and what it is responsible for, its instructions (how it works and
+    how it talks to you) and what it checks with you before acting;
+  - **Works with**: data and files, skills and plugins, connections, its Git access and, for your
+    personal agent, the artifacts it watches;
+  - **When it runs**: its schedules and the triggers that start it when another system sends an
+    event;
+  - **Where you reach it**: web chat, team channels and voice calls.
+- Schedules, triggers and Git access are easiest to set up by asking the agent in its chat; it asks
+  for a token through a secure card, never in the chat. The panel shows them and pauses or removes
+  them.
+- Everything else (what it may do in runs nobody watches, which actions it may take, its run
+  limits, its instruction history) you change by asking the agent in its chat. Links to the old
+  builder open the agent's chat with its panel.
+- Asking {{ brand }} in a chat to create or change an agent works as before.
+
 ## Building an agent
 
-Open [Agents](/agents) and choose **+** (New agent). One window opens:
+Where the agent builder is still in use, open [Agents](/agents) and choose **+** (New agent). One window opens:
 describe the job in a sentence and **Build it** hands it to the builder,
 or pick a template. Templates are grouped as **From your team**, **Yours** and
 **From {{ brand }}**, each with what it does, who made it and how many agents
@@ -98,7 +125,8 @@ To turn an agent you built into a template, choose **Save as template** from
 its **More actions** menu. The template copies the role, instructions, tone and greeting, and
 never the agent's data, connections, memory, schedules or sharing. It stays
 private until you share it. Saving again under a name you already use creates
-another template with the next free name (`-2`, `-3`, ...).
+another template with the next free name (`-2`, `-3`, ...). Where your admin
+retired the agent builder, there are no templates at all.
 
 **Manage templates** in the New agent window opens your own templates. There
 you can **Edit** a template's name and description, **Update from agent** to
@@ -667,11 +695,15 @@ Where your administrator has switched on the simple agents list, the list on
 [Agents](/agents) starts with {{ brand }}, on her own above the others with a star
 on her picture, because she is your default agent. Opening her shows your one lasting
 conversation with her in the middle of the page; it stays there and never
-shows among **Chats**. Below her are your other agents in one list, ordered by
+shows among **Chats**, except where your administrator has turned on the
+[Chief of Staff](/documentation/chief-of-staff): then it is your home conversation and stays pinned in
+your chat list too. Below her are your other agents in one list, ordered by
 the newest message from you or another agent, its opening message, or the
 newest finished run: an agent that just received work, such as a handoff, or
 that {{ brand }} just created for you, moves up under {{ brand }}.
-Changing an agent's settings doesn't move it. Each row shows the agent's
+Changing an agent's settings doesn't move it. **Display** (the sliders beside
+**+**) orders the list by **Name** instead, hides the preview line (the rows then shrink to one line) and chooses
+whether topics and done topics show under the open agent; the list remembers your choice in this browser. Each row shows the agent's
 picture, name and a one-line preview of its last message. A dot and a bold
 name mean it posted something you haven't read yet, including the greeting of
 an agent {{ brand }} created for you; opening the agent clears it. A separate mark shows when it needs you: a question, a failed run or one
@@ -716,9 +748,10 @@ small cards. A card shows only once it has something in it:
   the agent builder, which the default agent does not have.
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it the agent has spent this period.
-- **Place** and **Responsibilities**: where [People](/people) is on, who the
-  agent answers to, its backup and what it answers for. The agent's owner
-  changes them here.
+- **Where it belongs** and **Responsibilities**: where [People](/people) is on,
+  who the agent answers to, its backup and what it answers for. The agent's owner
+  changes them here. Where the agent builder is retired, the Responsibilities
+  sit in **About** as **Responsible for**.
 - **Admin tools**: for an admin, on their own agent. Turn it on and the agent
   can read and change what needs admin rights, with your admin rights, in your
   own conversations with it; some changes ask you on a card first. Nobody else
@@ -727,7 +760,8 @@ small cards. A card shows only once it has something in it:
   data, connections, memory and plugins can have them; on a narrowed agent the
   card says so. The change reaches an open conversation with your next
   message, and an agent without admin tools tells you where to turn them on
-  when you ask it for an admin task.
+  when you ask it for an admin task. Where the agent builder is retired, the
+  switch is a row in **Works with**.
 
 A run that is still going has **Stop** in its details, for the agent's owner
 when the instance allows stopping runs; it asks first and the run ends at its
@@ -1148,6 +1182,10 @@ answer later with `GET {{ server_url }}/api/v1/jobs/<job_id>` and the same token
 This also happens when the answer was still being written at the deadline, so
 you never get part of an answer. Send `"background": true` to get the `202` at
 once.
+
+A replay with the same `Idempotency-Key` can return a cached 503 without
+running the agent again. Its `request_id` and `X-Request-ID` identify the
+current request.
 
 If {{ brand }} cannot record the run, the call answers `503` with
 `run_record_unavailable` and nothing runs; retry it.

@@ -441,7 +441,7 @@ def test_upstream_error_is_an_error_row(otel_broker, otel_exporter, ledger):  # 
     from app.api.broker_agent_policy import usage_accumulator
 
     _FakeUpstream.status_code = 529
-    _FakeUpstream.body = b'{"error": {"type": "overloaded_error", "message": "busy"}}'
+    _FakeUpstream.body = b'{"error": {"type": "overloaded_error", "message": "busy"}, "request_id": "provider-529"}'
     tok = ticket_repo().mint("chat_ledger_err", "main", ttl_seconds=60)
     r = _post(
         otel_broker,
@@ -450,6 +450,8 @@ def test_upstream_error_is_an_error_row(otel_broker, otel_exporter, ledger):  # 
         {"model": "claude-sonnet-5", "messages": [{"role": "user", "content": "hi"}]},
     )
     assert r.status_code == 529
+    assert r.content == _FakeUpstream.body
+    assert r.headers["x-request-id"] and r.headers["x-request-id"] != "provider-529"
     usage_accumulator.flush()
     (row,) = ledger
     assert row["status"] == "error" and row["http_status"] == 529

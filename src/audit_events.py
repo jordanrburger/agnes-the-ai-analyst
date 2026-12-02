@@ -105,6 +105,14 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "A sign-in from another tenant of the bound SSO provider was refused; an admin relinks the identity.",
     ),
+    "sso.identity.email_drift": AuditEvent(
+        "sso.identity.email_drift",
+        "auth",
+        "An SSO sign-in asserted a different email than the account holds and the account kept its email; the "
+        "reason says why (email_taken: merge the other account into this one; address_has_references: records "
+        "already exist under the asserted address, an admin changes the email with change-email after its dry run; "
+        "privileged_address, not_a_person, invalid_email).",
+    ),
     "slack.bind": AuditEvent("slack.bind", "auth", "A Slack account was bound to an Agnes user."),
     "teams.bind": AuditEvent("teams.bind", "auth", "A Microsoft Teams account was linked to an Agnes user."),
     "teams.bind_code.read": AuditEvent(
@@ -601,6 +609,11 @@ CATALOG: dict[str, AuditEvent] = {
     "graph.stats.rebuild": AuditEvent(
         "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
     ),
+    "graph.collection.extract": AuditEvent(
+        "graph.collection.extract",
+        "mutation",
+        "Fact extraction over the documents of one Collection was queued by hand.",
+    ),
     "graph.alias_provenance.rebuild": AuditEvent(
         "graph.alias_provenance.rebuild",
         "mutation",
@@ -778,6 +791,21 @@ CATALOG: dict[str, AuditEvent] = {
         "request whose handler wrote no audit row of its own.",
     ),
     # Task 7 (F2e — secrets, admin config, distribution channels, ingress)
+    "source_connection.document_reader.sweep": AuditEvent(
+        "source_connection.document_reader.sweep", "mutation", "The due delegated document reader schedules were checked."
+    ),
+    "source_connection.document_reader.set": AuditEvent(
+        "source_connection.document_reader.set", "mutation", "A delegated document reader credential was set."
+    ),
+    "source_connection.document_reader.remove": AuditEvent(
+        "source_connection.document_reader.remove", "mutation", "A delegated document reader credential and access were removed."
+    ),
+    "source_connection.document_reader.refresh": AuditEvent(
+        "source_connection.document_reader.refresh", "mutation", "A document reader refresh was queued."
+    ),
+    "source_connection.document_reader.status": AuditEvent(
+        "source_connection.document_reader.status", "read", "A document reader credential status was inspected."
+    ),
     "source_connection.create": AuditEvent(
         "source_connection.create", "mutation", "A named data-source connection was created."
     ),
@@ -1592,6 +1620,14 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.topic.update": AuditEvent(
         "agent.topic.update", "mutation", "A person renamed, closed or reopened a topic with an agent."
     ),
+    "agent.topic.delete": AuditEvent(
+        "agent.topic.delete", "mutation", "A person deleted a topic with an agent and its messages."
+    ),
+    "agent.topic.continue": AuditEvent(
+        "agent.topic.continue",
+        "mutation",
+        "A person started a topic from an answer, with the conversation up to that answer copied into it.",
+    ),
     "agent.message.send": AuditEvent(
         "agent.message.send",
         "mutation",
@@ -2395,6 +2431,18 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin removed a user's linked SSO identity and SharePoint membership snapshot so the next sign-in relinks.",
     ),
+    "user.email_change": AuditEvent(
+        "user.email_change",
+        "mutation",
+        "An account's email was changed (by an admin, or at SSO sign-in to follow the identity provider) and every "
+        "record keyed by the old address moved to the new one; a dry run changed nothing.",
+    ),
+    "user.merge": AuditEvent(
+        "user.merge",
+        "mutation",
+        "A duplicate account was merged into the original: everything it owned moved to the surviving account and "
+        "the duplicate was deactivated; a dry run changed nothing.",
+    ),
     "sso.identity_unlink": AuditEvent(
         "sso.identity_unlink", "mutation", "An admin unlinked a user's external SSO identity."
     ),
@@ -2996,6 +3044,11 @@ CATALOG: dict[str, AuditEvent] = {
         "ontology_draft.dry_run", "read", "An admin dry-ran ontology extraction without persisting a draft."
     ),
     "ontology_draft.update": AuditEvent("ontology_draft.update", "mutation", "An ontology draft was updated."),
+    "ontology_draft.propose": AuditEvent(
+        "ontology_draft.propose",
+        "mutation",
+        "An ontology draft was filled with a proposal drafted from a sample of documents.",
+    ),
     "data_package.builder_turn": AuditEvent(
         "data_package.builder_turn", "mutation", "An admin exchanged one turn with the data-package builder assistant."
     ),
@@ -3471,6 +3524,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person gave back, or force-released, the writer lease of their own repository; params carry the "
         "generation and whether it was forced.",
+    ),
+    "memory.changes_browse": AuditEvent(
+        "memory.changes_browse",
+        "read",
+        "A person read what the Brain learned: the changes to company memory they may see, with their reasons.",
     ),
     "memory.items_browse": AuditEvent(
         "memory.items_browse",
@@ -4018,18 +4076,6 @@ CATALOG: dict[str, AuditEvent] = {
         "asked, the person it acted for, the identity it ran as and the surface, never the parameters or the answer. "
         "A refused call carries the refusal code.",
     ),
-    "data_app.signals_published": AuditEvent(
-        "data_app.signals_published",
-        "mutation",
-        "A hosted data app, or its owner, published the signals that need a person. Params carry the credential "
-        "it came through and the counts of open, added, changed and resolved signals, never their text.",
-    ),
-    "data_app.signals_follow_changed": AuditEvent(
-        "data_app.signals_follow_changed",
-        "mutation",
-        "A person chose which kinds of a hosted data app's signals reach their Inbox and Home. Params carry the "
-        "chosen kinds.",
-    ),
     "data_app.agent_ui_command": AuditEvent(
         "data_app.agent_ui_command",
         "mutation",
@@ -4037,6 +4083,19 @@ CATALOG: dict[str, AuditEvent] = {
         "fill or click. Params carry the target name and kind, whether it is destructive, the outcome status, the "
         "agent id when an agent asked, the person it acted for and the surface, never the parameter values or "
         "what the app answered. A refused command carries the refusal code.",
+    ),
+    "data_app.notification_sent": AuditEvent(
+        "data_app.notification_sent",
+        "mutation",
+        "A hosted data app, or its owner, sent a notification to the Inbox of its owner or of the admins. Params carry "
+        "the credential it came through, who it went to, the severity, whether it counts under Needs you and how many "
+        "people received it, never its text.",
+    ),
+    "data_app.notification_closed": AuditEvent(
+        "data_app.notification_closed",
+        "mutation",
+        "A hosted data app, or its owner, closed a notification it had sent, so it left Needs you. Params carry the "
+        "credential it came through.",
     ),
     "data_app.agent_access_set": AuditEvent(
         "data_app.agent_access_set",
@@ -5020,6 +5079,29 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
     ),
+    "artifact.prepared_numbers.consent_on": AuditEvent(
+        "artifact.prepared_numbers.consent_on",
+        "mutation",
+        "A reader switched on prepared numbers for one per-reader report in their own browser: the server keeps that "
+        "reader's numbers encrypted and prepares them each working-day morning with the reader's own sign-in.",
+    ),
+    "artifact.prepared_numbers.consent_off": AuditEvent(
+        "artifact.prepared_numbers.consent_off",
+        "mutation",
+        "Prepared numbers were switched off for one report or several (by the reader, by a disconnect of the "
+        "sign-in they use, or because the reader lost access); the kept numbers and their key were deleted.",
+    ),
+    "artifact.prepared_numbers.read": AuditEvent(
+        "artifact.prepared_numbers.read",
+        "read",
+        "A reader's own prepared numbers of one report were handed to that reader's browser session.",
+    ),
+    "artifact.prepared_numbers.prepare": AuditEvent(
+        "artifact.prepared_numbers.prepare",
+        "system",
+        "The server prepared one reader's numbers of one report in the morning window with that reader's own sign-in "
+        "(params carry the outcome, error code and call count, never a value).",
+    ),
     "artifact.data.filtered_run": AuditEvent(
         "artifact.data.filtered_run",
         "mutation",
@@ -5314,7 +5396,13 @@ CATALOG: dict[str, AuditEvent] = {
     "chief_of_staff.bound": AuditEvent(
         "chief_of_staff.bound",
         "mutation",
-        "Agnes made a person's Chief of Staff and bound it to them as their personal agent.",
+        "The server made a person's default agent their Chief of Staff and bound it to them as their personal agent.",
+    ),
+    "chief_of_staff.merged": AuditEvent(
+        "chief_of_staff.merged",
+        "mutation",
+        "The server merged a person's separate Chief of Staff (or artifact agent) into their default agent; params hold "
+        "the retired agent id and the counts of what moved, never any content.",
     ),
     "chief_of_staff.about.update": AuditEvent(
         "chief_of_staff.about.update",
