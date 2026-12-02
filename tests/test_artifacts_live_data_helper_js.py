@@ -1446,7 +1446,7 @@ Object.assign(scenarios, {
     const world = {
       document: {querySelectorAll: s => body.querySelectorAll(s), querySelector: s => body.querySelector(s)},
       window: {scrollX: 0, scrollY: 0, innerWidth: 1280, innerHeight: 800},
-      getComputedStyle: (n, pseudo) => (pseudo ? (n.pseudo || {})[pseudo] || {content: 'none'} : n.style), CSS: {escape: v => v}, Intl, options: {max_elements: 10, clip: null, selector: null}
+      getComputedStyle: (n, pseudo) => (pseudo ? (n.pseudo || {})[pseudo] || {content: 'none'} : n.style), CSS: {escape: v => v}, Intl, options: {max_elements: 50, clip: null, selector: null}
     };
     return vm.runInNewContext('(' + TRACE_DOM + ')(options)', world);
   },
