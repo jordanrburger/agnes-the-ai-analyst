@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -8,7 +9,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 _COLUMNS = (
-    "id, agent_id, flag_key, kind, title, body, link, document_number, report, line, recipient_user_id, "
+    "id, agent_id, flag_key, kind, title, body, link, document_number, report, line, report_label, documents, "
+    "amounts, check_label, period, blocks_close, action_label, action_link, recipient_user_id, "
     "recipient_group_id, raised_for_user_id, run_id, session_id, created_at, updated_at, resolved_at, resolution, "
     "resolved_by_user_id"
 )
@@ -20,10 +22,22 @@ CONTENT_FIELDS = (
     "document_number",
     "report",
     "line",
+    "report_label",
+    "documents",
+    "amounts",
+    "check_label",
+    "period",
+    "blocks_close",
+    "action_label",
+    "action_link",
     "recipient_user_id",
     "recipient_group_id",
 )
 STATES = ("open", "resolved", "all")
+
+
+def _json(value: Any) -> str | None:
+    return None if value is None else json.dumps(value)
 
 
 class AgentFlagsPgRepository:
@@ -81,17 +95,22 @@ class AgentFlagsPgRepository:
         session_id: str | None,
     ) -> tuple[dict[str, Any], str]:
         params = {k: fields.get(k) for k in CONTENT_FIELDS}
+        params["blocks_close"] = bool(params["blocks_close"])
+        stored = {**params, "documents": _json(params["documents"]), "amounts": _json(params["amounts"])}
         run = {"u": raised_for_user_id, "r": run_id, "s": session_id}
         if before is None:
             flag_id = f"flag_{uuid.uuid4().hex[:20]}"
             conn.execute(
                 sa.text(
                     "INSERT INTO agent_flags (id, agent_id, flag_key, kind, title, body, link, document_number, "
-                    "report, line, recipient_user_id, recipient_group_id, raised_for_user_id, run_id, session_id) "
+                    "report, line, report_label, documents, amounts, check_label, period, blocks_close, "
+                    "action_label, action_link, recipient_user_id, recipient_group_id, raised_for_user_id, run_id, "
+                    "session_id) "
                     "VALUES (:id, :a, :k, :kind, :title, :body, :link, :document_number, :report, :line, "
-                    ":recipient_user_id, :recipient_group_id, :u, :r, :s)"
+                    ":report_label, CAST(:documents AS jsonb), CAST(:amounts AS jsonb), :check_label, :period, "
+                    ":blocks_close, :action_label, :action_link, :recipient_user_id, :recipient_group_id, :u, :r, :s)"
                 ),
-                {"id": flag_id, "a": agent_id, "k": flag_key, **params, **run},
+                {"id": flag_id, "a": agent_id, "k": flag_key, **stored, **run},
             )
             outcome = "created"
         else:
@@ -103,11 +122,14 @@ class AgentFlagsPgRepository:
                 sa.text(
                     "UPDATE agent_flags SET kind = :kind, title = :title, body = :body, link = :link, "
                     "document_number = :document_number, report = :report, line = :line, "
+                    "report_label = :report_label, documents = CAST(:documents AS jsonb), "
+                    "amounts = CAST(:amounts AS jsonb), check_label = :check_label, period = :period, "
+                    "blocks_close = :blocks_close, action_label = :action_label, action_link = :action_link, "
                     "recipient_user_id = :recipient_user_id, recipient_group_id = :recipient_group_id, "
                     "raised_for_user_id = :u, run_id = :r, session_id = :s, updated_at = now(), "
                     "resolved_at = NULL, resolution = NULL, resolved_by_user_id = NULL WHERE id = :id"
                 ),
-                {"id": flag_id, **params, **run},
+                {"id": flag_id, **stored, **run},
             )
             outcome = "reopened" if reopened else "updated"
         row = self.get_on(conn, flag_id)

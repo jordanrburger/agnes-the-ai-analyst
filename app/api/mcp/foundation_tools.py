@@ -6261,11 +6261,19 @@ def register_foundation_tools(
         line: str = "",
         to_email: str = "",
         to_group: str = "",
+        documents: list[str] | None = None,
+        amounts: list[dict] | None = None,
+        report_label: str = "",
+        check: str = "",
+        period: str = "",
+        blocks_close: bool = False,
+        action_label: str = "",
+        action_link: str = "",
     ) -> dict:
-        """Put a finding or an action in front of a person, in their Inbox and under Needs you on Home, until you resolve it. Use it for something a person must see or act on, such as a payment that looks like a duplicate invoice, with what you propose. `key` is your own stable id for the thing you flag (for example `bank:2026-10:item-4411`): raising the same key again updates the flag, or reopens it after it was resolved, so raise every open finding on each run without making duplicates. `kind` is `finding` (something wrong) or `action` (something a person should do). Name the accounting `document_number`, the `report` (for example `income_statement`, `balance_sheet`, `cash_flow`) and its `line` when you know them; `link` must be a page on this instance. It goes to your owner unless you pass `to_email` (a person in a group you are shared with) or `to_group` (such a group, by name). The flag links to this run. Runs without a prompt.
+        """Put a finding or an action in front of a person, in their Inbox and under Needs you on Home, until you resolve it. Use it for something a person must see or act on, such as a payment that looks like a duplicate invoice, with what you propose. `key` is your own stable id for the thing you flag (for example `bank:2026-10:item-4411`): raising the same key again updates the flag, or reopens it after it was resolved, so raise every open finding on each run without making duplicates. `kind` is `finding` (something wrong) or `action` (something a person should do). Name the accounting `documents` (the most important first), their signed `amounts` (one per document, never summed across directions), the `report` (for example `income_statement`, `balance_sheet`, `cash_flow`) with the `report_label` people read and its `line`, the `check` that found it and the `period`, when you know them; set `blocks_close` when the period can't close while it is open, and name the one thing to do as `action_label`, a verb first, with `action_link`; `link` and `action_link` must be pages on this instance. It goes to your owner unless you pass `to_email` (a person in a group you are shared with) or `to_group` (such a group, by name). The flag links to this run. Runs without a prompt.
 
         Args:
-            key: Your stable id for what you flag; letters, digits and `._:-`.
+            key: Your stable id for what you flag; letters, digits and `._:+-`.
             title: What is wrong or what to do, in one line.
             kind: `finding` or `action`.
             body: The detail and what you propose.
@@ -6275,6 +6283,14 @@ def register_foundation_tools(
             line: The line of that report.
             to_email: A person other than your owner, in a group you are shared with.
             to_group: A group you are shared with.
+            documents: The accounting documents it concerns, the most important first.
+            amounts: One per document: `{"value": -25300, "currency": "CZK", "document": "BNK-25904"}`, positive for incoming and negative for outgoing.
+            report_label: The report's name as people read it, such as `Balance sheet`.
+            check: The check that found it, such as `Bank`.
+            period: The month it belongs to, as `YYYY-MM`.
+            blocks_close: True when the period can't be closed while this is open.
+            action_label: The one thing to do, a verb first, such as `Open entries`.
+            action_link: The page on this instance where it is done.
 
         Returns the flag with `outcome` (`created`, `updated`, `reopened`, `unchanged`) and `delivered_to`. Mirrors ``POST /api/v1/agent-flags``.
         """
@@ -6289,6 +6305,13 @@ def register_foundation_tools(
             "line": line or None,
             "to_email": to_email or None,
             "to_group": to_group or None,
+            "documents": documents or None,
+            "amounts": amounts or None,
+            "report_label": report_label or None,
+            "check": check or None,
+            "period": period or None,
+            "blocks_close": blocks_close,
+            "action": {"label": action_label, "link": action_link or None} if action_label else None,
         }
         status, data = await _wallet_call("POST", "/api/v1/agent-flags", json_body=payload)
         if status == 200:

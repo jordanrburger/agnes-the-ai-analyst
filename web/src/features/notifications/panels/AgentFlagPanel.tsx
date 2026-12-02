@@ -1,18 +1,28 @@
 import { Badge, Button } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../../api/client'
-import { ApiError, unwrap } from '../../../api/errors'
-import type { components } from '../../../api/schema'
-import { FactList, OutcomeView, StateView, Timestamp, type Fact } from '../../../patterns'
+import { ApiError } from '../../../api/errors'
+import {
+  FactList,
+  OutcomeView,
+  StateView,
+  StatusMark,
+  Timestamp,
+  type Fact,
+} from '../../../patterns'
 import type { NotificationItem } from '../api'
 import { InboxMark } from '../InboxMark'
 import { PageLink } from '../PageLink'
 import { isHandled } from '../state'
+import {
+  BLOCKS_CLOSE_WORD,
+  amountText,
+  flagAction,
+  flagDocuments,
+  reportName,
+  type AgentFlag,
+} from './agentFlagModel'
 import { Unavailable } from './Unavailable'
-
-type AgentFlag = components['schemas']['FlagOut']
-
-export const AGENT_FLAG_QUERY_KEY = (flagId: string) => ['agent-flag', flagId] as const
+import { useAgentFlag } from './useAgentFlag'
 
 export interface AgentFlagPanelProps {
   api: ApiClient
@@ -27,8 +37,26 @@ const KIND_LABEL: Record<string, string> = { finding: 'Finding', action: 'Action
 
 function facts(flag: AgentFlag): Fact[] {
   const out: Fact[] = []
-  if (flag.document_number) out.push({ label: 'Document', value: flag.document_number })
-  if (flag.report) out.push({ label: 'Report', value: flag.report })
+  const documents = flagDocuments(flag)
+  const amounts = flag.amounts ?? []
+  if (documents.length)
+    out.push({
+      label: documents.length > 1 ? 'Documents' : 'Document',
+      value: documents.join(', '),
+    })
+  if (amounts.length)
+    out.push({
+      label: amounts.length > 1 ? 'Amounts' : 'Amount',
+      value: amounts
+        .map((amount) =>
+          amount.document && documents.length > 1
+            ? `${amountText(amount)} (${amount.document})`
+            : amountText(amount),
+        )
+        .join(', '),
+    })
+  const report = reportName(flag)
+  if (report) out.push({ label: 'Report', value: report })
   if (flag.line) out.push({ label: 'Line', value: flag.line })
   const to = flag.to.type === 'group' ? flag.to.name : (flag.to.name ?? flag.to.email)
   if (to) out.push({ label: flag.to.type === 'group' ? 'For the group' : 'For', value: to })
@@ -43,12 +71,7 @@ export function AgentFlagPanel({
   onOpenPage,
   onMarkRead,
 }: AgentFlagPanelProps) {
-  const state = useQuery({
-    queryKey: AGENT_FLAG_QUERY_KEY(flagId),
-    queryFn: () =>
-      unwrap(api.GET('/api/v1/agent-flags/{flag_id}', { params: { path: { flag_id: flagId } } })),
-    retry: false,
-  })
+  const state = useAgentFlag(api, flagId)
   const mark = (
     <InboxMark
       kind={item.kind}
@@ -78,33 +101,35 @@ export function AgentFlagPanel({
   const flag = state.data
   const handled = isHandled(item) || flag.state === 'resolved'
   const shown = facts(flag)
+  const primary = flagAction(flag)
+  const byline = [flag.check, flag.agent.name].filter(Boolean).join(' · ')
   return (
     <OutcomeView
       mark={mark}
       title={flag.title}
       description={
         <>
-          {flag.agent.name} · raised <Timestamp value={flag.created_at} now={now} />
+          {byline} · raised <Timestamp value={flag.created_at} now={now} />
         </>
       }
       actions={
         <>
-          {flag.link ? (
+          {primary ? (
             <PageLink
               item={item}
-              href={flag.link}
+              href={primary.href}
               primary={Boolean(item.needs_you) && !handled}
               onOpenPage={onOpenPage}
               onMarkRead={onMarkRead}
             >
-              Open the page
+              {primary.label}
             </PageLink>
           ) : null}
           {flag.run_url ? (
             <PageLink
               item={item}
               href={flag.run_url}
-              primary={!flag.link && Boolean(item.needs_you) && !handled}
+              primary={!primary && Boolean(item.needs_you) && !handled}
               onOpenPage={onOpenPage}
               onMarkRead={onMarkRead}
             >
@@ -123,9 +148,12 @@ export function AgentFlagPanel({
         {handled ? (
           <span>{flag.resolution ?? item.resolution ?? 'The agent closed this.'}</span>
         ) : (
-          <Badge variant="pill" color={flag.kind === 'action' ? 'amber-inverse' : 'gray-inverse'}>
-            {KIND_LABEL[flag.kind] ?? flag.kind}
-          </Badge>
+          <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-center tw:gap-2">
+            <Badge variant="pill" color={flag.kind === 'action' ? 'amber-inverse' : 'gray-inverse'}>
+              {KIND_LABEL[flag.kind] ?? flag.kind}
+            </Badge>
+            {flag.blocks_close ? <StatusMark tone="needs-you" label={BLOCKS_CLOSE_WORD} /> : null}
+          </div>
         )}
         {flag.body ? (
           <p className="tw:m-0 tw:max-w-prose tw:whitespace-pre-wrap">{flag.body}</p>

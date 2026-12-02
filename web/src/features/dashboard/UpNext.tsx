@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
-import { AppLink, ListRow, LoadFailed, Timestamp, relativeAgo } from '../../patterns'
+import { AppLink, ListRow, LoadFailed, StatusMark, Timestamp, relativeAgo } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { LandingList, LandingSection, LandingSkeletonRows } from '../../patterns/LandingPage'
@@ -15,6 +15,14 @@ import { connectionsHref, usePluginsDestination } from '../library-classic/switc
 import { decideRequestPath, decisionRequestsApi } from '../decisions/requests'
 import { InboxMark } from '../notifications/InboxMark'
 import { kindLabel } from '../notifications/kinds'
+import {
+  BLOCKS_CLOSE_WORD,
+  amountsLine,
+  flagAction,
+  thingLine,
+  type AgentFlag,
+} from '../notifications/panels/agentFlagModel'
+import { useAgentFlag } from '../notifications/panels/useAgentFlag'
 import { bodyParts } from '../notifications/panels/panelFor'
 import { NotificationResolve } from '../notifications/ResolveActions'
 import { inlineKind, useInboxResolve, type InboxResolve } from '../notifications/useInboxResolve'
@@ -279,6 +287,10 @@ function taskAsk(item: Extract<DayItem, { kind: 'task' }>, now: Date) {
   }
 }
 
+function flagNote(flag: AgentFlag): string | undefined {
+  return [thingLine(flag), amountsLine(flag)].filter(Boolean).join(' · ') || undefined
+}
+
 function inboxNote(day: InboxDay): string {
   const context = day.context ?? whyLine(day)
   return context && context !== kindLabel(day.item) ? context : day.item.reason
@@ -303,6 +315,8 @@ function InboxRow({
 }) {
   const { item } = day
   const inline = inlineKind(item)
+  const flag = useAgentFlag(api, item.kind === 'agent_flag' ? (item.target_id ?? null) : null).data
+  const action = flag ? (flagAction(flag)?.label ?? day.action.label) : day.action.label
   const track = needsYou ? needsYouTrack(inboxKind(item.kind)) : {}
   return (
     <ResolveRow leaving={resolve.leaving.has(item.id)}>
@@ -312,9 +326,23 @@ function InboxRow({
         onClick={() => onOpen(day)}
         aria-haspopup="dialog"
         mark={<InboxMark kind={item.kind} targetType={item.target_type} size={28} />}
-        byline={<Byline parts={[bylineKind(item)]} at={day.at} now={now} />}
+        byline={
+          flag ? (
+            <>
+              <Byline parts={[flag.agent.name]} at={day.at} now={now} />
+              {flag.blocks_close ? (
+                <>
+                  {' · '}
+                  <StatusMark tone="needs-you" label={BLOCKS_CLOSE_WORD} size="sm" />
+                </>
+              ) : null}
+            </>
+          ) : (
+            <Byline parts={[bylineKind(item)]} at={day.at} now={now} />
+          )
+        }
         title={day.title}
-        note={inboxNote(day)}
+        note={flag ? flagNote(flag) : inboxNote(day)}
         tooltip={item.reason}
         clamp={2}
         action={
@@ -326,10 +354,10 @@ function InboxRow({
               type="button"
               variant="secondary"
               size="small"
-              aria-label={`${day.action.label}: ${day.title}`}
+              aria-label={`${action}: ${day.title}`}
               onClick={() => onOpen(day)}
             >
-              {day.action.label}
+              {action}
             </Button>
           )
         }

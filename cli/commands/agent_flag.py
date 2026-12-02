@@ -29,10 +29,16 @@ def _fail(resp) -> None:
 
 
 def _line(row: dict) -> str:
-    place = ", ".join(_plain(v) for v in (row.get("report"), row.get("line")) if v)
+    report = row.get("report_label") or row.get("report")
+    place = ", ".join(_plain(v) for v in (report, row.get("line")) if v)
     parts = [_plain(row["id"]), _plain(row["state"]), _plain(row["kind"]), _plain(row["title"])]
-    if row.get("document_number"):
-        parts.append(f"document {_plain(row['document_number'])}")
+    if row.get("blocks_close"):
+        parts.append("blocks the close")
+    if row.get("check"):
+        parts.append(f"check {_plain(row['check'])}")
+    documents = row.get("documents") or ([row["document_number"]] if row.get("document_number") else [])
+    if documents:
+        parts.append(f"{'documents' if len(documents) > 1 else 'document'} {', '.join(_plain(d) for d in documents)}")
     if place:
         parts.append(place)
     parts.append(f"by {_plain(row['agent']['name'])}")
@@ -108,6 +114,14 @@ def show_flag(
             typer.echo(_plain(text))
     to = row.get("to") or {}
     typer.echo(f"For: {_plain(to.get('name') or to.get('email') or to.get('id'))} ({_plain(to.get('type'))})")
+    for amount in row.get("amounts") or []:
+        on = f" ({_plain(amount['document'])})" if amount.get("document") else ""
+        typer.echo(f"Amount: {amount['value']:+,} {_plain(amount['currency'])}{on}")
+    if row.get("period"):
+        typer.echo(f"Period: {_plain(row['period'])}")
+    action = row.get("action") or {}
+    if action.get("label"):
+        typer.echo(f"Do: {_plain(action['label'])} {_plain(action.get('link') or row.get('link') or '')}".rstrip())
     if row.get("link"):
         typer.echo(f"Link: {_plain(row['link'])}")
     if row.get("run_url"):

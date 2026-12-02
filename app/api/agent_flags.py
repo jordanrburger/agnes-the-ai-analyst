@@ -30,6 +30,26 @@ router = APIRouter(
 )
 
 
+class FlagAmount(BaseModel):
+    value: float = Field(description="Signed: positive for incoming, negative for outgoing. Never a sum of both.")
+    currency: str = Field(min_length=3, max_length=3, description="ISO 4217 code, such as `CZK`.")
+    document: str | None = Field(
+        default=None, max_length=agent_flags.DOCUMENT_MAX, description="The document this amount belongs to."
+    )
+
+
+class FlagAction(BaseModel):
+    label: str = Field(
+        max_length=agent_flags.ACTION_LABEL_MAX,
+        description="The one thing to do, starting with a verb, such as `Open entries` or `Review the correction`.",
+    )
+    link: str | None = Field(
+        default=None,
+        max_length=agent_flags.LINK_MAX,
+        description="A page in Agnes where it is done. Without it the action opens `link`.",
+    )
+
+
 class FlagBody(BaseModel):
     key: str = Field(
         max_length=agent_flags.KEY_MAX,
@@ -45,11 +65,32 @@ class FlagBody(BaseModel):
     link: str | None = Field(
         default=None, max_length=agent_flags.LINK_MAX, description="A page in Agnes, as a path or an Agnes URL."
     )
-    document_number: str | None = Field(default=None, max_length=agent_flags.DOCUMENT_MAX)
+    document_number: str | None = Field(
+        default=None, max_length=agent_flags.DOCUMENT_MAX, description="One document. With `documents`, it comes first."
+    )
+    documents: list[str] | None = Field(
+        default=None,
+        max_length=agent_flags.DOCUMENTS_MAX,
+        description="The accounting documents it concerns, the most important first.",
+    )
+    amounts: list[FlagAmount] | None = Field(
+        default=None, max_length=agent_flags.AMOUNTS_MAX, description="The amounts it concerns, one per document."
+    )
     report: str | None = Field(
         default=None, max_length=agent_flags.REPORT_MAX, description="The report it concerns, such as `balance_sheet`."
     )
+    report_label: str | None = Field(
+        default=None,
+        max_length=agent_flags.REPORT_LABEL_MAX,
+        description="The report's name as people read it, such as `Balance sheet`.",
+    )
     line: str | None = Field(default=None, max_length=agent_flags.LINE_MAX, description="The line of the report.")
+    check: str | None = Field(
+        default=None, max_length=agent_flags.CHECK_MAX, description="The check that found it, such as `Bank`."
+    )
+    period: str | None = Field(default=None, description="The month it belongs to, as `YYYY-MM`.")
+    blocks_close: bool = Field(default=False, description="The period can't be closed while this is open.")
+    action: FlagAction | None = Field(default=None, description="The one thing the person should do about it.")
     to_email: str | None = Field(
         default=None,
         max_length=320,
@@ -87,8 +128,15 @@ class FlagOut(BaseModel):
     body: str | None = None
     link: str | None = None
     document_number: str | None = None
+    documents: list[str] = []
+    amounts: list[FlagAmount] = []
     report: str | None = None
+    report_label: str | None = None
     line: str | None = None
+    check: str | None = None
+    period: str | None = None
+    blocks_close: bool = False
+    action: FlagAction | None = None
     agent: FlagAgent
     to: FlagRecipient
     run_id: str | None = None

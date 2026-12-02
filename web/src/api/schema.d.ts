@@ -40945,35 +40945,58 @@ export interface components {
             reason?: string | null;
             sharing: string[];
         };
+        FlagAction: {
+            label: string;
+            link?: string | null;
+        };
         FlagAgent: {
             id: string;
             name: string;
         };
+        FlagAmount: {
+            currency: string;
+            document?: string | null;
+            value: number;
+        };
         FlagBody: {
+            action?: components["schemas"]["FlagAction"] | null;
+            amounts?: components["schemas"]["FlagAmount"][] | null;
+            blocks_close: boolean;
             body?: string | null;
+            check?: string | null;
             document_number?: string | null;
+            documents?: string[] | null;
             key: string;
             kind: "finding" | "action";
             line?: string | null;
             link?: string | null;
+            period?: string | null;
             report?: string | null;
+            report_label?: string | null;
             title: string;
             to_email?: string | null;
             to_group?: string | null;
         };
         FlagChangeOut: {
+            action?: components["schemas"]["FlagAction"] | null;
             agent: components["schemas"]["FlagAgent"];
+            amounts: components["schemas"]["FlagAmount"][];
+            blocks_close: boolean;
             body?: string | null;
+            check?: string | null;
             created_at: string;
             delivered_to?: number | null;
             document_number?: string | null;
+            documents: string[];
             id: string;
             key: string;
             kind: string;
             line?: string | null;
             link?: string | null;
             outcome: "created" | "updated" | "reopened" | "unchanged" | "resolved" | "already_resolved";
+            period?: string | null;
             report?: string | null;
+            report_label?: string | null;
             resolution?: string | null;
             resolved_at?: string | null;
             run_id?: string | null;
@@ -40988,16 +41011,23 @@ export interface components {
             has_more: boolean;
         };
         FlagOut: {
+            action?: components["schemas"]["FlagAction"] | null;
             agent: components["schemas"]["FlagAgent"];
+            amounts: components["schemas"]["FlagAmount"][];
+            blocks_close: boolean;
             body?: string | null;
+            check?: string | null;
             created_at: string;
             document_number?: string | null;
+            documents: string[];
             id: string;
             key: string;
             kind: string;
             line?: string | null;
             link?: string | null;
+            period?: string | null;
             report?: string | null;
+            report_label?: string | null;
             resolution?: string | null;
             resolved_at?: string | null;
             run_id?: string | null;

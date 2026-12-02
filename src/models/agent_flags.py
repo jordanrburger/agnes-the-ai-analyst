@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -31,6 +32,14 @@ class AgentFlag(Base):
     document_number: Mapped[str | None] = mapped_column(sa.String, nullable=True)
     report: Mapped[str | None] = mapped_column(sa.String, nullable=True)
     line: Mapped[str | None] = mapped_column(sa.String, nullable=True)
+    report_label: Mapped[str | None] = mapped_column(sa.String, nullable=True)
+    documents: Mapped[list | None] = mapped_column(postgresql.JSONB, nullable=True)
+    amounts: Mapped[list | None] = mapped_column(postgresql.JSONB, nullable=True)
+    check_label: Mapped[str | None] = mapped_column(sa.String, nullable=True)
+    period: Mapped[str | None] = mapped_column(sa.String, nullable=True)
+    blocks_close: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.text("false"), nullable=False)
+    action_label: Mapped[str | None] = mapped_column(sa.String, nullable=True)
+    action_link: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     recipient_user_id: Mapped[str | None] = mapped_column(
         sa.String, sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=True
     )

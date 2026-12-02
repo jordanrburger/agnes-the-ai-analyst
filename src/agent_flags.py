@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -20,13 +21,21 @@ DOCUMENT_MAX = 100
 REPORT_MAX = 100
 LINE_MAX = 200
 RESOLUTION_MAX = 200
+REPORT_LABEL_MAX = 100
+DOCUMENTS_MAX = 20
+AMOUNTS_MAX = 20
+AMOUNT_ABS_MAX = 1e15
+CHECK_MAX = 60
+ACTION_LABEL_MAX = 40
 GROUP_MEMBERS_MAX = 500
 LIST_MAX = 200
 DEFAULT_RESOLUTION = "The agent no longer finds this"
 MOVED = "The agent sent this to someone else"
 GROUP_DELETED = "The group this was sent to was deleted"
 AGENT_DELETED = "The agent that raised this was deleted"
-_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
+_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+-]*")
+_PERIOD = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
+_CURRENCY = re.compile(r"[A-Z]{3}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]")
 
 
@@ -72,6 +81,63 @@ def _link(value: Any) -> str | None:
     if safe is None:
         raise FlagRefusal(422, "link_not_agnes")
     return safe
+
+
+def _documents(value: Any, first: str | None) -> list[str] | None:
+    if value is None:
+        return [first] if first else None
+    if not isinstance(value, list) or len(value) > DOCUMENTS_MAX:
+        raise FlagRefusal(422, "documents_invalid", {"max_items": DOCUMENTS_MAX})
+    out: list[str] = []
+    for item in value:
+        text = _text(item, DOCUMENT_MAX, "documents", required=True)
+        if text and text not in out:
+            out.append(text)
+    if first and first not in out:
+        out.insert(0, first)
+    return out or None
+
+
+def _amounts(value: Any) -> list[dict[str, Any]] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) > AMOUNTS_MAX:
+        raise FlagRefusal(422, "amounts_invalid", {"max_items": AMOUNTS_MAX})
+    out: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, Mapping):
+            raise FlagRefusal(422, "amounts_invalid")
+        number = item.get("value")
+        if isinstance(number, bool) or not isinstance(number, int | float) or not math.isfinite(number):
+            raise FlagRefusal(422, "amounts_invalid")
+        if abs(number) > AMOUNT_ABS_MAX:
+            raise FlagRefusal(422, "amounts_invalid")
+        currency = item.get("currency")
+        if not isinstance(currency, str) or not _CURRENCY.fullmatch(currency.upper()):
+            raise FlagRefusal(422, "amounts_currency_invalid")
+        amount: dict[str, Any] = {"value": number, "currency": currency.upper()}
+        document = _text(item.get("document"), DOCUMENT_MAX, "amounts")
+        if document:
+            amount["document"] = document
+        out.append(amount)
+    return out or None
+
+
+def _period(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or not _PERIOD.fullmatch(value):
+        raise FlagRefusal(422, "period_invalid", {"pattern": "YYYY-MM"})
+    return value
+
+
+def _action(value: Any) -> tuple[str | None, str | None]:
+    if value is None:
+        return None, None
+    if not isinstance(value, Mapping):
+        raise FlagRefusal(422, "action_invalid")
+    label = _text(value.get("label"), ACTION_LABEL_MAX, "action_label", required=True)
+    return label, _link(value.get("link"))
 
 
 def _key(value: Any) -> str:
@@ -175,20 +241,30 @@ def sees_run(row: Mapping[str, Any], user_id: str) -> bool:
     return bool(row.get("raised_for_user_id")) and str(row["raised_for_user_id"]) == user_id
 
 
+def thing_line(row: Mapping[str, Any]) -> str | None:
+    documents = list(row.get("documents") or ([row["document_number"]] if row.get("document_number") else []))
+    parts: list[str] = []
+    if documents:
+        more = f" +{len(documents) - 1}" if len(documents) > 1 else ""
+        parts.append(f"{documents[0]}{more}")
+    if row.get("check_label"):
+        parts.append(str(row["check_label"]))
+    place = ", ".join(str(v) for v in (row.get("report_label") or row.get("report"), row.get("line")) if v)
+    if place and not parts:
+        parts.append(place)
+    return " · ".join(parts) or None
+
+
 def inbox_item(row: Mapping[str, Any], agent_name: str, *, show_run: bool) -> dict[str, Any]:
     details = [agent_name]
-    if row.get("document_number"):
-        details.append(f"Document {row['document_number']}")
-    place = ", ".join(str(v) for v in (row.get("report"), row.get("line")) if v)
-    if place:
-        details.append(place)
-    if row.get("body"):
-        details.append(str(row["body"]))
+    thing = thing_line(row)
+    if thing:
+        details.append(thing)
     return {
         "kind": INBOX_KIND,
         "title": row["title"],
         "body": " · ".join(details),
-        "url": row.get("link") or (run_url(row) if show_run else None),
+        "url": row.get("action_link") or row.get("link") or (run_url(row) if show_run else None),
         "event_key": f"{INBOX_KIND}:{row['id']}",
         "target_type": TARGET_TYPE,
         "target_id": row["id"],
@@ -240,11 +316,25 @@ def raise_flag(*, session_id: str, caller_user_id: str, caller_email: str, paylo
         "title": _text(payload.get("title"), TITLE_MAX, "title", required=True),
         "body": _text(payload.get("body"), BODY_MAX, "body", one_line=False),
         "link": _link(payload.get("link")),
-        "document_number": _text(payload.get("document_number"), DOCUMENT_MAX, "document_number"),
         "report": _text(payload.get("report"), REPORT_MAX, "report"),
         "line": _text(payload.get("line"), LINE_MAX, "line"),
+        "report_label": _text(payload.get("report_label"), REPORT_LABEL_MAX, "report_label"),
+        "amounts": _amounts(payload.get("amounts")),
+        "check_label": _text(payload.get("check"), CHECK_MAX, "check"),
+        "period": _period(payload.get("period")),
+        "blocks_close": bool(payload.get("blocks_close")),
         **_recipient(agent, payload.get("to_email"), payload.get("to_group")),
     }
+    documents = _documents(
+        payload.get("documents"), _text(payload.get("document_number"), DOCUMENT_MAX, "document_number")
+    )
+    action_label, action_link = _action(payload.get("action"))
+    fields.update(
+        documents=documents,
+        document_number=documents[0] if documents else None,
+        action_label=action_label,
+        action_link=action_link,
+    )
     key = _key(payload.get("key"))
     agent_id = str(agent["id"])
     run_id = agent_runs_repo().open_run_id_for_session(session_id)
@@ -401,8 +491,15 @@ def view(row: Mapping[str, Any], *, agent_name: str, viewer_id: str) -> dict[str
         "body": row.get("body"),
         "link": row.get("link"),
         "document_number": row.get("document_number"),
+        "documents": list(row.get("documents") or ([row["document_number"]] if row.get("document_number") else [])),
+        "amounts": list(row.get("amounts") or []),
         "report": row.get("report"),
+        "report_label": row.get("report_label"),
         "line": row.get("line"),
+        "check": row.get("check_label"),
+        "period": row.get("period"),
+        "blocks_close": bool(row.get("blocks_close")),
+        "action": {"label": row["action_label"], "link": row.get("action_link")} if row.get("action_label") else None,
         "agent": {"id": row["agent_id"], "name": agent_name},
         "to": _recipient_view(row),
         "run_id": row.get("run_id") if show_run else None,
