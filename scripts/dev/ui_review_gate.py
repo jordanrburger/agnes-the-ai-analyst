@@ -226,31 +226,45 @@ def shell_snapshot(root: Path) -> dict:
     return {"root": str(root), "head": head_of(root), "files": dirty_ui(root), "at": time.time()}
 
 
-def committed_ui(root: Path, old: str, new: str) -> list[str]:
-    if (_git(str(root), "rev-parse", f"{new}^") or "").strip() != old:
-        return []
+def digest_at(root: Path, rev: str, rel: str) -> str | None:
+    try:
+        shown = subprocess.run(["git", "-C", str(root), "show", f"{rev}:{rel}"], capture_output=True, check=False)
+    except OSError:
+        return None
+    return hashlib.sha256(shown.stdout).hexdigest() if shown.returncode == 0 else None
+
+
+def moved_ui(root: Path, old: str, new: str) -> list[str]:
     names = _git(str(root), "diff", "--name-only", old, new, "--", *UI_ROOTS) or ""
     return [line for line in names.splitlines() if is_ui_path(line)]
 
 
-def same_as(root: Path, rev: str, rel: str) -> bool:
-    if _git(str(root), "cat-file", "-e", f"{rev}:{rel}") is None:
-        return False
-    return _git(str(root), "diff", "--quiet", rev, "--", rel) is not None
+def own_commit(root: Path, old: str, new: str, started: float) -> bool:
+    shown = (_git(str(root), "show", "-s", "--format=%P %ct", new) or "").split()
+    return len(shown) == 2 and shown[0] == old and shown[1].isdigit() and int(shown[1]) >= int(started)
 
 
-def shell_changes(root: Path, before: dict, now: dict, by_tool: dict) -> list[str]:
-    files = before.get("files")
-    if before.get("root") != now["root"] or not isinstance(files, dict):
-        return []
-    old, new = str(before.get("head", "")), now["head"]
-    changed = [rel for rel, digest in now["files"].items() if rel not in files or files[rel] != digest]
-    if old and new and old != new:
-        changed = [rel for rel in changed if not same_as(root, old, rel)]
-        changed += [rel for rel in committed_ui(root, old, new) if rel not in changed]
+def shell_changes(root: Path, before: dict, now: dict, by_tool: dict) -> dict[str, bool]:
+    was = before.get("files")
+    if before.get("root") != now["root"] or not isinstance(was, dict):
+        return {}
+    old, new, has = str(before.get("head", "")), now["head"], now["files"]
     since = before.get("at")
     started = since if isinstance(since, (int, float)) else 0.0
-    return [rel for rel in changed if not (isinstance(by_tool.get(rel), (int, float)) and by_tool[rel] >= started)]
+    moved = moved_ui(root, old, new) if old and new and old != new else []
+    committed_here = bool(moved) and own_commit(root, old, new, started)
+    changed: dict[str, bool] = {}
+    for rel in sorted({*was, *has, *moved}):
+        edited_at = by_tool.get(rel)
+        if isinstance(edited_at, (int, float)) and edited_at >= started:
+            continue
+        if rel not in was and rel not in has and not committed_here:
+            continue
+        earlier = was[rel] if rel in was else digest_at(root, old, rel)
+        later = has[rel] if rel in has else digest_at(root, new, rel)
+        if earlier != later:
+            changed[rel] = earlier is None
+    return changed
 
 
 def shell_key(payload: dict) -> str:
@@ -263,7 +277,7 @@ def stale_shells(open_shells: dict) -> list[str]:
     return [k for k, v in open_shells.items() if not isinstance(v, dict) or not v.get("at", 0) >= cutoff]
 
 
-def note_shell_changes(session_name: str, branch_name: str, changed: list[str]) -> None:
+def note_shell_changes(session_name: str, branch_name: str, changed: dict[str, bool]) -> None:
     with locked_state(session_name) as session:
         session["turn_touched"] = True
         session["ui_edited"] = True
@@ -272,18 +286,18 @@ def note_shell_changes(session_name: str, branch_name: str, changed: list[str]) 
         pending.extend(p for p in changed if p not in pending)
 
 
-def unfinished_shell_changes(root: Path, session_name: str) -> list[str]:
+def unfinished_shell_changes(root: Path, session_name: str) -> dict[str, bool]:
     with locked_state(session_name) as session:
         open_shells = dict(_dict(session, "shell_open"))
         by_tool = dict(_dict(session, "tool_edited"))
         session["shell_open"] = {}
     if not open_shells:
-        return []
+        return {}
     now = shell_snapshot(root)
-    changed: list[str] = []
+    changed: dict[str, bool] = {}
     for before in open_shells.values():
         if isinstance(before, dict):
-            changed += [rel for rel in shell_changes(root, before, now, by_tool) if rel not in changed]
+            changed.update(shell_changes(root, before, now, by_tool))
     return changed
 
 
@@ -398,15 +412,29 @@ def reading_decision(rel: str, reads: list[str]) -> dict | None:
     )
 
 
-def shell_edit_steps(root: Path, changed: list[str], reads: list[str]) -> list[str]:
+def approval_steps(changed: dict[str, bool]) -> list[str]:
+    created = [rel for rel, new in changed.items() if new and is_new_pattern_component(rel)]
+    needs = [f"{', '.join(created)}: creates a new shared pattern"] if created else []
+    if STATUS_VOCABULARY in changed:
+        needs.append(f"{STATUS_VOCABULARY}: changes the shared status words")
+    if not needs:
+        return []
+    return [
+        "; ".join(needs) + ". That needs the person's explicit approval, which the shell skipped: stop and give them "
+        f"a proposal now (the need, what you tried and why use, compose and extend ({PATTERN_LADDER}) fall short, "
+        "the pages that will use it), and revert that change unless they say yes."
+    ]
+
+
+def shell_edit_steps(root: Path, changed: dict[str, bool], reads: list[str]) -> list[str]:
     missing = sorted({doc for rel in changed for doc in required_reading(rel) if doc not in reads})
     steps = ["Read " + " and ".join(f"`{doc}`" for doc in missing) + " in full."] if missing else []
-    entry = ui_flow().pre_edit_reason(root, changed)
-    return steps + [entry] if entry else steps
+    entry = ui_flow().pre_edit_reason(root, list(changed))
+    return steps + ([entry] if entry else []) + approval_steps(changed)
 
 
-def shell_edit_notice(changed: list[str], steps: list[str]) -> dict:
-    listed = ", ".join(changed[:LISTED_PATHS])
+def shell_edit_notice(changed: dict[str, bool], steps: list[str]) -> dict:
+    listed = ", ".join(list(changed)[:LISTED_PATHS])
     text = (
         f"This command changed UI source outside the edit tool: {listed}. A UI change made from the shell is held "
         "to the same steps as an edit, and this session is now checked as UI work when it stops. Change UI files "

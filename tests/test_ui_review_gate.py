@@ -173,6 +173,19 @@ def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tm
 
     assert "other.tsx" in told(shell(edit_and_commit))
     assert shell(lambda: gate._git(str(repo), "reset", "-q", "--soft", "HEAD~1")) is None
+    assert shell(lambda: gate._git(str(repo), *git, "commit", "-qam", "the person's work")) is None
+    assert ROUTE in told(shell(lambda: gate._git(str(repo), "checkout", "-q", "HEAD~1", "--", ROUTE)))
+    gate._git(str(repo), "reset", "-q", "--hard")
+    route.write_text("export const reviewed = 1\n")
+    assert ROUTE in told(shell(lambda: gate._git(str(repo), "checkout", "-q", "--", ROUTE)))
+
+    def add_shared_parts() -> None:
+        (repo / gate.PATTERNS_DIR).mkdir(parents=True)
+        (repo / gate.PATTERNS_DIR / "ExportPanel.tsx").write_text("export const ExportPanel = () => null\n")
+        (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['done']\n")
+
+    shared = told(shell(add_shared_parts))
+    assert "creates a new shared pattern" in shared and "changes the shared status words" in shared
 
     monkeypatch.setattr(gate, "ui_flow", lambda: types.SimpleNamespace(pre_edit_reason=lambda root, paths: None))
     for doc in (gate.CATALOGUE, gate.PLAYBOOK):
