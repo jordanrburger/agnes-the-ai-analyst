@@ -6027,7 +6027,7 @@ link**; the created thread and reply carry `url`. A link grants no access.
   shown, and `last_attempt_duration_ms` with `last_attempt_status`, the latest
   attempt, failed ones included, so a failed 60 s retry never relabels a
   2 s result it keeps. Shared mode stores them on the snapshot row
-  (`artifact_data_snapshots`, migration `0721`); per-reader mode keeps them
+  (`artifact_data_snapshots`, migration `0722`); per-reader mode keeps them
   in the cached result entries it already writes, for plain SQL, certified
   queries with MCP inputs and queries over fetches (a fetch-derived query
   reports the shared fetch time plus its own SQL, measured per query in the

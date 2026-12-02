@@ -1316,8 +1316,10 @@ def autopilot_run(
 ):
     """Let Agnes judge the open memory proposals now.
 
-    Agnes stores or rejects each one; conflicts stay with people. Source gaps that carry a contradiction are
-    turned into contradictions first.
+    Agnes stores or rejects each one. Conflicts stay with people, unless more people independently back one
+    newer version than the stored item and every other version and no person has settled it: then that version
+    is applied and the others are closed. Source gaps that carry a contradiction are turned into contradictions
+    first.
     """
     totals = {"approved": 0, "rejected": 0, "held": 0, "skipped": 0, "error": 0}
     results: list[dict] = []
@@ -1343,14 +1345,16 @@ def autopilot_run(
         converted.extend((run.get("repaired") or {}).get("converted") or [])
         merged.extend((run.get("repaired") or {}).get("merged") or [])
         results.extend(r for r in run["results"] if r["outcome"] != "held" or r["proposal_id"] not in held)
-        held.update(r["proposal_id"] for r in run["results"] if r["outcome"] == "held")
+        newly_held = {r["proposal_id"] for r in run["results"] if r["outcome"] == "held"} - held
+        held.update(newly_held)
         for key in ("approved", "rejected", "skipped", "error"):
             totals[key] += int(run.get(key) or 0)
         totals["held"] = len(held)
         judged = int(run["approved"]) + int(run["rejected"]) + int(run["error"])
+        used = run.get("budget_used")
         if limit:
-            left -= judged
-        if rejected or not run["remaining"] or not judged or (limit and left <= 0):
+            left -= int(used) if used is not None else judged
+        if rejected or not run["remaining"] or not (judged or newly_held) or (limit and left <= 0):
             break
     if as_json:
         _echo_json(
