@@ -87,8 +87,25 @@ case "$cmd" in
                     *" --list "*)
                         printf '%s\n' \
                             '3465; 0 16385 TABLE DATA public users agnes' \
+                            '3466; 0 16391 TABLE DATA public corpus_files agnes' \
                             '3467; 0 16399 TABLE DATA public corpus_chunks agnes' \
+                            '3469; 0 16411 TABLE DATA public corpus_chunk_vectors agnes' \
                             '3468; 0 16407 INDEX public idx_corpus_chunks_text_fts agnes'
+                        ;;
+                    *" --section=post-data "*)
+                        [ "${FAKE_POST_DATA_FAIL:-0}" = "1" ] && exit 1
+                        printf '%s\n' \
+                            'ALTER TABLE ONLY public.corpus_chunk_vectors' \
+                            '    ADD CONSTRAINT corpus_chunk_vectors_chunk_id_fkey FOREIGN KEY (chunk_id) REFERENCES public.corpus_chunks(id) ON DELETE CASCADE;' \
+                            'ALTER TABLE ONLY public.corpus_chunks' \
+                            '    ADD CONSTRAINT corpus_chunks_file_id_fkey FOREIGN KEY (file_id) REFERENCES public.corpus_files(id) ON DELETE CASCADE;'
+                        ;;
+                    *" -L "*)
+                        if grep -qE 'TABLE DATA public corpus_chunk_vectors ' "$TRANSCRIPT.list" \
+                            && ! grep -qE 'TABLE DATA public corpus_chunks ' "$TRANSCRIPT.list"; then
+                            echo 'ERROR:  insert or update on table "corpus_chunk_vectors" violates foreign key constraint "corpus_chunk_vectors_chunk_id_fkey"' >&2
+                            exit 1
+                        fi
                         ;;
                 esac
                 exit "${FAKE_PG_RESTORE_RC:-0}"
@@ -284,7 +301,9 @@ grep -qF "docker exec -i agnes-postgres-1 pg_restore -U agnes -d agnes_backup_ca
 grep -qF "docker exec -i agnes-postgres-1 pg_restore -f /dev/null" "$transcript" \
     || fail "B: expected the whole dump to be read"
 grep -qF 'TABLE DATA public users' "$transcript.list" || fail "B: users rows must stay in the restore list"
-grep -qF 'TABLE DATA public corpus_chunks' "$transcript.list" && fail "B: corpus_chunks rows must be skipped by default"
+grep -qF 'TABLE DATA public corpus_chunks ' "$transcript.list" && fail "B: corpus_chunks rows must be skipped by default"
+grep -qF 'TABLE DATA public corpus_chunk_vectors' "$transcript.list" && fail "B: rows of a table that references a skipped table must be skipped"
+grep -qF 'TABLE DATA public corpus_files' "$transcript.list" || fail "B: rows of a table a skipped table references must stay"
 grep -qF 'INDEX public idx_corpus_chunks_text_fts' "$transcript.list" || fail "B: indexes must stay in the restore list"
 grep -qF "docker exec agnes-postgres-1 psql -U agnes -d agnes_backup_canary_quick -tAc SELECT count(*) FROM users;" "$transcript" \
     || fail "B: expected the trivial sanity query against the canary DB"
@@ -642,6 +661,30 @@ printf 'database:\n  backend: side_car\n' > "$instance_yaml"
 ) || fail "V: pg_restore --list stopping early under an ignored SIGPIPE must not fail the run"
 grep -q '^OK ' "$tmp"/data/backups/system-duckdb/*/PG_STATUS || fail "V: PG_STATUS must be OK"
 echo "OK: V — an early pg_restore exit passes when systemd ignores SIGPIPE"
+
+run_scenario W
+quick_check_run() {
+    rm -f "$transcript.list"
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        AGNES_DB_BACKUP_INSTANCE_YAML="$instance_yaml" \
+        AGNES_DB_BACKUP_POSTGRES_CONTAINER="agnes-postgres-1" \
+        FAKE_PG_CONTAINER_UP=1 \
+        WEBHOOK_URL="" \
+        PATH="$fake_bin:$PATH" \
+        bash "$sandboxed"
+}
+printf 'database:\n  backend: side_car\nbackup:\n  quick_check_skip_table_data: corpus_chunks\n' > "$instance_yaml"
+quick_check_run || fail "W: an override that names only the parent table must still pass"
+grep -qF 'TABLE DATA public corpus_chunk_vectors' "$transcript.list" && fail "W: the override must also skip the rows of tables that reference it"
+grep -q '^quick check skips the rows of: public.corpus_chunk_vectors, public.corpus_chunks$' "$tmp"/data/backups/system-duckdb/*/pg-verify.log \
+    || fail "W: pg-verify.log must name every table whose rows were skipped"
+printf 'database:\n  backend: side_car\nbackup:\n  quick_check_skip_table_data: corpus_files\n' > "$instance_yaml"
+quick_check_run || fail "W: skipping a grandparent table must pass"
+grep -qE 'TABLE DATA public corpus_(files|chunks|chunk_vectors) ' "$transcript.list" && fail "W: tables that reference a skipped table through other tables must be skipped"
+grep -qF 'TABLE DATA public users' "$transcript.list" || fail "W: unrelated tables must stay"
+if FAKE_POST_DATA_FAIL=1 quick_check_run; then fail "W: a dump whose foreign keys cannot be read must fail the check"; fi
+grep -q '^FAILED ' "$tmp"/data/backups/system-duckdb/*/PG_STATUS || fail "W: PG_STATUS must be FAILED when the foreign keys cannot be read"
+echo "OK: W — the quick check also skips tables that reference a skipped table"
 
 echo "OK: T — a skip keeps an unresolved failure"
 
