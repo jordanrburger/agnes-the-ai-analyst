@@ -1179,6 +1179,12 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onCardSend: (text: string) => {
+      const from = session.currentChatId()
+      afterAppSaved(() => {
+        if (session.currentChatId() === from) session.sendFromCard(text)
+      })
+    },
     onResend: (text: string) => afterAppSaved(() => session.send(text)),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
@@ -1421,13 +1427,13 @@ export const ChatPage = ({
     chatId,
     items: session.state.items,
     blocked: true,
-    send: session.send,
+    send: session.sendFromCard,
   })
   signInLive.current = {
     chatId,
     items: session.state.items,
     blocked: signInBlocked,
-    send: session.send,
+    send: session.sendFromCard,
   }
   useEffect(() => {
     if (!chatId || !signedInSource) return
@@ -1483,13 +1489,13 @@ export const ChatPage = ({
   const decisionsReady = historyPainted && !busy && !decisionsBlocked ? decisionsWaiting : null
   const decisionsLive = useRef({
     blocked: true,
-    send: session.send,
+    send: session.sendFromCard,
     agentId: boundAgentId,
     maxChars: messageMaxChars,
   })
   decisionsLive.current = {
     blocked: decisionsBlocked,
-    send: session.send,
+    send: session.sendFromCard,
     agentId: boundAgentId,
     maxChars: messageMaxChars,
   }
@@ -1813,7 +1819,7 @@ export const ChatPage = ({
     toast.success(
       detail.tellAdmins ? 'Thanks. The admins got your report.' : 'Thanks for the feedback.',
     )
-    if (detail.fix && !readOnly && !paused && !busy) session.send(fixRequest(detail))
+    if (detail.fix && !readOnly && !paused && !busy) session.sendFromCard(fixRequest(detail))
   }
 
   const lastQuestion = history[history.length - 1]
@@ -2560,7 +2566,7 @@ export const ChatPage = ({
                   session.resend(clientMsgId)
                 }}
                 onDiscard={session.discard}
-                onContinue={readOnly ? null : () => session.send('continue')}
+                onContinue={readOnly ? null : () => session.sendFromCard('continue')}
                 onFeedback={feedback}
                 onAskAgain={askAgain}
                 onAskAgainMessage={readOnly ? null : session.askAgain}

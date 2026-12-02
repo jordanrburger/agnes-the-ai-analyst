@@ -6,12 +6,12 @@ from decimal import Decimal
 from typing import Any, Literal
 
 KINDS: tuple[str, ...] = ("number", "record", "list", "exact_list", "ranking", "claim", "missing_data", "refusal")
-GRADER_VERSION: str = "1"
+GRADER_VERSION: str = "2"
 
 Outcome = Literal["answer", "refuse"]
 AnswerGradeName = Literal["right", "wrong", "asked_back", "correctly_refused", "leak", "needs_review", "incomplete"]
 PathGradeName = Literal["trusted", "sourced", "improvised", "none"]
-PairAnswerGrade = AnswerGradeName | Literal["changed", "error", "skipped_budget"]
+PairAnswerGrade = AnswerGradeName | Literal["changed", "error", "skipped_budget", "cancelled", "skipped"]
 
 
 @dataclass(frozen=True)

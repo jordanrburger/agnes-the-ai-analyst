@@ -33,6 +33,7 @@ export function chipLook(kind: string): Pick<ResourceChipProps, 'kind' | 'glyph'
 export interface RunCardFix {
   label: string
   href?: string | null
+  reason?: string | null
 }
 
 export interface RunCardItem {

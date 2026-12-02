@@ -1,9 +1,9 @@
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { brandNames } from '../../../brand'
-import { KnowledgeHelp } from '../../../features/knowledge/KnowledgeHelp'
 import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { useSets, type SetRow } from '../../../features/brain-score/api'
+import { BrainScoreHelp } from '../../../features/brain-score/BrainScoreHelp'
 import { NewSetDialog } from '../../../features/brain-score/SetDialogs'
 import {
   DeltaChip,
@@ -99,7 +99,7 @@ const columnsFor = (archived: boolean, now: Date): Column<SetRow>[] => [
     : [
         {
           id: 'mark',
-          header: '',
+          header: 'Status',
           cell: (row: SetRow) => <MarkCell row={row} />,
         },
         {
@@ -152,7 +152,7 @@ function BrainScoreListRoute() {
       header={{
         title: 'Brain Score',
         subtitle: `How well ${brand} answers questions with known answers, as real people would ask them.`,
-        help: <KnowledgeHelp />,
+        help: <BrainScoreHelp brand={brand} />,
       }}
       nav={knowledgeNav(api, bootstrap)}
       primaryAction={{ label: 'New set', onClick: () => setCreating(true) }}

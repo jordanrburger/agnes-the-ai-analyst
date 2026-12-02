@@ -5,6 +5,7 @@ import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel, activityMoment } from './activityLabel'
 import { AgentExchangeLine } from './AgentExchangeLine'
+import { isAutomaticMessage } from './automaticMessage'
 import { exchangePlan } from './agentExchange'
 import type { SendFeedback } from './AnswerFooter'
 import type { SendBadAnswer } from './badAnswer'
@@ -374,7 +375,7 @@ export const Transcript = ({
           {(step?.rows ?? []).map((exchange) => (
             <AgentExchangeLine key={exchange.key} exchange={exchange} identity={identity} />
           ))}
-          {!step?.hidden && (
+          {!step?.hidden && !isAutomaticMessage(message, viewer) && (
             <UserMessage
               message={message}
               viewer={viewer}

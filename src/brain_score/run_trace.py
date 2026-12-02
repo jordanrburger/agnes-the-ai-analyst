@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
+
 ASK_BACK_TOOL = "AskUserQuestion"
 CERTIFIED_QUERY_PREFIX = "certified_query:"
 METRIC_PREFIX = "metric:"
@@ -30,11 +32,15 @@ def _attachment_text(part: dict) -> str | None:
     return None
 
 
+def answer_prose(text: str) -> str:
+    return strip_run_report_block(strip_next_actions_block(strip_block(text or ""))).strip()
+
+
 def final_answer(answer: str, messages: list[dict]) -> str:
     last = next((m for m in reversed(messages) if m.get("role") == "assistant"), None)
     if last is None:
-        return answer
-    text = answer or str(last.get("content") or "")
+        return answer_prose(answer)
+    text = answer_prose(answer or str(last.get("content") or ""))
     attached = [t for t in (_attachment_text(p) for p in _parts(last)) if t]
     return "\n\n".join([text, *attached]) if attached else text
 
