@@ -488,6 +488,19 @@
     });
   }
 
+  function withPrepared(q) {
+    if (!q || !manifest || manifest.mode !== "viewer") { return q; }
+    if (disconnected || preparedEpoch !== disclosureEpoch || Date.now() >= preparedUntil) { return q; }
+    var kept = Object.prototype.hasOwnProperty.call(preparedRows, q.name) ? preparedRows[q.name] : null;
+    if (!kept || !kept.refreshed_at || kept.error) { return q; }
+    var shown = {};
+    for (var key in q) { if (Object.prototype.hasOwnProperty.call(q, key)) { shown[key] = q[key]; } }
+    shown.refreshed_at = kept.refreshed_at;
+    shown.as_of = kept.as_of || null;
+    shown.last_error = null;
+    return shown;
+  }
+
   function loadManifest() {
     return call("", { method: "GET" }).then(function (body) {
       manifest = body;
@@ -1254,7 +1267,7 @@
       var earlierDay = false;
       var today = Math.floor(Date.now() / 86400000);
       for (var i = 0; i < queries.length; i++) {
-        var q = queries[i];
+        var q = withPrepared(queries[i]);
         var shownAt = q.refreshed_at ? q.as_of || q.refreshed_at : null;
         if (perReader && shownAt && (oldestAsOf === null || Date.parse(shownAt) < Date.parse(oldestAsOf))) { oldestAsOf = shownAt; }
         if (perReader && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }
