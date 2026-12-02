@@ -20,7 +20,7 @@
     "agents": "/agents",
     "memories": "/settings/memory",
     "artifact_watches": "/me/artifact-watches",
-    "personal_agent": "/me/artifact-updates",
+    "personal_agent": "/me/personal-agent",
     "my_reports": "/me/issues",
     "documentation": "/documentation",
     "whats_new": "/whats-new",

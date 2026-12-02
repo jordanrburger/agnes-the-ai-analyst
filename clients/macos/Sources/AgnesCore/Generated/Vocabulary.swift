@@ -34,7 +34,7 @@ public enum Vocabulary {
     public static let memories = "/settings/memory"
     public static let myReports = "/me/issues"
     public static let news = "/news"
-    public static let personalAgent = "/me/artifact-updates"
+    public static let personalAgent = "/me/personal-agent"
     public static let profile = "/settings/profile"
     public static let wallet = "/wallet"
     public static let whatsNew = "/whats-new"
