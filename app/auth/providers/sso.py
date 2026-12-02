@@ -40,6 +40,7 @@ instance. On DuckDB the answer is simply ``False``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -817,7 +818,9 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         audit_login_success(bound_user["id"], provider="sso", request=request)
 
         jwt_token = create_access_token(bound_user["id"], bound_user["email"])
-        target = safe_next_path(request.session.pop("login_next", None), user_id=bound_user["id"])
+        target = await asyncio.to_thread(
+            safe_next_path, request.session.pop("login_next", None), user_id=bound_user["id"]
+        )
         from app.api.source_credentials import sign_in_landing
 
         target = await sign_in_landing(request, bound_user["id"], target, provider="sso")

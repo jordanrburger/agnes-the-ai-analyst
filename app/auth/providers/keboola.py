@@ -8,6 +8,7 @@ the shared helper; membership in the configured project is the trust
 boundary, so the allowed_domain filter is deliberately NOT applied here.
 """
 
+import asyncio
 import logging
 
 from authlib.integrations.starlette_client import OAuth
@@ -235,7 +236,7 @@ async def keboola_callback(request: Request):
         from app.auth.login_audit import audit_login_success
 
         audit_login_success(user["id"], provider="keboola", request=request)
-        target = safe_next_path(request.session.pop("login_next", None), user_id=user["id"])
+        target = await asyncio.to_thread(safe_next_path, request.session.pop("login_next", None), user_id=user["id"])
         from app.api.source_credentials import sign_in_landing
 
         target = await sign_in_landing(request, user["id"], target, provider="keboola")

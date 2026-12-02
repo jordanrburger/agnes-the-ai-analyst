@@ -775,7 +775,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   (`keboola_crm`, or `keboola_crm_2` when taken), and `agnes admin mcp source
   add --display-name "Keboola CRM"` does the same. The technical name names the
   source's tables and tools and stays as it is when you rename the source
-  under **Advanced settings**. To register one tool
+  under **Advanced settings**, which, while closed, shows the source's
+  transport, endpoint URL or command, and whether it is enabled. To register one tool
   by hand, `agnes admin mcp tool register` takes the tool's argument schema
   with `--input-schema`, as JSON or `@file.json`; without it the tool is
   offered with no arguments. The schema must be a JSON object whose
