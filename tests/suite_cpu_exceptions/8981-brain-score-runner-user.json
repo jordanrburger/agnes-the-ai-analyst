@@ -1,0 +1,4 @@
+{
+  "file": "tests/test_auth_system_users.py",
+  "exception": "security"
+}
