@@ -709,6 +709,48 @@ def test_semantic_search_degrades_at_once_when_every_model_slot_is_busy(
     assert [r["id"] for r in body["data"]] == [one["id"]]
 
 
+def test_a_degraded_search_answers_from_the_word_matches_already_found(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import semantic_search
+    from src.repositories import artifacts_pg
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _switches_on(monkeypatch, "better_search")
+    sections, config = _vector_sections(monkeypatch)
+    one = _create(c, me, "Notes", "The narwhal budget was approved.")["id"]
+    _index()
+    monkeypatch.setattr(semantic_search, "embeddings_config", lambda: config)
+    monkeypatch.setattr(semantic_search, "start_query_embedding", lambda *a, **kw: _Embedded())
+    monkeypatch.setattr(semantic_search, "deadline_ms", lambda: 2000)
+
+    monkeypatch.setattr(artifacts_pg, "_semantic_candidates_sql", lambda *a, **kw: "SELECT pg_sleep(5)")
+    listed = ArtifactsPgRepository.list_view
+
+    def list_view(self, *a, **kw):
+        if kw.get("q"):
+            raise AssertionError("the words were searched a second time")
+        return listed(self, *a, **kw)
+
+    monkeypatch.setattr(ArtifactsPgRepository, "list_view", list_view)
+
+    body = c.get("/api/artifacts", params={"q": "narwhal"}, headers=me).json()
+
+    assert (body["search_mode"], body["partial"], body["total"]) == ("degraded", True, 1)
+    assert [row["id"] for row in body["data"]] == [one]
+    assert "<mark>" in body["data"][0]["search_snippet"]
+
+
+class _Embedded:
+    elapsed_ms = 0.0
+
+    def result(self):
+        return [1.0, 0.0, 0.0, 0.0]
+
+    def cancel(self):
+        pass
+
+
 def test_a_failed_section_embedding_marks_the_artifact_for_the_sweep(
     state_backend, seeded_app_both, pg_engine, monkeypatch
 ):
