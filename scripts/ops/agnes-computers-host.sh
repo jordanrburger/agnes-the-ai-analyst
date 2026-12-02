@@ -1,10 +1,17 @@
 #!/bin/bash
 set -euo pipefail
+export PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
 
 APP_DIR="${AGNES_APP_DIR:-/opt/agnes}"
 ENV_FILE="$APP_DIR/.env"
 STATE_DIR="${STATE_DIR:-/data/state}"
-INCUS_DIR=/var/lib/incus
+INCUS_DIR="${AGNES_INCUS_DIR:-/var/lib/incus}"
+INCUS_TIMEOUT=120
+INCUS_IMPORT_TIMEOUT=600
+DISK="${AGNES_COMPUTERS_DISK:-/dev/disk/by-id/google-agnes-computers}"
+BLANK_BYTES=$((65 * 1024 * 1024))
+POOL_DIR="$INCUS_DIR/storage-pools/agnes"
+RECOVERY_MARKER="$INCUS_DIR/agnes-computers-recovery"
 POOL_GIB=24
 ZABBLY_KEY=/etc/apt/keyrings/zabbly.asc
 ZABBLY_FINGERPRINT=4EFC590696CB15B87C73A3AD82CC8797C838DCFD
@@ -61,6 +68,10 @@ computers_enabled() {
   [ "$(computers_config | cut -d' ' -f1)" = on ]
 }
 
+run_incus() {
+  timeout "$INCUS_TIMEOUT" incus "$@" </dev/null
+}
+
 image_wanted() {
   computers_config | cut -d' ' -f2
 }
@@ -75,13 +86,13 @@ put() {
 }
 
 running_incus() {
-  if incus info >/dev/null 2>&1; then
+  if run_incus info >/dev/null 2>&1; then
     return 1
   fi
   systemctl start incus.socket incus.service
   local attempt
   for attempt in $(seq 1 30); do
-    incus info >/dev/null 2>&1 && return 0
+    run_incus info >/dev/null 2>&1 && return 0
     sleep "$attempt"
   done
   log "Incus does not answer"
@@ -89,7 +100,7 @@ running_incus() {
 }
 
 install_incus() {
-  if command -v incus >/dev/null 2>&1; then
+  if type -P incus >/dev/null; then
     return 1
   fi
   . /etc/os-release
@@ -119,34 +130,277 @@ Signed-By: $ZABBLY_KEY" || true
   systemctl enable --now incus.socket incus.service >/dev/null 2>&1
   local attempt
   for attempt in $(seq 1 30); do
-    incus version >/dev/null 2>&1 && return 0
+    run_incus version >/dev/null 2>&1 && return 0
     sleep "$attempt"
   done
   log "Incus did not answer after the install"
   exit 1
 }
 
-preseed() {
-  if ! incus storage show agnes >/dev/null 2>&1; then
-    local free_gib
-    free_gib="$(df -BG --output=avail "$INCUS_DIR" | tail -1 | tr -dc '0-9')"
-    if [ "${free_gib:-0}" -le "$POOL_GIB" ]; then
-      log "only ${free_gib:-0} GiB free on the boot disk under $INCUS_DIR; the $POOL_GIB GiB pool needs more, so give the host a larger boot disk"
-      exit 1
+fail() {
+  log "$*"
+  exit 1
+}
+
+pool_info() {
+  local info
+  info="$(run_incus query '/1.0/storage-pools?recursion=1' | python3 -c '
+import json, sys
+
+for pool in json.load(sys.stdin):
+    if pool["name"] == "agnes":
+        print(pool["status"], pool["config"].get("source", ""))
+')"
+  POOL_STATUS="${info%% *}"
+  POOL_SOURCE="${info#* }"
+}
+
+classify_disk() {
+  local probed rc=0 listing folder mount_point
+  probed="$(blkid -p -o export "$DISK")" || rc=$?
+  if [ "$rc" = 2 ] && [ -z "$probed" ]; then
+    local differs=0
+    cmp -s -n "$BLANK_BYTES" "$DISK" /dev/zero || differs=$?
+    case "$differs" in
+      0) DISK_STATE=blank; return 0 ;;
+      1) fail "the Computers disk $DISK is not blank but holds no filesystem blkid recognises; it is left untouched" ;;
+      *) fail "the Computers disk $DISK cannot be read; it is left untouched" ;;
+    esac
+  fi
+  if [ "$rc" != 0 ]; then
+    fail "blkid cannot tell what is on the Computers disk $DISK (exit $rc); it is left untouched"
+  fi
+  if ! grep -qx TYPE=btrfs <<<"$probed" || ! grep -qx LABEL=agnes <<<"$probed" || grep -q '^PTTYPE=' <<<"$probed"; then
+    fail "the Computers disk $DISK holds something other than the Incus pool agnes; it is left untouched"
+  fi
+  mount_point="$(mktemp -d)"
+  rc=0
+  listing="$(unshare --mount sh -c 'mount -o ro,nosuid,nodev,noexec,subvolid=5 "$1" "$2" && ls -1 "$2"' sh "$DISK" "$mount_point")" || rc=$?
+  rmdir "$mount_point"
+  if [ "$rc" != 0 ]; then
+    fail "the btrfs filesystem on the Computers disk $DISK cannot be mounted read-only; it is left untouched"
+  fi
+  for folder in containers custom images virtual-machines; do
+    if ! grep -qx "$folder" <<<"$listing"; then
+      fail "the btrfs filesystem on the Computers disk $DISK has no Incus folder $folder (another use of the disk, or a pool creation that was cut off); it is left untouched"
     fi
-    incus storage create agnes btrfs "size=${POOL_GIB}GiB"
+  done
+  DISK_STATE=agnes
+}
+
+create_loop_pool() {
+  local free_gib
+  free_gib="$(df -BG --output=avail "$INCUS_DIR" | tail -1 | tr -dc '0-9')"
+  if [ "${free_gib:-0}" -le "$POOL_GIB" ]; then
+    log "only ${free_gib:-0} GiB free on the boot disk under $INCUS_DIR; the $POOL_GIB GiB pool needs more, so give the host a larger boot disk"
+    exit 1
   fi
-  if ! incus network show incusbr0 >/dev/null 2>&1; then
-    incus network create incusbr0 ipv4.address=10.77.0.1/24 ipv4.nat=true ipv6.address=none
+  run_incus storage create agnes btrfs "size=${POOL_GIB}GiB"
+}
+
+grow_pool() {
+  local size used
+  if [ "$POOL_STATUS" != Created ] || { [ "$POOL_SOURCE" != "$DISK" ] && [ "$POOL_SOURCE" != "$(disk_uuid)" ]; }; then
+    return 0
   fi
+  if ! size="$(blockdev --getsize64 "$DISK")" \
+    || ! used="$(btrfs filesystem usage -b "$POOL_DIR" | awk '/Device size:/{print $3}')" \
+    || [ -z "$used" ]; then
+    log "cannot read the size of the pool agnes; it is not checked for growth this tick"
+    return 0
+  fi
+  if [ "$size" -gt "$used" ] && ! btrfs filesystem resize max "$POOL_DIR" >&2; then
+    log "the pool agnes keeps its $used bytes on a disk of $size"
+  fi
+}
+
+disk_uuid() {
+  blkid -p -s UUID -o value "$DISK"
+}
+
+network() {
+  if ! run_incus network show incusbr0 >/dev/null 2>&1; then
+    run_incus network create incusbr0 ipv4.address=10.77.0.1/24 ipv4.nat=true ipv6.address=none
+  fi
+}
+
+default_profile() {
   local devices
-  devices="$(incus profile device list default)"
+  devices="$(run_incus profile device list default)"
   if ! printf '%s\n' "$devices" | grep -qx root; then
-    incus profile device add default root disk path=/ pool=agnes
+    run_incus profile device add default root disk path=/ pool=agnes
   fi
   if ! printf '%s\n' "$devices" | grep -qx eth0; then
-    incus profile device add default eth0 nic network=incusbr0 name=eth0
+    run_incus profile device add default eth0 nic network=incusbr0 name=eth0
   fi
+}
+
+guarded_computer_profile() {
+  local body existing
+  body="$(run_incus query /1.0/profiles/default | python3 -c '
+import json, sys
+
+devices = json.load(sys.stdin)["devices"]
+for device in devices.values():
+    if device.get("type") == "nic":
+        device["security.port_isolation"] = "true"
+print(json.dumps({"name": "agnes-computer", "config": {"boot.autostart": "false"}, "devices": devices}))
+')"
+  existing="$(run_incus query /1.0/profiles)"
+  if grep -q '"/1.0/profiles/agnes-computer"' <<<"$existing"; then
+    run_incus query -X PATCH /1.0/profiles/agnes-computer -d "$body" >/dev/null
+  else
+    run_incus query -X POST /1.0/profiles -d "$body" >/dev/null
+  fi
+}
+
+hold_sidecar() {
+  local containers profiles kept tmp
+  profiles="$(sed -n 's/^COMPOSE_PROFILES=//p' "$ENV_FILE" | tail -n 1)"
+  case ",$profiles," in
+    *,computers,*)
+      kept=",$profiles,"
+      kept="${kept//,computers,/,}"
+      kept="${kept#,}"
+      tmp="$(mktemp)"
+      { grep -v '^COMPOSE_PROFILES=' "$ENV_FILE" || true; printf 'COMPOSE_PROFILES=%s\n' "${kept%,}"; } > "$tmp"
+      cat "$tmp" > "$ENV_FILE"
+      rm -f "$tmp"
+      ;;
+  esac
+  containers="$(docker ps -aq --filter "name=^${SIDECAR}\$")"
+  if [ -n "$containers" ]; then
+    docker rm -f "$SIDECAR" >/dev/null
+  fi
+}
+
+mark_recovery() {
+  local uuid
+  uuid="$(disk_uuid)"
+  if [ -z "$uuid" ]; then
+    fail "the Computers disk $DISK has no filesystem UUID; it is left untouched"
+  fi
+  printf '%s\n' "$uuid" > "$RECOVERY_MARKER.new"
+  sync "$RECOVERY_MARKER.new"
+  mv "$RECOVERY_MARKER.new" "$RECOVERY_MARKER"
+  sync "$INCUS_DIR"
+}
+
+unknown_volumes() {
+  run_incus query -X POST /internal/recover/validate -d "$1" | python3 -c '
+import json, sys
+
+found = json.load(sys.stdin)
+if found["DependencyErrors"]:
+    sys.exit("agnes-computers-host: recovering the pool needs: " + "; ".join(found["DependencyErrors"]))
+print(len(found["UnknownVolumes"] or []))
+'
+}
+
+subordinate_ids() {
+  awk -F: -v file="$1" '$1 == "root" && $3 >= 65536 { print $2, $3; found = 1; exit }
+    END { if (!found) { print "agnes-computers-host: no usable root line in " file > "/dev/stderr"; exit 1 } }' "$1"
+}
+
+repair_volumes() {
+  local volumes uids gids base range gid_base gid_range map quotas volume dir owner last id size
+  volumes="$(run_incus storage volume list agnes type=custom -f csv -c n)"
+  if [ -z "$volumes" ]; then
+    return 0
+  fi
+  uids="$(subordinate_ids /etc/subuid)"
+  gids="$(subordinate_ids /etc/subgid)"
+  read -r base range <<<"$uids"
+  read -r gid_base gid_range <<<"$gids"
+  map="[{\"Isuid\":true,\"Isgid\":false,\"Hostid\":$base,\"Nsid\":0,\"Maprange\":$range},{\"Isuid\":false,\"Isgid\":true,\"Hostid\":$gid_base,\"Nsid\":0,\"Maprange\":$gid_range}]"
+  if ! quotas="$(btrfs qgroup show -r --raw "$POOL_DIR")"; then
+    log "the pool has no readable btrfs quotas, so the volumes keep no size limit"
+    quotas=
+  fi
+  while read -r volume; do
+    dir="$POOL_DIR/custom/default_$volume"
+    owner="$(stat -c %u "$dir")"
+    last="$(run_incus storage volume get agnes "$volume" volatile.idmap.last)"
+    if [ "$owner" -ge "$base" ] && [ "$owner" -lt $((base + range)) ] && [ -z "$last" ]; then
+      run_incus storage volume set agnes "$volume" volatile.idmap.last "$map"
+    fi
+    id="$(btrfs inspect-internal rootid "$dir")"
+    size="$(awk -v group="0/$id" '$1 == group { print $4 }' <<<"$quotas")"
+    last="$(run_incus storage volume get agnes "$volume" size)"
+    if [ -n "$size" ] && [ "$size" != none ] && [ -z "$last" ]; then
+      run_incus storage volume set agnes "$volume" size "${size}B"
+    fi
+  done <<<"$volumes"
+}
+
+recover_pool() {
+  local body known='{"pools":[{"name":"agnes"}]}' unknown found
+  if [ ! -e "$DISK" ]; then
+    fail "recovering the pool agnes is not finished and the Computers disk $DISK is not attached"
+  fi
+  found="$(disk_uuid)"
+  if [ "$found" != "$(cat "$RECOVERY_MARKER")" ]; then
+    fail "the Computers disk $DISK is not the one whose recovery was started; it is left untouched"
+  fi
+  log "recovering the pool agnes from $DISK"
+  hold_sidecar
+  network
+  default_profile
+  guarded_computer_profile
+  body="$known"
+  if [ -z "$POOL_STATUS" ]; then
+    body="{\"pools\":[{\"name\":\"agnes\",\"driver\":\"btrfs\",\"config\":{\"source\":\"$DISK\"}}]}"
+  fi
+  unknown="$(unknown_volumes "$body")"
+  if [ -z "$POOL_STATUS" ] || [ "$unknown" != 0 ]; then
+    timeout "$INCUS_IMPORT_TIMEOUT" incus query -X POST /internal/recover/import -d "$body" </dev/null >/dev/null
+  fi
+  pool_info
+  if [ "$POOL_STATUS" != Created ]; then
+    fail "the import left the pool agnes in state ${POOL_STATUS:-missing}"
+  fi
+  unknown="$(unknown_volumes "$known")"
+  if [ "$unknown" != 0 ]; then
+    fail "$unknown volumes on the Computers disk were not imported"
+  fi
+  repair_volumes
+  run_incus query -X PATCH /1.0/profiles/agnes-computer -d '{"config":{"boot.autostart":""}}' >/dev/null
+  rm "$RECOVERY_MARKER"
+  sync "$INCUS_DIR"
+  log "recovered the pool agnes from $DISK"
+}
+
+pool() {
+  pool_info
+  if [ -z "$POOL_STATUS" ] && ! udevadm settle --timeout=60; then
+    fail "the host's devices did not settle, so it is not known whether the Computers disk is attached"
+  fi
+  if [ -e "$RECOVERY_MARKER" ]; then
+    recover_pool
+    grow_pool
+  elif [ -z "$POOL_STATUS" ] && [ ! -e "$DISK" ]; then
+    create_loop_pool
+  elif [ -z "$POOL_STATUS" ]; then
+    classify_disk
+    if [ "$DISK_STATE" = blank ]; then
+      run_incus storage create agnes btrfs "source=$DISK"
+    else
+      mark_recovery
+      recover_pool
+      grow_pool
+    fi
+  elif [ -e "$DISK" ]; then
+    case "$POOL_STATUS" in
+      Pending | Errored) fail "the pool agnes is in state $POOL_STATUS, left by a creation that was cut off; check it and the Computers disk $DISK by hand" ;;
+    esac
+    grow_pool
+  fi
+}
+
+preseed() {
+  pool
+  network
+  default_profile
 }
 
 egress() {
@@ -243,7 +497,7 @@ image_current() {
     name="${name%/container}"
     [ "${name%%[+_]*}" = "$release" ] || continue
     [ "$(cat "$IMAGE_DIR/sha-$name-$flavour" 2>/dev/null)" = "$sha" ] && return 0
-  done < <(incus image alias list --format csv | cut -d, -f1)
+  done < <(run_incus image alias list --format csv | cut -d, -f1)
   return 1
 }
 
@@ -308,11 +562,11 @@ image() {
       if "$@"; then
         rm -f "$failed"
         printf "%s\n" "$sha" > "$record"
-        incus image alias list --format csv | cut -d, -f1 | while read -r old; do
+        timeout 120 incus image alias list --format csv </dev/null | cut -d, -f1 | while read -r old; do
           case "$old" in "$alias") continue ;; agnes-computer/*) ;; *) continue ;; esac
           case "$old" in */container) kind=container ;; *) kind=vm ;; esac
           if [ "$kind" = "$flavour" ]; then
-            incus image delete "$old" && echo "$(date -u +%FT%TZ) deleted the older image $old"
+            timeout 120 incus image delete "$old" </dev/null && echo "$(date -u +%FT%TZ) deleted the older image $old"
           fi
         done
         echo "$(date -u +%FT%TZ) published $alias"

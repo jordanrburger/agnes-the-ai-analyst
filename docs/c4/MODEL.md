@@ -3674,7 +3674,7 @@ The only container that talks to the host's Incus socket, in the computers compo
 
 *Container · bash, Incus CLI*
 
-scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick while features.computers_enabled is on: installs and prepares Incus, keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour.
+scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick (by a cron line of its own where upgrades are manual) while features.computers_enabled is on: installs and prepares Incus, creates the pool on the dedicated Computers disk or recovers it from there after a VM replacement, keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour.
 
 - Uses:
   - → `computersRunner` computers-runner — Starts the sidecar; reads the running version and the image build files from it [Docker CLI]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -46,6 +47,129 @@ def test_a_host_without_computers_on_is_left_alone(tmp_path, instance_yaml):
     assert result.returncode == 0, result.stderr
     assert not calls.exists()
     assert (app / ".env").read_text() == "AGNES_TAG=stable\n"
+
+
+DISK_TOOLS = {
+    "timeout": 'shift; exec "$@"',
+    "udevadm": "exit 0",
+    "blkid": 'case "$*" in *"-s UUID"*) echo disk-uuid ;; *) printf "%b" "$BLKID_OUT"; exit "$BLKID_RC" ;; esac',
+    "unshare": 'printf "%b" "$LISTING"; exit "$MOUNT_RC"',
+    "docker": 'echo "docker $*" >> "$CALLS"; case "$1" in ps) echo running ;; esac',
+    "incus": r"""echo "incus $*" >> "$CALLS"
+case "$*" in
+  "query /1.0/storage-pools?recursion=1") echo "$POOLS" ;;
+  "query /1.0/profiles/default") echo '{"devices": {"eth0": {"type": "nic", "network": "incusbr0"}}}' ;;
+  "query /1.0/profiles") echo '[]' ;;
+  *recover/validate*) echo '{"DependencyErrors": ["a profile"], "UnknownVolumes": null}' ;;
+  "storage create"*) exit 1 ;;
+esac""",
+}
+INCUS_FOLDERS = "containers\\ncustom\\nimages\\nvirtual-machines\\n"
+POOL_DISK = "TYPE=btrfs\\nLABEL=agnes\\n"
+
+
+def _run_with_disk(
+    tmp_path: Path,
+    *,
+    content: bytes | None = b"",
+    blkid: tuple[str, int] = ("", 2),
+    listing: str = INCUS_FOLDERS,
+    mount_rc: int = 0,
+    pools: str = "[]",
+    marker: str | None = None,
+) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
+    for folder in ("app", "state", "bin", "incus"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "app" / ".env").write_text("COMPOSE_PROFILES=tls,computers\n")
+    (tmp_path / "state" / "instance.yaml").write_text("features:\n  computers_enabled: true\n")
+    disk = tmp_path / "disk"
+    if content is not None:
+        with disk.open("wb") as handle:
+            handle.write(content)
+            handle.truncate(70 * 1024 * 1024)
+    if marker is not None:
+        (tmp_path / "incus" / "agnes-computers-recovery").write_text(marker)
+    for tool, body in DISK_TOOLS.items():
+        stub = tmp_path / "bin" / tool
+        stub.write_text(f"#!/bin/sh\n{body}\n")
+        stub.chmod(0o755)
+    calls = tmp_path / "calls"
+    env = {
+        **os.environ,
+        "AGNES_APP_DIR": str(tmp_path / "app"),
+        "AGNES_INCUS_DIR": str(tmp_path / "incus"),
+        "AGNES_COMPUTERS_DISK": str(disk),
+        "STATE_DIR": str(tmp_path / "state"),
+        "CALLS": str(calls),
+        "BLKID_OUT": blkid[0],
+        "BLKID_RC": str(blkid[1]),
+        "LISTING": listing,
+        "MOUNT_RC": str(mount_rc),
+        "POOLS": pools,
+        "PATH": os.pathsep.join([str(tmp_path / "bin"), str(Path(sys.executable).parent), os.environ["PATH"]]),
+    }
+    result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False)
+    return result, calls.read_text().splitlines(), tmp_path
+
+
+def test_a_blank_computers_disk_gets_the_pool_without_force(tmp_path):
+    _, calls, root = _run_with_disk(tmp_path)
+
+    created = [call for call in calls if "storage create" in call]
+    assert created == [f"incus storage create agnes btrfs source={root / 'disk'}"]
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ({"content": b"data"}, "not blank"),
+        ({"content": b"\0" * (64 * 1024 * 1024 + 64) + b"_BHRfS_M"}, "not blank"),
+        ({"blkid": ("", 8)}, "cannot tell"),
+        ({"blkid": ("", 127)}, "cannot tell"),
+        ({"blkid": ("TYPE=ext4\\n", 0)}, "something other"),
+        ({"blkid": ("PTTYPE=gpt\\n", 0)}, "something other"),
+        ({"blkid": ("TYPE=btrfs\\nLABEL=backup\\n", 0)}, "something other"),
+        ({"blkid": (POOL_DISK, 0), "listing": "photos\\n"}, "no Incus folder"),
+        ({"blkid": (POOL_DISK, 0), "listing": "", "mount_rc": 32}, "cannot be mounted"),
+        ({"pools": '[{"name": "agnes", "status": "Pending", "config": {}}]'}, "cut off"),
+        ({"content": None, "marker": "disk-uuid\n"}, "not attached"),
+        ({"marker": "another-uuid\n"}, "not the one"),
+    ],
+    ids=[
+        "unrecognised-data",
+        "only-the-second-btrfs-superblock",
+        "ambiguous",
+        "no-blkid",
+        "ext4",
+        "partition-table",
+        "foreign-btrfs",
+        "btrfs-without-incus-data",
+        "unmountable",
+        "pool-creation-cut-off",
+        "recovery-without-its-disk",
+        "recovery-with-another-disk",
+    ],
+)
+def test_a_computers_disk_that_is_not_understood_is_left_alone(tmp_path, case, reason):
+    result, calls, _ = _run_with_disk(tmp_path, **case)
+
+    assert result.returncode == 1
+    assert reason in result.stderr
+    assert not [call for call in calls if "storage create" in call or "recover" in call or call.startswith("docker")]
+
+
+def test_a_recovery_that_cannot_finish_keeps_its_marker_and_the_sidecar_down(tmp_path):
+    result, calls, root = _run_with_disk(tmp_path, blkid=(POOL_DISK, 0))
+
+    assert result.returncode != 0
+    assert "a profile" in result.stderr
+    assert (root / "incus" / "agnes-computers-recovery").read_text() == "disk-uuid\n"
+    assert (root / "app" / ".env").read_text() == "COMPOSE_PROFILES=tls\n"
+    assert "docker rm -f agnes-computers-runner-1" in calls
+    guarded = next(i for i, call in enumerate(calls) if '"boot.autostart": "false"' in call)
+    validated = next(i for i, call in enumerate(calls) if "recover/validate" in call)
+    assert guarded < validated
+    assert not [call for call in calls if "recover/import" in call or "compose" in call]
 
 
 BUILD_IMAGE = SCRIPT.parents[1] / "dev" / "lab" / "build-image.sh"

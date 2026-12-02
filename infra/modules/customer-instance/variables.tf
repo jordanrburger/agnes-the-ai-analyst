@@ -77,8 +77,10 @@ variable "prod_instance" {
     `computers_disk_gb` (default 0, none) creates a separate pd-balanced disk
     for the Computers Incus pool `agnes` and attaches it as
     `/dev/disk/by-id/google-agnes-computers`, without a VM replacement. The
-    module only attaches it: moving the pool onto it is an operator step
-    (docs/computers.md → Move the pool to a dedicated disk). The disk is
+    host script creates the pool on it when computers are turned on and
+    recovers it from there after a VM replacement. A pool already on the boot
+    disk stays there until an operator moves it (docs/computers.md → Move the
+    pool to a dedicated disk). The disk is
     `prevent_destroy`, so a smaller size or 0 fails the plan; grow it only.
     Same field on `dev_instances`.
   EOT
