@@ -25,9 +25,7 @@ import {
   type KpiTile,
   type StripFact,
   Pager,
-  PersonAvatar,
   QUICK_FILTER_THRESHOLD,
-  ResourceName,
   SHARING_LABEL,
   pluralize,
 } from '../../patterns'
@@ -59,6 +57,8 @@ import {
   type WindowDays,
 } from './api'
 import { PublicLinkOff, RetryPreviews } from './actions'
+import { INVENTORY_TAB, InventoryPanel, type InventoryContext } from './inventory'
+import { OwnerName } from './owner'
 
 export const NOT_MEASURED = 'Not measured'
 const SEARCH_MAX_CHARS = 200
@@ -98,6 +98,7 @@ export interface OverviewContext {
   window: WindowDays
   page: number
   q: string
+  inventory: InventoryContext
   onPageChange: (page: number) => void
   onQueryChange: (q: string) => void
   onWindowChange: (value: WindowDays) => void
@@ -526,30 +527,6 @@ function ArtifactName({ id, title, hidden }: { id: string; title: string; hidden
     <span className="tw:text-muted-foreground">{title}</span>
   ) : (
     <TitleCell href={`/artifacts/${encodeURIComponent(id)}`} title={title} />
-  )
-}
-
-function OwnerName({
-  name,
-  email,
-  id,
-}: {
-  name?: string | null
-  email?: string | null
-  id: string
-}) {
-  return (
-    <ResourceName
-      mark={
-        <PersonAvatar
-          aria-hidden
-          user={{ name: name ?? undefined, email: email ?? '' }}
-          size={24}
-        />
-      }
-      title={name || email || id}
-      meta={name && email ? email : undefined}
-    />
   )
 }
 
@@ -1120,11 +1097,18 @@ export function overviewSections(ctx: OverviewContext): DetailSection[] {
           label="Artifacts overview"
           source={{ param: 'section' }}
           defaultTab="attention"
-          resetParams={['page', 'q']}
-          tabs={SECTIONS.map((id) => {
-            const Panel = PANELS[id]
-            return { id, title: TAB_TITLES[id], content: <Panel ctx={ctx} /> }
-          })}
+          resetParams={['page', 'q', 'inv_q', 'inv_f', 'inv_order']}
+          tabs={[
+            ...SECTIONS.map((id) => {
+              const Panel = PANELS[id]
+              return { id, title: TAB_TITLES[id], content: <Panel ctx={ctx} /> }
+            }),
+            {
+              id: INVENTORY_TAB,
+              title: 'Inventory',
+              content: <InventoryPanel ctx={ctx.inventory} />,
+            },
+          ]}
         />
       ),
     },

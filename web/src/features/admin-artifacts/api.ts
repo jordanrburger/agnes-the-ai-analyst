@@ -16,6 +16,38 @@ export type UsageSurface = Schemas['UsageSurface']
 export type DataIdentity = Schemas['DataIdentity']
 export type TopRead = Schemas['TopRead']
 export type AttentionCondition = Schemas['AttentionCondition']
+export type InventoryPage = Schemas['AdminArtifactInventoryPage']
+export type InventoryRow = Schemas['AdminArtifactInventoryRow']
+
+export interface InventoryQuery {
+  window: WindowDays
+  q?: string
+  sharing?: string[]
+  guests?: boolean
+  owner_state?: string[]
+  status?: string[]
+  kind?: string[]
+  live_data?: boolean
+  max_opens?: number
+  inactive_days?: number
+  min_age_days?: number
+  sort: string
+  direction: 'asc' | 'desc'
+}
+
+export const INVENTORY_PATH = '/api/admin/artifacts/inventory'
+export const INVENTORY_CSV_CAP = 50_000
+
+export function inventoryCsvHref(query: InventoryQuery): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === '') continue
+    if (Array.isArray(value)) for (const item of value) params.append(key, String(item))
+    else params.append(key, String(value))
+  }
+  params.append('format', 'csv')
+  return `${INVENTORY_PATH}?${params.toString()}`
+}
 
 export const SECTIONS = [
   'attention',
@@ -59,6 +91,12 @@ export function adminArtifactsApi(api: ApiClient) {
         api.POST('/api/admin/artifacts/{artifact_id}/public-link/off', {
           params: { path: { artifact_id: artifactId } },
           body: { reason },
+        }),
+      ),
+    inventory: (query: InventoryQuery, cursor?: string): Promise<InventoryPage> =>
+      unwrap(
+        api.GET('/api/admin/artifacts/inventory', {
+          params: { query: { ...query, limit: 100, ...(cursor ? { cursor } : {}) } },
         }),
       ),
     retryPreviews: (reason: string) =>
