@@ -41,8 +41,13 @@ def enabled() -> bool:
 def require_enabled() -> None:
     from fastapi import HTTPException
 
-    if not enabled():
+    from app.switches import switch_value
+    from src.repositories import RequiresPostgresBackend, use_pg
+
+    if not switch_value(SWITCH):
         raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
+    if not use_pg():
+        raise RequiresPostgresBackend("the default agent's own setup")
 
 
 def instructions() -> str:
