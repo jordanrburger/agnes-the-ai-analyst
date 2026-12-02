@@ -589,9 +589,8 @@ def build_plain_preview(
     if origin == "agnes" and _first_party_name(name) == "data_app_action_call":
         from src.data_apps.views_service import action_approval_preview
 
-        wording = action_approval_preview(args.get("slug"), args.get("action"), args.get("parameters"))
+        wording = action_approval_preview(args.get("slug"), args.get("action"), args.get("parameters"), user_email)
         if wording:
-            # The app's own words for its write, filled with the values the agent passed.
             headline = wording["headline"]
             sentence = _Sentence().strong(headline)
             facts = list(wording["facts"])
@@ -613,7 +612,6 @@ def build_plain_preview(
         "sentence": sentence.parts,
         "facts": facts,
         "allow_label": allow_label,
-        # The app the write runs in, for the card's header (the note above says the same in words).
         "app_label": app_label,
         "warnings": [],
         "refusals": [],

@@ -13019,16 +13019,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   font-size: var(--fs-12, 12px);
 }
 
-.flag-bar__more {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: var(--ds-text-secondary);
-  text-decoration: underline;
-  cursor: pointer;
-}
-
 .flag-bar__form {
   max-width: 34rem;
   margin-top: 10px;

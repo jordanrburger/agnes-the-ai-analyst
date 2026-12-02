@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { X } from '@keboola/design/icons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -35,6 +35,7 @@ export function FlagBar({
   flagId,
   slug,
   tab,
+  defaultTab = null,
   onClose,
   onDismissed,
 }: {
@@ -43,6 +44,8 @@ export function FlagBar({
   /** The app and page on screen: the bar shows only where the flag points. */
   slug: string
   tab: string | null
+  /** The page an app link without a tab opens. */
+  defaultTab?: string | null
   onClose: () => void
   /** Once dismissed, the figure it points at is no longer flagged: the page drops its mark. */
   onDismissed?: () => void
@@ -130,7 +133,7 @@ export function FlagBar({
     flag.state !== 'open' ||
     !page ||
     page.slug !== slug ||
-    (tab !== null && page.tab !== tab)
+    (tab !== null && (page.tab ?? defaultTab) !== tab)
   )
     return null
   const severity = flagSeverity(flag)
@@ -157,9 +160,7 @@ export function FlagBar({
           {reason.length > short.length ? (
             <>
               {' '}
-              <button type="button" className="flag-bar__more" onClick={() => setMore(!more)}>
-                {more ? 'Less' : 'More'}
-              </button>
+              <ButtonInline onClick={() => setMore(!more)}>{more ? 'Less' : 'More'}</ButtonInline>
             </>
           ) : null}
           <span className="flag-bar__by">{` · ${flag.agent.name}`}</span>
@@ -228,7 +229,7 @@ function ChasePanel({
         <div className="tw:pt-4">
           <TellSomeone
             name={flag.title}
-            to={owner.name}
+            to={owner.email ?? owner.name}
             whoHint="Their email or Slack name"
             message={chaseMessage(
               { name: owner.name, email: owner.email ?? null },

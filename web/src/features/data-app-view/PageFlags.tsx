@@ -23,10 +23,11 @@ export function flagsOnPage(
   slug: string,
   tab: string | null,
   entity: string | null,
+  defaultTab: string | null = null,
 ): AgentFlag[] {
   const here = [...flags].filter((flag) => {
     const page = flagPage(flag)
-    return page !== null && page.slug === slug && page.tab === tab
+    return page !== null && page.slug === slug && (page.tab ?? defaultTab) === tab
   })
   const rank = (flag: AgentFlag) =>
     (flag.blocks_close ? 0 : 2) + (entity && flagPage(flag)?.entity === entity ? 0 : 1)
@@ -39,15 +40,17 @@ export function usePageFlagCount(
   slug: string,
   tab: string | null,
   entity: string | null,
+  defaultTab: string | null = null,
 ): number {
   const flags = useOpenAgentFlags(api)
-  return flags.data ? flagsOnPage(flags.data.values(), slug, tab, entity).length : 0
+  return flags.data ? flagsOnPage(flags.data.values(), slug, tab, entity, defaultTab).length : 0
 }
 
 export function PageFlags({
   api,
   slug,
   tab,
+  defaultTab = null,
   tabLabel,
   entity,
   chip = true,
@@ -57,6 +60,8 @@ export function PageFlags({
   api: ApiClient
   slug: string
   tab: string | null
+  /** The page an app link without a tab opens. */
+  defaultTab?: string | null
   tabLabel: string
   entity: string | null
   /** False renders only the panel (opened from the phone menu). */
@@ -68,7 +73,7 @@ export function PageFlags({
   const open = openProp ?? openState
   const setOpen = (next: boolean) => (onOpenChange ? onOpenChange(next) : setOpenState(next))
   const flags = useOpenAgentFlags(api)
-  const here = flags.data ? flagsOnPage(flags.data.values(), slug, tab, entity) : []
+  const here = flags.data ? flagsOnPage(flags.data.values(), slug, tab, entity, defaultTab) : []
   if (!here.length) return null
   // The chip counts the company on screen; flags for other companies on this page are counted apart.
   const onThis = (flag: AgentFlag) => !entity || flagPage(flag)?.entity === entity
@@ -85,8 +90,9 @@ export function PageFlags({
       {chip ? (
         // Coloured by what's on screen: red when a flag here blocks the close, the agent colour when
         // flags point here, quiet when they're all on other companies.
-        <button
-          type="button"
+        <Button
+          variant="invisible"
+          size="small"
           className="flags-chip"
           data-tone={blocking ? 'blocks' : mine.length ? 'here' : 'elsewhere'}
           onClick={() => setOpen(true)}
@@ -94,7 +100,7 @@ export function PageFlags({
         >
           <Flag aria-hidden size={14} />
           {label}
-        </button>
+        </Button>
       ) : null}
       <SidePanel
         open={open}

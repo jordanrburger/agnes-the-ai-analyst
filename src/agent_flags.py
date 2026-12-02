@@ -472,14 +472,17 @@ def dismiss_flag(*, user_id: str, flag: str, reason: Any) -> dict:
 
 
 def undo_dismiss(*, user_id: str, flag: str) -> dict:
-    """Take back your own dismissal: the flag is open again for everyone it reached."""
-    from src.repositories import agent_flags_repo
+    """Take back your own dismissal: the flag is open again for everyone it reached. Not once its
+    agent is deleted, since nothing could then resolve it."""
+    from src.repositories import agent_flags_repo, agents_repo
 
     repo = agent_flags_repo()
     with repo.engine.begin() as conn:
         row = repo.get_on(conn, flag, lock=True)
         if row is None or not _recipient_of(row, user_id):
             raise FlagRefusal(404, "flag_not_found")
+        if agents_repo().get_by_id(str(row["agent_id"])) is None:
+            raise FlagRefusal(409, "flag_agent_deleted")
         done = repo.undo_dismiss_on(conn, str(row["id"]), user_id)
         if done is None:
             raise FlagRefusal(409, "flag_not_dismissed_by_you")

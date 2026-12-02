@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { AppLink } from '../../patterns/AppLink'
 import { SidePanel } from '../../patterns/SidePanel'
+import { ListRow } from '../../patterns/ListRow'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { TEXT_LINK } from '../../patterns/textLink'
@@ -93,43 +94,43 @@ function CloseRow({
   const note = owner ? `Owner: ${owner.name}` : firstSentence(flag.body)
   return (
     <li className="flag-card__row">
-      <button
-        type="button"
-        className="flag-card__main"
+      <ListRow
         aria-haspopup="dialog"
         onClick={() => onOpen(day)}
-      >
-        <span className="flag-card__row-title">
-          {company ? (
+        title={
+          company ? (
             <>
               <strong>{company}</strong>
               {` · ${flag.title}`}
             </>
           ) : (
             flag.title
-          )}
-        </span>
-        <span className="flag-card__row-note">
-          <FlagTag severity={severity} />
-          <span className="tw:sr-only">. </span>
-          {note}
-        </span>
-      </button>
-      <span className="flag-card__actions">
-        {owner && severity === 'blocks' ? (
-          // A blocker is fixed at the source by the company's owner; Chase nudges them with the flag.
-          <Button variant="invisible" size="small" onClick={() => onChase(flag, owner)}>
-            {`Chase ${owner.name.split(' ')[0] ?? owner.name}`}
-          </Button>
-        ) : null}
-        {action && (
-          <Button variant="secondary" size="small" asChild>
-            <AppLink href={action.href} aria-label={`${action.label}: ${company}`}>
-              {action.label}
-            </AppLink>
-          </Button>
-        )}
-      </span>
+          )
+        }
+        sub={
+          <>
+            <FlagTag severity={severity} />
+            <span className="tw:sr-only">. </span>
+            {note}
+          </>
+        }
+        action={
+          <span className="flag-card__actions">
+            {owner && severity === 'blocks' ? (
+              <Button variant="invisible" size="small" onClick={() => onChase(flag, owner)}>
+                {`Chase ${owner.name.split(' ')[0] ?? owner.name}`}
+              </Button>
+            ) : null}
+            {action && (
+              <Button variant="secondary" size="small" asChild>
+                <AppLink href={action.href} aria-label={`${action.label}: ${company}`}>
+                  {action.label}
+                </AppLink>
+              </Button>
+            )}
+          </span>
+        }
+      />
     </li>
   )
 }
@@ -215,7 +216,7 @@ export function CloseCard({
             <TellSomeone
               key={chasing.flag.id}
               name={chasing.flag.title}
-              to={chasing.owner.name}
+              to={chasing.owner.email ?? chasing.owner.name}
               whoHint="Their email or Slack name"
               message={chaseMessage(
                 chasing.owner,
@@ -262,27 +263,22 @@ export function AgentFlagsCard({
           const action = flagAction(flag)
           return (
             <li key={day.id} className="flag-card__row">
-              <span className="flag-card__mark" aria-hidden>
-                <FlagAgentMark agent={flag.agent} />
-              </span>
-              <button
-                type="button"
-                className="flag-card__main"
+              <ListRow
                 aria-haspopup="dialog"
                 onClick={() => onOpen(day)}
-              >
-                <span className="flag-card__row-title">{flag.title}</span>
-                <span className="flag-card__row-note">{agentFlagWhere(flag)}</span>
-              </button>
-              <span className="flag-card__actions">
-                {action && (
-                  <Button variant="secondary" size="small" asChild>
-                    <AppLink href={action.href} aria-label={`Show: ${flag.title}`}>
-                      Show
-                    </AppLink>
-                  </Button>
-                )}
-              </span>
+                mark={<FlagAgentMark agent={flag.agent} />}
+                title={flag.title}
+                sub={agentFlagWhere(flag)}
+                action={
+                  action ? (
+                    <Button variant="secondary" size="small" asChild>
+                      <AppLink href={action.href} aria-label={`Show: ${flag.title}`}>
+                        Show
+                      </AppLink>
+                    </Button>
+                  ) : undefined
+                }
+              />
             </li>
           )
         })}

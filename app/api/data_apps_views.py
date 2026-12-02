@@ -969,16 +969,18 @@ async def read_data_app_progress(
     The app declares which read action answers this in ``progress`` in ``agnes-config/views.json``;
     It runs as the person asking, so they only see what they may see in the app.
     """
+    return await run_in_threadpool(_read_progress, slug, report, period, user)
+
+
+def _read_progress(slug: str, report: str, period: str, user: Any) -> dict[str, Any]:
     _gate()
     _refuse_restricted_principal(user)
     row = _get_row_or_404(slug, user=user)
     _authorize(user, row)
     caller_user_id = views_service.caller_person_id(user)
     try:
-        declaration = await run_in_threadpool(views_service.require_agent_ready, row)
-        result, identity = await run_in_threadpool(
-            lambda: views_service.read_progress(row, report, period, user, declaration=declaration)
-        )
+        declaration = views_service.require_agent_ready(row)
+        result, identity = views_service.read_progress(row, report, period, user, declaration=declaration)
     except ViewsError as exc:
         raise _views_error(exc) from exc
     except views_service.ViewAccessError as exc:

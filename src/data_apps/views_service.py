@@ -31,6 +31,7 @@ from src.data_apps.views import (
     ViewsDeclaration,
     ViewsError,
     bind_action,
+    bind_action_values,
     bind_parameters,
     parse_views_file,
 )
@@ -724,26 +725,31 @@ def handoff_apps_for(user: Mapping[str, Any], source_agent_id: str, target_agent
     return slugs
 
 
-def action_approval_preview(slug: Any, action: Any, parameters: Any) -> dict[str, Any] | None:
+def action_approval_preview(
+    slug: Any, action: Any, parameters: Any, user_email: str | None = None
+) -> dict[str, Any] | None:
     """How a write action of an app reads on the approval card: the app's own declared wording when
-    it has one, else the action's description and its parameters as facts. None when the app or the
-    action can't be found, so the card keeps its generic wording."""
+    it has one, else the action's description and its parameters as facts, with the values the write
+    would really use. None when the app or the action can't be found, the requester can't open the
+    app, or the parameters wouldn't bind, so the card keeps its generic wording."""
+    from app.auth.data_app_viewer import can_view_data_app
     from src.data_apps.approval_wording import render
-    from src.repositories import data_apps_repo
+    from src.repositories import data_apps_repo, users_repo
 
-    if not isinstance(slug, str) or not isinstance(action, str) or not slug or not action:
+    if not isinstance(slug, str) or not isinstance(action, str) or not slug or not action or not user_email:
         return None
     try:
+        user = users_repo().get_by_email(user_email)
         row = data_apps_repo().get_by_slug(slug)
-        if row is None:
+        if user is None or row is None or not can_view_data_app(str(user["id"]), row):
             return None
         declaration = require_agent_ready(row)
+        declared = declaration.get_action(action)
+        if declared is None:
+            return None
+        args = bind_action_values(declared, parameters if isinstance(parameters, Mapping) else {})
     except Exception:
         return None
-    declared = next((a for a in declaration.actions if a.name == action), None)
-    if declared is None:
-        return None
-    args = parameters if isinstance(parameters, Mapping) else {}
     app_name = " ".join(str(row.get("name") or slug).split())
     if declared.approval is not None:
         out = render(declared.approval, args)

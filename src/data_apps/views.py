@@ -858,6 +858,18 @@ def bind_ui_target(target: UiTargetDeclaration, supplied: Mapping[str, Any] | No
 
 
 def bind_action(action: ActionDeclaration, supplied: Mapping[str, Any] | None) -> tuple[str, dict[str, Any]]:
+    values = bind_action_values(action, supplied)
+    path = action.path
+    in_path = set(_BRACED.findall(path))
+    for placeholder in in_path:
+        text = str(values[placeholder])
+        if not text or set(text) <= {"."}:
+            raise _invalid("invalid_parameter", action=action.name, parameter=placeholder, expected="a name")
+        path = path.replace("{" + placeholder + "}", quote(text, safe=""))
+    return path, {k: v for k, v in values.items() if k not in in_path}
+
+
+def bind_action_values(action: ActionDeclaration, supplied: Mapping[str, Any] | None) -> dict[str, str | int | float]:
     supplied = dict(supplied or {})
     declared = {p.name: p for p in action.parameters}
     unknown = sorted(set(supplied) - set(declared))
@@ -876,14 +888,7 @@ def bind_action(action: ActionDeclaration, supplied: Mapping[str, Any] | None) -
             values[parameter.name] = parameter.default
         elif parameter.required:
             raise _invalid("missing_parameter", action=action.name, parameter=parameter.name)
-    path = action.path
-    in_path = set(_BRACED.findall(path))
-    for placeholder in in_path:
-        text = str(values[placeholder])
-        if not text or set(text) <= {"."}:
-            raise _invalid("invalid_parameter", action=action.name, parameter=placeholder, expected="a name")
-        path = path.replace("{" + placeholder + "}", quote(text, safe=""))
-    return path, {k: v for k, v in values.items() if k not in in_path}
+    return values
 
 
 def _literal(parameter_type: str, value: str | int | float) -> exp.Expression:

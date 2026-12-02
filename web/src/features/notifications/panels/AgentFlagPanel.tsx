@@ -1,6 +1,6 @@
-import { Button } from '@keboola/design'
+import { Button, Label, RadioGroup, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
 import { noteHandled } from '../../../handledNote'
@@ -71,6 +71,7 @@ export function DismissForm({
   onCancel: () => void
 }) {
   const [choice, setChoice] = useState<string>('')
+  const reasonsId = useId()
   const [other, setOther] = useState('')
   const reason = choice === OTHER ? other.trim() : choice
   return (
@@ -92,36 +93,31 @@ export function DismissForm({
           if (reason) onDismiss(reason)
         }}
       >
-        <fieldset
-          className="tw:flex tw:flex-col tw:gap-2"
-          style={{ border: 0, margin: 0, padding: 0 }}
+        <Label id={reasonsId}>Why can it be set aside?</Label>
+        <RadioGroup<string>
+          variant="radio"
+          orientation="vertical"
+          aria-labelledby={reasonsId}
+          value={choice}
+          disabled={busy}
+          onValueChange={setChoice}
         >
-          <legend style={{ fontWeight: 600, marginBottom: 6 }}>Why can it be set aside?</legend>
-          {[...DISMISS_REASONS, OTHER].map((option, index) => (
-            <label key={option} className="tw:flex tw:items-center tw:gap-2">
-              <input
-                autoFocus={index === 0}
-                type="radio"
-                name="dismiss-reason"
-                value={option}
-                checked={choice === option}
-                onChange={() => setChoice(option)}
-              />
+          {[...DISMISS_REASONS, OTHER].map((option) => (
+            <RadioGroup.Item key={option} value={option}>
               {option === OTHER ? 'Other…' : option}
-            </label>
+            </RadioGroup.Item>
           ))}
-          {choice === OTHER ? (
-            <input
-              aria-label="Your reason"
-              placeholder="In one line"
-              maxLength={200}
-              value={other}
-              onChange={(event) => setOther(event.target.value)}
-              autoFocus
-              style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--ds-border)' }}
-            />
-          ) : null}
-        </fieldset>
+        </RadioGroup>
+        {choice === OTHER ? (
+          <TextInput
+            aria-label="Your reason"
+            placeholder="In one line"
+            maxLength={200}
+            value={other}
+            onValueChange={setOther}
+            autoFocus
+          />
+        ) : null}
         <p className="tw:m-0" style={{ fontSize: 13, color: 'var(--ds-text-secondary)' }}>
           The agent sees your reason. It stays dismissed until what the agent reports changes.
         </p>
@@ -134,7 +130,7 @@ export function DismissForm({
           >
             Dismiss
           </Button>
-          <Button size="small" variant="secondary" type="button" onClick={onCancel} disabled={busy}>
+          <Button size="small" variant="invisible" type="button" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
         </div>
@@ -341,7 +337,7 @@ export function AgentFlagPanel({
       {chasing && owner ? (
         <TellSomeone
           name={flag.title}
-          to={owner.name}
+          to={owner.email ?? owner.name}
           whoHint="Their email or Slack name"
           message={chaseMessage(
             owner,

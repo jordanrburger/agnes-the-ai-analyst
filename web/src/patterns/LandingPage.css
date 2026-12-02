@@ -3518,23 +3518,6 @@ div + .flag-card {
   list-style: none;
 }
 
-.flag-card__row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 0;
-}
-
-.flag-card__row {
-  margin: 0 -8px;
-  padding-inline: 8px;
-  border-radius: var(--ds-radius-md, 8px);
-}
-
-.flag-card__row:hover {
-  background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent);
-}
-
 .flag-card :is(a, button):focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
@@ -3542,49 +3525,6 @@ div + .flag-card {
 
 .flag-card__row + .flag-card__row {
   border-top: 1px solid color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
-}
-
-.flag-card__mark {
-  display: inline-flex;
-  flex: none;
-}
-
-.flag-card__main {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  text-align: left;
-  cursor: pointer;
-  font: inherit;
-}
-
-.flag-card__main:focus-visible {
-  outline: var(--ds-focus-outline);
-  outline-offset: var(--ds-focus-outline-offset);
-  border-radius: 4px;
-}
-
-.flag-card__row-title {
-  font-size: var(--fs-14, 14px);
-  font-weight: 500;
-  color: var(--ds-text-primary);
-}
-
-.flag-card__row-title strong {
-  font-weight: 600;
-}
-
-.flag-card__row-note {
-  overflow: hidden;
-  font-size: var(--fs-13, 13px);
-  color: var(--ds-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .flag-card__actions {
@@ -3606,31 +3546,12 @@ div + .flag-card {
 
 /* Phone: the tag sits above the title and the button under the text, so titles keep their width. */
 @media (max-width: 600px) {
-  .flag-card__row {
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 6px 10px;
-  }
-
-  .flag-card__main {
-    flex-basis: calc(100% - 40px);
-  }
-
-  .flag-card__row > .flag-tag + .flag-card__main {
-    flex-basis: 100%;
-  }
-
-  .flag-card__row > a,
-  .flag-card__actions {
-    margin-left: auto;
-  }
-
   .flag-card__head {
     flex-wrap: wrap;
   }
 }
 
-.flag-card__row-note .flag-tag {
+.flag-card__row .flag-tag {
   margin-right: 8px;
   vertical-align: 1px;
 }

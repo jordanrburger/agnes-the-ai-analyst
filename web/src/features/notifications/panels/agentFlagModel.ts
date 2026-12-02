@@ -88,13 +88,31 @@ export function reportName(flag: AgentFlag): string | null {
 
 const APP_VIEW = '/apps/view/'
 
+function here(): string {
+  return typeof window === 'undefined' ? 'https://agnes.invalid' : window.location.origin
+}
+
+/** An app page link, relative or a full link to this instance, as `/apps/view/…?…#…`; null for any other link. */
+export function appPath(href: string | null | undefined): string | null {
+  if (!href) return null
+  let url: URL
+  try {
+    url = new URL(href, here())
+  } catch {
+    return null
+  }
+  if (url.origin !== here() || !url.pathname.startsWith(APP_VIEW)) return null
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
 /** An app page opened from a flag carries the flag's id, so the app view can show why you're there. */
 export function withFlag(href: string, flagId: string): string {
-  if (!href.startsWith(APP_VIEW)) return href
-  const hashAt = href.indexOf('#')
-  const bare = hashAt >= 0 ? href.slice(0, hashAt) : href
-  const hash = hashAt >= 0 ? href.slice(hashAt) : ''
-  if (/[?&]flag=/.test(bare)) return href
+  const path = appPath(href)
+  if (path === null) return href
+  const hashAt = path.indexOf('#')
+  const bare = hashAt >= 0 ? path.slice(0, hashAt) : path
+  const hash = hashAt >= 0 ? path.slice(hashAt) : ''
+  if (/[?&]flag=/.test(bare)) return path
   return `${bare}${bare.includes('?') ? '&' : '?'}flag=${encodeURIComponent(flagId)}${hash}`
 }
 
@@ -123,15 +141,9 @@ export function askText(flag: AgentFlag): string {
 
 /** The flag's app page with the question waiting in its Ask chat, or null when the flag doesn't point into an app. */
 export function askHref(flag: AgentFlag): string | null {
-  const base = flag.action?.link ?? flag.link
+  const base = appPath(flag.action?.link ?? flag.link)
   if (!base) return null
-  let url: URL
-  try {
-    url = new URL(base, 'https://agnes.invalid')
-  } catch {
-    return null
-  }
-  if (!url.pathname.startsWith(APP_VIEW)) return null
+  const url = new URL(base, 'https://agnes.invalid')
   url.searchParams.set('ask', askText(flag))
   url.searchParams.set('flag', flag.id)
   return `${url.pathname}${url.search}`
@@ -141,15 +153,9 @@ export function askHref(flag: AgentFlag): string | null {
 export function flagPage(
   flag: AgentFlag,
 ): { slug: string; tab: string | null; entity: string | null; href: string } | null {
-  const base = flag.action?.link ?? flag.link
+  const base = appPath(flag.action?.link ?? flag.link)
   if (!base) return null
-  let url: URL
-  try {
-    url = new URL(base, 'https://agnes.invalid')
-  } catch {
-    return null
-  }
-  if (!url.pathname.startsWith(APP_VIEW)) return null
+  const url = new URL(base, 'https://agnes.invalid')
   const slug = decodeURIComponent(url.pathname.slice(APP_VIEW.length).split('/')[0] ?? '')
   if (!slug) return null
   return {

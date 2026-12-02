@@ -442,11 +442,12 @@ function DataAppViewRoute() {
   // The app page's flags: the header chip (wide) or the ⋯ menu (phone) open one panel.
   const [flagsOpen, setFlagsOpen] = useState(false)
   const flagTab = activeTab && activeTab.id !== ROOT_TAB ? activeTab.id : null
+  const defaultFlagTab = declared.find((tab) => tab.id !== ROOT_TAB)?.id ?? null
   // A close link names its company as `focus`; a statement link as `entity`.
   // The company on screen: the address's (the app mirrors it there), or the one a close link focused.
   const flagEntity =
     urlPass?.entity ?? (frameTabId === activeTabId ? (framePass?.focus ?? null) : null)
-  const pageFlagCount = usePageFlagCount(api, slug, flagTab, flagEntity)
+  const pageFlagCount = usePageFlagCount(api, slug, flagTab, flagEntity, defaultFlagTab)
   const floating = askMode === 'float' && !narrow
   const switchAskMode = (mode: AskMode) => {
     saveAskMode(mode)
@@ -530,6 +531,7 @@ function DataAppViewRoute() {
     pendingAsk.current = null
     if (ask.chatId) ask.openChat(null)
     ask.setValue(text)
+    setPanel(ASK_PANEL)
     // The composer mounts once the app's tabs are known; keep trying briefly so focus lands in it.
     let tries = 0
     const focusComposer = () => {
@@ -796,6 +798,7 @@ function DataAppViewRoute() {
                   api={api}
                   slug={slug}
                   tab={flagTab}
+                  defaultTab={defaultFlagTab}
                   tabLabel={pageTitle ?? entity.name}
                   entity={flagEntity}
                   // On a phone the app bar has no room for the chip; the ⋯ menu opens the same panel.
@@ -1129,10 +1132,12 @@ function DataAppViewRoute() {
           <>
             {search.flag ? (
               <FlagBar
+                key={search.flag}
                 api={api}
                 flagId={search.flag}
                 slug={slug}
-                tab={activeTab && activeTab.id !== ROOT_TAB ? activeTab.id : null}
+                tab={flagTab}
+                defaultTab={defaultFlagTab}
                 onDismissed={() =>
                   void navigate({
                     search: ({ line: _line, month: _month, ...rest }) => rest,

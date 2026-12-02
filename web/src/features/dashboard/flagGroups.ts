@@ -1,4 +1,4 @@
-import { monthLabel, type AgentFlag } from '../notifications/panels/agentFlagModel'
+import { appPath, monthLabel, type AgentFlag } from '../notifications/panels/agentFlagModel'
 import type { DayItem } from './dayModel'
 
 type InboxDay = Extract<DayItem, { kind: 'inbox' }>
@@ -37,7 +37,7 @@ const APP_VIEW = /^\/apps\/view\/([^/?#]+)/
 
 /** The app a link opens, from `/apps/view/<slug>?…`. */
 export function appOf(href: string | null | undefined): string | null {
-  const match = APP_VIEW.exec(href ?? '')
+  const match = APP_VIEW.exec(appPath(href) ?? '')
   return match?.[1] ? decodeURIComponent(match[1]) : null
 }
 
@@ -45,7 +45,12 @@ export function appOf(href: string | null | undefined): string | null {
 const SCOPE_PARAMS = ['entity', 'line', 'month', 'document', 'ask', 'focus', 'show', 'pick', 'flag']
 
 function reportHref(flags: AgentFlag[]): string | null {
-  const links = flags.map((flag) => flag.action?.link ?? flag.link).filter((l): l is string => !!l)
+  const links = flags
+    .map((flag) => {
+      const link = flag.action?.link ?? flag.link
+      return appPath(link) ?? link
+    })
+    .filter((l): l is string => !!l)
   if (links.length === 0) return null
   const [path, query = ''] = (links[0] ?? '').split('?')
   if (links.some((l) => l.split('?')[0] !== path)) return null
