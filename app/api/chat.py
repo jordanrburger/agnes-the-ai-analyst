@@ -795,11 +795,12 @@ async def create_session(
 
     artifact_chat = {"bound": bound is not None} if is_artifact_profile(body.profile) else None
     toolset = None if bound is not None else await asyncio.to_thread(_run_start_toolset, s, user)
+    title = await asyncio.to_thread(shown_title, s)
     return {
         **(toolset or {}),
         "id": s.id,
         "surface": s.surface.value,
-        "title": shown_title(s),
+        "title": title,
         # Which agent this session runs AS. Always set (an unnamed web session
         # is attributed to the caller's default agent, see _resolve_agent_id),
         # so a client tells "named agent" from "default" by comparing against
@@ -873,11 +874,12 @@ def _live_conversation(rows: list[Any]) -> Any | None:
 
 async def _conversation_payload(s: Any, user: dict) -> dict:
     toolset = await asyncio.to_thread(_run_start_toolset, s, user)
+    title = await asyncio.to_thread(shown_title, s)
     return {
         **(toolset or {}),
         "id": s.id,
         "surface": s.surface.value,
-        "title": shown_title(s),
+        "title": title,
         "agent_id": s.agent_id,
         "memory_off": bool(getattr(s, "memory_off", False) or False),
         "attached_upload_ids": [],
@@ -1042,7 +1044,8 @@ async def list_agent_conversations(
     live_id = live.id if live is not None else None
     earlier = await asyncio.to_thread(_earlier_web_conversations, repo, user, str(agent["id"]))
     asked = await asyncio.to_thread(_app_ask_conversations, repo, user, str(agent["id"]))
-    return {"live_session_id": live_id, "items": _conversation_items([*rows, *earlier, *asked], live_id)}
+    items = await asyncio.to_thread(_conversation_items, [*rows, *earlier, *asked], live_id)
+    return {"live_session_id": live_id, "items": items}
 
 
 def _owned_agent_runs(agent: dict, user: dict) -> bool:

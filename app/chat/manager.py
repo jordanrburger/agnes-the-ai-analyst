@@ -14687,10 +14687,8 @@ class ChatManager:
         if getattr(live, "channel_seat", False):
             live.auto_title_started = True
             return
-        from app.chat.agent_conversations import is_home_conversation
-
         session = self._repo.get_session(live.chat_id)
-        if session is None or session.title or is_home_conversation(session):
+        if session is None or session.title:
             # Either it already has a title (user-supplied at create
             # time, or a previous auto-title already landed and the
             # flag was reset by a respawn) or the session vanished.
@@ -14757,10 +14755,14 @@ class ChatManager:
         nothing the fallback title is used, so a session with a message ends
         up titled unless persisting the title itself fails or the task is
         cancelled mid-flight (TCRD-290)."""
+        from app.chat.agent_conversations import is_home_conversation
         from app.chat.artifact_selection import question_of
         from app.chat.auto_title import attachment_only_title, fallback_title, generate_title
 
         try:
+            session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
+            if session is not None and await asyncio.to_thread(is_home_conversation, session):
+                return
             first_user = await asyncio.to_thread(self._repo.get_first_user_message, live.chat_id)
             if first_user:
                 # A companion's first row starts with the server-composed
