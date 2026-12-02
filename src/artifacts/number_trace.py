@@ -295,7 +295,7 @@ def reading(text: str, separators: str) -> tuple[Decimal, int, str] | None:
         return None
     negative = opened == 1 or any(mark in prefix for mark in _MINUS)
     rest = (prefix + suffix).replace("(", "").replace(")", "")
-    return (-value if negative else value), len(tail), rest
+    return (value.copy_negate() if negative else value), len(tail), rest
 
 
 def _text_of(raw: Any) -> str:
@@ -325,7 +325,9 @@ def consistent(displayed: str, raw: Any, fmt: str | None, separators: str = DEFA
     source = _exact_decimal(raw)
     if source is None:
         return False
-    context = Context(prec=max(len(source.as_tuple().digits) + places + 4, 28))
+    shape = source.as_tuple()
+    exponent = shape.exponent if isinstance(shape.exponent, int) else 0
+    context = Context(prec=max(len(shape.digits) + max(exponent, 0) + places + 6, 28))
     step = Decimal(1).scaleb(-places, context)
     expected = context.multiply(source, Decimal(100)) if fmt == "percent" else source
     try:
