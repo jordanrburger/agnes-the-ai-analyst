@@ -712,7 +712,7 @@ function QuestionForm({
       }
     >
       <LeaveGuard dirty={dirty} allows={() => passing.current} />
-      <div className="tw:flex tw:flex-col tw:gap-5">
+      <div className="tw:flex tw:flex-col tw:gap-4">
         {stale ? (
           <Note
             tone="danger"
