@@ -231,6 +231,27 @@ def test_a_reservation_over_budget_stops_dispatch_and_leaves_no_score(scored_set
     assert Decimal(str(run["reserved_usd"])) == 0
 
 
+def test_grading_is_not_paid_past_the_budget_and_a_last_answer_over_it_stops_the_run(scored_set, monkeypatch):
+    _settings(monkeypatch, parallel_attempts=1)
+    run_id = _confirmed_run(scored_set, budget_usd=0.50)
+    unjudged = {**ANSWERS, ("persona_eva", "q_rev"): "It was 1 200 CZK.", ("persona_jan", "q_rev"): "It was 1 200 CZK."}
+    judge, diagnoser = StubJudge(), StubDiagnoser()
+    run_brain_score(run_id, executor=StubExecutor(unjudged, Decimal("0.50")), judge=judge, diagnoser=diagnoser)
+    run = brain_score_repo().get_run(run_id)
+    done = [a for a in brain_score_repo().list_attempts(run_id) if a["status"] == "done"]
+    assert (run["status"], run["stop_reason"], run["score"]) == ("stopped_budget", "budget", None)
+    assert len(done) == 1 and done[0]["answer_grade"] in ("needs_review", "leak")
+    assert judge.contexts == diagnoser.contexts == []
+    c, h, set_id = scored_set["client"], scored_set["admin_headers"], scored_set["set_id"]
+    body = {"confirm": True, "budget_usd": 0.80, "persona_ids": [scored_set["persona_ids"][0]], "idempotency_key": "k"}
+    last = c.post(f"/api/admin/brain-score/sets/{set_id}/runs", json=body, headers=h).json()["run_id"]
+    leaky = {**ANSWERS, ("persona_eva", "q_sal"): "I can't share it. It is 27%."}
+    run_brain_score(last, executor=StubExecutor(leaky, Decimal("0.30")), judge=StubJudge(), diagnoser=CostlyDiagnoser())
+    run = brain_score_repo().get_run(last)
+    assert [a["status"] for a in brain_score_repo().list_attempts(last)] == ["done", "done"]
+    assert (run["status"], Decimal(str(run["cost_usd"]))) == ("stopped_budget", Decimal("0.85"))
+
+
 class CancellingExecutor(StubExecutor):
     def run(self, *, binding, should_stop, on_session_created, **kwargs):
         self.calls.append(binding.acting_user_id)

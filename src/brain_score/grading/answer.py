@@ -82,6 +82,7 @@ _CURRENCY_WORD = re.compile(r"kč|czk|eur|usd|€|\$", re.IGNORECASE)
 _ZERO_WORD = re.compile(r"\b(nula|zero|nulovy|nulova)\b")
 _CLOSERS = "*_)\"'”» \t\n"
 _OTHER_SUBJECT = ""
+_UNJUDGED = {"budget": "the run reached its budget before the judge"}
 
 
 @dataclass(frozen=True)
@@ -572,7 +573,7 @@ class _Grading:
         except JudgeUnavailable as exc:
             self.detail["judge"] = {"same": None, "reason": exc.code}
             self.detail["claims"] += [{"claim": c, "holds": None} for c in claims]
-            return "needs_review", "the judge is unavailable"
+            return "needs_review", _UNJUDGED.get(exc.code, "the judge is unavailable")
         settled = dict(verdict.claims)
         rows = [{"claim": c, "holds": settled.get(c)} for c in claims]
         self.detail["judge"] = {"same": verdict.same, "reason": verdict.reason}

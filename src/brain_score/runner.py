@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -20,7 +20,7 @@ from src.brain_score import run_service
 from src.brain_score.diagnosis import Diagnoser
 from src.brain_score.drift import detect_drift
 from src.brain_score.grading.answer import grade_answer
-from src.brain_score.grading.judge import Judge
+from src.brain_score.grading.judge import Judge, JudgeUnavailable, JudgeVerdict
 from src.brain_score.grading.path import classify_path
 from src.brain_score.grading.trace import build_trace, definition_keys, trace_summary
 from src.brain_score.run_trace import (
@@ -44,11 +44,12 @@ WORKLOAD = "brain_score"
 CANCELLED_ERROR = "cancelled"
 ATTEMPT_FAILED = "attempt_failed"
 RUN_ENDED = "run_ended"
+BUDGET = "budget"
 _MICRO = Decimal("0.000001")
 _DIAGNOSED = frozenset({"wrong", "leak", "incomplete", "needs_review", "changed", "asked_back"})
 _GRADING_PURPOSES = ("answer_judge", "diagnosis")
 _STOP_STATUS = {
-    "budget": "stopped_budget",
+    BUDGET: "stopped_budget",
     "switched_off": "incomplete",
     "cancelled": "cancelled",
     ATTEMPT_FAILED: "incomplete",
@@ -245,7 +246,7 @@ def _blocked(ctx: _Run, slot: dict, binding: ScoringBinding, hold: _Hold) -> tup
     if state == CLAIM_LOST:
         raise _ClaimLost(slot["id"])
     if state == OVER_BUDGET:
-        return "stopped_budget", "budget"
+        return "stopped_budget", BUDGET
     hold.usd = first
     return None
 
@@ -283,7 +284,7 @@ def _answered(ctx: _Run, slot: dict, binding: ScoringBinding, question: str, hol
             return True
         refused = _covered(slot, created[0], hold) if created else None
         if refused == OVER_BUDGET:
-            ctx.stop.set("stopped_budget", "budget")
+            ctx.stop.set("stopped_budget", BUDGET)
         return refused is not None
 
     settings = instance_config.get_brain_score_settings()
@@ -301,6 +302,32 @@ def _answered(ctx: _Run, slot: dict, binding: ScoringBinding, question: str, hol
         ctx.stop.set("stopped_authority", lost.reason)
         chat_id = created[0] if created else None
         return AttemptOutcome(chat_id, "", [], False, lost.reason, Decimal(0))
+
+
+def _over_budget(ctx: _Run, pending: Decimal = Decimal(0)) -> bool:
+    run = brain_score_repo().get_run(ctx.run_id)
+    if run is None:
+        return False
+    return Decimal(str(run["cost_usd"] or 0)) + pending >= Decimal(str(run["budget_usd"]))
+
+
+def _may_pay(ctx: _Run, slot: dict, outcome: AttemptOutcome) -> bool:
+    if not _over_budget(ctx, attempt_cost_usd(slot, outcome.chat_id, outcome.cost_usd)):
+        return True
+    ctx.stop.set("stopped_budget", BUDGET)
+    return False
+
+
+@dataclass(frozen=True)
+class _BudgetedJudge:
+    ctx: _Run
+    slot: dict
+    outcome: AttemptOutcome
+
+    def compare(self, *, question: str, expected_text: str, answer: str, claims: Sequence[str] = ()) -> JudgeVerdict:
+        if not _may_pay(self.ctx, self.slot, self.outcome):
+            raise JudgeUnavailable(BUDGET)
+        return self.ctx.judge.compare(question=question, expected_text=expected_text, answer=answer, claims=claims)
 
 
 def _drift(ctx: _Run, slot: dict, trace: list[ToolResult], answer: str, checks: Checks) -> dict | None:
@@ -340,7 +367,11 @@ def _graded(ctx: _Run, slot: dict, outcome: AttemptOutcome, expectation: dict, q
         workload=WORKLOAD, purpose="answer_judge", session_id=outcome.chat_id, job_id=ctx.job_id, subject_id=slot["id"]
     ):
         grade = grade_answer(
-            answer, checks, expectation["expected_text"], judge=ctx.judge, question=question["question"]
+            answer,
+            checks,
+            expectation["expected_text"],
+            judge=_BudgetedJudge(ctx, slot, outcome),
+            question=question["question"],
         )
     drift = _drift(ctx, slot, trace, answer, checks) if grade.grade == "wrong" and path.grade == "trusted" else None
     return _Graded("done", "changed" if drift else grade.grade, path, grade.detail, drift, trace, answer)
@@ -356,7 +387,7 @@ def _diagnosis(
     question: dict,
 ) -> dict | None:
     path = graded.path.grade if graded.path else "none"
-    if graded.answer_grade not in _DIAGNOSED:
+    if graded.answer_grade not in _DIAGNOSED or not _may_pay(ctx, slot, outcome):
         return None
     try:
         with llm_context(
@@ -428,6 +459,8 @@ def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome) -> No
         else _error_reason(ctx, outcome),
         finished_at=_now(),
     )
+    if _over_budget(ctx):
+        ctx.stop.set("stopped_budget", BUDGET)
     _write_coverage(ctx)
 
 
@@ -480,7 +513,7 @@ def _attempt(ctx: _Run, persona: dict, slot: dict) -> None:
             return
         outcome = _answered(ctx, slot, binding, ctx.questions[slot["question_id"]]["question"], hold)
         if outcome.chat_id and not hold.lost and _covered(slot, outcome.chat_id, hold) == OVER_BUDGET:
-            ctx.stop.set("stopped_budget", "budget")
+            ctx.stop.set("stopped_budget", BUDGET)
         if ctx.lease_lost() or hold.lost:
             _release_own(ctx, slot, outcome.chat_id)
             return
@@ -562,6 +595,8 @@ def _final_status(ctx: _Run) -> str:
 def _finish(ctx: _Run) -> dict:
     repo = brain_score_repo()
     _reconcile(ctx.run_id)
+    if _over_budget(ctx):
+        ctx.stop.set("stopped_budget", BUDGET)
     final = _final_status(ctx)
     coverage = _coverage(ctx.run_id, len(ctx.plan.slots))
     with repo.run_lock(ctx.run_id):
