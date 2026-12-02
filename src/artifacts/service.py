@@ -5642,10 +5642,10 @@ class ArtifactsService:
             return {"actor": None, "actor_kind": "guest"}
         return {"actor": actor}
 
-    def _decorated(self, artifact: dict, *, status_on: bool | None = None) -> dict:
-        return {**self._public(artifact, status_on=status_on), **self.reader_urls(artifact)}
+    def _decorated(self, artifact: dict) -> dict:
+        return {**self._public(artifact), **self.reader_urls(artifact)}
 
-    def _public(self, artifact: dict, *, status_on: bool | None = None) -> dict:
+    def _public(self, artifact: dict) -> dict:
         """The artifact row without its password hash, plus the two
         expiry-reminder fields computed from it (spec §1 Settings):
         ``effective_expiry_reminder_days`` and ``expiry_reminder_enforced``,
@@ -5695,7 +5695,7 @@ class ArtifactsService:
         if "chat_agent_id" in row:
             row["chat_agent_id"] = row["chat_agent_id"] or None
             row["chat_agent_name"] = self._chat_agent_name(row["chat_agent_id"])
-        return lifecycle.project(row, enabled=status_on)
+        return lifecycle.project(row)
 
     @staticmethod
     def _chat_agent_name(agent_id: str | None) -> str | None:

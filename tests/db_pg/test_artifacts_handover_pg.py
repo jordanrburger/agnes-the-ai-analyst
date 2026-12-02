@@ -366,6 +366,9 @@ class _Lookups:
     def author_approved(self, user_id):
         return self._approved
 
+    def status_enabled(self):
+        return True
+
 
 def test_the_warning_codes_follow_the_artifacts_live_data_setup():
     from src.artifacts.handover_warnings import handover_warnings

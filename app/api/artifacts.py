@@ -884,9 +884,8 @@ def list_artifacts(
         previews.drop_fields(row)
     if scope is not None:
         rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
-    status_on = lifecycle.status_enabled()
     body = {
-        "data": [svc._decorated(row, status_on=status_on) for row in rows],
+        "data": [svc._decorated(row) for row in rows],
         "total": total,
         "limit": limit,
         "offset": offset,
