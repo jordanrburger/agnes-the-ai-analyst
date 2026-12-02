@@ -554,6 +554,10 @@ def test_path_is_trusted_only_by_a_current_certified_run():
     for answer in ("2025: 1,300 CZK.", "It was 1,300 CZK."):
         assert detect_drift(two_years, answer, dated, last_right) is None
     assert classify_path(two_years, "It was 1,300 CZK.", dated, None, current).grade == "none"
+    yearly = run_of([{"year": 2026, "yearly_revenue": 2025}])
+    assert detect_drift(yearly, "It was 2,025 CZK.", dated, last_right)["new_value"] == "2025"
+    signed_up = run_of([{"signup_date": "2025-01-01", "revenue": 1300}])
+    assert detect_drift(signed_up, "It was 1,300 CZK.", dated, last_right)["new_value"] == "1300"
     cohort = run_of([{"cohort": 2025, "year": 2026, "spend": 1300}])
     assert detect_drift(cohort, "The 2025 cohort spent 1,300 CZK.", dated, last_right)["new_value"] == "1300"
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -20,7 +21,9 @@ _STAMP = re.compile(
 )
 _FENCE = re.compile(r"<<<[^\n]*")
 _DRY_FLAG = re.compile(r"(?<!\S)--dry-run(?![\w-])")
-_PERIOD_COLUMN = re.compile(r"year|period|date|month|quarter|fiscal|^fy|rok|obdob|datum|mesic", re.IGNORECASE)
+_PERIOD_NAMES = frozenset({"date", "fiscalyear"})
+_PERIOD_ENDINGS = ("year", "period", "month", "quarter", "rok", "obdobi", "mesic")
+_SEPARATORS = re.compile(r"[_\-\s]+")
 _ISO_PERIOD = re.compile(r"((?:19|20)\d{2})(?:-(0[1-9]|1[0-2])(?:-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?)?)?")
 DOCUMENT_READS = frozenset(
     {"knowledge_search", "brain_page", "knowledge_repository_read", "shared_knowledge_read", "collection_file_read"}
@@ -214,6 +217,12 @@ def _column_names(parsed: dict[str, Any]) -> list[str | None]:
     ]
 
 
+def _period_column(name: str) -> bool:
+    folded = "".join(ch for ch in unicodedata.normalize("NFKD", name) if not unicodedata.combining(ch))
+    key = _SEPARATORS.sub("", folded.lower())
+    return key in _PERIOD_NAMES or key.endswith(_PERIOD_ENDINGS)
+
+
 def _cell_period(name: str | None, value: Any, wide: bool) -> tuple[str, int | None] | None:
     if isinstance(value, bool) or not isinstance(value, (str, int)):
         return None
@@ -221,8 +230,9 @@ def _cell_period(name: str | None, value: Any, wide: bool) -> tuple[str, int | N
     if found is None:
         return None
     month = int(found.group(2)) if found.group(2) else None
-    named = name is not None and _PERIOD_COLUMN.search(name) is not None
-    if month is not None or named or (name is None and wide):
+    if name is not None:
+        return (found.group(1), month) if _period_column(name) else None
+    if month is not None or wide:
         return found.group(1), month
     return None
 
