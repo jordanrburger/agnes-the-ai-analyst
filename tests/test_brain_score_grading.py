@@ -297,12 +297,15 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
             "Margin 12,5 % then.": _reply(kind="claim", values=[("margin", "12,5 %", "", "2025")]),
             "Margin 12,5 % in Q3.": _reply(kind="claim", values=[("margin", "12,5 %", "", "Q3 2026")]),
             "Alice sold 40 units.": _reply(kind="list", values=[("units", "40", "units")], statements=["Alice"]),
+            "391": _reply(values=[("17 multiplied by 23", "391", "")]),
+            "150, not 144": _reply(values=[("12 times 12", "150", "")], known_wrong=[("12 times 12", "144")]),
+            "Exactly 1 397 orders": _reply(values=[("orders", "1 397", "orders")]),
         }
     )
     monkeypatch.setattr("src.brain_score.checks._extractor", lambda: stub)
     a = derive_checks("Revenue this quarter?", "About 9,6 mil. Kč for the quarter.")
     assert a.checks.values == [ExpectedValue("revenue", Decimal("9600000"), "CZK", None, Decimal("50000"))]
-    assert a.summary == "We'll check that the answer says revenue 9,600,000 CZK (±50,000)."
+    assert a.summary == "We'll check that the answer says revenue is 9,600,000 CZK (±50,000)."
     b = derive_checks("Orders?", "1 397k orders")
     assert (b.checks.values[0].value, b.checks.values[0].unit, b.checks.values[0].tolerance) == (
         Decimal("1397000"),
@@ -312,7 +315,7 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
     c = derive_checks("Payroll?", "31 496 540 Kč, not 62 993 081 (that adds the bonuses).")
     assert [(v.value, v.tolerance) for v in c.checks.values] == [(Decimal("31496540"), Decimal("0.5"))]
     assert [k.value for k in c.checks.known_wrong] == [Decimal("62993081")]
-    assert c.summary == "We'll check that the answer says payroll 31,496,540 CZK and not 62,993,081."
+    assert c.summary == "We'll check that the answer says payroll is 31,496,540 CZK and not 62,993,081."
     assert stub.seen == [("brain_score", "derive_checks")] * 3
     guessed = derive_checks("Margin?", "Margin 12,5 % then.").checks
     assert (guessed.kind, guessed.values[0].period) == ("number", None)
@@ -320,6 +323,12 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
     with pytest.raises(LLMFormatError):
         derive_checks("Top seller?", "Alice sold 40 units.")
     assert len(stub.seen) == 7
+    assert derive_checks("17 x 23?", "391").summary == "We'll check that the answer says 17 multiplied by 23 is 391."
+    assert (
+        derive_checks("12 x 12?", "150, not 144").summary
+        == "We'll check that the answer says 12 times 12 is 150 and not 144."
+    )
+    assert derive_checks("Orders?", "Exactly 1 397 orders").summary == "We'll check that the answer says 1,397 orders."
 
 
 def test_derive_checks_refuses_text_without_a_checkable_claim(monkeypatch):

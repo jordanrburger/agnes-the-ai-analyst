@@ -228,8 +228,13 @@ def _with_unit(v: ExpectedValue) -> str:
     return f"{_number(v.value)} {v.unit}" if v.unit else _number(v.value)
 
 
+_BARE_LABELS = frozenset({"", "value", "answer", "result", "figure", "number"})
+
+
 def _value_text(v: ExpectedValue) -> str:
-    text = f"{v.label} {_with_unit(v)}"
+    label = v.label.strip()
+    bare = label.casefold() in _BARE_LABELS or label.casefold() == (v.unit or "").strip().casefold()
+    text = _with_unit(v) if bare else f"{label} is {_with_unit(v)}"
     if v.tolerance >= 1:
         text += f" (±{_number(v.tolerance)})"
     if v.period:
