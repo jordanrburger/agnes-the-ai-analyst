@@ -79,14 +79,12 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          [[ "$VERSION" =~ ^[1-9][0-9]{3}\.([1-9]|[1-4][0-9]|5[0-3])\.(0|[1-9][0-9]{0,2})$ ]] \
-            || { echo "::error::$VERSION is not YYYY.W.P"; exit 1; }
-          WEEK="$(sed -E 's/^([0-9]+)\.([0-9]+)\..*/\1.\2/' <<< "$VERSION")"
-          BRANCH="release/$WEEK"
-          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
-            echo "::error::$BRANCH exists already: one cut from main per week; a later fix of this week is a patch on that branch (release_cut.py --patch)"
+          if ! message="$(scripts/ci/release_branch_absent.sh "$VERSION" 2>&1)"; then
+            echo "::error::$message"
             exit 1
           fi
+          WEEK="$(sed -E 's/^([0-9]+)\.([0-9]+)\..*/\1.\2/' <<< "$VERSION")"
+          BRANCH="release/$WEEK"
           if ! unreconciled="$(scripts/ci/unreconciled_release_cuts.sh origin/main)"; then
             echo "::error::$(tr '\n' ' ' <<< "$unreconciled")is released but not merged back into main; merge its back-merge PR first, so no fragment ships twice"
             exit 1
