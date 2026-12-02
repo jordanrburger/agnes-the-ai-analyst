@@ -55,6 +55,8 @@ def _refusal(exc: BrainScoreRefusal, where: str) -> HTTPException:
     detail = {"error": exc.code, "message": exc.message}
     if exc.persona_id:
         detail["persona_id"] = exc.persona_id
+    if exc.run_id:
+        detail["run_id"] = exc.run_id
     return HTTPException(status_code=exc.status, detail=detail)
 
 

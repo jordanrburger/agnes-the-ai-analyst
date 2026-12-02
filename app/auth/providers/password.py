@@ -1,5 +1,6 @@
 """Password auth provider for FastAPI."""
 
+import asyncio
 import logging
 import os
 import secrets
@@ -470,7 +471,7 @@ async def password_login_web(
 
     from app.auth._common import safe_next_path
 
-    target = safe_next_path(next, user_id=user["id"])
+    target = await asyncio.to_thread(safe_next_path, next, user_id=user["id"])
     from app.api.source_credentials import sign_in_landing
 
     target = await sign_in_landing(request, user["id"], target, provider="password")
@@ -785,7 +786,10 @@ async def reset_confirm(
     from app.auth._common import safe_next_path
 
     target = await sign_in_landing(
-        request, user["id"], safe_next_path(next_path, user_id=user["id"]), provider="password"
+        request,
+        user["id"],
+        await asyncio.to_thread(safe_next_path, next_path, user_id=user["id"]),
+        provider="password",
     )
     response: Response
     if _wants_json(request):
@@ -926,7 +930,7 @@ async def setup_confirm(
     from app.api.source_credentials import sign_in_landing
     from app.auth._common import resolve_post_login_redirect
 
-    home = resolve_post_login_redirect(user["id"])
+    home = await asyncio.to_thread(resolve_post_login_redirect, user["id"])
     target = await sign_in_landing(request, user["id"], home, provider="password")
     response = _redirect(request, target, status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)

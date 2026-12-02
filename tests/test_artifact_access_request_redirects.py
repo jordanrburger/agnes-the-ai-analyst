@@ -85,7 +85,7 @@ def test_disabled_feature_keeps_404(hosts, artifacts_on):
 
 def test_view_as_keeps_404(hosts, monkeypatch):
     _revoke()
-    monkeypatch.setattr("src.artifacts.access_requests._view_as_active", lambda: True)
+    monkeypatch.setattr("src.artifacts.access_requests._view_as_active", lambda user: True)
     response = hosts["signed_in"].get(f"/artifacts/handoff?share={SHARE}&n=abc", follow_redirects=False)
     assert response.status_code == 404
 
