@@ -603,6 +603,15 @@ def _guard_real_shell_config():
 _CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER", "AGNES_NO_UPDATE_CHECK")
 
 
+@pytest.fixture
+def chat_setup_off(monkeypatch):
+    from app import switches
+    from src.agent_chat_setup.switch import SWITCH
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == SWITCH else real(name))
+
+
 @pytest.fixture(autouse=True)
 def _forget_which_embedding_model_was_loaded(monkeypatch):
     monkeypatch.setattr("src.ingest.embeddings._model_name", None)

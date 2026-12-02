@@ -280,7 +280,7 @@ def test_builder_read_shows_cli_set_scope_so_an_edit_cannot_silently_drop_it(bui
     assert ("data_package", pkg) in scope
 
 
-def test_partial_declaration_patch_keeps_the_axis_it_did_not_send(builder_env):
+def test_partial_declaration_patch_keeps_the_axis_it_did_not_send(builder_env, chat_setup_off):
     """A PATCH carrying only one axis must not wipe the other one.
 
     `set_scope` replaces the builder-owned set wholesale, so the half the

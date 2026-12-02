@@ -1036,15 +1036,6 @@ def test_update_accepts_ready_status_on_the_default_agent(mgmt_client, default_a
 
 
 @pytest.fixture
-def chat_setup_off(monkeypatch):
-    from app import switches
-    from src.agent_chat_setup.switch import SWITCH
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == SWITCH else real(name))
-
-
-@pytest.fixture
 def chat_setup_on(monkeypatch):
     from app import switches
     from src.agent_chat_setup.switch import SWITCH
