@@ -44,7 +44,7 @@ from datetime import UTC, datetime
 from functools import cached_property
 from typing import Any
 
-from services.session_pipeline.lib import INJECTED_PROMPT_PREFIXES, LEADING_SYSTEM_REMINDERS
+from services.session_pipeline.lib import HUMAN_ROLE, prompt_author
 from src.audit_events import names_owner_only_tool
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index_from_repos, lookup_bare_name
 from src.repositories import marketplace_plugins_repo, store_entities_repo
@@ -139,10 +139,12 @@ def is_typed_prompt(turn: dict) -> bool:
     if not parts:
         return False
     origin = turn.get("origin")
-    if isinstance(origin, dict):
-        return origin.get("kind", "human") == "human"
-    text = LEADING_SYSTEM_REMINDERS.sub("", "\n".join(parts)).lstrip()
-    return not text.startswith(INJECTED_PROMPT_PREFIXES)
+    kind = origin.get("kind", "human") if isinstance(origin, dict) else None
+    text = "\n".join(parts)
+    if not text.strip():
+        return kind in (None, "human")
+    authored = prompt_author(text, origin_kind=kind)
+    return authored is not None and authored[0] == HUMAN_ROLE
 
 
 def _counts_as_new_prompt(turn: dict, seen: set[str]) -> bool:

@@ -16,5 +16,9 @@ export function useMineUnit(email: string | null | undefined, enabled: boolean):
   return {
     path: path && path.length > 0 ? unitParam(path) : undefined,
     pending: asks && (card.isPending || (bare && units.isPending)),
+    none:
+      asks &&
+      (card.isError ||
+        (Boolean(card.data) && !card.data?.unit_path?.length && !card.data?.unit?.trim())),
   }
 }

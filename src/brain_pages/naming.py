@@ -11,6 +11,7 @@ HOME_TITLE = "Brain"
 SEP = "~"
 TITLE_SEP = " · "
 COMPANY_TITLE = "Company"
+GENERAL_PAGE_SLUG = "~general"
 
 Ref = tuple[str, str]
 
@@ -36,6 +37,10 @@ def space_title(audience: Audience, domain_names: dict[str, str]) -> str:
 
 def is_home(slug: str) -> bool:
     return slug == HOME_SLUG or slug.startswith(HOME_SLUG + SEP)
+
+
+def is_general_page(topic: dict) -> bool:
+    return str(topic.get("slug") or "") == GENERAL_PAGE_SLUG
 
 
 def subject_of(slug: str) -> str:

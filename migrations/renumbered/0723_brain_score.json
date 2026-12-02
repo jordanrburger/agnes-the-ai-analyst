@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0723_artifact_query_timing"
+    "0723_artifact_query_timing",
+    "0724_brief_document_subject"
   ],
-  "stamp": "0724_brain_score"
+  "stamp": "0725_brain_score"
 }

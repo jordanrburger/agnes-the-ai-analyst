@@ -12,7 +12,8 @@ import { ProseBlock } from '../../patterns/ProseView'
 import { canOpenAccess } from './access'
 import type { ImprovementApi } from './api'
 import { checkState } from './check-state'
-import { agnesDecision, autopilotOn } from './autopilot'
+import { agnesDecision, autopilotOn, HELD_FOR_PEOPLE } from './autopilot'
+import { heldFacts } from './held'
 import { CheckMark } from './CheckMark'
 import { ChecksList, evaluationFacts } from './checks'
 import { DomainCell } from './DomainCell'
@@ -206,7 +207,10 @@ export function proposalHeader(
     back: proposalBack(proposal, handlers.isAdmin, reviewHref),
     status: movedToMemory(proposal)
       ? { label: 'Moved to memory', tone: 'stopped' }
-      : { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
+      : {
+          label: proposal.held_for_people ? HELD_FOR_PEOPLE : label(STATUS_LABELS, proposal.status),
+          tone: proposal.held_for_people ? 'needs-you' : statusTone(proposal.status),
+        },
     primaryAction: open ? primaryButton(proposal, handlers, domains) : undefined,
     secondaryAction: open && proposal.can_decide ? rejectButton(proposal, handlers) : undefined,
     menu: menu.length ? menu : undefined,
@@ -710,6 +714,7 @@ export function proposalAside(
           facts={[
             ...reachFacts(proposal, domains, showHint),
             { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
+            ...heldFacts(proposal),
             ...(agnes?.reason ? [{ label: "Agnes's reason", value: agnes.reason }] : []),
             ...(showsCheck(proposal, skillApply)
               ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]

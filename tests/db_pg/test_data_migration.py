@@ -435,12 +435,12 @@ def test_audit_log_timestamp_preserved_when_present(tmp_path, pg_with_schema):
     actually carried a value. Audit trail integrity => never rewrite.
     """
     import datetime as _dt
-    import duckdb
     from sqlalchemy import text as sa_text
     from src.db import _ensure_schema
+    from src.duckdb_conn import _open_duckdb
     from scripts.migrate_duckdb_to_pg import run_task, TASKS
 
-    duck = duckdb.connect(str(tmp_path / "src.duckdb"))
+    duck = _open_duckdb(str(tmp_path / "src.duckdb"))
     _ensure_schema(duck)
     original = _dt.datetime(2025, 1, 15, 9, 30, 0, tzinfo=_dt.timezone.utc)
     duck.execute(

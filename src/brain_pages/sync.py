@@ -142,8 +142,10 @@ class Run:
         self.counts["items"] = len(items)
         self.counts["off_pages"] = len(items) - len(self.items)
         before: dict[str, dict[str, str]] = {}
+        sections: dict[str, dict[str, str]] = {}
         for row in self.repo.assignments():
             before.setdefault(str(row["audience_key"]), {})[row["item_id"]] = row["topic_id"]
+            sections.setdefault(str(row["audience_key"]), {})[row["item_id"]] = str(row["section_key"])
         for key, rows in before.items():
             for item_id in rows:
                 kept = {b.key for b in self.brains.get(item_id, [])}
@@ -163,6 +165,7 @@ class Run:
                 item_ids=ids,
                 items=self.items,
                 before=before.get(key, {}),
+                sections=sections.get(key, {}),
                 requests=[text for _, text in requests.get(tag, [])],
                 extractor=self.extractor,
                 requested_by=threads[0] if len(threads) == 1 else None,
