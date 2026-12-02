@@ -13646,7 +13646,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_instruction_history", False),
             "hint": (
-                "Show each agent's owner every earlier version of its instructions in the builder, the CLI and "
+                "Show each agent's owner every earlier version of its instructions in the CLI and "
                 "the API, and let them restore one. Versions are recorded whether this is on or off. OFF by "
                 "default. Takes effect on the next request."
             ),
