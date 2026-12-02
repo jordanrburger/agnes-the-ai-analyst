@@ -340,13 +340,20 @@ To get changes onto one instance before the next week's release, pick one of:
 | Option | What | When |
 |---|---|---|
 | A. A pinned `main` build | A `rel-dev-trial-*` fleet manifest of one `main` build (`stable-YYYY.MM.N`), pinned on the instance with `release_channel = "none"`; outside the fleet, the instance pins that build's image. No version, no tag. | Preferred when a patch would carry too many commits or migrations. |
-| B. `follow_tag` | The instance follows `daily`, `stable` or a `dev-*` tag (`release_channel = "none"`, `auto_upgrade = true`) and runs whatever that tag names. | Test and internal instances only: nothing tests what it pulls. |
-| D. A patch | Cherry-picks on `release/YYYY.W`, cut with `release_cut.py --patch`; a migration it carries is lifted on `main` first. | A few fixes. |
+| B. `follow_tag` | The instance follows `daily`, `stable` or a `dev-*` tag (`release_channel = "none"`, `auto_upgrade = true`) and runs whatever that tag names. | Test and internal instances only: the instance pulls a build without waiting for its tests to pass. |
+| D. A patch | Cherry-picks on `release/YYYY.W`, cut with `release_cut.py --patch`; a migration whose parent is not the release's head is lifted on `main` first ([`migrations.md`](migrations.md#a-migration-a-patch-release-carries)). | A few fixes. |
 
-With A or B the instance has every migration of that build: it cannot go back
-to the release line and rejoins its channel with the next week's release. The
-fleet procedure for each is keboola/agnes-fleet's `agnes-release` skill,
-`references/hotfix.md`.
+With A or B the instance has every migration of that build, so it cannot go
+back to the release line. It rejoins only on a release that carries every
+revision it has applied, and only by hand: pin that release, drop
+`follow_tag`, and set its `release_channel` back, since no stage rollout
+moves an instance on `none`. The fleet procedures are keboola/agnes-fleet's
+`agnes-release` skill: `references/main-build.md` for A and B,
+`references/hotfix.md` for D.
+
+A patch takes the branch's version plus one (`--patch` accepts nothing
+else). If a tag already holds that number, a cut from `main` took it: stop
+and decide with the operator, never skip a number.
 
 ### Ticket before PR creation
 
@@ -701,6 +708,7 @@ same pure logic `daily-cut.yml` calls — run it directly when you need a cut
 from an environment that can push branches but can't dispatch a workflow:
 
 ```bash
+git ls-remote --exit-code origin refs/heads/release/2026.42   # exit 2 (no branch) or stop: a later version of that week is a patch on it
 python3 scripts/release_cut.py --version 2026.42.0   # this week's next YYYY.W.P
 git checkout -b release-cut/v<version>
 git add CHANGELOG.md pyproject.toml server.json uv.lock
@@ -766,7 +774,8 @@ cut PR above.
 
 See § The version: `YYYY.W.P` above: this week's year and week, and `P` one
 above the highest `vYYYY.W.*` tag of the week (0 when there is none).
-While `release/YYYY.W` exists, the week has no cut from `main` left:
+That rule is for a cut from `main`. While `release/YYYY.W` exists, the week
+has no cut from `main` left and a patch takes the branch's version plus one:
 see § A later version of a week.
 `scripts/release_cut.py` reads the CURRENT version straight out of
 `pyproject.toml` and refuses one that is not above it — since only the cut PR

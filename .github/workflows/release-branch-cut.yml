@@ -83,7 +83,7 @@ jobs:
             || { echo "::error::$VERSION is not YYYY.W.P"; exit 1; }
           WEEK="$(sed -E 's/^([0-9]+)\.([0-9]+)\..*/\1.\2/' <<< "$VERSION")"
           BRANCH="release/$WEEK"
-          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+          if git ls-remote --exit-code origin "refs/heads/$BRANCH" >/dev/null; then
             echo "::error::$BRANCH exists already: one cut from main per week; a later fix of this week is a patch on that branch (release_cut.py --patch)"
             exit 1
           fi

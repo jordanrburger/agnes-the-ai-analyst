@@ -124,7 +124,9 @@ cut ships the entire current `[Unreleased]` content and every fragment. A
 hotfix on `release/YYYY.W` uses `--patch --version YYYY.W.P`: the next patch of
 the branch's version, in its own week, refused on any other branch.
 Once `release/YYYY.W` exists, every later version of that week is such a patch,
-never a cut from `main`: `daily-cut.yml` refuses it. To get more of `main` onto
+never a cut from `main`: `daily-cut.yml` refuses it, and a cut by hand checks
+`git ls-remote --exit-code origin refs/heads/release/YYYY.W` first. A patch
+takes the branch's version plus one; if that tag exists, stop and ask. To get more of `main` onto
 one instance before the next week's release, pin a `main` build (a
 `rel-dev-trial-*` manifest on `release_channel = "none"`, preferred when a
 patch would carry too many commits), or let a test instance follow a tag
