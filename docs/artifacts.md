@@ -1391,9 +1391,11 @@ their text as the browser renders it. `verified` then means one narrow thing:
 the element's rendered text matches the source value at that address. An
 element is `unverifiable` (verdict `unverified`, with the resolved value and
 the reason) when it or an ancestor up to its bound element adds text through
-`::before` or `::after` `content` (`styled_content`), or hides or distorts its
-paint with `clip-path`, a mask, a `filter`, a transform that scales it to
-nothing, or a fully transparent text colour (`obscured`). Cells inside a shadow
+`::before` or `::after` `content`, or contains an element that does so or an
+image, SVG, canvas, video, frame or input (`styled_content`), or when it is
+hidden or distorted by `clip-path`, a mask or a singular transform on it or any
+ancestor, or by a `filter` or fully transparent text colour up to its bound
+element (`obscured`). Cells inside a shadow
 root are not traced. They check the data generation before
 and after the screenshot; when it moved or could not be read, the render waits
 and captures once more, then reports the trace `unstable` (live data is

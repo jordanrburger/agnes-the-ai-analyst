@@ -56,18 +56,27 @@ TRACE_DOM_JS = """function (o) {
     var m = /^matrix(3d)?[(]([^)]*)[)]$/.exec(transform || "");
     if (!m) { return false; }
     var v = m[2].split(",").map(Number);
-    return m[1] ? v[0] * v[5] - v[1] * v[4] === 0 : v[0] * v[3] - v[1] * v[2] === 0;
+    var det = m[1] ? v[0] * v[5] - v[1] * v[4] : v[0] * v[3] - v[1] * v[2];
+    return !(Math.abs(det) > 1e-12);
   }
+  function set(value) { return !!value && value !== "none"; }
   function decorated(content) { return !!content && content !== "none" && content !== "normal" && content !== '""' && content !== "''"; }
+  function pseudo(n) { return decorated(getComputedStyle(n, "::before").content) || decorated(getComputedStyle(n, "::after").content); }
+  var REPLACED = {IMG: 1, SVG: 1, CANVAS: 1, VIDEO: 1, IFRAME: 1, INPUT: 1, OBJECT: 1, EMBED: 1};
   function risk(el, root) {
+    var inner = Array.prototype.slice.call(el.querySelectorAll("*"));
+    for (var i = 0; i < inner.length; i++) {
+      if (REPLACED[String(inner[i].tagName).toUpperCase()] === 1 || pseudo(inner[i])) { return "styled_content"; }
+    }
+    var local = true;
     for (var n = el; n; n = n.parentElement) {
-      if (decorated(getComputedStyle(n, "::before").content) || decorated(getComputedStyle(n, "::after").content)) {
-        return "styled_content";
-      }
       var st = getComputedStyle(n);
-      var masked = [st.clipPath, st.maskImage, st.webkitMaskImage, st.filter].some(function (v) { return !!v && v !== "none"; });
-      if (masked || flattened(st.transform) || (n === el && transparent(st.color))) { return "obscured"; }
-      if (n === root) { break; }
+      if (local && pseudo(n)) { return "styled_content"; }
+      if (set(st.clipPath) || set(st.mask) || set(st.maskImage) || set(st.webkitMaskImage) || flattened(st.transform)) {
+        return "obscured";
+      }
+      if (local && (set(st.filter) || (n === el && transparent(st.color)))) { return "obscured"; }
+      if (n === root) { local = false; }
     }
     return null;
   }

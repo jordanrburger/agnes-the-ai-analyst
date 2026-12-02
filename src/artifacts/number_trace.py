@@ -235,6 +235,22 @@ def _grouped(head: str, group: str) -> str | None:
     return "".join(parts) if all(len(p) == 3 for p in parts[1:]) else None
 
 
+def _unmatched_open(text: str) -> int | None:
+    depth = 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth == 0:
+                return None
+            depth -= 1
+    return depth
+
+
+def _unmatched_close(text: str) -> int | None:
+    return _unmatched_open("".join({"(": ")", ")": "("}.get(ch, ch) for ch in reversed(text)))
+
+
 def reading(text: str, separators: str) -> tuple[float, int, str] | None:
     group, decimal = separators[0], separators[1]
     first = _DIGITS.search(text)
@@ -253,10 +269,10 @@ def reading(text: str, separators: str) -> tuple[float, int, str] | None:
     if digits is None or (decimal in body and not tail.isdigit()):
         return None
     value = float(digits + "." + tail) if tail else float(digits)
-    opened, closed = "(" in prefix, ")" in suffix
-    if opened != closed:
+    opened, closed = _unmatched_open(prefix), _unmatched_close(suffix)
+    if opened is None or closed is None or opened > 1 or opened != closed:
         return None
-    negative = opened or any(mark in prefix for mark in _MINUS)
+    negative = opened == 1 or any(mark in prefix for mark in _MINUS)
     rest = (prefix + suffix).replace("(", "").replace(")", "")
     return (-value if negative else value), len(tail), rest
 

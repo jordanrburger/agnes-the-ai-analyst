@@ -1411,7 +1411,7 @@ Object.assign(scenarios, {
       get previousElementSibling() { const s = this.parentElement ? this.parentElement.children : []; return s[s.indexOf(this) - 1] || null; }
       getAttribute(k) { return k in this.attrs ? String(this.attrs[k]) : null; }
       hasAttribute(k) { return k in this.attrs; }
-      matches(sel) { return sel.split(',').some(one => one.trim().slice(1, -1) in this.attrs); }
+      matches(sel) { return sel.split(',').some(one => one.trim() === '*' || one.trim().slice(1, -1) in this.attrs); }
       closest(sel) { for (let n = this; n; n = n.parentElement) { if (n.matches(sel)) { return n; } } return null; }
       contains(o) { for (let n = o; n; n = n.parentElement) { if (n === this) { return true; } } return false; }
       querySelectorAll(sel) { const out = []; const walk = n => n.children.forEach(c => { if (c.matches(sel)) { out.push(c); } walk(c); }); walk(this); return out; }
@@ -1428,6 +1428,14 @@ Object.assign(scenarios, {
     const decorated = body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
     decorated.pseudo = {'::after': {content: '"e9"'}};
     body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120', {clipPath: 'inset(50%)'}));
+    const clipping = body.add(new Node('div', {}, '', {clipPath: 'inset(50%)'}));
+    clipping.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    const turned = body.add(new Node('div', {}, '', {transform: 'matrix(0, 0, -0.707107, 0.707107, 0, 0)'}));
+    turned.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    const suffixed = body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    suffixed.add(new Node('span', {id: 'suffix'})).pseudo = {'::after': {content: '"e9"'}};
+    const pictured = body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    pictured.add(new Node('img', {}));
     const still = body.add(new Node('div', {'data-agnes-dataset': 'plan', 'data-agnes-source': 'static'}));
     still.add(new Node('b', {'data-agnes-column': 'target'}, '50'));
     const world = {
@@ -3723,6 +3731,10 @@ def test_the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screensho
         ("q", "120", "component", "r1", None),
         ("q", "120", "author", None, "styled_content"),
         ("q", "120", "author", None, "obscured"),
+        ("q", "120", "author", None, "obscured"),
+        ("q", "120", "author", None, "obscured"),
+        ("q", "120", "author", None, "styled_content"),
+        ("q", "120", "author", None, "styled_content"),
         ("plan", "50", "static", None, None),
     ]
     assert out["hidden"] == 2 and out["elements"][0]["selector"] == "#k > div:nth-of-type(1)"
