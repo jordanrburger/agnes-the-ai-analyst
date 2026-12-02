@@ -102,6 +102,8 @@ def _index_name(table: str) -> str:
 
 
 def _large(table: str) -> bool:
+    if op.get_context().as_sql:
+        return False
     return bool(
         op.get_bind()
         .execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM {table} OFFSET :n)"), {"n": _LARGE_TABLE_ROW_THRESHOLD})
@@ -156,10 +158,14 @@ def upgrade() -> None:
         ["expires_at"],
         postgresql_where=sa.text("deleted_at IS NULL"),
     )
-    for table in TAGGED:
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    parents_first = tuple(reversed(TAGGED))
+    large = {table for table in parents_first if _large(table)}
+    for table in parents_first:
         op.add_column(table, sa.Column("test_run_id", sa.String(), nullable=True))
+    for table in parents_first:
         name = _index_name(table)
-        if not _large(table):
+        if table not in large:
             op.create_index(
                 name, table, ["test_run_id"], postgresql_where=sa.text("test_run_id IS NOT NULL"), if_not_exists=True
             )
