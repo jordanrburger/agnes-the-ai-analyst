@@ -36,6 +36,7 @@ COUNTS = (
     "check_errors",
     "trashed",
     "restructures",
+    "refiled",
     "failed",
 )
 OPEN = "open"
@@ -177,6 +178,7 @@ class Run:
                 regroup=regroup,
             )
             self.counts["restructures"] += bucket.place()
+            self.counts["refiled"] += bucket.refiled
             failed = failed or bucket.failed
             if bucket.asked:
                 self.repo.mark_arranged(threads)

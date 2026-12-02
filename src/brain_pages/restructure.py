@@ -15,10 +15,10 @@ def _valid(kind: Any, sources: list[Ref | None], targets: list[Ref | None], curr
         return False
     if any(s is None or s not in current for s in sources) or any(t is None for t in targets):
         return False
+    if kind == "split":
+        return len(sources) == 1 and len(set(targets) - set(sources)) >= 1 and len(targets) >= 2
     if set(sources) & set(targets):
         return False
-    if kind == "split":
-        return len(sources) == 1 and len(targets) >= 2
     return len(targets) == 1 and (kind == "merge" or len(sources) == 1)
 
 

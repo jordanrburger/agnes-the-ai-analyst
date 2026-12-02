@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from src.brain_pages.assign import GENERAL_AREA, assign_items, has_enough_items
+from src.brain_pages.assign import GENERAL_AREA, MIN_PAGE_ITEMS, assign_items, has_enough_items, off_subject
 from src.brain_pages.audience import Audience, audience_tag
 from src.brain_pages.naming import (
     GENERAL_PAGE_SLUG,
@@ -62,9 +62,12 @@ class Bucket:
         self.carry: dict[Ref, Ref] = {}
         self.asked = False
         self.failed = False
+        self.refiled = 0
 
     def place(self) -> int:
         logical = self._load()
+        if self.regroup:
+            self._tidy(logical)
         result = assign_items(
             [self.items[i] for i in self.item_ids],
             existing=dict(logical),
@@ -75,7 +78,7 @@ class Bucket:
             regroup=self.regroup,
         )
         self.asked = result.asked
-        self.failed = result.failed
+        self.failed = self.failed or result.failed
         for new in result.new_topics:
             key = (new["area"], new["topic"])
             self.model_titles.setdefault(key, new["topic_title"])
@@ -93,6 +96,29 @@ class Bucket:
         final = self._write(logical)
         by = self.requested_by if self.asked else None
         return sum(1 for done in applied if record_restructure(self.repo, done, self.subjects, final, by))
+
+    def _tidy(self, logical: dict[str, Ref]) -> None:
+        held: dict[Ref, list[str]] = {}
+        for item_id, ref in sorted(logical.items()):
+            held.setdefault(ref, []).append(item_id)
+        for ref, ids in sorted(held.items()):
+            if len(ids) < MIN_PAGE_ITEMS:
+                continue
+            title = self.titles.get(ref, humanize(ref[1]))
+            found = off_subject(title, [self.items[i] for i in ids], self._extractor())
+            if found is None:
+                self.failed = True
+                continue
+            for item_id in found:
+                del logical[item_id]
+            self.refiled += len(found)
+
+    def _extractor(self) -> Any:
+        if self.extractor is None:
+            from src.corporate_memory.llm_client import build_memory_extractor
+
+            self.extractor = build_memory_extractor()
+        return self.extractor
 
     def _load(self) -> dict[str, Ref]:
         topics = {t["id"]: t for t in self.repo.topics() if tag_of(t["area_slug"]) == self.tag}

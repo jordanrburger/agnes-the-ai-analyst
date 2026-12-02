@@ -55,6 +55,7 @@ class FakeExtractor:
         self.drop: dict[str, int] = {}
         self.writes: Counter[str] = Counter()
         self.checks: Counter[str] = Counter()
+        self.off_subject: set[str] = set()
 
     def extract_json(self, prompt, *, max_tokens, json_schema, schema_name, system):
         if schema_name == "brain_pages_write":
@@ -63,6 +64,8 @@ class FakeExtractor:
             return self._check(prompt)
         if schema_name == "brain_pages_comment":
             return self._classify(prompt)
+        if schema_name == "brain_pages_off_subject":
+            return {"off_subject": [i for i in re.findall(r"^- id: (\S+) \|", prompt, re.M) if i in self.off_subject]}
         self.assign_calls += 1
         self.prompts.append(prompt)
         rows = []
@@ -467,20 +470,26 @@ def test_topic_shrinking_to_two_items_moves_to_the_general_page_and_is_trashed(w
     assert REVENUE in html.unescape(_artifact_html(general["artifact_id"]))
 
 
-def test_TEAG_3304_topics_placed_before_one_subject_placement_are_regrouped_once(world):
+def test_TEAG_3304_an_unrelated_fact_filed_before_one_subject_placement_is_refiled_once(world):
+    from src.brain_pages.naming import GENERAL_PAGE_SLUG
     from src.brain_pages.sync import PLACEMENT_KEY
     from src.repositories import brain_pages_repo
 
+    world.extractor.topics["warranty"] = TOPICS["revenue"]
+    warranty = _approve("E-bike batteries are covered for 2 years.", "warranty", ["md_company"])
     _sync(world.extractor)
+    assert warranty in _record(_topic_by_slug("revenue")["artifact_id"])["items"]
+
     brain_pages_repo().delete_page_state(PLACEMENT_KEY)
+    world.extractor.topics["warranty"] = ("product", "Product", "warranty", "Warranty")
+    world.extractor.off_subject = {warranty}
+    result = _sync(world.extractor)
+    assert result["refiled"] == 1
+    assert warranty not in _record(_topic_by_slug("revenue")["artifact_id"])["items"]
+    assert warranty in _record(_topic_by_slug(GENERAL_PAGE_SLUG)["artifact_id"])["items"]
+
     calls = world.extractor.assign_calls
-    _sync(world.extractor)
-    assert world.extractor.assign_calls > calls
-    assert "Items to file:\n(none)" in world.extractor.prompts[-1]
-    assert "| holds: " in world.extractor.prompts[-1]
-    calls = world.extractor.assign_calls
-    _sync(world.extractor)
-    assert world.extractor.assign_calls == calls
+    assert _sync(world.extractor)["refiled"] == 0 and world.extractor.assign_calls == calls
 
 
 def test_item_in_two_brains_gets_a_page_in_each(world):
