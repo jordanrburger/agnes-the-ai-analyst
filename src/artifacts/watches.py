@@ -275,6 +275,9 @@ def check_events(events: Any, *, manages: bool = False) -> list[str]:
             f"events must be a non-empty subset of {', '.join(allowed)}",
             hint="reads and expiry reminders go only to the artifact's owner and Editors",
         )
+    from src.artifacts.lifecycle import refuse_status_events
+
+    refuse_status_events(events)
     return list(dict.fromkeys(events))
 
 
@@ -731,6 +734,10 @@ def fan_out(artifact: dict, kind: str, *, repo: Any = None, comment_author: str 
     Editors and the thread's author (``comment_author``)."""
     repo = repo if repo is not None else _repo()
     if kind in MANAGER_WATCH_EVENTS and not manager_events_enabled():
+        return
+    from src.artifacts.lifecycle import STATUS_EVENTS, status_enabled
+
+    if kind in STATUS_EVENTS and not status_enabled():
         return
     try:
         watches = [

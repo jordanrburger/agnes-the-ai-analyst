@@ -542,12 +542,20 @@ def run_expiry_reminders(payload: dict) -> dict:
         return {"status": "skipped", "reason": "requires_postgres_backend"}
     if not artifacts_config().get("enabled"):
         return {"status": "skipped", "reason": "artifacts_disabled"}
+    from src.artifacts.access_requests import reconcile_open_notices
+    from src.artifacts.lifecycle import status_enabled
+
+    if not status_enabled():
+        return {
+            "status": "skipped",
+            "reason": "artifact_status_disabled",
+            "access_notices_closed": reconcile_open_notices(),
+        }
     from src.artifacts.service import service
 
     svc = service()
     now = datetime.now(UTC)
     claimed = scan(svc.repo, svc, now=now)
-    from src.artifacts.access_requests import reconcile_open_notices
 
     return {
         "status": "ok",

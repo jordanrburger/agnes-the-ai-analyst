@@ -191,6 +191,19 @@ def _echo_detail_lists(detail: dict) -> None:
             typer.echo(f"  ... and {len(value) - _DETAIL_LIST_SHOWN} more {terminal_plain(key)}", err=True)
 
 
+_LIFECYCLE_KEYS = frozenset(
+    {
+        "status",
+        "expires_at",
+        "expiry_reminder_days",
+        "effective_expiry_reminder_days",
+        "expiry_reminder_enforced",
+        "expiry_remind_editors",
+        "expiry_reminder_agent_id",
+    }
+)
+
+
 def _fail(resp, *, ref: str | None = None, as_json: bool = False) -> None:
     """Render a non-2xx response and exit(1). See module docstring for the
     two envelope shapes this has to handle."""
@@ -1460,9 +1473,11 @@ def list_artifacts(
         _print_brain_matches(brain)
         _search_footer(body)
         return
-    widths = (24, 8, 7, 11, 21)
+    show_status = any(r.get("status") for r in rows)
+    widths = (24, 8, 7, 11, 21) if show_status else (24, 7, 11, 21)
     detail_indent = " " * (widths[0] + 1)
-    typer.echo(fixed_width_row(widths, "ID", "STATUS", "OPENS", "UPDATED", "OWNER", "TITLE"))
+    status_head = ("STATUS",) if show_status else ()
+    typer.echo(fixed_width_row(widths, "ID", *status_head, "OPENS", "UPDATED", "OWNER", "TITLE"))
     for r in rows:
         opens = r.get("opens_total")
         owner = r.get("owner_name") or r.get("owner_email") or r.get("owner_user_id") or ""
@@ -1474,7 +1489,13 @@ def list_artifacts(
             title += f"  [report: {numbers} verifiable {'number' if numbers == 1 else 'numbers'}]"
         typer.echo(
             fixed_width_row(
-                widths, r.get("id"), r.get("status"), "-" if opens is None else opens, updated, owner, title
+                widths,
+                r.get("id"),
+                *((r.get("status") or "-",) if show_status else ()),
+                "-" if opens is None else opens,
+                updated,
+                owner,
+                title,
             )
         )
         best = r.get("best_section") or {}
@@ -1609,7 +1630,10 @@ def facets(
         return
     typer.echo(f"{body.get('total', 0)} artifacts")
     states = body.get("status") or {}
-    typer.echo("Status: " + ", ".join(f"{k} {states.get(k, 0)}" for k in ("draft", "final", "trashed")))
+    typer.echo(
+        "Status: "
+        + ", ".join(f"{k} {states.get(k)}" for k in ("draft", "final", "trashed") if states.get(k) is not None)
+    )
     groups = (
         ("Tags", body.get("topics") or [], "topic"),
         ("People", body.get("owners") or [], "name"),
@@ -1804,7 +1828,8 @@ def show(
         return
     typer.echo(f"id={row.get('id')}")
     typer.echo(f"title={row.get('title')!r}")
-    typer.echo(f"status={row.get('status')} visibility={row.get('visibility')} head_version={row.get('head_version')}")
+    status_part = f"status={row.get('status')} " if row.get("status") is not None else ""
+    typer.echo(f"{status_part}visibility={row.get('visibility')} head_version={row.get('head_version')}")
     _echo_access_ends(row)
     if row.get("cover_source"):
         typer.echo(f"cover={row.get('cover_source')}")
@@ -2876,7 +2901,10 @@ def settings(
     artifact_id: str = _ARTIFACT_REF,
     title: str | None = typer.Option(None, "--title", help="Rename the artifact"),
     status: str | None = typer.Option(
-        None, "--status", help="draft | final (Final editing follows the instance lifecycle policy; comments stay open)"
+        None,
+        "--status",
+        help="draft | final (Final editing follows the instance lifecycle policy; comments stay open). Only on an "
+        "instance that uses Draft/Final (409 artifact_status_disabled otherwise), like --expires and the reminders.",
     ),
     visibility: str | None = typer.Option(None, "--visibility", help="instance | public (owner only)"),
     audience: str | None = typer.Option(
@@ -3127,7 +3155,7 @@ def settings(
         "chat_agent_name",
         "chat_suggested_questions",
     ):
-        if key in row:
+        if key in row and not (row[key] is None and key in _LIFECYCLE_KEYS):
             typer.echo(f"{key}={row[key]}")
     _echo_access_ends(row)
 
@@ -3192,7 +3220,7 @@ def connections(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(F
             continue
         typer.echo(f"{label}:")
         for item in items:
-            typer.echo("  " + fixed_width_row((24, 8), item.get("id"), item.get("status"), item.get("title")))
+            typer.echo("  " + fixed_width_row((24, 8), item.get("id"), item.get("status") or "", item.get("title")))
 
 
 def _printable(value: object) -> str:

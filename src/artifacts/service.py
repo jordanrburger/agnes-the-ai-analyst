@@ -51,7 +51,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import replace as dataclass_replace
@@ -69,6 +69,7 @@ from src.artifacts import (
     comment_images,
     covers,
     ids,
+    lifecycle,
     original_dates,
     previews,
     thumbs,
@@ -371,6 +372,16 @@ OPEN_AS_MODES = ("viewer", "full_page")
 #: ``trashed_at`` — a patch that set one without the other would produce a
 #: artifact that is in the bin with no record of when it got there.
 _SETTABLE_STATUSES = ("draft", "final")
+
+_LIFECYCLE_SETTINGS = ("expires_at", "expiry_reminder_days", "expiry_remind_editors", "expiry_reminder_agent_id")
+
+
+def _lifecycle_fields(fields: Mapping[str, Any]) -> list[str]:
+    names = [name for name in _LIFECYCLE_SETTINGS if name in fields]
+    if "status" in fields and fields["status"] != "trashed":
+        names.append("status")
+    return names
+
 
 #: ``"<ds_id>@<n>"`` — an id (or slug) and an immutable version number.
 _DS_REF_RE = re.compile(r"^(?P<ref>[A-Za-z0-9_-]{1,64})@(?P<number>\d{1,9})$")
@@ -2390,6 +2401,7 @@ class ArtifactsService:
             raise InvalidContent(f"not a settings field: {', '.join(sorted(unknown))}")
         if not fields:
             return self._decorated(artifact)
+        lifecycle.refuse_if_disabled(_lifecycle_fields(fields))
         patch: dict[str, Any] = {}
         everyone_end: dict[access_ends.Key, Any] = {}
         for name, value in fields.items():
@@ -2761,6 +2773,7 @@ class ArtifactsService:
                 current = self.repo.get_in(conn, artifact_id, for_update=True) or {}
                 if guard is not None:
                     guard(current, conn)
+                lifecycle.refuse_if_disabled(_lifecycle_fields(patch))
                 resulting_status = patch.get("status", current.get("status"))
                 became_final = (
                     patch.get("status") == "final"
@@ -2835,9 +2848,13 @@ class ArtifactsService:
             if closed_offers:
                 ownership_offers.settle_closed(closed_offers, "trashed", artifact_id=artifact_id)
             return self._require(artifact_id)
-        if not bump and in_txn is None:
+        lifecycle_fields = _lifecycle_fields(patch)
+        if not bump and in_txn is None and not lifecycle_fields:
             return self.repo.update_settings(artifact_id, **patch)
         with self.repo.engine.begin() as conn:
+            if lifecycle_fields:
+                self.repo.get_in(conn, artifact_id, for_update=True)
+                lifecycle.refuse_if_disabled(lifecycle_fields)
             self.repo.update_settings_in(conn, artifact_id, **patch)
             if in_txn is not None:
                 in_txn(conn)
@@ -4848,6 +4865,7 @@ class ArtifactsService:
         )
         if not events or not isinstance(events, list) or any(e not in allowed_events for e in events):
             raise InvalidContent(f"events must be a non-empty subset of {', '.join(allowed_events)}")
+        lifecycle.refuse_status_events(events)
         try:
             validate_and_resolve = self._webhook_url_validator()
             validate_and_resolve(url)
@@ -5045,7 +5063,7 @@ class ArtifactsService:
         if kind == "final":
             from app.switches import switch_value
 
-            if not switch_value("artifact_settings_redesign"):
+            if not switch_value("artifact_settings_redesign") or not lifecycle.status_enabled():
                 return
         else:
             self._fan_out_watches(artifact_id, kind, comment_author=comment_author)
@@ -5172,6 +5190,7 @@ class ArtifactsService:
                 f"events must be a non-empty subset of {', '.join(sorted(allowed))}",
                 hint="reads and expiry reminders go only to the artifact's owner and Editors",
             )
+        lifecycle.refuse_status_events(set(events) - held)
         updated = self.watches.update_watch_events(watch_id, user_id=user_id, events=list(dict.fromkeys(events)))
         if updated is None:
             raise NotFound("no such watch")
@@ -5676,7 +5695,7 @@ class ArtifactsService:
         if "chat_agent_id" in row:
             row["chat_agent_id"] = row["chat_agent_id"] or None
             row["chat_agent_name"] = self._chat_agent_name(row["chat_agent_id"])
-        return row
+        return lifecycle.project(row)
 
     @staticmethod
     def _chat_agent_name(agent_id: str | None) -> str | None:
@@ -5998,9 +6017,7 @@ class ArtifactsService:
 
     @staticmethod
     def _refuse_if_finalized(artifact: dict) -> None:
-        from app.switches import switch_value
-
-        if artifact["status"] == "final" and not switch_value("artifact_settings_redesign"):
+        if lifecycle.content_frozen(artifact):
             raise Finalized(
                 "this artifact is final: versions and content are frozen",
                 hint="set status back to draft to reopen it",

@@ -18341,7 +18341,9 @@ def register_foundation_tools(
         readable link to give a person (``https://<agnes>/a/<four-words>``, ``null`` before the first published
         version) and ``share_markdown`` the same link titled, ``[Title](share_url)``, for notes and messages.
         ``status`` is the DOCUMENT's ``"draft"`` /
-        ``"final"`` / ``"trashed"`` — read it before calling
+        ``"final"`` / ``"trashed"`` if this instance uses Draft/Final, else
+        ``null`` (``"trashed"`` still shows) and ``expires_at`` is ``null`` too —
+        read it before calling
         ``artifact_update``/``artifact_comment``, both of which 409 once
         it is ``"final"``. Mirrors
         ``GET /api/artifacts/{id}`` and ``agnes artifact show``. 404
@@ -18378,7 +18380,9 @@ def register_foundation_tools(
 
         Args:
             status: Filter by document status (``"draft"`` | ``"final"`` |
-                    ``"trashed"``). Omit for all statuses.
+                    ``"trashed"``). Omit for all statuses. ``"draft"`` and
+                    ``"final"`` work only if this instance uses Draft/Final,
+                    else ``409 artifact_status_disabled``.
             limit:  Max rows to return (default 50, max 200).
             view:   ``"mine"`` (you own it), ``"shared"`` (someone else's,
                     reachable through one of your groups, a Commenter/Editor
@@ -18554,7 +18558,9 @@ def register_foundation_tools(
         ``origin`` filters as there; ``origins`` counts every origin and ignores it.
         ``spaces`` counts each space you can read the same way and ignores ``space``.
 
-        Returns ``{"status": {"draft", "final", "trashed"}, "topics":
+        Returns ``{"status": {"draft", "final", "trashed"}`` (``draft`` and ``final`` are ``null``,
+        and filtering on them answers ``409 artifact_status_disabled``, unless this instance uses
+        Draft/Final), ``"topics":
         [{"topic", "count"}], "owners": [{"user_id", "name", "count"}],
         "agents": [{"agent_id", "name", "count"}], "made_by_my_agents",
         "origins": [{"origin", "count"}] (absent while the import is off),
@@ -21175,6 +21181,8 @@ def register_foundation_tools(
                              (opt-in, when focused artifact settings are enabled)
                              notifies a Draft-to-Final creation-phase completion
                              and identifies the current published version.
+                             ``expiry`` and ``final`` exist only if this instance
+                             uses Draft/Final, else ``409 artifact_status_disabled``.
                              ``engagement`` (opt-in) sends a measured visit's
                              numbers when it closes. ``certification`` (opt-in)
                              says a certified query this artifact uses was
@@ -21491,7 +21499,9 @@ def register_foundation_tools(
                              ``["version"]``. A comment change reaches you
                              only for comments you may see. ``read`` and
                              ``expiry`` only while you can manage the artifact
-                             (owner or Editor).
+                             (owner or Editor). ``expiry`` exists only if this
+                             instance uses Draft/Final, else
+                             ``409 artifact_status_disabled``.
 
         Mirrors ``POST /api/artifacts/{id}/watches`` and ``agnes artifact watch add``.
         """
@@ -21547,7 +21557,9 @@ def register_foundation_tools(
                              ``comment``, ``read``, ``expiry``. Kinds the watch
                              already has stay allowed; adding ``read`` or
                              ``expiry`` needs you to manage the artifact
-                             (owner or Editor).
+                             (owner or Editor). ``expiry`` exists only if this
+                             instance uses Draft/Final, else
+                             ``409 artifact_status_disabled``.
 
         Mirrors ``PATCH /api/artifacts/{id}/watches/{watch_id}`` and
         ``agnes artifact watch update``.
@@ -22510,6 +22522,9 @@ def register_foundation_tools(
         page's single Save does. Setting ``status="final"`` freezes the
         document: no more versions or comments until it is set back to
         ``"draft"``. Ask the user before making a document public or final.
+        ``status``, ``expires_at`` and the ``expiry_*`` fields exist only if this
+        instance uses Draft/Final; otherwise passing any of them answers
+        ``409 artifact_status_disabled`` and nothing is saved, so leave them out.
 
         Args:
             artifact_id:       The artifact's id, share id, or reader link.

@@ -123,6 +123,7 @@ from app.file_response import DisconnectAwareFileResponse
 from src.artifacts import (
     covers,
     engagement,
+    lifecycle,
     original_dates,
     previews,
     recent_opens,
@@ -1070,7 +1071,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
     payload: dict[str, Any] = {
         "share_id": pub["share_id"],
         "title": pub["title"],
-        "status": pub["status"],
+        "status": lifecycle.visible_status(pub["status"]),
         "visibility": pub["visibility"],
         "head_version": pub["head_version"],
         "head_mode": pub["head_mode"],
@@ -1082,7 +1083,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "content_system": _visible_content_system(pub.get("content_system_ref"), ctx),
         "writing_style": _visible_content_system(pub.get("writing_style_ref"), ctx),
         "protected": password_active(pub),
-        "expires_at": _iso_expiry(pub.get("expires_at")),
+        "expires_at": _iso_expiry(pub.get("expires_at")) if lifecycle.status_enabled() else None,
         "presentation": pub.get("presentation") or "available",
         "updated_at": str(original_dates.effective_updated(pub) or ""),
         "your_level": ctx.level,
@@ -1293,7 +1294,6 @@ def llms_txt() -> Response:
     to know what it is holding. The machine-readable twin is ``/context``.
     """
     from app.instance_config import get_public_url
-    from app.switches import switch_value
 
     base = _host_origin()
     main = get_public_url().rstrip("/")
@@ -1399,8 +1399,7 @@ Before publishing a version (Editors): read /meta and /versions, send the
 is refused with 409 base_not_head: re-read, re-apply, publish), always send `markdown_source` alongside HTML,
 always send a one-to-two sentence `summary` and a few `keywords` (they are
 what the artifacts list shows and searches).
-{"Final marks a completed creation phase; ordinary edit permissions still apply, and updates keep the Final status." if switch_value("artifact_settings_redesign") else 'Stop if the artifact status is "final" (its versions are frozen).'}
-"""
+{_final_instruction()}"""
     if embed_support.embeds_enabled():
         body += (
             "\nEmbeds: in an HTML page, mark a link with the bare attribute data-agnes-embed, "
@@ -2227,8 +2226,8 @@ def _menu_tail(
         selection_comment=knowledge_enabled()
         and (page is not None or number is None or number == pub.get("head_version")),
         presentation=presentation if presentation is not None else str(pub.get("presentation") or "available"),
-        status=str(pub.get("status") or "draft"),
-        expires_at=_iso_expiry(pub.get("expires_at")),
+        status=lifecycle.visible_status(str(pub.get("status") or "draft")),
+        expires_at=_iso_expiry(pub.get("expires_at")) if lifecycle.status_enabled() else None,
         discuss_url=discuss_url,
         ask_url=ask_url,
         version=number if number is not None else pub.get("head_version"),
@@ -2605,6 +2604,19 @@ def _present_tail(ctx: ReaderContext, *, head: bool = False, entry: str | None =
     return ("\n" + tag).encode("utf-8")
 
 
+def _final_instruction() -> str:
+    from app.switches import switch_value
+
+    if not lifecycle.status_enabled():
+        return ""
+    if switch_value("artifact_settings_redesign"):
+        return (
+            "Final marks a completed creation phase; ordinary edit permissions still apply, and updates keep the "
+            "Final status.\n"
+        )
+    return 'Stop if the artifact status is "final" (its versions are frozen).\n'
+
+
 def _iso_expiry(value: Any) -> str | None:
     """``expires_at`` as a T-separated ISO-8601 string, or ``None``.
 
@@ -2681,13 +2693,14 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
     from app.instance_config import artifacts_config
 
     status_bars_cfg = artifacts_config()
+    status_on = lifecycle.status_enabled()
     tag = pages.status_bar_script_tag(
-        status=str(pub.get("status") or "draft"),
+        status=str(pub.get("status") or "draft") if status_on else pages.STATUS_NONE,
         owner_name=owner_name,
         owner_email=owner_email,
         may_finalize=may_finalize,
         detail_url=detail_url,
-        expires_at=_iso_expiry(pub.get("expires_at")),
+        expires_at=_iso_expiry(pub.get("expires_at")) if status_on else None,
         hold_state=hold_state,
         hold_message=hold_message,
         support_url=support_url,
@@ -3001,7 +3014,12 @@ def _guest_validity(pub: dict) -> dict | None:
     from app.switches import switch_value
 
     iso = _iso_expiry(pub.get("expires_at"))
-    if not iso or pub.get("status") == "trashed" or not switch_value("artifact_settings_redesign"):
+    if (
+        not iso
+        or pub.get("status") == "trashed"
+        or not switch_value("artifact_settings_redesign")
+        or not lifecycle.status_enabled()
+    ):
         return None
     try:
         moment = datetime.fromisoformat(iso.replace("Z", "+00:00"))
@@ -3140,7 +3158,7 @@ def _guest_reader(
         page_title=page_title,
         version=shown,
         latest_version=None if page_id else int(head),
-        status=str(pub.get("status") or ""),
+        status=str(lifecycle.visible_status(pub.get("status")) or ""),
         link_ends_at=_iso_expiry(pub.get("public_link_ends_at")),
         valid_until=_guest_validity(pub),
         owner_name=_guest_owner_name(ctx),
@@ -4885,7 +4903,7 @@ def live(ctx: ReaderContext = _META) -> Response:
         "versions_count": len(versions),
         "comment_threads": len(visible),
         "comment_replies": sum(len(thread.get("replies") or []) for thread in visible),
-        "status": ctx.artifact["status"],
+        "status": lifecycle.visible_status(ctx.artifact["status"]),
     }
     response = JSONResponse(payload)
     apply_chrome_headers(response)
@@ -4944,7 +4962,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
                 "head_version": head,
                 "reader_version": reader_version_if_behind({**ctx.artifact, "head_version": head}),
                 "head_mode": ctx.artifact["head_mode"],
-                "status": ctx.artifact["status"],
+                "status": lifecycle.visible_status(ctx.artifact["status"]),
                 # Only an Editor publishes; everyone else comments.
                 "may_publish": ctx.actor is not None and at_least(ctx.level, "manage"),
                 "versions": payload,
@@ -5738,7 +5756,7 @@ def list_comments(
     response = JSONResponse(
         {
             "share_id": ctx.share_id,
-            "status": ctx.artifact["status"],
+            "status": lifecycle.visible_status(ctx.artifact["status"]),
             "head_version": ctx.artifact.get("head_version"),
             "comments_open": bool(ctx.artifact.get("comments_open", True)),
             "comments_visible": bool(ctx.artifact.get("comments_visible", True)),

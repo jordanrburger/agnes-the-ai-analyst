@@ -4,6 +4,7 @@ from typing import Any
 
 from app.artifacts import access as pub_access
 from src.artifacts.errors import ArtifactError, InvalidContent, NotFound
+from src.artifacts.lifecycle import status_enabled, visible_status
 from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
 
 
@@ -30,7 +31,7 @@ def visible_links(repo: Any, user: Any, artifact_id: str) -> dict:
                     {
                         "id": other["id"],
                         "title": other["title"],
-                        "status": other["status"],
+                        "status": visible_status(other["status"]),
                         "kind": row["kind"],
                         "source_version": row["source_version"],
                         "created_at": row["created_at"],
@@ -53,12 +54,13 @@ MAX_CONTEXT_DECISIONS = 25
 
 def context_graph(repo: Any, user: Any, artifact: dict, decisions: list[dict] | None = None) -> dict:
     links = visible_links(repo, user, artifact["id"])
+    status_on = status_enabled()
     nodes: dict[str, dict] = {
         artifact["id"]: {
             "id": artifact["id"],
             "type": "artifact",
             "title": artifact["title"],
-            "status": artifact["status"],
+            "status": visible_status(artifact["status"], enabled=status_on),
             "is_center": True,
         }
     }
@@ -71,7 +73,7 @@ def context_graph(repo: Any, user: Any, artifact: dict, decisions: list[dict] | 
                     "id": item["id"],
                     "type": "artifact",
                     "title": item["title"],
-                    "status": item["status"],
+                    "status": visible_status(item["status"], enabled=status_on),
                     "is_center": False,
                 },
             )
@@ -113,7 +115,12 @@ def add_related(repo: Any, user: Any, source: dict, ref: str, created_by: str | 
     if target["id"] == source["id"]:
         raise InvalidContent("an artifact cannot be related to itself")
     created = repo.add_related_link(source["id"], target["id"], created_by)
-    return {"id": target["id"], "title": target["title"], "status": target["status"], "created": created}
+    return {
+        "id": target["id"],
+        "title": target["title"],
+        "status": visible_status(target["status"]),
+        "created": created,
+    }
 
 
 def remove_related(repo: Any, source: dict, target_id: str) -> None:
