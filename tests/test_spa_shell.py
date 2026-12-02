@@ -713,7 +713,13 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     from app import switches
 
     real = switches.switch_value
-    off = {"quiet_telemetry", "telemetry_health", "diagram_full_screen", "semantic_source_vault_token"}
+    off = {
+        "quiet_telemetry",
+        "telemetry_health",
+        "diagram_full_screen",
+        "semantic_source_vault_token",
+        "simple_agents_list",
+    }
     monkeypatch.setattr(switches, "switch_value", lambda name: False if name in off else real(name))
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
