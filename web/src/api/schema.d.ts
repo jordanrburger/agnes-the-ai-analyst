@@ -30734,6 +30734,7 @@ export interface components {
             cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
             cost_complete?: boolean | null;
             cost_usd?: number | null;
+            denied_tool?: string | null;
             duration_ms?: number | null;
             end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
             end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "task_waited" | "completed" | "unknown") | null;
@@ -30799,6 +30800,7 @@ export interface components {
             cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
             cost_complete?: boolean | null;
             cost_usd?: number | null;
+            denied_tool?: string | null;
             duration_ms?: number | null;
             end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
             end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "task_waited" | "completed" | "unknown") | null;
@@ -33600,6 +33602,7 @@ export interface components {
         AttentionSummaryOut: {
             all_failed: boolean;
             count: number;
+            denied_tool?: string | null;
             first_at?: string | null;
             fix?: components["schemas"]["RunFixOut"] | null;
             last_at?: string | null;
@@ -50249,6 +50252,7 @@ export interface components {
         RunCardFix: {
             href?: string | null;
             label: string;
+            reason?: string | null;
         };
         RunCardListResponse: {
             items: components["schemas"]["RunCard"][];
@@ -50374,6 +50378,7 @@ export interface components {
             href?: string | null;
             kind: "section" | "retry" | "admin" | "conversation" | "agent";
             label: string;
+            reason?: string | null;
         };
         RunJobOut: {
             attempts: number;
@@ -50440,6 +50445,7 @@ export interface components {
             cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
             cost_complete?: boolean | null;
             cost_usd?: number | null;
+            denied_tool?: string | null;
             duration_ms?: number | null;
             end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
             end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "task_waited" | "completed" | "unknown") | null;
