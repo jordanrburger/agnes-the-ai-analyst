@@ -844,7 +844,10 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   where you can pick several of each, and by one submitter. The search and
   filters stay in the page address, so a reload or a shared link keeps them.
   Open a submission to read its review findings, override a blocked review,
-  rescan it or download its bundle. Overriding or rescanning an item its
+  rescan it or download its bundle. For a submission held as too large to
+  review in full, raise **Upload review size** in
+  [Instance settings](/admin/server-config) and use **Retry review**.
+  Overriding or rescanning an item its
   owner kept to themselves does not publish it, and a rescan or retry that
   would put a blocked version of such an item back in use is refused:
   override it or ask the owner for a fixed version.

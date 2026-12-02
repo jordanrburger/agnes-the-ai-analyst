@@ -2488,6 +2488,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         BRAIN_SCORE_TIMEOUT_BOUNDS,
         BRAIN_SCORE_WEIGHT_DEFAULTS,
         COMPANY_DECISIONS_BOUNDS,
+        GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS,
         MEMORY_CHECK_BUDGET_BOUNDS,
         MEMORY_CHECK_MARGIN_BOUNDS,
         MEMORY_CHECK_PARALLEL_BOUNDS,
@@ -2517,6 +2518,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
     from src.mcp_tooling import MIN_PASSTHROUGH_MAX_CHARS
 
     rules: dict[tuple[str, ...], _BoundedNumberRule] = {}
+    rules[("guardrails", "review_max_bytes")] = (int, *GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS[1:])
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("auth", "cli_elevation_max_minutes")] = (int, MIN_ELEVATION_MINUTES, MAX_ELEVATION_MINUTES)
     rules[("mcp", "passthrough_max_chars")] = (int, MIN_PASSTHROUGH_MAX_CHARS, None)
@@ -15169,6 +15171,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "review. Haiku is the cheapest and fastest; Sonnet / "
                 "Opus catch subtler prompt-injection + vague descriptions "
                 "at proportionally higher per-upload cost."
+            ),
+        },
+        "review_max_bytes": {
+            "kind": "int",
+            "default": 256 * 1024,
+            "hint": (
+                "Bytes of an upload the AI review reads; a larger upload waits for an admin. "
+                "Default 262144 (256 KiB), 65536 to 1968000. A review model with a smaller context "
+                "window lowers it. A larger budget costs more per review."
             ),
         },
         "blocked_quota_per_day": {
