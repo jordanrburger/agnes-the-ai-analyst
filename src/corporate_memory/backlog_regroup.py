@@ -248,7 +248,7 @@ class _Pass:
     def _sort_gap(self, gap: dict[str, Any], rows: list[dict[str, Any]]) -> None:
         if not _conversational(rows):
             return
-        signals = _sortable(rows)
+        signals = _sortable(rows, frozenset({SOURCE_GAP}) if _stale_version(gap) else self.agent.SORTED_KINDS)
         if not signals and any(r.get("id") for r in rows):
             return
         if len(signals) > 1:

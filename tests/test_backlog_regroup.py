@@ -205,3 +205,18 @@ def test_a_brief_sorted_before_the_current_sort_is_split_so_each_gap_holds_one_s
     }
     assert held == {"orders": ["s1", "s3"], "runbook.md": ["s2"]}
     assert world.sorted_signal_ids == ["s1", "s2", "s3"]
+
+
+def test_a_split_off_data_request_refused_by_a_cap_is_filed_on_a_later_run_without_sorting_again(monkeypatch):
+    request = gap("g1")
+    request["payload"]["sort_version"] = 2
+    world = FakeWorld(monkeypatch, gaps=[request], sort_results=[])
+    world.proposals.evidence["g1"][0]["signal_kind"] = "knowledge_missing"
+    world.placements.rows["s1"] = {"signal_id": "s1", "place": "data_request", "reason": "not in the platform"}
+    outcomes = iter([("over_user_cap", None), ("opened", "dr1")])
+    monkeypatch.setattr(backlog_regroup, "file_found_report", lambda signal, what: next(outcomes))
+    regroup_backlog(world.run, budget_s=999)
+    assert world.proposals.rows["g1"]["status"] == "unverified"
+    regroup_backlog(world.run, budget_s=999)
+    assert world.proposals.rows["g1"]["status"] == "rejected"
+    assert world.sorted_signal_ids == []
