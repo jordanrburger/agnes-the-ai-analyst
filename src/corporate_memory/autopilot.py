@@ -89,11 +89,11 @@ HELD_EXPLANATIONS = {
     HELD_PROMOTION: "Its owner suggested a personal Memory Note for everyone, so a person decides whether it "
     "becomes company memory.",
     HELD_PASSED_TO_OWNERS: "A Memory Curator asked the Decision Owners of its domains to decide it.",
-    HELD_RESTRICTED_SOURCE: "Agnes cannot tell who may read the files its evidence comes from, so a person "
-    "decides who it reaches.",
+    HELD_RESTRICTED_SOURCE: "Who may read the files its evidence comes from is unknown, so a person decides who it "
+    "reaches.",
 }
 DEFINITIONS_UNREADABLE_EXPLANATION = (
-    "The agreed definitions could not be read when Agnes looked at it, so a person decides."
+    "The agreed definitions could not be read when it was checked, so a person decides."
 )
 
 
