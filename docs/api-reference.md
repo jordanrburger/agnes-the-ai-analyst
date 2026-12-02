@@ -1726,6 +1726,8 @@ Admin only. `transcript_access`, `audit_log_access` and `full_data_access` are l
 - /api/admin/brain-score/personas/{persona_id}
 - /api/admin/brain-score/people
 - /api/admin/brain-score/definitions
+- /api/admin/brain-score/sets/{set_id}/story
+- /api/admin/brain-score/runs/{run_id}/test-data
 
 Admin only. Admins write Brain Score sets: questions, each with a plain-words
 expected answer per persona (a real person whose access a run uses). The server
@@ -1767,10 +1769,31 @@ holds it, and nothing is saved.
   Should use picker. With metric governance on, `approved_only` is true and only
   approved metrics and certified queries are listed; with it off, every readable
   metric is. `exact=true` keeps only those named exactly `q`.
+- `GET /sets/{set_id}/story` returns the set's story (404 `story_not_found`
+  when it has none): its ordered steps, each a `chat` (the persona, its
+  `messages` as `{role, content}`) or a `brain` step (`to`), with its `checks`,
+  plus the story's `digest`. `PUT /sets/{set_id}/story` `{steps}` replaces it:
+  a step is `{"chat": {"persona", "messages"}}` (persona by id or label, one of
+  the set's) or `{"brain": {"to"?}}` (`analyse`, `capture`, `propose`, `judge`,
+  `store` or `page`, default `store`), with optional `checks`, each one of
+  `proposal` (`none|create|update|conflict`), `held` (`{reason?}`), `stored`
+  and `page` (`{contains}`), `support` (`{people}`), `decision_request`
+  (`{to}`) or `card` (`{persona, kind?}`). A story starts with a chat, never
+  has two brain steps in a row, and gets a brain step at the end when it ends
+  on a chat; an invalid one answers 422 `invalid_story` at the path of the
+  first problem. `DELETE /sets/{set_id}/story` removes it. An archived set
+  refuses with 409 `set_archived`.
+- `DELETE /runs/{run_id}/test-data` deletes, at once, the hidden test data a
+  run's story wrote, and answers 204, also when it was already deleted; 404
+  `test_data_not_found` when the run wrote none.
+  Without it, the daily `brain-test-cleanup` job deletes it 7 days after the
+  run.
 
 CLI: `agnes brain-score sets list|show|create|rename|archive|unarchive|pin`,
 `questions add|edit|remove|reorder` (`--expected`, `--per-person`,
-`--asked-as`, `--should-use`, `--repeats`) and `personas add|remove`. A set is
+`--asked-as`, `--should-use`, `--repeats`), `personas add|remove`,
+`story show|set|remove` (`set --file` takes YAML or JSON) and
+`runs purge-test-data`. A set is
 named by id or exact title. `sets show` names on stderr each person whose
 answers are hidden from you; a switched-off server prints a readable error and
 exits 1. Text output ends with `source: server`, `--json` labels `origin: server`.

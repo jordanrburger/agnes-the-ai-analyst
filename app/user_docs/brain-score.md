@@ -119,6 +119,35 @@ Answers and expected answers stay hidden unless you may view as that person; the
 
 **MCP.** Three read-only tools, `brain_score_sets_list`, `brain_score_run_show` and `brain_score_compare`, list sets and show and compare runs. Starting, stopping and writing sets stay with people.
 
+## A story before the questions
+
+A set can carry a **story**: a few chats in order, each said by one of the set's people, with Brain steps between them. A Brain step runs the Brain over the chats before it, the way it learns from real conversations, up to the step you name: `analyse`, `capture`, `propose`, `judge`, `store` (the default) or `page`. Checks after a step say what should be true then, for example that a fact was stored, held for people, or sent to someone to decide. Everything a story writes is hidden from everyone but admins and is deleted 7 days after the run.
+
+Stories are written from the command line:
+
+```bash
+agnes brain-score story set SET --file story.yaml
+agnes brain-score story show SET
+agnes brain-score story remove SET
+```
+
+A story file lists `steps`; each is a `chat` (`persona`, by name, and its `messages`) or a `brain` step (`to`), with optional `checks`:
+
+```yaml
+steps:
+  - chat:
+      persona: Jana
+      messages:
+        - {role: user, content: "Hardware warranty is 24 months, not 12."}
+    checks:
+      - proposal: update
+  - brain: {to: store}
+    checks:
+      - stored: {contains: "24 months"}
+```
+
+This version stores the story; runs start playing it in a later release. `agnes brain-score runs purge-test-data RUN` deletes a run's hidden test data at once.
+
 ## Tips
 
 - Start with a handful of questions you already know the answer to, and add one person who must be refused.
