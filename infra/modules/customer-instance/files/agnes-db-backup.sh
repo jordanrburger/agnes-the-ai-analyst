@@ -30,6 +30,7 @@ DEFAULT_QUICK_CHECK_SKIP_TABLE_DATA="corpus_chunks"
 SCHEDULE_MAX_LENGTH=64
 FULL_RESTORE_DB=agnes_backup_canary
 QUICK_CHECK_DB=agnes_backup_canary_quick
+QUICK_CHECK_SCHEMA_DB=agnes_backup_canary_schema
 POSTGRES_CONTAINER="${AGNES_DB_BACKUP_POSTGRES_CONTAINER:-agnes-postgres-1}"
 HOST=$(hostname)
 STAGE="${ENV_STAGE:-}"
@@ -188,8 +189,8 @@ agnes_quick_check_skip_tables() {
     printf '%s\n' "${table[*]}"
 }
 
-agnes_quick_check_skip_oids() {
-    docker exec -i "$POSTGRES_CONTAINER" psql -U agnes -d agnes -X -tA -v ON_ERROR_STOP=1 -v skip="$1" -f - <<'SQL'
+agnes_quick_check_skip_relations() {
+    { printf '\\set skip %s\n' "'$1'"; cat <<'SQL'; } | docker exec -i "$POSTGRES_CONTAINER" psql -U agnes -d "$QUICK_CHECK_SCHEMA_DB" -X -tA -v ON_ERROR_STOP=1 -f -
 WITH RECURSIVE edges(child, parent) AS (
     SELECT conrelid, confrelid FROM pg_constraint WHERE contype = 'f'
     UNION ALL
@@ -200,8 +201,21 @@ WITH RECURSIVE edges(child, parent) AS (
     UNION
     SELECT edges.child FROM edges JOIN skipped ON edges.parent = skipped.oid
 )
-SELECT s.oid, format('%I.%I', n.nspname, c.relname) FROM skipped s JOIN pg_class c ON c.oid = s.oid JOIN pg_namespace n ON n.oid = c.relnamespace;
+SELECT CASE WHEN strpos(n.nspname || c.relname, E'\n') > 0 THEN E'!\n!' ELSE n.nspname || ' ' || c.relname || E'\n' || format('%I.%I', n.nspname, c.relname) END
+FROM skipped s JOIN pg_class c ON c.oid = s.oid JOIN pg_namespace n ON n.oid = c.relnamespace;
 SQL
+}
+
+agnes_quick_check_skip_list() {
+    local dump_file="$1" rc=0
+    docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_SCHEMA_DB" >/dev/null 2>&1 || true
+    if ! docker exec "$POSTGRES_CONTAINER" createdb -U agnes "$QUICK_CHECK_SCHEMA_DB" \
+        || ! pg_restore_from_dump "$dump_file" -U agnes -d "$QUICK_CHECK_SCHEMA_DB" --no-owner --schema-only \
+        || ! agnes_quick_check_skip_relations "$(agnes_quick_check_skip_tables)"; then
+        rc=1
+    fi
+    docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_SCHEMA_DB" >/dev/null 2>&1 || true
+    return "$rc"
 }
 
 agnes_send_alert() {
@@ -299,14 +313,14 @@ pg_quick_check() {
 
     work=$(mktemp -d) || return 1
     if ! pg_restore_from_dump "$dump_file" --list > "$work/toc" \
-        || ! agnes_quick_check_skip_oids "$(agnes_quick_check_skip_tables)" > "$work/skip-oids" \
-        || ! QUICK_CHECK_WORK="$work" awk 'BEGIN { work = ENVIRON["QUICK_CHECK_WORK"]; out = work "/skipped"; printf "" > out; while ((getline line < (work "/skip-oids")) > 0) { split(line, field, "|"); if (field[1] ~ /^[0-9]+$/) skipped[field[1]] = substr(line, length(field[1]) + 2) } } $4 == "TABLE" && $5 == "DATA" && ($3 in skipped) { print skipped[$3] > out; next } { print }' "$work/toc" > "$work/filtered" \
+        || ! agnes_quick_check_skip_list "$dump_file" > "$work/skip" \
+        || ! QUICK_CHECK_WORK="$work" awk 'BEGIN { work = ENVIRON["QUICK_CHECK_WORK"]; out = work "/skipped"; printf "" > out; while ((got = (getline key < (work "/skip"))) > 0) { if (key == "!" || (getline shown < (work "/skip")) <= 0) exit 1; skipped[key] = shown } if (got < 0) exit 1 } $4 == "TABLE" && $5 == "DATA" { rest = substr($0, index($0, " TABLE DATA ") + 12); if (match(rest, / [^ ]*$/)) { key = substr(rest, 1, RSTART - 1); if (key in skipped) { print skipped[key] > out; next } } } { print }' "$work/toc" > "$work/filtered" \
         || ! docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container" < "$work/filtered"; then
         rm -rf "$work"
         return 1
     fi
     echo "quick check skips the rows of:"
-    LC_ALL=C sort "$work/skipped"
+    LC_ALL=C sort "$work/skipped" || rc=1
     rm -rf "$work"
 
     pg_restore_canary "$dump_file" "$QUICK_CHECK_DB" -L "$list_container" || rc=1

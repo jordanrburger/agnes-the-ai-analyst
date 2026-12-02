@@ -111,13 +111,11 @@ case "$cmd" in
                 ;;
             psql)
                 case " $* " in
-                    *" -d agnes "*)
-                        cat >/dev/null
-                        [ "${FAKE_SKIP_OIDS_FAIL:-0}" = "1" ] && exit 1
-                        skip=""
-                        for arg in "$@"; do case "$arg" in skip=*) skip=" ${arg#skip=} " ;; esac; done
-                        case "$skip" in *" corpus_files "*) echo '16391|public.corpus_files'; echo '16399|public.corpus_chunks'; echo '16411|public.corpus_chunk_vectors' ;; *" corpus_chunks "*) echo '16399|public.corpus_chunks'; echo '16411|public.corpus_chunk_vectors' ;; esac
-                        case "$skip" in *" users "*) echo '16385|public.users' ;; esac
+                    *" -d agnes_backup_canary_schema "*)
+                        skip=" $(sed -n "s/^.set skip '\\(.*\\)'$/\\1/p") "
+                        [ "${FAKE_SKIP_LIST_FAIL:-0}" = "1" ] && exit 1
+                        case "$skip" in *" corpus_files "*) printf '%s\n' 'public corpus_files' public.corpus_files 'public corpus_chunks' public.corpus_chunks 'public corpus_chunk_vectors' public.corpus_chunk_vectors ;; *" corpus_chunks "*) printf '%s\n' 'public corpus_chunks' public.corpus_chunks 'public corpus_chunk_vectors' public.corpus_chunk_vectors ;; esac
+                        case "$skip" in *" users "*) printf '%s\n' 'public users' public.users ;; esac
                         exit 0
                         ;;
                 esac
@@ -307,6 +305,10 @@ grep -qF 'TABLE DATA public users' "$transcript.list" || fail "B: users rows mus
 grep -qF 'TABLE DATA public corpus_chunks ' "$transcript.list" && fail "B: corpus_chunks rows must be skipped by default"
 grep -qF 'TABLE DATA public corpus_chunk_vectors' "$transcript.list" && fail "B: rows of a table that references a skipped table must be skipped"
 grep -qF 'TABLE DATA public corpus_files' "$transcript.list" || fail "B: rows of a table a skipped table references must stay"
+grep -qF "docker exec -i agnes-postgres-1 pg_restore -U agnes -d agnes_backup_canary_schema --no-owner --schema-only" "$transcript" \
+    || fail "B: the tables to skip must come from the dump's schema restored without rows"
+[ "$(grep -cF "docker exec agnes-postgres-1 dropdb -U agnes --force --if-exists agnes_backup_canary_schema" "$transcript")" -ge 2 ] \
+    || fail "B: the schema scratch database must be dropped before and after use"
 grep -qF 'INDEX public idx_corpus_chunks_text_fts' "$transcript.list" || fail "B: indexes must stay in the restore list"
 grep -qF "docker exec agnes-postgres-1 psql -U agnes -d agnes_backup_canary_quick -tAc SELECT count(*) FROM users;" "$transcript" \
     || fail "B: expected the trivial sanity query against the canary DB"
@@ -685,7 +687,7 @@ printf 'database:\n  backend: side_car\nbackup:\n  quick_check_skip_table_data: 
 quick_check_run || fail "W: skipping a grandparent table must pass"
 grep -qE 'TABLE DATA public corpus_(files|chunks|chunk_vectors) ' "$transcript.list" && fail "W: tables that reference a skipped table through other tables must be skipped"
 grep -qF 'TABLE DATA public users' "$transcript.list" || fail "W: unrelated tables must stay"
-if FAKE_SKIP_OIDS_FAIL=1 quick_check_run; then fail "W: a database whose foreign keys cannot be read must fail the check"; fi
+if FAKE_SKIP_LIST_FAIL=1 quick_check_run; then fail "W: a dump whose foreign keys cannot be read must fail the check"; fi
 grep -q '^FAILED ' "$tmp"/data/backups/system-duckdb/*/PG_STATUS || fail "W: PG_STATUS must be FAILED when the foreign keys cannot be read"
 echo "OK: W — the quick check also skips tables that reference a skipped table"
 

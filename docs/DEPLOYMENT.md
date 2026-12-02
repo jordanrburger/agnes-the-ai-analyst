@@ -2163,8 +2163,9 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
     table's rows except those named in
     `backup.quick_check_skip_table_data` (default `corpus_chunks`) and of every
     table that references one of them through a foreign key or is a partition
-    of one, directly or through other tables, matched by the relation id the
-    dump records. The tables
+    of one, directly or through other tables. These are read from the dump
+    itself: its schema is restored without rows into a scratch database
+    (`agnes_backup_canary_schema`, dropped afterwards). The tables
     skipped are named in `pg-verify.log`. The outcome is
     `PG_STATUS` in the dated directory.
   - **Full restore test.** `agnes-db-restore-full.service` restores the newest

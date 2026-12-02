@@ -9332,8 +9332,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Tables, comma-separated, whose rows the daily quick restore check does not load into "
                 "the scratch database. Their rows are still read and decompressed from the dump, and "
                 "their schema and indexes are still created. The weekly full restore loads everything. "
-                "Read on every run. Tables that reference a skipped table through a foreign key, "
-                "directly or through other tables, are skipped too, so their constraints still restore. "
+                "Read on every run. Tables that reference a skipped table through a foreign key or are "
+                "partitions of one, directly or through other tables, are skipped too, so their "
+                "constraints still restore. "
                 "To load every table daily, name a table that does not exist, such as 'none'."
             ),
         },
