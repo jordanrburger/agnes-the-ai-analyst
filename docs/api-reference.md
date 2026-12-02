@@ -13577,9 +13577,15 @@ model call each: an approved one is stored with `decided_by`
 `agnes-autopilot` (shown as Agnes), a rejected one closes as `rejected` with the
 reason in `decision_note`. A conflict, a proposal naming an agreed metric or
 glossary term, or one that widens an item is held for people instead (a
-conflict also gets its decision request). With `"rejected": true` it instead
-reopens up to `limit` proposals Agnes rejected and judges them again. The answer counts `approved`,
-`rejected`, `held`, `skipped` and `error`, `questions_answered` (open knowledge questions the run closed because a stored fact answers them), gives `open` and `remaining` (open
+conflict also gets its decision request), except a conflict settled by
+agreement: when more people independently back one newer version than the
+stored item and every other version, and no person has settled that item, the
+version is applied and the other conflicts on the item are rejected; only the
+proposal the run reached is counted, under `approved` or `rejected`, and a run
+makes at most `limit` agreement model calls (see `docs/corporate-memory-v2.md`). With
+`"rejected": true` it instead reopens up to `limit` proposals Agnes rejected
+and judges them again. The answer counts `approved`,
+`rejected`, `held`, `skipped` and `error`, `budget_used` (how much of `limit` the run used: proposals decided, failed, or held after a model call; the CLI counts its `--limit` by it and goes on while a batch decides or newly holds something), `questions_answered` (open knowledge questions the run closed because a stored fact answers them), gives `open` and `remaining` (open
 proposals this run did not reach) and one row per proposal in `results`
 (`proposal_id`, `outcome`, `reason`, `item_id`, `seconds`, and `trimmed` when
 Agnes stored a statement shortened to the person's own words). CLI:
