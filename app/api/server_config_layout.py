@@ -8674,6 +8674,29 @@ FIELDS: dict[str, _Field] = {
             "team": ["One team, group or project", ""],
         },
     },
+    "corporate_memory_v2.autopilot_reach": {
+        "label": "Who Brain autopilot knowledge reaches",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Under Brain autopilot. Everyone: company knowledge reaches everyone, and Agnes may widen knowledge "
+        "kept for a group, except knowledge in a sensitive domain, holding a secret or from a private conversation. "
+        "Run the reach widening once to widen what is already kept for a group.",
+        "control": "radio",
+        "option_labels": {
+            "groups": ["The groups it was kept for", "Widening it to everyone waits for a person"],
+            "everyone": ["Everyone", "Except sensitive domains and secrets"],
+        },
+    },
+    "corporate_memory_v2.sensitive_domains": {
+        "label": "Sensitive domains",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Memory domains whose knowledge stays with its group when Brain autopilot knowledge reaches "
+        "everyone, for example HR or Legal. Name each by its id, slug or name.",
+        "control": "chips",
+    },
     "corporate_memory_v2.trust_upstream_approval": {
         "label": "Trust notes Kai already approved",
         "area": "knowledge",

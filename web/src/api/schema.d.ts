@@ -18351,6 +18351,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/autopilot/widenings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["widen_memory_reach_api_memory_autopilot_widenings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/bundle": {
         parameters: {
             query?: never;
@@ -44422,9 +44438,34 @@ export interface components {
             topic_id: string;
             topic_name: string | null;
         };
+        MemoryReachKeptOut: {
+            from_scope?: string | null;
+            id: string;
+            kind: "item" | "proposal";
+            reason: "sensitive_domain" | "secret" | "private_source";
+            title?: string | null;
+        };
         MemoryReachPreviewOut: {
             reaches_almost_no_one: boolean;
             shared_with: components["schemas"]["MemorySharedWithOut"];
+        };
+        MemoryReachWidenedOut: {
+            from_scope?: string | null;
+            id: string;
+            revision?: number | null;
+            title?: string | null;
+        };
+        MemoryReachWideningIn: {
+            dry_run: boolean;
+        };
+        MemoryReachWideningOut: {
+            dry_run: boolean;
+            items: components["schemas"]["MemoryReachWidenedOut"][];
+            kept: components["schemas"]["MemoryReachKeptOut"][];
+            kept_narrow: number;
+            proposals: components["schemas"]["MemoryReachWidenedOut"][];
+            widened_items: number;
+            widened_proposals: number;
         };
         MemoryResources: {
             available_bytes?: number | null;
@@ -119428,6 +119469,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryAutopilotRunOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    widen_memory_reach_api_memory_autopilot_widenings_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryReachWideningIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryReachWideningOut"];
                 };
             };
             401: {

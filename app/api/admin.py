@@ -11200,6 +11200,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "matches no group makes that knowledge wait for a person. Read at the start of each improvement run."
             ),
         },
+        "autopilot_reach": {
+            "kind": "select",
+            "options": ["groups", "everyone"],
+            "default": "groups",
+            "hint": (
+                "Under Brain autopilot: who company knowledge reaches. groups (default): an item kept for a group "
+                "stays with it, and widening it waits for a person. everyone: new and changed knowledge reaches "
+                "everyone and Agnes may widen an item kept for a group, except an item in a sensitive_domains domain, "
+                "one holding a secret (which Agnes rejects) or one from a private conversation. "
+                "POST /api/memory/autopilot/widenings widens the items already kept for a group. Read on every call."
+            ),
+        },
+        "sensitive_domains": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Memory Domains (id, slug or name) whose knowledge keeps its group reach when autopilot_reach is "
+                "everyone, for example HR or Legal. Read on every call."
+            ),
+        },
         "check_daily_budget_usd": {
             "kind": "float",
             "default": 5.0,

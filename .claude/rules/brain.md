@@ -126,7 +126,12 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    change: a conversation is proposed right after capture, without memory
    domains; no checks run; `ai_judge.py` approves or rejects each proposal
    with one model call as `agnes-autopilot`. Conflicts, defined terms and
-   widening an item stay with people (`held_for_people`), except a conflict
+   widening an item stay with people (`held_for_people`); with
+   `corporate_memory_v2.autopilot_reach: everyone` (`reach.py`) knowledge is
+   proposed for everyone and a widening from a group is judged too, except in
+   a `sensitive_domains` domain, from a private conversation or holding a
+   secret; `POST /api/memory/autopilot/widenings` widens stored items once.
+   The exception to people is also a conflict
    settled by agreement: more people behind one version than behind the
    stored item (`agreement.py`). An open question a stored fact answers is
    closed by Agnes (`answered_questions.py`).

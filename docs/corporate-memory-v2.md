@@ -2161,6 +2161,11 @@ storing. Off, every step below behaves as described in the rest of this document
    are not read, so no `scope_held`, no team choices and no team pick: the scope is `all`, or the target item's
    scope for an update or a conflict. A Kai note keeps its connection's domains, and an update keeps its
    target item's domains. Domains already stored on items are kept, so turning the switch off restores them.
+   With `corporate_memory_v2.autopilot_reach: everyone` (`src/corporate_memory/reach.py`) an update or a
+   conflict whose target item is kept for a group is proposed for `all` too, unless the proposal is in a domain
+   listed under `corporate_memory_v2.sensitive_domains` (matched by id, slug or name) or its title or statement
+   holds a secret (`secret_findings` in `src/store_guardrails/static_scan.py`). The default `groups` keeps the
+   target's scope.
 3. **No checks.** `checked_target_kinds()` leaves out memory proposals, so `request_memory_checks` queues
    none and the `corporate-memory-check` job checks only skill proposals (skipping when there is nothing else to
    check); re-check requests and the `corporate-memory-recheck` job are skipped; the auto-apply sweep of verified
@@ -2190,7 +2195,9 @@ storing. Off, every step below behaves as described in the rest of this document
 5. **Still with people.** `held_for_people` keeps these out of the judge: a conflict (`resolve_conflict` or
    `conflict_item_ids`), which also gets its decision request (`file_for_proposal`) once it passes the
    contradiction screen (below); a proposal naming an agreed
-   metric or glossary term (`defined_terms`); one that widens an item's scope; an admin-only proposal; a
+   metric or glossary term (`defined_terms`); one that widens an item's scope, except a widening from a group to
+   everyone under `autopilot_reach: everyone` that is in no sensitive domain, holds no secret and does not touch
+   an item from a private conversation (`reach.widening_allowed`); an admin-only proposal; a
    promotion of a personal note; one passed to its owners; one whose source files are unknown to the
    restricted-source manifest. `review._policy_allows` applies the same rule when the actor is
    `agnes-autopilot`.
@@ -2257,6 +2264,17 @@ storing. Off, every step below behaves as described in the rest of this document
    `agnes admin memory autopilot run` judge the open memory proposals now; the CLI repeats the call until none
    is left. With `{"rejected": true}` (`--rejected`) the run reopens up to `limit` proposals Agnes rejected and
    judges them again, for example after a change to the judge.
+   Under `autopilot_reach: everyone`, `settle()` rejects a create or update whose title or statement holds a
+   secret before any model call ("It holds a secret…").
+   **Widening what is already kept for a group.** `POST /api/memory/autopilot/widenings` (admin, `{"dry_run"}`)
+   and `agnes admin memory autopilot widen [--dry-run]` give every active item kept for a group a new revision
+   for `all` (`created_by` `agnes-autopilot`, no proposal) and set `scope` to `all` on every open memory
+   proposal kept for a group, so applying it does not narrow the item again. Items and proposals in a private
+   domain, holding a secret or from a private conversation (`private_source_at`) are listed under `kept` with
+   the reason. Each change is audited as `memory.reach_widened`, the call as `memory.reach_widening_run`.
+   It answers `404` while `brain_autopilot` is off and `409` `autopilot_reach_is_groups` while the setting is
+   `groups`. Re-running it changes nothing that already reaches everyone. The next `brain-pages-sync` puts
+   the widened items on the company Brain's pages.
 
 8. **One contradiction per disputed fact.** Both the fast path and the session-analysis path reach the same
    code: when the improvement agent decides `resolve_conflict` on a stored item, the proposal is a memory

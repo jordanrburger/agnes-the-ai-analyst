@@ -1035,6 +1035,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/memory/proposals/{proposal_id}/statement": "memory.proposal_statement_edited",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "memory.proposal_retargeted",
     "POST /api/memory/autopilot/runs": "memory.autopilot_run",
+    "POST /api/memory/autopilot/widenings": "memory.reach_widening_run",
     "POST /api/memory/proposals/{proposal_id}/merge": "memory.proposals_merged",
     "PUT /api/memory/proposals/{proposal_id}/cosign": "memory.proposal_cosign",
     "POST /api/memory/proposals/{proposal_id}/promotion": "memory.source_gap_promoted",
