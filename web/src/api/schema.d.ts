@@ -15551,6 +15551,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issue-connector/v1/comments/{comment_id}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["upload_connector_comment_file_api_issue_connector_v1_comments__comment_id__uploads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issue-connector/v1/feed": {
         parameters: {
             query?: never;
@@ -15625,6 +15641,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["file_connector_report_api_issue_connector_v1_reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/reports/{report_id}/screenshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_connector_screenshot_api_issue_connector_v1_reports__report_id__screenshot_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -35783,6 +35815,7 @@ export interface components {
             verdict_applied?: ("resolved" | "routed" | "reopened" | "none") | null;
         };
         ConnectorCommentCreate: {
+            attachment_count: number;
             body: string;
             message_id: string;
             poster: components["schemas"]["ConnectorPoster"];
@@ -35889,6 +35922,7 @@ export interface components {
             context?: {
                 [key: string]: unknown;
             } | null;
+            expect_screenshot: boolean;
             message_id: string;
             poster: components["schemas"]["ConnectorPoster"];
             thread_ref: string;
@@ -35921,6 +35955,13 @@ export interface components {
             event_id: string;
             occurred_at: string;
             report: components["schemas"]["ConnectorLinkReport"];
+        };
+        ConnectorUploadAdded: {
+            comment_id: string;
+            filename: string;
+            id: string;
+            media_type: string;
+            size_bytes: number;
         };
         ConnectorsManifestResponse: {
             connectors: components["schemas"]["ConnectorMeta"][];
@@ -110127,6 +110168,56 @@ export interface operations {
             };
         };
     };
+    upload_connector_comment_file_api_issue_connector_v1_comments__comment_id__uploads_post: {
+        parameters: {
+            query: {
+                filename: string;
+                media_type?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorUploadAdded"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_connector_feed_api_issue_connector_v1_feed_get: {
         parameters: {
             query?: {
@@ -110333,6 +110424,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ConnectorReportFiled"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_connector_screenshot_api_issue_connector_v1_reports__report_id__screenshot_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {

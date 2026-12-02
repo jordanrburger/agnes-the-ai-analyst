@@ -2904,6 +2904,14 @@ _EXEMPT: dict[str, str] = {
         "the Issue Connector API (#7448): a connector adds a thread message to a linked report with its own scoped "
         "token. The caller is a machine; people comment through `agnes issue comment` and issue_comment"
     ),
+    "/api/issue-connector/v1/comments/{comment_id}/uploads": (
+        "the Issue Connector API (#8961): a connector attaches a file to a comment it added with its own scoped "
+        "token. The caller is a machine; people attach files in the web app's reply box and through issue_comment"
+    ),
+    "/api/issue-connector/v1/reports/{report_id}/screenshot": (
+        "the Issue Connector API (#8961): a connector attaches the screenshot of a report it filed with its own "
+        "scoped token. The caller is a machine; people attach one through `agnes issue report` and report_issue"
+    ),
     "/api/issue-connector/v1/resolve": (
         "the Issue Connector API (#7448): a connector resolves a linked report in a responder's name with its own "
         "scoped token. The caller is a machine; responders resolve through `agnes issue resolve` and "
