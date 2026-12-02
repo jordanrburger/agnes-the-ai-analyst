@@ -108,6 +108,7 @@ WRITES = {
     "drop_payload_key",
     "pin_private",
     "move_evidence",
+    "move_evidence_rows",
     "mark_merged",
     "move_authored_checks",
     "requeue_orphaned_evaluations",

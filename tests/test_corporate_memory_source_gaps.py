@@ -53,3 +53,29 @@ def test_a_qualified_field_does_not_count_as_a_metric_named_after_its_table():
     assert defined_terms_named(["orders.revenue"], terms) == []
     assert defined_terms_named(["Orders metric"], terms) == ["Orders metric"]
 
+
+def test_a_held_name_says_which_agreed_definition_it_matched():
+    from src.corporate_memory.source_gaps import agreed_terms_matched, defined_term_index
+    from src.semantic.projection import projected_metric_id
+
+    model = {"name": "m", "metrics": [{"name": "revenue"}]}
+    projected = projected_metric_id("upload", None, model, "revenue")
+    index = defined_term_index(
+        [
+            {
+                "id": "m1",
+                "source": "upload",
+                "source_ref": None,
+                "status": "valid",
+                "document_json": {"semantic_model": [model]},
+            }
+        ],
+        [
+            {"id": projected, "name": "revenue", "display_name": "Total Revenue"},
+            {"id": "shop/order", "name": "order", "display_name": "Order"},
+            {"id": "shop/orders", "name": "orders", "display_name": "Orders"},
+        ],
+    )
+    assert [(t.kind, t.name) for t in agreed_terms_matched("revenue", index)] == [("metric", "Total Revenue")]
+    assert [t.name for t in agreed_terms_matched("orders metric", index)] == ["Order", "Orders"]
+    assert agreed_terms_matched("VM replacement", index) == []

@@ -130,6 +130,7 @@ def walk_watermark_name(version: int) -> str:
 ENDING_KEPT_WATERMARK = "session_facets:ending_kept"
 DELIVERED_RESULT_WATERMARK = "session_facets:delivered_result"
 CORRECT_REFUSAL_SINCE_WATERMARK = "session_facets:correct_refusal_since"
+PROMPT_AUTHOR_WATERMARK = "session_facets:prompt_author"
 
 
 def note_ending_kept_rendering() -> None:
@@ -138,6 +139,10 @@ def note_ending_kept_rendering() -> None:
 
 def note_delivered_result_rendering() -> None:
     export_watermarks_repo().set_if_absent(DELIVERED_RESULT_WATERMARK, datetime.now(UTC), "")
+
+
+def note_prompt_author_rendering() -> None:
+    export_watermarks_repo().set_if_absent(PROMPT_AUTHOR_WATERMARK, datetime.now(UTC), "")
 
 
 def note_correct_refusal_cutover() -> None:
