@@ -488,6 +488,11 @@
   text-decoration: underline;
 }
 
+.title-cell__plain {
+  font-weight: var(--fw-600, 600);
+  color: var(--ds-text-muted);
+}
+
 .title-cell__desc {
   display: block;
   width: 0;
@@ -12729,6 +12734,10 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .chat-transcript[data-answer-bubbles] [data-testid='chat-message-user'] [class~='tw:bg-muted'] {
   background: var(--ds-message-user);
+}
+
+[data-own-bubble] [data-testid='chat-message-user'] > div > [class~='tw:bg-muted'] {
+  max-width: 100%;
 }
 
 .chat-stage__probe {

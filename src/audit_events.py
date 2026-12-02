@@ -5332,6 +5332,13 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read one section of the instance-wide artifacts overview (counts, owners, states; no content).",
     ),
+    "artifact.admin.inventory": AuditEvent(
+        "artifact.admin.inventory",
+        "read",
+        "An admin read or downloaded the artifact inventory, the instance-wide list of artifacts with their "
+        "titles, owners, sharing and opens (no content); params carry the format, window, sort, the names of "
+        "the filters used, the search's length, the row counts and whether every title was shown.",
+    ),
     "artifact.public_link.admin_off": AuditEvent(
         "artifact.public_link.admin_off",
         "mutation",
@@ -5431,48 +5438,48 @@ CATALOG: dict[str, AuditEvent] = {
     "chief_of_staff.bound": AuditEvent(
         "chief_of_staff.bound",
         "mutation",
-        "The server made a person's default agent their Chief of Staff and bound it to them as their personal agent.",
+        "The server bound a person's Default agent to them as the one agent that works for them.",
     ),
     "chief_of_staff.merged": AuditEvent(
         "chief_of_staff.merged",
         "mutation",
-        "The server merged a person's separate Chief of Staff (or artifact agent) into their default agent; params hold "
+        "The server merged a person's separate older agent into their Default agent; params hold "
         "the retired agent id and the counts of what moved, never any content.",
     ),
     "chief_of_staff.about.update": AuditEvent(
         "chief_of_staff.about.update",
         "mutation",
-        "A person replaced the About section of their Chief of Staff (the text is not recorded).",
+        "A person replaced the About section of their Default agent (the text is not recorded).",
     ),
     "personal_agent.settings.update": AuditEvent(
         "personal_agent.settings.update",
         "mutation",
-        "A user changed their personal artifact agent settings (automatic following, digest time, time zone).",
+        "A user changed their Artifact updates settings (automatic following, digest time, time zone).",
     ),
     "personal_agent.missed.report": AuditEvent(
         "personal_agent.missed.report",
         "mutation",
-        "A user reported a change their personal artifact agent judged unimportant as one it should have told them about.",
+        "A user reported a change their Artifact updates judged unimportant as one it should have told them about.",
     ),
     "personal_agent.rule.set": AuditEvent(
         "personal_agent.rule.set",
         "mutation",
-        "A user's chat turn proposed a standing rule for their personal artifact agent; it takes effect only when the user confirms it (the rule text is not recorded).",
+        "A user's chat turn proposed a standing rule for their Artifact updates; it takes effect only when the user confirms it (the rule text is not recorded).",
     ),
     "personal_agent.rule.remove": AuditEvent(
         "personal_agent.rule.remove",
         "mutation",
-        "A user's chat turn proposed removing a standing rule of their personal artifact agent; it takes effect only when the user confirms it.",
+        "A user's chat turn proposed removing a standing rule of their Artifact updates; it takes effect only when the user confirms it.",
     ),
     "personal_agent.rule.confirm": AuditEvent(
         "personal_agent.rule.confirm",
         "mutation",
-        "A user confirmed a proposed standing rule or removal for their personal artifact agent with their own credential.",
+        "A user confirmed a proposed standing rule or removal for their Artifact updates with their own credential.",
     ),
     "personal_agent.rule.reject": AuditEvent(
         "personal_agent.rule.reject",
         "mutation",
-        "A user rejected a proposed standing rule or removal for their personal artifact agent.",
+        "A user rejected a proposed standing rule or removal for their Artifact updates.",
     ),
     "artifact.watch.list_all": AuditEvent(
         "artifact.watch.list_all", "read", "An admin listed every user's watches on an artifact (support)."
@@ -6673,6 +6680,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read a Brain Score set with the expected answers they may see.",
     ),
+    "brain_score.people_search": AuditEvent(
+        "brain_score.people_search",
+        "read",
+        "An admin searched the people they may view as, by name or email, to add one to a Brain Score set.",
+    ),
     "brain_score_question.create": AuditEvent(
         "brain_score_question.create",
         "mutation",
@@ -6703,6 +6715,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin removed a persona from a Brain Score set.",
     ),
+    "artifact.data.viewer_refresh_timed": AuditEvent(
+        "artifact.data.viewer_refresh_timed",
+        "system",
+        "Where the time of one per-reader live-data refresh went, written once when the run ends (params carry "
+        "milliseconds per phase, counts, a mode, a status and a bounded error code, never SQL, rows or error text).",
+    ),
     "brain_score.run.start": AuditEvent(
         "brain_score.run.start",
         "mutation",
@@ -6732,6 +6750,11 @@ CATALOG: dict[str, AuditEvent] = {
         "brain_score.drift.decide",
         "mutation",
         "An admin confirmed or rejected a changed Brain Score answer.",
+    ),
+    "brain_score.review.send": AuditEvent(
+        "brain_score.review.send",
+        "mutation",
+        "An admin sent a Brain Score diagnosis to Brain review as an improvement proposal.",
     ),
 }
 

@@ -56,7 +56,7 @@ describe('IdentitySection', () => {
       <IdentitySection number={1} agent={newAgent()} readOnly={false} onEdit={() => undefined} />,
     )
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveAccessibleDescription(
-      'Last, once you know what it is.',
+      'Shown in the agents list and its chat.',
     )
     expect(screen.getByRole('textbox', { name: 'Role' })).toHaveAccessibleDescription(
       'One line, for people choosing the agent; the agent never sees it.',

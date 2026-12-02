@@ -62,7 +62,8 @@ reader link, so pass whatever the user gave you.
   refreshes: `shared` mode shows everyone the same numbers, `viewer` mode
   shows each signed-in reader their own (`artifact-live-data`).
 - **A policy with a validity date.** Mark it final with an expiry date and
-  reminders, so its owner is told before it lapses.
+  reminders, so its owner is told before it lapses (only where the instance
+  uses Draft/Final; otherwise `409 artifact_status_disabled`).
 - **Decisions as a paper trail.** After a version that resolves comments,
   offer to record what was decided: draft with `artifact_decision_suggest`,
   show the drafts, save only what the user confirms. "What did we decide

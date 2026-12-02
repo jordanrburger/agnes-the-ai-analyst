@@ -927,10 +927,10 @@ def _validated_agent_name(value: Any) -> str:
 
 
 def _placeholder_name(payload: CreateAgentRequest) -> str:
-    from app.instance_config import get_agent_builder_retired
+    from src.agent_chat_setup import switch as chat_setup
     from src.agent_chat_setup.names import PLACEHOLDER_AGENT_NAME
 
-    if payload.created_via == "agents_plus" and get_agent_builder_retired():
+    if payload.created_via == "agents_plus" and chat_setup.available():
         return PLACEHOLDER_AGENT_NAME
     return ""
 
@@ -2931,7 +2931,7 @@ def refuse_undeletable(row: dict[str, Any]) -> None:
     from src.chief_of_staff.provisioning import UNDELETABLE_CODE, is_chief_of_staff
 
     if is_chief_of_staff(row):
-        raise _err(409, UNDELETABLE_CODE, "your Chief of Staff is your personal agent and cannot be deleted")
+        raise _err(409, UNDELETABLE_CODE, "your own agent cannot be deleted")
     from src.personal_agent.provisioning import is_personal_agent
 
     if is_personal_agent(str(row.get("id") or "")):

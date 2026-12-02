@@ -138,7 +138,7 @@ def test_an_ineligible_answer_is_never_cached_and_the_switch_is_read_live(world,
     monkeypatch.setattr(ob, "_is_eligible", REAL_IS_ELIGIBLE)
     state = {"eligible": False, "switch": True}
     monkeypatch.setattr(ob, "_compute_eligible", lambda _s: state["eligible"])
-    monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: state["switch"])
+    monkeypatch.setattr(ob, "outside_content_checks_on", lambda: state["switch"])
     assert ob._is_eligible(SESSION) is False
     state["eligible"] = True
     assert ob._is_eligible(SESSION) is True

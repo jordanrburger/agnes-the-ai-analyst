@@ -22,8 +22,7 @@ user sees there, and when to send them.
   search with no matches on one tab lists the tabs that have matches, plus
   Definitions and Plugins. A row opens a details panel beside the list. Skills, plugins and
   connections are on `/plugins`, hosted apps on `/apps`, agent templates in
-  the Agents page's *Templates* view (with the simple agents list on: **+**,
-  then **Start from a template**). What the Library holds depends
+  the Library (`agnes agent create --template`). What the Library holds depends
   on the instance's `named_browse_destinations` switch. **Switch off
   (default):** everything above, and an old `/library?view=skills`,
   `?view=connections` or `?section=skill|plugin|mcp_source` link forwards to
@@ -100,7 +99,11 @@ user sees there, and when to send them.
   otherwise it does not exist and answers 404) what the company knows, in one
   place with three tabs: `/knowledge/definitions` (metrics, glossary terms,
   ready answers and semantic models), `/knowledge/decisions` (the company decision log, needs
-  company decisions on) and `/knowledge/memory` (the memory domains). The
+  company decisions on) and `/knowledge/memory` (the memory domains). Admins
+  also get `/knowledge/score`, Brain Score (needs the `brain_score` switch, on
+  by default): sets of questions asked as real people, each run's score, a
+  question × person grid and a diagnosis for every miss;
+  `/knowledge/score/{set_id}` opens one set. The
   rail gets a Knowledge row after Library and the Decisions row goes away; the
   Library keeps data and files. With the switch on, the old index addresses
   forward: `/memory` (also with named browse destinations on) to
@@ -119,35 +122,29 @@ user sees there, and when to send them.
   each with Run now, and its run history, filterable by schedule; a run opens
   there with what happened and its transcript. A run stuck for over an hour
   can be stopped on the agent or dismissed on the run. Run outcomes need the
-  Postgres app-state backend. Where the admin switched on the simple agents
-  list (`simple_agents_list`), there are no views or Templates tab: the list
+  Postgres app-state backend. Unless the admin turned the simple agents
+  list off, there are no views: the list
   starts with Agnes (her own lasting conversation, never among Chats), then
   the user's agents by their newest message or finished run (a settings
   change doesn't move one), each with a one-line preview of its last
   message, an unread dot until it is opened, and a separate mark when it
   needs them; the ⋯ menu or a right-click holds Mark as unread, Rename and
-  Delete, **+** asks only for a name, and a magnifier opens search.
-- `/agents/build` — the agent builder (where the instance still has it): create a named, scoped agent over the
-  user's own stack — identity, knowledge, capabilities, surfaces,
-  schedules, boundaries. The model and other boundaries are admin-set
-  (shown read-only); issuing a PAT for calling the agent as an API happens
-  via the `agnes agent` CLI or the API, not on this page. When voice calls
-  are on, an agent that takes calls shows a *Call* button on its card, and
-  the owner's configuration pane has *Voice calls* (on/off, voice, language,
-  the phone number that reaches it, this month's usage) and *Instructions
-  from artifact* (follow an artifact's latest version instead of the typed
-  prompt; lists the artifact's Editors).
-- Where the instance retired the agent builder there is no builder or
-  settings page: `/agents/build` and `/agents/settings` open the agent's
-  chat (`/agents?open=<agent id>`). **+** on `/agents` creates a *New
-  agent* at once that asks for its job and names itself after it. The
-  agent's side panel sets it up (name, what it's for, instructions, what it
-  works with, schedules, where you reach it, Admin tools), and everything
-  else is changed by asking the agent in its chat. There is no *Save as
-  template*.
+  Delete, and a magnifier opens search. **+** creates a *New agent* at once
+  that asks for its job and names itself after it (where an admin turned
+  agent chat setup off, **+** asks for a name). The agent's side panel sets
+  it up: About (name, what it's for, Responsible for, instructions), Works
+  with (data, files, connections, skills, Git access, Admin tools), When it
+  runs (schedules and triggers with their address), Where you reach it (team
+  channels, voice calls) and Where it belongs. Everything else (instruction
+  sources, unattended approvals, allowed actions, run limits, runtime) is
+  changed by asking the agent in its chat; the CLI and API do the same.
+  There is no builder or settings page: `/agents/build` and
+  `/agents/settings` open the agent's chat (`/agents?open=<agent id>`). When
+  voice calls are on, an agent that takes calls shows a *Call* button on its
+  card.
 - `/agents/schedules` — an old address that now opens `/agents`; there is
   no separate schedules page. Schedules are added and edited in the
-  agent's side panel (or in the builder where it still exists).
+  agent's side panel, in *When it runs*.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown
@@ -313,7 +310,7 @@ user sees there, and when to send them.
   readable, the leaderboard adds each person's seat tokens outside Claude Code
   to their tokens, with a Claude Enterprise badge.
 - `/me/admin-changes` — Admin changes by your chats (Activity center ⋯ → *Admin changes by your chats*, the *details* link on a "Changed with your admin rights" row in a chat, and for admins the Audit log page's ⋯; only when admin changes from a chat are available): every admin change their own web chats made or asked for, newest first, with the time, the category and its policy (runs at once or asks first), the state (Ran, with the server's answer when it refused; Waiting for you; Not run; Expired; Did not complete), what it changed and the conversation. They decide a waiting change on its card in that chat, not here. "What did my chat change with my admin rights?" → here.
-- `/me/personal-agent` — Your artifact agent (Settings › Notifications → *Open artifact agent* opens its conversation, or this page; when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
+- `/me/artifact-updates` — Artifact updates (Settings › Notifications → *Artifact updates* opens this page; when Artifact updates are on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
 - `/me/knowledge-repository` — Your repository (when Personal Knowledge Repositories are on for them): the hosted copy of their Scout vault, its last push and how many Agnes commits wait to be pulled. With Shared Areas on, it lists what they share and with whom (folders and notes, people, groups and their members, note counts, private notes left out, stops), who was shown which shared note and when (read, or shown in a search, never what was searched), and **Stop sharing** for everyone or one person, in force from the next read. Agnes only stops a share; sharing more is `scoutctl kb share` in their vault.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (Help menu →

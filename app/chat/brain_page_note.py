@@ -34,12 +34,13 @@ def record_page_note(chat_id: str, note: PageNote) -> None:
 
 
 def page_note(chat_id: str, user_email: str | None, question: str) -> PageNote | None:
+    from app.auth.scoring_identity import is_scoring_runner
     from app.auth.system_users import is_check_runner
     from src.corporate_memory.delivery import autopilot_on, delivery_enabled
 
     if not user_email or not question.strip() or not delivery_enabled() or not autopilot_on():
         return None
-    if is_check_runner(user_email):
+    if is_check_runner(user_email) or is_scoring_runner(user_email):
         return None
     from app.chat.session_memory import organisation_subject
     from src.brain_pages.delivery import best_page, matched_page_note, readable_pages

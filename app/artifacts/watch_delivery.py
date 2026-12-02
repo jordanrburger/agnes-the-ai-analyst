@@ -376,8 +376,11 @@ def _post(channel: dict, body: dict) -> None:
 
 def deliver_expiry(payload: dict) -> None:
     from app.worker.kinds_artifact_expiry import expiry_webhook_is_stale
+    from src.artifacts.lifecycle import status_enabled
     from src.repositories import artifacts_repo, users_repo
 
+    if not status_enabled():
+        return
     repo = _repo()
     watch = repo.get_watch(str(payload.get("watch_id") or ""))
     channel = repo.get_channel(watch["channel_id"]) if watch else None

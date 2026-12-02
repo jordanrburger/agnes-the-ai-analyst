@@ -122,7 +122,6 @@ from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.version import version_app
 from cli.commands.chat import chat_app
-from cli.commands.chief_of_staff import cos_app
 from cli.commands.channel import channel_app
 from cli.commands.collab import collab_app
 from cli.commands.collections import collections_app
@@ -162,11 +161,11 @@ from cli.commands.session_ratings import sessions_app
 from cli.commands.mark_private import mark_private_app
 from cli.commands.marketplace import marketplace_app
 from cli.commands.mcp import mcp_app
+from cli.commands.my_agent import my_agent_app
 from cli.commands.my_stack import my_stack_app
 from cli.commands.onboard import onboard_app
 from cli.commands.open_items import open_items_app
 from cli.commands.onboarded import onboarded_app
-from cli.commands.personal_agent import personal_agent_app
 from cli.commands.profile import profile_app
 from cli.commands.pull import pull_app
 from cli.commands.push import push_app
@@ -661,7 +660,7 @@ app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLE
 # --- Agents & Tools ---
 app.command("ask", rich_help_panel=_PANEL_AGENTS_TOOLS)(ask_command)
 app.add_typer(chat_app, name="chat", rich_help_panel=_PANEL_AGENTS_TOOLS)
-app.add_typer(cos_app, name="cos", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(my_agent_app, name="my-agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(channel_app, name="channel", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(collab_app, name="collab", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(agent_app, name="agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
@@ -697,7 +696,6 @@ app.add_typer(telemetry_app, name="telemetry", rich_help_panel=_PANEL_LIBRARY_ST
 app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.command("render", rich_help_panel=_PANEL_PUBLISHING_APPS)(render_command)
 app.add_typer(workflow_app, name="workflow", rich_help_panel=_PANEL_AGENTS_TOOLS)
-app.add_typer(personal_agent_app, name="personal-agent", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(design_system_app, name="design-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(content_system_app, name="content-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(data_apps_app, name="app", rich_help_panel=_PANEL_PUBLISHING_APPS)

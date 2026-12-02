@@ -25,9 +25,9 @@ def test_off_answers_disabled(tmp_path, monkeypatch, pg_engine):
     monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chief_of_staff" else real(name))
     client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
     tokens = _make_owner_and_group()
-    resp = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["owner_token"]))
+    resp = client.get("/api/me/agent", headers=_auth(tokens["owner_token"]))
     assert resp.status_code == 404
-    assert resp.json()["detail"]["code"] == "chief_of_staff_disabled"
+    assert resp.json()["detail"]["code"] == "agent_setup_disabled"
 
 
 def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tmp_path, monkeypatch, pg_engine):
@@ -89,7 +89,7 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
     )
 
     default_id = agents_repo().get_or_create_default("owner1")["id"]
-    for schedule_id, name in (("s-own", "Morning brief"), ("s-own-2", "Morning brief (Chief of Staff)")):
+    for schedule_id, name in (("s-own", "Morning brief"), ("s-own-2", "Morning brief (moved)")):
         agent_schedules_repo().create(
             id=schedule_id, agent_id=default_id, name=name, schedule="daily 07:00", prompt="Mine."
         )
@@ -121,7 +121,7 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
             conn.execute(sa.text(statement), {"default": default_id, "topic": plain.id})
 
     headers = _auth(tokens["owner_token"])
-    mine = client.get("/api/v1/me/chief-of-staff", headers=headers)
+    mine = client.get("/api/me/agent", headers=headers)
     assert mine.status_code == 200, mine.text
     default = agents_repo().get_or_create_default("owner1")
     assert mine.json()["id"] == default["id"]
@@ -136,7 +136,7 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
     moved_plain = chat_session_repo().get_session(plain.id)
     assert (moved_plain.agent_id, moved_plain.agent_thread) == (default["id"], None)
     assert agent_schedules_repo().get_by_name(default["id"], "Morning brief")["id"] == "s-own"
-    moved_brief = agent_schedules_repo().get_by_name(default["id"], "Morning brief (Chief of Staff 2)")
+    moved_brief = agent_schedules_repo().get_by_name(default["id"], "Morning brief (moved 2)")
     assert (moved_brief["id"], moved_brief["home_session_id"]) == ("s-brief", home.id)
     assert agent_schedules_repo().get_by_name(default["id"], "Morning brief")["home_session_id"] is None
     notebook = memory_notes_repo().list(reader=MemoryReader.notebook_of_user("owner1"))
@@ -189,7 +189,7 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
     assert _setup_started(merged_default)
 
     craft = default_craft(merged_default)
-    assert "You are the Chief of Staff of Owner (owner@test.com)" in craft
+    assert "You work for Owner (owner@test.com) as their own agent in" in craft
     assert "I lead the data team." in craft
     assert "Tone: warm and direct." in craft
 
@@ -307,7 +307,7 @@ def test_new_person_gets_their_default_and_the_audience_decides(tmp_path, monkey
     from src.personal_agent import audience
     from src.repositories import agents_repo, personal_agents_repo
 
-    mine = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["grantee_token"]))
+    mine = client.get("/api/me/agent", headers=_auth(tokens["grantee_token"]))
     assert mine.status_code == 200, mine.text
     assert mine.json()["id"] == agents_repo().get_or_create_default("grantee1")["id"]
     assert mine.json()["name"] == "Agnes"
@@ -315,9 +315,9 @@ def test_new_person_gets_their_default_and_the_audience_decides(tmp_path, monkey
 
     real = audience.setting
     monkeypatch.setattr(audience, "setting", lambda key: ["no-cos"] if key == "exclude_groups" else real(key))
-    excluded = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["owner_token"]))
+    excluded = client.get("/api/me/agent", headers=_auth(tokens["owner_token"]))
     assert excluded.status_code == 409
-    assert excluded.json()["detail"]["code"] == "chief_of_staff_not_available"
+    assert excluded.json()["detail"]["code"] == "agent_not_available"
 
 
 def test_landing_is_onboarding_then_chat_unless_the_operator_set_a_home(tmp_path, monkeypatch, pg_engine):
@@ -518,7 +518,7 @@ def test_the_chief_of_staff_carries_the_craft_only_while_agent_chat_setup_is_on(
     from src.chief_of_staff.provisioning import default_craft
     from src.repositories import agents_repo
 
-    mine = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["owner_token"]))
+    mine = client.get("/api/me/agent", headers=_auth(tokens["owner_token"]))
     assert mine.status_code == 200, mine.text
     agent = agents_repo().get_by_id(mine.json()["id"])
     on = default_craft(agent)
@@ -558,6 +558,10 @@ def test_a_home_made_outside_sign_in_is_pinned_and_listed_on_the_chats_page(tmp_
 
 def test_cli_chat_reaches_the_home_with_agent_conversations_off(tmp_path, monkeypatch, pg_engine):
     _switches(monkeypatch, "chief_of_staff", "agent_profiles")
+    from app import switches
+
+    on = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "agent_conversations" else on(name))
     client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
     tokens = _make_owner_and_group()
     from app.api import agent_conversations

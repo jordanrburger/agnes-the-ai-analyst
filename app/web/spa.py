@@ -75,7 +75,6 @@ from app.instance_config import (
     get_news_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
-    get_agent_builder_retired,
     get_simple_agents_list_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
@@ -381,9 +380,16 @@ def _data_app_jobs_enabled() -> bool:
     return jobs_enabled()
 
 
+def _brain_score_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("brain_score"))
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge": lambda: get_knowledge_enabled(),
     "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
+    "knowledge_brain_score": lambda: get_knowledge_enabled() and _brain_score_enabled(),
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": issue_reporting_available,
@@ -442,6 +448,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "knowledge",
         "brain_learned",
         "knowledge_decisions",
+        "knowledge_brain_score",
         "agnes_features",
         "artifact_web_editor",
         "artifact_sheets",
@@ -481,24 +488,26 @@ REQUIRES: Final[dict[str, Callable[..., Any]]] = {
 
 def _retired_builder_target(query: Any) -> str:
     if query.get("open"):
-        kept = [(key, query.get(key)) for key in ("open", "schedule") if query.get(key)]
+        kept = [("open", query.get("open"))]
+        if query.get("schedule"):
+            kept.append(("edit", query.get("schedule")))
+            if query.get("focus") == "prompt":
+                kept.append(("focus", "prompt"))
+        if query.get("ask"):
+            kept.append(("ask", query.get("ask")))
         return "/agents?" + urlencode(kept)
     return "/agents"
 
 
 def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     query = request.query_params
-    if get_agent_builder_retired():
-        if query.get("open") and query.get("section"):
-            return _retired_builder_target(query)
-        return "/agents" if query.get("new") or query.get("template") else None
-    if (query.get("open") and query.get("section")) or query.get("new") or query.get("template"):
-        return "/agents/build?" + urlencode(list(query.items()))
-    return None
+    if query.get("open") and query.get("section"):
+        return _retired_builder_target(query)
+    return "/agents" if query.get("new") or query.get("template") else None
 
 
 def _skill_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
-    return "/agents?view=templates" if request.query_params.get("type") == "agent" else None
+    return "/agents" if request.query_params.get("type") == "agent" else None
 
 
 def _agent_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -507,7 +516,7 @@ def _agent_builder_redirect(request: Request, _user: dict[str, Any] | None) -> s
     open_id = request.query_params.get("open")
     if open_id and is_default_agent(open_id):
         return "/chat"
-    return _retired_builder_target(request.query_params) if get_agent_builder_retired() else None
+    return _retired_builder_target(request.query_params)
 
 
 def _chat_conversation_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
@@ -1588,6 +1597,15 @@ def _schedule_proposal_owned(proposal_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
+def _brain_score_set_exists(set_id: str, _user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, brain_score_repo
+
+    try:
+        return brain_score_repo().get_set(set_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -1737,6 +1755,7 @@ ENTITIES: dict[str, EntityLookup] = {
         not_found="decision_not_found",
         splat_exists=_company_decision_readable,
     ),
+    "brain_score_set": EntityLookup(exists=_brain_score_set_exists, not_found="set_not_found"),
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
     "decision_offer": EntityLookup(exists=_decision_offer_readable, not_found="offer_not_found"),
     "decision_item": EntityLookup(exists=_decision_item_shaped, not_found="item_not_found"),
@@ -2383,7 +2402,6 @@ def build_bootstrap(
         "watch_channel_edit": get_watch_channel_edit_enabled(),
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
-        "agent_builder_retired": get_agent_builder_retired(),
         "agent_topics": agent_topics_nav_enabled(raw_user),
         "agent_chat_setup": agent_chat_setup_available(),
         "agent_opens_ready": bool(switch_value("agent_opens_ready")),
@@ -2405,6 +2423,7 @@ def build_bootstrap(
         "connect_page": bool(switch_value("connect_page")),
         "diagram_full_screen": bool(switch_value("diagram_full_screen")),
         "better_search": bool(switch_value("better_search")),
+        "brain_score": bool(switch_value("brain_score")),
     }
     if any(switches.values()) or (uid is not None and route.path == "/dashboard"):
         bootstrap["switches"] = switches
@@ -2573,7 +2592,7 @@ def _personal_agent_href(user: dict[str, Any]) -> str:
         agent_id = personal_agent_conversation_agent_id(user)
     except Exception:
         agent_id = None
-    return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/personal-agent"
+    return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/artifact-updates"
 
 
 def _editor_assistant_settings() -> dict[str, bool]:
@@ -2600,6 +2619,7 @@ def _sheet_engine_version() -> str:
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
+    from src.artifacts.lifecycle import status_enabled
     from src.artifacts.spaces import reader_enabled
 
     cfg = artifacts_config() or {}
@@ -2619,6 +2639,7 @@ def _artifact_settings() -> dict[str, Any]:
         "apps": get_artifacts_apps_merged_enabled() and data_apps_nav_enabled(),
         "viewer": get_artifact_viewer_enabled(),
         "metric_governance": get_metric_governance_enabled(),
+        "status_enabled": status_enabled(),
     }
 
 

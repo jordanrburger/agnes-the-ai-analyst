@@ -253,7 +253,7 @@ agnes admin directory import rows.json --source hr --accept mass_removal
 ```
 
 Three **notices** never block: `agent_owner_removed` (a removed person owns
-agents someone built; the default agent, personal agents and builder previews
+agents someone built; the default agent and personal agents
 do not count, the same as in Agents without an active owner), `manager_unknown` (a manager
 named in the file is neither in the directory nor an account) and, with unit
 groups on, `unit_group_access` (how many people join and leave each unit group

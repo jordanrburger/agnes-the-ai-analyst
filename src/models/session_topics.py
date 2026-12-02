@@ -52,9 +52,10 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+from src.models.brain_testing import TestRunTagged
 
 
-class SessionFacetEmbedding(Base):
+class SessionFacetEmbedding(TestRunTagged, Base):
     """One vector per analysed conversation, keyed by the facet row it came from."""
 
     __tablename__ = "session_facet_embeddings"

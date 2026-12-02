@@ -1,15 +1,17 @@
 import type { PromptCommand } from '@keboola/design'
 import type { components } from '../../api/schema'
 
-export type MentionKind = 'table' | 'artifact' | 'person'
+export type MentionKind = 'agent' | 'table' | 'artifact' | 'person'
 
 export interface MentionItem {
   kind: MentionKind
   id: string
   label: string
+  detail?: string
 }
 
 const KIND_WORD: Readonly<Record<MentionKind, string>> = {
+  agent: 'Agent',
   table: 'Table',
   artifact: 'Artifact',
   person: 'Person',
@@ -49,16 +51,40 @@ export const personMentions = (
     .filter((u) => u.email && !u.email.endsWith('@system.local'))
     .map((u) => ({ kind: 'person', id: u.email, label: u.name || u.email }))
 
+export const agentMentions = (
+  rows: readonly {
+    id: string
+    name?: string | null
+    slug?: string | null
+    role?: string | null
+    is_default?: boolean | null
+    mine?: boolean | null
+  }[],
+  self: string | null = null,
+): MentionItem[] =>
+  rows
+    .filter((a) => a.id && (self ? a.id !== self : !(a.is_default && a.mine)))
+    .map((a) => ({
+      kind: 'agent',
+      id: a.slug || a.id,
+      label: a.name || a.slug || a.id,
+      detail: a.role?.trim() || undefined,
+    }))
+
 const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 const matches = (item: MentionItem, needle: string) => {
   if (!needle || item.kind === 'artifact' || item.kind === 'person') return true
+  if (item.kind === 'agent') {
+    const haystack = fold(`${item.label} ${item.id}`)
+    return needle.split(/\s+/).every((term) => haystack.includes(term))
+  }
   return fold(item.label).includes(needle) || fold(item.id).includes(needle)
 }
 
 export const mentionCommands = (items: readonly MentionItem[], query = ''): PromptCommand[] => {
   const needle = fold(query.trim())
-  const counts: Record<MentionKind, number> = { table: 0, artifact: 0, person: 0 }
+  const counts: Record<MentionKind, number> = { agent: 0, table: 0, artifact: 0, person: 0 }
   return items.flatMap((item) => {
     if (!matches(item, needle)) return []
     if (counts[item.kind] >= PER_KIND) return []
@@ -67,7 +93,7 @@ export const mentionCommands = (items: readonly MentionItem[], query = ''): Prom
       {
         label: item.label,
         value: mentionToken(item),
-        description: item.kind === 'person' ? item.id : undefined,
+        description: item.kind === 'person' ? item.id : item.detail,
         group: item.kind,
       },
     ]
@@ -75,4 +101,4 @@ export const mentionCommands = (items: readonly MentionItem[], query = ''): Prom
 }
 
 export const mentionGroupHeading = (group: string) =>
-  group === 'table' || group === 'artifact' || group === 'person' ? `${KIND_WORD[group]}s` : group
+  group in KIND_WORD ? `${KIND_WORD[group as MentionKind]}s` : group

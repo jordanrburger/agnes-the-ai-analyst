@@ -96,7 +96,7 @@ def test_empty_list_clears_connections(env):
     assert _scope_connections(created["id"]) == set()
 
 
-def test_unsent_connections_are_preserved_across_a_builder_save(env):
+def test_unsent_connections_are_preserved_across_a_builder_save(env, chat_setup_off):
     created = _create(env, connections=["asana"])
     r = env["client"].put(
         f"/api/v1/agents/{created['id']}", json={"plugins": ["some-plugin"]}, headers=_auth(env["token"])

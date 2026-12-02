@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { builderRetired } from '../agents-list/model'
 import { Button } from '@keboola/design'
 import { AppLink, SidePanel, StateView } from '../../patterns'
 import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
@@ -42,10 +41,7 @@ export function PanelBody({
         href: `${loaded.personal_settings_path}?${new URLSearchParams({ from: loaded.agent_id }).toString()}`,
         label: 'Artifact watching',
       }
-    : loaded?.builder_path
-      ? { href: loaded.builder_path, label: builderRetired() ? 'Advanced settings' : 'Settings' }
-      : null
-  const builder = loaded?.personal_settings_path && loaded.builder_path ? loaded.builder_path : null
+    : null
   const panel = (
     <SidePanel
       open
@@ -65,13 +61,6 @@ export function PanelBody({
             <Button asChild variant="secondary" size="small">
               <AppLink href={settings.href}>{settings.label}</AppLink>
             </Button>
-            {builder ? (
-              <Button asChild variant="invisible" size="small">
-                <AppLink href={builder}>
-                  {builderRetired() ? 'Advanced settings' : 'Open in the agent builder'}
-                </AppLink>
-              </Button>
-            ) : null}
           </span>
         ) : undefined
       }

@@ -2488,6 +2488,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         BRAIN_SCORE_TIMEOUT_BOUNDS,
         BRAIN_SCORE_WEIGHT_DEFAULTS,
         COMPANY_DECISIONS_BOUNDS,
+        GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS,
         MEMORY_CHECK_BUDGET_BOUNDS,
         MEMORY_CHECK_MARGIN_BOUNDS,
         MEMORY_CHECK_PARALLEL_BOUNDS,
@@ -2517,6 +2518,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
     from src.mcp_tooling import MIN_PASSTHROUGH_MAX_CHARS
 
     rules: dict[tuple[str, ...], _BoundedNumberRule] = {}
+    rules[("guardrails", "review_max_bytes")] = (int, *GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS[1:])
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("auth", "cli_elevation_max_minutes")] = (int, MIN_ELEVATION_MINUTES, MAX_ELEVATION_MINUTES)
     rules[("mcp", "passthrough_max_chars")] = (int, MIN_PASSTHROUGH_MAX_CHARS, None)
@@ -7708,6 +7710,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "chat_admin_trust": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Check content an admin's own chat reads from outside the trusted sources. On: such content shows a "
+                "banner and holds every admin change that would run at once for the person's approval until they "
+                "choose I have checked the content. Off: the chat admin policy alone decides. Read on every request."
+            ),
+        },
         "trusted_connectors": {
             "kind": "array",
             "item_kind": "string",
@@ -8915,7 +8926,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "claude-haiku-5-5",
             "hint": (
-                "The model every personal artifact agent uses for its background wakes; chat with the agent uses the instance default model. Read on every wake, so a save applies without a restart."
+                "The model Artifact updates uses for its background wakes; chat with the agent uses the instance default model. Read on every wake, so a save applies without a restart."
             ),
         },
         "autonomous_budget_usd": {
@@ -8999,7 +9010,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "item_kind": "string",
             "default": None,
             "hint": (
-                "Group names whose members get the personal artifact agent. Empty means everyone. Names are case-insensitive; a name with no matching group is ignored. Read on every call."
+                "Group names whose members get Artifact updates. Empty means everyone. Names are case-insensitive; a name with no matching group is ignored. Read on every call."
             ),
         },
         "exclude_groups": {
@@ -9007,7 +9018,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "item_kind": "string",
             "default": None,
             "hint": (
-                "Group names whose members do not get the personal artifact agent. Empty means nobody is excluded. Read on every call."
+                "Group names whose members do not get Artifact updates. Empty means nobody is excluded. Read on every call."
             ),
         },
         "group_precedence": {
@@ -9759,7 +9770,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "follows": {
             "kind": "object",
-            "hint": "Artifact follows and the event feed behind the personal artifact agent.",
+            "hint": "Artifact follows and the event feed behind Artifact updates.",
             "fields": {
                 "max_per_user": {
                     "kind": "int",
@@ -12642,7 +12653,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "inprocess_llm_runtime_enabled", False),
             "hint": (
-                "In-process LLM runtime: the server's own LLM calls under ai: and the personal artifact agent's "
+                "In-process LLM runtime: the server's own LLM calls under ai: and Artifact updates' "
                 "wakes run on one provider-neutral runtime inside Agnes. ON adds the google and openai AI "
                 "providers, Gemini models on vertex and models that are not Claude for the personal agent. OFF "
                 "keeps the existing Anthropic, Vertex and OpenAI-compatible clients and refuses google and "
@@ -12862,7 +12873,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "personal_artifact_agent_enabled", False),
             "hint": (
-                "Personal artifact agent: record artifact changes as events and follow artifacts automatically "
+                "Artifact updates: record artifact changes as events and follow artifacts automatically "
                 "from what a person creates, publishes, comments on, is mentioned in or is shared. OFF records "
                 "nothing and answers 409 personal_artifact_agent_disabled on the follow routes. Turn on only "
                 "once every API process and worker runs a release that carries it."
@@ -12872,19 +12883,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "chief_of_staff_enabled", True),
             "hint": (
-                "Chief of Staff: every person in the personal agent audience gets one personal agent, bound to "
-                "them, that they land on after sign-in and that answers agnes ask without an agent name. OFF "
-                "makes none and answers 404 chief_of_staff_disabled on its routes. Postgres only."
+                "One agent per person: each person's Default agent works for them, bound to them; they land on "
+                "it after sign-in and it answers agnes ask without an agent name. OFF binds none and answers "
+                "404 agent_setup_disabled on its routes. Postgres only."
             ),
         },
         "agent_conversations_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_conversations_enabled", False),
+            "default": _flag_default("features", "agent_conversations_enabled", True),
             "hint": (
                 "Agent conversations: one main conversation per person and agent that keeps its full history "
-                "and renews its sandbox between turns. OFF keeps every agent chat a separate session and the "
-                "conversation routes answer 409 agent_conversations_disabled. Turn on only once every gateway, "
-                "API process and worker runs a release that carries it."
+                "and renews its sandbox between turns. ON by default. OFF keeps every agent chat a separate "
+                "session and the conversation routes answer 409 agent_conversations_disabled."
             ),
         },
         "agent_panel_enabled": {
@@ -12986,7 +12996,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Standing instructions: lasting preferences a person gives an agent, kept per person and agent "
                 "and applied in every run of that agent for that person. OFF records and applies nothing and "
-                "personal artifact agent rules work as before. Turn on only once every gateway, API process "
+                "Artifact updates rules work as before. Turn on only once every gateway, API process "
                 "and worker runs a release that carries it."
             ),
         },
@@ -12994,9 +13004,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "personal_agent_digest_enabled", True),
             "hint": (
-                "Daily digest of the personal artifact agent: the changes it parked and a count of those it judged "
+                "Daily digest of Artifact updates: the changes it parked and a count of those it judged "
                 "unimportant arrive once a day at each person's local digest time. OFF composes and delivers no "
-                "digest and parked items wait. Only has an effect while the personal artifact agent is on."
+                "digest and parked items wait. Only has an effect while Artifact updates is on."
             ),
         },
         "stack_auto_membership": {
@@ -13382,22 +13392,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
-        "agent_builder_retired": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_builder_retired", False),
-            "hint": (
-                "Retire the agent builder: + creates an agent that names itself after its job, the agent panel "
-                "sets it up and the rest is changed by asking the agent in its chat; builder links open the "
-                "agent's chat. OFF by default. "
-                "Takes effect on the next page load."
-            ),
-        },
         "simple_agents_list": {
             "kind": "bool",
-            "default": _flag_default("features", "simple_agents_list", False),
+            "default": _flag_default("features", "simple_agents_list", True),
             "hint": (
                 "Simple agents list: Agnes first with her own conversation, then your agents by recent activity, "
-                "rename and delete in a row menu. OFF by default. Takes effect on the next page load."
+                "rename and delete in a row menu. ON by default. Takes effect on the next page load."
             ),
         },
         "agent_first_prompts": {
@@ -13427,10 +13427,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "agent_chat_setup": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_chat_setup", False),
+            "default": _flag_default("features", "agent_chat_setup", True),
             "hint": (
                 "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
-                "OFF by default. Takes effect on the next request."
+                "ON by default. Takes effect on the next request."
             ),
         },
         "chat_artifact_sharing": {
@@ -13711,7 +13711,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_instruction_history", False),
             "hint": (
-                "Show each agent's owner every earlier version of its instructions in the builder, the CLI and "
+                "Show each agent's owner every earlier version of its instructions in the CLI and "
                 "the API, and let them restore one. Versions are recorded whether this is on or off. OFF by "
                 "default. Takes effect on the next request."
             ),
@@ -13989,6 +13989,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Focused artifact settings and an editable Final stage marking creation-phase completion. "
                 "An opt-in final webhook can notify downstream processes. OFF by default; existing Final "
                 "content protection stays in force while off. Takes effect on the next request."
+            ),
+        },
+        "artifact_status": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_status", True),
+            "hint": (
+                "Artifact Draft/Final status and valid-until dates with their reminders. ON by default. Off hides "
+                "them everywhere and refuses setting them; stored values return when it is turned back on. Takes "
+                "effect on the next request."
             ),
         },
         "artifact_space_reader": {
@@ -15169,6 +15178,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "review. Haiku is the cheapest and fastest; Sonnet / "
                 "Opus catch subtler prompt-injection + vague descriptions "
                 "at proportionally higher per-upload cost."
+            ),
+        },
+        "review_max_bytes": {
+            "kind": "int",
+            "default": 256 * 1024,
+            "hint": (
+                "Bytes of an upload the AI review reads; a larger upload waits for an admin. "
+                "Default 262144 (256 KiB), 65536 to 1968000. A review model with a smaller context "
+                "window lowers it. A larger budget costs more per review."
             ),
         },
         "blocked_quota_per_day": {
@@ -16566,6 +16584,9 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("mcp", "source_url_runtime_enforce"): (
         "it is ignored; credentialed HTTP and SSE MCP calls always check the source url's scheme and literal IP. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "agent_builder_retired"): (
+        "it is ignored; the agent builder is gone on every instance. Send null to remove a leftover value."
     ),
     ("features", "agents_inbox_next_enabled"): (
         "it is ignored; the Agents and Inbox workflow is on every instance. Send null to remove a leftover value."

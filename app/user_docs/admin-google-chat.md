@@ -11,7 +11,7 @@ With Google Chat notifications on, {{ brand }} sends people direct messages in
 Google Chat as a Chat app of your organization, next to Slack and Telegram:
 the notices those already carry (an artifact shared with someone, an access
 request and its answer, an expiry reminder) and the important messages of a
-person's artifact agent. A notice goes to the first of Telegram, Slack and
+person's Artifact updates. A notice goes to the first of Telegram, Slack and
 Google Chat that reaches the person.
 
 The messages go one way. {{ brand }} does not read what people write back to

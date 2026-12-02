@@ -4,7 +4,7 @@ from src.corporate_memory.agreement import AGREEMENT_KEY
 from src.corporate_memory.scope import MemoryReader
 
 import logging
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
+from src.brain_score.access import may_use_persona
 from src.corporate_memory.check_adoption import adopt_checks
 from src.anonymization import redact_contact_details
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
@@ -32,11 +33,17 @@ from src.corporate_memory.policy import (
     widened_scope,
 )
 from src.corporate_memory.policy import policy_decision as decide_policy
-from src.corporate_memory.scope import KIND_GROUP, Scope
+from src.corporate_memory.scope import KIND_GROUP, KIND_USER, SUGGESTED_SCOPE_KEY, Scope, suggested_persona
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
 from src.corporate_memory.source_gaps import GAP_FIX
 from src.knowledge_directive_scan import scan_for_agent_directives
-from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
+from src.repositories import (
+    improvement_proposals_repo,
+    memory_checks_repo,
+    memory_items_repo,
+    user_groups_repo,
+    users_repo,
+)
 from src.repositories.improvement_proposals_pg import (
     MERGED_FROM_KEY,
     PASSED_TO_OWNERS_KEY,
@@ -87,14 +94,65 @@ ALREADY_KNOWN_EARLY_NOTE = (
 )
 
 
+CONTENT_HIDDEN = "content_hidden"
+CONTENT_HIDDEN_MESSAGE = (
+    "Brain Score found this answering as a person you may not view as, so only an admin who may view as them "
+    "can read or decide it."
+)
+
+
 class ReviewError(Exception):
-    def __init__(self, code: str, status: int) -> None:
+    def __init__(self, code: str, status: int, message: str | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.status = status
+        self.message = message
 
 
-def _validate(action: str, payload: dict[str, Any]) -> None:
+def persona_hidden(proposal: Mapping[str, Any], actor_id: str | None) -> bool:
+    persona = suggested_persona(proposal)
+    return persona is not None and (not actor_id or not may_use_persona(actor_id, persona))
+
+
+def hidden_among(proposals: Sequence[Mapping[str, Any]], actor_id: str | None) -> set[str]:
+    verdicts: dict[str, bool] = {}
+    for proposal in proposals:
+        persona = suggested_persona(proposal)
+        if persona is not None and persona not in verdicts:
+            verdicts[persona] = persona_hidden(proposal, actor_id)
+    return {str(p["id"]) for p in proposals if verdicts.get(suggested_persona(p) or "", False)}
+
+
+def hidden_proposal_ids(proposal_ids: Sequence[str | None], actor_id: str | None) -> set[str]:
+    wanted = [str(pid) for pid in dict.fromkeys(proposal_ids) if pid]
+    if not wanted:
+        return set()
+    return hidden_among(improvement_proposals_repo().by_ids(wanted, reader=MemoryReader.organisation()), actor_id)
+
+
+def _require_persona_visible(proposal: Mapping[str, Any], actor_id: str | None) -> None:
+    if actor_id is not None and persona_hidden(proposal, actor_id):
+        raise ReviewError(CONTENT_HIDDEN, 403, CONTENT_HIDDEN_MESSAGE)
+
+
+def _suggested_person(action: str, payload: dict[str, Any], scope: Scope) -> bool:
+    return (
+        action == "create"
+        and scope.kind == KIND_USER
+        and str(scope) == payload.get(SUGGESTED_SCOPE_KEY)
+        and not payload["domain_ids"]
+        and users_repo().get_by_id(str(scope.user_id)) is not None
+    )
+
+
+def _narrowest(original: dict[str, Any], edits: dict[str, Any] | None) -> dict[str, Any] | None:
+    suggested = original.get(SUGGESTED_SCOPE_KEY)
+    if not suggested or (edits or {}).get("scope") or (edits or {}).get("audience"):
+        return edits
+    return {**(edits or {}), "scope": suggested}
+
+
+def _validate(action: str, payload: dict[str, Any], actor_id: str | None = None) -> None:
     if action == "retire":
         return
     if not payload["statement"]:
@@ -104,7 +162,10 @@ def _validate(action: str, payload: dict[str, Any]) -> None:
     except ValueError:
         raise ReviewError("invalid_scope", 422) from None
     if not scope.organisational:
-        raise ReviewError("invalid_scope", 422)
+        if not _suggested_person(action, payload, scope):
+            raise ReviewError("invalid_scope", 422)
+        if not actor_id or not may_use_persona(actor_id, str(scope.user_id)):
+            raise ReviewError("persona_not_viewable", 403)
     if scope.kind == KIND_GROUP and user_groups_repo().get(scope.group_id) is None:
         raise ReviewError("invalid_scope", 422)
 
@@ -347,6 +408,8 @@ def decide(
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
+        if policy_decision != "auto":
+            _require_persona_visible(proposal, actor_id)
         original = proposal["payload"] or {}
         as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal, readable_domains=owner_domain_ids)
         if as_owner:
@@ -387,6 +450,7 @@ def decide(
                 raise ReviewError("fields_not_editable", 422)
             if decision == "approve" or actor_id == AUTOPILOT_ACTOR:
                 _require_unchanged(proposal, expected_statement, expected_title)
+                edits = _narrowest(original, edits)
             payload = merged_payload(original, edits) if decision == "approve" else original
             if decision == "approve":
                 payload["edited_fields"] = edited_fields(original, payload) if edits else []
@@ -404,7 +468,7 @@ def decide(
             if policy_decision == "auto" and not _policy_allows(conn, rechecked, actor_id, decision):
                 raise ReviewError("policy_declined", 409)
             if decision == "approve":
-                _validate(proposal["action"], payload)
+                _validate(proposal["action"], payload, actor_id)
                 if proposal.get("target_id"):
                     items.lock_items(_locked_items(proposal, payload), conn=conn)
                 widened_from = widened_scope({**proposal, "payload": payload}, _target_scope(proposal, conn))
@@ -518,6 +582,7 @@ def edit_statement(
     expected_title: str | None = None,
     discard_original: bool = False,
     curated: set[str] | None = None,
+    actor_id: str | None = None,
 ) -> dict:
     if discard_original and curated is not None:
         raise ReviewError("admin_only_option", 403)
@@ -527,6 +592,7 @@ def edit_statement(
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
+        _require_persona_visible(proposal, actor_id)
         original = proposal["payload"] or {}
         if curated is not None and original.get("admin_only") is True:
             raise ReviewError("not_a_curator", 403)
@@ -654,6 +720,7 @@ def merge_proposals(
         if keep is None or other is None:
             raise ReviewError("proposal_not_found", 404)
         for proposal in (keep, other):
+            _require_persona_visible(proposal, actor_id)
             payload = proposal["payload"] or {}
             if curated is not None and payload.get("admin_only") is True:
                 raise ReviewError("not_a_curator", 403)

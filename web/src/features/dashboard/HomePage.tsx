@@ -539,7 +539,7 @@ function StartHereArea({
         mark={<Bot size={18} />}
         title="Set up an agent"
         hint="An assistant that does a recurring job for you"
-        href="/agents?view=templates"
+        href="/agents"
       />
     ),
     pin: (

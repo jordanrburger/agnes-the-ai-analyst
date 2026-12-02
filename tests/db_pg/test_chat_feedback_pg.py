@@ -272,5 +272,8 @@ def test_a_reply_quotes_the_bubble_for_the_agent_and_keeps_the_question_for_titl
     assert composed.startswith(reply_context.BLOCK_LEAD)
     assert "Revenue grew 8 %." in composed
     assert question_of(composed) == "Why so little?"
+    own = _text_replying_to(repo, chat_id, USER["email"], {**raw, "own": True}, "Same for Q3")
+    assert own.startswith(reply_context.OWN_LEAD)
+    assert question_of(own) == "Same for Q3"
     assert _text_replying_to(repo, chat_id, "someone@else.com", raw, "Why?") == "Why?"
     assert _text_replying_to(repo, chat_id, USER["email"], {**raw, "turn_id": "t-x"}, "Why?") == "Why?"

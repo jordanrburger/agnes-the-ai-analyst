@@ -10,6 +10,7 @@ from sqlalchemy import Connection, Engine, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.agent_runs import UNATTENDED_TRIGGER_KINDS
+from src.brain_testing.visibility import inline_visible_sql, visible_sql, with_run
 from src.db_transient import is_transient_db_error
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicRun
@@ -39,11 +40,17 @@ class TaxonomyEditRefused(Exception):
         self.code = code
         self.detail = detail
 HEALTH_LEVELS = {"topic": "topic_id", "category": "category_id", "theme": "theme_id"}
-CURRENT_SIGNAL_SQL = (
-    "ms.origin = 'session_analysis' AND ms.withdrawn_at IS NULL AND ms.prompt_version = coalesce(("
-    "SELECT max(cap.prompt_version) FROM memory_signal_captures cap WHERE cap.source = ms.source "
-    "AND cap.thread_id = ms.thread_id AND cap.status = 'complete'), ms.prompt_version)"
-)
+
+
+def current_signal_sql() -> str:
+    return (
+        "ms.origin = 'session_analysis' AND ms.withdrawn_at IS NULL AND ms.prompt_version = coalesce(("
+        "SELECT max(cap.prompt_version) FROM memory_signal_captures cap "
+        f"WHERE {inline_visible_sql('cap')} AND cap.source = ms.source "
+        "AND cap.thread_id = ms.thread_id AND cap.status = 'complete'), ms.prompt_version)"
+    )
+
+
 _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
 _STORED = ", ".join(f"'{client}'" for client in STORED_CLIENTS)
 
@@ -94,8 +101,10 @@ def not_private_only_sql(alias: str) -> str:
         f"NOT EXISTS (SELECT 1 FROM chat_sessions cs WHERE {alias}.source = 'chat' AND cs.id = {alias}.thread_id "
         "AND cs.private_since IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM private_client_sessions pc "
         f"WHERE {alias}.source = 'analyst' AND pc.client_session_id = {alias}.thread_id AND CASE WHEN "
-        f"(SELECT pf.user_id FROM session_facets pf WHERE pf.source = 'analyst' AND pf.thread_id = {alias}.thread_id) "
-        "IS NOT NULL THEN pc.user_id = (SELECT pf.user_id FROM session_facets pf WHERE pf.source = 'analyst' "
+        f"(SELECT pf.user_id FROM session_facets pf WHERE {inline_visible_sql('pf')} AND pf.source = 'analyst' "
+        f"AND pf.thread_id = {alias}.thread_id) "
+        "IS NOT NULL THEN pc.user_id = (SELECT pf.user_id FROM session_facets pf "
+        f"WHERE {inline_visible_sql('pf')} AND pf.source = 'analyst' "
         f"AND pf.thread_id = {alias}.thread_id) "
         f"WHEN EXISTS (SELECT 1 FROM client_sessions ps WHERE ps.client IN ({_STORED}) "
         f"AND ps.client_session_id = {alias}.thread_id AND ps.owner_user_id IS NOT NULL) "
@@ -131,10 +140,11 @@ def _window_conversations(window_on: WindowOn = "conversation_end") -> str:
         "f.conversation_start, "
         "nullif(btrim(f.failure_type), '') AS failure_type, p.run_id, p.cluster_id, p.topic_id, p.category_id, "
         "p.theme_id, "
-        "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
+        f"EXISTS (SELECT 1 FROM memory_item_usage u WHERE {visible_sql('u')} AND u.source = f.source "
+        "AND u.thread_id = f.thread_id) "
         "AS attributed FROM session_conversation_paths p "
         "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
-        f"WHERE f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
+        f"WHERE {visible_sql('f')} AND f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
         f"AND f.{window_on} >= :since AND f.{window_on} < :until "
         f"AND {not_private_sql('f')}"
     )
@@ -165,7 +175,7 @@ def _health_ctes(node_column: str, scope: str, window_on: WindowOn) -> str:
         "GROUP BY node_id, failure_type) x GROUP BY node_id), "
         "signal_mix AS (SELECT node_id, jsonb_object_agg(signal_kind, n) AS mix FROM (SELECT c.node_id, "
         "ms.signal_kind, count(*) AS n FROM conv c JOIN memory_signals ms ON ms.source = c.source "
-        f"AND ms.thread_id = c.thread_id WHERE {CURRENT_SIGNAL_SQL} "
+        f"AND ms.thread_id = c.thread_id WHERE {visible_sql('ms')} AND {current_signal_sql()} "
         "AND ms.signal_kind = ANY(:kinds) GROUP BY c.node_id, ms.signal_kind) x GROUP BY node_id) "
     )
 
@@ -457,9 +467,9 @@ class SessionTaxonomyPgRepository:
                     "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
                     "LEFT JOIN session_topic_assignments a "
                     "ON a.run_id = p.run_id AND a.source = p.source AND a.thread_id = p.thread_id "
-                    f"WHERE {where} ORDER BY a.distance ASC NULLS LAST, p.thread_id LIMIT :limit"
+                    f"WHERE {visible_sql('f')} AND {where} ORDER BY a.distance ASC NULLS LAST, p.thread_id LIMIT :limit"
                 ),
-                {"node_id": node_id, "limit": limit},
+                with_run({"node_id": node_id, "limit": limit}),
             ).mappings()
             return [dict(r) for r in rows], int(total or 0)
 
@@ -587,14 +597,14 @@ class SessionTaxonomyPgRepository:
         path_column = HEALTH_LEVELS[level]
         params = {"level": level, "since": since, "until": until, "kinds": list(_HEALTH_SIGNAL_KINDS)}
         with self._engine.connect() as conn:
-            rows = conn.execute(_health_sql(path_column, window_on), params).mappings().all()
+            rows = conn.execute(_health_sql(path_column, window_on), with_run(params)).mappings().all()
         return [_node_health(dict(row)) for row in rows]
 
     def node_weekly_trend(self, *, level: str, since: datetime, until: datetime) -> dict[str, dict[int, dict[str, int]]]:
         path_column = HEALTH_LEVELS[level]
         trends: dict[str, dict[int, dict[str, int]]] = {}
         with self._engine.connect() as conn:
-            rows = conn.execute(_weekly_trend_sql(path_column), {"since": since, "until": until}).mappings()
+            rows = conn.execute(_weekly_trend_sql(path_column), with_run({"since": since, "until": until})).mappings()
             for row in rows:
                 trends.setdefault(row["node_id"], {})[int(row["bucket"])] = {
                     "conversations": int(row["conversations"]),
@@ -607,7 +617,7 @@ class SessionTaxonomyPgRepository:
     ) -> dict[str, Any]:
         params = {"since": since, "until": until, "kinds": list(_HEALTH_SIGNAL_KINDS)}
         with self._engine.connect() as conn:
-            row = conn.execute(_unplaced_health_sql(window_on), params).mappings().one()
+            row = conn.execute(_unplaced_health_sql(window_on), with_run(params)).mappings().one()
         return _health_metrics(dict(row))
 
     def conversation_outcomes(
@@ -615,7 +625,9 @@ class SessionTaxonomyPgRepository:
     ) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
-                conn.execute(_conversation_outcomes_sql(window_on), {"since": since, "until": until}).mappings().all()
+                conn.execute(_conversation_outcomes_sql(window_on), with_run({"since": since, "until": until}))
+                .mappings()
+                .all()
             )
         return [dict(row) for row in rows]
 

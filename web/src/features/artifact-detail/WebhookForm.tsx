@@ -4,12 +4,14 @@ import { Note } from '../../patterns'
 import { testResultLine, type Line } from '../artifact-watches/text'
 import { AUTH_HEADER_HELP, authHeaderFrom } from '../artifacts-filters/watchChannelApi'
 import type { DeliveryTestResult, WebhookCreate } from './api'
+import { STATUS_EVENTS } from './settings'
 import { WEBHOOK_EVENTS, emptyWebhookForm, webhookBody, type WebhookForm as Form } from './webhooks'
 
 export interface WebhookFormProps {
   busy: boolean
   error: string | null
   finalEventsEnabled?: boolean
+  statusEventsEnabled?: boolean
   onTestUrl: (
     url: string,
     header: { name: string; value: string } | null,
@@ -21,6 +23,7 @@ export function WebhookForm({
   busy,
   error,
   finalEventsEnabled = false,
+  statusEventsEnabled = true,
   onTestUrl,
   onAdd,
 }: WebhookFormProps) {
@@ -113,7 +116,11 @@ export function WebhookForm({
         <p id={ids.events} className="tw:m-0 tw:text-sm tw:font-medium">
           When
         </p>
-        {WEBHOOK_EVENTS.filter((e) => e.value !== 'final' || finalEventsEnabled).map((e) => (
+        {WEBHOOK_EVENTS.filter(
+          (e) =>
+            (e.value !== 'final' || finalEventsEnabled) &&
+            (statusEventsEnabled || !STATUS_EVENTS.has(e.value)),
+        ).map((e) => (
           <Checkbox
             key={e.value}
             description={e.description}

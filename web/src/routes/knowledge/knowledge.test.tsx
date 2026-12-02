@@ -80,7 +80,38 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-function mount(path: string, switches: Partial<NonNullable<Bootstrap['switches']>> = {}) {
+function navWith(can: Record<string, boolean>): NonNullable<Bootstrap['nav']> {
+  return {
+    home: '/dashboard',
+    style: 'rail',
+    brand: {
+      name: 'Agnes',
+      short: 'Agnes',
+      instance: 'Acme',
+      logo: null,
+      logo_mark: null,
+      orb: '',
+    },
+    user: {
+      name: 'Pat',
+      email: 'person@example.com',
+      picture: null,
+      admin: false,
+      admin_paused: false,
+    },
+    can: { knowledge_enabled: true, ...can },
+    bell: { needs_you: 0, needs_you_new: false, updates_unread: false, label: 'Inbox' },
+    agent_attention: 0,
+    logout: '/auth/logout',
+    admin: null,
+  }
+}
+
+function mount(
+  path: string,
+  switches: Partial<NonNullable<Bootstrap['switches']>> = {},
+  nav?: Bootstrap['nav'],
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
@@ -94,6 +125,7 @@ function mount(path: string, switches: Partial<NonNullable<Bootstrap['switches']
       knowledge: true,
       ...switches,
     },
+    ...(nav ? { nav } : {}),
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   render(
@@ -188,6 +220,24 @@ describe('Knowledge', () => {
     mount('/knowledge/definitions?kind=Model')
     expect(await screen.findByRole('heading', { name: 'Semantic models' })).toBeInTheDocument()
   })
+
+  it.each([false, true])(
+    'keeps every Brain part, the Map included, in the side menu (brain pages %s)',
+    async (brainPages) => {
+      mount('/knowledge/definitions', {}, navWith({ brain_pages: brainPages }))
+      const nav = await screen.findByRole('navigation', { name: 'Brain' })
+      for (const [name, href] of [
+        ['Needs review', '/knowledge/review'],
+        ['Map', '/knowledge/map'],
+        ['Semantic layer', '/knowledge/definitions'],
+        ['Company memory', '/knowledge/memory'],
+      ])
+        expect(within(nav).getByRole('link', { name })).toHaveAttribute('href', href)
+      const pages = within(nav).queryByRole('link', { name: 'Brain pages' })
+      if (brainPages) expect(pages).toHaveAttribute('href', '/artifacts?origin=brain')
+      else expect(pages).not.toBeInTheDocument()
+    },
+  )
 
   it('keeps the sidebar on an empty list', async () => {
     noDecisions = true

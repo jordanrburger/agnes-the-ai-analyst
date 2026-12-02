@@ -38,6 +38,7 @@ from cli.lib.properties_file import read_properties_file
 from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
+from src.artifacts import lifecycle as lifecycle_rules
 from src.artifacts.missing_columns import qualified
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 from src.artifacts.share_markdown import with_share_markdown
@@ -191,6 +192,19 @@ def _echo_detail_lists(detail: dict) -> None:
             typer.echo(f"  ... and {len(value) - _DETAIL_LIST_SHOWN} more {terminal_plain(key)}", err=True)
 
 
+_LIFECYCLE_KEYS = frozenset(
+    {
+        "status",
+        "expires_at",
+        "expiry_reminder_days",
+        "effective_expiry_reminder_days",
+        "expiry_reminder_enforced",
+        "expiry_remind_editors",
+        "expiry_reminder_agent_id",
+    }
+)
+
+
 def _fail(resp, *, ref: str | None = None, as_json: bool = False) -> None:
     """Render a non-2xx response and exit(1). See module docstring for the
     two envelope shapes this has to handle."""
@@ -235,6 +249,21 @@ def _fail(resp, *, ref: str | None = None, as_json: bool = False) -> None:
         typer.echo(f"Error (HTTP {resp.status_code}): {resp.text or ''}", err=True)
     if resp.status_code == 404 and ref is not None and names_artifact:
         typer.echo(artifact_not_found_hint(ref), err=True)
+    raise typer.Exit(1)
+
+
+def _refuse_while_status_off() -> None:
+    resp = api_get("/api/page-data/artifacts")
+    if resp.status_code != 200:
+        return
+    try:
+        enabled = resp.json().get("status_enabled", True)
+    except ValueError:
+        return
+    if enabled is not False:
+        return
+    typer.echo(f"Error: {lifecycle_rules.DISABLED_MESSAGE}", err=True)
+    typer.echo(f"  hint: {lifecycle_rules.DISABLED_HINT}", err=True)
     raise typer.Exit(1)
 
 
@@ -1460,9 +1489,11 @@ def list_artifacts(
         _print_brain_matches(brain)
         _search_footer(body)
         return
-    widths = (24, 8, 7, 11, 21)
+    show_status = any(r.get("status") for r in rows)
+    widths = (24, 8, 7, 11, 21) if show_status else (24, 7, 11, 21)
     detail_indent = " " * (widths[0] + 1)
-    typer.echo(fixed_width_row(widths, "ID", "STATUS", "OPENS", "UPDATED", "OWNER", "TITLE"))
+    status_head = ("STATUS",) if show_status else ()
+    typer.echo(fixed_width_row(widths, "ID", *status_head, "OPENS", "UPDATED", "OWNER", "TITLE"))
     for r in rows:
         opens = r.get("opens_total")
         owner = r.get("owner_name") or r.get("owner_email") or r.get("owner_user_id") or ""
@@ -1474,7 +1505,13 @@ def list_artifacts(
             title += f"  [report: {numbers} verifiable {'number' if numbers == 1 else 'numbers'}]"
         typer.echo(
             fixed_width_row(
-                widths, r.get("id"), r.get("status"), "-" if opens is None else opens, updated, owner, title
+                widths,
+                r.get("id"),
+                *((r.get("status") or "-",) if show_status else ()),
+                "-" if opens is None else opens,
+                updated,
+                owner,
+                title,
             )
         )
         best = r.get("best_section") or {}
@@ -1609,7 +1646,10 @@ def facets(
         return
     typer.echo(f"{body.get('total', 0)} artifacts")
     states = body.get("status") or {}
-    typer.echo("Status: " + ", ".join(f"{k} {states.get(k, 0)}" for k in ("draft", "final", "trashed")))
+    typer.echo(
+        "Status: "
+        + ", ".join(f"{k} {states.get(k)}" for k in ("draft", "final", "trashed") if states.get(k) is not None)
+    )
     groups = (
         ("Tags", body.get("topics") or [], "topic"),
         ("People", body.get("owners") or [], "name"),
@@ -1804,7 +1844,8 @@ def show(
         return
     typer.echo(f"id={row.get('id')}")
     typer.echo(f"title={row.get('title')!r}")
-    typer.echo(f"status={row.get('status')} visibility={row.get('visibility')} head_version={row.get('head_version')}")
+    status_part = f"status={row.get('status')} " if row.get("status") is not None else ""
+    typer.echo(f"{status_part}visibility={row.get('visibility')} head_version={row.get('head_version')}")
     _echo_access_ends(row)
     if row.get("cover_source"):
         typer.echo(f"cover={row.get('cover_source')}")
@@ -2876,7 +2917,9 @@ def settings(
     artifact_id: str = _ARTIFACT_REF,
     title: str | None = typer.Option(None, "--title", help="Rename the artifact"),
     status: str | None = typer.Option(
-        None, "--status", help="draft | final (Final editing follows the instance lifecycle policy; comments stay open)"
+        None,
+        "--status",
+        help="Draft or final. Only on an instance that uses Draft/Final.",
     ),
     visibility: str | None = typer.Option(None, "--visibility", help="instance | public (owner only)"),
     audience: str | None = typer.Option(
@@ -3078,6 +3121,8 @@ def settings(
         fields["chat_suggested_questions"] = []
     elif chat_question:
         fields["chat_suggested_questions"] = list(chat_question)
+    if _LIFECYCLE_KEYS.intersection(fields):
+        _refuse_while_status_off()
     row: dict | None = None
     if visibility is not None:
         visibility_body: dict[str, Any] = {"visibility": visibility}
@@ -3127,7 +3172,7 @@ def settings(
         "chat_agent_name",
         "chat_suggested_questions",
     ):
-        if key in row:
+        if key in row and not (row[key] is None and key in _LIFECYCLE_KEYS):
             typer.echo(f"{key}={row[key]}")
     _echo_access_ends(row)
 
@@ -3192,7 +3237,7 @@ def connections(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(F
             continue
         typer.echo(f"{label}:")
         for item in items:
-            typer.echo("  " + fixed_width_row((24, 8), item.get("id"), item.get("status"), item.get("title")))
+            typer.echo("  " + fixed_width_row((24, 8), item.get("id"), item.get("status") or "", item.get("title")))
 
 
 def _printable(value: object) -> str:
@@ -4405,11 +4450,13 @@ from cli.commands.artifact_transfer import transfer_app as _transfer_app
 from cli.commands.artifact_watch import channel_app as _watch_channel_app
 from cli.commands.artifact_watch import watch_app as _watch_app
 from cli.commands.artifact_watch import webhook_test_url as _webhook_test_url
+from cli.commands.personal_agent import updates_app as _updates_app
 
 artifact_app.add_typer(_watch_channel_app, name="channel", rich_help_panel=_SECTION_FOLLOW)
 artifact_app.add_typer(_watch_app, name="watch", rich_help_panel=_SECTION_FOLLOW)
 artifact_app.add_typer(_follow_app, name="follow", rich_help_panel=_SECTION_FOLLOW)
 artifact_app.add_typer(_recent_app, name="recent", rich_help_panel=_SECTION_FIND)
+artifact_app.add_typer(_updates_app, name="updates", rich_help_panel=_SECTION_FOLLOW)
 artifact_app.command("events", rich_help_panel=_SECTION_FOLLOW)(_events_command)
 artifact_app.add_typer(_decision_app, name="decision", rich_help_panel=_SECTION_REVIEW)
 artifact_app.add_typer(_access_requests_app, name="access-requests", rich_help_panel=_SECTION_SHARING)

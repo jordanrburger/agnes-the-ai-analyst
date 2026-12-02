@@ -251,8 +251,8 @@ function FocusNote({ approvals }: { approvals: Approvals }) {
     )
   return (
     <Note tone="warn">
-      A scheduled run was refused <strong>{item.label}</strong> because nobody was there to approve
-      it. Switch it to <em>Without asking</em> below, then press Save at the top.
+      A scheduled run couldn't use <strong>{item.label}</strong>: nobody was there to approve it.
+      Set it to <em>Without asking</em> and save.
     </Note>
   )
 }

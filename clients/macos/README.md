@@ -845,7 +845,7 @@ test suite).
 - Agents, when the server does not report `can_agent_profiles` (an older
   server) — the same rail row, pointed at `/agents`.
 - Profile, Change password (only with password auth), My connections, What
-  Agnes remembers, My watches, Your artifact agent, My reports, Activity
+  Agnes remembers, My watches, Artifact updates, My reports, Activity
   center, Documentation, What's new, News and Take {brand} to your tools
   (`Vocabulary.Path.howItWorksConnect`) — the account menu
   (`Views/UserMenuView.swift`, items from `RailLayout.accountMenu`).

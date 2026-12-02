@@ -87,13 +87,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/v1/own-settings/undo": (
         "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
     ),
-    "POST /api/v1/me/chief-of-staff/memories": (
+    "POST /api/me/agent/instructions": (
         "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
     ),
-    "POST /api/v1/me/chief-of-staff/rules": (
-        "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
-    ),
-    "PUT /api/v1/me/chief-of-staff/about": (
+    "PUT /api/me/agent/about": (
         "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
     ),
     "POST /api/admin/brain-score/sets": (
@@ -412,6 +409,7 @@ def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_
     # the duration of this sweep so `assert_pg_only_exemptions_fail_clean`
     # genuinely exercises `graph_repo()` on DuckDB.
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    monkeypatch.setattr("app.chat.agent_conversations.conversations_enabled", lambda: False)
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods=_METHODS, skip_substr=_SKIP_SUBSTR)
