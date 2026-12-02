@@ -73,6 +73,7 @@ import {
   useStartOverSend,
   useWorkflowBridge,
   withoutPendingClear,
+  withPrefill,
 } from './useWorkflowBridge'
 import { CLEAR_COMMAND, type StartOverState } from './workflowPropose'
 import { cannotContinue } from './useWorkflowSession'
@@ -1777,11 +1778,12 @@ export const ChatPage = ({
     ready: !session.loading,
     take: workflowBridge.takeAsk,
     prefill: (text) => {
-      setDraft(text)
+      const next = withPrefill(draft.value, text)
+      setDraft(next)
       requestAnimationFrame(() => {
         const box = textareaRef.current
         box?.focus()
-        box?.setSelectionRange(text.length, text.length)
+        box?.setSelectionRange(next.length, next.length)
       })
     },
     send: (text) => sendToDesigner(text),
