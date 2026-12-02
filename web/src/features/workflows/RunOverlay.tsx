@@ -455,6 +455,17 @@ export function RunOverlayDiagram({
     (nodeId: string) => whoLanes?.get(drawing?.baseOf.get(nodeId) ?? nodeId),
     [whoLanes, drawing],
   )
+  useEffect(() => {
+    if (transcript !== null) return
+    const frame = requestAnimationFrame(() => {
+      if (document.body.style.pointerEvents === 'none') document.body.style.pointerEvents = ''
+      for (const layer of document.querySelectorAll<HTMLElement>(
+        '[role="dialog"][data-state="closed"], [data-state="closed"][data-slot*="overlay"]',
+      ))
+        layer.style.pointerEvents = 'none'
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [transcript])
   const [closing, setClosing] = useState(false)
   const unsaved = stepEdit?.dirty === true
   const closeCard = useCallback(() => {

@@ -116,17 +116,20 @@ export function runLanes(input: {
       ? { id: 'person:you', label: 'You', color: 'violet', glyph: 'person' }
       : personLane(name, subtitle)
   if (mode === 'none') {
+    const byWho = runLanes({ ...input, mode: 'who' })
+    const rank = new Map(byWho.lanes.map((lane, index) => [lane.id, index]))
+    const order = new Map(byWho.nodes.map((node) => [node.id, rank.get(node.lane ?? '') ?? 0]))
     if (input.loops !== undefined) {
       const flat = laneGraph(model.nodes, model.edges, {
         loops: input.loops,
         keepForks: true,
       })
-      return { rows: false, lanes: [], ...flat }
+      return { rows: false, lanes: [], ...flat, nodes: inLaneOrder(flat.nodes, order) }
     }
     return {
       rows: false,
       lanes: [],
-      nodes: model.nodes,
+      nodes: inLaneOrder(model.nodes, order),
       edges: model.edges,
       origins: model.edges.map((_, index) => index),
     }
@@ -227,6 +230,27 @@ export function runLanes(input: {
     edges: flat.edges,
     origins: flat.origins,
   }
+}
+
+export function inLaneOrder<T extends readonly FlowNodeSpec[]>(
+  nodes: T,
+  order: ReadonlyMap<string, number>,
+): T | FlowNodeSpec[] {
+  const slots = new Map<string, number[]>()
+  nodes.forEach((node, index) => {
+    if (node.parent !== undefined)
+      slots.set(node.parent, [...(slots.get(node.parent) ?? []), index])
+  })
+  const out = [...nodes]
+  for (const indexes of slots.values()) {
+    const sorted = indexes
+      .map((index) => nodes[index] as FlowNodeSpec)
+      .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+    indexes.forEach((index, at) => {
+      out[index] = sorted[at] as FlowNodeSpec
+    })
+  }
+  return out.every((node, index) => node === nodes[index]) ? nodes : out
 }
 
 const joinsDecision = (node: FlowNodeSpec): boolean =>

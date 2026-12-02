@@ -142,7 +142,7 @@ function DecisionForm({
         ]
       : decision.choices.map((choice, index) => ({ value: choice, label: labels[index] ?? choice }))
   return (
-    <>
+    <div className="tw:sticky tw:bottom-0 tw:z-10 tw:flex tw:flex-col tw:gap-3 tw:border-t tw:border-border tw:bg-card tw:pb-1 tw:pt-3">
       {takesNote(decision) && noting && (
         <FormGroup>
           <Label htmlFor={noteId}>{noteLabelOf(decision)}</Label>
@@ -183,7 +183,7 @@ function DecisionForm({
             : 'Your answer goes to the next step. It does not stop the run.'}
         </p>
       )}
-    </>
+    </div>
   )
 }
 

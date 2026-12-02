@@ -6,7 +6,7 @@ import { pluralize } from '../../patterns/pluralize'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { isOpen, modeLabel, rejectedWord, runElapsed, runMark, runNote, stepName } from './runs'
 import type { StepTitles } from './present'
-import { personAnswer } from './taskAnswer'
+import { personDecisionAnswer } from './taskAnswer'
 import type { RunStep, WorkflowRun } from './types'
 import { useNow } from './useNow'
 
@@ -75,7 +75,7 @@ export function answeredNotOk(
 ): string | null {
   for (const step of [...(steps ?? [])].reverse()) {
     if (step.state !== 'succeeded') continue
-    const answer = personAnswer(step.output)
+    const answer = personDecisionAnswer(step.output)
     if (!answer) continue
     if (!NOT_OK.has(answer.verdict)) return null
     const where =
@@ -89,7 +89,8 @@ export function answeredNotOk(
             titles,
           )
         : null
-    return `Answered ${answer.verdict}${where ? ` at ${where}` : ''}`
+    const said = answer.verdict === 'Reject' ? 'Rejected' : answer.verdict
+    return `${said}${where ? ` at ${where}` : ''}`
   }
   return null
 }
@@ -183,7 +184,7 @@ export function RunStatus({
         {outcome && (
           <span
             className="tw:min-w-0 tw:shrink tw:truncate tw:font-medium"
-            style={{ maxWidth: '32ch' }}
+            style={{ maxWidth: '48ch' }}
             title={outcome}
           >
             {outcome}

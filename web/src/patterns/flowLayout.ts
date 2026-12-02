@@ -164,6 +164,14 @@ const COMPACT_LANE = { label: 160, pad: 7, gap: 14 } as const
 
 const GROUP_PADDING = '[top=46,left=16,bottom=14,right=16]'
 const COMPACT_GROUP_FIT = 120
+const COMPACT_GROUP_MAX = 280
+const GROUP_TITLE_CHAR = 6.6
+const GROUP_TITLE_CHROME = 52
+
+function groupFit(title: string | undefined): number {
+  const wanted = Math.ceil((title ?? '').length * GROUP_TITLE_CHAR + GROUP_TITLE_CHROME)
+  return Math.min(COMPACT_GROUP_MAX, Math.max(COMPACT_GROUP_FIT, wanted))
+}
 const EMPTY_GROUP = { width: 200, height: 84 }
 
 export const CARD_TYPE = {
@@ -317,7 +325,7 @@ export function buildElkGraph(
           'elk.padding': GROUP_PADDING,
           'elk.direction': vertical ? 'DOWN' : 'RIGHT',
           'elk.nodeSize.constraints': 'MINIMUM_SIZE',
-          'elk.nodeSize.minimum': `(${compact ? COMPACT_GROUP_FIT : COMPACT_GROUP_MIN}, 0)`,
+          'elk.nodeSize.minimum': `(${compact ? groupFit(node.title) : COMPACT_GROUP_MIN}, 0)`,
         },
         children: kids.map(build),
       }
@@ -648,6 +656,13 @@ export function laneRows(
   const gap = compact ? COMPACT_LANE.gap : LANE_GAP
   const laneOf = new Map(nodes.map((node) => [node.id, node.lane]))
   const rowOf = (id: string) => Math.max(0, order.indexOf(laneOf.get(id) ?? ''))
+  const layerLeft = new Map<number, number>()
+  for (const node of row.nodes) {
+    const centre = Math.round(node.x + node.width / 2)
+    layerLeft.set(centre, Math.min(layerLeft.get(centre) ?? Infinity, node.x))
+  }
+  const left = (node: PlacedNode): number =>
+    layerLeft.get(Math.round(node.x + node.width / 2)) ?? node.x
   const cell = Math.max(0, ...row.nodes.map((node) => node.height))
   const before = new Map<string, string[]>()
   for (const edge of edges) {
@@ -657,9 +672,9 @@ export function laneRows(
   const xs = new Map<string, number>()
   const seats = new Map<string, Seat>()
   const tracks: number[][] = order.map(() => [])
-  for (const node of [...row.nodes].sort((a, b) => a.x - b.x || a.y - b.y)) {
+  for (const node of [...row.nodes].sort((a, b) => left(a) - left(b) || a.y - b.y)) {
     const lane = rowOf(node.id)
-    let x = node.x + labelWidth
+    let x = left(node) + labelWidth
     const sources = before.get(node.id) ?? []
     for (const from of sources) {
       const start = xs.get(from)

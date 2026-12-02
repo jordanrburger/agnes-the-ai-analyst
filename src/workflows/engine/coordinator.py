@@ -803,8 +803,17 @@ class Coordinator:
         confirmed = confirmed and not self.engine.unconfirmed_stops(root_run_id)
         self.approvals.cancel_open_for_root(root_run_id, fence=self.fence)
         self.human_tasks.cancel_open_for_root(root_run_id, fence=self.fence)
+        self.close_task_notices()
         self.release_leftovers(root_run_id, confirmed=confirmed)
         return confirmed
+
+    def close_task_notices(self) -> None:
+        from src.workflows.human_tasks import close_stale_notices
+
+        try:
+            close_stale_notices()
+        except Exception:
+            logger.warning("the notices of cancelled tasks could not be resolved", exc_info=True)
 
     def stop_open_work(self, root_run_id: str, reason: str) -> bool:
         self.cleanup(root_run_id)

@@ -457,6 +457,34 @@ function StepDetail({
   )
 }
 
+const DISCLOSURE_ARTIFACT = /\bin the artifact (\S+?)([.,;]?)(?=\s|$)/
+
+function DisclosureLine({ api, line }: { api: ApiClient; line: string }) {
+  const id = DISCLOSURE_ARTIFACT.exec(line)?.[1]
+  const named = useQuery({
+    queryKey: ['workflows', 'disclosure-artifact', id],
+    enabled: id !== undefined,
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      const { data } = await api.GET('/api/artifacts/{artifact_id}', {
+        params: { path: { artifact_id: id as string } },
+      })
+      const title = (data as { title?: string | null } | undefined)?.title
+      return typeof title === 'string' && title.trim() !== '' ? title.trim() : null
+    },
+  })
+  const name = named.data
+  if (!id || !name) return <li>{line}</li>
+  const at = line.indexOf(id)
+  return (
+    <li>
+      {line.slice(0, at)}
+      <span title={id}>{name}</span>
+      {line.slice(at + id.length)}
+    </li>
+  )
+}
+
 function PathsFacts({
   paths,
   titles,
@@ -1062,7 +1090,7 @@ export function RunDetail({
         <Note
           tone={run.state === 'cancelled' ? 'neutral' : 'danger'}
           heading={
-            budgetStop
+            budgetStop || /budget cannot cover/.test(runIssue?.text ?? '')
               ? 'A step stopped at its budget'
               : (failure.heading ?? runIssue?.heading ?? 'This run did not finish')
           }
@@ -1188,7 +1216,7 @@ export function RunDetail({
         >
           <ul className="tw:m-0 tw:pl-5 tw:text-sm">
             {notAcknowledged.map((line) => (
-              <li key={line}>{line}</li>
+              <DisclosureLine key={line} api={api} line={line} />
             ))}
           </ul>
         </SectionCard>
@@ -1204,7 +1232,7 @@ export function RunDetail({
             titles={titles}
             order={allStepNames(detail.console?.definition as Definition | null | undefined)}
             unanswered={steps
-              .filter((step) => step.waits_for != null && stepState(step) === 'cancelled')
+              .filter((step) => step.waits_for != null && step.state !== 'succeeded')
               .map((step) => step.step_path)}
           />
         </SectionCard>

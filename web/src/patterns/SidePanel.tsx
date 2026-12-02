@@ -336,12 +336,15 @@ function SheetPanel({
                   position: 'absolute',
                   top: 'var(--pane-top, 0px)',
                   right: 0,
-                  bottom: 0,
+                  bottom: footer ? 'auto' : 0,
                   left: 'auto',
                   zIndex: 6,
                   width: narrowPane ? '100%' : CONTAINED_WIDTH[size],
                   maxWidth: 'none',
                   height: 'auto',
+                  maxHeight: footer
+                    ? 'calc(100dvh - var(--pane-top, 0px) - var(--space-4, 16px))'
+                    : undefined,
                   pointerEvents: 'auto',
                 }
               : PANEL_STYLE[size]

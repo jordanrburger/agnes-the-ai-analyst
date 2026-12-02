@@ -865,7 +865,6 @@ interface Overlay {
   movable?: ReadonlyMap<string, readonly string[]>
   compact?: boolean
   bandWidth?: number
-  frameHeight?: number
 }
 
 function filled(
@@ -934,19 +933,14 @@ function toFlow(
   const byLane = new Map((props.lanes ?? []).map((lane) => [lane.id, lane]))
   const view = props.bandWidth ?? layout.width
   const bandSpan = Math.max(layout.width, view / laneZoom(layout, view)) + CARD_WIDTH
-  const lastLane = (layout.lanes ?? []).length - 1
-  const fill =
-    props.compact && props.frameHeight !== undefined
-      ? props.frameHeight / laneZoom(layout, view)
-      : 0
   const bands: Node[] = (layout.lanes ?? []).map(
-    (band, index) =>
+    (band) =>
       ({
         id: `~lane:${band.id}`,
         type: 'lane',
         position: { x: -BAND_OVERHANG, y: band.y },
         width: bandSpan + 2 * BAND_OVERHANG,
-        height: index === lastLane ? Math.max(band.height, fill - band.y) : band.height,
+        height: band.height,
         zIndex: 1,
         style: { pointerEvents: 'none' },
         draggable: false,
@@ -1426,12 +1420,10 @@ function Canvas({
         movable,
         compact,
         bandWidth: width,
-        frameHeight: height,
       }),
     [
       compact,
       width,
-      height,
       layout,
       specs,
       edges,
@@ -1453,8 +1445,8 @@ function Canvas({
   )
   const { fitView, setViewport, getViewport, zoomIn, zoomOut } = useReactFlow()
   const wider = layout.width * laneZoom(layout, width) > width
-  const fitRef = useRef<() => Promise<unknown>>(() => Promise.resolve())
-  const fitLanes = () => {
+  const fitRef = useRef<(wide?: boolean) => Promise<unknown>>(() => Promise.resolve())
+  const fitLanes = (wide = false) => {
     const inset = layout.lanes ? (layout.labelWidth ?? 0) : 0
     const roots = layout.nodes.filter((node) => !node.parent)
     if (roots.length === 0 || !layout.lanes)
@@ -1467,7 +1459,8 @@ function Canvas({
       width: right - left + inset,
       height: layout.height,
     }
-    const view = getViewportForBounds(bounds, width, height, LANE_MIN_ZOOM, 1, FIT_PADDING)
+    const floor = wide ? MIN_ZOOM : LANE_MIN_ZOOM
+    const view = getViewportForBounds(bounds, width, height, floor, 1, FIT_PADDING)
     const overflows = bounds.width * view.zoom > width
     return setViewport(overflows ? { ...view, x: -bounds.x * view.zoom } : view, { duration: 0 })
   }
@@ -1484,10 +1477,6 @@ function Canvas({
     const start = (layout.lanes ? (layout.labelWidth ?? 0) * view.zoom : 0) + REVEAL_GAP
     let shift = right > edge ? edge - right : 0
     if (left + shift < start) shift = start - left
-    if (layout.lanes) {
-      const first = leftmostRoot(layout)
-      shift = Math.max(shift, start - (first * view.zoom + view.x))
-    }
     if (shift === 0) return
     beforeReveal.current ??= view
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
@@ -1529,15 +1518,16 @@ function Canvas({
       const edge = width - REVEAL_GAP
       const right = target ? (target.x + target.width) * base.zoom + base.x : 0
       const moved = target && right > edge ? { ...base, x: base.x + edge - right } : base
-      const view = layout.lanes
-        ? {
-            ...moved,
-            x: Math.max(
-              moved.x,
-              ((layout.labelWidth ?? 0) - leftmostRoot(layout)) * moved.zoom + REVEAL_GAP,
-            ),
-          }
-        : moved
+      const view =
+        layout.lanes && moved === base
+          ? {
+              ...moved,
+              x: Math.max(
+                moved.x,
+                ((layout.labelWidth ?? 0) - leftmostRoot(layout)) * moved.zoom + REVEAL_GAP,
+              ),
+            }
+          : moved
       void setViewport(view, { duration: 0 }).then(() => revealRef.current())
     } else if (focus) {
       const zoom = Math.min(1, Math.max(0.65, (width - 32) / Math.max(1, focus.width + 32)))
@@ -1683,7 +1673,11 @@ function Canvas({
             >
               <span aria-hidden>−</span>
             </IconButton>
-            <IconButton variant="invisible" label="Fit the diagram" onClick={() => void fitLanes()}>
+            <IconButton
+              variant="invisible"
+              label="Fit the diagram"
+              onClick={() => void fitLanes(compact)}
+            >
               <span aria-hidden>Fit</span>
             </IconButton>
           </div>
@@ -1781,18 +1775,29 @@ function SelectedCardView({
     const el = ref.current
     const host = el?.closest('.react-flow')
     if (!el || !host || !onRoom) return
+    let frame = 0
+    let tries = 0
     const measure = () => {
       const anchor = host
         .querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`)
         ?.getBoundingClientRect()
-      if (!anchor) return
+      if (!anchor || anchor.height === 0) {
+        if (tries++ < 30) frame = requestAnimationFrame(measure)
+        return
+      }
       const top = host.getBoundingClientRect().top
       onRoom(Math.ceil(anchor.bottom - top + CARD_OFFSET + el.offsetHeight + REVEAL_GAP))
     }
     measure()
-    const watch = new ResizeObserver(measure)
+    const watch = new ResizeObserver(() => {
+      tries = 0
+      measure()
+    })
     watch.observe(el)
-    return () => watch.disconnect()
+    return () => {
+      cancelAnimationFrame(frame)
+      watch.disconnect()
+    }
   }, [nodeId, onRoom])
   const { getViewport, setViewport } = useReactFlow()
   const closeRef = useRef(card.onClose)

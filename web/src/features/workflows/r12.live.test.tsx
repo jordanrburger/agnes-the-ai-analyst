@@ -82,8 +82,8 @@ describe('a rejected final approval', () => {
         output: { decision },
       },
     ]
-    expect(answeredNotOk(step('Reject: no match'))).toBe('Answered Reject at Ask')
-    expect(answeredNotOk(step('Not OK: no match'))).toBe('Answered Not OK at Ask')
+    expect(answeredNotOk(step('Reject: no match'))).toBe('Rejected at Ask')
+    expect(answeredNotOk(step('Not OK: no match'))).toBe('Not OK at Ask')
   })
 })
 
