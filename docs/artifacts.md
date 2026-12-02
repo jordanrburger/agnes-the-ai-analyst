@@ -936,9 +936,10 @@ head version, `remote_allowed`, a fingerprint of the catalog's complete remote
 rows (read at most every 30 s, and the same rows the validation runs against),
 the SQL size limits, the parameter cap and the UTC date; a validation error is
 never kept, concurrent first opens validate once (a caller waits at most two
-minutes, then starts a new validation that later callers share, and the
-stalled one, when it finishes, answers only its own caller), and each caller
-gets its own copy; a manifest that cannot be copied is served but not kept. To close the 30-second window, every query kind is then
+minutes in total and joins another caller's validation at most three times,
+then validates on its own without keeping the result; a stalled validation,
+when it finishes, answers only its own caller), and each caller gets its own
+copy; a manifest that cannot be copied is served but not kept. To close the 30-second window, every query kind is then
 also refused at run time when it reads a table that is remote in the catalog
 and the artifact does not allow remote tables. Certified entries keep their
 own catalog read per query, as with the switch off. The other kinds are

@@ -18,6 +18,7 @@ MAX_ENTRIES = 256
 MAX_CATALOGS = 16
 FINGERPRINT_TTL_S = 30.0
 FLIGHT_WAIT_S = 120.0
+MAX_REENTRIES = 2
 
 _clock: Callable[[], float] = time.monotonic
 
@@ -140,19 +141,24 @@ def _validated(validate: Callable[[], Manifest]) -> Manifest:
 
 def uncached(validate: Callable[[], Manifest]) -> Manifest:
     started = time.perf_counter()
+    with _lock:
+        _state["running"] += 1
     try:
-        return _validated(validate)
+        return _counted(validate)
     finally:
         _record("manifest_cache_miss", started)
 
 
 def lookup(key: Hashable, generation: int, validate: Callable[[], Manifest]) -> Manifest:
     started = time.perf_counter()
+    deadline = time.monotonic() + FLIGHT_WAIT_S
+    reentries = 0
     while True:
         found = flight = None
         owner = False
+        exhausted = reentries > MAX_REENTRIES or time.monotonic() >= deadline
         with _lock:
-            if _state["generation"] == generation:
+            if not exhausted and _state["generation"] == generation:
                 found = _entries.get(key)
                 flight = None if found is not None else _flights.get(key)
                 owner = found is None and flight is None
@@ -174,11 +180,12 @@ def lookup(key: Hashable, generation: int, validate: Callable[[], Manifest]) -> 
                 return _own(key, generation, flight, validate)
             finally:
                 _record("manifest_cache_miss", started)
-        served = _await(key, flight)
+        served = _await(key, flight, max(0.0, deadline - time.monotonic()))
         if served is not None:
             _record("manifest_cache_wait", started)
             _record("manifest_cache_miss", started)
             return served
+        reentries += 1
 
 
 def _counted(validate: Callable[[], Manifest]) -> Manifest:
@@ -225,8 +232,8 @@ def _own(key: Hashable, generation: int, flight: _Flight, validate: Callable[[],
     return value
 
 
-def _await(key: Hashable, flight: _Flight) -> Manifest | None:
-    if not flight.done.wait(FLIGHT_WAIT_S):
+def _await(key: Hashable, flight: _Flight, timeout: float) -> Manifest | None:
+    if not flight.done.wait(timeout):
         log.warning("artifacts: a manifest validation did not finish in %ss; starting a new one", FLIGHT_WAIT_S)
         with _lock:
             if _flights.get(key) is flight:

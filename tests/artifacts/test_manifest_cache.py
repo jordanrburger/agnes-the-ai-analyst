@@ -288,14 +288,6 @@ def test_a_stalled_owner_finishing_after_a_takeover_changes_nothing_for_the_new_
     )
     validations.gate = threading.Event()
     validations.second_gate = threading.Event()
-    waiting = threading.Semaphore(0)
-    real_await = manifest_cache._await
-
-    def counted(*args: Any, **kwargs: Any) -> Any:
-        waiting.release()
-        return real_await(*args, **kwargs)
-
-    monkeypatch.setattr(manifest_cache, "_await", counted)
     live = _service()
     results: dict[str, Any] = {}
 
@@ -308,26 +300,67 @@ def test_a_stalled_owner_finishing_after_a_takeover_changes_nothing_for_the_new_
     stalled = threading.Thread(target=open_as, args=("stalled",), daemon=True)
     stalled.start()
     assert validations.started.wait(10)
-    taker = threading.Thread(target=open_as, args=("taker",), daemon=True)
-    taker.start()
+    waiter = threading.Thread(target=open_as, args=("waiter",), daemon=True)
+    waiter.start()
     assert validations.second_started.wait(10)
-    monkeypatch.setattr(manifest_cache, "FLIGHT_WAIT_S", 10)
-    joiner = threading.Thread(target=open_as, args=("joiner",), daemon=True)
-    joiner.start()
-    assert waiting.acquire(timeout=10) and waiting.acquire(timeout=10)
+    newcomer = threading.Thread(target=open_as, args=("newcomer",), daemon=True)
+    newcomer.start()
+    newcomer.join(10)
+    assert results == {"newcomer": NAMES}
     assert manifest_cache.in_flight() == 2
     validations.gate.set()
     stalled.join(10)
     assert manifest_cache.in_flight() == 1
+    assert live.manifest(ARTIFACT).names == NAMES
     validations.second_gate.set()
-    taker.join(10)
-    joiner.join(10)
+    waiter.join(10)
     assert results == {
         "stalled": "stale failure" if stalled_outcome == "fails" else ["stale"],
-        "taker": NAMES,
-        "joiner": NAMES,
+        "waiter": NAMES,
+        "newcomer": NAMES,
     }
     assert live.manifest(ARTIFACT).names == NAMES
+    assert validations.count == 3
+    assert manifest_cache.in_flight() == 0
+
+
+def test_a_waiter_woken_without_an_outcome_returns_within_its_reentry_budget(switch, clock, validations, monkeypatch):
+    live = _service()
+    keys: list[Any] = []
+    real_lookup = manifest_cache.lookup
+
+    def recording(key: Any, *args: Any, **kwargs: Any) -> Any:
+        keys.append(key)
+        return real_lookup(key, *args, **kwargs)
+
+    monkeypatch.setattr(manifest_cache, "lookup", recording)
+    live.manifest(ARTIFACT)
+    manifest_cache.clear()
+    rivals: list[Any] = []
+
+    def rival_wins(key: Any) -> None:
+        rival = manifest_cache._Flight()
+        rival.done.set()
+        with manifest_cache._lock:
+            manifest_cache._flights[key] = rival
+        rivals.append(rival)
+
+    real_await = manifest_cache._await
+
+    def starving(key: Any, flight: Any, timeout: float) -> Any:
+        served = real_await(key, flight, timeout)
+        if served is None and len(rivals) < 50:
+            rival_wins(key)
+        return served
+
+    monkeypatch.setattr(manifest_cache, "_await", starving)
+    rival_wins(keys[0])
+    answered: list[Any] = []
+    caller = threading.Thread(target=lambda: answered.append(live.manifest(ARTIFACT).names), daemon=True)
+    caller.start()
+    caller.join(10)
+    assert not caller.is_alive() and answered == [NAMES]
+    assert len(rivals) == manifest_cache.MAX_REENTRIES + 2
     assert validations.count == 2
     assert manifest_cache.in_flight() == 0
 
@@ -409,6 +442,7 @@ def test_r11_a_catalog_read_failure_raises_what_validation_raises_and_keeps_noth
     live._catalog.fail = RuntimeError("registry down")
     with pytest.raises(RuntimeError, match="registry down"):
         live.manifest(ARTIFACT)
+    assert validations.running_seen == [1 if on else 0]
     live._catalog.fail = None
     live.manifest(ARTIFACT)
     live.manifest(ARTIFACT)
