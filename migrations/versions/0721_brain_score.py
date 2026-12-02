@@ -1,7 +1,7 @@
 """brain_score: sets, personas, questions, expectations, runs, attempts and expectation history
 
-Revision ID: 0720_brain_score
-Revises: 0719_section_vectors_in_row
+Revision ID: 0721_brain_score
+Revises: 0720_personal_agent_merged
 Create Date: 2026-12-01
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0720_brain_score"
-down_revision: str | Sequence[str] | None = "0719_section_vectors_in_row"
+revision: str = "0721_brain_score"
+down_revision: str | Sequence[str] | None = "0720_personal_agent_merged"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
