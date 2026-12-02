@@ -72,16 +72,12 @@ function WorkflowTaskRoute() {
                 onAnswer={(body) => answer(task, body)}
               />
             ) : task.state === 'answered' ? (
-              <div className="tw:flex tw:flex-col tw:gap-3">
-                {givenAnswer(task.answer) ? (
-                  <p className="tw:m-0 tw:text-sm tw:font-medium">{givenAnswer(task.answer)}</p>
-                ) : null}
-                <Note tone="neutral" heading="Answered">
-                  {task.final_step
-                    ? 'Your answer was sent and it ended the run.'
-                    : 'Your answer was sent and the run goes on.'}
-                </Note>
-              </div>
+              <Note tone="neutral" heading="Answered">
+                {givenAnswer(task.answer) ? `You answered: ${givenAnswer(task.answer)}. ` : ''}
+                {task.final_step
+                  ? 'Your answer was sent and it ended the run.'
+                  : 'Your answer was sent and the run goes on.'}
+              </Note>
             ) : task.state === 'expired' ? (
               <Note tone="warn" heading="This question expired">
                 Nobody answered in time, so the step failed. Ask the workflow's owner to run it
