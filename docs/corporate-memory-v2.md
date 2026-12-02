@@ -2533,15 +2533,27 @@ beside a sentence that opens a card with the memory behind it.
   Brain; a topic with fewer items keeps its own page when one item is a procedure (at least
   3 numbered or bulleted steps, or at least 600 characters). The assignment aims for
   subjects of about 5 to 20 items, titled in plain business words a colleague would search
-  for (never table or schema names), and splits a broader one. A subject with fewer folds
-  into the nearest broader one, and a group with fewer than 3 items in all folds into
-  `general`. A subject still below 3 items after that shows on the Brain's **General**
+  for (never table or schema names), and splits a broader one. A topic covers exactly one
+  subject: the assignment never files a fact under a topic about another subject to fill
+  it, never builds a catch-all ("Other", "General guidelines"), starts a new topic for a
+  fact no listed topic covers, sees each listed topic's item titles and splits a topic
+  whose items cover unrelated subjects. Nothing is folded. A subject below 3 items shows
+  on the Brain's **General**
   page (topic slug `~general` in area `general`), which is published with any number of
   items; its assignment row keeps the subject (`section_key` = `area/topic`), so the
   subject gets its own page as soon as it has 3 and the General page is trashed when
   it has none. The writer gets each fact's subject title and gives every subject its
   own section; the subjects are part of the page fingerprint, so renaming a small
-  subject rewrites the General page. A domain Brain's page title ends with ` · <domain name>`; Company pages have
+  subject rewrites the General page. A sync asks the model to regroup the whole
+  structure when the stored placement format (`brain_page_state` key `placement:format`)
+  is older than `PLACEMENT_FORMAT` in `src/brain_pages/sync.py`, and on a full sync
+  (`agnes admin jobs enqueue brain-pages-sync` with `{"full": true}`). A regroup first
+  asks, per topic of at least 3 facts, which facts are about another subject than its
+  title (`off_subject`); those facts are filed again in the same run (`refiled` in the
+  sync result), and the regroup call may then split, rename or merge topics. The format is
+  stored only when every model call of the run worked, so a failed regroup is retried.
+  Topics placed before one-subject placement (the lone-fact rule and folding) are cleaned
+  this way once after the upgrade. A domain Brain's page title ends with ` · <domain name>`; Company pages have
   no suffix. There are no links between pages of different Brains.
 - A page never shows more than a session would receive: items gated per person (SharePoint
   readability) stay off shared pages and are counted as `off_pages` in the `brain-pages-sync`
@@ -2582,16 +2594,9 @@ With `brain_autopilot` on, read on every call:
   get no new items, so their pages are trashed on the next sync. Domains stay
   stored and are only a hint for the grouping; turning the switch off brings
   the domain Brains back.
-- **One subject per page.** The assignment (`assign_system(one_subject=True)`)
-  never files a fact under a topic about another subject to fill it, never
-  builds a catch-all ("Other", "General guidelines"), and starts a new topic for
-  a fact no listed topic covers. It sees each listed topic's item titles and
-  splits a topic whose items cover unrelated subjects into one topic per
-  subject; a full sync (`agnes admin jobs enqueue brain-pages-sync` with
-  `{"full": true}`) asks it even when no fact is new, so existing mixed pages
-  are regrouped. Small topics are not folded into others (`fold_small` is skipped): a
-  topic with fewer than 3 facts keeps its subject and shows on the General page
-  until it has 3, then gets its own page.
+- **Areas by business function.** One subject per page holds on every instance;
+  under autopilot the assignment (`assign_system(by_function=True)`) treats
+  memory domains only as a hint and groups topics by business function.
 - **A conflict on a page.** A disputed item's own view is attributed to the
   people who taught it (`load.with_own_views`), so the sentence reads "Petr says
   …; Jana says …". The page record keeps the disputed item ids (`disputed`).
