@@ -1016,8 +1016,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
-            "a calendar card) and its rail item. On, Home comes first in the sidebar, and one 'Ask or "
-            "search' field replaces New chat and Search (⌘K and ⇧⌘O open it). The sidebar groups its rows "
+            "a calendar card) and its rail item. On, the sidebar leads with one 'Ask or "
+            "search' field, then Home; the field replaces New chat and Search (⌘K and "
+            "⇧⌘O open it). The sidebar groups its rows "
             "and moves Wallet into the account menu. Unset, it follows new_look: whoever "
             "sees the new look gets Home. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
