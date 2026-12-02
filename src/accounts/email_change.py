@@ -32,6 +32,7 @@ FOLLOW_REFUSAL_REASONS = {
     "account_merged": "not_a_person",
     "address_has_references": "address_has_references",
     "user_not_found": "not_a_person",
+    "other_email_sign_in": "other_email_sign_in",
 }
 
 
@@ -117,10 +118,14 @@ def follow_refusal_reason(code: str) -> str:
 
 
 def email_follow_decision(user: dict[str, Any], asserted_email: str) -> tuple[bool, str | None]:
-    from src.accounts import feature_on
+    from src.accounts import sso_email_follow_on
 
-    if not feature_on():
+    if not sso_email_follow_on():
         return False, None
+    from app.auth.provider_registry import email_matched_door_offered
+
+    if normalize_email(user.get("email")) != normalize_email(asserted_email) and email_matched_door_offered():
+        return False, "other_email_sign_in"
     if normalize_email(user.get("email")) == normalize_email(asserted_email):
         return pending_file_move(user["id"], asserted_email) is not None, None
     try:

@@ -290,6 +290,7 @@ class _Page:
         self.handlers: dict = {}
         self.steps: list[str] = []
         self.marker_timeouts: list[int] = []
+        self.idle_timeouts: list[int] = []
         self.url = f"https://{APP_HOST}/?t={TOKEN}"
 
     def on(self, name, handler) -> None:
@@ -316,6 +317,7 @@ class _Page:
 
     async def wait_for_load_state(self, state, timeout) -> None:
         self.steps.append(state)
+        self.idle_timeouts.append(timeout)
 
     async def wait_for_timeout(self, ms) -> None:
         pass
@@ -391,3 +393,58 @@ def test_a_server_error_from_the_app_is_reported_even_after_the_kept_diagnostics
     assert len(result["failed_requests"]) == 50
     assert result["own_host_server_error"] is True
     assert other["own_host_server_error"] is False
+
+
+def test_an_app_without_the_ready_marker_gets_until_the_deadline_for_its_requests_to_finish():
+    app_page = _Page(["absent"])
+    _shoot(app_page, deadline_s=40, ready_marker=True)
+    artifact_page = _Page([])
+    _shoot(artifact_page, deadline_s=40)
+
+    assert app_page.steps == ["marker", "networkidle"]
+    assert app_page.idle_timeouts[0] > 30000
+    assert artifact_page.idle_timeouts == [3000]
+
+
+def test_an_app_whose_network_never_goes_quiet_still_leaves_time_to_take_the_screenshot(monkeypatch):
+    from services.apps_runner.preview_cookies import cookie_spec
+    from services.render import render_driver
+
+    clock = [1000.0]
+    monkeypatch.setattr(render_driver, "_now", lambda: clock[0])
+
+    class _Busy(_Page):
+        def __init__(self) -> None:
+            super().__init__(["absent"])
+            self.shot_timeouts: list[int] = []
+
+        async def wait_for_load_state(self, state, timeout) -> None:
+            self.steps.append(state)
+            self.idle_timeouts.append(timeout)
+            clock[0] += timeout / 1000
+            raise TimeoutError("network never went idle")
+
+        async def wait_for_timeout(self, ms) -> None:
+            clock[0] += ms / 1000
+
+        async def screenshot(self, **kwargs) -> bytes:
+            self.shot_timeouts.append(kwargs["timeout"])
+            return b"png"
+
+    page = _Busy()
+    target = {"label": "desktop", "width": 1024, "height": 768, "url": f"https://{APP_HOST}/"}
+    spec = {"cookies": [cookie_spec(TOKEN, APP_HOST)], "wait_ms": 15000, "ready_marker": True}
+    result = asyncio.run(render_driver.render_one(_Browser(page), target, spec, clock[0] + 40))
+
+    assert page.steps[-1] == "networkidle"
+    assert result["png_b64"]
+    assert page.shot_timeouts and page.shot_timeouts[0] >= 5000
+
+
+def test_an_unmarked_app_close_to_its_deadline_still_gets_the_short_network_wait():
+    page = _Page(["absent"])
+
+    _shoot(page, deadline_s=8, ready_marker=True)
+
+    assert page.steps == ["marker", "networkidle"]
+    assert page.idle_timeouts[0] >= 3000

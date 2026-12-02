@@ -418,5 +418,137 @@
     }
   },
   "truncated-text-can-be-read": {},
-  "field-errors-at-the-field": {}
+  "field-errors-at-the-field": {},
+  "settings-overview-outcomes": {
+    "features/admin-user-detail/sections.tsx": {
+      "count": 1,
+      "sections": {
+        "effective-access": {
+          "kind": "not-settings",
+          "reason": "Effective access is computed from the person's groups and grants; nothing is saved in this section."
+        }
+      }
+    },
+    "features/agent-builder/useAboutPage.tsx": {
+      "count": 1,
+      "sections": {
+        "instructions": {
+          "kind": "not-settings",
+          "reason": "The agent's About page is a read page for the people who use the agent, not a management or settings page; its instructions are edited in the builder."
+        }
+      }
+    },
+    "features/artifact-detail/useArtifactDetailPage.tsx": {
+      "count": 6,
+      "sections": {
+        "pd-space": {
+          "kind": "debt",
+          "reason": "Whether the artifact is a space and which spaces hold it; the parent spaces load inside the section, so the summary needs that query lifted to the page."
+        },
+        "pd-pages": {
+          "kind": "not-settings",
+          "reason": "The artifact's pages: a list of related records, not a saved value."
+        },
+        "NEARBY_SECTION": {
+          "kind": "not-settings",
+          "reason": "Other artifacts on a similar topic: a list of related records, not a saved value."
+        },
+        "pd-links": {
+          "kind": "not-settings",
+          "reason": "The reader, review, presentation and raw addresses, derived from the artifact's link; nothing is saved here."
+        },
+        "pd-comment-settings": {
+          "kind": "debt",
+          "reason": "Four collaboration rules are saved here; a one-line summary of them needs product wording."
+        },
+        "pd-transfer": {
+          "kind": "not-settings",
+          "reason": "An admin action that hands the artifact to another owner; it holds no saved value."
+        }
+      }
+    },
+    "features/data-app-detail/sections.tsx": {
+      "count": 3,
+      "sections": {
+        "code": {
+          "kind": "not-settings",
+          "reason": "The app's files opened as an editor (D92); a code browser, not a setting."
+        },
+        "alerts": {
+          "kind": "debt",
+          "reason": "Slack channels and webhooks load inside the section from the alerts endpoint; the summary needs that query lifted into the page's section summaries."
+        },
+        "app-menu": {
+          "kind": "debt",
+          "reason": "Whether the app shows in the left menu loads inside the section (AppMenuSettings); the summary needs that query lifted into the page's section summaries."
+        }
+      }
+    },
+    "features/me-profile/sections.tsx": {
+      "count": 3,
+      "sections": {
+        "policy": {
+          "kind": "not-settings",
+          "reason": "A computed readout of the rows the person sees in each table; the person saves nothing here."
+        },
+        "troubleshooting": {
+          "kind": "not-settings",
+          "reason": "Diagnostics, or the account details to give an admin; the person saves nothing here."
+        }
+      }
+    },
+    "features/my-connections/toolCard.tsx": {
+      "count": 1,
+      "sections": {
+        "not-offered": {
+          "kind": "not-settings",
+          "reason": "A list of connections not offered to anyone yet: related records, not a saved value."
+        }
+      }
+    },
+    "features/setup/sections.tsx": {
+      "count": 3,
+      "sections": {
+        "setup-script": {
+          "kind": "not-settings",
+          "reason": "Install instructions for the setup script; nothing is saved here."
+        },
+        "run-manually": {
+          "kind": "not-settings",
+          "reason": "Instructions to run the setup by hand; nothing is saved here."
+        },
+        "manual-install": {
+          "kind": "not-settings",
+          "reason": "Manual install instructions; nothing is saved here."
+        }
+      }
+    },
+    "features/workflows/ApprovalDecision.tsx": {
+      "count": 1,
+      "sections": {
+        "approval-origins-*": {
+          "kind": "not-settings",
+          "reason": "Where each field of an approval comes from, inside a decision card; not a settings section."
+        }
+      }
+    },
+    "features/workflows/DiagramTab.tsx": {
+      "count": 1,
+      "sections": {
+        "workflow-steps": {
+          "kind": "not-settings",
+          "reason": "The diagram's steps as a list (D96), a second view of the diagram; not a settings section."
+        }
+      }
+    },
+    "features/admin-ontology/advanced.tsx": {
+      "count": 1,
+      "sections": {
+        "advanced": {
+          "kind": "not-settings",
+          "reason": "An import tool with read-only JSON and leftover previews of the draft; it holds no saved setting."
+        }
+      }
+    }
+  }
 }

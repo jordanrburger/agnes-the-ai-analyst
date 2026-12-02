@@ -1166,18 +1166,12 @@ def test_listed_knowledge_groups_decide_a_team_lesson(store, two_groups, monkeyp
     assert "team_hint_group" not in lessons["Alpha closes on Mondays."]["payload"]
 
 
-@pytest.mark.parametrize("guard_on", [True, False], ids=["guard_on", "guard_off"])
-def test_a_lesson_naming_an_agreed_metric_waits_for_a_person_and_reaches_the_metric_owner(store, monkeypatch, guard_on):
-    from app import switches
+def test_a_lesson_naming_an_agreed_metric_waits_for_a_person_and_reaches_the_metric_owner(store):
     from src.corporate_memory.policy import policy_decision
     from src.grant_scopes import EVERYONE
     from src.repositories import memory_domains_repo, metric_repo, resource_grants_repo, user_groups_repo
 
     signals, proposals, _ = store
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: guard_on if name == "memory_defined_term_guard" else real(name)
-    )
     metric_repo().create(
         id="finance/revenue", name="revenue", display_name="Revenue", category="finance", sql="SELECT 1", grain="day"
     )
@@ -1194,22 +1188,10 @@ def test_a_lesson_naming_an_agreed_metric_waits_for_a_person_and_reaches_the_met
     gaps = [proposals.get(row["id"], reader=reader) for row in proposals.list(target_kind="source_gap", reader=reader)]
     config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide"]}
     verified = {**lesson, "status": "verified", "support_distinct_users": 5}
-    if guard_on:
-        assert lesson["payload"]["defined_terms"] == ["Revenue"]
-        assert lesson["payload"]["domain_ids"] == ["md_finance"]
-        assert policy_decision(verified, config) == "review"
-        assert [gap["payload"]["metric_id"] for gap in gaps] == ["finance/revenue"]
-    else:
-        assert "defined_terms" not in lesson["payload"]
-        assert lesson["payload"]["domain_ids"] == ["md_all", "md_finance"]
-        assert gaps == []
-
-
-def _guard_on(monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_defined_term_guard" or real(name))
+    assert lesson["payload"]["defined_terms"] == ["Revenue"]
+    assert lesson["payload"]["domain_ids"] == ["md_finance"]
+    assert policy_decision(verified, config) == "review"
+    assert [gap["payload"]["metric_id"] for gap in gaps] == ["finance/revenue"]
 
 
 def _revenue_definition(monkeypatch) -> None:
@@ -1219,7 +1201,6 @@ def _revenue_definition(monkeypatch) -> None:
     memory_domains_repo().ensure_seed(domain_id="md_all", slug="all", name="All")
     everyone = user_groups_repo().ensure("Everyone")
     resource_grants_repo().ensure_grant(everyone["id"], "memory_domain", "md_all", scope=EVERYONE)
-    _guard_on(monkeypatch)
     metric_repo().create(
         id="finance/revenue", name="revenue", display_name="Revenue", category="finance", sql="SELECT 1", grain="day"
     )
@@ -1321,7 +1302,6 @@ def test_a_lesson_naming_a_definition_brings_its_hold_to_the_open_proposal_it_jo
     _run(Scripted({**_create(statement), "domain_ids": ["md_all", "md_finance"]}))
     assert "defined_terms" not in _lessons(proposals)[statement]["payload"]
 
-    _guard_on(monkeypatch)
     metric_repo().create(
         id="finance/revenue", name="revenue", display_name="Revenue", category="finance", sql="SELECT 1", grain="day"
     )
@@ -1347,7 +1327,6 @@ def test_every_lesson_waits_for_a_person_when_definitions_cannot_be_read(store, 
     from src.corporate_memory.source_gaps import DEFINITIONS_UNREADABLE
 
     signals, proposals, _ = store
-    _guard_on(monkeypatch)
 
     def unreadable():
         raise RuntimeError("definitions unavailable")

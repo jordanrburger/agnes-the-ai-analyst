@@ -132,12 +132,6 @@ def belongs_to_semantic_layer(signal: Mapping, coverage: SemanticCoverage) -> bo
     return any(variants & coverage.names for variants in named)
 
 
-def defined_term_guard_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("memory_defined_term_guard"))
-
-
 @dataclass(frozen=True, order=True)
 class AgreedTerm:
     kind: str
@@ -208,8 +202,6 @@ def read_defined_term_index() -> dict[str, frozenset[AgreedTerm]] | None:
 
 
 def load_defined_terms() -> frozenset[str] | None:
-    if not defined_term_guard_on():
-        return frozenset()
     index = read_defined_term_index()
     return None if index is None else frozenset(index)
 
