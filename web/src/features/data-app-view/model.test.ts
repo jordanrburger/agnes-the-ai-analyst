@@ -238,8 +238,12 @@ describe('location params', () => {
 
   it('tells "the app said nothing" (null) from "the app has no parameters here" ({})', () => {
     expect(locationFromFrame({ type: 'agnes:location', tab: 'closing' })?.params).toBeNull()
-    expect(locationFromFrame({ type: 'agnes:location', tab: 'closing', params: ['x'] })?.params).toBeNull()
-    expect(locationFromFrame({ type: 'agnes:location', tab: 'closing', params: {} })?.params).toEqual({})
+    expect(
+      locationFromFrame({ type: 'agnes:location', tab: 'closing', params: ['x'] })?.params,
+    ).toBeNull()
+    expect(
+      locationFromFrame({ type: 'agnes:location', tab: 'closing', params: {} })?.params,
+    ).toEqual({})
   })
 
   it('keeps at most five parameters', () => {
@@ -267,7 +271,13 @@ describe('address round-trip', () => {
     // …Agnes writes it next to its own keys, replacing the parameters of the step before…
     const before = { tab: 'closing', chat: 'c1', flag: 'f1', lens: 'checks', focus: 'ACME' }
     const address = { ...agnesSearch(before), tab: 'closing', ...reported.params }
-    expect(address).toEqual({ tab: 'closing', chat: 'c1', flag: 'f1', lens: 'reconcile', entity: 'ACME' })
+    expect(address).toEqual({
+      tab: 'closing',
+      chat: 'c1',
+      flag: 'f1',
+      lens: 'reconcile',
+      entity: 'ACME',
+    })
     // …and a reload or a shared link of that address opens the app on the same step.
     const query = new URLSearchParams(address as Record<string, string>).toString()
     const reopened = passParams(Object.fromEntries(new URLSearchParams(query)))

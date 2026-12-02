@@ -135,7 +135,9 @@ export function locationFromFrame(data: unknown): FrameLocation | null {
     period: locationText(message.period),
     company: locationText(message.company),
     params:
-      typeof message.params === 'object' && message.params !== null && !Array.isArray(message.params)
+      typeof message.params === 'object' &&
+      message.params !== null &&
+      !Array.isArray(message.params)
         ? (passParams(message.params as Record<string, unknown>) ?? {})
         : null,
   }

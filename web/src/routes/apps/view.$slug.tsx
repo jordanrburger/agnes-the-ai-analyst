@@ -268,8 +268,7 @@ function DataAppViewRoute() {
       setFrameTabId(tab)
     }
     const declaredPath = activeTabId === null ? undefined : tabPaths.current.get(activeTabId)
-    const path =
-      declaredPath === undefined ? undefined : withPass(declaredPath, urlPassRef.current)
+    const path = declaredPath === undefined ? undefined : withPass(declaredPath, urlPassRef.current)
     const frame = canvasWindow()
     const origin = frameTargetOrigin.current
     if (
