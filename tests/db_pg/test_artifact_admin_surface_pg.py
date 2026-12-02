@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import re
 import time
 import uuid
@@ -402,6 +401,7 @@ def test_inventory_counts_each_artifact_once_and_shares_only_what_is_live(env, m
         "src.brain_pages.access.brain_sharings", lambda ids: {str(i): {"level": "everyone"} for i in ids}
     )
     monkeypatch.setattr("src.brain_pages.access.readable_brain_ids", lambda subject: frozenset())
+    monkeypatch.setattr("src.brain_pages.sync.enabled", lambda: True)
     importing = new_artifact_id()
     with artifacts_repo().engine.begin() as conn:
         artifacts_repo().create_import_operation(
@@ -445,6 +445,11 @@ def test_inventory_counts_each_artifact_once_and_shares_only_what_is_live(env, m
     assert trashed not in _rows(_inventory(env, sharing="public_link"))
     assert (rows[brain]["sharing"], rows[brain]["everyone"], rows[brain]["title_hidden"]) == ("everyone", True, True)
     assert brain in _rows(_inventory(env, sharing="everyone"))
+    monkeypatch.setattr("src.brain_pages.sync.enabled", lambda: False)
+    switched_off = _rows(_inventory(env))[brain]
+    assert (switched_off["sharing"], switched_off["everyone"], switched_off["groups"]) == ("private", False, False)
+    assert brain not in _rows(_inventory(env, sharing="everyone"))
+    monkeypatch.setattr("src.brain_pages.sync.enabled", lambda: True)
     assert set(_rows(_inventory(env, owner="GONE@test.com"))) == {leaver}
     assert set(_rows(_inventory(env, owner="gone1"))) == {leaver}
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
@@ -551,7 +556,12 @@ def test_inventory_csv_guards_formulas_caps_rows_and_cursors_cannot_be_reused(en
 
     first = _inventory(env, limit=1, sort="title")
     assert first["has_more"] is True
-    for bad in ("not a cursor", first["next_cursor"] + "!!!!"):
+    sealed = first["next_cursor"]
+    title_key = first["data"][0]["title"].casefold()
+    assert title_key not in sealed.casefold()
+    assert title_key.encode() not in base64.urlsafe_b64decode(sealed + "=" * (-len(sealed) % 4)).lower()
+    flipped = sealed[:-6] + ("A" if sealed[-6] != "A" else "B") + sealed[-5:]
+    for bad in ("not a cursor", sealed + "!!!!", flipped):
         tampered = client.get(INVENTORY, params={"cursor": bad, "sort": "title"}, headers=env["session"])
         assert tampered.status_code == 422 and tampered.json()["detail"]["error"] == "invalid_cursor"
     other = client.get(INVENTORY, params={"cursor": first["next_cursor"], "sort": "opens"}, headers=env["session"])
@@ -561,8 +571,8 @@ def test_inventory_csv_guards_formulas_caps_rows_and_cursors_cannot_be_reused(en
     assert policy.status_code == 422 and policy.json()["detail"]["error"] == "cursor_mismatch"
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
     by_activity = _inventory(env, limit=1)
-    decoded = json.loads(base64.urlsafe_b64decode(by_activity["next_cursor"] + "=" * 4))
-    naive = base64.urlsafe_b64encode(json.dumps({**decoded, "k": "2026-01-01"}).encode()).decode().rstrip("=")
+    fingerprint, _key, last_id = artifacts_overview._decode_cursor(by_activity["next_cursor"])
+    naive = artifacts_overview._encode_cursor(fingerprint, "2026-01-01", last_id)
     no_zone = client.get(INVENTORY, params={"cursor": naive}, headers=env["session"])
     assert no_zone.status_code == 422 and no_zone.json()["detail"]["error"] == "invalid_cursor"
     long_title = _create(env, "東" * 500)["id"]

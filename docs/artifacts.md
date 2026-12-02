@@ -3101,7 +3101,9 @@ same rule the reader host applies, and the password flag follows it. A Brain
 page takes its reach from its Brain, through the same batched lookup the
 artifacts list uses: the company Brain is Everyone, a domain Brain is the
 groups its memory domain is granted to (Everyone when granted to everyone),
-a closed page is Private. The summary is the widest level
+a closed page is Private, and every Brain page is Private while Brain Pages is
+off, the same switch check the access gate makes, read per request. The
+summary is the widest level
 (`public_link > everyone > groups > people > private`); restricted to
 artifacts that are not trashed or importing, its counts match the tiles. The
 flags overlap on purpose, so `sharing=everyone` also finds a public artifact
@@ -3123,7 +3125,12 @@ with it, for example when an admin turns a public link off. Filters, order and
 the CSV run over one snapshot; the CSV is the one consistent copy. The cursor
 carries the filters, the title and public-link policy it was issued under (a
 cursor from another policy is `422 cursor_mismatch`) and the last row's sort
-position (its sort value and id, at most 8,192 characters for any valid title),
+position (its sort value and id). It is sealed with Fernet under a key derived
+from the instance session secret for this purpose alone, so no title or owner
+appears in a URL or an access log, a changed cursor is `422 invalid_cursor`,
+and replicas, which share the secret, accept each other's cursors. The longest
+valid title gives a cursor of about 6,250 characters; the route accepts up to
+8,192, which stays inside the 16 KB request head the server reads,
 so the next page is the rows after that position in whatever snapshot answers
 it, on any API replica, even after the list was read again; a row whose sort
 value changed between pages can move or be skipped. Titles are masked

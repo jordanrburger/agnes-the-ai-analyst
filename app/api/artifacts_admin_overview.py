@@ -427,8 +427,8 @@ def artifacts_inventory(
     Every admin sees every title, from the web, the CLI or an agent token,
     except a Brain page they cannot read, which stays "Hidden artifact". Built
     once per window from Postgres and reused for
-    ``artifacts.admin_overview.cache_seconds``. The cursor carries the last
-    row's sort position, so the next page continues after it on any process,
+    ``artifacts.admin_overview.cache_seconds``. The cursor is sealed and
+    carries the last row's sort position, so the next page continues after it on any process,
     even when the list was read again in between; a row whose sort value
     changed between pages can move, and the CSV is the one consistent copy.
     ``422 invalid_cursor`` or ``cursor_mismatch`` for a cursor of another

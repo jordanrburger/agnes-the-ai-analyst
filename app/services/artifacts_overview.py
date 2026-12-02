@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import binascii
 import csv
 import hashlib
 import io
@@ -111,7 +110,7 @@ INVENTORY_CSV_COLUMNS: tuple[str, ...] = (
     "window_days",
     "as_of",
 )
-_CURSOR_TEXT = re.compile(r"[A-Za-z0-9_-]+")
+_CURSOR_TEXT = re.compile(r"[A-Za-z0-9_-]+={0,2}")
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 _generation = 0
@@ -691,12 +690,7 @@ class InventoryFilters:
             if name not in ("window", "sort", "direction") and value is not None and value != ""
         )
 
-    def fingerprint(self, titles_for_all: bool, hidden_brain: frozenset[str], external_denied: bool) -> str:
-        policy = {
-            "titles_for_all": titles_for_all,
-            "hidden_brain": hashlib.sha256("\n".join(sorted(hidden_brain)).encode()).hexdigest(),
-            "external_denied": external_denied,
-        }
+    def fingerprint(self, policy: dict[str, Any]) -> str:
         body = json.dumps({**asdict(self), **policy}, sort_keys=True, default=list)
         return hashlib.sha256(body.encode()).hexdigest()[:24]
 
@@ -785,6 +779,12 @@ def _fold(text: str | None) -> str:
     return fold(text)
 
 
+def _brain_on() -> bool:
+    from src.brain_pages.sync import enabled
+
+    return bool(enabled())
+
+
 def _external_denied() -> bool:
     from app.instance_config import artifacts_config
 
@@ -805,19 +805,39 @@ class _Policy:
     all_titles: bool
     hidden_brain: frozenset[str]
     external_denied: bool
+    brain_on: bool
+
+    def _blocked(self, row: dict[str, Any]) -> bool:
+        return row["origin"] == "brain" and not self.brain_on
 
     def public_link(self, row: dict[str, Any]) -> bool:
-        return bool(row["link_live"]) and not self.external_denied
+        return bool(row["link_live"]) and not self.external_denied and not self._blocked(row)
+
+    def flags(self, row: dict[str, Any]) -> dict[str, bool]:
+        blocked = self._blocked(row)
+        return {
+            "public_link": self.public_link(row),
+            "everyone": bool(row["everyone"]) and not blocked,
+            "groups": bool(row["groups"]) and not blocked,
+            "people": bool(row["people"]) and not blocked,
+        }
 
     def sharing(self, row: dict[str, Any]) -> str:
-        return _sharing_level(row, self.public_link(row))
+        flags = self.flags(row)
+        return _sharing_level(flags, flags["public_link"])
 
     def reaches(self, row: dict[str, Any], level: str) -> bool:
         if level == "private":
             return self.sharing(row) == "private"
-        if level == "public_link":
-            return self.public_link(row)
-        return bool(row[level])
+        return self.flags(row)[level]
+
+    def fingerprint_fields(self) -> dict[str, Any]:
+        return {
+            "titles_for_all": self.all_titles,
+            "hidden_brain": hashlib.sha256("\n".join(sorted(self.hidden_brain)).encode()).hexdigest(),
+            "external_denied": self.external_denied,
+            "brain_on": self.brain_on,
+        }
 
     def hidden(self, row: dict[str, Any]) -> bool:
         return not self.all_titles or row["artifact_id"] in self.hidden_brain
@@ -929,6 +949,7 @@ def _inventory_view(actor: Any, f: InventoryFilters) -> InventoryView:
         all_titles,
         _hidden_brain_ids(actor, snapshot["rows"]) if all_titles else frozenset(),
         _external_denied(),
+        _brain_on(),
     )
     as_of = datetime.fromisoformat(snapshot["as_of"])
     rows = [row for row in snapshot["rows"] if _matches(row, f, as_of, titles)]
@@ -958,11 +979,20 @@ def _key_value(sort: str, raw: Any) -> Any:
     raise ValueError("cursor key does not fit the sort")
 
 
+def _cursor_seal() -> Any:
+    from cryptography.fernet import Fernet
+
+    from app.secrets import get_session_secret
+
+    material = hashlib.sha256(f"{get_session_secret()}\x00artifact-inventory-cursor".encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(material))
+
+
 def _encode_cursor(fingerprint: str, key: Any, artifact_id: str) -> str:
     raw = json.dumps(
         {"f": fingerprint, "k": _key_text(key), "i": artifact_id}, separators=(",", ":"), ensure_ascii=False
     )
-    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+    return str(_cursor_seal().encrypt(raw.encode()).decode())
 
 
 def _invalid_cursor() -> InventoryRequestError:
@@ -972,10 +1002,12 @@ def _invalid_cursor() -> InventoryRequestError:
 def _decode_cursor(cursor: str) -> tuple[str, Any, str]:
     if not _CURSOR_TEXT.fullmatch(cursor):
         raise _invalid_cursor()
+    from cryptography.fernet import InvalidToken
+
     try:
-        raw = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode())
+        raw = json.loads(_cursor_seal().decrypt(cursor.encode()).decode())
         fingerprint, key, artifact_id = raw["f"], raw["k"], raw["i"]
-    except (binascii.Error, UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+    except (InvalidToken, UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
         raise _invalid_cursor() from exc
     if not isinstance(fingerprint, str) or not isinstance(artifact_id, str):
         raise _invalid_cursor()
@@ -983,12 +1015,12 @@ def _decode_cursor(cursor: str) -> tuple[str, Any, str]:
 
 
 def _shown(view: InventoryView, row: dict[str, Any]) -> dict[str, Any]:
-    public_link = view.titles.public_link(row)
+    flags = view.titles.flags(row)
     return {
         **row,
+        **flags,
         "sharing": view.titles.sharing(row),
-        "public_link": public_link,
-        "public_link_password": public_link and bool(row["password"]),
+        "public_link_password": flags["public_link"] and bool(row["password"]),
         "title": view.titles.title(row),
         "title_hidden": view.titles.hidden(row),
         "opens_recorded": bool(row["readership_enabled"] or view.open_counts_on),
@@ -1033,7 +1065,7 @@ def _public_row(row: dict[str, Any]) -> dict[str, Any]:
 
 def inventory_page(actor: Any, f: InventoryFilters, limit: int, cursor: str | None) -> dict[str, Any]:
     view = _inventory_view(actor, f)
-    fingerprint = f.fingerprint(view.titles.all_titles, view.titles.hidden_brain, view.titles.external_denied)
+    fingerprint = f.fingerprint(view.titles.fingerprint_fields())
     keyed = view.keyed
     if cursor:
         cursor_fingerprint, raw_key, cursor_id = _decode_cursor(cursor)
