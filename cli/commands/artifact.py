@@ -2903,8 +2903,7 @@ def settings(
     status: str | None = typer.Option(
         None,
         "--status",
-        help="draft | final (Final editing follows the instance lifecycle policy; comments stay open). Only on an "
-        "instance that uses Draft/Final (409 artifact_status_disabled otherwise), like --expires and the reminders.",
+        help="Draft or final. Only on an instance that uses Draft/Final.",
     ),
     visibility: str | None = typer.Option(None, "--visibility", help="instance | public (owner only)"),
     audience: str | None = typer.Option(
