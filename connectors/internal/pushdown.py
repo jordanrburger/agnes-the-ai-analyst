@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import sqlglot
 from sqlglot import exp
 
-from src.sql_ident import quote_ident
+from src.sql_ident import quote_ident, quote_literal
 
 _SLACK = timedelta(days=2)
 _MAX_IN_VALUES = 1000
@@ -42,11 +42,10 @@ _UNIT_ALIASES = {
     "yr": "year",
 }
 _INTERVAL_TEXT_RE = re.compile(r"^\s*([+-]?\d+)\s*([A-Za-z]+)?\s*$")
-_NOW_FUNCTIONS = frozenset({"now", "get_current_timestamp", "transaction_timestamp", "current_localtimestamp"})
-_TODAY_FUNCTIONS = frozenset({"today"})
-_COMPARISONS: dict[type[exp.Expression], str] = {exp.EQ: "=", exp.GT: ">", exp.GTE: ">=", exp.LT: "<", exp.LTE: "<="}
+_NOW_FUNCTIONS = frozenset({"now", "get_current_timestamp", "transaction_timestamp"})
+_COMPARISONS: dict[type[exp.Expr], str] = {exp.EQ: "=", exp.GT: ">", exp.GTE: ">=", exp.LT: "<", exp.LTE: "<="}
 _PLAIN_JOIN_KINDS = frozenset({"INNER", "OUTER", "CROSS"})
-_FLIPPED = {"=": "=", ">": "<", ">=": "<=", "<": ">", "<=": ">="}
+_FLIPPED = {">": "<", ">=": "<=", "<": ">", "<=": ">="}
 
 
 @dataclass(frozen=True)
@@ -69,12 +68,15 @@ class _NotPushable(Exception):
     pass
 
 
+_UNPUSHABLE = (_NotPushable, OverflowError, ValueError, RecursionError)
+
+
 def pushable_filters(sql: str, table_ids: Iterable[str], stripped_sql: str) -> dict[str, tuple[Pushed, ...]]:
     try:
         tree = sqlglot.parse_one(sql, read="duckdb")
     except (sqlglot.errors.SqlglotError, ValueError, RecursionError):
         return {}
-    if tree is None or tree.find(exp.TableSample) is not None:
+    if tree.find(exp.TableSample) is not None:
         return {}
     cte_names = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
     tables = list(tree.find_all(exp.Table))
@@ -90,10 +92,7 @@ def pushable_filters(sql: str, table_ids: Iterable[str], stripped_sql: str) -> d
         qualified_columns = sum(1 for column in columns if column.table.lower() == name)
         if _word_occurrences(stripped_sql, name) != 1 + qualified_columns:
             continue
-        try:
-            pushed = _filters_on(named[0])
-        except (_NotPushable, OverflowError, ValueError):
-            continue
+        pushed = _filters_on(named[0])
         if pushed:
             found[table_id] = pushed
     return found
@@ -104,7 +103,7 @@ def _word_occurrences(text: str, word: str) -> int:
 
 
 def _filters_on(table: exp.Table) -> tuple[Pushed, ...]:
-    if set(key for key, value in table.args.items() if value) - {"this", "alias"}:
+    if any(value for key, value in table.args.items() if key not in ("this", "alias")):
         return ()
     alias = table.args.get("alias")
     if alias is not None and alias.args.get("columns"):
@@ -124,27 +123,28 @@ def _filters_on(table: exp.Table) -> tuple[Pushed, ...]:
     pushed = []
     for conjunct in _conjuncts(where.this):
         try:
-            item = _pushed_conjunct(conjunct, owner, sole, output_names)
-        except (_NotPushable, OverflowError, ValueError):
+            pushed.append(_pushed_conjunct(conjunct, owner, sole, output_names))
+        except _UNPUSHABLE:
             continue
-        if item is not None:
-            pushed.append(item)
-    return tuple(pushed)
+    return tuple(dict.fromkeys(pushed))
 
 
 def _plain_join(join: exp.Join) -> bool:
     return not join.args.get("method") and (join.args.get("kind") or "INNER").upper() in _PLAIN_JOIN_KINDS
 
 
-def _conjuncts(node: exp.Expression) -> list[exp.Expression]:
-    while isinstance(node, exp.Paren):
-        node = node.this
-    if isinstance(node, exp.And):
-        return _conjuncts(node.this) + _conjuncts(node.expression)
-    return [node]
+def _conjuncts(node: exp.Expr) -> list[exp.Expr]:
+    pending, found = [node], []
+    while pending:
+        node = pending.pop().unnest()
+        if isinstance(node, exp.And):
+            pending += [node.expression, node.this]
+        else:
+            found.append(node)
+    return found
 
 
-def _owned_column(node: exp.Expression, owner: str, sole: bool, output_names: set[str]) -> str | None:
+def _owned_column(node: exp.Expr, owner: str, sole: bool, output_names: set[str]) -> str | None:
     if not isinstance(node, exp.Column) or node.args.get("db") or node.args.get("catalog"):
         return None
     if not isinstance(node.this, exp.Identifier):
@@ -156,36 +156,37 @@ def _owned_column(node: exp.Expression, owner: str, sole: bool, output_names: se
     return name if sole and name not in output_names else None
 
 
-def _pushed_conjunct(node: exp.Expression, owner: str, sole: bool, output_names: set[str]) -> Pushed | None:
+def _pushed_conjunct(node: exp.Expr, owner: str, sole: bool, output_names: set[str]) -> Pushed:
     if isinstance(node, exp.Between):
         column = _owned_column(node.this, owner, sole, output_names)
-        if column is None:
-            return None
+        if column is None or node.args.get("symmetric"):
+            raise _NotPushable
         low, _ = _time_range(node.args["low"])
         _, high = _time_range(node.args["high"])
         return TimeBound(column, low - _SLACK, high + _SLACK)
     if isinstance(node, exp.In):
         column = _owned_column(node.this, owner, sole, output_names)
         if column is None or node.args.get("query") or node.args.get("unnest") or node.args.get("field"):
-            return None
+            raise _NotPushable
         values = node.expressions
         if not values or len(values) > _MAX_IN_VALUES:
-            return None
+            raise _NotPushable
         return TextIn(column, tuple(_text_value(value) for value in values))
     operator = _COMPARISONS.get(type(node))
     if operator is None:
-        return None
+        raise _NotPushable
     column = _owned_column(node.this, owner, sole, output_names)
     other = node.expression
     if column is None:
         column = _owned_column(node.expression, owner, sole, output_names)
         other = node.this
-        operator = _FLIPPED[operator]
+        operator = _FLIPPED.get(operator, operator)
     if column is None:
-        return None
+        raise _NotPushable
     if operator == "=" and isinstance(other, exp.Literal) and other.is_string:
         return TextIn(column, (_text_value(other),))
-    low, high = _widened(_time_range(other))
+    low, high = _time_range(other)
+    low, high = low - _SLACK, high + _SLACK
     if operator == "=":
         return TimeBound(column, low, high)
     if operator in (">", ">="):
@@ -193,11 +194,7 @@ def _pushed_conjunct(node: exp.Expression, owner: str, sole: bool, output_names:
     return TimeBound(column, None, high)
 
 
-def _widened(bounds: tuple[datetime, datetime]) -> tuple[datetime, datetime]:
-    return bounds[0] - _SLACK, bounds[1] + _SLACK
-
-
-def _text_value(node: exp.Expression) -> str:
+def _text_value(node: exp.Expr) -> str:
     if not isinstance(node, exp.Literal) or not node.is_string:
         raise _NotPushable
     value = node.this
@@ -206,18 +203,16 @@ def _text_value(node: exp.Expression) -> str:
     return value
 
 
-def _time_range(node: exp.Expression) -> tuple[datetime, datetime]:
-    while isinstance(node, exp.Paren):
+def _time_range(node: exp.Expr) -> tuple[datetime, datetime]:
+    node = node.unnest()
+    if isinstance(node, exp.Cast) and isinstance(node.this, exp.Literal) and node.this.is_string:
+        if not node.to.is_type(*exp.DataType.TEMPORAL_TYPES):
+            raise _NotPushable
         node = node.this
     if isinstance(node, exp.Literal) and node.is_string:
         moment = _parsed_moment(node.this)
         return moment, moment
-    if isinstance(node, exp.Cast) and isinstance(node.this, exp.Literal) and node.this.is_string:
-        if not node.to.is_type(*exp.DataType.TEMPORAL_TYPES):
-            raise _NotPushable
-        moment = _parsed_moment(node.this.this)
-        return moment, moment
-    if isinstance(node, (exp.CurrentTimestamp, exp.CurrentDate)) or _is_call(node, _NOW_FUNCTIONS | _TODAY_FUNCTIONS):
+    if isinstance(node, (exp.CurrentTimestamp, exp.CurrentDate)) or _is_now_call(node):
         moment = datetime.now(UTC).replace(tzinfo=None)
         return moment, moment
     if isinstance(node, (exp.Add, exp.Sub)):
@@ -229,8 +224,8 @@ def _time_range(node: exp.Expression) -> tuple[datetime, datetime]:
     raise _NotPushable
 
 
-def _is_call(node: exp.Expression, names: frozenset[str]) -> bool:
-    return isinstance(node, exp.Anonymous) and not node.expressions and node.name.lower() in names
+def _is_now_call(node: exp.Expr) -> bool:
+    return isinstance(node, exp.Anonymous) and not node.expressions and node.name.lower() in _NOW_FUNCTIONS
 
 
 def _parsed_moment(text: str) -> datetime:
@@ -240,12 +235,10 @@ def _parsed_moment(text: str) -> datetime:
     return moment
 
 
-def _interval_span(node: exp.Expression) -> tuple[timedelta, timedelta]:
+def _interval_span(node: exp.Expr) -> tuple[timedelta, timedelta]:
     if not isinstance(node, exp.Interval):
         raise _NotPushable
-    amount_node = node.this
-    while isinstance(amount_node, exp.Paren):
-        amount_node = amount_node.this
+    amount_node = node.this.unnest()
     if not isinstance(amount_node, exp.Literal):
         raise _NotPushable
     unit = node.args.get("unit")
@@ -284,7 +277,7 @@ def _condition(item: Pushed, column_types: Mapping[str, str]) -> str | None:
     column_type = column_types.get(item.column)
     column = quote_ident(item.column)
     if isinstance(item, TextIn) and column_type in _TEXT_TYPES:
-        listed = ", ".join("'" + value.replace("'", "''") + "'" for value in item.values)
+        listed = ", ".join(quote_literal(value) for value in item.values)
         return f"{column} IN ({listed})"
     if column_type not in _TIME_TYPES:
         return None
@@ -299,8 +292,8 @@ def _condition(item: Pushed, column_types: Mapping[str, str]) -> str | None:
         bounds.append(f"{column} >= {_timestamp_literal(item.low)}")
     if item.high is not None:
         bounds.append(f"{column} <= {_timestamp_literal(item.high)}")
-    return " AND ".join(bounds) or None
+    return " AND ".join(bounds)
 
 
 def _timestamp_literal(moment: datetime) -> str:
-    return f"TIMESTAMP '{moment.isoformat(sep=' ')}'"
+    return f"TIMESTAMP {quote_literal(moment.isoformat(sep=' '))}"

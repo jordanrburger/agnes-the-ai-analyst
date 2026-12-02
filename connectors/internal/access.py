@@ -1218,7 +1218,12 @@ _DUCKDB_TYPE_BY_PG_OID = {
 _DUCKDB_TYPE_OF_EMPTY_PG_COLUMN = {**_DUCKDB_TYPE_BY_PG_OID, 1009: "VARCHAR[]", 1700: "DOUBLE"}
 
 
-def _materialisation_cap_error(table: InternalTable) -> InternalAccessError:
+def _materialisation_cap_error(table: InternalTable, *, filters_narrow: bool = True) -> InternalAccessError:
+    if not filters_narrow:
+        return InternalAccessError(
+            f"{table.registry_id!r} holds more than {_PG_MATERIALIZE_ROW_CAP} rows readable by this caller, "
+            f"which is too many to query this way"
+        )
     filters = []
     if table.time_column:
         filters.append(
@@ -1229,8 +1234,9 @@ def _materialisation_cap_error(table: InternalTable) -> InternalAccessError:
         filters.append(f"a person filter such as {' = ... or '.join(people)} = ...")
     wanted = " or ".join(filters) or "a filter on its columns"
     return InternalAccessError(
-        f"{table.registry_id!r} holds more than {_PG_MATERIALIZE_ROW_CAP} rows readable by this caller, "
-        f"which is too many to query this way: add {wanted} to the WHERE clause that reads it"
+        f"{table.registry_id!r} holds more than {_PG_MATERIALIZE_ROW_CAP} rows readable by this caller that "
+        f"this query's filter keeps, which is too many to query this way: add or narrow {wanted} "
+        f"in the WHERE clause that reads it"
     )
 
 
@@ -1427,9 +1433,9 @@ def _materialized_internal_duckdb(
             f"AND table_name = '{table.source_table}' "
             "ORDER BY ordinal_position"
         ).fetchall()
-        masks = (column_masks or {}).get(table_id)
+        masks = (column_masks or {}).get(table_id) or {}
         columns = _visible_columns(table, [name for name, _ in described])
-        filterable = {name: kind for name, kind in described if name in columns and name not in (masks or {})}
+        filterable = {name: kind for name, kind in described if name in columns and name not in masks}
         where = narrowed_where(where_clauses[table_id], (pushed or {}).get(table_id, ()), filterable)
         return table, columns, masks, _select_list_with_json_as_text(table.source_table, columns, masks), where
 
@@ -1453,18 +1459,18 @@ def _materialized_internal_duckdb(
                 to_copy = []
                 for table_id in refs:
                     table, columns, masks, select_list, where = source_of(pg, table_id)
-                    if not _create_empty_copy_from_pg(pg, conn, table, columns, masks or {}, select_list, where):
+                    if not _create_empty_copy_from_pg(pg, conn, table, columns, masks, select_list, where):
                         to_copy.append(table_id)
         if to_copy:
             _internal_copy_slots.acquire(_seconds_until(give_up_at))
             holds_slot = True
             with engine.connect() as pg:
-                sources = {table_id: source_of(pg, table_id) for table_id in to_copy}
+                sources = [source_of(pg, table_id) for table_id in to_copy]
                 if not empty_copy:
-                    for table, _, _, _, where in sources.values():
+                    for table, _, _, _, where in sources:
                         _bound_pg_statements(pg, give_up_at)
                         _raise_if_over_materialisation_cap(pg, table, where)
-                for table, _, _, select_list, where in sources.values():
+                for table, _, _, select_list, where in sources:
                     _copy_rows_from_pg(
                         pg,
                         conn,
@@ -1541,7 +1547,7 @@ def _materialized_internal_duckdb_from_duckdb(
                     if deadline is not None:
                         deadline.cancel()
                 if len(src_df) > _PG_MATERIALIZE_ROW_CAP:
-                    raise _materialisation_cap_error(table)
+                    raise _materialisation_cap_error(table, filters_narrow=False)
                 if src_df.empty:
                     definitions = ", ".join(f"{quote_ident(name)} {column_type}" for name, column_type in column_types)
                     mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} ({definitions})")
@@ -1679,8 +1685,8 @@ def execute_internal_query(
         else {}
     )
     restricted = not is_admin or any(table_id not in unscoped_tables for table_id in refs) or any(column_masks.values())
+    stripped = _strip_sql_noise(sql)
     if restricted:
-        stripped = _strip_sql_noise(sql)
         # Backend-aware denylist — never opens the system DuckDB on Postgres.
         sensitive = _sensitive_table_reference(stripped, _state_table_denylist())
         if sensitive is not None:
@@ -1723,7 +1729,7 @@ def execute_internal_query(
             column_masks,
             empty_copy=plan_only,
             give_up_at=give_up_at,
-            pushed=pushable_filters(sql, refs, _strip_sql_noise(sql)),
+            pushed=pushable_filters(sql, refs, stripped),
         )
     elif restricted:
         # DuckDB backend, non-admin: allowlist-by-construction. Materialise ONLY

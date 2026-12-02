@@ -409,10 +409,15 @@ def _seed_sessions_by_age():
                 "(session_file, session_id, username, user_id, processor_version, started_at) "
                 "VALUES (:f, :s, :u, :uid, 1, now() - make_interval(days => :age))"
             ),
-            [{"f": f"{uid}/{sid}.jsonl", "s": sid, "u": name, "uid": uid, "age": age} for sid, name, uid, age in sessions],
+            [
+                {"f": f"{uid}/{sid}.jsonl", "s": sid, "u": name, "uid": uid, "age": age}
+                for sid, name, uid, age in sessions
+            ],
         )
         conn.execute(
-            sa.text("INSERT INTO private_client_sessions (client_session_id, user_id, marked_at) VALUES (:s, :u, now())"),
+            sa.text(
+                "INSERT INTO private_client_sessions (client_session_id, user_id, marked_at) VALUES (:s, :u, now())"
+            ),
             {"s": "s-b-private", "u": "ub"},
         )
 
@@ -452,25 +457,37 @@ def test_filter_lets_a_query_over_the_row_cap_read_only_matching_rows_pg(_env, m
 
 
 @pytest.mark.pg_only
-def test_pushed_filters_leave_the_answer_unchanged_pg(_env, monkeypatch):
-    from connectors.internal import access
-
+def test_pushed_filters_leave_the_answer_unchanged_pg(_env):
     _seed_sessions_by_age()
-    queries = [
+    answers = {
         "SELECT session_id FROM agnes_sessions_everyone "
-        "WHERE username = 'a' OR started_at < now() - INTERVAL 20 DAY ORDER BY 1",
-        "SELECT session_id FROM agnes_sessions_everyone WHERE lower(username) = 'b' ORDER BY 1",
+        "WHERE username = 'a' OR started_at < now() - INTERVAL 20 DAY ORDER BY 1": [
+            ("s-a-new",),
+            ("s-a-old",),
+            ("s-b-old",),
+            ("s-b-old2",),
+        ],
+        "SELECT session_id FROM agnes_sessions_everyone WHERE lower(username) = 'b' ORDER BY 1": [
+            ("s-b-new",),
+            ("s-b-new2",),
+            ("s-b-old",),
+            ("s-b-old2",),
+        ],
         "SELECT e.session_id, s.session_id FROM agnes_sessions_everyone e "
         "LEFT JOIN agnes_sessions s ON s.session_id = e.session_id "
-        "WHERE e.started_at >= now() - INTERVAL 7 DAY ORDER BY 1",
+        "WHERE e.started_at >= now() - INTERVAL 7 DAY ORDER BY 1": [
+            ("s-a-new", "s-a-new"),
+            ("s-b-new", None),
+            ("s-b-new2", None),
+        ],
         "SELECT s.session_id, e.session_id FROM agnes_sessions s "
-        "LEFT JOIN agnes_sessions_everyone e ON e.user_id = s.user_id AND e.username = 'b' ORDER BY 1, 2",
+        "LEFT JOIN agnes_sessions_everyone e ON e.user_id = s.user_id AND e.username = 'b' ORDER BY 1": [
+            ("s-a-new", None),
+            ("s-a-old", None),
+        ],
         "SELECT count(*) FROM agnes_sessions_everyone "
-        "WHERE username IN ('a', 'b') AND started_at BETWEEN now() - INTERVAL 35 DAY AND now()",
+        "WHERE username IN ('a', 'b') AND started_at BETWEEN now() - INTERVAL 35 DAY AND now()": [(5,)],
         "SELECT (SELECT count(*) FROM agnes_sessions_everyone), count(*) FROM agnes_sessions_everyone "
-        "WHERE username = 'b'",
-    ]
-    pushed = [_everyone_query(sql) for sql in queries]
-    monkeypatch.setattr(access, "pushable_filters", lambda *args: {})
-    assert pushed == [_everyone_query(sql) for sql in queries]
-    assert pushed[0] == [("s-a-new",), ("s-a-old",), ("s-b-old",), ("s-b-old2",)]
+        "WHERE username = 'b'": [(6, 4)],
+    }
+    assert {sql: _everyone_query(sql) for sql in answers} == answers
