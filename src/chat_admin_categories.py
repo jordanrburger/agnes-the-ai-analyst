@@ -44,7 +44,14 @@ def _create_user_body_category(body: Any) -> str:
     return "accounts"
 
 
+def _brain_score_question_body_category(body: Any) -> str:
+    if not isinstance(body, dict) or body.get("remove_persona_ids"):
+        return "deletes_and_purges"
+    return "knowledge"
+
+
 BODY_CLASSIFIERS: dict[str, Callable[[Any], str]] = {
+    "PATCH /api/admin/brain-score/questions/{question_id}": _brain_score_question_body_category,
     "POST /api/users": _create_user_body_category,
     "POST /api/jobs": _jobs_body_category,
     "POST /api/admin/server-config": _server_config_body_category,
@@ -105,7 +112,6 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/authoring-suggestions/{sid}/reject": "knowledge",
     "POST /api/admin/bigquery/test-connection": "secrets_and_sign_in",
     "DELETE /api/admin/brain-score/personas/{persona_id}": "deletes_and_purges",
-    "PATCH /api/admin/brain-score/questions/{question_id}": "knowledge",
     "DELETE /api/admin/brain-score/questions/{question_id}": "deletes_and_purges",
     "POST /api/admin/brain-score/runs/{run_id}/cancel": "other_admin",
     "POST /api/admin/brain-score/sets": "knowledge",
