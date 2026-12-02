@@ -13,10 +13,9 @@ logger = logging.getLogger(__name__)
 def chat_user_memory_available() -> bool:
     try:
         from app.instance_config import get_agent_profiles_enabled
-        from app.switches import switch_value
         from src.repositories import use_pg
 
-        return bool(switch_value("chat_user_memory")) and bool(use_pg()) and bool(get_agent_profiles_enabled())
+        return bool(use_pg()) and bool(get_agent_profiles_enabled())
     except Exception:
         logger.exception("chat user memory: availability could not be resolved; treating it as unavailable")
         return False

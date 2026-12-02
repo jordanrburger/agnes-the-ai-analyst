@@ -28,7 +28,6 @@ ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED = frozenset(
         "chat_channels",
         "chat_data_overview",
         "chat_durable_turns",
-        "chat_user_memory",
         "company_decisions",
         "corporate_memory_v2",
         "desktop_app_download",
@@ -623,15 +622,6 @@ class TestChatDataOverviewSwitch:
         from app.switches import get_switch
 
         assert get_switch("chat_data_overview").env_var == ""
-
-
-class TestChatUserMemorySwitch:
-    def test_is_registered_on_by_default_live_and_without_an_env_override(self):
-        from app.switches import get_switch
-
-        sw = get_switch("chat_user_memory")
-        assert sw.config_keys == ("features", "chat_user_memory")
-        assert (sw.default, sw.kind, sw.effect, sw.editable, sw.env_var) == (True, "bool", "live", True, "")
 
 
 class TestRemoteFlagSweepCoverage:

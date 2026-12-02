@@ -1141,6 +1141,9 @@ def test_the_document_tag_says_how_long_its_token_lives(data_client, reader_stat
     match = re.search(r'data-token-ttl="(\d+)"', body)
     assert match is not None
     assert 0 < int(match.group(1)) <= 15 * 60
+    starter, helper = re.findall(r'data-token="([^"]+)"', body)
+    assert starter == helper
+    assert body.index("__agnesDataStart") < body.index("<body>") < body.index('src="/_static/agnes-artifact.js"')
 
 
 def test_a_live_data_document_without_the_reader_menu_still_carries_the_status_bar(

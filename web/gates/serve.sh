@@ -329,7 +329,6 @@ reset_data() {
 features:
   plugins_destination_enabled: true
   issue_reports_enabled: true
-  chat_user_memory: true
   personal_artifact_agent_enabled: true
   telemetry_health: true
   issue_triage: true

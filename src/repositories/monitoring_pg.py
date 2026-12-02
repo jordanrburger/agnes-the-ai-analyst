@@ -257,6 +257,13 @@ class MonitoringPgRepository:
                 }
             elif pin["kind"] == "usage":
                 source = {"kind": "usage", "key": pin["query_name"], "_home_pin_id": pin["id"]}
+            elif pin["kind"] == "app":
+                source = {
+                    "kind": "app",
+                    "app": pin["artifact_id"],
+                    "metric": pin["query_name"],
+                    "_home_pin_id": pin["id"],
+                }
             else:
                 raise ValueError("unsupported_home_pin_kind")
             identifier = "ind_home_" + hashlib.sha256(f"{user_id}:{pin['id']}".encode()).hexdigest()[:32]
