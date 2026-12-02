@@ -67,7 +67,11 @@ export function TriggersBlock({
             }
           />
           {manage ? (
-            <CopyValue label="Address" value={trigger.fire_url} copiedLabel="Copied" />
+            <CopyValue
+              label={`Address of ${trigger.name}`}
+              value={trigger.fire_url}
+              copiedLabel="Copied"
+            />
           ) : null}
         </Fragment>
       ))}

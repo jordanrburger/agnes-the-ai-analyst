@@ -226,7 +226,7 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
     agent = agent_id or row.get("agent_id")
     session = row.get("session_id")
 
-    def builder(section: str | None, tool: str | None = None) -> str | None:
+    def agent_link(section: str | None, tool: str | None = None) -> str | None:
         if not agent:
             return None
         href = f"/agents?open={quote(str(agent), safe='')}"
@@ -242,12 +242,12 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
         return {"kind": "conversation", "label": "Answer it", "href": f"/chat?session={quote(str(session), safe='')}"}
     if status == "needs_attention":
         tool = row.get("attention_tool")
-        href = builder("approvals", str(tool) if tool else None)
+        href = agent_link("approvals", str(tool) if tool else None)
         return {"kind": "section", "label": "Allow the tool it needed", "href": href}
     action = FIX_ACTIONS.get(str(row.get("error_code") or ""))
     if action is not None:
         kind, label, section = action
-        href = builder(section) if kind == "section" else None
+        href = agent_link(section) if kind == "section" else None
         if kind == "retry" and row.get("error_code") in ("wait_exhausted", "tool_budget_stalled") and session:
             return {"kind": "conversation", "label": label, "href": f"/chat?session={quote(str(session), safe='')}"}
         return {"kind": kind, "label": label, "href": href}
@@ -257,7 +257,7 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
             "label": "Open the conversation",
             "href": f"/chat?session={quote(str(session), safe='')}",
         }
-    return {"kind": "agent", "label": "Open the agent", "href": builder(None)}
+    return {"kind": "agent", "label": "Open the agent", "href": agent_link(None)}
 
 
 def cleared_by(row: Mapping[str, Any]) -> str | None:

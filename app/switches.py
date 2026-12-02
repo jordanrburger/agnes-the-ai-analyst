@@ -409,8 +409,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "The Agents page list becomes one flat list: Agnes on top with her own ongoing conversation, then your "
             "agents by recent activity, each with its picture, its name and a mark only when it needs you. Rename "
-            "and delete sit in a row menu, New agent asks for a name, and templates open from there. Off: the "
-            "grouped list with its views, filters and Templates tab. Read on every page load."
+            "and delete sit in a row menu. Off: the grouped list with its views and filters. Read on every "
+            "page load."
         ),
     ),
     Switch(

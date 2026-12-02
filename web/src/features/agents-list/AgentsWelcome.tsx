@@ -1,10 +1,9 @@
 import { AppLink } from '../../patterns'
 import { Button, ButtonInline, Textarea, Label } from '@keboola/design'
-import { useEffect, useId, useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { AgentTemplate } from './api'
-import { writeBuilderBrief } from './builderBrief'
 
 const TEAM = ['analyst', 'watcher', 'digest', 'brief']
 
@@ -34,11 +33,11 @@ export interface AgentsWelcomeProps {
   variant?: 'page' | 'pane'
   templateHref: (template: AgentTemplate) => string
   onAllTemplates: () => void
-  start?: WelcomeStart
+  start: WelcomeStart
 }
 
 export interface WelcomeStart {
-  describe: (brief: string) => void
+  describe?: (brief: string) => void
   blank: () => void
   busy: boolean
 }
@@ -68,20 +67,12 @@ export function AgentsWelcome({
   const Title = variant === 'page' ? 'h1' : 'h2'
 
   const [handedOff, setHandedOff] = useState(false)
-  useEffect(() => {
-    if (handedOff && !start) window.location.assign(blankAgentHref())
-  }, [handedOff, start])
 
   const draft = (e: FormEvent) => {
     e.preventDefault()
-    if (!brief.trim()) return
-    if (start) {
-      setHandedOff(true)
-      start.describe(brief.trim())
-      return
-    }
-    writeBuilderBrief(brief)
+    if (!brief.trim() || !start.describe) return
     setHandedOff(true)
+    start.describe(brief.trim())
   }
 
   return (
@@ -112,49 +103,49 @@ export function AgentsWelcome({
         ))}
       </ul>
 
-      <form className="agents-welcome__ask" onSubmit={draft}>
-        <LeaveGuard dirty={brief.trim() !== '' && !handedOff} />
-        <Label htmlFor={briefId} className="agents-welcome__label">
-          Describe a job
-        </Label>
-        <Textarea
-          id={briefId}
-          aria-describedby={hintId}
-          minRows={2}
-          maxRows={6}
-          value={brief}
-          maxLength={2000}
-          placeholder="What should it do?"
-          onValueChange={setBrief}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              e.currentTarget.form?.requestSubmit()
-            }
-          }}
-        />
-        <div className="agents-welcome__ask-foot">
-          <p id={hintId} className="agents-welcome__hint">
-            For example, “Every Monday, summarise last week’s pipeline changes for the sales leads.”{' '}
-            {start
-              ? 'Your new agent asks what else it needs and names itself after the job.'
-              : `${brand} drafts the instructions and settings for you to review.`}
-          </p>
-          <Button
-            type="submit"
-            variant="primary"
-            disabledReason={
-              start?.busy
-                ? 'Creating the agent…'
-                : brief.trim()
-                  ? undefined
-                  : 'Describe the job first.'
-            }
-          >
-            {start ? 'Create agent' : 'Build it'}
-          </Button>
-        </div>
-      </form>
+      {start.describe ? (
+        <form className="agents-welcome__ask" onSubmit={draft}>
+          <LeaveGuard dirty={brief.trim() !== '' && !handedOff} />
+          <Label htmlFor={briefId} className="agents-welcome__label">
+            Describe a job
+          </Label>
+          <Textarea
+            id={briefId}
+            aria-describedby={hintId}
+            minRows={2}
+            maxRows={6}
+            value={brief}
+            maxLength={2000}
+            placeholder="What should it do?"
+            onValueChange={setBrief}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                e.currentTarget.form?.requestSubmit()
+              }
+            }}
+          />
+          <div className="agents-welcome__ask-foot">
+            <p id={hintId} className="agents-welcome__hint">
+              For example, “Every Monday, summarise last week’s pipeline changes for the sales
+              leads.” Your new agent asks what else it needs and names itself after the job.
+            </p>
+            <Button
+              type="submit"
+              variant="primary"
+              disabledReason={
+                start.busy
+                  ? 'Creating the agent…'
+                  : brief.trim()
+                    ? undefined
+                    : 'Describe the job first.'
+              }
+            >
+              Create agent
+            </Button>
+          </div>
+        </form>
+      ) : null}
 
       <div className="agents-welcome__starters">
         {starters.length > 0 ? (
@@ -190,22 +181,16 @@ export function AgentsWelcome({
           </>
         ) : null}
         <div className="agents-welcome__foot">
-          {start ? (
-            <Button
-              variant="secondary"
-              size="small"
-              onClick={start.blank}
-              disabledReason={start.busy ? 'Creating the agent…' : undefined}
-            >
-              Start blank
-            </Button>
-          ) : (
-            <Button variant="secondary" size="small" asChild>
-              <AppLink href={blankAgentHref()}>Start blank</AppLink>
-            </Button>
-          )}
+          <Button
+            variant="secondary"
+            size="small"
+            onClick={start.blank}
+            disabledReason={start.busy ? 'Creating the agent…' : undefined}
+          >
+            Start blank
+          </Button>
           <span>
-            {start
+            {start.describe
               ? page
                 ? 'It asks what its job is. Agents your team shares with you appear here too.'
                 : 'It asks what its job is.'

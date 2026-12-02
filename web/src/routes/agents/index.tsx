@@ -1280,7 +1280,7 @@ function AgentsRoute() {
               blank: () => createNow.mutate(),
               busy: createNow.isPending,
             }
-          : undefined
+          : { blank: () => setNaming(true), busy: false }
       }
     />
   )

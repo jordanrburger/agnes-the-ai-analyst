@@ -948,40 +948,42 @@ describe('AgentsPage', () => {
   })
 
   it('welcomes someone with no agents across the whole page, Agnes not counted', async () => {
-    mount({
-      'GET /api/v1/agents/index': () =>
-        json({
-          agents: [agent({ id: 'agnes', slug: 'default', name: 'Default', is_default: true })],
-          attention_total: 0,
-          chat_enabled: true,
-          can_chat: true,
-          is_admin: false,
-        }),
-      'GET /api/v1/agent-templates': () =>
-        json({
-          sections: [
-            {
-              key: 'team',
-              templates: [
-                {
-                  id: 't1',
-                  name: 'Revenue digest',
-                  description: 'Weekly revenue summary',
-                  owner_name: 'Dana',
-                  access: 'everyone',
-                  used_count: 0,
-                },
-              ],
-            },
-          ],
-        }),
-    })
+    mount(
+      {
+        'GET /api/v1/agents/index': () =>
+          json({
+            agents: [agent({ id: 'agnes', slug: 'default', name: 'Default', is_default: true })],
+            attention_total: 0,
+            chat_enabled: true,
+            can_chat: true,
+            is_admin: false,
+          }),
+        'GET /api/v1/agent-templates': () =>
+          json({
+            sections: [
+              {
+                key: 'team',
+                templates: [
+                  {
+                    id: 't1',
+                    name: 'Revenue digest',
+                    description: 'Weekly revenue summary',
+                    owner_name: 'Dana',
+                    access: 'everyone',
+                    used_count: 0,
+                  },
+                ],
+              },
+            ],
+          }),
+      },
+      PAGE,
+      false,
+      { plugins_destination: false, agent_chat_setup: true },
+    )
     expect(await screen.findByLabelText('Describe a job')).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
-    expect(await screen.findByRole('link', { name: 'Start blank' })).toHaveAttribute(
-      'href',
-      '/agents',
-    )
+    expect(await screen.findByRole('button', { name: 'Start blank' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Revenue digest/ })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Agents' })).toBeNull()
     expect(screen.queryByText('Pick an agent to start a conversation.')).toBeNull()
@@ -1074,7 +1076,10 @@ describe('AgentsPage list: order, status and empty states', () => {
   })
 
   it('says what each empty pill is for, without blaming filters', async () => {
-    const { unmount } = mount(index([SHARED]), '/agents?view=mine')
+    const { unmount } = mount(index([SHARED]), '/agents?view=mine', false, {
+      plugins_destination: false,
+      agent_chat_setup: true,
+    })
     expect(await screen.findByLabelText('Describe a job')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'New agent' })).toHaveLength(1)
     expect(screen.queryByText('Pick an agent to start a conversation.')).toBeNull()
