@@ -414,7 +414,7 @@ async def follow_idp_email(
     user_id: str, email: str, request: Request, *, provider_type: str, tenant_id: str, subject: str
 ) -> None:
     from app.api.users import stop_user_sessions
-    from src.accounts import feature_on
+    from src.accounts import sso_email_follow_on
     from src.accounts.email_change import (
         EMAIL_CHANGE_KILL_REASON,
         change_account_email,
@@ -425,9 +425,11 @@ async def follow_idp_email(
     from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER
 
     async def switched_off() -> bool:
-        if await run_in_threadpool(feature_on):
+        if await run_in_threadpool(sso_email_follow_on):
             return False
-        logger.info("sso login: user %s keeps its email; account email changes are switched off", user_id)
+        logger.info(
+            "sso login: user %s keeps its email; following the identity provider's email is switched off", user_id
+        )
         return True
 
     async def unlinked() -> bool:

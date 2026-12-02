@@ -111,7 +111,8 @@ CATALOG: dict[str, AuditEvent] = {
         "An SSO sign-in asserted a different email than the account holds and the account kept its email; the "
         "reason says why (email_taken: merge the other account into this one; address_has_references: records "
         "already exist under the asserted address, an admin changes the email with change-email after its dry run; "
-        "privileged_address, not_a_person, invalid_email).",
+        "privileged_address, not_a_person, invalid_email; other_email_sign_in: Google, Microsoft or Keboola sign-in, "
+        "which find the account by email, is offered too, so an admin changes the email with change-email).",
     ),
     "slack.bind": AuditEvent("slack.bind", "auth", "A Slack account was bound to an Agnes user."),
     "teams.bind": AuditEvent("teams.bind", "auth", "A Microsoft Teams account was linked to an Agnes user."),
