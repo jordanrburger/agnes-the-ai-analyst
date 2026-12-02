@@ -12,10 +12,12 @@ see.
 The person is never asked a git question. Branches, commits and the launcher
 are yours; tell them only what the steps below say to tell them.
 
-Before anything else tell the person, in one sentence in their language, that
-you are building it and that they get one
-message when it is ready to open. A one-line status in between is fine; the
-result is written once.
+Before anything else tell the person, in a sentence or two, what you are about
+to build, named the way they named it, and that you will write when it is
+ready to open. Write it the way a colleague would, in the language their
+request is written in (not the language of earlier sessions or of your
+notes about them), and keep that language to the end. A one-line status in
+between is fine; the result is written once.
 
 `/prototype` is a choice for this request only: do not run
 `prototype_mode.py remember`. That records the person's answer to the
