@@ -6,5 +6,5 @@
   lease, preparing, waiting for query slots and Postgres connections, running
   the queries, publishing entries and finishing, under the refresh request's
   correlation id. The same phases reach Prometheus and Datadog as `refresh_*`
-  labels of `agnes_artifact_live_phase_seconds`. Nothing a reader sees
-  changes (TEAG-3327).
+  labels of `agnes_artifact_live_phase_seconds`. Report content does not
+  change; an inline refresh answers after one extra audit write (TEAG-3327).

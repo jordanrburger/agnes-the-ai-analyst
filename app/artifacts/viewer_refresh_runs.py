@@ -297,9 +297,10 @@ def start(ctx: Any, live: Any, request: Any, entered: float | None = None) -> Vi
         _EXECUTING[run.id] = run
         _RUNS[run.id] = run
     watch = _Watch(run, ctx, live, request)
-    timing = _timing(ctx, request, run, entered, executing)
+    timing = None
     context = contextvars.copy_context()
     try:
+        timing = _timing(ctx, request, run, entered, executing)
         threading.Thread(
             target=context.run,
             args=(_execute, run, watch, timing, refresh_timing.clock()),
@@ -338,7 +339,8 @@ def _execute(run: ViewerRun, watch: _Watch, timing: Any = None, spawned: float |
             _run(run, watch)
     finally:
         _release(run)
-        refresh_timing.finish(timing, status=run.status, error_type=refresh_timing.answer_code(run.error))
+        status = "failed" if run.status == "running" else run.status
+        refresh_timing.finish(timing, status=status, error_type=refresh_timing.answer_code(run.error))
 
 
 def _run(run: ViewerRun, watch: _Watch) -> None:
