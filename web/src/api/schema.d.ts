@@ -991,6 +991,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["artifacts_inventory_api_admin_artifacts_inventory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/overview": {
         parameters: {
             query?: never;
@@ -29666,6 +29682,59 @@ export interface components {
             trashed_at?: string | null;
             trashed_by_email?: string | null;
             usage_tracking: boolean;
+        };
+        AdminArtifactInventoryOwner: {
+            email?: string | null;
+            kind: "person" | "service_account";
+            name?: string | null;
+            state: "active" | "deactivated" | "unknown";
+            user_id: string;
+        };
+        AdminArtifactInventoryPage: {
+            as_of: string;
+            data: components["schemas"]["AdminArtifactInventoryRow"][];
+            definitions: {
+                [key: string]: string;
+            };
+            has_more: boolean;
+            next_cursor?: string | null;
+            open_counts_on: boolean;
+            opens_recorded_from?: string | null;
+            titles_shown: boolean;
+            total: number;
+            window_days: number;
+        };
+        AdminArtifactInventoryRow: {
+            artifact_id: string;
+            created_at?: string | null;
+            data_mode: string;
+            everyone: boolean;
+            groups: boolean;
+            guests: boolean;
+            import_state?: string | null;
+            kind: "document" | "sheet" | "space";
+            last_activity_at?: string | null;
+            last_changed_at?: string | null;
+            last_opened_at?: string | null;
+            last_version?: components["schemas"]["AdminArtifactInventoryVersion"] | null;
+            live_data: boolean;
+            opens: number;
+            opens_recorded: boolean;
+            origin: string;
+            original_created_at?: string | null;
+            owner: components["schemas"]["AdminArtifactInventoryOwner"];
+            people: boolean;
+            public_link: boolean;
+            public_link_password: boolean;
+            readers: number;
+            sharing: "private" | "people" | "groups" | "everyone" | "public_link";
+            status: string;
+            title: string;
+            title_hidden: boolean;
+        };
+        AdminArtifactInventoryVersion: {
+            at?: string | null;
+            number: number;
         };
         AdminArtifactReasonBody: {
             reason: string;
@@ -60163,6 +60232,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactsGcResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_inventory_api_admin_artifacts_inventory_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                sharing?: string[] | null;
+                guests?: boolean | null;
+                owner_state?: string[] | null;
+                owner?: string | null;
+                status?: string[] | null;
+                kind?: string[] | null;
+                live_data?: boolean | null;
+                max_opens?: number | null;
+                inactive_days?: number | null;
+                min_age_days?: number | null;
+                window?: number;
+                sort?: string;
+                direction?: string;
+                limit?: number | null;
+                cursor?: string | null;
+                format?: "json" | "csv";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminArtifactInventoryPage"];
+                    "text/csv": unknown;
                 };
             };
             401: {

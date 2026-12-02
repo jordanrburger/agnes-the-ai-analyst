@@ -5313,6 +5313,13 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read one section of the instance-wide artifacts overview (counts, owners, states; no content).",
     ),
+    "artifact.admin.inventory": AuditEvent(
+        "artifact.admin.inventory",
+        "read",
+        "An admin read or downloaded the artifact inventory, the instance-wide list of artifacts with their "
+        "titles, owners, sharing and opens (no content); params carry the format, window, sort, the names of "
+        "the filters used, the search's length, the row counts and whether every title was shown.",
+    ),
     "artifact.public_link.admin_off": AuditEvent(
         "artifact.public_link.admin_off",
         "mutation",

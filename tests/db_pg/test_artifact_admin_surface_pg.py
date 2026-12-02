@@ -286,3 +286,224 @@ def test_admin_retries_failed_previews_of_current_versions(env):
     assert (row["status"], row["attempts"]) == ("queued", 0)
     assert client.post(path, json={"reason": "again"}, headers=env["session"]).json()["requeued"] == 0
     assert [p["requeued"] for p in _audit_params("artifact.preview.admin_retry", "requeued")] in ([0, 1], [1, 0])
+
+
+INVENTORY = "/api/admin/artifacts/inventory"
+
+
+def _sql(statement: str, **params) -> None:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text(statement), params)
+
+
+def _create(env, title: str, markdown: str | None = None, **extra) -> dict:
+    created = env["client"].post(
+        "/api/artifacts",
+        json={"markdown": markdown or f"# {title}\n\nbody", "title": title, **extra},
+        headers=env["owner"],
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+def _inventory(env, headers=None, **params) -> dict:
+    response = env["client"].get(INVENTORY, params={"limit": 200, **params}, headers=headers or env["session"])
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _rows(body: dict) -> dict[str, dict]:
+    return {row["artifact_id"]: row for row in body["data"]}
+
+
+def _csv(env, headers=None, **params) -> list[dict]:
+    import csv
+    import io
+
+    response = env["client"].get(INVENTORY, params={**params, "format": "csv"}, headers=headers or env["session"])
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    text = response.content.decode("utf-8")
+    assert text.startswith("﻿")
+    return list(csv.DictReader(io.StringIO(text[1:])))
+
+
+def test_inventory_counts_each_artifact_once_and_shares_only_what_is_live(env):
+    from app.services.artifacts_overview import reset_cache
+    from src.grant_scopes import EVERYONE, carrier_group_id
+    from src.repositories import resource_grants_repo, user_groups_repo, users_repo
+
+    reset_cache()
+    client, shared = env["client"], env["artifact"]["id"]
+    for name in ("Finance", "Sales"):
+        group = user_groups_repo().create(name=f"{name} {uuid.uuid4().hex[:6]}", created_by="test")
+        _sql(
+            "INSERT INTO artifact_grants (artifact_id, group_id, level) VALUES (:a, :g, 'read')",
+            a=shared,
+            g=group["id"],
+        )
+    for user_id in ("admin1", "other1"):
+        _sql(
+            "INSERT INTO artifact_user_grants (artifact_id, user_id, level) VALUES (:a, :u, 'read')",
+            a=shared,
+            u=user_id,
+        )
+    for minutes, user_id in ((5, "other1"), (40, "other1"), (90, "admin1")):
+        _sql(
+            "INSERT INTO artifact_reads (id, artifact_id, version_number, user_id, named, read_at, window_bucket)"
+            " VALUES (:id, :a, 1, :u, true, now() - make_interval(mins => :m), now() - make_interval(mins => :m))",
+            id=uuid.uuid4().hex,
+            a=shared,
+            u=user_id,
+            m=minutes,
+        )
+    _sql(
+        "INSERT INTO artifact_versions (artifact_id, number, state, title, source_type, html_key, finalized_at)"
+        " SELECT artifact_id, 2, 'live', title, source_type, html_key, now() FROM artifact_versions"
+        " WHERE artifact_id = :a AND number = 1",
+        a=shared,
+    )
+    _sql(
+        "INSERT INTO artifact_versions (artifact_id, number, state, title, source_type, html_key)"
+        " SELECT artifact_id, 3, 'reserved', title, source_type, html_key FROM artifact_versions"
+        " WHERE artifact_id = :a AND number = 1",
+        a=shared,
+    )
+    both = _public(env)["id"]
+    carrier = carrier_group_id()
+    assert carrier
+    resource_grants_repo().create(
+        group_id=carrier, resource_type="artifact", resource_id=both, assigned_by="test", scope=EVERYONE
+    )
+    ended = _create(env, "Ended link", visibility="public")["id"]
+    _sql(
+        "INSERT INTO artifact_access_ends (artifact_id, target_kind, target_id, ends_at, schedule_id)"
+        " VALUES (:a, 'public_link', '', now() - interval '1 hour', :s)",
+        a=ended,
+        s=str(uuid.uuid4()),
+    )
+    _sql(
+        "INSERT INTO artifact_guests (id, artifact_id, email_canonical, display_name, level, expires_at)"
+        " VALUES (:id, :a, 'guest@example.com', 'Guest', 'read', now() - interval '1 day')",
+        id=uuid.uuid4().hex,
+        a=ended,
+    )
+    trashed = _create(env, "Binned")["id"]
+    importing = _create(env, "Coming in")["id"]
+    leaver = _create(env, "Left behind")["id"]
+    _sql("UPDATE artifacts SET status = 'trashed', trashed_at = now() WHERE id = :a", a=trashed)
+    _sql(
+        "UPDATE artifacts SET import_state = 'importing', created_at = now() - interval '40 days' WHERE id = :a",
+        a=importing,
+    )
+    users_repo().create(id="gone1", email="gone@test.com", name="Gone")
+    _sql("UPDATE users SET active = false WHERE id = 'gone1'")
+    _sql("UPDATE artifacts SET owner_user_id = 'gone1' WHERE id = :a", a=leaver)
+    _create(env, "Plain notes", markdown="# Plain notes\n\nZEBRAWORD lives only in the body")
+
+    assert client.get(INVENTORY, headers=env["owner"]).status_code == 403
+    body = _inventory(env)
+    rows = _rows(body)
+    assert body["total"] == len(rows) == 7 and body["has_more"] is False and body["next_cursor"] is None
+    row = rows[shared]
+    assert (row["opens"], row["readers"]) == (3, 2)
+    assert (row["groups"], row["people"], row["sharing"]) == (True, True, "groups")
+    assert row["last_version"]["number"] == 2 and row["last_opened_at"] and row["title"] == MARKER
+    assert (rows[both]["sharing"], rows[both]["everyone"], rows[both]["public_link"]) == ("public_link", True, True)
+    assert both in _rows(_inventory(env, sharing="everyone"))
+    assert (rows[ended]["public_link"], rows[ended]["guests"], rows[ended]["sharing"]) == (False, False, "private")
+    assert rows[trashed]["status"] == "trashed" and rows[importing]["import_state"] == "importing"
+    assert rows[leaver]["owner"]["state"] == "deactivated" and rows[shared]["owner"]["state"] == "active"
+    assert _inventory(env, q="ZEBRAWORD")["total"] == 0
+    assert set(_rows(_inventory(env, min_age_days=30))) == {importing}
+    assert _inventory(env, sharing="")["total"] == 0
+    for direction in ("asc", "desc"):
+        ordered = _inventory(env, sort="last_opened", direction=direction)["data"]
+        assert ordered[0]["artifact_id"] == shared and all(r["last_opened_at"] is None for r in ordered[1:])
+    seen: list[str] = []
+    cursor = None
+    while True:
+        page = _inventory(env, limit=3, **({"cursor": cursor} if cursor else {}))
+        seen.extend(r["artifact_id"] for r in page["data"])
+        cursor = page["next_cursor"]
+        if not page["has_more"]:
+            break
+    assert sorted(seen) == sorted(rows)
+
+
+def test_inventory_shows_every_title_to_an_admin_but_never_content(env, super_admin_on):
+    from app.services.artifacts_overview import reset_cache
+
+    reset_cache()
+    super_admin_on(["root@test.com"])
+    client, artifact_id = env["client"], env["artifact"]["id"]
+    row = _rows(_inventory(env))[artifact_id]
+    assert (row["title"], row["title_hidden"]) == (MARKER, False)
+    content = client.get(f"/api/artifacts/{artifact_id}/content", headers=env["session"])
+    assert content.status_code in (403, 404) and MARKER not in content.text
+
+
+def test_a_narrowed_credential_cannot_probe_hidden_titles_and_caches_stay_per_caller(env):
+    from app.services.artifacts_overview import reset_cache
+
+    artifact_id = env["artifact"]["id"]
+    stack = _admin_pat("stack")
+    for first, second in ((stack, env["session"]), (env["session"], stack)):
+        reset_cache()
+        _inventory(env, headers=first)
+        _inventory(env, headers=second)
+        narrowed = env["client"].get(INVENTORY, params={"limit": 200}, headers=stack)
+        assert narrowed.status_code == 200 and MARKER not in narrowed.text
+        assert narrowed.json()["titles_shown"] is False
+        assert _rows(narrowed.json())[artifact_id]["title_hidden"] is True
+        assert MARKER in env["client"].get(INVENTORY, params={"limit": 200}, headers=env["session"]).text
+    assert _inventory(env, headers=stack, q=MARKER)["total"] == 0
+    assert _inventory(env, headers=stack, q=artifact_id)["total"] == 1
+    assert MARKER not in env["client"].get(INVENTORY, params={"sort": "title"}, headers=stack).text
+    exported = _csv(env, headers=stack)
+    assert MARKER not in str(exported)
+    assert {r["title_hidden"] for r in exported if r["artifact_id"] == artifact_id} == {"true"}
+
+
+def test_inventory_csv_guards_formulas_caps_rows_and_cursors_cannot_be_reused(env, monkeypatch):
+    from app.services import artifacts_overview
+    from app.services.artifacts_overview import reset_cache
+
+    reset_cache()
+    client = env["client"]
+    formula = '=HYPERLINK("http://example.com","x")'
+    injected = _create(env, formula)["id"]
+    public = _public(env)["id"]
+    exported = {r["artifact_id"]: r for r in _csv(env)}
+    assert exported[injected]["title"] == "'" + formula
+    assert exported[injected]["opens_recorded"] in ("true", "false") and exported[injected]["as_of"]
+    paged_csv = client.get(INVENTORY, params={"format": "csv", "limit": 1}, headers=env["session"])
+    assert paged_csv.status_code == 422 and paged_csv.json()["detail"]["error"] == "csv_not_paged"
+    monkeypatch.setattr(artifacts_overview, "INVENTORY_CSV_CAP", 1)
+    capped = client.get(INVENTORY, params={"format": "csv"}, headers=env["session"])
+    assert capped.status_code == 422 and capped.json()["detail"]["error"] == "too_many_rows"
+
+    first = _inventory(env, limit=1, sort="title")
+    assert first["has_more"] is True
+    tampered = client.get(INVENTORY, params={"cursor": "not-a-cursor"}, headers=env["session"])
+    assert tampered.status_code == 422 and tampered.json()["detail"]["error"] == "invalid_cursor"
+    other = client.get(INVENTORY, params={"cursor": first["next_cursor"], "sort": "opens"}, headers=env["session"])
+    assert other.status_code == 422 and other.json()["detail"]["error"] == "cursor_mismatch"
+    before = _rows(_inventory(env))[public]
+    assert before["public_link"] is True
+    off = client.post(
+        f"/api/admin/artifacts/{public}/public-link/off", json={"reason": "leaked"}, headers=env["session"]
+    )
+    assert off.status_code == 200, off.text
+    assert _rows(_inventory(env))[public]["public_link"] is False
+    stale = client.get(
+        INVENTORY, params={"cursor": first["next_cursor"], "sort": "title", "limit": 1}, headers=env["session"]
+    )
+    assert stale.status_code == 409 and stale.json()["detail"]["error"] == "snapshot_changed"
+    logged = _audit_params("artifact.admin.inventory", "titles_shown")
+    assert logged and all("q" not in p and formula not in str(p) and MARKER not in str(p) for p in logged)
+    assert {p["format"] for p in logged} == {"json", "csv"}

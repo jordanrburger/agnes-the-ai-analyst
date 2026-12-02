@@ -10,6 +10,7 @@ from src.repositories import artifact_access_ends_pg as _ends
 from src.repositories.artifact_previews_pg import REQUEUEABLE_SQL
 
 STATEMENT_TIMEOUT_MS = 5000
+INVENTORY_TIMEOUT_MS = 15000
 LIST_LIMIT = 20
 
 _PUBLIC_ENDED = (
@@ -33,6 +34,16 @@ _SHARED = (
     f"WHERE {_ends.user_live('ug.artifact_id', 'ug.user_id')}))"
 )
 _ACTIVE_GUEST = "(g.revoked_at IS NULL AND g.expires_at > CAST(:at AS timestamptz))"
+_GROUPS_ACTIVE = (
+    "(a.id IN (SELECT rg.resource_id FROM resource_grants rg WHERE rg.resource_type = 'artifact' "
+    f"AND rg.scope IS NULL AND {_ends.resource_grant_live('rg')}) "
+    "OR a.id IN (SELECT ag.artifact_id FROM artifact_grants ag "
+    f"WHERE {_ends.group_live('ag.artifact_id', 'ag.group_id')}))"
+)
+_PEOPLE_ACTIVE = (
+    "a.id IN (SELECT ug.artifact_id FROM artifact_user_grants ug "
+    f"WHERE {_ends.user_live('ug.artifact_id', 'ug.user_id')})"
+)
 _LIVE_ARTIFACT = "a.status <> 'trashed' AND a.import_state IS NULL"
 _CURRENT_SNAPSHOT = (
     "a.data_mode = 'shared' AND a.data_identity_user_id IS NOT NULL"
@@ -86,13 +97,57 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if isinstance(value, datetime) else None
 
 
+class InventoryTooLarge(Exception):
+    def __init__(self, artifacts: int, cap: int) -> None:
+        super().__init__(f"{artifacts} artifacts exceed the inventory cap of {cap}")
+        self.artifacts = artifacts
+        self.cap = cap
+
+
+def _inventory_row(row: Any) -> dict[str, Any]:
+    return {
+        "artifact_id": row["id"],
+        "title": row["title"],
+        "content_kind": row["content_kind"],
+        "space": bool(row["space"]),
+        "status": row["status"],
+        "import_state": row["import_state"],
+        "origin": row["origin"],
+        "owner_user_id": row["owner_user_id"],
+        "owner_found": row["owner_found"] is not None,
+        "owner_name": row["owner_name"],
+        "owner_email": row["owner_email"],
+        "owner_kind": row["owner_kind"],
+        "owner_active": row["owner_active"],
+        "public_link": bool(row["public_active"]),
+        "password": bool(row["password"]),
+        "everyone": bool(row["everyone"]),
+        "groups": bool(row["groups_active"]),
+        "people": bool(row["people_active"]),
+        "guests": bool(row["guests"]),
+        "data_mode": row["data_mode"],
+        "readership_enabled": bool(row["readership_enabled"]),
+        "created_at": row["created_at"],
+        "original_created_at": row["original_created_at"],
+        "original_updated_at": row["original_updated_at"],
+        "last_edited_at": row["last_edited_at"],
+        "updated_at": row["updated_at"],
+        "content_edited_at": row["content_edited_at"],
+        "last_version_number": row["last_version_number"],
+        "last_version_at": row["last_version_at"],
+        "opens": _int(row["opens"]),
+        "readers": _int(row["readers"]),
+        "last_opened_at": row["last_opened_at"],
+    }
+
+
 class ArtifactsOverviewPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def _run(self, fn: Any, *args: Any) -> Any:
+    def _run(self, fn: Any, *args: Any, timeout_ms: int = STATEMENT_TIMEOUT_MS) -> Any:
         with self._engine.begin() as conn:
-            conn.execute(sa.text(f"SET LOCAL statement_timeout = {int(STATEMENT_TIMEOUT_MS)}"))
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {int(timeout_ms)}"))
             conn.execute(sa.text("SET LOCAL TRANSACTION READ ONLY"))
             return fn(conn, *args)
 
@@ -120,6 +175,57 @@ class ArtifactsOverviewPgRepository:
 
     def attention(self, stalled_after_s: int) -> dict[str, Any]:
         return self._run(self._attention, stalled_after_s)
+
+    def inventory(self, since: datetime, cap: int) -> dict[str, Any]:
+        return self._run(self._inventory, since, cap, timeout_ms=INVENTORY_TIMEOUT_MS)
+
+    @staticmethod
+    def _inventory(conn: Connection, since: datetime, cap: int) -> dict[str, Any]:
+        at = _captured(conn)
+        artifacts = _int(conn.execute(sa.text("SELECT count(*) FROM artifacts")).scalar_one())
+        if artifacts > cap:
+            raise InventoryTooLarge(artifacts, cap)
+        rows = (
+            conn.execute(
+                sa.text(
+                    "SELECT a.id, a.title, a.content_kind, a.status, a.import_state, a.origin, a.owner_user_id,"
+                    " ou.id AS owner_found, ou.name AS owner_name, ou.email AS owner_email, ou.kind AS owner_kind,"
+                    " ou.active AS owner_active, a.password_hash IS NOT NULL AS password,"
+                    " COALESCE(a.data_mode, 'none') AS data_mode, a.readership_enabled,"
+                    " a.created_at, a.original_created_at, a.original_updated_at, a.last_edited_at, a.updated_at,"
+                    f" {_PUBLIC_ACTIVE} AS public_active, {_EVERYONE_ACTIVE} AS everyone,"
+                    f" {_GROUPS_ACTIVE} AS groups_active, {_PEOPLE_ACTIVE} AS people_active,"
+                    f" a.id IN (SELECT g.artifact_id FROM artifact_guests g WHERE {_ACTIVE_GUEST}) AS guests,"
+                    " EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = a.id) AS space,"
+                    " GREATEST(hv.finalized_at, pg.page_updated_at, a.created_at) AS content_edited_at,"
+                    " lv.number AS last_version_number, lv.finalized_at AS last_version_at,"
+                    " rd.opens, rd.readers, lo.read_at AS last_opened_at"
+                    " FROM artifacts a LEFT JOIN users ou ON ou.id = a.owner_user_id"
+                    " LEFT JOIN artifact_versions hv ON hv.artifact_id = a.id AND hv.number = a.head_version"
+                    " LEFT JOIN (SELECT cp.artifact_id, max(cp.updated_at) AS page_updated_at FROM artifact_pages cp"
+                    " WHERE cp.kind = 'page' AND cp.head_version IS NOT NULL GROUP BY cp.artifact_id) pg"
+                    " ON pg.artifact_id = a.id"
+                    " LEFT JOIN (SELECT r.artifact_id, count(*) AS opens,"
+                    " count(DISTINCT r.user_id) FILTER (WHERE r.named AND r.user_id IS NOT NULL)"
+                    " + count(DISTINCT r.guest_id) AS readers"
+                    " FROM artifact_reads r WHERE r.read_at >= :since GROUP BY r.artifact_id) rd"
+                    " ON rd.artifact_id = a.id"
+                    " LEFT JOIN LATERAL (SELECT v.number, v.finalized_at FROM artifact_versions v"
+                    " WHERE v.artifact_id = a.id AND v.state = 'live' AND v.finalized_at IS NOT NULL"
+                    " ORDER BY v.number DESC LIMIT 1) lv ON TRUE"
+                    " LEFT JOIN LATERAL (SELECT r.read_at FROM artifact_reads r WHERE r.artifact_id = a.id"
+                    " ORDER BY r.read_at DESC LIMIT 1) lo ON TRUE"
+                    " ORDER BY a.id"
+                ),
+                {"since": since, "at": at},
+            )
+            .mappings()
+            .all()
+        )
+        if len(rows) > cap:
+            raise InventoryTooLarge(len(rows), cap)
+        reads_from = conn.execute(sa.text("SELECT min(read_at) FROM artifact_reads")).scalar_one()
+        return {"at": at, "rows": [_inventory_row(row) for row in rows], "reads_from": reads_from}
 
     @staticmethod
     def _usage(conn: Connection, since: datetime, weeks_since: datetime) -> dict[str, Any]:
