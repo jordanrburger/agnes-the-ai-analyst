@@ -60,6 +60,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.instance_config import get_memory_config, get_public_url, get_session_analysis_config
+from src.observability.brain_step import Step, brain_step
 from src.corporate_memory.autopilot import improve_at_once
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.agent_runs import TASK_YIELD, UNATTENDED_TRIGGER_KINDS, end_reason
@@ -1055,6 +1056,11 @@ def chat_record_now(thread_id: str) -> tuple[ConversationRecord, datetime | None
     return None
 
 
+def _analyse_step(result: str, record: ConversationRecord, *args: Any, **kwargs: Any) -> Step:
+    return Step(decision=result, subject_ids=[record.thread_id])
+
+
+@brain_step("analyse", _analyse_step)
 def analyse_chat_now(record: ConversationRecord, feedback_seen_at: datetime | None, *, deadline: float) -> str:
     cfg = get_session_analysis_config()
     if cfg is None or "chat" not in cfg["corpora"]:
