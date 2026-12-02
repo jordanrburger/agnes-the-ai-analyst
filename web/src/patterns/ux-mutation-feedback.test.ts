@@ -6,6 +6,7 @@ import {
   SCANNED,
   PRINCIPLE,
   silentMutations,
+  vagueSuccessTexts,
 } from './ux-detectors/mutation-feedback'
 
 const SRC = join(__dirname, '..')
@@ -62,9 +63,9 @@ describe('mutation-feedback: detector', () => {
   })
 
   it('accepts a declared success or a toast in onSuccess', () => {
-    const source = `const a = useMutation({ mutationFn: f, meta: { success: 'Saved.' } })
+    const source = `const a = useMutation({ mutationFn: f, meta: { success: 'Runtime settings saved.' } })
 const b = useMutation({ mutationFn: f, meta: { success: { inPlace: true } } })
-const c = useMutation({ mutationFn: f, onSuccess: () => toast.success('Saved.') })
+const c = useMutation({ mutationFn: f, onSuccess: () => toast.success('Agent saved.') })
 const d = useMutation({ mutationFn: f, onSuccess: () => { close(); flashToast('Done') } })`
     expect(silentMutations(source)).toEqual([])
   })
@@ -77,6 +78,49 @@ const b = useMutation({ mutationFn: f, onSuccess: () => toast('Failed', 'error')
 
   it('flags options it cannot read', () => {
     expect(silentMutations(`const save = useMutation(options)`)).toEqual([1])
+  })
+})
+
+describe('mutation-feedback: success says what was saved', () => {
+  it('flags a bare success message wherever it is shown as one', () => {
+    const source = `const a = useMutation({ mutationFn: f, meta: { success: 'Saved.' } })
+const b = useMutation({ mutationFn: f, meta: { success: (r) => (r.ok ? 'Updated.' : 'Gone.') } })
+toast('Saved', 'success')
+toast.success('Changes saved.')
+flashToast(pending ? 'Sent for review.' : 'Saved.', 'success')
+setMessage({ ok: true, text: draft ? 'Saved.' : 'Model saved.' })
+setMessage({ tone: 'neutral', text: failure ?? 'Changes saved.' })
+const saveConfig = async () => { await put(); return 'Saved.' }
+const savedToastText = (shared) => (shared ? 'Saved. Everyone sees it.' : 'Saved.')
+await save(body, 'Saved')`
+    expect(vagueSuccessTexts(source)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  })
+
+  it('leaves named successes, failures and inline status labels alone', () => {
+    const source = `toast('Runtime settings saved.', 'success')
+toast.error('Saved')
+setMessage({ ok: false, text: 'Saved.' })
+setMessage({ tone: 'warn', text: 'Saved.' })
+const LABELS = { saving: 'Saving…', saved: 'Saved' }
+function savedWord(status) { return status.state === 'saved' ? 'Saved' : 'Saving…' }
+const columns = ['Change', 'By', 'Saved']
+const steps = { save: ['Saving', 'Saved'] }
+const view = <Badge label={stored ? 'Saved' : 'Not set'}>Saved</Badge>`
+    expect(vagueSuccessTexts(source)).toEqual([])
+  })
+
+  it('no success message in routes and features is a bare "Saved"', () => {
+    const offending = SCANNED.flatMap((dir) =>
+      sourceFiles(join(SRC, dir)).flatMap((file) => {
+        const lines = vagueSuccessTexts(readFileSync(file, 'utf8'), file.endsWith('.tsx'))
+        return lines.length > 0
+          ? [
+              `${relative(SRC, file).split('\\').join('/')}: line ${lines.join(', ')} says only that something was saved. Name what was saved ("Runtime settings saved.") — see docs/ux-principles/${PRINCIPLE}.md.`,
+            ]
+          : []
+      }),
+    )
+    expect(offending).toEqual([])
   })
 })
 

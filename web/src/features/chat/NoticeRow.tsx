@@ -19,12 +19,14 @@ export const NoticeRow = ({
   onContinue,
   onRetry,
   pluginCheck = null,
+  onSetupEngine = null,
   inline = false,
 }: {
   notice: Notice
   onContinue: (() => void) | null
   onRetry: (() => void) | null
   pluginCheck?: PluginCheckActions | null
+  onSetupEngine?: (() => void) | null
   inline?: boolean
 }) => {
   if (notice.pluginsCheck && pluginCheck) {
@@ -58,11 +60,15 @@ export const NoticeRow = ({
     )
   const action = notice.action
     ? { label: notice.action.label, run: notice.action.run }
-    : notice.resumable && onContinue
-      ? { label: 'Continue', run: onContinue }
-      : (notice.retry || notice.reask) && onRetry
-        ? { label: notice.resendId ? 'Send again' : 'Ask again', run: onRetry }
+    : notice.cause === 'engine'
+      ? onSetupEngine
+        ? { label: 'Set up chat', run: onSetupEngine }
         : null
+      : notice.resumable && onContinue
+        ? { label: 'Continue', run: onContinue }
+        : (notice.retry || notice.reask) && onRetry
+          ? { label: notice.resendId ? 'Send again' : 'Ask again', run: onRetry }
+          : null
   if (inline)
     return (
       <ChatInlineNotice

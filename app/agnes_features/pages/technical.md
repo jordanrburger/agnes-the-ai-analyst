@@ -276,7 +276,7 @@ Producers call `app/notifications.py::publish_notification(user, payload)`. It p
 
 ### Agent profiles
 
-A named, scoped agent layered over its owner's own stack. Builder page `/agents`, CLI `agnes agent …`, management API under `/api/v1/agents` (`app/api/agents_admin.py`). Authentication differs per operation:
+A named, scoped agent layered over its owner's own stack. Agents page `/agents`, CLI `agnes agent …`, management API under `/api/v1/agents` (`app/api/agents_admin.py`). Authentication differs per operation:
 
 | Operation | Route | Accepted credential | Who |
 |---|---|---|---|

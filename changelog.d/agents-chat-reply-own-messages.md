@@ -1,0 +1,2 @@
+### Added
+- **Reply to your own messages in a chat.** Hovering one of your own message bubbles now shows **Reply** and **⋯** (Reply, Copy) to its left, like an agent's bubbles but without reactions. Replying to your own message shows **Replying to yourself**, and the agent reads your new words as a follow-up to that earlier message, so you can tie a message to the right topic when one conversation covers several things.

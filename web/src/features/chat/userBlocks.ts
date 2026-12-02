@@ -12,6 +12,7 @@ const RUN_LEAD = 'About a scheduled run'
 const DAY_LEAD = "About an item from the person's day"
 const WORKING_COPY_LEAD = "From the workflow's diagram editor"
 const REPLY_LEAD = 'Replying to your earlier message'
+const OWN_REPLY_LEAD = 'Replying to my own earlier message'
 const UPLOAD_LINE =
   /^\[Attached (image|file): (uploads\/[^\]\n]+?) — (?:open it with the Read tool|read it from your working directory) before answering\.\]$/
 
@@ -111,7 +112,7 @@ const splitSelection = (text: string) => {
 }
 
 const splitReply = (text: string) => {
-  const parsed = fenced(text, REPLY_LEAD)
+  const parsed = fenced(text, REPLY_LEAD) ?? fenced(text, OWN_REPLY_LEAD)
   const quoted = parsed?.payload.text
   return parsed && typeof quoted === 'string' ? { quoted, question: parsed.question } : null
 }

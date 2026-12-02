@@ -862,12 +862,12 @@ describe('Agent panel for the owner', () => {
     expect(await screen.findByText('No schedules')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Add schedule' })).toHaveAttribute(
       'href',
-      '/agents/build?open=a2&section=schedules',
+      '/agents?open=a2',
     )
     expect(await screen.findByText('Works with nothing yet')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Attach data or skills' })).toHaveAttribute(
       'href',
-      '/agents/build?open=a2',
+      '/agents?open=a2',
     )
     expect(screen.queryByRole('region', { name: 'Schedules' })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Works with' })).toBeNull()
@@ -889,7 +889,7 @@ describe('Agent panel for the owner', () => {
     )
     expect(await screen.findByRole('link', { name: 'Add one' })).toHaveAttribute(
       'href',
-      '/agents/build?open=a2',
+      '/agents?open=a2',
     )
   })
 })

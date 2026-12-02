@@ -881,12 +881,12 @@ _COHORT: dict[str, tuple[str, str]] = {
         "collaborative_session_questions",
     ),
     "/api/me/artifact-events": ("artifact events", "artifact_events"),
-    "/api/me/personal-agent/settings": ("artifact follow settings", "personal_agent_settings"),
-    "/api/me/personal-agent": ("personal-agent runs", "personal_agent_status"),
-    "/api/me/personal-agent/rules": ("personal-agent rules", "personal_agent_rules"),
-    "/api/me/personal-agent/digests": ("personal-agent digests", "personal_agent_digests"),
-    "/api/me/personal-agent/digests/{digest_id}": ("personal-agent digests", "personal_agent_digests"),
-    "/api/me/personal-agent/missed": ("personal-agent missed", "personal_agent_report_missed"),
+    "/api/me/artifact-updates/settings": ("artifact follow settings", "personal_agent_settings"),
+    "/api/me/artifact-updates": ("artifact updates runs", "personal_agent_status"),
+    "/api/me/artifact-updates/rules": ("artifact updates rules", "personal_agent_rules"),
+    "/api/me/artifact-updates/digests": ("artifact updates digests", "personal_agent_digests"),
+    "/api/me/artifact-updates/digests/{digest_id}": ("artifact updates digests", "personal_agent_digests"),
+    "/api/me/artifact-updates/missed": ("artifact updates missed", "personal_agent_report_missed"),
     "/api/me/knowledge-repository/lease": ("knowledge-repo lease status", "knowledge_repository_lease"),
     "/api/me/knowledge-repository/lease/renew": ("knowledge-repo lease renew", "knowledge_repository_lease"),
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
@@ -2023,20 +2023,20 @@ _EXEMPT: dict[str, str] = {
         "only a running unattended agent session that holds a task may pause it, so it is MCP-only (`task_wait`), "
         "like the other task tools the run itself calls"
     ),
-    "/api/me/personal-agent/rules/{rule_id}": (
+    "/api/me/artifact-updates/rules/{rule_id}": (
         "proposing the removal of a standing rule is refused unless the request carries the person's own open chat "
         "turn with their personal agent, so no CLI call or token can do it; the MCP tool `personal_agent_rule_remove` "
         "is the only way in, behind interactive approval, and it only proposes - the person applies it with "
-        "`agnes personal-agent rules confirm`"
+        "`agnes artifact updates rules confirm`"
     ),
-    "/api/me/personal-agent/rules/{rule_id}/confirmation": (
+    "/api/me/artifact-updates/rules/{rule_id}/confirmation": (
         "confirming a proposed standing rule or removal is the person's own decision and is refused to an agent "
-        "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
+        "session and to any credential that carries one, so it is CLI-reachable (`agnes artifact updates rules "
         "confirm`) and never an MCP tool: a tool an agent can call would let it approve its own proposal"
     ),
-    "/api/me/personal-agent/rules/{rule_id}/rejection": (
+    "/api/me/artifact-updates/rules/{rule_id}/rejection": (
         "rejecting a proposed standing rule or removal is the person's own decision and is refused to an agent "
-        "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
+        "session and to any credential that carries one, so it is CLI-reachable (`agnes artifact updates rules "
         "reject`) and never an MCP tool, on the same reasoning as confirm"
     ),
     "/api/decisions/{decision_id}/supersession": (
@@ -3308,7 +3308,7 @@ _EXEMPT: dict[str, str] = {
     "/api/page-data/memory-review": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/artifacts": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/chat": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
-    "/api/page-data/personal-agent": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
+    "/api/page-data/artifact-updates": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/home": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/refusal": "the refusal page client navigation draws, the same one a document load renders (D52) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/me/home/layout": "caller's own saved Home arrangement, synced across their devices - a web-only preference of the Home page, not data an agent reads or changes",

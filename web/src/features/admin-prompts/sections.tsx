@@ -337,8 +337,8 @@ export function promptSection(
           : prompt.source_mode === 'git'
             ? 'Switched to the editor'
             : rereadNotice
-              ? `Saved. ${rereadNotice}`
-              : 'Saved',
+              ? `Prompt saved. ${rereadNotice}`
+              : 'Prompt saved.',
       )
     },
   }

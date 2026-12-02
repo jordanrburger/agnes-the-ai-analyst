@@ -424,7 +424,7 @@ export function SettingsSheet({
               <ReadersSection api={api} id={id} a={a} ctx={ctx} />
             </div>
             <div id="sheet-pd-chat">
-              <ChatSection api={api} id={id} a={a} ctx={ctx} />
+              <ChatSection api={api} id={id} a={a} ctx={ctx} brand={brand} />
             </div>
           </>
         ),

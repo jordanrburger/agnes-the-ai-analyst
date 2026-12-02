@@ -6086,7 +6086,7 @@
                 "type": "null"
               }
             ],
-            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_browser` switch on and only on the single-computer read.",
+            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_browser` switch on and only on the single-computer read; null when they could not be read this time.",
             "title": "Screens"
           },
           "sleeps_after_minutes": {
@@ -9948,6 +9948,17 @@
             ],
             "title": "Cost Usd"
           },
+          "denied_tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denied Tool"
+          },
           "duration_ms": {
             "anyOf": [
               {
@@ -10572,6 +10583,17 @@
               }
             ],
             "title": "Cost Usd"
+          },
+          "denied_tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denied Tool"
           },
           "duration_ms": {
             "anyOf": [
@@ -32405,6 +32427,17 @@
             "title": "Count",
             "type": "integer"
           },
+          "denied_tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denied Tool"
+          },
           "first_at": {
             "anyOf": [
               {
@@ -36364,6 +36397,10 @@
       },
       "BrainScoreDefinitionListOut": {
         "properties": {
+          "approved_only": {
+            "title": "Approved Only",
+            "type": "boolean"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/BrainScoreDefinitionOut"
@@ -36390,7 +36427,8 @@
         "required": [
           "data",
           "has_more",
-          "next_cursor"
+          "next_cursor",
+          "approved_only"
         ],
         "title": "BrainScoreDefinitionListOut",
         "type": "object"
@@ -36438,6 +36476,15 @@
           },
           "suggested_fix": {
             "title": "Suggested Fix",
+            "type": "string"
+          },
+          "target": {
+            "default": "brain",
+            "enum": [
+              "brain",
+              "set"
+            ],
+            "title": "Target",
             "type": "string"
           }
         },
@@ -36810,7 +36857,7 @@
           "expected_text": {
             "anyOf": [
               {
-                "maxLength": 4000,
+                "maxLength": 16000,
                 "type": "string"
               },
               {
@@ -36821,7 +36868,7 @@
           },
           "per_persona": {
             "additionalProperties": {
-              "maxLength": 4000,
+              "maxLength": 16000,
               "type": "string"
             },
             "maxProperties": 20,
@@ -36878,7 +36925,7 @@
           "expected_text": {
             "anyOf": [
               {
-                "maxLength": 4000,
+                "maxLength": 16000,
                 "type": "string"
               },
               {
@@ -36889,7 +36936,7 @@
           },
           "per_persona": {
             "additionalProperties": {
-              "maxLength": 4000,
+              "maxLength": 16000,
               "type": "string"
             },
             "maxProperties": 20,
@@ -37039,10 +37086,15 @@
           "proposal_id": {
             "title": "Proposal Id",
             "type": "string"
+          },
+          "proposal_url": {
+            "title": "Proposal Url",
+            "type": "string"
           }
         },
         "required": [
-          "proposal_id"
+          "proposal_id",
+          "proposal_url"
         ],
         "title": "BrainScoreReviewOut",
         "type": "object"
@@ -50715,7 +50767,7 @@
                 "type": "null"
               }
             ],
-            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_browser` switch on and only on the single-computer read.",
+            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_browser` switch on and only on the single-computer read; null when they could not be read this time.",
             "title": "Screens"
           },
           "sleeps_after_minutes": {
@@ -87582,6 +87634,24 @@
             "maxLength": 500,
             "title": "Note",
             "type": "string"
+          },
+          "reopen": {
+            "default": false,
+            "description": "The agent's browser closed while it waited: ask the agent to open the page again and ask once more, instead of carrying on.",
+            "title": "Reopen",
+            "type": "boolean"
+          },
+          "requested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `reopen`: the `requested_at` of the hand request being answered; a request replaced meanwhile answers `409 hand_request_replaced`.",
+            "title": "Requested At"
           }
         },
         "title": "HandBackBody",
@@ -87604,6 +87674,12 @@
       },
       "HandRequestOut": {
         "properties": {
+          "on_its_screen": {
+            "default": false,
+            "description": "The owner holds the screen of the agent that asked, so Hand back answers it.",
+            "title": "On Its Screen",
+            "type": "boolean"
+          },
           "reason": {
             "title": "Reason",
             "type": "string"
@@ -109416,6 +109492,12 @@
             ],
             "description": "For a contradiction, the decision request filed for it (origin `memory_conflict`): the open one, else the latest. Settle it with `POST /api/decision-requests/{request_id}/decision` and `memory_conflict_choice`. Null for any other proposal, when none was filed, or when the caller may not see the request."
           },
+          "content_hidden": {
+            "default": false,
+            "description": "True when Brain Score found this proposal answering as a person (`suggested_scope` is `user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the evidence, checks and decision note are left out, a `q` search does not match its wording, and approving, rejecting, editing it or re-running its checks answers `403 content_hidden`. Only an admin who may view as that person reads and decides it.",
+            "title": "Content Hidden",
+            "type": "boolean"
+          },
           "cosigns": {
             "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
             "items": {
@@ -109771,6 +109853,17 @@
             "title": "Subject",
             "type": "string"
           },
+          "suggested_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedScopeOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The narrowest scope the filer suggests for a memory `create`, such as the one person a Brain Score answer was graded as. The approve dialog starts from it instead of `scope`, and approving with it as `scope` applies the item to that person only; a reviewer may widen it. Null when none was suggested."
+          },
           "support_distinct_users": {
             "title": "Support Distinct Users",
             "type": "integer"
@@ -109950,6 +110043,12 @@
             },
             "title": "Conflict Items",
             "type": "array"
+          },
+          "content_hidden": {
+            "default": false,
+            "description": "True when Brain Score found this proposal answering as a person (`suggested_scope` is `user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the evidence, checks and decision note are left out, a `q` search does not match its wording, and approving, rejecting, editing it or re-running its checks answers `403 content_hidden`. Only an admin who may view as that person reads and decides it.",
+            "title": "Content Hidden",
+            "type": "boolean"
           },
           "cosigns": {
             "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
@@ -110271,6 +110370,17 @@
           "subject": {
             "title": "Subject",
             "type": "string"
+          },
+          "suggested_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedScopeOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The narrowest scope the filer suggests for a memory `create`, such as the one person a Brain Score answer was graded as. The approve dialog starts from it instead of `scope`, and approving with it as `scope` applies the item to that person only; a reviewer may widen it. Null when none was suggested."
           },
           "support_distinct_users": {
             "title": "Support Distinct Users",
@@ -144239,6 +144349,17 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "required": [
@@ -145029,6 +145150,17 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "required": [
@@ -145574,6 +145706,17 @@
               }
             ],
             "title": "Cost Usd"
+          },
+          "denied_tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denied Tool"
           },
           "duration_ms": {
             "anyOf": [
@@ -147442,6 +147585,11 @@
       },
       "ScheduleToolOut": {
         "properties": {
+          "implied": {
+            "default": false,
+            "title": "Implied",
+            "type": "boolean"
+          },
           "key": {
             "title": "Key",
             "type": "string"
@@ -170619,6 +170767,32 @@
           "prompt"
         ],
         "title": "SuggestedSchedule",
+        "type": "object"
+      },
+      "SuggestedScopeOut": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's name, or null when the account no longer exists.",
+            "title": "Name"
+          },
+          "scope": {
+            "description": "The suggested Memory Scope, `user:<id>` for one person.",
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "title": "SuggestedScopeOut",
         "type": "object"
       },
       "Suggestion": {
@@ -196501,7 +196675,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.49.9"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -203315,7 +203489,7 @@
     },
     "/api/admin/brain-score/attempts/{attempt_id}/review": {
       "post": {
-        "description": "Send a miss's diagnosis to Brain review as an improvement proposal, without the answer's figures.\n\nThe proposal is held at the persona's own scope for a person to widen, is decided by admins only, and points at\nthe attempt through a reviewer evidence row. A second call returns the same `proposal_id`. `404 no_diagnosis`,\n`403 content_hidden` without the view-as right, `409 review_in_progress` while another call is sending it.\nNeeds a person's own credential.",
+        "description": "Send a miss's diagnosis to Brain review as an improvement proposal, without the answer's figures.\n\nThe proposal waits in Brain's Needs review queue for an admin: its scope is held for the admin to choose who gets\nit, it carries the person who answered as a suggested scope, applied on approval only when the approving admin may view as them, it is decided by admins only, and it points at the attempt through a reviewer evidence row. `proposal_url` is\nthe page that shows it. A second call returns the same proposal. `404 no_diagnosis`, `403 content_hidden`\nwithout the view-as right, `409 diagnosis_targets_set` when the diagnosis says the Brain Score set itself needs\nthe fix, `409 review_in_progress` while another call is sending it. Needs a person's own credential.",
         "operationId": "send_to_review_api_admin_brain_score_attempts__attempt_id__review_post",
         "parameters": [
           {
@@ -203465,7 +203639,7 @@
     },
     "/api/admin/brain-score/definitions": {
       "get": {
-        "description": "Readable approved metrics and certified queries matching `q` (the Should use picker), at most 20.\n\nWith `exact=true` only definitions named exactly `q` (ignoring case) are listed, filtered before the cut.",
+        "description": "Definitions matching `q` for the Should use picker, at most 20.\n\nWith metric governance on (`approved_only`), only approved metrics and certified queries are\nlisted; with it off, every readable metric is. With `exact=true` only definitions named exactly\n`q` (ignoring case) are listed, filtered before the cut.",
         "operationId": "find_definitions_api_admin_brain_score_definitions_get",
         "parameters": [
           {
@@ -204794,7 +204968,7 @@
     },
     "/api/admin/brain-score/summary": {
       "get": {
-        "description": "The pinned set's score, change and what needs attention (the Brain menu line); null with no pinned set.",
+        "description": "The headline set's title, score, change and what needs attention (the Brain menu line).\n\nThe headline set is the pinned set; with none pinned, the set with the most recently finished run, else the\noldest set. Null when there is no unarchived set.",
         "operationId": "get_summary_api_admin_brain_score_summary_get",
         "parameters": [
           {
@@ -294191,6 +294365,692 @@
         ]
       }
     },
+    "/api/me/artifact-updates": {
+      "get": {
+        "description": "Artifact updates: whether it wakes, this month's spend, your standing rules and its latest wakes.",
+        "operationId": "get_personal_agent_api_me_artifact_updates_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAgentStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Personal Agent",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/digests": {
+      "get": {
+        "description": "Your latest daily digests. Access is rechecked on every read; an entry you can no longer see is only counted.",
+        "operationId": "list_digests_api_me_artifact_updates_digests_get",
+        "parameters": [
+          {
+            "description": "How many of the latest digests to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "description": "How many of the latest digests to return.",
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DigestOut"
+                  },
+                  "title": "Response List Digests Api Me Artifact Updates Digests Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Digests",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/digests/{digest_id}": {
+      "get": {
+        "description": "One daily digest of your personal agent, with access rechecked now.",
+        "operationId": "get_digest_api_me_artifact_updates_digests__digest_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "digest_id",
+            "required": true,
+            "schema": {
+              "title": "Digest Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DigestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Digest",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/missed": {
+      "post": {
+        "description": "Tell your personal agent it should have told you about a change it judged unimportant. Only for changes it judged for you.",
+        "operationId": "report_missed_api_me_artifact_updates_missed_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MissedCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Missed",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/rules": {
+      "get": {
+        "description": "Your standing rules for what your personal agent should tell you about, and the changes proposed to them that wait for you to confirm.",
+        "operationId": "list_rules_api_me_artifact_updates_rules_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RuleItem"
+                  },
+                  "title": "Response List Rules Api Me Artifact Updates Rules Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Rules",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "description": "Propose a standing rule, or a replacement for one. Only from your own turn in a chat with your personal agent. The rule takes effect only when you confirm it outside the chat.",
+        "operationId": "set_rule_api_me_artifact_updates_rules_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Rule",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/rules/{rule_id}": {
+      "delete": {
+        "description": "Propose removing a standing rule. Only from your own turn in a chat with your personal agent. The rule stays in force until you confirm the removal outside the chat.",
+        "operationId": "remove_rule_api_me_artifact_updates_rules__rule_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Rule",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/rules/{rule_id}/confirmation": {
+      "post": {
+        "description": "Confirm a proposed rule or removal so it takes effect. Refused to an agent session, an agent token and any credential that carries a chat session.",
+        "operationId": "confirm_rule_api_me_artifact_updates_rules__rule_id__confirmation_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Rule",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/rules/{rule_id}/rejection": {
+      "post": {
+        "description": "Reject a proposed rule or removal. Refused to an agent session, an agent token and any credential that carries a chat session.",
+        "operationId": "reject_rule_api_me_artifact_updates_rules__rule_id__rejection_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Rule",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/settings": {
+      "get": {
+        "description": "Artifact updates settings.",
+        "operationId": "get_settings_api_me_artifact_updates_settings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAgentSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Settings",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "patch": {
+        "description": "Change automatic following, the digest time or the time zone; null for either goes back to the instance default.",
+        "operationId": "update_settings_api_me_artifact_updates_settings_patch",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonalAgentSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAgentSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Settings",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/me/artifact-watch-channels": {
       "get": {
         "description": "Your channels, your default (``default_channel_id``), the surfaces an\nagent channel can deliver to right now (``surfaces``) and why one is not\n(``surface_status``: ``ready`` / ``not_linked`` / ``not_reachable`` /\n``not_configured``; ``google_chat`` only while Google Chat is on),\nand the per-user channel cap.",
@@ -297568,692 +298428,6 @@
         ]
       }
     },
-    "/api/me/personal-agent": {
-      "get": {
-        "description": "Your personal artifact agent: whether it wakes, this month's spend, your standing rules and its latest wakes.",
-        "operationId": "get_personal_agent_api_me_personal_agent_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalAgentStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Personal Agent",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/digests": {
-      "get": {
-        "description": "Your latest daily digests. Access is rechecked on every read; an entry you can no longer see is only counted.",
-        "operationId": "list_digests_api_me_personal_agent_digests_get",
-        "parameters": [
-          {
-            "description": "How many of the latest digests to return.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 7,
-              "description": "How many of the latest digests to return.",
-              "maximum": 30,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/DigestOut"
-                  },
-                  "title": "Response List Digests Api Me Personal Agent Digests Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Digests",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/digests/{digest_id}": {
-      "get": {
-        "description": "One daily digest of your personal agent, with access rechecked now.",
-        "operationId": "get_digest_api_me_personal_agent_digests__digest_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "digest_id",
-            "required": true,
-            "schema": {
-              "title": "Digest Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DigestOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Digest",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/missed": {
-      "post": {
-        "description": "Tell your personal agent it should have told you about a change it judged unimportant. Only for changes it judged for you.",
-        "operationId": "report_missed_api_me_personal_agent_missed_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MissedCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MissedOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Report Missed",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/rules": {
-      "get": {
-        "description": "Your standing rules for what your personal agent should tell you about, and the changes proposed to them that wait for you to confirm.",
-        "operationId": "list_rules_api_me_personal_agent_rules_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/RuleItem"
-                  },
-                  "title": "Response List Rules Api Me Personal Agent Rules Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Rules",
-        "tags": [
-          "artifacts"
-        ]
-      },
-      "post": {
-        "description": "Propose a standing rule, or a replacement for one. Only from your own turn in a chat with your personal agent. The rule takes effect only when you confirm it outside the chat.",
-        "operationId": "set_rule_api_me_personal_agent_rules_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RuleCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RuleItem"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Rule",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/rules/{rule_id}": {
-      "delete": {
-        "description": "Propose removing a standing rule. Only from your own turn in a chat with your personal agent. The rule stays in force until you confirm the removal outside the chat.",
-        "operationId": "remove_rule_api_me_personal_agent_rules__rule_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "rule_id",
-            "required": true,
-            "schema": {
-              "title": "Rule Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Remove Rule",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/rules/{rule_id}/confirmation": {
-      "post": {
-        "description": "Confirm a proposed rule or removal so it takes effect. Refused to an agent session, an agent token and any credential that carries a chat session.",
-        "operationId": "confirm_rule_api_me_personal_agent_rules__rule_id__confirmation_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "rule_id",
-            "required": true,
-            "schema": {
-              "title": "Rule Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RuleItem"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Confirm Rule",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/rules/{rule_id}/rejection": {
-      "post": {
-        "description": "Reject a proposed rule or removal. Refused to an agent session, an agent token and any credential that carries a chat session.",
-        "operationId": "reject_rule_api_me_personal_agent_rules__rule_id__rejection_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "rule_id",
-            "required": true,
-            "schema": {
-              "title": "Rule Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Reject Rule",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/settings": {
-      "get": {
-        "description": "Your personal artifact agent settings.",
-        "operationId": "get_settings_api_me_personal_agent_settings_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalAgentSettings"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Settings",
-        "tags": [
-          "artifacts"
-        ]
-      },
-      "patch": {
-        "description": "Change automatic following, the digest time or the time zone; null for either goes back to the instance default.",
-        "operationId": "update_settings_api_me_personal_agent_settings_patch",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PersonalAgentSettingsUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalAgentSettings"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Settings",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
     "/api/me/phone-calls": {
       "get": {
         "description": "The caller's recent phone calls, so a call they did not make can be reported.",
@@ -300143,7 +300317,7 @@
         ]
       },
       "get": {
-        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser (the reader page or the\nartifact page) or in an iPhone app version that counts them.\nCLI and agent reads never count, and opens within about a minute\nof each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``\nand ``cover_url`` (the same card cover the artifact list shows),\n``content_kind``, ``presentation``, ``data_mode``, ``verifiable_numbers``,\n``owner_user_id`` and\n``changed_since_opened`` (someone else published a change more than a\nminute after your last open); one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\npersonal artifact agent sees only the items within its reach. The sign-in of\n``agnes auth login`` and of the iPhone app reads this list with the surface\nit has, and changes nothing in it. Answers ``404 recent_artifacts_disabled``\nwhile the feature is off.",
+        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser (the reader page or the\nartifact page) or in an iPhone app version that counts them.\nCLI and agent reads never count, and opens within about a minute\nof each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``\nand ``cover_url`` (the same card cover the artifact list shows),\n``content_kind``, ``presentation``, ``data_mode``, ``verifiable_numbers``,\n``owner_user_id`` and\n``changed_since_opened`` (someone else published a change more than a\nminute after your last open); one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\nArtifact updates sees only the items within its reach. The sign-in of\n``agnes auth login`` and of the iPhone app reads this list with the surface\nit has, and changes nothing in it. Answers ``404 recent_artifacts_disabled``\nwhile the feature is off.",
         "operationId": "list_recent_artifacts_api_me_recent_artifacts_get",
         "parameters": [
           {
@@ -303905,7 +304079,7 @@
         ]
       },
       "patch": {
-        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.\n\nA source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator\nrouting (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source\n(`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.",
+        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. A proposal with a `suggested_scope` approved without `scope` applies at that suggested\nscope. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.\n\nA source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator\nrouting (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source\n(`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.",
         "operationId": "decide_memory_proposal_api_memory_proposals__proposal_id__patch",
         "parameters": [
           {
@@ -308157,6 +308331,62 @@
         ]
       }
     },
+    "/api/page-data/artifact-updates": {
+      "get": {
+        "description": "Which parts of the personal agent page are switched on.",
+        "operationId": "personal_agent_page_data_api_page_data_artifact_updates_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAgentPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Personal Agent Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
     "/api/page-data/artifacts": {
       "get": {
         "description": "The instance's Artifact settings the Artifact pages and the editor assistant read.",
@@ -308376,62 +308606,6 @@
           }
         },
         "summary": "Memory Review Page Data",
-        "tags": [
-          "page-data"
-        ]
-      }
-    },
-    "/api/page-data/personal-agent": {
-      "get": {
-        "description": "Which parts of the personal agent page are switched on.",
-        "operationId": "personal_agent_page_data_api_page_data_personal_agent_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalAgentPageData"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Personal Agent Page Data",
         "tags": [
           "page-data"
         ]
@@ -332504,7 +332678,7 @@
     },
     "/api/v1/computers/{computer_id}/hand-back": {
       "post": {
-        "description": "Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
+        "description": "Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. With `reopen`, used when the agent's browser closed while it waited, the message asks the agent to open the page again and ask once more. The message is an automatic one the conversation does not show. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
         "operationId": "hand_back_api_v1_computers__computer_id__hand_back_post",
         "parameters": [
           {

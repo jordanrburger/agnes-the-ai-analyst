@@ -545,3 +545,6 @@ explicit = true
 
 [tool.agnes]
 released_changelog_sha256 = "e31548de73fa6cd99834a6468380e6ffbea1695131c48754cf0f286ac95ca356"
+
+[tool.agnes.pre_push_gate]
+check_timeout_seconds = 240

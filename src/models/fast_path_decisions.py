@@ -8,9 +8,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+from src.models.brain_testing import TestRunTagged
 
 
-class FastPathDecision(Base):
+class FastPathDecision(TestRunTagged, Base):
     __tablename__ = "fast_path_decisions"
 
     source: Mapped[str] = mapped_column(String, primary_key=True)

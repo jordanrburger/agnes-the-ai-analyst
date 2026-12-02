@@ -558,6 +558,10 @@ def test_a_home_made_outside_sign_in_is_pinned_and_listed_on_the_chats_page(tmp_
 
 def test_cli_chat_reaches_the_home_with_agent_conversations_off(tmp_path, monkeypatch, pg_engine):
     _switches(monkeypatch, "chief_of_staff", "agent_profiles")
+    from app import switches
+
+    on = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "agent_conversations" else on(name))
     client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
     tokens = _make_owner_and_group()
     from app.api import agent_conversations

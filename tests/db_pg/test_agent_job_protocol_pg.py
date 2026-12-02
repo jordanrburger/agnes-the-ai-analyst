@@ -241,6 +241,7 @@ def test_background_admission_receipt_survives_terminal_job_and_refuses_changed_
 
     outside = ChatOutsideContentPgRepository(env.engine)
     monkeypatch.setattr("src.repositories.chat_outside_content_repo", lambda: outside)
+    monkeypatch.setattr("app.chat.outside_observer.outside_content_checks_on", lambda: True)
     posted = repo.append_bound_result(first["id"])
     replay = repo.append_bound_result(first["id"])
     assert (posted["created"], replay["created"], posted["message_id"] == replay["message_id"]) == (True, False, True)

@@ -1,5 +1,5 @@
 import { TooltipProvider } from '@keboola/design'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
@@ -296,7 +296,11 @@ describe('scheduled result actions', () => {
       if (scheduled) {
         expect(document.querySelector('[data-run-ids]')).toHaveAttribute('data-run-ids', 'run_1')
         if (bubbles) {
-          await user.click(screen.getByRole('button', { name: 'More actions' }))
+          await user.click(
+            within(document.querySelector<HTMLElement>('[data-answer]')!).getByRole('button', {
+              name: 'More actions',
+            }),
+          )
           await user.click(await screen.findByRole('menuitem', { name: 'Run details' }))
         } else {
           await user.click(screen.getByRole('button', { name: 'Run details' }))
@@ -306,7 +310,11 @@ describe('scheduled result actions', () => {
       } else {
         expect(screen.queryByRole('button', { name: 'Run details' })).toBeNull()
         if (bubbles) {
-          await user.click(screen.getByRole('button', { name: 'More actions' }))
+          await user.click(
+            within(document.querySelector<HTMLElement>('[data-answer]')!).getByRole('button', {
+              name: 'More actions',
+            }),
+          )
           expect(await screen.findByRole('menuitem', { name: 'Copy' })).toBeInTheDocument()
           expect(screen.queryByRole('menuitem', { name: 'Run details' })).toBeNull()
         }

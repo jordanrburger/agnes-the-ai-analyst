@@ -1570,6 +1570,17 @@ connection scope are still enforced where the call is forwarded. On the
 DuckDB app-state backend the table does not exist, and the lookup quietly
 finds nothing.
 
+A `Surface.API` session is never offered a passthrough tool it could only be
+refused: `GET /api/mcp/passthrough/tools`, called by the sandbox's stdio
+server with the session's chat JWT, leaves out every tool that would raise a
+card (not marked read-only by an admin, a Slack send, or critical while
+`approval_levels` is on) and that
+no `tool:` / `source:` approval of the agent covers, unless the owner's
+approval level for the agent is `everything` (criticals and Slack sends are
+left out then too). The run never ends on a denied passthrough call; a
+failure of this lookup lists every tool as before
+(`tool_approvals.unattended_refused_tool_ids`).
+
 **Tools an admin marked read-only.** The runner gate treats every
 connected-service (passthrough) tool as a write, so each call raises a card.
 The
@@ -2731,7 +2742,7 @@ What changes when that holds and no Claude credential exists:
   (`chat.copilot.choice.models`) refuses a Claude model added while chat has
   no Claude provider, with `422 chat_no_claude_provider` on that field. An
   agent create or a change of its `model` to a Claude model is refused with the
-  same code and reason; the agent builder has no model picker, so the refusal
+  same code and reason; the agent panel has no model picker, so the refusal
   is the only place this shows. `claude_model_refusal` in
   `app/api/server_config_ai_providers.py` decides it.
 - **Provider list.** The AI provider list drops chat's own Anthropic row

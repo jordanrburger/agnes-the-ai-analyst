@@ -4,7 +4,6 @@ import { Note } from '../../patterns'
 import { BuilderSection } from '../../patterns/BuilderShell'
 import { NAME_MAX, ROLE_MAX, TONE_LABEL, TONES, type BuilderAgent, type WorkingCopy } from './model'
 import { useSectionLink } from './sectionLink'
-import { builderRetired } from '../agents-list/model'
 
 export interface IdentitySectionProps {
   number: number
@@ -141,11 +140,7 @@ export function IdentitySection({
               placeholder="e.g. Revenue Analyst"
               onValueChange={(value) => onEdit('name', value)}
             />
-            <FormGroup.Help id={help.name}>
-              {builderRetired()
-                ? 'Shown in the agents list and its chat.'
-                : 'Last, once you know what it is.'}
-            </FormGroup.Help>
+            <FormGroup.Help id={help.name}>Shown in the agents list and its chat.</FormGroup.Help>
           </FormGroup>
           <Note tone="neutral">
             Instructions replace the default analyst prompt. Agnes still adds its own rules for

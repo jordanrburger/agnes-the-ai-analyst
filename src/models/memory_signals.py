@@ -19,9 +19,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+from src.models.brain_testing import TestRunTagged
 
 
-class MemorySignal(Base):
+class MemorySignal(TestRunTagged, Base):
     __tablename__ = "memory_signals"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -147,7 +148,7 @@ class MemorySignal(Base):
     )
 
 
-class MemorySignalCapture(Base):
+class MemorySignalCapture(TestRunTagged, Base):
     __tablename__ = "memory_signal_captures"
 
     source: Mapped[str] = mapped_column(String, nullable=False)
@@ -168,7 +169,7 @@ class MemorySignalCapture(Base):
     )
 
 
-class MemoryOpenQuestion(Base):
+class MemoryOpenQuestion(TestRunTagged, Base):
     __tablename__ = "memory_open_questions"
 
     question_key: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -190,7 +191,7 @@ class MemoryOpenQuestion(Base):
     )
 
 
-class MemoryOpenQuestionGroup(Base):
+class MemoryOpenQuestionGroup(TestRunTagged, Base):
     __tablename__ = "memory_open_question_groups"
 
     question_key: Mapped[str] = mapped_column(Text, nullable=False)
@@ -211,7 +212,7 @@ class MemoryOpenQuestionGroup(Base):
     )
 
 
-class MemoryQuestionAsk(Base):
+class MemoryQuestionAsk(TestRunTagged, Base):
     __tablename__ = "memory_question_asks"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -253,7 +254,7 @@ class MemoryQuestionAsk(Base):
     )
 
 
-class MemorySignalPlacement(Base):
+class MemorySignalPlacement(TestRunTagged, Base):
     __tablename__ = "memory_signal_placements"
 
     signal_id: Mapped[str] = mapped_column(

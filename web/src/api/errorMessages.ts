@@ -112,6 +112,11 @@ const MESSAGES: Record<string, Message> = {
   too_many_logins: 'This computer holds as many saved logins as allowed. Remove one first.',
   invalid_site: 'Enter a site such as example.com or https://app.example.com.',
   computer_not_running: 'The computer is asleep. Start it first.',
+  hand_request_replaced: 'That request was answered or replaced by a newer one.',
+  computer_held: 'Hand the screen back on the computer first, then ask the agent again.',
+  hand_request_without_conversation: 'No conversation is waiting on that request any more.',
+  reopen_not_delivered:
+    'The agent could not be asked right now, maybe because of a usage limit. The request stays open; try again later.',
   agent_not_owned: 'You can only give a computer to agents you own.',
   bad_container_name: 'That service name is not valid.',
   slug_exists: 'An app with this slug already exists. Pick another slug.',
@@ -361,6 +366,45 @@ const MESSAGES: Record<string, Message> = {
     sentence(info.message) ||
     'This run is too large. Remove some questions or people and try again.',
   set_archived: (info) => sentence(info.message) || 'This set is archived. Unarchive it first.',
+  checks_unavailable: (info) =>
+    sentence(info.message) ||
+    'The assistant could not read the expected answer right now. Nothing was saved; try again.',
+  expectation_changed: (info) =>
+    sentence(info.message) ||
+    'Someone changed this expected answer while you edited it. Reload to see their version.',
+  persona_not_permitted: (info) =>
+    sentence(info.message) || "You may not view as this person, so you can't use them here.",
+  persona_exists: (info) => sentence(info.message) || 'This person is already in the set.',
+  persona_not_found: (info) =>
+    sentence(info.message) || 'This person is no longer in the set. Reload the page.',
+  too_many_sets: (info) =>
+    sentence(info.message) || 'This instance has as many sets as it allows. Reuse one first.',
+  too_many_questions: (info) =>
+    sentence(info.message) || 'This set holds as many questions as it allows. Remove one first.',
+  too_many_personas: (info) =>
+    sentence(info.message) || 'This set holds as many people as it allows. Remove one first.',
+  enqueue_failed: (info) =>
+    sentence(info.message) || 'The run was not queued. Try again in a moment.',
+  attempt_not_found: (info) =>
+    sentence(info.message) || 'This answer no longer exists. Reload the page.',
+  cannot_rewrite_expected: (info) => sentence(info.message) || 'Edit the expected answer by hand.',
+  stale_expectation: (info) =>
+    sentence(info.message) ||
+    'The expected answer changed since this run. Open the answer again and decide on the newer version.',
+  drift_already_decided: (info) =>
+    sentence(info.message) || 'Someone already decided on this changed answer.',
+  no_drift: (info) => sentence(info.message) || 'This answer has no changed figure to decide on.',
+  content_hidden: (info) =>
+    sentence(info.message) || 'You may not view as this person, so you cannot act on their answer.',
+  no_diagnosis: (info) =>
+    sentence(info.message) || 'This answer has no diagnosis to send to review.',
+  diagnosis_targets_set: (info) =>
+    sentence(info.message) ||
+    'This miss is in the set, not in the Brain. Edit the expected answer instead.',
+  review_in_progress: (info) =>
+    sentence(info.message) || 'This answer is already being sent to review.',
+  brain_score_disabled: (info) =>
+    sentence(info.message) || 'Brain Score is switched off on this instance.',
   invalid_content: (info) => sentence(info.message) || 'Check what you entered and try again.',
   vault_key_invalid:
     'Secrets cannot be stored because the encryption key on this instance is not valid. Ask an admin to fix it.',

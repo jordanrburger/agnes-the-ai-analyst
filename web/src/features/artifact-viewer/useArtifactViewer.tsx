@@ -756,7 +756,7 @@ export function useArtifactViewer(
     if (!openEditor.isPending) mutateEditor({ inPlace: true, caret })
   }
   const reopenToEdit = () => setSettings('lifecycle')
-  const saveStatus = useArtifactSave(api, id)
+  const saveStatus = useArtifactSave(api, id, 'Status saved.')
   const [editAsked] = useState(editParam)
   const editHandled = useRef(false)
   useEffect(() => {

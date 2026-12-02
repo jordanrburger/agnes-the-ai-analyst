@@ -33,6 +33,11 @@ TEXT = {
     "en": "# {entity} {name}\n\nThis page covers the {entity} {name}. It was last reviewed by the owners in the second quarter.\n",
     "cs": "# {entity} {name}\n\nTato stránka popisuje {name} {entity}. Naposledy ji zkontrolovali vlastníci ve druhém čtvrtletí.\n",
 }
+PLACES = ["frankfurt", "dublin", "oregon", "tokyo", "sydney"]
+TEXT |= {
+    "specific": "# {name} in {entity}\n\nOne {name} concerned the {entity} region.\n",
+    "digest": "# {name} digest\n\nThe digest counts each {name}.\n",
+}
 METRICS = ("hit@1", "mrr", "recall")
 SEARCH_K = 10
 ENUMERATE_K = 20
@@ -80,6 +85,10 @@ def build_docs(names: dict[str, dict[str, list[str]]]) -> list[Doc]:
             for entity_index, entity in enumerate(entities):
                 name = pool[(entity_index + type_index) % len(pool)]
                 docs.append(Doc(f"d{len(docs):03d}.md", type_name, entity, name, language))
+    for place, (type_name, by_language) in zip(PLACES, names.items()):
+        own, *others = by_language["en"]
+        docs.append(Doc(f"d{len(docs):03d}.md", type_name, place, own, "specific"))
+        docs.append(Doc(f"d{len(docs):03d}.md", type_name, "", ", ".join(others), "digest"))
     return docs
 
 
@@ -90,6 +99,12 @@ def render_doc(doc: Doc) -> str:
 def build_questions(docs: list[Doc], names: dict[str, dict[str, list[str]]]) -> list[Question]:
     questions: list[Question] = []
     for position, doc in enumerate(docs):
+        if doc.language == "specific":
+            questions.append(
+                Question("specific", f"{names[doc.type]['en'][1]} {doc.entity}", frozenset({doc.filename}))
+            )
+        if doc.language not in ENTITIES:
+            continue
         pool = names[doc.type][doc.language]
         other = next(n for n in pool[position % len(pool) :] + pool if n != doc.name)
         gold = frozenset({doc.filename})

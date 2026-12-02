@@ -285,6 +285,7 @@ export interface components {
             sender_agent?: components["schemas"]["FrameSenderAgent"] | null;
             sender_email?: string | null;
             seq?: number | null;
+            turn_id?: string | null;
             type: "user_msg";
         };
         JsonValue: unknown;

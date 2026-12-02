@@ -211,6 +211,7 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.data_package_quality_reports import DataPackageQualityReport
+from src.models.brain_testing import BrainTestData, BrainTestHeld
 from src.models.brain_pages import (
     BrainArea,
     BrainAssignment,
@@ -481,6 +482,8 @@ from src.models.workflows import (
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "BrainTestData",
+    "BrainTestHeld",
     "AccessPolicyWriter",
     "AgentActionTool",
     "AgentConnectionSignIn",

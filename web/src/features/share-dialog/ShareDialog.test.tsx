@@ -722,7 +722,7 @@ describe('ShareDialog on a draft agent', () => {
     expect(onMarkedReady).not.toHaveBeenCalled()
   })
 
-  it('keeps the dialog open with the builder link when the agent has no role yet', async () => {
+  it('keeps the dialog open with a link to the agent when the agent has no role yet', async () => {
     readyResponse = () =>
       json(
         { detail: { code: 'agent_not_ready_to_publish', message: 'needs a name and a role' } },
@@ -732,9 +732,9 @@ describe('ShareDialog on a draft agent', () => {
     await addFinance()
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(
-      await screen.findByText('Give “Scratch” a role in the builder before you share it.'),
+      await screen.findByText('Say what “Scratch” is for in its panel before you share it.'),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Open builder' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open the agent' })).toBeInTheDocument()
     expect(calls.map((c) => c.path)).toEqual(['/api/v1/agents/a3'])
     expect(onSaved).not.toHaveBeenCalled()
     expect(onMarkedReady).not.toHaveBeenCalled()

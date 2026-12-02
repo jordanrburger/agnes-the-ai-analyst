@@ -38,7 +38,7 @@ link; on the web tab it shows as a single line, "No longer available to you",
 and cannot be opened from the list. Being in the list never gives you access: opening an artifact always checks
 your access again.
 
-Your own personal artifact agent can read the list when you ask it about
+Your own agent, which runs Artifact updates, can read the list when you ask it about
 something you looked at earlier. It sees only the artifacts it can reach itself,
 and it does not copy the list into its digests.
 

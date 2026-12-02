@@ -63,19 +63,14 @@ def test_issue_reports_unavailable_sends_the_shell_home(seeded_app, monkeypatch)
         assert closed_guard(seeded_app["client"], path, headers=_auth(seeded_app[token_key])) == "issue_reports", path
 
 
-@pytest.mark.parametrize("path", ["/api/page-data/chat", "/api/page-data/personal-agent"])
+@pytest.mark.parametrize("path", ["/api/page-data/chat", "/api/page-data/artifact-updates"])
 @pytest.mark.parametrize(
     "profiles_enabled,conversations_enabled", [(False, True), (True, True), (True, False), (False, False)]
 )
 def test_page_data_agent_conversations_requires_both_switches(
     seeded_app, monkeypatch, profiles_enabled, conversations_enabled, path
 ):
-    from app.instance_config import load_instance_config
-
-    config = load_instance_config()
-    monkeypatch.setitem(
-        config, "features", {**config.get("features", {}), "agent_conversations_enabled": conversations_enabled}
-    )
+    monkeypatch.setattr("app.chat.agent_conversations.conversations_enabled", lambda: conversations_enabled)
     monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "1" if profiles_enabled else "0")
     client = seeded_app["client"]
     analyst = _auth(seeded_app["analyst_token"])

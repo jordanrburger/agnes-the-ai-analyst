@@ -187,7 +187,7 @@ def test_agent_scoped_pat_still_denied_on_agent_detail(env):
 
 
 @pytest.mark.parametrize("mint", [_USER_PAT, _STACK_PAT])
-def test_mutation_still_denied(env, mint):
+def test_mutation_still_denied(env, mint, chat_setup_off):
     token = mint(env["user"])
     r = env["client"].post("/api/v1/agents", json={"name": "Sales", "slug": "sales"}, headers=_auth(token))
     assert r.status_code == 403

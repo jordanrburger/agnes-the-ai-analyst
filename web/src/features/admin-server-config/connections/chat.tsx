@@ -133,7 +133,7 @@ function ChatGatewayConnection({ r, client }: { r: ChatReadiness; client: Server
         onSave: async (value) => {
           await client.saveChatGatewayKey(value)
           await refresh()
-          return addressSet ? 'Saved. Testing it now…' : 'Saved.'
+          return addressSet ? 'LLM gateway key saved. Testing it now…' : 'LLM gateway key saved.'
         },
         onRemove: keySet
           ? async () => {

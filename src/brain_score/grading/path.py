@@ -7,9 +7,9 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-from src.brain_score.grading.answer import stated_values
+from src.brain_score.grading.answer import lone_figure, same_period, stated_values
 from src.brain_score.grading.numbers import Amount, find_amounts, half_unit, mentions_word, readings, rounded_match
-from src.brain_score.grading.trace import DOCUMENT_READS, is_dry_run, tool_numbers
+from src.brain_score.grading.trace import REPORTING, DOCUMENT_READS, is_dry_run, result_rows, tool_numbers
 from src.brain_score.types import Checks, PathGrade, ToolResult
 
 _TABLE = re.compile(r"\b(?:from|join)\s+([A-Za-z_\"`\[][\w.\"`\[\]]*)", re.IGNORECASE)
@@ -179,6 +179,20 @@ def support_value(a: Amount, n: Decimal, tolerance: Decimal) -> Decimal | None:
     return None
 
 
+def period_numbers(item: ToolResult, period: str | None) -> list[Decimal]:
+    rows = result_rows(item)
+    if not period or not rows:
+        return tool_numbers(item)
+    kept: list[Decimal] = []
+    for numbers, periods in rows:
+        matched = [same_period(year, month, period) for year, month, _ in periods]
+        if any(kind == REPORTING and not ok for (_, _, kind), ok in zip(periods, matched)):
+            continue
+        if len(rows) == 1 or any(matched):
+            kept.extend(numbers)
+    return kept
+
+
 def _supported(a: Amount, numbers: list[Decimal], tolerance: Decimal) -> bool:
     return any(support_value(a, n, tolerance) is not None for n in numbers)
 
@@ -208,11 +222,17 @@ def classify_path(
         ],
         "steps": len(trace),
     }
-    if not candidates:
-        return PathGrade("none", evidence)
     sources = _sources(trace)
     trusted = trusted_calls(trace, _named(trusted_path), current_definition_hashes)
     numbers = {i: tool_numbers(trace[i]) for i in sources}
+    lone = lone_figure(answer, checks) if not candidates else None
+    period = checks.values[0].period if lone is not None else None
+    if lone is not None and any(
+        _supported(lone, period_numbers(trace[i], period), _tolerance(lone, checks)) for i in trusted
+    ):
+        candidates = [lone]
+    if not candidates:
+        return PathGrade("none", evidence)
     support = [[i for i in sources if _supported(a, numbers[i], _tolerance(a, checks))] for a in candidates]
     evidence["unsupported"] = [a.raw for a, found in zip(candidates, support) if not found]
     trusted_support = [[i for i in found if i in trusted] for found in support]

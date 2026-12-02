@@ -4,29 +4,29 @@ Operator and owner guide to running agent profiles unattended. The API
 contract lives in [`api-reference.md`](api-reference.md); the design is
 [`superpowers/specs/2026-09-23-autonomous-coding-agents-design.md`](superpowers/specs/2026-09-23-autonomous-coding-agents-design.md).
 
-## The `/agents` builder
+## Setting up an agent
 
-Everything an owner configures for unattended runs is also in the builder at
-`/agents/build`, in five sections after **Schedules** (spec §H). They render only for
-an agent you own — a shared agent's builder is view-and-chat only, and every
-route behind them is owner-scoped — and each one is a thin client of the REST
-API below, so the builder, the CLI and a script can never disagree. The code is
-`web/src/features/agent-builder/AutonomySections.tsx`, composed by the React
-builder at `web/src/routes/agents/build.tsx`.
+On `/agents`, **+** creates a *New agent* at once and opens its chat. The agent panel beside
+the chat edits the agent's name, role, responsible-for text, instructions, data, files,
+connections, skills, Git access, schedules, triggers, channels and voice calls. Everything
+an owner configures for unattended runs beyond that is changed by asking the agent in its
+chat (the `agent_settings_update` tool), and by the REST API and the CLI. They render only
+for an agent you own and every route behind them is owner-scoped, so the chat, the panel,
+the CLI and a script can never disagree.
 
-| Section | What it does | API |
+| Setting | What it does | API |
 |---|---|---|
-| **Triggers** | List triggers (verifier, event filter, rate limit, last fired + status); create one (name, verifier, optional provider secret for GitHub/Linear, prompt template, event filter, rate limit); enable/disable, rotate the secret, delete, copy the fire URL, expand the last 20 deliveries. The signing secret appears **once**, after create or rotate, with a copy button — dismiss it once the sender has it. While `agents.inbound_triggers.enabled` is off the section says so (the page reads the switch from `GET /api/v1/agent-builder/page-context`). | `/api/v1/agents/{slug}/triggers*` |
+| **Triggers** | List triggers (verifier, event filter, rate limit, last fired + status); create one (name, verifier, optional provider secret for GitHub/Linear, prompt template, event filter, rate limit); enable/disable, rotate the secret, delete, copy the fire URL, expand the last 20 deliveries. The signing secret appears **once**, after create or rotate, with a copy button — dismiss it once the sender has it. While `agents.inbound_triggers.enabled` is off, triggers are refused. | `/api/v1/agents/{slug}/triggers*` |
 | **Unattended approvals** | Every tool the agent can reach that would ask for approval, grouped by MCP source, each with a "run without asking" toggle, plus one toggle per source that approves all of its tools (`source:<id>`). Mutating tools are flagged: they still need an admin's `allow_mutating` grant. Approvals for tools the agent can no longer reach are kept (they are inert) until you clear them. Saved as one replace. | `GET/PUT /api/v1/agents/{id}/tool-approvals` |
 | **Credentials** | The agent's own credentials: kind, target, last update. Add one for an MCP source you can reach (the source must be in the agent's connection scope, and must use a bearer or basic credential) or a github.com token with its allowed repositories. Values are password fields and never shown again; **Replace** writes a new value (changing a git binding's repositories needs the token again, since the stored one is never read back), **Remove** falls back to your own credential. | `/api/v1/agents/{id}/credentials*` |
 | **Execution** | **Runtime** (where its unattended runs execute, see [Agent runtime](#agent-runtime-sandbox-or-tools); shown while the in-process LLM runtime is on), sandbox template (from the admin's allowlist), extra egress hosts for workflow steps (each must match an allowed pattern, which the section lists; the agent's chat follows the instance's egress policy), max turns, tool timeout and per-run USD budget — each labelled with its ceiling. The tool timeout bounds each tool call on the tools runtime; the native runner cannot time one tool call, so there it is a per-turn wall-clock allowance (the timeout × the turn's tool-call budget). When an admin has lowered a ceiling since you saved, the section says what a run actually gets. **Reset to defaults** deletes the profile and sets the runtime back to `sandbox`. | `GET/PUT /api/v1/agents/{id}/execution-profile`, `PUT /api/v1/agents/{id}` (`runtime`) |
 | **Runs** | The last 20 runs, whatever started them: status, trigger kind, start, duration, cost, a "needs you" marker, a **Transcript** link (`/chat?session=<id>`) when the run reached a conversation, and **Details** with the prompt and any reported external outcome (e.g. the PR it opened was merged). Reading runs needs web-chat access, like running the agent. | `GET /api/v1/agents/{slug}/runs*` |
 
-Writes in these sections need an interactive login, exactly like the API:
+Writes to these settings need an interactive login, exactly like the API:
 their routes refuse every personal access token. The one agent write that also
 accepts your own full-surface token is the settings update behind
 `agnes agent update` (see [CLI settings](#cli-settings)). On an instance still running the DuckDB
-app-state backend every section answers with one notice — it needs the
+app-state backend every one answers with one notice — it needs the
 Postgres backend — instead of an error.
 
 ## Instruction history
@@ -38,7 +38,7 @@ naming the source (`manual`, `proposal`, `rollback`, `import`) and the actor, an
 `src/agent_instruction_history.py::record_revision_on` writes the row and an
 `agent.instructions.revise` audit entry (ids, source and length, never the text).
 Every writer goes through it: agent create and `PUT /api/v1/agents/{id}` (the
-builder, the CLI, the builder conversation, duplicate), the template preview,
+agent's chat, the CLI, duplicate), the template preview,
 Personal agent provisioning and its built-in-rules refresh, and the seeded
 memory-improvement profile. A write that leaves the text unchanged records
 nothing. An agent with no revision yet, or whose latest revision no longer
@@ -47,9 +47,7 @@ The DuckDB twin accepts `revision` and ignores it. `agents.system_prompt` stays
 the live copy, so `build_profile` is unchanged and a restore reaches a
 conversation at its next spawn.
 
-The routes, the CLI (`agnes agent revisions list|show|restore`) and the builder's
-**Instruction history** section (`app/web/static/js/agents_instruction_history.js`,
-owner only) are behind the `agent_instruction_history` rollout switch; the
+The routes, the CLI (`agnes agent revisions list|show|restore`) are behind the `agent_instruction_history` rollout switch; the
 revisions are recorded whether it is on or off. A restore uses the same
 who-can rules as `PUT /api/v1/agents/{id}`, refuses a git-bound agent with
 `409 source_owned` and an artifact-following one with
@@ -65,14 +63,13 @@ and, per tool, fixed or allowed values for named arguments (for example a
 `channel_id` that must always be one channel). Set it with
 `agnes agent action-policy <slug> --tool <tool_id> --fixed <tool_id>:<arg>=<value>`
 (`--allowed <tool_id>:<arg>=a,b`, `--clear`) or the `action_policy` field of
-`PUT /api/v1/agents/{agent_id}`, or in the agent builder's *Action policy* section
-(owner only), which lists the tools the agent can reach
+`PUT /api/v1/agents/{agent_id}`, or by asking the agent in its chat (owner only), which lists the tools the agent can reach
 (`GET /api/v1/agents/{agent_id}/action-tools`, `agnes agent action-policy <slug> --list-tools`)
 and offers a typed field per scalar argument. The server also refuses a value whose
 type does not match the tool's published schema. A saved policy limits the agent's
 connection (passthrough) tools to the listed ones on every surface (chats, schedules
-and report actions); foundation tools are not filtered. The builder names the read
-tools the agent would lose before saving, and the CLI lists them after saving. It is Postgres-only. A policy only narrows:
+and report actions); foundation tools are not filtered. The agent names the read
+tools it would lose before saving, and the CLI lists them after saving. It is Postgres-only. A policy only narrows:
 the agent's connection scope and the reader's grants still apply first.
 
 The policy is enforced where tools are listed and where they are called, on
@@ -113,8 +110,7 @@ unattended runs execute: `sandbox` (the default) starts a chat sandbox per
 run, `tools` runs the turn inside the Agnes process on the in-process LLM
 runtime ([`llm-routing.md`](llm-routing.md#in-process-llm-runtime)), with no
 sandbox. Set it with `runtime` on `POST`/`PUT /api/v1/agents*`,
-`agnes agent create|update --runtime`, or **Runtime** in the builder's
-Execution section; every agent row also reports `effective_runtime`, what its
+`agnes agent create|update --runtime`, or by asking the agent in its chat; every agent row also reports `effective_runtime`, what its
 runs use right now. `tools` is refused with `409 tools_runtime_unavailable`
 while the `inprocess_llm_runtime` switch is off (`501
 requires_postgres_backend` on the DuckDB app-state backend), and an agent
@@ -211,7 +207,7 @@ instance.
 **Reviewing an agent's real runs.** `agents.run_review` is `off` (the
 default), `background` or `always`, set by the agent's owner through
 `PUT /api/v1/agents/{id}` (`run_review`), `agnes agent create|update
---run-review`, or the builder's Execution section. It applies only to an agent
+--run-review`, or by asking the agent in its chat. It applies only to an agent
 on the tools runtime while `llm_model_routing` is on; otherwise it stays
 stored and `effective_run_review` reports `off`, and setting anything but
 `off` while the switch is off answers 409 `run_review_unavailable`.
@@ -246,7 +242,7 @@ The run list and the run detail show the review too, while
 `llm_model_routing` is on: `GET /api/v1/agents/{slug}/runs` and
 `.../runs/{run_id}`, `agnes agent runs` and `agnes agent run show`, the MCP
 `agent_runs` and `agent_run_get` tools, and on `/agents` the run history,
-the builder's Runs section and the agent panel's run detail (a row is marked
+the agent panel's run detail (a row is marked
 only when the review revised the answer, flagged it again, sent it back
 without a finished revision, or did not run; an opened run shows the
 outcome, the reviewer model, the review's cost and how long it took). There
@@ -395,7 +391,7 @@ for the options and status validation.
 
 An agent profile is a named, scoped agent layered over its owner's own stack. It is
 managed at `/api/v1/agents*` (create, update, scope, PAT issuance), with `agnes agent …` and
-the `/agents` builder as clients, and run one-shot with
+the agent panel as clients, and run one-shot with
 `POST /api/v1/agents/{slug}/responses`. Design:
 [`superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
 
@@ -464,8 +460,8 @@ the `/agents` builder as clients, and run one-shot with
   spawn, filtered to the run's reader: a non-owner caller gets only the notes their own
   runs wrote and the ones the owner shared (`written_by_user_id` / `shared_at`, Postgres
   only). Owners inspect, approve, archive and delete entries through
-  `/api/v1/agents/{id}/memories` or `agnes agent memory …`; the `/agents` builder page has
-  no memory panel yet.
+  `/api/v1/agents/{id}/memories` or `agnes agent memory …`; the agent panel has
+  no memory card yet.
 - **Terminal chat.** `agnes chat <slug>` streams the multi-turn session API over AG-UI SSE.
   It is a plain `/api/v1` caller with no privileged backchannel.
 - **Messaging other agents.** `message_agent(to, message)` (foundation MCP tool, always loaded; REST
@@ -564,7 +560,7 @@ signing secret. **The secret is shown once**; store it in the sender now.
 `agnes agent trigger rotate <slug> <name>` replaces it (the old one stops
 working immediately), `agnes agent trigger deliveries <slug> <name>` shows
 what arrived and what each delivery did, `agnes agent trigger delete` removes
-the trigger. Enable/disable and edits go through the `/agents` builder or
+the trigger. Enable/disable and edits go through the agent panel or
 `PATCH /api/v1/agents/{slug}/triggers/{id}`. Creating and changing triggers
 needs an interactive login — no personal access token, including the agent's
 own, can arm an unattended entry point.

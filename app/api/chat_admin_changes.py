@@ -10,8 +10,8 @@ from urllib.parse import urlsplit
 import anyio
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import require_chat_access
 from app.auth.dependencies import credential_chat_session_id, get_current_user, require_session_token
@@ -355,6 +355,10 @@ def list_my_admin_changes(
 def get_outside_content(chat_id: str, request: Request, user: dict = Depends(get_current_user)) -> OutsideContentState:
     person = _person(user)
     _owned_session(request, chat_id, person)
+    from app.chat.outside_observer import outside_content_checks_on
+
+    if not outside_content_checks_on():
+        return OutsideContentState(tainted=False, sources=[])
     sources = _sources(_outside().uncleared(chat_id))
     return OutsideContentState(tainted=bool(sources), sources=sources)
 

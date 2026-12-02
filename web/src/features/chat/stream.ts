@@ -7,6 +7,7 @@ import {
   RECONNECT_FAILED_COPY,
   START_FAILED_COPY,
   SEND_FAILURE_COPY,
+  isEngineMissing,
   isReadOnlyKind,
   PLUGINS_UNVERIFIABLE,
   readOnlyCopy,
@@ -38,7 +39,7 @@ export interface SendContext {
   runId?: string
   about?: ChatAbout
   workingCopy?: WorkingCopy
-  replyTo?: { turnId: string; text: string }
+  replyTo?: { turnId: string; text: string; own?: boolean }
 }
 
 export const RECONNECT_MAX_ATTEMPTS = 3
@@ -155,6 +156,8 @@ export type CloseAction =
   | 'final'
   | 'reconnect'
 
+const AWAITING_IMPORT = 'session_awaiting_import'
+
 export const closeAction = (code: number, reason: string, readOnly: boolean): CloseAction => {
   if (readOnly || isReadOnlyKind(reason)) return 'read_only'
   if (reason === PLUGINS_UNVERIFIABLE) return 'plugins_unverifiable'
@@ -234,6 +237,11 @@ export const createChatStream = (deps: StreamDeps) => {
   let runnerRecovery: 'waiting' | 'expired' | null = null
   let runnerRecoveryTimer: ReturnType<typeof setTimeout> | null = null
   let readOnly = false
+  // Without a chat engine the server reports the failed hand-over as
+  // "awaiting import". That is not the conversation's real state, so it must
+  // not lock the conversation once the engine is known to be missing.
+  let engineMissing = false
+  let readOnlyFromImport = false
   let revoked = false
   let stopLine = createStopLine()
   let stopPoll: ReturnType<typeof setTimeout> | null = null
@@ -486,7 +494,8 @@ export const createChatStream = (deps: StreamDeps) => {
       deps.onTurn(false)
       return
     }
-    const action = closeAction(code, reason, readOnly)
+    const action =
+      engineMissing && reason === AWAITING_IMPORT ? 'final' : closeAction(code, reason, readOnly)
     if (restart && (action === 'reconnect' || action === 'shutting_down')) {
       scheduleRestartReconnect(id)
       return
@@ -680,7 +689,14 @@ export const createChatStream = (deps: StreamDeps) => {
         )
           recoverRunner(current)
         settleSubmit(frame.client_msg_id)
-        if (isReadOnlyKind(frame.kind)) readOnly = true
+        if (isEngineMissing(frame.message ?? '', frame.kind ?? '')) {
+          engineMissing = true
+          if (readOnlyFromImport) readOnly = readOnlyFromImport = false
+        }
+        if (isReadOnlyKind(frame.kind) && !(engineMissing && frame.kind === AWAITING_IMPORT)) {
+          readOnly = true
+          readOnlyFromImport = frame.kind === AWAITING_IMPORT
+        }
         if (frame.kind === 'agent_access') revoked = true
         if (frame.kind === 'server_restarting')
           restart = restart ?? { startedAt: Date.now(), attempt: 0 }
@@ -918,6 +934,8 @@ export const createChatStream = (deps: StreamDeps) => {
       lastSeq = undefined
       lastTurnId = null
       readOnly = false
+      engineMissing = false
+      readOnlyFromImport = false
       revoked = false
       stopLine = createStopLine()
       clearStopPoll()
@@ -1042,7 +1060,13 @@ export const createChatStream = (deps: StreamDeps) => {
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.runId ? { reply_to_run_id: context.runId } : {}),
         ...(context.replyTo
-          ? { reply_to: { turn_id: context.replyTo.turnId, text: context.replyTo.text } }
+          ? {
+              reply_to: {
+                turn_id: context.replyTo.turnId,
+                text: context.replyTo.text,
+                ...(context.replyTo.own ? { own: true } : {}),
+              },
+            }
           : {}),
         ...(context.about ? { about: context.about } : {}),
         ...(context.workingCopy ? { working_copy: context.workingCopy } : {}),

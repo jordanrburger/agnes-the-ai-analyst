@@ -10,6 +10,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.agents_managed import assert_unmanaged
 from src.chat_channels.context_cache import invalidates_context
+from src.brain_testing.context import stamp_value
 
 CHANNEL_SEAT_EMAIL_PREFIX = "channel:"
 ROLE_OWNER = "owner"
@@ -1482,14 +1483,16 @@ class ChatChannelsPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO chat_sessions (id, user_email, surface, started_at, message_count, archived, "
-                        "agent_id, delegation_depth, agent_thread, origin, memory_off, channel_thread_id) "
-                        "VALUES (:id, :email, 'channel', now(), 0, FALSE, :agent, 0, 'channel', 'channel', TRUE, :t)"
+                        "agent_id, delegation_depth, agent_thread, origin, memory_off, channel_thread_id, test_run_id) "
+                        "VALUES (:id, :email, 'channel', now(), 0, FALSE, :agent, 0, 'channel', 'channel', TRUE, :t, "
+                        ":test_run_id)"
                     ),
                     {
                         "id": new_session_id,
                         "email": seat_email(channel_id),
                         "agent": agent_id,
                         "t": thread["id"],
+                        "test_run_id": stamp_value(),
                     },
                 )
                 conn.execute(

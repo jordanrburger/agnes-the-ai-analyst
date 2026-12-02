@@ -7,6 +7,7 @@ export interface BubbleTarget {
   anchor: string
   text: string
   copy: string
+  own?: boolean
 }
 
 export interface BubbleActionsApi {
@@ -70,6 +71,11 @@ const CITE_LINK = new RegExp(
 
 export const quoteOf = (markdown: string) =>
   linkBulletSources(stripTrailerFences(markdown), []).markdown.replace(CITE_LINK, '').trim()
+
+export const ownBubbleTarget = (turnId: string | undefined, text: string): BubbleTarget | null =>
+  plainBubbleText(text)
+    ? { turnId: turnId ?? '', anchor: bubbleAnchor(text), text, copy: text, own: true }
+    : null
 
 export const bubbleTarget = (
   turnId: string | undefined,
