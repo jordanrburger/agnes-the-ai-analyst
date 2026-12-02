@@ -1,13 +1,6 @@
-"""Several heads must reach the same schema in any order.
-
-Two branches that each add a revision on the head they saw leave two heads.
-A database upgrades them in whatever order it meets them, so the order must
-not matter. A revision that changes an object another head creates or alters
-must say so with ``depends_on``.
-"""
-
 from __future__ import annotations
 
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -21,6 +14,7 @@ from tests.db_pg.snapshot import snapshot_schema
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = ("public", "agnes_debug")
 DEFINITIONS = (
+    "SELECT schemaname, indexname, indexdef FROM pg_indexes WHERE schemaname = ANY(:schemas)",
     "SELECT schemaname, viewname, definition FROM pg_views WHERE schemaname = ANY(:schemas)",
     "SELECT schemaname, matviewname, definition FROM pg_matviews WHERE schemaname = ANY(:schemas)",
     "SELECT n.nspname, p.proname, pg_get_functiondef(p.oid) FROM pg_proc p "
@@ -56,15 +50,16 @@ def _full_snapshot(engine) -> tuple:
     return snapshot_schema(engine), definitions
 
 
-def _orders_that_differ(engine, cfg: Config) -> list[str]:
-    heads = sorted(ScriptDirectory.from_config(cfg).get_heads())
+def _orders_that_differ(engine, cfg: Config) -> list[tuple[str, str]]:
     snapshots = {}
-    for first in heads:
+    for order in permutations(sorted(ScriptDirectory.from_config(cfg).get_heads()), 2):
         _reset(engine)
-        command.upgrade(cfg, first)
+        for head in order:
+            command.upgrade(cfg, head)
         command.upgrade(cfg, "heads")
-        snapshots[first] = _full_snapshot(engine)
-    return [first for first, snapshot in snapshots.items() if snapshot != snapshots[heads[0]]]
+        snapshots[order] = _full_snapshot(engine)
+    reference = next(iter(snapshots.values()))
+    return [order for order, snapshot in snapshots.items() if snapshot != reference]
 
 
 @pytest.mark.timeout(1800)
@@ -76,7 +71,7 @@ def test_every_order_of_the_heads_reaches_the_same_schema(pg_engine):
     different = _orders_that_differ(pg_engine, cfg)
 
     assert not different, (
-        f"upgrading {different} first gives a different schema than the first head in name order. "
+        f"upgrading the heads in the order(s) {different} gives another schema than the first order. "
         "Add depends_on to the revision that changes what the other head creates or alters."
     )
 
@@ -103,4 +98,4 @@ def test_the_order_check_sees_two_heads(pg_engine, tmp_path, left, right, differ
 
     different = _orders_that_differ(pg_engine, _config(str(pg_engine.url), tmp_path))
 
-    assert different == (["t_right"] if differs else [])
+    assert different == ([("t_right", "t_left")] if differs else [])

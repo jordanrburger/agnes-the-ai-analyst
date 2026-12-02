@@ -96,13 +96,14 @@ def test_pairwise_roundtrip(pg_engine, monkeypatch):
     from alembic import command
     from alembic.script import ScriptDirectory
 
-    from scripts.ops.alembic_downgrade import _revert_one
+    from scripts.ops.alembic_downgrade import _revert_one, local_graph
 
     cfg = _alembic_config(str(pg_engine.url))
     _load_revisions_once(monkeypatch, cfg)
     script = ScriptDirectory.from_config(cfg)
     revisions = _list_revisions()
-    expected = [r.revision for r in revisions if r.down_revision]
+    graph = local_graph(script)
+    expected = [r.revision for r in revisions if graph[r.revision]]
     assert expected, "no revision with a parent; the walk would check nothing"
 
     covered: list[str] = []
@@ -110,12 +111,12 @@ def test_pairwise_roundtrip(pg_engine, monkeypatch):
     aborted_at: str | None = None
 
     for rev in revisions:
-        parents = rev.down_revision
+        parents = graph[rev.revision]
         try:
             if not parents:
                 command.upgrade(cfg, rev.revision)
                 continue
-            for parent in (parents,) if isinstance(parents, str) else parents:
+            for parent in sorted(parents):
                 command.upgrade(cfg, parent)
         except Exception as exc:
             failures.append(f"{rev.revision}: upgrade failed: {exc!r}")

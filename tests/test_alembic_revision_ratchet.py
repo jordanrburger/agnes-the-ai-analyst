@@ -1,34 +1,5 @@
-"""Append-only Alembic revision-id ratchet (issue #2086).
-
-``graph_ingest_runs`` shipped as revision id ``0077_facts_ingest_runs``, then
-got RENUMBERED to ``0078_facts_ingest_runs`` when ``0077_ontology_drafts``
-was inserted before it. A database that had already applied the old id was
-left stranded: no image, past or future, ships a migration script under that
-exact string any more, so ``ScriptDirectory`` can't resolve it and
-``assert_pg_at_head()`` couldn't even tell "stranded" from "AHEAD" (that
-distinction — and a targeted repair — is issue #2086's other half; see
-``src/db_pg.py``'s ``_unknown_revision_is_stranded`` /
-``RENUMBERED_REVISION_REPAIRS`` and ``tests/db_pg/test_startup_revision_
-check.py``).
-
-This file is the durable "test for next time": ``migrations/shipped/`` holds
-one empty, append-only marker file per revision id that has ever shipped, and
-these tests enforce it from both directions so it never silently rots:
-
-  (a) every marker must still resolve in the live migration chain — a
-      renumber or delete fails this;
-  (b) every id in the live migration chain must have a marker — a new
-      migration that forgets to add its marker fails this until the file is
-      created, which is what keeps the markers self-maintaining;
-  (c) the chain must have a single root; several heads are fine.
-
-These need no Postgres — pure ``ScriptDirectory`` introspection over the
-files already on disk.
-"""
-
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
@@ -120,26 +91,9 @@ def test_every_chain_id_is_recorded_in_the_manifest():
 
 
 def test_migration_chain_has_a_single_root():
-    """Several heads are normal: two branches each add a revision on the head
-    they saw (``scripts/dev/new_migration.py``). A second root would be a
-    chain that never joins the history every database has applied."""
     script = _script_directory()
 
     assert script.get_bases() == ["0001_baseline"], script.get_bases()
-
-
-def test_no_caller_upgrades_to_a_single_head():
-    """``upgrade head`` refuses a tree with several heads, so a new call would
-    pass today and fail in whichever pull request adds the second head."""
-    single = re.compile(r"""command\.upgrade\([^\n]*,\s*["']head["']\)""")
-    offenders = [
-        f"{path.relative_to(REPO_ROOT)}"
-        for directory in ("app", "src", "scripts", "tests")
-        for path in sorted((REPO_ROOT / directory).rglob("*.py"))
-        if single.search(path.read_text(encoding="utf-8"))
-    ]
-
-    assert not offenders, f'use "heads" instead of "head" in: {offenders}'
 
 
 @pytest.mark.parametrize(

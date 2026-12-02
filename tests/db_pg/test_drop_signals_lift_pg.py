@@ -27,7 +27,7 @@ def _cfg(url: str):
 def _heads() -> set[str]:
     from alembic.script import ScriptDirectory
 
-    return set(ScriptDirectory.from_config(_cfg("postgresql://unused")).get_heads())
+    return set(ScriptDirectory.from_config(_cfg("postgresql://unused")).revision_map._real_heads)
 
 
 def _versions(engine) -> set[str]:

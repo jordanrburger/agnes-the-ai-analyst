@@ -47,8 +47,6 @@ def _alembic_config(db_url: str):
 
 @pytest.fixture(scope="module")
 def merged_heads_dir(tmp_path_factory):
-    """These tests exercise the boot check on a chain with one head. When the
-    tree has several, an empty merge revision outside the tree joins them."""
     from alembic.script import ScriptDirectory
 
     heads = ScriptDirectory.from_config(_script_config()).get_heads()

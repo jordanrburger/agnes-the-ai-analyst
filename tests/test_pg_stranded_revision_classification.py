@@ -118,9 +118,6 @@ def test_unparsable_prefix_keeps_ahead_wording_with_a_stranded_hint(monkeypatch)
 
 @pytest.mark.parametrize("head", ["0095_memory_detection_runs", "261202_embedding_fill"])
 def test_unknown_dated_id_is_ahead_never_stranded(monkeypatch, head):
-    """A dated id is never renumbered, so an image that does not know it is
-    older than the database. Holds whether the image's heads are legacy
-    numbered or dated."""
     from src import db_pg
 
     _patch_revisions(monkeypatch, "261203_a_future_revision", head, True)
@@ -146,8 +143,6 @@ def test_legacy_unknown_id_is_stranded_when_every_head_is_dated(monkeypatch):
 
 
 def test_legacy_ceiling_counts_ancestors_of_a_dated_head(monkeypatch):
-    """With one numbered head and one dated head, the numbered revisions under
-    the dated head still set the ceiling for a legacy id."""
     from src import db_pg
 
     revisions = db_pg._PgRevisions(

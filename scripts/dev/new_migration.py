@@ -1,13 +1,7 @@
-"""Create the next Alembic revision: ``python3 scripts/dev/new_migration.py <slug>``.
-
-The id is ``YYMMDD_<slug>`` and never changes. ``down_revision`` is every head
-of the tree you are on, so the revision runs after everything you can see and
-two branches never edit one shared file.
-"""
-
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from datetime import UTC, date, datetime
@@ -32,7 +26,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "{revision}"
+revision: str = {revision_literal}
 down_revision: str | Sequence[str] | None = {down_revision}
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -62,10 +56,12 @@ def render(slug: str, today: date, heads: list[str]) -> tuple[str, str]:
         raise ValueError(f"{revision!r} is {len(revision)} characters; alembic_version holds {MAX_ID_LENGTH}")
     if not SLUG.fullmatch(slug):
         raise ValueError("slug must be lower snake_case")
-    down = f'"{heads[0]}"' if len(heads) == 1 else "(" + ", ".join(f'"{h}"' for h in heads) + ")"
+    literals = [json.dumps(head) for head in heads]
+    down = literals[0] if len(literals) == 1 else f"({', '.join(literals)})"
     text = TEMPLATE.format(
         slug=slug,
         revision=revision,
+        revision_literal=json.dumps(revision),
         revises=", ".join(heads),
         created=today.isoformat(),
         down_revision=down,
@@ -74,7 +70,7 @@ def render(slug: str, today: date, heads: list[str]) -> tuple[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="Create the next Alembic revision.")
     parser.add_argument("slug")
     args = parser.parse_args(argv)
     try:

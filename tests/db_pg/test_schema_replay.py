@@ -50,7 +50,7 @@ def _reset_public(engine) -> None:
 
 
 def _head_count() -> int:
-    return len(_script_directory().get_heads())
+    return len(_script_directory().revision_map._real_heads)
 
 
 def test_a_replayed_schema_matches_a_migrated_one(pg_engine, monkeypatch):

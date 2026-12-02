@@ -94,7 +94,7 @@ def test_database_migrated_by_a_branch_image_upgrades_to_head(pg_under_app):
 
     command.upgrade(cfg, "heads")
 
-    assert _stamped(pg_under_app) == set(_script().get_heads())
+    assert _stamped(pg_under_app) == set(_script().revision_map._real_heads)
     _assert_full_schema(pg_under_app)
 
 
@@ -107,7 +107,7 @@ def test_ensure_pg_at_head_upgrades_a_branch_image_database(pg_under_app):
 
     ensure_pg_at_head()
 
-    assert _stamped(pg_under_app) == set(_script().get_heads())
+    assert _stamped(pg_under_app) == set(_script().revision_map._real_heads)
     _assert_full_schema(pg_under_app)
 
 
@@ -134,5 +134,5 @@ def test_ensure_pg_at_head_repairs_an_earlier_branch_id(pg_under_app, stranded):
 
     ensure_pg_at_head()
 
-    assert _stamped(pg_under_app) == set(script.get_heads())
+    assert _stamped(pg_under_app) == set(script.revision_map._real_heads)
     _assert_full_schema(pg_under_app)

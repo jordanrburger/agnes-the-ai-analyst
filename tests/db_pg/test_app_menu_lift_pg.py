@@ -26,7 +26,7 @@ def _cfg(url: str):
 def _heads() -> set[str]:
     from alembic.script import ScriptDirectory
 
-    return set(ScriptDirectory.from_config(_cfg("postgresql://unused")).get_heads())
+    return set(ScriptDirectory.from_config(_cfg("postgresql://unused")).revision_map._real_heads)
 
 
 @pytest.fixture
@@ -178,7 +178,9 @@ def test_a_database_stamped_at_an_old_passthrough_id_is_repaired_to_head(
             {"name": "fi_chart_of_accounts.coa_chart"},
         )
         conn.execute(
-            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, 'sales', 'Q4 Sales', 'tester')"),
+            sa.text(
+                "INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, 'sales', 'Q4 Sales', 'tester')"
+            ),
             {"id": "col_0123456789abcdef"},
         )
         conn.execute(
