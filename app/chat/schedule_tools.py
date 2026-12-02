@@ -140,7 +140,7 @@ def _connection_reads(tools: list[Any], sources: set[str], result: ScheduleTools
             continue
         if approval_level.is_critical(_frame(row), None):
             continue
-        result.grants.append({**_grant(f"tool:{row.tool_id}", row), "implied": True})
+        result.grants.append({**_grant(f"tool:{row.tool_id}", row), "implied": True, "source_id": row.source_id})
 
 
 def _passthrough(row: Any, result: ScheduleTools, requested: str, agent_id: str) -> None:
