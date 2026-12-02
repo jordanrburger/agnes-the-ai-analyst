@@ -1744,8 +1744,11 @@ holds it, and nothing is saved.
   persona_ids, trusted_path?: {kind, id}, repeats?}` adds a question;
   `PATCH /questions/{question_id}` takes the same body plus `versions`
   (`{persona_id: version}` for each expected answer it changes; a newer save
-  answers 409 `expectation_changed` with `persona_id`). A missing
-  `trusted_path` keeps it and `null` clears it. `DELETE /questions/{question_id}`
+  answers 409 `expectation_changed` with `persona_id`; rewording a question
+  while a persona the caller may not view as has an expected answer answers
+  403 `hidden_expectations`). A missing `trusted_path` keeps it and `null`
+  clears it; a path to a definition the caller cannot read is refused like an
+  unknown one and shown without its name. `DELETE /questions/{question_id}`
   removes a question; `POST /sets/{set_id}/questions/reorder` `{ids}` sets the
   order.
 - `POST /sets/{set_id}/personas` `{user_id, label?}` adds a persona; it needs
@@ -1755,7 +1758,8 @@ holds it, and nothing is saved.
   `DELETE /personas/{persona_id}` removes one.
 - `GET /people?q=` lists at most 20 active people the caller may view as (the
   persona picker); `GET /definitions?q=` lists at most 20 readable approved
-  metrics and certified queries (the Should use picker).
+  metrics and certified queries (the Should use picker), and `exact=true`
+  keeps only those named exactly `q`.
 
 CLI: `agnes brain-score sets list|show|create|rename|archive|unarchive|pin`,
 `questions add|edit|remove|reorder` (`--expected`, `--per-person`,

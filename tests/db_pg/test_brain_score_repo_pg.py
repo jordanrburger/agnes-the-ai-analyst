@@ -45,6 +45,10 @@ def test_authoring_round_trip_and_stale_expectation(repo):
         repo.upsert_expectation(q1["id"], eva["id"], "x", checks, "x", "admin1", "edited", None)
     assert [h["version"] for h in repo.expectation_history(e["id"])] == [1, 2]
     assert [(x["expected_text"], x["checks"]) for x in repo.list_expectations(s["id"])] == [("386,600 CZK", checks)]
+    repo.remove_expectation(q1["id"], eva["id"])
+    assert repo.list_expectations(s["id"]) == []
+    back = repo.upsert_expectation(q1["id"], eva["id"], "386,700 CZK", checks, "x", "admin1", "edited", None)
+    assert back["id"] == e["id"] and [h["version"] for h in repo.expectation_history(e["id"])] == [1, 2, 3]
     repo.reorder_questions(s["id"], [q2["id"], q1["id"]])
     assert [q["id"] for q in repo.list_questions(s["id"])] == [q2["id"], q1["id"]]
     repo.archive_question(q2["id"])

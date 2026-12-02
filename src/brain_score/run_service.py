@@ -648,7 +648,7 @@ def _already_decided() -> BrainScoreRefusal:
 def _confirmation(attempt: dict, expectation_version: int) -> dict:
     drift = attempt["drift"]
     current = brain_score_repo().get_expectation(attempt["question_id"], attempt["persona_id"])
-    if current is None or int(current["version"]) != expectation_version:
+    if current is None or current.get("removed_at") is not None or int(current["version"]) != expectation_version:
         raise _stale()
     try:
         old_value = Decimal(str(drift["old_value"]))

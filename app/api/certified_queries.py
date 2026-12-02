@@ -445,6 +445,13 @@ def _find(ref: str) -> dict[str, Any] | None:
     return query or repo.get_by_slug(ref)
 
 
+def readable_certified_query(query_id: str, user: Any, conn: duckdb.DuckDBPyConnection | None) -> dict[str, Any] | None:
+    query = certified_queries_repo().get(query_id)
+    if query is None or not _Reach(user, conn).readable(query["sql"], query_inputs.names(query.get("inputs"))):
+        return None
+    return query
+
+
 def _load_visible(ref: str, reach: _Reach) -> dict[str, Any]:
     query = _find(ref)
     if query is None or not reach.readable(query["sql"], query_inputs.names(query.get("inputs"))):

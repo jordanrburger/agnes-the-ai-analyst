@@ -325,6 +325,15 @@ class BrainScoreRepository:
                 )
             elif fields:
                 saved = self._update_question(conn, question_id, fields)
+                if "question" in fields:
+                    conn.execute(
+                        sa.text(
+                            "UPDATE brain_score_expectations e SET removed_at = now(), updated_at = now() "
+                            "FROM brain_score_personas p WHERE p.id = e.persona_id AND e.question_id = :q "
+                            "AND p.archived_at IS NOT NULL AND e.removed_at IS NULL"
+                        ),
+                        {"q": question_id},
+                    )
             else:
                 found = _one(
                     conn.execute(sa.text("SELECT * FROM brain_score_questions WHERE id = :id"), {"id": question_id})
@@ -349,7 +358,10 @@ class BrainScoreRepository:
             ]
             if removed_persona_ids:
                 conn.execute(
-                    sa.text("DELETE FROM brain_score_expectations WHERE question_id = :q AND persona_id = ANY(:ids)"),
+                    sa.text(
+                        "UPDATE brain_score_expectations SET removed_at = now(), updated_at = now() "
+                        "WHERE question_id = :q AND persona_id = ANY(:ids) AND removed_at IS NULL"
+                    ),
                     {"q": saved["id"], "ids": list(removed_persona_ids)},
                 )
         saved["expectations"] = written
@@ -498,7 +510,11 @@ class BrainScoreRepository:
                     "INSERT INTO brain_score_expectations "
                     "(id, question_id, persona_id, expected_text, checks, checks_summary, version, updated_by) "
                     "VALUES (:id, :q, :p, :text, CAST(:checks AS jsonb), :summary, 1, :by) "
-                    "ON CONFLICT (question_id, persona_id) DO NOTHING RETURNING *"
+                    "ON CONFLICT (question_id, persona_id) DO UPDATE SET expected_text = EXCLUDED.expected_text, "
+                    "checks = EXCLUDED.checks, checks_summary = EXCLUDED.checks_summary, "
+                    "version = brain_score_expectations.version + 1, updated_by = EXCLUDED.updated_by, "
+                    "updated_at = now(), removed_at = NULL "
+                    "WHERE brain_score_expectations.removed_at IS NOT NULL RETURNING *"
                 ),
                 {**params, "id": _new_id("bse")},
             ).first()
@@ -507,7 +523,8 @@ class BrainScoreRepository:
                 sa.text(
                     "UPDATE brain_score_expectations SET expected_text = :text, checks = CAST(:checks AS jsonb), "
                     "checks_summary = :summary, version = version + 1, updated_by = :by, updated_at = now() "
-                    "WHERE question_id = :q AND persona_id = :p AND version = :v RETURNING *"
+                    "WHERE question_id = :q AND persona_id = :p AND version = :v AND removed_at IS NULL "
+                    "RETURNING *"
                 ),
                 {**params, "v": expected_version},
             ).first()
@@ -564,7 +581,10 @@ class BrainScoreRepository:
     def remove_expectation(self, question_id: str, persona_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("DELETE FROM brain_score_expectations WHERE question_id = :q AND persona_id = :p"),
+                sa.text(
+                    "UPDATE brain_score_expectations SET removed_at = now(), updated_at = now() "
+                    "WHERE question_id = :q AND persona_id = :p AND removed_at IS NULL"
+                ),
                 {"q": question_id, "p": persona_id},
             )
 
@@ -577,6 +597,7 @@ class BrainScoreRepository:
                         "JOIN brain_score_questions q ON q.id = e.question_id "
                         "JOIN brain_score_personas p ON p.id = e.persona_id "
                         "WHERE q.set_id = :s AND q.archived_at IS NULL AND p.archived_at IS NULL "
+                        "AND e.removed_at IS NULL "
                         "ORDER BY q.position, q.id, p.created_at, p.id"
                     ),
                     {"s": set_id},
