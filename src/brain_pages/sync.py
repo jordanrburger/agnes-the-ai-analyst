@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
+from src.observability.brain_step import Step, brain_step
 from src.brain_pages import comments, load
 from src.brain_pages.audience import EVERYONE_KEY, Audience, audience_tag, brains_of, key_tag
 from src.brain_pages.build import PageBuilder
@@ -132,6 +133,7 @@ class Run:
         self.counts: Counter[str] = Counter()
         self.started = datetime.now(UTC)
 
+    @brain_step("page_placement", lambda result, run: Step(decision="placed", counts=dict(run.counts)))
     def place(self) -> None:
         items = load.active_org_items()
         self.active = {str(i["id"]) for i in items}

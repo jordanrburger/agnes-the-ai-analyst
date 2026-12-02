@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from src.observability.brain_step import Step, brain_step
 from src.corporate_memory.scope import MemoryReader
 from src.corporate_memory.usage import ANALYST_SOURCE, CHAT_SOURCE
 
@@ -178,7 +179,9 @@ def _place(
 ) -> None:
     destinations = route_signal(draft, owner=owner, agent=agent)
     if "dropped" in destinations or "personal_note" in destinations:
-        logger.info("memory-signals: %s/%s#%d is personal, not the organisation's", record.source, record.thread_id, ordinal)
+        logger.info(
+            "memory-signals: %s/%s#%d is personal, not the organisation's", record.source, record.thread_id, ordinal
+        )
         dispatch.ledger.append(_entry(ref, dropped(PERSONAL_AUDIENCE), personal=True))
         if "personal_note" in destinations:
             dispatch.offers.append((ref, ordinal))
@@ -408,9 +411,7 @@ def capture_signals(
     agent = None if keep else _capturing_agent_or_none(record, arrived_at)
     dispatch = _dispatch(record, refs, extractor, deadline, owner, agent)
     if dispatch.skipped or dispatch.failed:
-        return _record_incomplete(
-            repo, record, refs, prompt_version, skipped=dispatch.skipped, failed=dispatch.failed
-        )
+        return _record_incomplete(repo, record, refs, prompt_version, skipped=dispatch.skipped, failed=dispatch.failed)
     row_model = extractor_model(extractor) or model
     if keep:
         if owner is not None:
@@ -546,6 +547,15 @@ def _record_incomplete(
     return CaptureStatus.STALE if status is None else CaptureStatus(status)
 
 
+def _capture_step(result: CaptureStatus, facets: Facets, *args: Any, **kwargs: Any) -> Step:
+    return Step(
+        decision=str(result),
+        subject_ids=[facets.record.thread_id],
+        counts={"signals": len(facets.knowledge_signals or [])},
+    )
+
+
+@brain_step("capture", _capture_step)
 def capture_memory_signals(
     facets: Facets,
     extractor: StructuredExtractor,
@@ -578,7 +588,12 @@ def pending_captures(
     repo = _repo(repo_factory)
     if repo is None or not thread_ids:
         return {}
-    found = repo.pending_captures(source=source, prompt_version=SIGNALS_PROMPT_VERSION, thread_ids=list(thread_ids), reader=MemoryReader.organisation())
+    found = repo.pending_captures(
+        source=source,
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        thread_ids=list(thread_ids),
+        reader=MemoryReader.organisation(),
+    )
     found.update(
         {
             row["thread_id"]: (row["conversation_end"], row["knowledge_signals"])
@@ -587,21 +602,23 @@ def pending_captures(
                 prompt_version=SIGNALS_PROMPT_VERSION,
                 facet_versions=FACET_VERSIONS,
                 limit=len(thread_ids),
-                thread_ids=list(thread_ids), reader=MemoryReader.organisation())
+                thread_ids=list(thread_ids),
+                reader=MemoryReader.organisation(),
+            )
         }
     )
     return found
 
 
-def due_captures(
-    source: str, *, limit: int, repo_factory: Callable[[], Any] | None = None
-) -> list[dict[str, Any]]:
+def due_captures(source: str, *, limit: int, repo_factory: Callable[[], Any] | None = None) -> list[dict[str, Any]]:
     repo = _repo(repo_factory)
     if repo is None:
         return []
     due = {
         row["thread_id"]: row
-        for row in repo.pending_captures_due(source=source, prompt_version=SIGNALS_PROMPT_VERSION, limit=limit, reader=MemoryReader.organisation())
+        for row in repo.pending_captures_due(
+            source=source, prompt_version=SIGNALS_PROMPT_VERSION, limit=limit, reader=MemoryReader.organisation()
+        )
     }
     if len(due) < limit:
         uncaptured = repo.uncaptured_facets(
@@ -609,7 +626,9 @@ def due_captures(
             prompt_version=SIGNALS_PROMPT_VERSION,
             facet_versions=FACET_VERSIONS,
             limit=limit,
-            older_than=UNCAPTURED_GRACE, reader=MemoryReader.organisation())
+            older_than=UNCAPTURED_GRACE,
+            reader=MemoryReader.organisation(),
+        )
         for row in uncaptured:
             if row["thread_id"] in due or len(due) < limit:
                 due[row["thread_id"]] = row

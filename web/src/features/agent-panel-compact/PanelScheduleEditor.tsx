@@ -1,10 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { StateView } from '../../patterns'
-import { ScheduleForm } from '../agent-builder/ScheduleForm'
-import { focusField, useBuilderSchedules } from '../agent-builder/useBuilderSchedules'
+import { ScheduleForm } from '../agent-settings/ScheduleForm'
+import { focusField, useBuilderSchedules } from '../agent-settings/useBuilderSchedules'
 
 export type ScheduleTarget = { kind: 'new' } | { kind: 'edit'; id: string; focus?: 'prompt' }
+
+const PERSON_ACTS = ['pointerdown', 'keydown', 'touchstart'] as const
+
+function holdFocus(target: () => HTMLElement | null): () => void {
+  const back = (event: FocusEvent) => {
+    const field = target()
+    if (field && event.target !== field) field.focus({ preventScroll: true })
+  }
+  const release = () => {
+    window.removeEventListener('focusin', back, true)
+    for (const act of PERSON_ACTS) window.removeEventListener(act, release, true)
+  }
+  window.addEventListener('focusin', back, true)
+  for (const act of PERSON_ACTS) window.addEventListener(act, release, true)
+  return release
+}
 
 export function PanelScheduleEditor({
   api,
@@ -23,6 +39,8 @@ export function PanelScheduleEditor({
   const [now] = useState(() => new Date())
   const loaded = useRef<string | null>(null)
   const wasBusy = useRef(false)
+  const releaseFocus = useRef<(() => void) | null>(null)
+  useEffect(() => () => releaseFocus.current?.(), [])
   const editId = target.kind === 'edit' ? target.id : null
   const promptFirst = target.kind === 'edit' && target.focus === 'prompt'
   const row = editId ? state.rows?.find((r) => r.id === editId) : undefined
@@ -34,7 +52,11 @@ export function PanelScheduleEditor({
       loaded.current = row.id
       loadedEnabled.current = row.enabled
       state.startEdit(row)
-      if (promptFirst) focusField(() => state.promptRef.current)
+      if (promptFirst) {
+        focusField(() => state.promptRef.current)
+        releaseFocus.current?.()
+        releaseFocus.current = holdFocus(() => state.promptRef.current)
+      }
       return
     }
     if (loadedEnabled.current === row.enabled) return

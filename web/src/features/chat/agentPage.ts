@@ -18,8 +18,6 @@ export const openAgentRunDetails = (
 
 export const PERSONAL_AGENT_SETTINGS_HREF = '/me/artifact-updates'
 
-export const ARTIFACT_WATCHING_LABEL = 'Artifact watching'
-
 export const personalAgentSettingsHref = (agentId?: string | null): string =>
   agentId
     ? `${PERSONAL_AGENT_SETTINGS_HREF}?${new URLSearchParams({ from: agentId }).toString()}`

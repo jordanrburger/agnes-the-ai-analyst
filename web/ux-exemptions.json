@@ -42,10 +42,6 @@
       "kind": "reversible",
       "reason": "Unticking a folder or forgetting a manually added site in the picker; ticking or adding it again restores the scope."
     },
-    "features/agent-builder/InstructionsArtifactSection.tsx": {
-      "kind": "reversible",
-      "reason": "Unbinds the instructions page from the agent; the page itself stays and can be bound again from the same section."
-    },
     "features/agents-list/AgentLookDialog.tsx": {
       "kind": "reversible",
       "reason": "Let Agnes pick replaces the agent's look inside the look dialog; the person can upload or pick another look at any time."
@@ -260,13 +256,9 @@
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
     },
-    "features/agent-builder/IngredientPicker.tsx": {
+    "features/agent-settings/IngredientPicker.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
-    },
-    "features/agent-builder/InstructionsArtifactSection.tsx": {
-      "kind": "not-a-page",
-      "reason": "An inline picker that opens on Choose and closes when an artifact is picked or on Cancel; the pick, not the term, is what the builder keeps."
     },
     "features/agent-sharing/ReviewItems.tsx": {
       "kind": "not-a-page",
@@ -434,15 +426,6 @@
         "effective-access": {
           "kind": "not-settings",
           "reason": "Effective access is computed from the person's groups and grants; nothing is saved in this section."
-        }
-      }
-    },
-    "features/agent-builder/useAboutPage.tsx": {
-      "count": 1,
-      "sections": {
-        "instructions": {
-          "kind": "not-settings",
-          "reason": "The agent's About page is a read page for the people who use the agent, not a management or settings page; its instructions are edited in the builder."
         }
       }
     },
