@@ -5,9 +5,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
+import yaml
 from fastapi.testclient import TestClient
-
-from tests.artifacts.fakes import FakeObjectStore
 
 pytestmark = pytest.mark.pg_only
 
@@ -19,39 +18,55 @@ VALID_UNTIL = datetime(2099, 10, 10, tzinfo=UTC)
 
 @pytest.fixture(autouse=True)
 def _artifacts_env(monkeypatch):
-    store = FakeObjectStore()
-    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", HOST)
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
 
 
+def _write_overlay(section: str, values: dict) -> None:
+    from app.instance_config import reset_cache
+    from app.secrets import _state_dir
+    from src.artifacts.store import reset_artifacts_object_store_cache
+
+    path = _state_dir() / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    overlay = (yaml.safe_load(path.read_text()) or {}) if path.exists() else {}
+    overlay.setdefault(section, {}).update(values)
+    path.write_text(yaml.safe_dump(overlay))
+    path.chmod(0o600)
+    reset_cache()
+    reset_artifacts_object_store_cache()
+
+
 @pytest.fixture
-def status_setting(monkeypatch):
-    from app import switches
+def features():
+    from app.instance_config import reset_cache
+    from src.artifacts.store import reset_artifacts_object_store_cache
 
-    real = switches.switch_value
-    state = {"on": True}
-    monkeypatch.setattr(switches, "switch_value", lambda name: state["on"] if name == "artifact_status" else real(name))
-    return state
+    yield lambda **values: _write_overlay("features", values)
+    reset_cache()
+    reset_artifacts_object_store_cache()
 
 
 @pytest.fixture
-def world(state_backend, seeded_app_both, status_setting):
+def world(state_backend, seeded_app_both, features):
     if state_backend != "pg":
         pytest.skip("artifact app-state is Postgres-only (A3 ratchet)")
     from app.artifacts.reader_auth import VIEWER_COOKIE
     from app.auth.jwt import create_access_token
     from src.artifacts.secrets import mint_viewer_cookie
 
+    _write_overlay("artifacts", {"object_store": {"backend": "local"}})
     client = seeded_app_both["client"]
     reader = TestClient(client.app, base_url=f"https://{HOST}", follow_redirects=False)
     reader.cookies.set(f"__Host-{VIEWER_COOKIE}", mint_viewer_cookie(OWNER, HOST), domain=HOST)
     return types.SimpleNamespace(
         client=client,
         owner={"Authorization": f"Bearer {create_access_token(OWNER, EMAIL)}"},
+        admin={"Authorization": f"Bearer {seeded_app_both['admin_token']}"},
         reader=reader,
-        status=status_setting,
+        features=features,
+        set_status=lambda on: features(artifact_status=on),
     )
 
 
@@ -89,14 +104,14 @@ def _error(response) -> str:
 
 def test_page_data_says_whether_the_instance_uses_draft_final(world):
     assert world.client.get("/api/page-data/artifacts", headers=world.owner).json()["status_enabled"] is True
-    world.status["on"] = False
+    world.set_status(False)
     assert world.client.get("/api/page-data/artifacts", headers=world.owner).json()["status_enabled"] is False
 
 
 def test_status_and_validity_are_hidden_and_refused_while_off_and_return_when_on(world):
     artifact = _final(world)
     url = f"/api/artifacts/{artifact['id']}"
-    world.status["on"] = False
+    world.set_status(False)
 
     shown = world.client.get(url, headers=world.owner).json()
     assert shown["status"] is None and shown["expires_at"] is None
@@ -117,7 +132,7 @@ def test_status_and_validity_are_hidden_and_refused_while_off_and_return_when_on
     assert stored["status"] == "final" and stored["expires_at"] == VALID_UNTIL
     assert stored["expiry_reminder_days"] == 7 and not stored["expiry_remind_editors"]
 
-    world.status["on"] = True
+    world.set_status(True)
     shown = world.client.get(url, headers=world.owner).json()
     assert shown["status"] == "final" and shown["expires_at"] is not None and shown["expiry_reminder_days"] == 7
 
@@ -125,7 +140,7 @@ def test_status_and_validity_are_hidden_and_refused_while_off_and_return_when_on
 def test_access_end_dates_and_the_bin_keep_working_while_off(world):
     artifact = _final(world)
     url = f"/api/artifacts/{artifact['id']}"
-    world.status["on"] = False
+    world.set_status(False)
 
     assert world.client.patch(url, json={"instance_audience": "everyone"}, headers=world.owner).status_code == 200
     ends = (datetime.now(UTC) + timedelta(days=3)).replace(microsecond=0)
@@ -140,7 +155,7 @@ def test_access_end_dates_and_the_bin_keep_working_while_off(world):
 
 def test_draft_and_final_filters_are_refused_while_off(world):
     _final(world)
-    world.status["on"] = False
+    world.set_status(False)
 
     for path in ("/api/artifacts", "/api/artifacts/facets"):
         for status in ("draft", "final"):
@@ -152,7 +167,7 @@ def test_draft_and_final_filters_are_refused_while_off(world):
     rows = world.client.get("/api/artifacts", params={"view": "mine"}, headers=world.owner).json()["data"]
     assert rows and all(row["status"] is None and row.get("expires_at") is None for row in rows)
 
-    world.status["on"] = True
+    world.set_status(True)
     listed = world.client.get("/api/artifacts", params={"status": "final"}, headers=world.owner)
     assert listed.status_code == 200 and len(listed.json()["data"]) == 1
 
@@ -169,7 +184,7 @@ def test_final_and_expiry_subscriptions_are_refused_while_off_and_existing_ones_
         hooks, json={"url": "https://hook.example.com/a", "events": ["expiry"]}, headers=world.owner
     )
     assert kept.status_code == 201, kept.text
-    world.status["on"] = False
+    world.set_status(False)
 
     refused = world.client.post(
         hooks, json={"url": "https://hook.example.com/b", "events": ["version", "expiry"]}, headers=world.owner
@@ -180,24 +195,27 @@ def test_final_and_expiry_subscriptions_are_refused_while_off_and_existing_ones_
     )
     assert added.status_code == 201, added.text
     assert kept.json()["id"] in [hook["id"] for hook in world.client.get(hooks, headers=world.owner).json()["data"]]
-    monkeypatch.setattr("src.artifacts.watches.manager_events_enabled", lambda: True)
+    world.features(artifact_watch_manager_events=True)
     with pytest.raises(StatusDisabled):
         check_events(["version", "expiry"], manages=True)
     assert check_events(["version"], manages=True) == ["version"]
 
 
 def test_a_status_write_admitted_before_the_setting_turned_off_fails_under_the_lock(world, monkeypatch):
-    from app import switches
+    from src.artifacts import lifecycle
     from src.artifacts.errors import StatusDisabled
     from src.artifacts.service import service
 
     created = world.client.post("/api/artifacts", json={"markdown": "# Draft\n", "title": "Draft"}, headers=world.owner)
     artifact_id = created.json()["id"]
-    real = switches.switch_value
-    answers = iter([True])
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: next(answers, False) if name == "artifact_status" else real(name)
-    )
+    real = lifecycle.status_enabled
+
+    def admitted_then_turned_off() -> bool:
+        monkeypatch.setattr(lifecycle, "status_enabled", real)
+        world.set_status(False)
+        return True
+
+    monkeypatch.setattr(lifecycle, "status_enabled", admitted_then_turned_off)
 
     with pytest.raises(StatusDisabled):
         service().update_settings(actor={"id": OWNER, "level": "owner"}, artifact_id=artifact_id, status="final")
@@ -208,17 +226,12 @@ def test_a_status_write_admitted_before_the_setting_turned_off_fails_under_the_l
     ("status_on", "redesign_on", "frozen"),
     [(True, False, True), (True, True, False), (False, False, False), (False, True, False)],
 )
-def test_final_freezes_content_only_while_status_is_on_and_the_redesign_is_off(
-    status_on, redesign_on, frozen, monkeypatch
-):
-    from app import switches
+def test_final_freezes_content_only_while_status_is_on_and_the_redesign_is_off(world, status_on, redesign_on, frozen):
     from src.artifacts.artifact_edit import _refuse_final
     from src.artifacts.errors import Finalized
     from src.artifacts.lifecycle import content_frozen
 
-    flags = {"artifact_status": status_on, "artifact_settings_redesign": redesign_on}
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
+    world.features(artifact_status=status_on, artifact_settings_redesign=redesign_on)
 
     assert content_frozen({"status": "final"}) is frozen
     assert content_frozen({"status": "draft"}) is False
@@ -236,14 +249,14 @@ def test_a_stored_final_artifact_takes_new_versions_while_off(world):
 
     frozen = world.client.post(versions, json=body, headers=world.owner)
     assert frozen.status_code == 409 and _error(frozen) == "finalized", frozen.text
-    world.status["on"] = False
+    world.set_status(False)
     assert world.client.post(versions, json=body, headers=world.owner).status_code == 201
 
 
 def test_the_reader_host_shows_no_status_or_validity_while_off(world):
     artifact = _final(world)
     share = artifact["share_id"]
-    world.status["on"] = False
+    world.set_status(False)
 
     meta = world.reader.get(f"/p/{share}/meta").json()
     assert meta["status"] is None and meta["expires_at"] is None
@@ -251,7 +264,7 @@ def test_the_reader_host_shows_no_status_or_validity_while_off(world):
     assert page.status_code == 200
     assert b'data-status="none"' in page.content and b"data-expires-at" not in page.content
 
-    world.status["on"] = True
+    world.set_status(True)
     meta = world.reader.get(f"/p/{share}/meta").json()
     assert meta["status"] == "final" and meta["expires_at"]
     assert b"data-expires-at" in world.reader.get(f"/p/{share}").content
@@ -262,7 +275,7 @@ def test_decisions_and_the_personal_agent_read_no_status_while_off(world, monkey
     from src.personal_agent.owner_reads import OwnerReads
 
     artifact = _final(world)
-    world.status["on"] = False
+    world.set_status(False)
     decisions = world.client.get(f"/api/artifacts/{artifact['id']}/decisions", headers=world.owner)
     assert decisions.status_code == 200 and decisions.json()["artifact_status"] is None
 
@@ -271,7 +284,7 @@ def test_decisions_and_the_personal_agent_read_no_status_while_off(world, monkey
     monkeypatch.setattr(reads, "_record", lambda _id: None)
     assert reads.get(artifact["id"])["status"] is None
 
-    world.status["on"] = True
+    world.set_status(True)
     assert (
         world.client.get(f"/api/artifacts/{artifact['id']}/decisions", headers=world.owner).json()["artifact_status"]
         == "final"
@@ -279,10 +292,64 @@ def test_decisions_and_the_personal_agent_read_no_status_while_off(world, monkey
     assert reads.get(artifact["id"])["status"] == "final"
 
 
-def test_the_handover_warning_about_the_reminder_agent_is_left_out_while_off(status_setting):
+def test_the_handover_warning_about_the_reminder_agent_is_left_out_while_off(world):
     from src.artifacts.handover_warnings import Lookups, handover_warnings
 
     row = {"id": "art_1", "data_mode": "none", "expiry_reminder_agent_id": "agt_1"}
     assert [w["code"] for w in handover_warnings(row, Lookups())] == ["expiry_reminder_agent"]
-    status_setting["on"] = False
+    world.set_status(False)
     assert handover_warnings(row, Lookups()) == []
+
+
+def test_recently_opened_share_lookup_and_the_handover_list_carry_no_status_while_off(world):
+    from src.repositories import artifact_recent_opens_repo
+
+    artifact = _final(world)
+    world.features(artifact_recently_opened=True)
+    artifact_recent_opens_repo().record(
+        user_id=OWNER,
+        artifact_id=artifact["id"],
+        title="Policy",
+        share_id=artifact["share_id"],
+        opened_at=datetime.now(UTC),
+    )
+
+    def statuses() -> tuple:
+        recent = world.client.get("/api/me/recent-artifacts", headers=world.owner)
+        assert recent.status_code == 200, recent.text
+        [item] = [i for i in recent.json()["items"] if i["artifact_id"] == artifact["id"]]
+        shared = world.client.get(f"/api/artifacts/by-share/{artifact['share_id']}", headers=world.owner)
+        assert shared.status_code == 200, shared.text
+        owned = world.client.get(f"/api/admin/artifacts/owned-by/{OWNER}", headers=world.admin)
+        assert owned.status_code == 200, owned.text
+        [row] = [r for r in owned.json()["data"] if r["id"] == artifact["id"]]
+        return item.get("status"), shared.json().get("status"), row["status"]
+
+    assert statuses() == ("final", "final", "final")
+    world.set_status(False)
+    assert statuses() == (None, None, "")
+
+
+def test_a_watch_cannot_gain_expiry_while_off(world, monkeypatch):
+    import src.artifacts.watches as watches
+
+    monkeypatch.setattr(watches, "validate_url", lambda url: None)
+    world.features(artifact_watch_manager_events=True)
+    artifact = _final(world)
+    channel = world.client.post(
+        "/api/me/artifact-watch-channels",
+        json={"name": "hook", "target_kind": "url", "url": "https://hook.example.com/watch"},
+        headers=world.owner,
+    )
+    assert channel.status_code == 201, channel.text
+    made = world.client.post(
+        f"/api/artifacts/{artifact['id']}/watches", json={"channel": "hook", "events": ["version"]}, headers=world.owner
+    )
+    assert made.status_code == 201, made.text
+    url = f"/api/artifacts/{artifact['id']}/watches/{made.json()['id']}"
+    world.set_status(False)
+
+    refused = world.client.patch(url, json={"events": ["version", "expiry"]}, headers=world.owner)
+    assert refused.status_code == 409 and _error(refused) == "artifact_status_disabled", refused.text
+    changed = world.client.patch(url, json={"events": ["version", "comment"]}, headers=world.owner)
+    assert changed.status_code == 200 and changed.json()["events"] == ["version", "comment"], changed.text

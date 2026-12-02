@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from app.api.artifacts_admin import handover_details_visible, hide_private_error, transfer_ownership_locked
 from app.artifacts.access import effective_levels, human_id
 from app.auth.access import require_admin, require_admin_not_agent_token
-from src.artifacts.lifecycle import visible_status
+from src.artifacts.lifecycle import status_enabled, visible_status
 from app.auth.super_admin import guard_ownership_transfer
 from src.artifacts.handover_warnings import Lookups, safe_handover_warnings, warning_context
 from src.audit_helpers import log_safe
@@ -279,6 +279,7 @@ def owned_by(
     page = rows[:limit]
     lookups = Lookups()
     titles = _title_view(repo, user, [r["id"] for r in page])
+    status_on = status_enabled()
     artifacts = []
     for row in page:
         title, hidden = titles.get(row["id"], (None, True))
@@ -289,7 +290,7 @@ def owned_by(
             OwnedArtifactOut(
                 id=row["id"],
                 title=title,
-                status=visible_status(row["status"]),
+                status=visible_status(row["status"], enabled=status_on) or "",
                 data_mode=row.get("data_mode") or "none",
                 warnings=safe_handover_warnings(row, lookups),
             )

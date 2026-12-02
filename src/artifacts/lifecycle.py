@@ -1,10 +1,3 @@
-"""Whether this instance uses artifact Draft/Final status and valid-until dates.
-
-The only reader of the ``artifact_status`` switch. Stored values are never
-rewritten: while the setting is off they are projected away from every
-person- or agent-facing read and every write that would set them is refused.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
@@ -60,11 +53,6 @@ def project(row: dict[str, Any], *, enabled: bool | None = None) -> dict[str, An
         if field in out:
             out[field] = None
     return out
-
-
-def project_many(rows: Iterable[dict[str, Any]], *, enabled: bool | None = None) -> list[dict[str, Any]]:
-    on = status_enabled() if enabled is None else enabled
-    return [project(row, enabled=on) for row in rows]
 
 
 def refuse_if_disabled(fields: Iterable[str] | None = None, *, enabled: bool | None = None) -> None:

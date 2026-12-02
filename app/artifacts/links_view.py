@@ -23,6 +23,7 @@ def readable(user: Any, artifact: dict | None) -> bool:
 def visible_links(repo: Any, user: Any, artifact_id: str) -> dict:
     rows = repo.link_rows(artifact_id)
     out: dict[str, list[dict]] = {"related": [], "references": [], "referenced_by": []}
+    status_on = status_enabled()
     for bucket, entries in rows.items():
         for row in entries:
             other = repo.get(row["other_id"])
@@ -31,7 +32,7 @@ def visible_links(repo: Any, user: Any, artifact_id: str) -> dict:
                     {
                         "id": other["id"],
                         "title": other["title"],
-                        "status": visible_status(other["status"]),
+                        "status": visible_status(other["status"], enabled=status_on),
                         "kind": row["kind"],
                         "source_version": row["source_version"],
                         "created_at": row["created_at"],
