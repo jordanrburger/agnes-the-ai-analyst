@@ -44922,6 +44922,7 @@ export interface components {
             statement: string;
             status: string;
             subject: string;
+            suggested_scope?: components["schemas"]["SuggestedScopeOut"] | null;
             support_distinct_users: number;
             target_id: string | null;
             target_kind: string;
@@ -44983,6 +44984,7 @@ export interface components {
             statement: string;
             status: string;
             subject: string;
+            suggested_scope?: components["schemas"]["SuggestedScopeOut"] | null;
             support_distinct_users: number;
             target_id: string | null;
             target_kind: string;
@@ -53986,6 +53988,10 @@ export interface components {
             cadence: string;
             prompt: string;
             text: string;
+        };
+        SuggestedScopeOut: {
+            name?: string | null;
+            scope: string;
         };
         Suggestion: {
             action: components["schemas"]["SuggestionAction"];

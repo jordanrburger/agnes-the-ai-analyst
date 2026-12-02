@@ -87,7 +87,7 @@ A leak is shown on its own red line and is never averaged into the score. The **
 
 ## Send to review
 
-For a miss with a diagnosis, choose **Send to review**. {{ brand }} turns the suggested fix into a proposal in [Brain](/documentation/brain) that waits for an admin under **Needs review**; the admin who approves it chooses who gets it. The proposal has every figure and any forbidden value taken out, so it carries the fix and not the answer. An answer is sent once; the second time the same proposal opens. When the diagnosis says the set itself needs the fix, because the expected answer looks wrong or out of date or the question is ambiguous, there is nothing to send: correct the expected answer or the question instead.
+For a miss with a diagnosis, choose **Send to review**. {{ brand }} turns the suggested fix into a proposal in [Brain](/documentation/brain) that waits for an admin under **Needs review**. It is suggested for the one person the answer was asked as: **Reaches** reads **Only** that person, and approving it as it is adds the fix to that person's own memory (Settings › My memory). The admin can widen it to a group or everyone when they approve. The proposal has every figure and any forbidden value taken out, so it carries the fix and not the answer. An answer is sent once; the second time the same proposal opens. When the diagnosis says the set itself needs the fix, because the expected answer looks wrong or out of date or the question is ambiguous, there is nothing to send: correct the expected answer or the question instead.
 
 ## Archive and unarchive a set
 

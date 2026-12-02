@@ -10,13 +10,16 @@ from src.brain_score.service import BrainScoreRefusal
 from src.brain_score.types import Checks
 from src.corporate_memory.improvement_decision import within_ceiling
 from src.corporate_memory.policy import SCOPE_HELD_KEY
-from src.corporate_memory.scope import ALL
+from src.corporate_memory.scope import ALL, SUGGESTED_SCOPE_KEY
 from src.repositories import brain_score_repo, improvement_proposals_repo, users_repo
 from src.repositories.improvement_proposals_pg import PROPOSAL_ACTIONS, TARGET_KIND_MEMORY
 
 FIGURE = "[figure]"
 PERSON = "this person"
-HELD_REASON = "Brain Score found this answering as one person, so an admin decides who gets it."
+HELD_REASON = (
+    "Brain Score found this answering as one person, so it is suggested for that person only and an admin decides "
+    "whether more people get it."
+)
 SUBJECT_MAX = 200
 TITLE_MAX = 120
 _NUMBER = re.compile(r"\d+(?:[.,'   ]\d+)*")
@@ -156,6 +159,7 @@ def send_to_review(attempt_id: str, *, user: dict) -> str:
                 "reason": reason,
                 "scope": ALL,
                 SCOPE_HELD_KEY: True,
+                SUGGESTED_SCOPE_KEY: f"user:{persona_user_id}",
                 "admin_only": True,
                 "domain_ids": [],
                 "brain_score": {

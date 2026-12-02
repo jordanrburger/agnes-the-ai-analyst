@@ -380,8 +380,15 @@ def test_a_sent_diagnosis_waits_in_needs_review_and_one_aimed_at_the_set_is_refu
     proposal = c.get(f"/api/memory/proposals/{proposal_id}", headers=h)
     assert proposal.status_code == 200
     assert "1 200" not in str(proposal.json())
+    assert proposal.json()["scope"] == "all"
+    person = proposal.json()["suggested_scope"]["scope"]
+    assert person == "user:persona_jan"
     listed = c.get("/api/memory/proposals?status=open", headers=h).json()
     assert proposal_id in [p["id"] for p in listed["proposals"]]
+    approved = c.patch(f"/api/memory/proposals/{proposal_id}", headers=h, json={"decision": "approve"})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["item"]["scope"] == person
+    assert approved.json()["proposal"]["scope"] == person
     leak = _attempt(run_id, persona="persona_jan", question="q_sal", scored_set=scored_set)["id"]
     refused = c.post(f"/api/admin/brain-score/attempts/{leak}/review", headers=h)
     assert refused.status_code == 409

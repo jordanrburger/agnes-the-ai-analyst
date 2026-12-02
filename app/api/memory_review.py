@@ -82,7 +82,7 @@ from src.corporate_memory.review import (
     retire_item,
     settled_by_retiring,
 )
-from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.scope import KIND_USER, SUGGESTED_SCOPE_KEY, MemoryReader, Scope
 from src.corporate_memory.sharing import SHARED_WITH_EVERYONE, SHARED_WITH_GROUPS, DomainSharing
 from src.corporate_memory.source_gap_promotion import (
     TO_MEMORY,
@@ -386,6 +386,11 @@ class TeamHintKeptGroupOut(TeamHintGroupOut):
     )
 
 
+class SuggestedScopeOut(BaseModel):
+    scope: str = Field(description="The suggested Memory Scope, `user:<id>` for one person.")
+    name: str | None = Field(None, description="The person's name, or null when the account no longer exists.")
+
+
 class MemoryPassedToOwnersOut(BaseModel):
     by: str = Field(..., description="The curator who passed it on.")
     at: str | None = None
@@ -432,6 +437,12 @@ class MemoryProposalSummaryOut(BaseModel):
         False,
         description="An open memory proposal that would reach everyone on evidence from one person. Always false "
         "while `memory_team_hint_scope` is off.",
+    )
+    suggested_scope: SuggestedScopeOut | None = Field(
+        None,
+        description="The narrowest scope the filer suggests for a memory `create`, such as the one person a Brain "
+        "Score answer was graded as. The approve dialog starts from it instead of `scope`, and approving with it as "
+        "`scope` applies the item to that person only; a reviewer may widen it. Null when none was suggested.",
     )
     domain_ids: list[str]
     conflict_item_ids: list[str]
@@ -1263,6 +1274,26 @@ def _team_hint_fields(row: Mapping[str, Any], scope: str, people: int, everyone:
     }
 
 
+def _suggested_user(row: Mapping[str, Any]) -> str | None:
+    raw = (row.get("payload") or {}).get(SUGGESTED_SCOPE_KEY)
+    if row.get("target_kind") != TARGET_KIND_MEMORY or not isinstance(raw, str):
+        return None
+    try:
+        scope = Scope.parse(raw)
+    except ValueError:
+        return None
+    return scope.user_id if scope.kind == KIND_USER else None
+
+
+def _suggested_user_ids(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [user_id for row in rows if (user_id := _suggested_user(row))]
+
+
+def _suggested_scope(row: Mapping[str, Any], names: Mapping[str, str | None]) -> dict[str, Any] | None:
+    user_id = _suggested_user(row)
+    return None if user_id is None else {"scope": f"user:{user_id}", "name": names.get(user_id)}
+
+
 def _checks_shown(row: Mapping[str, Any]) -> bool:
     from src.session_analysis.skill_checks import skill_apply_enabled
 
@@ -1306,6 +1337,7 @@ def _summary(
         "audience": scope,
         "audience_hint": payload.get("audience_hint"),
         **_team_hint_fields(row, scope, int((evidence or {}).get("people") or 0), _reaches_everyone(shared_with)),
+        "suggested_scope": _suggested_scope(row, names or {}),
         "domain_ids": domain_ids,
         "conflict_item_ids": list(payload.get("conflict_item_ids") or []),
         "conflict_items": []
@@ -1670,7 +1702,7 @@ def _proposal(
             latest,
             DomainSharing.load(),
             evidence,
-            _user_names([row.get("decided_by"), *owners.values(), *_cosigner_ids([row])]),
+            _user_names([row.get("decided_by"), *owners.values(), *_cosigner_ids([row]), *_suggested_user_ids([row])]),
             owners,
             wait,
             owner_reach=owner_reach,
@@ -1693,7 +1725,13 @@ def _proposal(
             }
         )
     names = _user_names(
-        [*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values(), *_cosigner_ids([row])]
+        [
+            *(e.get("user_id") for e in rows),
+            row.get("decided_by"),
+            *owners.values(),
+            *_cosigner_ids([row]),
+            *_suggested_user_ids([row]),
+        ]
     )
     topic = _proposal_topics([row["id"]]).get(row["id"])
     return MemoryProposalOut.model_validate(
@@ -2120,7 +2158,15 @@ def list_memory_proposals(
         {r["id"]: _visible_evidence(evidence.get(r["id"]), withheld=reviewer.owns_only(r)) for r in rows}, ids
     )
     reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
-    names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers, *_cosigner_ids(rows)])
+    names = _user_names(
+        [
+            *(r.get("decided_by") for r in rows),
+            *owners.values(),
+            *reviewers,
+            *_cosigner_ids(rows),
+            *_suggested_user_ids(rows),
+        ]
+    )
     waits = _check_waits(ids) if target_kind == "memory" else {}
     topics = {} if owner_list else _proposal_topics(ids)
     target_scopes = _target_scopes(rows, reviewer)
@@ -2196,7 +2242,8 @@ def decide_memory_proposal(
 
     `expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the
     approver was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and
-    nothing is applied. An update or conflict resolution whose current item was retired answers
+    nothing is applied. A proposal with a `suggested_scope` approved without `scope` applies at that suggested
+    scope. An update or conflict resolution whose current item was retired answers
     `409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire
     proposal whose item is already retired closes as applied without changing it.
 

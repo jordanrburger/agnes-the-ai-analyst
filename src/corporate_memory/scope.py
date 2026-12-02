@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.sql.elements import ColumnElement
 
 ALL = "all"
+SUGGESTED_SCOPE_KEY = "suggested_scope"
 
 KIND_ALL = "all"
 KIND_GROUP = "group"
@@ -247,7 +248,14 @@ class MemoryReader:
         return self._string_clause(revisions.c.scope)
 
     def proposal_clause(self, proposals: sa.Table) -> ColumnElement[bool]:
-        return self._string_clause(proposals.c.payload["scope"].astext)
+        scope = proposals.c.payload["scope"].astext
+        if not (self.everyone and self.all_groups):
+            return self._string_clause(scope)
+        suggested = sa.and_(
+            scope == proposals.c.payload[SUGGESTED_SCOPE_KEY].astext,
+            proposals.c.payload["admin_only"].as_boolean().is_(True),
+        )
+        return sa.or_(self._string_clause(scope), suggested)
 
     def signal_clause(self, signals: sa.Table) -> ColumnElement[bool]:
         from src.repositories.memory_signals_pg import ROUTED_ORIGINS

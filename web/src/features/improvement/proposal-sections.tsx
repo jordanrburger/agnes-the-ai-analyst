@@ -42,7 +42,7 @@ import {
   SettledConflictNote,
   settledConflictSection,
 } from './conflict-sections'
-import { ReachCell } from './ReachCell'
+import { personReach, ProposalReachCell, ReachCell } from './ReachCell'
 import { RetiredItems } from './RetiredItems'
 import { movedToMemory } from './effects'
 import { SemanticEditChange } from './SemanticEditChange'
@@ -662,13 +662,13 @@ function reachFacts(proposal: Proposal, domains: Domain[], showHint: boolean) {
     {
       label: 'Reaches',
       value:
-        showHint && reachNote(proposal) ? (
+        showHint && reachNote(proposal) && !personReach(proposal) ? (
           <span className="tw:flex tw:flex-col tw:items-end tw:gap-1">
             <ReachCell shared={proposal.shared_with} domains={domains} />
             <AudienceHintNote proposal={proposal} />
           </span>
         ) : (
-          <ReachCell shared={proposal.shared_with} domains={domains} />
+          <ProposalReachCell proposal={proposal} domains={domains} />
         ),
     },
     ...(autopilotOn()

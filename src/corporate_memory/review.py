@@ -31,11 +31,17 @@ from src.corporate_memory.policy import (
     widened_scope,
 )
 from src.corporate_memory.policy import policy_decision as decide_policy
-from src.corporate_memory.scope import KIND_GROUP, Scope
+from src.corporate_memory.scope import KIND_GROUP, KIND_USER, SUGGESTED_SCOPE_KEY, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
 from src.corporate_memory.source_gaps import GAP_FIX
 from src.knowledge_directive_scan import scan_for_agent_directives
-from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
+from src.repositories import (
+    improvement_proposals_repo,
+    memory_checks_repo,
+    memory_items_repo,
+    user_groups_repo,
+    users_repo,
+)
 from src.repositories.improvement_proposals_pg import (
     MERGED_FROM_KEY,
     PASSED_TO_OWNERS_KEY,
@@ -93,6 +99,23 @@ class ReviewError(Exception):
         self.status = status
 
 
+def _suggested_person(action: str, payload: dict[str, Any], scope: Scope) -> bool:
+    return (
+        action == "create"
+        and scope.kind == KIND_USER
+        and str(scope) == payload.get(SUGGESTED_SCOPE_KEY)
+        and not payload["domain_ids"]
+        and users_repo().get_by_id(str(scope.user_id)) is not None
+    )
+
+
+def _narrowest(original: dict[str, Any], edits: dict[str, Any] | None) -> dict[str, Any] | None:
+    suggested = original.get(SUGGESTED_SCOPE_KEY)
+    if not suggested or (edits or {}).get("scope"):
+        return edits
+    return {**(edits or {}), "scope": suggested}
+
+
 def _validate(action: str, payload: dict[str, Any]) -> None:
     if action == "retire":
         return
@@ -102,7 +125,7 @@ def _validate(action: str, payload: dict[str, Any]) -> None:
         scope = Scope.parse(payload["scope"])
     except ValueError:
         raise ReviewError("invalid_scope", 422) from None
-    if not scope.organisational:
+    if not scope.organisational and not _suggested_person(action, payload, scope):
         raise ReviewError("invalid_scope", 422)
     if scope.kind == KIND_GROUP and user_groups_repo().get(scope.group_id) is None:
         raise ReviewError("invalid_scope", 422)
@@ -381,6 +404,7 @@ def decide(
                 raise ReviewError("fields_not_editable", 422)
             if decision == "approve":
                 _require_unchanged(proposal, expected_statement, expected_title)
+                edits = _narrowest(original, edits)
             payload = merged_payload(original, edits) if decision == "approve" else original
             if decision == "approve":
                 payload["edited_fields"] = edited_fields(original, payload) if edits else []
