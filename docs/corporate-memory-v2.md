@@ -1072,7 +1072,8 @@ delivery is exactly as above.
 - **Always pushed.** Binding decisions (`km_decisions.md`), personal and agent
   notes as before; in `km_approved.md` the disputed items and, ranked within the
   budget, every company item that no page listed in the index holds at its current revision
-  (a new fact before the next page sync or a revised one); and the Brain
+  (a new fact before the next page sync, a revised one, or one on the General page,
+  whose facts the index never counts as held); and the Brain
   page index `km_brain_pages.md` (`src/brain_pages/delivery.py`): title, page
   id, link and the "In short" lines of every open topic page the caller may
   read (`readable_brain_ids`). It fits the organisation share of the memory
@@ -2518,7 +2519,9 @@ beside a sentence that opens a card with the memory behind it.
   page (topic slug `~general` in area `general`), which is published with any number of
   items; its assignment row keeps the subject (`section_key` = `area/topic`), so the
   subject gets its own page as soon as it has 3 and the General page is trashed when
-  it has none. A domain Brain's page title ends with ` · <domain name>`; Company pages have
+  it has none. The writer gets each fact's subject title and gives every subject its
+  own section; the subjects are part of the page fingerprint, so renaming a small
+  subject rewrites the General page. A domain Brain's page title ends with ` · <domain name>`; Company pages have
   no suffix. There are no links between pages of different Brains.
 - A page never shows more than a session would receive: items gated per person (SharePoint
   readability) stay off shared pages and are counted as `off_pages` in the `brain-pages-sync`

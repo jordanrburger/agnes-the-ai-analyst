@@ -519,6 +519,7 @@ def test_reach_with_two_items_shows_them_on_its_general_page(world):
 
 
 def test_TEAG_3304_small_subject_under_autopilot_is_on_the_general_page_until_it_has_three(world, monkeypatch):
+    from src.brain_pages.delivery import build_index, readable_pages
     from src.brain_pages.naming import GENERAL_PAGE_SLUG
 
     _switches(monkeypatch, brain_autopilot=True)
@@ -529,6 +530,9 @@ def test_TEAG_3304_small_subject_under_autopilot_is_on_the_general_page_until_it
     general = _topic_by_slug(GENERAL_PAGE_SLUG)
     assert set(_record(general["artifact_id"])["items"]) == set(small)
     assert _topic_by_slug("pipeline")["artifact_id"] is None
+    assert any('"subject": "Pipeline"' in prompt for prompt in world.extractor.write_prompts)
+    index = build_index(readable_pages({"id": "fin1"}), None)
+    assert any(page.general for page in index.pages) and not set(small) & set(index.covered)
 
     third = _approve(statements[2], "pipeline 3", ["md_company"])
     result = _sync(world.extractor)
