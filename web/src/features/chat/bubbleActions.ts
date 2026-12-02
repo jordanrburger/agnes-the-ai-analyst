@@ -7,6 +7,7 @@ export interface BubbleTarget {
   anchor: string
   text: string
   copy: string
+  own?: boolean
 }
 
 export interface BubbleActionsApi {
