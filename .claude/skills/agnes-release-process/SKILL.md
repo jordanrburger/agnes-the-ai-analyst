@@ -96,9 +96,10 @@ of hand-editing:
 
 ```bash
 python3 scripts/release_cut.py --version 2026.42.0 --dry-run --json   # inspect the plan first
-scripts/ci/release_branch_absent.sh 2026.42.0                        # stops while release/2026.42 exists
-python3 scripts/release_cut.py --version 2026.42.0                    # write the cut, only after the check passed
 ```
+
+To write a cut by hand, run the guarded recipe in `docs/RELEASING.md`
+§ Emergency path, never `release_cut.py --version` on its own.
 
 With a version that passes the checks, nothing pending (no fragment, empty
 `[Unreleased]`) is a no-op (nothing written, exit 0).
