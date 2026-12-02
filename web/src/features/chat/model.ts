@@ -185,6 +185,7 @@ export interface ChatNotice {
   resendId?: string
   askAgainId?: string
   action?: { label: string; run: () => void }
+  cause?: 'engine'
 }
 
 export type TranscriptItem =
