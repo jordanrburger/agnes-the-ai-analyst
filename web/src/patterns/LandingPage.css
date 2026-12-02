@@ -3529,7 +3529,8 @@ div + .flag-card {
 
 .flag-card__actions {
   display: inline-flex;
-  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
 }
 
@@ -3546,6 +3547,19 @@ div + .flag-card {
 
 /* Phone: the tag sits above the title and the button under the text, so titles keep their width. */
 @media (max-width: 600px) {
+  .flag-card__row .list-row {
+    flex-wrap: wrap;
+  }
+
+  .flag-card__row .list-row__main {
+    flex-basis: 100%;
+  }
+
+  .flag-card__row .list-row__action {
+    margin-left: auto;
+    padding-block-end: 8px;
+  }
+
   .flag-card__head {
     flex-wrap: wrap;
   }

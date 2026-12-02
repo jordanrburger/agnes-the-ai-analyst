@@ -95,6 +95,7 @@ function CloseRow({
   return (
     <li className="flag-card__row">
       <ListRow
+        size="large"
         aria-haspopup="dialog"
         onClick={() => onOpen(day)}
         title={
@@ -264,6 +265,7 @@ export function AgentFlagsCard({
           return (
             <li key={day.id} className="flag-card__row">
               <ListRow
+                size="large"
                 aria-haspopup="dialog"
                 onClick={() => onOpen(day)}
                 mark={<FlagAgentMark agent={flag.agent} />}
