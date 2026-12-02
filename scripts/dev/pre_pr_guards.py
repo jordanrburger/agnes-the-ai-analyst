@@ -40,6 +40,12 @@ TAIL_LINES = 60
 REASON_CHARS = 400
 SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
 DIRECTORY_COMMANDS = frozenset({"cd", "pushd"})
+SUBSHELL_OPEN = "("
+SUBSHELL_CLOSE = ")"
+HEAD_MOVING_SUBCOMMANDS = frozenset(
+    {"commit", "merge", "rebase", "cherry-pick", "reset", "am", "pull", "checkout", "switch", "revert", "update-ref"}
+)
+LOCAL_BRANCH_PREFIX = "refs/heads/"
 UNRESOLVABLE_PATH_CHARS = "$`*?"
 MAX_SHELL_DEPTH = 4
 MAX_BASE_RECHECK = 20
@@ -84,6 +90,7 @@ class Match(NamedTuple):
     directory: str = ""
     source: str = ""
     unresolved: str = ""
+    moves_head: str = ""
 
 
 def _segments(command: str) -> list[list[str]]:
@@ -98,6 +105,9 @@ def _segments(command: str) -> list[list[str]]:
     for token in tokens:
         if token and set(token) <= set(PUNCTUATION):
             segments.append([])
+            for char in token:
+                if char in (SUBSHELL_OPEN, SUBSHELL_CLOSE):
+                    segments.extend([[char], []])
         else:
             segments[-1].append(token)
     return [segment for segment in segments if segment]
@@ -191,10 +201,11 @@ def _push_refspecs(args: list[str]) -> list[str] | None:
 
 
 def _push_source(refspecs: list[str]) -> tuple[str, str]:
-    sources = {spec.split(":", 1)[0] for spec in refspecs if not spec.startswith(":")} - {"HEAD"}
+    sources = {spec.split(":", 1)[0] for spec in refspecs if not spec.startswith(":")}
     if len(sources) > 1:
         return "", f"the push names several sources ({', '.join(sorted(sources))})"
-    return (sources.pop() if sources else ""), ""
+    source = sources.pop() if sources else ""
+    return ("" if source == "HEAD" else source), ""
 
 
 def _change_directory(directory: str, target: str) -> tuple[str, str]:
@@ -207,24 +218,30 @@ def match(command: str, depth: int = 0, directory: str = "") -> Match:
     if depth > MAX_SHELL_DEPTH:
         return Match("shell")
     problem = ""
+    moving = ""
+    scopes: list[tuple[str, str]] = []
     for segment in _segments(command):
+        if segment == [SUBSHELL_OPEN]:
+            scopes.append((directory, problem))
+            continue
+        if segment == [SUBSHELL_CLOSE]:
+            if scopes:
+                directory, problem = scopes.pop()
+            continue
         rest, skip = _strip_prefix(segment)
         if not rest:
             continue
         program = os.path.basename(rest[0])
+        nested: Match | None = None
         if program in SHELLS:
             script = _shell_script(rest)
             if script is None:
                 if any(token.startswith("-") and "c" in token[1:] for token in rest[1:] if not token.startswith("--")):
-                    return Match("shell", skip)
+                    return Match("shell", skip, moves_head=moving)
                 continue
             nested = match(script, depth + 1, directory)
-            if nested.trigger:
-                return nested._replace(skip=skip or nested.skip, unresolved=problem or nested.unresolved)
         elif program == "eval":
             nested = match(" ".join(rest[1:]), depth + 1, directory)
-            if nested.trigger:
-                return nested._replace(skip=skip or nested.skip, unresolved=problem or nested.unresolved)
         elif program in DIRECTORY_COMMANDS:
             targets = [token for token in rest[1:] if token == "-" or not token.startswith("-")]
             directory, moved = _change_directory(directory, targets[0] if targets else "~")
@@ -232,7 +249,7 @@ def match(command: str, depth: int = 0, directory: str = "") -> Match:
         elif program == "gh":
             subcommand = _gh_pr_subcommand(rest)
             if subcommand:
-                return Match(f"gh pr {subcommand}", skip, directory, "", problem)
+                return Match(f"gh pr {subcommand}", skip, directory, "", problem, moving)
         elif program == "git":
             subcommand, args, directories = _git_subcommand(rest)
             refspecs = _push_refspecs(args) if subcommand == "push" else None
@@ -242,8 +259,18 @@ def match(command: str, depth: int = 0, directory: str = "") -> Match:
                     target, step = _change_directory(target, entry)
                     moved = moved or step
                 source, several = _push_source(refspecs)
-                return Match("git push", skip, target, source, problem or moved or several)
-    return Match(None)
+                return Match("git push", skip, target, source, problem or moved or several, moving)
+            if subcommand in HEAD_MOVING_SUBCOMMANDS:
+                moving = moving or f"git {subcommand}"
+        if nested is not None:
+            if nested.trigger:
+                return nested._replace(
+                    skip=skip or nested.skip,
+                    unresolved=problem or nested.unresolved,
+                    moves_head=moving or nested.moves_head,
+                )
+            moving = moving or nested.moves_head
+    return Match(None, moves_head=moving)
 
 
 def _git(root: Path, *args: str) -> str | None:
@@ -271,6 +298,12 @@ def docs_only(root: Path, paths: list[str] | None) -> bool:
         return all(is_markdown_only_path(path) for path in paths) and runtime_consumer(root, paths) is None
     except Exception:  # noqa: BLE001
         return False
+
+
+def _all_markdown(paths: list[str] | None) -> bool:
+    from scripts.ci.ci_scope import is_markdown_only_path
+
+    return bool(paths) and all(is_markdown_only_path(path) for path in paths or [])
 
 
 def cache_key(root: Path, rev: str) -> str | None:
@@ -643,16 +676,30 @@ def decide(payload: dict, root: Path, environ: Mapping[str, str] | None = None) 
     if found.skip or environ.get(SKIP_VARIABLE) == "1":
         write_log(root, trigger, "bypass", via="command" if found.skip else "environment")
         return 0, f"WARNING: {SKIP_VARIABLE}=1 — the pre-push gate was skipped before `{trigger}`."
+    if found.moves_head:
+        write_log(root, trigger, "chained", moves=found.moves_head)
+        return 2, (
+            f"pre-push gate: `{found.moves_head}` runs before `{trigger}` in the same command, so the gate cannot "
+            f"check the commit `{trigger}` will send. Run `{found.moves_head}` as its own command, then "
+            f"`{trigger}` as a separate one."
+        )
     if problem:
         return _not_run(root, trigger, problem)
+    if found.source and not (
+        found.source.startswith(LOCAL_BRANCH_PREFIX)
+        or _git(root, "rev-parse", "--verify", "--quiet", f"{LOCAL_BRANCH_PREFIX}{found.source}")
+    ):
+        return _not_run(root, trigger, f"`{found.source}` is not HEAD or a local branch, and only those are checked")
     source = found.source or "HEAD"
     resolved = _git(root, "rev-parse", "--verify", "--quiet", f"{source}^{{commit}}")
     if not resolved:
         return _not_run(root, trigger, f"cannot resolve the pushed revision `{source}`")
     rev = resolved.strip()
     paths = changed(root, rev)
-    if docs_only(root, paths):
-        return 0, "pre-push gate: documentation-only diff, checks skipped."
+    if _all_markdown(paths):
+        with checkout(root, rev) as tree:
+            if tree is not None and docs_only(tree, paths):
+                return 0, "pre-push gate: documentation-only diff, checks skipped."
     key = cache_key(root, rev)
     cache = cache_path(root)
     if key and cache and cache.is_file() and cache.read_text(encoding="utf-8").strip() == key:

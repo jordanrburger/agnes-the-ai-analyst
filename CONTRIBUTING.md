@@ -836,7 +836,10 @@ delete), `gh pr create` and `gh pr ready`, and refuses the command while a
 check it ran fails. It checks the commit the command sends (the push's source,
 `HEAD` otherwise, in the directory a `cd` or `git -C` before it names), not the
 working tree: a dirty tree or another source is checked out into a temporary
-worktree first. It runs only the checks that commit's diff against
+worktree first. A command that moves `HEAD` before the push (`git commit &&
+git push`) is refused with a request to run the two separately, since the gate
+cannot see the commit that does not exist yet; a source other than `HEAD` or
+a local branch is not checked (NOT RUN). It runs only the checks that commit's diff against
 `origin/main` touches, in parallel:
 
 | Check | Runs when the diff changes |

@@ -82,6 +82,17 @@ def test_the_push_target_directory_and_source_are_resolved():
     assert (found.directory, found.source, found.unresolved) == ("../wt/sub", "feature", "")
     assert match("cd $WT && git push").unresolved
     assert match("git push origin a b").unresolved
+    assert match("git push origin HEAD:a feature:b").unresolved
+    assert match("(cd ../other && git status) && git push").directory == ""
+
+
+def test_a_push_chained_after_a_commit_is_refused_until_split(tmp_path):
+    assert match("git add x && git commit -m y && git push").moves_head == "git commit"
+    assert not match("git push && git commit -m y").moves_head
+    root = _repo(tmp_path)
+    code, message = decide({"tool_input": {"command": "git commit -am y && git push"}}, root, {})
+    assert code == 2 and "separate" in message
+    assert [r["outcome"] for r in _log(root)] == ["chained"]
 
 
 def test_the_checked_tree_is_the_commit_not_the_working_tree(tmp_path):
