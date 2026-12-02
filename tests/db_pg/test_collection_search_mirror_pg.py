@@ -339,5 +339,7 @@ def test_search_from_the_one_index_finds_what_the_chunk_table_finds_and_only_a_m
     _read_index(True)
     assert found("rewritten") == []
     assert found("alpha") == []
+    assert found("rewritten budget") == [second]
     _read_index(False)
     assert found("rewritten") == [first]
+    assert sorted(found("rewritten budget")) == sorted([first, second])
