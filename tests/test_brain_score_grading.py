@@ -534,6 +534,7 @@ def test_path_is_trusted_only_by_a_current_certified_run():
     dated = _checks(values=[ExpectedValue("revenue", Decimal("1200"), "CZK", "2026", Decimal("0.5"))])
     assert detect_drift(moved, "In 2025 it was 1,300 CZK.", dated, last_right) is None
     assert detect_drift(moved, "In 2026 it was 1,300 CZK.", dated, last_right)["new_value"] == "1300"
+    assert detect_drift(moved, "The 2025 cohort spent 1,300 CZK.", dated, last_right)["new_value"] == "1300"
 
 
 def test_review_text_hides_spelled_out_figures():
