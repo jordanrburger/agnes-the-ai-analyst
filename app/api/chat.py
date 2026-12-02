@@ -5013,7 +5013,7 @@ def _text_replying_to(repo: Any, chat_id: str, user_email: str, raw: Any, text: 
     parsed = reply_context.allowed(repo, chat_id, user_email, raw)
     if parsed is None:
         return text
-    return reply_context.compose(parsed[0], parsed[1], text)
+    return reply_context.compose(parsed[0], parsed[1], text, own=parsed[2])
 
 
 def _text_about_day(repo: Any, chat_id: str, user_email: str, raw: Any, text: str) -> str:
@@ -5125,6 +5125,18 @@ async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop:
             await asyncio.wait_for(stop.wait(), wait)
         except TimeoutError:
             continue
+
+
+def _persisted_turn_id(ws: WebSocket, chat_id: str, client_msg_id: str | None) -> str | None:
+    if not client_msg_id:
+        return None
+    try:
+        row = ws.app.state.chat_repo.get_message_by_client_msg_id(chat_id, client_msg_id)
+    except Exception:
+        logger.warning("could not read the turn of a delivered message in %s", chat_id, exc_info=True)
+        return None
+    turn_id = getattr(row, "turn_id", None) if row is not None else None
+    return turn_id if isinstance(turn_id, str) and turn_id else None
 
 
 async def _deliver_user_msg(
@@ -5344,8 +5356,12 @@ async def _deliver_user_msg(
             ack["client_msg_id"] = client_msg_id
         if message_id and outcome is not None:
             outcome["persisted"] = True
+        turn_id: str | None = None
         if message_id:
             ack["message_id"] = message_id
+            turn_id = await asyncio.to_thread(_persisted_turn_id, ws, chat_id, client_msg_id)
+            if turn_id:
+                ack["turn_id"] = turn_id
         else:
             # The claim dropped this submit as a duplicate of one already
             # persisted (a resend of a restored draft whose original landed
@@ -5360,6 +5376,7 @@ async def _deliver_user_msg(
                     sender_email=sender_email,
                     message_id=message_id,
                     client_msg_id=client_msg_id,
+                    turn_id=turn_id,
                 )
             except Exception:
                 logger.warning("user message echo failed for %s", chat_id, exc_info=True)
@@ -5550,7 +5567,7 @@ async def _admit_on_socket(
         for key in ("artifacts", "selection", "reply_to_run_id", "about", "reply_to")
         if frame.get(key) is not None
     }
-    reply: tuple[str, str] | None = None
+    reply: tuple[str, str, bool] | None = None
     if "reply_to" in dispatch:
         from app.chat.reply_context import descriptor
         from app.chat.reply_context import parse as parse_reply
@@ -5559,7 +5576,7 @@ async def _admit_on_socket(
         if reply is None:
             del dispatch["reply_to"]
         else:
-            dispatch["reply_to"] = descriptor(*reply)
+            dispatch["reply_to"] = descriptor(reply[0], reply[1])
     raw_copy = frame.get("working_copy")
     if raw_copy is not None:
         from app.chat import working_copy
@@ -5588,7 +5605,7 @@ async def _admit_on_socket(
         )
         if existing is None:
             if reply is not None:
-                quoted = {"turn_id": reply[0], "text": reply[1]}
+                quoted = {"turn_id": reply[0], "text": reply[1], "own": reply[2]}
                 text = await asyncio.to_thread(_text_replying_to, repo, chat_id, user_email, quoted, text)
             if frame.get("reply_to_run_id"):
                 text = await asyncio.to_thread(
@@ -5676,6 +5693,7 @@ async def _admit_on_socket(
                         sender_email=user_email,
                         message_id=receipt.message_id,
                         client_msg_id=client_id,
+                        turn_id=receipt.turn_id,
                     )
                 except Exception:
                     logger.warning("user message echo failed for %s", chat_id, exc_info=True)

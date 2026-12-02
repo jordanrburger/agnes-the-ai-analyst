@@ -580,6 +580,8 @@ Every message bubble of {{ brand }} or an agent can take a reaction or a reply, 
 - **Reply** puts a **Replying to** chip above your message box. Your message then shows the bubble you answered as a quote above your words, and the agent reads your message as an answer to that bubble, not to its latest one. Remove the chip to send an ordinary message.
 - **Copy** copies the text of that one bubble.
 
+Your own messages take a reply too. Hover one and **Reply** and **⋯** appear to its left (no reactions there). Replying to your own message shows **Replying to yourself** and tells the agent that your new words follow up on that earlier message, which helps when you work on several things at once in one conversation.
+
 In a conversation you can only read, the **⋯** menu stays and offers **Copy**.
 
 ### Pointing at a table, artifact or person

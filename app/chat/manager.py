@@ -9689,6 +9689,7 @@ class ChatManager:
         message_id: str,
         client_msg_id: str | None,
         sender_agent: dict | None = None,
+        turn_id: str | None = None,
     ) -> None:
         """Show a persisted user message to every socket attached to the session,
         so a second tab sees the question beside the answer it is about to get.
@@ -9702,6 +9703,8 @@ class ChatManager:
             frame["client_msg_id"] = client_msg_id
         if sender_agent:
             frame["sender_agent"] = sender_agent
+        if turn_id:
+            frame["turn_id"] = turn_id
         await self._broadcast(live, frame, offload_stamp=True)
 
     @staticmethod
