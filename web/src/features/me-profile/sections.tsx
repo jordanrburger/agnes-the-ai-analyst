@@ -237,8 +237,8 @@ export function notificationSections({
   if (sources.personalAgent)
     facts.push({
       key: 'agent',
-      label: 'Your artifact agent',
-      value: <AppLink href={sources.personalAgentHref}>Open artifact agent</AppLink>,
+      label: 'Changes to artifacts you follow',
+      value: <AppLink href={sources.personalAgentHref}>Artifact updates</AppLink>,
     })
   if (facts.length > 0)
     sections.push({

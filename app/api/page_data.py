@@ -227,7 +227,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
     }
 
 
-@router.get("/personal-agent", response_model=PersonalAgentPageData)
+@router.get("/artifact-updates", response_model=PersonalAgentPageData)
 def personal_agent_page_data(_user: dict = Depends(get_current_user)):
     """Which parts of the personal agent page are switched on."""
     from app.chat.agent_conversations import conversations_enabled

@@ -43,7 +43,7 @@ export function agentHeader(
   return {
     eyebrow: 'Settings',
     back,
-    title: 'Your artifact agent',
+    title: 'Artifact updates',
     subtitle: 'Watches the artifacts you follow and tells you only about changes that matter.',
     primaryAction: conversationAgentId ? (
       <Button

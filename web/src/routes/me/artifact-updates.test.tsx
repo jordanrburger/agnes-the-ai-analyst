@@ -8,7 +8,7 @@ import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
 import { clickToastAction } from '../../test-toasts'
 
-const PAGE = '/me/personal-agent'
+const PAGE = '/me/artifact-updates'
 const calls: { method: string; path: string; body: unknown }[] = []
 let reported = false
 let instructions: { id: string; text: string; revision_id: string }[] = []
@@ -64,7 +64,7 @@ beforeEach(() => {
     const raw = req.method === 'GET' ? '' : await req.text()
     const body = raw ? JSON.parse(raw) : null
     calls.push({ method: req.method, path: url.pathname, body })
-    if (req.method === 'GET' && url.pathname === '/api/me/personal-agent')
+    if (req.method === 'GET' && url.pathname === '/api/me/artifact-updates')
       return json({
         provisioned: true,
         agent_id: 'ag_1',
@@ -85,7 +85,7 @@ beforeEach(() => {
         pending_digest_items: 0,
         missed_reports: reported ? 1 : 0,
       })
-    if (req.method === 'GET' && url.pathname === '/api/me/personal-agent/settings')
+    if (req.method === 'GET' && url.pathname === '/api/me/artifact-updates/settings')
       return json({
         auto_follow: true,
         digest_local_time: '08:00',
@@ -97,9 +97,9 @@ beforeEach(() => {
         paused: false,
         pause_reason: null,
       })
-    if (req.method === 'GET' && url.pathname === '/api/me/personal-agent/digests')
+    if (req.method === 'GET' && url.pathname === '/api/me/artifact-updates/digests')
       return json([digest()])
-    if (req.method === 'POST' && url.pathname === '/api/me/personal-agent/missed') {
+    if (req.method === 'POST' && url.pathname === '/api/me/artifact-updates/missed') {
       reported = true
       return json(
         { event_id: 'evt_skipped', reported_at: '2026-10-13T09:00:00Z', already_reported: false },
@@ -164,7 +164,7 @@ function mount(standingInstructions = false) {
   )
 }
 
-describe('Your artifact agent', () => {
+describe('Artifact updates', () => {
   it('reports a skipped change from a digest as missed', async () => {
     mount()
     await userEvent.click(await screen.findByRole('button', { name: /2026-10-13/ }))
@@ -172,7 +172,7 @@ describe('Your artifact agent', () => {
     await waitFor(() =>
       expect(calls).toContainEqual({
         method: 'POST',
-        path: '/api/me/personal-agent/missed',
+        path: '/api/me/artifact-updates/missed',
         body: { event_id: 'evt_skipped' },
       }),
     )
