@@ -18,7 +18,6 @@ from src.repositories.improvement_proposals_pg import (
     TARGET_KIND_MEMORY,
 )
 
-MERGE_SWITCH = "memory_proposal_merge"
 COMBINE_PURPOSE = "memory_improvement_combine"
 COMBINABLE_ACTION = "create"
 MAX_COMBINE_CANDIDATES = 3
@@ -55,12 +54,6 @@ class Combination:
     title: str
     statement: str
     reason: str
-
-
-def merge_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(MERGE_SWITCH))
 
 
 def same_reach(payload: Mapping[str, Any], domain_ids: Collection[str], scope: str) -> bool:

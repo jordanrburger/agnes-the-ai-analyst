@@ -170,6 +170,10 @@ class PersonalAgentsPgRepository:
         )
         return dict(row) if row else None
 
+    def bound_agent_in(self, conn: Connection, agent_id: str) -> dict[str, Any] | None:
+        row = conn.execute(sa.text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
+        return dict(row) if row else None
+
     def get_by_agent(self, agent_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (

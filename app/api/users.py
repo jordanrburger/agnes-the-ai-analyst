@@ -1158,19 +1158,6 @@ def relink_user_identity(user_id: str, user: dict = Depends(require_super_admin)
     return IdentityRelinkResponse(user_id=user_id, identity_removed=removed, snapshot_dropped=dropped)
 
 
-def require_account_changes_on() -> None:
-    from src.accounts import feature_on
-
-    if not feature_on():
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "code": "feature_disabled",
-                "message": "changing an account's email and merging accounts are turned off on this instance",
-            },
-        )
-
-
 class ChangeEmailRequest(BaseModel):
     email: str = Field(min_length=1, max_length=320)
     relink: bool = False
@@ -1210,7 +1197,6 @@ async def change_user_email(
     payload: ChangeEmailRequest,
     request: Request,
     user: dict = Depends(require_super_admin_not_agent_token),
-    _switch_on: None = Depends(require_account_changes_on),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Change an account's email and move everything keyed by the old address to the new one.
@@ -1379,7 +1365,6 @@ async def merge_user_accounts(
     payload: AccountMergeRequest,
     request: Request,
     user: dict = Depends(require_super_admin_not_agent_token),
-    _switch_on: None = Depends(require_account_changes_on),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Merge a duplicate account (`merged_user_id`) into this one (the account that survives).

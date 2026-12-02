@@ -313,7 +313,8 @@ Everything above can also be done from the app's own page, so
 you do not need a terminal. Open the app and, as its owner, a collaborator or
 an admin, you get these sections below the app's header. A closed section says
 what it holds before you open it, such as "Small · sleeps after 30 minutes",
-"2 variables · no secrets" or "3 jobs · last run failed", and a job whose last
+"2 variables · no secrets", "3 jobs · last run failed", who can open the app
+("Groups") or whose access it reads data with ("Reads as you"), and a job whose last
 run failed is also named in the note at the top of the page with a link to that
 run:
 
@@ -1051,6 +1052,17 @@ declared metric) and `goal` (how to read the chart) are optional. You can
 declare up to 50 metrics and 50 charts. A metric that names a view that does
 not exist, or a chart that names a metric that does not exist, is refused when
 you sync.
+
+**A metric on Home.** A metric that a person can pin as a number on their
+[Home](/documentation/home) needs one source: a `view` of yours, or an `action`
+you declared with `read_only: true`, and no parameter that is required and has
+no default. The source answers exactly one row with a number in a column named
+`value`. Optional columns: `previous` (the same number one period earlier, which
+gives the change), `target`, `period` (text such as `October 2026`) and `unit`
+(for example `CZK`). The app decides which row is the headline number, so a
+view that has one row per company needs a second view that returns the group
+figure. A metric with both a `view` and an `action` is refused when you sync, as
+is an `action` that does not exist or is not read-only.
 
 Say where things are. Give each tab a `description`, and give each metric,
 chart and view a `tab` with the `id` of the tab that shows it. An agent then

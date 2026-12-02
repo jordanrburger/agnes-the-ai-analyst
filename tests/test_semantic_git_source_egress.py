@@ -227,15 +227,6 @@ class TestAVaultTokenBeatsTheEnvVar:
     def test_no_credential_when_neither_is_set(self, monkeypatch):
         assert self._clone(monkeypatch, token_env=None, vault_token=None) == ""
 
-    def test_the_stored_token_is_read_only_while_the_switch_is_on(self, monkeypatch):
-        from src.semantic import git_token
-
-        monkeypatch.setattr(git_token, "system_secrets_repo", lambda: type("R", (), {"get": lambda s, n: "tok"})())
-        monkeypatch.setattr(git_token, "vault_token_enabled", lambda: False)
-        assert git_token.stored_token("ss_1") is None
-        monkeypatch.setattr(git_token, "vault_token_enabled", lambda: True)
-        assert git_token.stored_token("ss_1") == "tok"
-
 
 class TestTheSecretEndpoint:
     def _create(self, client, token, repo_url="https://github.com/org/models.git"):
@@ -252,15 +243,6 @@ class TestTheSecretEndpoint:
         from cryptography.fernet import Fernet
 
         monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
-        monkeypatch.setattr("src.semantic.git_token.vault_token_enabled", lambda: True)
-
-    def test_switched_off_is_a_409(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("src.semantic.git_token.vault_token_enabled", lambda: False)
-        client, token = seeded_app["client"], seeded_app["admin_token"]
-        source_id = self._create(client, token)
-        r = client.put(f"/api/admin/semantic-sources/{source_id}/secret", json={"value": "tok"}, headers=_auth(token))
-        assert r.status_code == 409
-        assert r.json()["detail"]["error"] == "feature_disabled"
 
     def test_stored_token_is_reported_by_presence_and_dropped_with_the_source(self, seeded_app, vault):
         from src.repositories import system_secrets_repo

@@ -1643,18 +1643,35 @@ class TestMemoryReviewSmoke:
         again = c.post("/api/memory/autopilot/runs", json={"limit": 5, "rejected": True}, headers=h)
         assert again.status_code == 200 and again.json()["open"] == 0, again.text
 
-    def test_merge_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
+    def test_reach_widening_is_admin_only_and_needs_autopilot_and_everyone_reach(self, seeded_app_both, monkeypatch):
         from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        analyst = c.post("/api/memory/autopilot/widenings", json={}, headers=_analyst_headers(seeded_app_both))
+        assert analyst.status_code == 403, analyst.text
+        off = c.post("/api/memory/autopilot/widenings", json={}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert off.status_code == 501, off.text
+            return
+        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "brain_autopilot" or real(name))
+        monkeypatch.setattr("app.instance_config.get_memory_config", lambda: {"approval_policy": "review"})
+        groups = c.post("/api/memory/autopilot/widenings", json={}, headers=h)
+        assert groups.status_code == 409 and groups.json()["detail"]["error"] == "autopilot_reach_is_groups"
+        monkeypatch.setattr("src.corporate_memory.reach.autopilot_reach", lambda: "everyone")
+        dry = c.post("/api/memory/autopilot/widenings", json={"dry_run": True}, headers=h)
+        assert dry.status_code == 200, dry.text
+        assert dry.json()["dry_run"] is True and dry.json()["widened_items"] == 0
+
+    def test_merge_answers_404_for_an_unknown_proposal(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         if seeded_app_both["backend"] == "duckdb":
             pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_proposal_merge" and real(name))
         body = {"other_id": "prop_y", "statement": "s", "expected_statement": "s", "expected_other_statement": "s"}
         r = c.post("/api/memory/proposals/prop_x/merge", json=body, headers=h)
         assert r.status_code == 404, r.text
-        assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
+        assert r.json()["detail"] == {"error": "proposal_not_found"}
 
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -2626,14 +2643,9 @@ class TestUsersSmoke:
 
 
 class TestAccountEmailChangeSmoke:
-    def test_round_trip_behind_the_switch(self, seeded_app_both):
+    def test_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         body = {"email": "renamed@example.com", "dry_run": True}
-        off = c.post("/api/users/analyst1/email", json=body, headers=h)
-        assert off.status_code == 404, off.text
-        assert off.json()["detail"]["code"] == "feature_disabled"
-        switch_on = {"sections": {"features": {"account_email_change_and_merge": True}}}
-        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
         r = c.post("/api/users/analyst1/email", json=body, headers=h)
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
@@ -2645,17 +2657,12 @@ class TestAccountEmailChangeSmoke:
 
 
 class TestAccountMergeSmoke:
-    def test_round_trip_behind_the_switch(self, seeded_app_both):
+    def test_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         from src.repositories import users_repo
 
         users_repo().create(id="dup-smoke", email="dup-smoke@example.com", name="Duplicate")
         body = {"merged_user_id": "dup-smoke", "keep_email": "survivor", "dry_run": True}
-        off = c.post("/api/users/analyst1/merge", json=body, headers=h)
-        assert off.status_code == 404, off.text
-        assert off.json()["detail"]["code"] == "feature_disabled"
-        switch_on = {"sections": {"features": {"account_email_change_and_merge": True}}}
-        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
         r = c.post("/api/users/analyst1/merge", json=body, headers=h)
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
@@ -6901,7 +6908,6 @@ class TestSemanticLayerSmoke:
         from cryptography.fernet import Fernet
 
         monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
-        monkeypatch.setattr("src.semantic.git_token.vault_token_enabled", lambda: True)
         c = seeded_app_both["client"]
         h = _admin_headers(seeded_app_both)
         created = c.post(

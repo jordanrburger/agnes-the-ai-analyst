@@ -1330,12 +1330,6 @@ def get_artifact_viewer_enabled() -> bool:
     return bool(switch_value("artifact_viewer"))
 
 
-def get_semantic_source_vault_token_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("semantic_source_vault_token"))
-
-
 def get_data_app_alert_cooldown_minutes() -> int:
     raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60

@@ -454,13 +454,22 @@ _NO_CHIEF_OF_STAFF_CODES = frozenset({"chief_of_staff_disabled", "chief_of_staff
 
 
 def _no_chief_of_staff(r: httpx.Response) -> bool:
-    if r.status_code not in (404, 409):
+    if r.status_code not in (403, 404, 409, 501):
         return False
     try:
-        detail = r.json().get("detail")
+        body = r.json()
     except ValueError:
         return False
-    return isinstance(detail, dict) and detail.get("code") in _NO_CHIEF_OF_STAFF_CODES
+    if not isinstance(body, dict):
+        return False
+    if r.status_code == 501:
+        return body.get("error") == "requires_postgres_backend"
+    detail = body.get("detail")
+    if not isinstance(detail, dict):
+        return False
+    if r.status_code == 403:
+        return detail.get("code") == "connector_credential_not_allowed"
+    return detail.get("code") in _NO_CHIEF_OF_STAFF_CODES
 
 
 def _raise_for_status_with_detail(r: httpx.Response, *, cut_link_hint: bool = True, not_found_hint: str = "") -> None:
