@@ -39,11 +39,6 @@ CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
 EXCLUDED_FROM_SWEEP = {
-    "account_email_change_and_merge": (
-        "gates the POST routes that change an account's email or merge two accounts; they need a super admin "
-        "when super admin mode is on, which the admin persona need not be, and a shared instance has no "
-        "account the sweep may rename or merge"
-    ),
     "unit_groups": (
         "its routes are admin-only and sit behind the people and directory switches too, which the sweep's personas "
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
@@ -315,6 +310,10 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "brain_score": SweptFlag(
+        ("features", "brain_score"),
+        (StatusProbe("admin", "/api/admin/brain-score/sets", (404,), (200,), off_code="brain_score_disabled"),),
+    ),
     "google_chat_notifications": SweptFlag(
         ("google_chat", "enabled"),
         (StatusProbe("admin", "/api/admin/google-chat", (404,), (200,), off_code="google_chat_disabled"),),
@@ -545,13 +544,7 @@ SWEEP: dict[str, SweptFlag] = {
     "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_images": SweptFlag(("features", "mcp_passthrough_images")),
     "mcp_skill_read": SweptFlag(("features", "mcp_skill_read")),
-    "memory_check_early_stop": SweptFlag(
-        ("corporate_memory_v2", "check_early_stop"), inert_while_off=("corporate_memory_v2",)
-    ),
     "memory_promotion": SweptFlag(("memory", "promotion_enabled"), inert_while_off=("corporate_memory_v2",)),
-    "memory_defined_term_guard": SweptFlag(
-        ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
-    ),
     "brain_fast_path": SweptFlag(
         ("features", "brain_fast_path"), inert_while_off=("session_analysis", "corporate_memory_v2")
     ),
@@ -592,7 +585,8 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_decision_offers": SweptFlag(
         ("corporate_memory_v2", "decision_offers"),
         (StatusProbe("analyst_a", "/api/decision-offers", (404,), (200, 501), off_code="decision_offers_disabled"),),
-        inert_while_off=("corporate_memory_v2", "company_decisions"),
+        surface_needs_on=("corporate_memory_v2", "company_decisions"),
+        surface_needs_off=("brain_autopilot",),
     ),
     "memory_decision_offers_claude_code": SweptFlag(
         ("corporate_memory_v2", "decision_offers_claude_code"),
@@ -600,9 +594,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_question_decide": SweptFlag(
         ("corporate_memory_v2", "question_decide"), inert_while_off=("corporate_memory_v2",)
-    ),
-    "memory_proposal_merge": SweptFlag(
-        ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_settle_unproven": SweptFlag(
         ("corporate_memory_v2", "settle_unproven"), inert_while_off=("corporate_memory_v2",)
@@ -650,6 +641,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "knowledge_repository_search_index": SweptFlag(
         ("features", "knowledge_repository_search_index"), inert_while_off=("knowledge_repository",)
+    ),
+    "collections_search_index": SweptFlag(
+        ("features", "collections_search_index"), inert_while_off=("search_index_mirror",)
     ),
     "knowledge_repository_capture": SweptFlag(
         ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository",)

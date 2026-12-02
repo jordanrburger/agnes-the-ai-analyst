@@ -20,7 +20,6 @@ import anyio
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
-from sqlalchemy import exc as sa_exc
 from starlette.types import Message
 from starlette.websockets import WebSocketState
 
@@ -85,6 +84,7 @@ from app.chat.artifact_sources import (
 )
 from app.chat.audit import write_audit
 from app.chat.cant_help import attach_cant_help
+from app.chat.default_agent import default_agent_id as _default_agent_id
 from app.chat.client_surface import CLIENT_HEADER, UNKNOWN_SURFACE, client_surface
 from app.chat.context_clear import ContextClearRefused, builtin_commands
 from app.chat.conversation_link import conversation_url
@@ -465,21 +465,6 @@ def _home_agent_id(user: dict) -> str | None:
 
 def _get_repo(request: Request) -> ChatRepository:
     return request.app.state.chat_repo
-
-
-def _default_agent_id(owner_user_id: str) -> str:
-    """Resolve the caller's default agent id, attributing every web session
-    to it (behavior otherwise unchanged — same profile, same rails).
-
-    Seeding a default takes an advisory lock, but nothing in the database
-    enforces one default per person; what can still fire on a first-touch
-    race is the slug constraint (``uq_agents_owner_slug``). Retry once — the
-    winner's row now exists, so the retried SELECT finds it.
-    """
-    try:
-        return agents_repo().get_or_create_default(owner_user_id)["id"]
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        return agents_repo().get_or_create_default(owner_user_id)["id"]
 
 
 def _routed_ask_agent(context: dict[str, Any], user: dict[str, Any]) -> str | None:

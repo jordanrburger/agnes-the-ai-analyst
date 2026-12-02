@@ -58,9 +58,9 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
         id="admin",
         sentence=(
             "For administering this instance (background jobs, the people directory, telemetry, artifacts, "
-            "knowledge digests) there are dedicated admin tools: find them with tool search."
+            "knowledge digests, Brain Score runs) there are dedicated admin tools: find them with tool search."
         ),
-        prefixes=("admin_",),
+        prefixes=("admin_", "brain_score_"),
         admin=True,
     ),
     ToolGroup(

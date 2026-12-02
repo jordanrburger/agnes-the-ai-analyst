@@ -2154,6 +2154,11 @@ def _echo_merge_report(body: dict) -> None:
             f"  {'would release' if preview else 'released'}{origin} {body['phone_numbers_released']} phone "
             "number(s) of the already deactivated duplicate; the person can verify them again on the original"
         )
+    if body.get("brain_score_people_archived"):
+        typer.echo(
+            f"  {'would take' if preview else 'took'}{origin} {body['brain_score_people_archived']} Brain Score "
+            "person(s) of the duplicate out of their sets; add the original to those sets again"
+        )
     assistant_automation = dict(body.get("default_agent_disabled") or {})
     secrets_revoked = assistant_automation.pop("agent_trigger_secrets_revoked", 0)
     for table, count in sorted(assistant_automation.items()):

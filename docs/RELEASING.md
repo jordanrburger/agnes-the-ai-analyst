@@ -324,6 +324,44 @@ A patch that carries an Alembic revision whose parent is not the release's head
 first lifts it on `main`: see
 [`migrations.md`](migrations.md#a-migration-a-patch-release-carries).
 
+### A later version of a week
+
+Once `release/YYYY.W` exists, every later version of week `W` is a patch on
+that branch (`release_cut.py --patch`), never a cut from `main`.
+`daily-cut.yml` and `release-branch-cut.yml` both refuse a week-`W` version
+while the branch exists (`scripts/ci/release_branch_absent.sh`, which also
+stops when it cannot read the remote). A cut from `main` in that week would
+share the version numbers with the branch but not its code: in 2026.49, `.0`
+to `.5` lived on `release/2026.49` while `.7` and `.8` were cut from `main`,
+so the branch can still cut `.6`, but the patch after it, `.7`, is already
+tagged from `main`, and the next release had to be tested from both lines.
+
+To get changes onto one instance before the next week's release, pick one of:
+
+| Option | What | When |
+|---|---|---|
+| A. A pinned `main` build | A `rel-dev-trial-*` fleet manifest of one `main` build (`stable-YYYY.MM.N`), pinned on the instance with `release_channel = "none"` and no `follow_tag` (a set one overrides the pin); outside the fleet, the instance pins that build's image. No version, no tag. | Preferred when a patch would carry too many commits or migrations. |
+| B. `follow_tag` | The instance follows `daily`, `stable` or a `dev-*` tag (`release_channel = "none"`, `auto_upgrade = true`) and runs whatever that tag names. | Test and internal instances only: the instance pulls a build without waiting for its tests to pass. |
+| D. A patch | Cherry-picks on `release/YYYY.W`, cut with `release_cut.py --patch`; a migration whose parent is not the release's head is lifted on `main` first ([`migrations.md`](migrations.md#a-migration-a-patch-release-carries)). | A few fixes. |
+
+With A or B the instance has every migration of that build, so it cannot go
+back to the release line. It rejoins only on a release that carries every
+revision it has applied (the release manifest's `alembic_revisions`), and only by hand, since no stage rollout moves an
+instance on `none`. The way back is `references/main-build.md` step 6, in
+full: the upgrade test from the pinned build, the check for a lifted head,
+then the `stable` stage's release and platform pair (Kofola and Cuesta: their
+own release steps), verification and `post_steps`. A
+test instance already on `none` pins a release by setting `release` and
+clearing `follow_tag` in one pull request, and follows a tag only with
+`auto_upgrade = true`. The fleet procedures are keboola/agnes-fleet's
+`agnes-release` skill: `references/main-build.md` for A and B,
+`references/hotfix.md` for D.
+
+A patch takes the branch's version plus one (`--patch` accepts nothing
+else). If a tag already holds that number, fetch the branch and look at what
+the tag points at before anything else: another patch may have landed, or a
+cut from `main` took it. Decide with the operator; never skip a number.
+
 ### Ticket before PR creation
 
 Before an agent opens any PR, including a draft or a manual release-cut,
@@ -677,14 +715,40 @@ same pure logic `daily-cut.yml` calls — run it directly when you need a cut
 from an environment that can push branches but can't dispatch a workflow:
 
 ```bash
-python3 scripts/release_cut.py --version 2026.42.0   # this week's next YYYY.W.P
-git checkout -b release-cut/v<version>
-git add CHANGELOG.md pyproject.toml server.json uv.lock
-git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
-git commit -m "release: <version>"
-git push -u origin HEAD
-gh pr create --label release-cut --title "release: <version>" --body "..."
+(
+  set -euo pipefail
+  version=2026.42.0   # this week's next YYYY.W.P
+  repo=keboola/agnes-the-ai-analyst
+  urls="$(git remote get-url origin; git remote get-url --all --push origin)"
+  while read -r url; do
+    [ "$(gh repo view "$url" --json nameWithOwner --jq .nameWithOwner)" = "$repo" ]   # every fetch and push URL of origin is the canonical repository, not a fork or mirror
+  done <<< "$urls"
+  body=/path/to/body.md   # the PR template, its Ticket section filled in
+  git fetch origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release/*:refs/remotes/origin/release/*' --tags
+  if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --unshallow origin; fi   # the back-merge check needs full history
+  main_sha="$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')"
+  git worktree add --detach "../cut-$version" "$main_sha"
+  cd "../cut-$version"   # the checks below run from canonical main, not the starting checkout
+  trap 'cd - >/dev/null; git worktree remove --force "../cut-$version"' ERR
+  scripts/ci/release_branch_absent.sh "$version"   # stops while release/2026.42 exists
+  scripts/ci/unreconciled_release_cuts.sh "$main_sha" >/dev/null   # stops while a branch cut is not merged back
+  open="$(gh pr list --repo "$repo" --label release-cut --state open --json number --jq '.[].number')"
+  [ -z "$open" ]   # stops while a cut PR is open
+  python3 scripts/release_cut.py --version "$version" --dry-run --json | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("noop", False))'   # stops on a refused version or nothing to cut
+  git switch -c "release-cut/v$version"
+  trap - ERR
+  python3 scripts/release_cut.py --version "$version"
+  git add CHANGELOG.md pyproject.toml server.json uv.lock
+  git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
+  git commit -m "release: $version"
+  git push origin "HEAD:refs/heads/release-cut/v$version"
+  gh pr create --repo "$repo" --base main --head "release-cut/v$version" \
+    --label release-cut --title "release: $version" --body-file "$body"
+)
 ```
+
+This path is for when Actions cannot run; while they can, a shell does not
+share the cut workflows' concurrency group, so use `daily-cut.yml` instead.
 
 `--dry-run --json` prints the computed plan (next version, the bullets it
 would ship) without writing anything — use it to sanity-check before
@@ -742,6 +806,9 @@ cut PR above.
 
 See § The version: `YYYY.W.P` above: this week's year and week, and `P` one
 above the highest `vYYYY.W.*` tag of the week (0 when there is none).
+That rule is for a cut from `main`. While `release/YYYY.W` exists, the week
+has no cut from `main` left and a patch takes the branch's version plus one:
+see § A later version of a week.
 `scripts/release_cut.py` reads the CURRENT version straight out of
 `pyproject.toml` and refuses one that is not above it — since only the cut PR
 itself ever writes that field, there is no drift to reconcile.

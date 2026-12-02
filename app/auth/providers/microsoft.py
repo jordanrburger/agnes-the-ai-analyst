@@ -30,6 +30,7 @@ and OFF by default (``auth.microsoft.group_sync_enabled`` /
 the admin-consent step.
 """
 
+import asyncio
 import os
 import logging
 from urllib.parse import quote
@@ -351,7 +352,7 @@ async def microsoft_callback(request: Request):
         # tampering. default=None → safe_next_path resolves to the
         # operator-configured home route (AGNES_HOME_ROUTE /
         # instance.home_route / /dashboard).
-        target = safe_next_path(request.session.pop("login_next", None), user_id=user["id"])
+        target = await asyncio.to_thread(safe_next_path, request.session.pop("login_next", None), user_id=user["id"])
         from app.api.source_credentials import sign_in_landing
 
         target = await sign_in_landing(request, user["id"], target, provider="microsoft")

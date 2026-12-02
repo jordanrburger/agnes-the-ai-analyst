@@ -72,6 +72,12 @@ description**, but you do both by tool call (below).
 - `row_limit`: at most 5000, default 1000.
 - A metric's `view`, a chart's `metric` and any `tab` must name something the
   file declares, or the sync is refused.
+- A metric can be pinned to a person's Home when it names a `view`, or an
+  `action` declared with `read_only: true` (not both), and that source has no
+  required parameter without a default. The source returns exactly one row with
+  a numeric `value`, and optionally `previous`, `target`, `period` and `unit`.
+  Return the headline figure (for example the group total) in a view made for
+  it; the server never picks one row out of several.
 - Limits: 50 views, 20 parameters per view, 20 tabs, 50 metrics, 50 charts,
   30 UI targets, no limit on actions; the file is at most 256 KiB.
 - Unknown keys inside `ui` are refused; an unrecognised top-level key is

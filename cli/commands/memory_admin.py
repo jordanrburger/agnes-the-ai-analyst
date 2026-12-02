@@ -189,6 +189,7 @@ def proposals_show(proposal_id: str, as_json: bool = typer.Option(False, "--json
     domains = ", ".join(_plain_excerpt(d) for d in row["domain_ids"]) or "(none)"
     hint = f" (hint: {_plain_excerpt(row['audience_hint'])})" if row.get("audience_hint") else ""
     typer.echo(f"Domains: {domains}  Scope: {_plain_excerpt(row.get('scope') or row.get('audience') or 'all')}{hint}")
+    _echo_held(row.get("held_for_people"))
     for evidence in row["evidence"]:
         origin = "/".join(_plain_excerpt(evidence.get(k)) for k in ("source", "thread_id") if evidence.get(k)) or "-"
         typer.echo(f'  - {origin}: "{_plain_excerpt(evidence["evidence_quote"])}"')
@@ -214,6 +215,22 @@ def proposals_show(proposal_id: str, as_json: bool = typer.Option(False, "--json
         typer.echo(f"Effective text: {_plain_excerpt(semantic['current_text']) or '(empty)'}")
         typer.echo(f"Proposed text:  {_plain_excerpt(semantic['new_text'])}")
         typer.echo(f"Probe: {_plain_excerpt(semantic['probe_verdict'])}")
+
+
+def _agreed_terms(entry: dict) -> str:
+    named = _plain_excerpt(entry["named"])
+    if entry.get("terms") is None:
+        return f"{named} (matched definition not shown: admins with full access see it when the definitions can be read)"
+    terms = ", ".join(f"{_plain_excerpt(t['kind'])} {_plain_excerpt(t['name'])}" for t in entry["terms"])
+    return f"{named} ({terms or 'no longer matches an agreed definition'})"
+
+
+def _echo_held(held: dict | None) -> None:
+    if not held:
+        return
+    typer.echo(f"Held for people: {_plain_excerpt(held['explanation'])}")
+    for entry in held.get("defined_terms") or []:
+        typer.echo(f"Agreed definition: {_agreed_terms(entry)}")
 
 
 def _decide(proposal_id: str, body: dict, yes: bool, verb: str) -> None:
@@ -1379,4 +1396,52 @@ def autopilot_run(
     typer.echo(
         f"approved {totals['approved']}, rejected {totals['rejected']}, held for people {totals['held']}, "
         f"errors {totals['error']}, not reached {run['remaining']}"
+    )
+
+
+_KEPT_NARROW_REASONS = {
+    "sensitive_domain": "in a sensitive domain",
+    "secret": "holds a secret",
+    "private_source": "from a private conversation",
+    "deleted_domain": "linked to a deleted domain",
+}
+
+
+@autopilot_app.command("widen")
+def autopilot_widen(
+    dry_run: bool = typer.Option(False, "--dry-run", help="List what would reach everyone without changing it"),
+    as_json: bool = typer.Option(False, "--json", help="Print the raw results"),
+):
+    """Widen company memory kept for a group so it reaches everyone.
+
+    Needs Brain autopilot and corporate_memory_v2.autopilot_reach set to everyone. Items and open proposals in a
+    sensitive domain, holding a secret or from a private conversation keep their reach. Safe to run again.
+    """
+    resp = api_post("/api/memory/autopilot/widenings", json={"dry_run": dry_run}, timeout=_AUTOPILOT_TIMEOUT_SECONDS)
+    if resp.status_code == 404:
+        typer.echo("Failed to widen memory: brain_autopilot is off on this instance.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 409:
+        typer.echo(
+            "Failed to widen memory: corporate_memory_v2.autopilot_reach is not everyone on this instance.", err=True
+        )
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp, "widen memory")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    verb = "would reach" if body["dry_run"] else "now reaches"
+    for row in body["items"]:
+        typer.echo(f"{row['id']}: item {verb} everyone (was {row['from_scope']}) {_plain_excerpt(row['title'] or '')}")
+    for row in body["proposals"]:
+        typer.echo(f"{row['id']}: open proposal {verb} everyone {_plain_excerpt(row['title'] or '')}")
+    for row in body["kept"]:
+        reason = _KEPT_NARROW_REASONS.get(row["reason"], row["reason"])
+        typer.echo(f"{row['id']}: {row['kind']} kept for its group, {reason}")
+    prefix = "would widen" if body["dry_run"] else "widened"
+    typer.echo(
+        f"{prefix} {body['widened_items']} items and {body['widened_proposals']} open proposals, "
+        f"kept {body['kept_narrow']} for their group"
     )

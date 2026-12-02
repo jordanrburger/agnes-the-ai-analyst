@@ -44,14 +44,21 @@ def content_principal(session: Any, owner: dict[str, Any] | None) -> Any:
     """The identity this session's delivered content resolves for.
 
     Returns ``owner`` unchanged for a plain solo session, a restricted
-    principal for a narrowing agent session, or ``None`` when
+    principal for a narrowing agent session, the persona viewed by the
+    initiator for a Brain Score attempt (``owner`` ignored), or ``None`` when
     the identity cannot be resolved (deliver nothing).
 
     Mirrors ``_mint_identity_jwt``'s decision exactly, so the text a sandbox
     receives and the authority its tool calls run under cannot disagree about
     who the session is.
     """
-    if session is None or owner is None:
+    if session is None:
+        return owner
+    from app.auth.scoring_identity import session_is_scoring
+
+    if session_is_scoring(session):
+        return _scoring_principal(session)
+    if owner is None:
         return owner
     from src.source_access.channel_reach import channel_principal, is_channel_session
 
@@ -91,6 +98,19 @@ def content_principal(session: Any, owner: dict[str, Any] | None) -> Any:
         )
     except Exception:
         logger.warning("session identity: agent narrowing failed — resolving to nothing", exc_info=True)
+        return None
+
+
+def _scoring_principal(session: Any) -> Any:
+    try:
+        from app.auth.scoring_identity import binding_of_session, scoring_mint_identity, scoring_persona
+
+        binding = binding_of_session(session)
+        if binding is None or scoring_mint_identity(session) is None:
+            return None
+        return scoring_persona(binding)
+    except Exception:
+        logger.warning("session identity: Brain Score persona unavailable — resolving to nothing", exc_info=True)
         return None
 
 

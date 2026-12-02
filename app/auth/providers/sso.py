@@ -40,6 +40,7 @@ instance. On DuckDB the answer is simply ``False``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -414,7 +415,7 @@ async def follow_idp_email(
     user_id: str, email: str, request: Request, *, provider_type: str, tenant_id: str, subject: str
 ) -> None:
     from app.api.users import stop_user_sessions
-    from src.accounts import feature_on
+    from src.accounts import sso_email_follow_on
     from src.accounts.email_change import (
         EMAIL_CHANGE_KILL_REASON,
         change_account_email,
@@ -425,9 +426,11 @@ async def follow_idp_email(
     from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER
 
     async def switched_off() -> bool:
-        if await run_in_threadpool(feature_on):
+        if await run_in_threadpool(sso_email_follow_on):
             return False
-        logger.info("sso login: user %s keeps its email; account email changes are switched off", user_id)
+        logger.info(
+            "sso login: user %s keeps its email; following the identity provider's email is switched off", user_id
+        )
         return True
 
     async def unlinked() -> bool:
@@ -815,7 +818,9 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         audit_login_success(bound_user["id"], provider="sso", request=request)
 
         jwt_token = create_access_token(bound_user["id"], bound_user["email"])
-        target = safe_next_path(request.session.pop("login_next", None), user_id=bound_user["id"])
+        target = await asyncio.to_thread(
+            safe_next_path, request.session.pop("login_next", None), user_id=bound_user["id"]
+        )
         from app.api.source_credentials import sign_in_landing
 
         target = await sign_in_landing(request, bound_user["id"], target, provider="sso")

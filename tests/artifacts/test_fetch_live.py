@@ -71,6 +71,36 @@ def cache():
     return MemoryCoordinationBackend()
 
 
+UNLIMITED_SQL_CHILD = """import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("fetch_sql_child", sys.argv.pop(1))
+child = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(child)
+child.apply_limits = lambda *_limits: None
+child.address_space_in_use = lambda: 0
+code = child.main(sys.argv)
+sys.stdout.flush()
+os._exit(code)
+"""
+
+
+@pytest.fixture(autouse=True)
+def sql_child_without_os_limits(tmp_path_factory, monkeypatch):
+    from src.artifacts import fetch_sql
+
+    if fetch_sql.isolation_available():
+        return
+    script = tmp_path_factory.mktemp("sql-child") / "unlimited_child.py"
+    script.write_text(UNLIMITED_SQL_CHILD, encoding="utf-8")
+    real_start = fetch_sql.start_child
+
+    def start(argv, workdir):
+        index = argv.index(str(fetch_sql._CHILD_SCRIPT))
+        return real_start([*argv[:index], str(script), *argv[index:]], workdir)
+
+    monkeypatch.setattr(fetch_sql, "isolation_available", lambda: True)
+    monkeypatch.setattr(fetch_sql, "start_child", start)
+
+
 class Upstream:
     def __init__(self) -> None:
         self.calls: list[dict] = []

@@ -72,6 +72,7 @@ How to write
 - Write in the language the items are written in. When they use more than one, write in the language most of them use.
 - Write plain, friendly prose, the way a colleague who knows the subject would explain it to a new teammate: short sentences, everyday words, no filler, no marketing tone, no bullet lists.
 - Group the facts into a few sections. Give each section a short subject heading that names what it covers, such as "Where the numbers come from" or "Currency". Write headings as subjects, not as questions, in plain business words a colleague would search for: never a table or schema name, and never data jargon such as "marts", "master" or "tables".
+- When items carry a "subject", the page gathers several small subjects: give each subject its own section, headed with the subject's name, and write each fact only in the section of its own subject.
 - When several items say the same thing, write it once. Never repeat a fact.
 - Use only what the items say. Add no fact, number, name, date, example, reason or advice of your own. Keep every fact the items give.
 - Never write when or by whom an item was taught, item ids, or phrases like "according to item" or "the memory says". Dates that are part of a fact, such as a deadline or the day payroll closes, stay.
@@ -211,6 +212,8 @@ def item_line(item: dict) -> str:
         "title": clean(item.get("title"))[:TITLE_CHARS],
         "statement": clean(item.get("statement"))[:STATEMENT_CHARS],
     }
+    if clean(item.get("subject")):
+        entry["subject"] = clean(item.get("subject"))[:TITLE_CHARS]
     views = [
         {"says": clean(c.get("statement"))[:STATEMENT_CHARS], "who": clean(c.get("who")) or None}
         for c in _list(item.get("conflicts"))

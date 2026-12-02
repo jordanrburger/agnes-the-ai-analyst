@@ -37,6 +37,13 @@ in the last came back `BROKEN`, which escalates to BLOCKING.
 3. **Cap.** ≤15 findings total. If more, keep the highest-signal 15 and note how
    many were dropped.
 4. **Default down.** When a finding's severity is ambiguous, prefer NON-BLOCKING.
+5. **Drop what no rule backs.** The team's rulebook is `REVIEW.md`. Drop a
+   finding that names no correctness or security impact and cites no
+   `REVIEW.md` section, sync-map row, decision or playbook rule — style,
+   wording, a nice-to-have — and count it under Dropped. A finding about the
+   PR description cites the description's section in place of `file:line`;
+   keep it like any other. An empty report is a valid result: never promote a
+   nit to fill a section.
 
 ## Output report (Markdown)
 
@@ -60,10 +67,11 @@ in the last came back `BROKEN`, which escalates to BLOCKING.
 ### [NB-1] ...
 
 ## Nits
-### [N-1] ...
+### [N-1] ...   (advisory `REVIEW.md` items only, such as section 7 test advice)
 
 ## Verification log
 - <reviewer>: <what it actually checked>
+- PR description: <compared with the diff | unverified, no description given>
 ```
 
 Skip an empty section with `(none)`, never omit it. The architecture delta is

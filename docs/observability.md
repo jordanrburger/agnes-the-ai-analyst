@@ -827,7 +827,7 @@ Each row carries the call's **context**
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
 `session_analysis`, `artifacts`, `wallet`, `personal_agent`, `chat_channels`, `agent_review`,
-`issue_triage`, `home`, `voice_summary`, `voice_call`; the vocabulary is `WORKLOADS` in that file),
+`issue_triage`, `home`, `voice_summary`, `voice_call`, `brain_score`; the vocabulary is `WORKLOADS` in that file),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a

@@ -190,6 +190,7 @@ from src.source_access.outside_text import session_id_is_outside_text, session_i
 from src.standing_instructions import capture as standing_capture
 
 if TYPE_CHECKING:  # import cost only where it is free
+    from app.auth.scoring_identity import ScoringBinding
     from app.chat.artifact_harvest import HarvestSummary
     from app.chat.computer_provider import ComputerSandboxProvider
 
@@ -1674,6 +1675,7 @@ class LiveSession:
     approval_origin_messages: dict[str, str] = field(default_factory=dict)
     sp_links_user: bool = True
     channel_seat: bool = False
+    scoring: bool = False
     provider_kind: str = "docker"
 
     def __post_init__(self) -> None:
@@ -3607,6 +3609,21 @@ class ChatManager:
 
         return self._workdir_mgr.prepare_channel_session_dir(session.id, channel_claude_md(session), reuse=True)
 
+    async def _prepare_scoring_session_dir(self, session: ChatSession) -> Path:
+        from app.chat.workdir import ScoringPersonaUnavailable
+
+        self._refuse_if_shutting_down("prepare a workspace")
+        prepared_session = copy.deepcopy(session)
+        key = f"brain_score:{session.id}"
+        try:
+            return await self._workspace_preparations.run(
+                key, lambda: self._workdir_mgr.prepare_scoring_session_dir(prepared_session), offload=True
+            )
+        except ScoringPersonaUnavailable as exc:
+            raise SessionRuntimeUnavailable("brain_score_persona_unavailable") from exc
+        finally:
+            self._workspace_preparations.forget(key)
+
     async def create_session(
         self,
         *,
@@ -3627,6 +3644,7 @@ class ChatManager:
         origin: str | None = None,
         delegated_from: str | None = None,
         private: bool = False,
+        scoring: ScoringBinding | None = None,
     ) -> ChatSession:
         """``keep_session_ids``: sessions the empty-session sweep below must
         spare for THIS create even though they are neither live nor the
@@ -3639,10 +3657,19 @@ class ChatManager:
         shared through the KV); ``profile_context_json`` is the companion's
         durable binding, persisted on the row (0171) and authoritative over
         the former for that profile — see ``app/chat/artifact_companion.py``."""
+        from app.auth import scoring_identity
+
+        if scoring is not None and user_email != scoring_identity.BRAIN_SCORE_RUNNER_USER_EMAIL:
+            raise ValueError("scoring_requires_runner")
+        if delegated_from is not None:
+            await asyncio.to_thread(scoring_identity.refuse_scoring_parent, delegated_from)
         if agent_id:
             from src.voice.instructions import assert_email_may_use
 
-            await asyncio.to_thread(assert_email_may_use, user_email, agent_id)
+            agent_user_email = (
+                user_email if scoring is None else await asyncio.to_thread(scoring_identity.persona_email, scoring)
+            )
+            await asyncio.to_thread(assert_email_may_use, agent_user_email, agent_id)
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
         from src.workflows.agent_claims import assert_managed_session_allowed
@@ -3753,8 +3780,9 @@ class ChatManager:
             delegation_depth=delegation_depth,
             profile_context=profile_context_json,
             origin=origin if origin is not None else _default_origin_for_surface(surface, agent_id),
-            memory_off=memory_off,
+            memory_off=memory_off or scoring is not None,
             **_delegation_link(delegated_from, private),
+            **scoring_identity.session_columns(scoring),
         )
         # Record it in-process only where the backend cannot and the
         # fail-closed fallback would get it wrong — in practice an agent-API
@@ -5628,7 +5656,11 @@ class ChatManager:
         early_admission.mark_startup("load_agent_done")
         companion: CompanionResolution | None = None
         channel_seat = bool(getattr(session, "channel_thread_id", None))
-        if is_action_mode_session(session):
+        from app.auth.scoring_identity import session_is_scoring
+
+        if session_is_scoring(session):
+            session_dir = await self._prepare_scoring_session_dir(session)
+        elif is_action_mode_session(session):
             session_dir = self._prepare_action_session_dir(session)
         elif getattr(session, "channel_thread_id", None):
             session_dir = self._prepare_channel_session_dir(session)
@@ -5659,7 +5691,12 @@ class ChatManager:
 
         standing_version: str | None = None
         narrowed_subject: Any = None
-        if agent_row is not None and not is_action_mode_session(session) and not channel_seat:
+        if (
+            agent_row is not None
+            and not is_action_mode_session(session)
+            and not channel_seat
+            and not session_is_scoring(session)
+        ):
             memory_session = copy.deepcopy(session)
             memory_agent = copy.deepcopy(agent_row)
             narrowed_subject = await self._run_workspace_preparation(
@@ -5744,6 +5781,7 @@ class ChatManager:
                 # `_delegation_depth_of`.
                 delegation_depth=self._delegation_depth_of(session),
                 channel_seat=channel_seat,
+                scoring=getattr(session, "brain_score_attempt_id", None) is not None,
                 sp_links_user=not channel_seat,
                 copilot_preparation_allowed=True,
             )
@@ -7032,7 +7070,13 @@ class ChatManager:
                     return None
                 session = refreshed
             return await self._spawn_live(session)
-        if self._action_resume_rejected(session) or getattr(session, "channel_thread_id", None):
+        from app.auth.scoring_identity import session_is_scoring
+
+        if (
+            session_is_scoring(session)
+            or self._action_resume_rejected(session)
+            or getattr(session, "channel_thread_id", None)
+        ):
             refs_cleared = await self._destroy_old_sandbox(session)
             if not refs_cleared:
                 self._repo.clear_sandbox_ref(session.id)
@@ -7106,6 +7150,7 @@ class ChatManager:
             companion_fingerprint="" if is_artifact_bound(session) else None,
             delegation_depth=self._delegation_depth_of(session),
             expected_runner_protocol=5 if session.relay_protocol_version == 5 else None,
+            scoring=getattr(session, "brain_score_attempt_id", None) is not None,
         )
         # TEAG-214 Devin finding: see _spawn_live's identical line.
         live.turn_id = self._last_turn_marker(session.id)
@@ -7177,8 +7222,12 @@ class ChatManager:
             raise AgentRunCancelled(live.chat_id, cancelled_run)
         session_dir = await self._prepare_companion_respawn(session, live, stage="respawn")
         if session_dir is None:
+            from app.auth.scoring_identity import session_is_scoring
+
             session_dir = live.session_dir
-            if session_dir is None:
+            if session_dir is None and session_is_scoring(session):
+                session_dir = await self._prepare_scoring_session_dir(session)
+            elif session_dir is None:
                 prepared_session = copy.deepcopy(session)
                 session_dir = await self._run_workspace_preparation(
                     session, lambda: self._prepare_user_session_dir(prepared_session)
@@ -7353,7 +7402,11 @@ class ChatManager:
         # pushed).
         if not refs_cleared:
             self._revoke_native_tickets(chat_id)
-        if is_action_mode_session(session):
+        from app.auth.scoring_identity import session_is_scoring
+
+        if session_is_scoring(session):
+            session_dir = await self._prepare_scoring_session_dir(session)
+        elif is_action_mode_session(session):
             session_dir = self._prepare_action_session_dir(session)
         elif getattr(session, "channel_thread_id", None):
             session_dir = self._prepare_channel_session_dir(session)
@@ -7379,6 +7432,7 @@ class ChatManager:
             artifact_bound=is_artifact_bound(session),
             delegation_depth=self._delegation_depth_of(session),
             channel_seat=bool(getattr(session, "channel_thread_id", None)),
+            scoring=getattr(session, "brain_score_attempt_id", None) is not None,
             sp_links_user=not getattr(session, "channel_thread_id", None),
         )
         # TEAG-214 Devin finding: see _spawn_live's identical line — a
@@ -8258,6 +8312,8 @@ class ChatManager:
         scopes["mcp"] = "mcp"
         if is_action_mode_session(live):
             return scopes
+        if getattr(live, "scoring", False):
+            return {**scopes, "foundation_mcp": "foundation_mcp"}
         scopes["data_apps"] = "data_apps"
         scopes["foundation_mcp"] = "foundation_mcp"
         agent_id = getattr(live, "agent_id", None)
@@ -9496,9 +9552,12 @@ class ChatManager:
             )
 
         try:
+            from app.auth.scoring_identity import session_is_scoring
             from app.chat import artifact_harvest
             from app.chat.artifact_harvest import chat_session_budget, harvest_session_artifacts
 
+            if getattr(self._live.get(session_id), "scoring", False):
+                return _skip("brain_score_attempt")
             if artifact_harvest.object_store() is None:
                 # Nowhere to put the bytes (signed-URL distribution not
                 # configured). Checked FIRST — before even reading the
@@ -9516,6 +9575,8 @@ class ChatManager:
 
             session = self._repo.get_session(session_id)
             agent_id = getattr(session, "agent_id", None)
+            if session_is_scoring(session):
+                return _skip("brain_score_attempt")
 
             owner_email = getattr(session, "user_email", None)
             if not owner_email:
@@ -10314,7 +10375,9 @@ class ChatManager:
         user = self._workdir_mgr.session_marketplace_user(session)
         if user is None:
             return None
-        return plugin_command_prompt(None, user, text)
+        from app.auth.scoring_identity import run_as_persona
+
+        return run_as_persona(session, plugin_command_prompt, None, user, text)
 
     async def _require_current_session_plugins(self, live: LiveSession, *, may_replace: bool = False) -> None:
         from app.chat.workdir import MarketplaceIdentityUnavailable, MarketplaceSnapshotStale

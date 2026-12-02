@@ -55,6 +55,20 @@ from __future__ import annotations
 MUTATING = ("POST", "PUT", "PATCH", "DELETE")
 
 POSTURE: dict[str, str] = {
+    "POST /api/admin/brain-score/sets": "brain_score_set.create",
+    "PATCH /api/admin/brain-score/sets/{set_id}": "brain_score_set.update",
+    "POST /api/admin/brain-score/sets/{set_id}/archive": "brain_score_set.archive",
+    "POST /api/admin/brain-score/sets/{set_id}/unarchive": "brain_score_set.unarchive",
+    "POST /api/admin/brain-score/sets/{set_id}/pin": "brain_score_set.pin",
+    "POST /api/admin/brain-score/sets/{set_id}/questions": "brain_score_question.create",
+    "POST /api/admin/brain-score/sets/{set_id}/questions/reorder": "brain_score_question.reorder",
+    "PATCH /api/admin/brain-score/questions/{question_id}": "brain_score_question.update",
+    "DELETE /api/admin/brain-score/questions/{question_id}": "brain_score_question.archive",
+    "POST /api/admin/brain-score/sets/{set_id}/personas": "brain_score_persona.add",
+    "DELETE /api/admin/brain-score/personas/{persona_id}": "brain_score_persona.remove",
+    "POST /api/admin/brain-score/sets/{set_id}/runs": "brain_score.run.start",
+    "POST /api/admin/brain-score/runs/{run_id}/cancel": "brain_score.run.cancel",
+    "POST /api/admin/brain-score/attempts/{attempt_id}/drift": "brain_score.drift.decide",
     "POST /api/v1/monitoring/sets": "monitoring.set_saved",
     "PUT /api/v1/monitoring/sets/{set_id}": "monitoring.set_saved",
     "DELETE /api/v1/monitoring/sets/{set_id}": "monitoring.set_deleted",
@@ -732,6 +746,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/home/pins/from-query": "home.pin.add",
     "POST /api/me/home/pins/usage": "home.pin.add",
     "POST /api/me/home/pins/metric": "home.pin.add",
+    "POST /api/me/home/pins/app": "home.pin.add",
     "PUT /api/me/home/pins/order": "home.pin.reorder",
     "DELETE /api/me/home/pins/{pin_id}": "home.pin.remove",
     "POST /api/nav-pins": "nav_pin.created",
@@ -1036,6 +1051,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/memory/proposals/{proposal_id}/statement": "memory.proposal_statement_edited",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "memory.proposal_retargeted",
     "POST /api/memory/autopilot/runs": "memory.autopilot_run",
+    "POST /api/memory/autopilot/widenings": "memory.reach_widening_run",
     "POST /api/memory/proposals/{proposal_id}/merge": "memory.proposals_merged",
     "PUT /api/memory/proposals/{proposal_id}/cosign": "memory.proposal_cosign",
     "POST /api/memory/proposals/{proposal_id}/promotion": "memory.source_gap_promoted",
@@ -1736,6 +1752,15 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 )
 
 READ_POSTURE: dict[str, str] = {
+    "GET /api/admin/brain-score/summary": "exempt:ui_support",
+    "GET /api/admin/brain-score/sets": "exempt:ui_support",
+    "GET /api/admin/brain-score/sets/{set_id}": "brain_score_set.read",
+    "GET /api/admin/brain-score/people": "exempt:ui_support",
+    "GET /api/admin/brain-score/definitions": "exempt:ui_support",
+    "GET /api/admin/brain-score/sets/{set_id}/runs": "exempt:ui_support",
+    "GET /api/admin/brain-score/runs/{run_id}": "brain_score.run.read",
+    "GET /api/admin/brain-score/attempts/{attempt_id}": "brain_score.attempt.read",
+    "GET /api/admin/brain-score/compare": "brain_score.run.compare",
     "GET /api/v1/monitoring/sets": "monitoring.read",
     "GET /api/v1/monitoring/sets/{set_id}": "monitoring.read",
     "GET /api/v1/monitoring/selection": "monitoring.read",
@@ -1809,6 +1834,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/home/tile-candidates": "exempt:self",
     "GET /api/me/home/usage/{key}": "home.usage.read",
     "GET /api/me/home/metrics/{metric_id:path}": "home.metric.read",
+    "GET /api/me/home/apps/{slug}/numbers/{metric}": "home.app_number.read",
     # -- app.api.activity --
     "GET /api/admin/activity": "activity.read",
     "GET /api/admin/activity/health": "activity.read",
@@ -3250,6 +3276,7 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/admin/brain-score/runs/{run_id}",
         "GET /api/chat/admin-changes/{change_id}",
         "GET /api/data-apps/{slug}/code/tree",
         "GET /api/data-apps/{slug}/code/file",
@@ -3716,6 +3743,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "metric_get": "exempt:ui_support",
     "report_cant_answer": "cant_answer_report.file",
     "cant_answer_reports_list": "exempt:self",
+    "brain_score_sets_list": "exempt:ui_support",
+    "brain_score_run_show": "brain_score.run.read",
+    "brain_score_compare": "brain_score.run.compare",
     "data_request_list": "data_request.list",
     "data_request_get": "data_request.read",
     "issue_connector_list": "issue_connector.read",

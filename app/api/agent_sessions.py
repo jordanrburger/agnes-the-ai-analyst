@@ -470,6 +470,10 @@ def require_session_principal(
     session = chat_session_repo().get_session(session_id)
     if session is None or getattr(session, "channel_thread_id", None):
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    from app.auth.scoring_identity import session_is_scoring
+
+    if session_is_scoring(session):
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
     pat_agent_id = agent_id_from_request(request)
 

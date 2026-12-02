@@ -13,7 +13,7 @@ from src.repositories.improvement_proposals_pg import NORMALIZED_SQL
 from src.repositories.session_taxonomy_pg import not_private_sql, session_content_visible_sql
 
 PLACES = ("definition", "brief", "question", "drop", "data_request")
-SUBJECT_KINDS = ("existing_table", "new_table", "access")
+SUBJECT_KINDS = ("existing_table", "new_table", "access", "document")
 MAX_SORT_ATTEMPTS = 3
 UNSORTED_REASONS = tuple(f"unsorted {n}" for n in range(1, MAX_SORT_ATTEMPTS + 1))
 
@@ -59,6 +59,34 @@ class MemorySignalPlacementsPgRepository:
             return conn.execute(stmt).first() is not None
         with self._engine.begin() as own:
             return own.execute(stmt).first() is not None
+
+    def overwrite(
+        self,
+        signal_id: str,
+        *,
+        place: str,
+        subject_kind: str | None,
+        subject: str | None,
+        scope: str | None,
+        states_rule: bool,
+        reason: str,
+        proposal_id: str | None,
+        conn: Connection,
+    ) -> None:
+        values = {
+            "place": place,
+            "subject_kind": subject_kind,
+            "subject": subject,
+            "scope": scope,
+            "states_rule": states_rule,
+            "reason": reason,
+            "proposal_id": proposal_id,
+        }
+        conn.execute(
+            pg_insert(self._t)
+            .values(signal_id=signal_id, **values)
+            .on_conflict_do_update(index_elements=["signal_id"], set_={**values, "placed_at": sa.func.now()})
+        )
 
     def note_unsorted(self, signal_ids: Sequence[str]) -> None:
         if not signal_ids:

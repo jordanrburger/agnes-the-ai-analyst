@@ -454,13 +454,22 @@ _NO_CHIEF_OF_STAFF_CODES = frozenset({"chief_of_staff_disabled", "chief_of_staff
 
 
 def _no_chief_of_staff(r: httpx.Response) -> bool:
-    if r.status_code not in (404, 409):
+    if r.status_code not in (403, 404, 409, 501):
         return False
     try:
-        detail = r.json().get("detail")
+        body = r.json()
     except ValueError:
         return False
-    return isinstance(detail, dict) and detail.get("code") in _NO_CHIEF_OF_STAFF_CODES
+    if not isinstance(body, dict):
+        return False
+    if r.status_code == 501:
+        return body.get("error") == "requires_postgres_backend"
+    detail = body.get("detail")
+    if not isinstance(detail, dict):
+        return False
+    if r.status_code == 403:
+        return detail.get("code") == "connector_credential_not_allowed"
+    return detail.get("code") in _NO_CHIEF_OF_STAFF_CODES
 
 
 def _raise_for_status_with_detail(r: httpx.Response, *, cut_link_hint: bool = True, not_found_hint: str = "") -> None:
@@ -1212,6 +1221,9 @@ def _compose_access_picture(
 
 FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     *MONITORING_TOOL_NAMES,
+    "brain_score_sets_list",
+    "brain_score_run_show",
+    "brain_score_compare",
     "server_info",
     "catalog",
     "collections_list",
@@ -2369,8 +2381,17 @@ CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
+BRAIN_SCORE_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "brain_score_sets_list",
+        "brain_score_run_show",
+        "brain_score_compare",
+    }
+)
+
 ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
     {
+        *BRAIN_SCORE_TOOL_NAMES,
         "activity",
         "content_system_import_examples",
         "contribute_skill",
@@ -2641,6 +2662,7 @@ CAPABILITIES_TOOL_NAMES = frozenset(
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (frozenset(MONITORING_TOOL_NAMES), "features", "monitored_indicators", "", False),
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", get_switch("graph").default),
+    (BRAIN_SCORE_TOOL_NAMES, "features", "brain_score", "", get_switch("brain_score").default),
     (
         frozenset({"knowledge_repository_lease"})
         | KNOWLEDGE_REPOSITORY_TOOL_NAMES
@@ -5093,6 +5115,63 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def brain_score_sets_list() -> dict:
+        """List the Brain Score sets with their latest score and run state (admin only, server-only data).
+
+        Starting, cancelling and authoring are not MCP tools: they spend money and answer as other people, so
+        they stay with people (CLI ``agnes brain-score run``).
+
+        Mirrors ``GET /api/admin/brain-score/sets`` and ``agnes brain-score sets list``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/brain-score/sets", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "brain_score_sets_list", hint="archive sets you no longer use")
+
+    @tool(read_only=True)
+    async def brain_score_run_show(run_id: str) -> dict:
+        """Show one Brain Score run: its status, score, cost and the grade of every question and persona (admin only).
+
+        Grades only, no answer text. Starting, cancelling and authoring are not MCP tools (spending and
+        impersonation stay with people; CLI ``agnes brain-score run``). Server-only data.
+
+        Args:
+            run_id: The run id.
+
+        Mirrors ``GET /api/admin/brain-score/runs/{run_id}`` and ``agnes brain-score runs show``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/brain-score/runs/{_path_segment(run_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "brain_score_run_show", hint="read one run at a time")
+
+    @tool(read_only=True)
+    async def brain_score_compare(run_id: str, against: str = "") -> dict:
+        """Compare two Brain Score runs: the questions and personas whose grade changed (admin only).
+
+        Answer text appears only where you may view as that persona, as in the REST route. Starting, cancelling
+        and authoring are not MCP tools (spending and impersonation stay with people; CLI ``agnes brain-score
+        run``). Server-only data.
+
+        Args:
+            run_id: The newer run.
+            against: The run to compare with; empty means the previous finished run of the same set.
+
+        Mirrors ``GET /api/admin/brain-score/compare`` and ``agnes brain-score compare``.
+        """
+        params = {"run": run_id, **({"against": against} if against else {})}
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/brain-score/compare", params=params, headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "brain_score_compare", hint="compare runs of one set")
 
     @tool(read_only=True)
     async def cant_answer_reports_list(limit: int = 50, offset: int = 0) -> dict:

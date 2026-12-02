@@ -1545,9 +1545,15 @@ def _extracted_since(row: dict, watermark: str) -> bool:
 
 
 def _rendered_as_today(row: dict, record: ConversationRecord, *, personal_signals: bool) -> bool:
-    from app.worker.kinds_session_facets import DELIVERED_RESULT_WATERMARK, ENDING_KEPT_WATERMARK
+    from app.worker.kinds_session_facets import (
+        DELIVERED_RESULT_WATERMARK,
+        ENDING_KEPT_WATERMARK,
+        PROMPT_AUTHOR_WATERMARK,
+    )
 
     if record.delivered_result and not _extracted_since(row, DELIVERED_RESULT_WATERMARK):
+        return False
+    if record.reattributed_prompts and not _extracted_since(row, PROMPT_AUTHOR_WATERMARK):
         return False
     if personal_signals and ending_is_shortened(messages_for_model(record)):
         return _extracted_since(row, ENDING_KEPT_WATERMARK)
@@ -1596,8 +1602,14 @@ def reextract(
     extractor, model = _build_extractor(cfg)
     knowledge_signals = get_memory_config() is not None
     personal_signals = _personal_signals(source, knowledge_signals)
-    from app.worker.kinds_session_facets import note_delivered_result_rendering, note_ending_kept_rendering
+    from app.worker.kinds_session_facets import (
+        note_delivered_result_rendering,
+        note_ending_kept_rendering,
+        note_prompt_author_rendering,
+    )
 
+    if record.reattributed_prompts:
+        note_prompt_author_rendering()
     if record.delivered_result:
         note_delivered_result_rendering()
     if personal_signals:

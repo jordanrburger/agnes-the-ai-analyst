@@ -17,26 +17,6 @@ from app.chat.workdir import WorkdirManager
 from tests._system_db import migrated_system_db
 
 
-@pytest.fixture
-def workdir_mgr(tmp_path: Path) -> WorkdirManager:
-    conn = migrated_system_db()
-    repo = ChatRepository(conn)
-    bundled = tmp_path / "bundled"
-    bundled.mkdir()
-    (bundled / "CLAUDE.md").write_text("default")
-    (bundled / ".claude").mkdir()
-    (bundled / ".claude" / "settings.json").write_text("{}")
-    return WorkdirManager(
-        data_dir=tmp_path / "data",
-        repo=repo,
-        bundled_template_dir=bundled,
-        server_url="https://agnes.example",
-        agnes_version="0.55.0",
-        get_marketplace_sha=lambda: "mkt-sha-1",
-        get_template_status=lambda: None,  # no override template
-    )
-
-
 def test_user_workspace_path_isolated(workdir_mgr: WorkdirManager):
     a = workdir_mgr.user_workspace("a@x")
     b = workdir_mgr.user_workspace("b@x")
@@ -1466,3 +1446,16 @@ def test_without_native_session_context_a_session_row_keeps_the_workspace_symlin
 
     assert (sdir / ".claude").is_symlink() and (sdir / ".claude").resolve() == (ws / ".claude").resolve()
     assert (sdir / "CLAUDE.md").is_symlink()
+
+
+def test_scoring_workspaces_are_per_attempt_and_purged(workdir_mgr, bound_session):
+    from app.chat.workdir import scoring_root
+
+    a = workdir_mgr.prepare_scoring_session_dir(bound_session("att1", persona="analyst@test.com"))
+    b = workdir_mgr.prepare_scoring_session_dir(bound_session("att2", persona="viewer@test.com"))
+    (a / "snapshots" / "leak.parquet").write_bytes(b"x")
+    assert not (b / "snapshots" / "leak.parquet").exists()
+    assert (a / "snapshots").resolve().is_relative_to(scoring_root(a.name))
+    assert not workdir_mgr.user_workspace("analyst@test.com").exists()
+    workdir_mgr.purge_scoring_session_dir(a.name)
+    assert not scoring_root(a.name).exists()

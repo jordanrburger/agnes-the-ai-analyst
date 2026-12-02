@@ -778,13 +778,6 @@ def preview_source(
 def _secret_refused(resp, source_id: str) -> None:
     if resp.status_code == 404:
         _source_not_found(source_id)
-    if resp.status_code == 409 and _detail(resp).get("error") == "feature_disabled":
-        typer.echo(
-            "Storing a git token in the vault is switched off on this instance "
-            "(features.semantic_source_vault_token_enabled).",
-            err=True,
-        )
-        raise typer.Exit(1)
     _fail(resp)
 
 

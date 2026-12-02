@@ -81,6 +81,13 @@ def in_process_agent(agent_id: str | None) -> dict[str, Any] | None:
     return agent
 
 
+def refuse_scoring(session: Any, user_email: str | None = None) -> None:
+    from app.auth.scoring_identity import is_scoring_runner, session_is_scoring
+
+    if is_scoring_runner(user_email) or session_is_scoring(session):
+        raise ValueError("scoring_requires_sandbox")
+
+
 def open_session(
     *,
     user_email: str,
@@ -283,10 +290,10 @@ def execute(turn: ToolTurn) -> TurnOutcome:
     from app.chat.tool_runtime_turn import run_turn, turn_limits
     from src.repositories import chat_session_repo
 
+    session = chat_session_repo().get_session(turn.session_id)
+    refuse_scoring(session, turn.caller_email)
     record_snapshot(turn.session_id, turn.agent, turn.caller_email)
-    instructions = tool_runtime_prompt(
-        turn.agent, user_email=turn.caller_email, session=chat_session_repo().get_session(turn.session_id)
-    )
+    instructions = tool_runtime_prompt(turn.agent, user_email=turn.caller_email, session=session)
     try:
         instructions += memory_text(turn)
     except Exception:
@@ -429,6 +436,7 @@ async def run_one_shot(
     from src.repositories import chat_session_repo
     from src.repositories.agent_runs_pg import BIND_DISPATCHABLE, RunDispatchRefused
 
+    refuse_scoring(session, user_email)
     if start_guard is not None:
         start_guard(None)
     if session is None:

@@ -83,6 +83,19 @@ def test_metric_registry_tools_are_foundation_tools():
         assert not hasattr(stdio, name), f"{name} must not join the closed stdio set"
 
 
+def test_brain_score_tools_are_read_only_foundation_tools():
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from app.api import mcp_http
+    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES
+
+    names = ("brain_score_sets_list", "brain_score_run_show", "brain_score_compare")
+    tools = _tools_by_name(mcp_http.mcp)
+    for name in names:
+        assert name in FOUNDATION_TOOL_NAMES and name in ADMIN_TOOL_NAMES
+        assert tools[name].annotations.read_only_hint is True
+    assert not {"brain_score_run_start", "brain_score_run_cancel"} & set(FOUNDATION_TOOL_NAMES)
+
+
 def test_metric_registry_tools_are_declared_read_only():
     """Both are GETs. The flag is load-bearing on the chat surface: a tool
     without `readOnlyHint` raises an approval card, and a card in front of

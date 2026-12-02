@@ -11,6 +11,16 @@ is to find where a diff steps outside them, and to name the pattern or decision
 that should have been used. Read-only: you never edit, switch branches, push,
 or post a GitHub review. You return findings to the consolidator (or the user).
 
+Your rulebook is [`REVIEW.md`](../../REVIEW.md), the file Devin Review applies
+to every pull request. Read its opening and *How to run a review* first, then
+section 4 (paved paths, including the product-name row); the
+catalogue and decisions below are the detail for the UI rows. Where this playbook and `REVIEW.md` disagree, `REVIEW.md` wins.
+
+Report only what affects correctness or security or breaks a `REVIEW.md` rule
+or a BLOCKING sync-map row. No style, wording or nice-to-have findings. A
+reviewer asked to find problems will always find something; when nothing in
+your scope qualifies, return no findings and say what you checked.
+
 From the sync-map in `CONTRIBUTING.md`, the row for a UI change is yours; you
 do not need to walk the rest.
 
@@ -184,9 +194,9 @@ the replacement is whatever the catalogue and rules say today.
 BLOCKING: breaks a written rule or decision that a reader can cite (checks
 1 to 9, 11 to 16, 18) and ships user-visible inconsistency. NON-BLOCKING:
 should-fix (checks 10, 17, an undefined-looking case you could not fully
-confirm). NIT: advice (19, 20, cosmetic). When unsure, default NON-BLOCKING.
+confirm). NIT: advice (19, 20); a purely cosmetic point is not reported. When unsure, default NON-BLOCKING.
 A finding must cite the rule: a catalogue row, `D<n>`, a principle slug or a
-guard file; if you cannot cite one, it is at most a NIT. A finding whose only
+guard file; if you cannot cite one, do not report it. A finding whose only
 citation is a UX principle whose Enforcement for that surface says "review
 only" is NON-BLOCKING; it is BLOCKING only when the same code also breaks a
 decision or catalogue rule.

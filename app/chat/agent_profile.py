@@ -1486,6 +1486,11 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
 
 
 def memory_reader_ids(session: Any) -> list[str]:
+    from app.auth.scoring_identity import binding_of_session, session_is_scoring
+
+    if session_is_scoring(session):
+        binding = binding_of_session(session)
+        return [binding.acting_user_id] if binding is not None else []
     try:
         email = getattr(session, "user_email", None)
         if not email:

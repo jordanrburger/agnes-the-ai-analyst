@@ -29,6 +29,7 @@ REPOSITORY_SHARE_CONFIG = "mirrors a principal of the owner's repository share c
 PREPARED_FOR_ACCOUNT = "encrypted for this account's id; the survivor's own numbers are prepared again"
 PREPARED_CONSENT = "a reader's own opt-in to keep their numbers; the survivor opts in again"
 READER_VERIFIED = "access verified through this account's own sign-in to the source; the survivor verifies again"
+SCORED_ACCESS = "expected answers were written for this account's access; the merge takes it out of its sets"
 
 
 @dataclass(frozen=True)
@@ -182,6 +183,7 @@ _ACCESS_REFS: tuple[Ref, ...] = (
 _CHAT_REFS: tuple[Ref, ...] = (
     *_email_keys("chat_sessions", "user_email"),
     *_not_refs("chat_sessions", "thread_created_by"),
+    *_keeps("chat_sessions", "user_id", AUDIT_TRAIL, "acting_user_id", "initiator_user_id"),
     _handler("chat_sessions", "shared_reads", "chat_shared_reads_owners"),
     *_email_keys("chat_messages", "sender_email"),
     *_moves("chat_admin_changes", "decided_by_user_id", "user_id"),
@@ -250,6 +252,14 @@ _AGENT_REFS: tuple[Ref, ...] = (
     *_moves("agent_settings_versions", "replaced_by_user_id"),
     *_moves("agent_tool_approvals", "created_by"),
     *_moves("agent_triggers", "created_by"),
+    *_moves("brain_score_sets", "created_by"),
+    *_keeps("brain_score_personas", "user_id", SCORED_ACCESS, "user_id"),
+    *_moves("brain_score_personas", "created_by"),
+    *_moves("brain_score_questions", "created_by"),
+    *_moves("brain_score_expectations", "updated_by"),
+    *_moves("brain_score_expectation_history", "changed_by"),
+    *_moves("brain_score_runs", "started_by"),
+    *_moves("brain_score_attempts", "drift_decided_by"),
     *_moves("agent_voice_settings", "updated_by"),
     *_moves("agent_webhooks", "owner_user_id"),
     *_moves("personal_agent_notices", "actor_user_id"),

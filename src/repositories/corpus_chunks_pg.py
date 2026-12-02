@@ -495,18 +495,24 @@ class CorpusChunksPgRepository:
             return {}
         readable = scope.readable_chunks("rc")
         model = search_vector_key()
-        if model is None:
-            sql = f"SELECT id, embedding FROM {readable.text} WHERE id IN :ids"
-            params: dict[str, Any] = {}
-        else:
+        joins = ""
+        embedding = "rc.embedding"
+        params: dict[str, Any] = {}
+        if model is not None:
             counts, count_params = column_counts(model, "rc")
-            sql = (
-                f"SELECT rc.id, COALESCE(v.embedding, CASE WHEN {counts} THEN rc.embedding END) "
-                f"FROM {readable.text} "
-                "LEFT JOIN corpus_chunk_vectors v ON v.chunk_id = rc.id AND v.model = :model "
-                "WHERE rc.id IN :ids"
-            )
+            joins = " LEFT JOIN corpus_chunk_vectors v ON v.chunk_id = rc.id AND v.model = :model"
+            embedding = f"COALESCE(v.embedding, CASE WHEN {counts} THEN rc.embedding END)"
             params = {"model": model, **count_params}
+        fingerprint = collection_mirror.serving_fingerprint()
+        if fingerprint is not None:
+            joins += (
+                f" LEFT JOIN search_documents sd ON sd.kind = '{collection_mirror.KIND}' AND sd.source_id = rc.id"
+                " AND sd.content = COALESCE(rc.text, '')"
+                " LEFT JOIN search_vectors sv ON sv.doc_id = sd.id AND sv.model = :fingerprint"
+            )
+            embedding = f"COALESCE(sv.embedding, {embedding})"
+            params["fingerprint"] = fingerprint
+        sql = f"SELECT rc.id, {embedding} FROM {readable.text}{joins} WHERE rc.id IN :ids"
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
             rows = conn.execute(
@@ -897,6 +903,7 @@ class CorpusChunksPgRepository:
         """
         rank_cap = max(limit * _RANK_CANDIDATE_MULTIPLIER, _RANK_CANDIDATE_FLOOR)
         readable = scope.readable_chunks("rc")
+        source, match = collection_mirror.word_rows(readable.text, _FTS_CONFIG)
         scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="", formats=formats)
         params: dict[str, Any] = {
             **readable.params,
@@ -912,8 +919,8 @@ class CorpusChunksPgRepository:
                 conn.execute(
                     sa.text(
                         "WITH matched AS ("
-                        f"  SELECT id, tsv, text FROM {readable.text} "
-                        f"  WHERE to_tsvector('{_FTS_CONFIG}', text) @@ plainto_tsquery('{_FTS_CONFIG}', :query) "
+                        f"  SELECT id, tsv, text FROM {source} "
+                        f"  WHERE {match} @@ plainto_tsquery('{_FTS_CONFIG}', :query) "
                         f"    {scope_sql} "
                         "  LIMIT :rank_cap"
                         "), ranked AS ("
@@ -1106,6 +1113,7 @@ class CorpusChunksPgRepository:
             return []
         per_term = max(1, rank_cap // len(terms))
         readable = scope.readable_chunks("rc")
+        source, match = collection_mirror.word_rows(readable.text, _FTS_CONFIG)
         scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="", formats=formats)
         params: dict[str, Any] = {
             **readable.params,
@@ -1130,8 +1138,8 @@ class CorpusChunksPgRepository:
         for i, term in enumerate(terms):
             params[f"t{i}"] = term
             legs.append(
-                f"(SELECT id, tsv, text FROM {readable.text} "
-                f" WHERE to_tsvector('{_FTS_CONFIG}', text) @@ plainto_tsquery('{_FTS_CONFIG}', :t{i}) "
+                f"(SELECT id, tsv, text FROM {source} "
+                f" WHERE {match} @@ plainto_tsquery('{_FTS_CONFIG}', :t{i}) "
                 f"  {scope_sql} {exclude_leg_sql} "
                 " LIMIT :per_term)"
             )
@@ -1140,8 +1148,8 @@ class CorpusChunksPgRepository:
         # `per_term`, because its whole job is to make the window fillable
         # when the per-term shares cannot fill it.
         legs.append(
-            f"(SELECT id, tsv, text FROM {readable.text} "
-            f" WHERE to_tsvector('{_FTS_CONFIG}', text) @@ ({or_query}) "
+            f"(SELECT id, tsv, text FROM {source} "
+            f" WHERE {match} @@ ({or_query}) "
             f"  {scope_sql} {exclude_leg_sql} "
             " LIMIT :limit)"
         )
