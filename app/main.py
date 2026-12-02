@@ -906,6 +906,7 @@ from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_recent_opens import router as artifact_recent_opens_router
+from app.api.artifact_viewer_state import agent_router as artifact_live_data_status_router
 from app.api.artifact_viewer_state import router as artifact_viewer_state_router
 from app.api.me_prepared_numbers import router as me_prepared_numbers_router
 from app.api.artifact_assets import router as artifact_assets_router
@@ -4417,6 +4418,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_follows_router)
     app.include_router(artifact_recent_opens_router)
     app.include_router(artifact_viewer_state_router)
+    app.include_router(artifact_live_data_status_router)
     app.include_router(me_prepared_numbers_router)
     app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)

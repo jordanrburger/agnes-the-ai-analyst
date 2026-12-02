@@ -686,6 +686,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # `_COHORT` entry plays), not a Task 4 defect.
     "/api/artifacts/{artifact_id}/data-settings": ("artifact data-settings", "artifact_data_settings"),
     "/api/artifacts/{artifact_id}/data": ("artifact data", "artifact_data"),
+    "/api/artifacts/{artifact_id}/live-data-status": ("artifact data-status", "artifact_data_status"),
     # `agnes artifact data --refresh` is a flag on the `data` command, not a
     # separate subcommand — the resolver below only walks group/command
     # names, so the row points at `artifact data` itself (real coverage is
@@ -2903,6 +2904,14 @@ _EXEMPT: dict[str, str] = {
     "/api/issue-connector/v1/comments": (
         "the Issue Connector API (#7448): a connector adds a thread message to a linked report with its own scoped "
         "token. The caller is a machine; people comment through `agnes issue comment` and issue_comment"
+    ),
+    "/api/issue-connector/v1/comments/{comment_id}/uploads": (
+        "the Issue Connector API (#8961): a connector attaches a file to a comment it added with its own scoped "
+        "token. The caller is a machine; people attach files in the web app's reply box and through issue_comment"
+    ),
+    "/api/issue-connector/v1/reports/{report_id}/screenshot": (
+        "the Issue Connector API (#8961): a connector attaches the screenshot of a report it filed with its own "
+        "scoped token. The caller is a machine; people attach one through `agnes issue report` and report_issue"
     ),
     "/api/issue-connector/v1/resolve": (
         "the Issue Connector API (#7448): a connector resolves a linked report in a responder's name with its own "
@@ -5945,8 +5954,8 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/artifacts/{artifact_id}/data-status": (
         "artifact viewer chrome state: freshness, refusals and holds of the version the viewer shows, read by the "
-        "viewer's own bar for the person in their browser session. Scripts and agents read live data and its "
-        "freshness from GET /api/artifacts/{id}/data (artifact data / artifact_data)"
+        "viewer's own bar for the person in their browser session. Scripts and agents read the same state from "
+        "GET /api/artifacts/{id}/live-data-status (artifact data-status / artifact_data_status)"
     ),
     "/api/artifacts/{artifact_id}/data-progress": (
         "polling for the artifact viewer's progress line while the reader's own fetch run is under way; it answers "

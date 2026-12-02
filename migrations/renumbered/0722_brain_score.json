@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0722_embedding_fill"
+    "0722_embedding_fill",
+    "0723_artifact_query_timing"
   ],
-  "stamp": "0723_brain_score"
+  "stamp": "0724_brain_score"
 }
