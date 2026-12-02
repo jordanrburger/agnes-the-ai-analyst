@@ -34,6 +34,7 @@ from .prompts import (
     GATES_JSON_SCHEMA,
     GATES_SYSTEM_PROMPT,
     _ranked_text_files,
+    _utf8_size,
     build_review_payload,
 )
 
@@ -74,11 +75,19 @@ def _tool_purpose(description: str) -> str:
     return sentence[:_PURPOSE_MAX_CHARS]
 
 
-def _named(tool_name: str, text: str) -> bool:
-    escaped = re.escape(tool_name)
-    if "_" in tool_name:
-        return re.search(rf"(?<![A-Za-z0-9_]){escaped}(?![A-Za-z0-9_])", text) is not None
-    return re.search(rf"`{escaped}`|(?<![A-Za-z0-9_]){escaped}\(", text) is not None
+_IDENTIFIER = re.compile(r"[A-Za-z0-9_]+")
+_CODE_SPAN_IDENTIFIER = re.compile(r"`([A-Za-z0-9_]+)(?=`)")
+_CALLED_IDENTIFIER = re.compile(r"[A-Za-z0-9_]+(?=\()")
+
+
+def _named_tools(texts: Iterable[str]) -> set[str]:
+    words: set[str] = set()
+    referenced: set[str] = set()
+    for text in texts:
+        words.update(_IDENTIFIER.findall(text))
+        referenced.update(_CODE_SPAN_IDENTIFIER.findall(text))
+        referenced.update(_CALLED_IDENTIFIER.findall(text))
+    return {word for word in words if "_" in word} | referenced
 
 
 def platform_tools_named(plugin_dir: Path, *, budget: int) -> list[tuple[str, str]]:
@@ -87,16 +96,23 @@ def platform_tools_named(plugin_dir: Path, *, budget: int) -> list[tuple[str, st
         from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
         files, _ = _ranked_text_files(plugin_dir, max_file_bytes=budget)
-        text = "\n".join(body for _, body in files)
+        read: list[str] = []
+        used = 0
+        for _, body in files:
+            size = _utf8_size(body)
+            if used + size <= budget:
+                read.append(body)
+                used += size
+        named = _named_tools(read)
         manager = mcp_http.mcp._tool_manager
-        named: list[tuple[str, str]] = []
+        tools: list[tuple[str, str]] = []
         for tool_name in FOUNDATION_TOOL_NAMES:
-            if not _named(tool_name, text):
+            if tool_name not in named:
                 continue
             served = manager.get_tool(tool_name)
             if served is not None:
-                named.append((tool_name, _tool_purpose(served.description or "")))
-        return named
+                tools.append((tool_name, _tool_purpose(served.description or "")))
+        return tools
     except Exception:
         logger.warning("LLM guardrail review: could not resolve Agnes platform tools", exc_info=True)
         return []
