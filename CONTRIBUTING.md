@@ -833,8 +833,11 @@ how to treat WARN findings, when to add a new check) is
 from `.claude/settings.json` in Claude Code and `scripts/codex_hook.py` in
 Codex) runs before an agent's `git push` (not `--dry-run`, not a branch
 delete), `gh pr create` and `gh pr ready`, and refuses the command while a
-check it ran fails. It runs only the checks the diff against `origin/main`
-touches, in parallel:
+check it ran fails. It checks the commit the command sends (the push's source,
+`HEAD` otherwise, in the directory a `cd` or `git -C` before it names), not the
+working tree: a dirty tree or another source is checked out into a temporary
+worktree first. It runs only the checks that commit's diff against
+`origin/main` touches, in parallel:
 
 | Check | Runs when the diff changes |
 |---|---|
@@ -848,8 +851,8 @@ Each check has a time limit, `check_timeout_seconds` under
 `[tool.agnes.pre_push_gate]` in `pyproject.toml`; a check over it is stopped
 and reported NOT RUN with the reason, as is one whose environment is missing
 (no `.venv`, no `web/node_modules`, tool versions other than the branch pins).
-NOT RUN never blocks. A documentation-only diff skips the gate, and a tree that
-already passed passes again at no cost. `AGNES_SKIP_PRE_PR_GUARDS=1` skips it,
+NOT RUN never blocks. A documentation-only diff skips the gate, and a
+commit that already passed against the same `origin/main` passes again at no cost. `AGNES_SKIP_PRE_PR_GUARDS=1` skips it,
 for emergencies. Every check run that stops or passes, and every bypass, is
 appended as one JSON line to
 `agnes-pre-push-gate.jsonl` in the git common directory
