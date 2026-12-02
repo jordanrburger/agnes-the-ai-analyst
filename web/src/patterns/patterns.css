@@ -489,7 +489,8 @@
 }
 
 .title-cell__plain {
-  color: var(--ds-text-secondary);
+  font-weight: var(--fw-600, 600);
+  color: var(--ds-text-muted);
 }
 
 .title-cell__desc {
