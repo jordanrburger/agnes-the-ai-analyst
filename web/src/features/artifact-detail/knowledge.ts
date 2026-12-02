@@ -1,5 +1,6 @@
 import type { KnowledgeMapGroup, KnowledgeMapLink, KnowledgeMapNode } from '../../patterns'
 import type { ContextGraph } from './api'
+import { artifactStatusWord } from './settings'
 
 export const MAP_GROUPS: KnowledgeMapGroup[] = [
   { key: 'center', label: 'This artifact', one: 'This artifact' },
@@ -68,7 +69,8 @@ export const nodeCaption = (graph: ContextGraph, id: string): string => {
     ]
       .filter(Boolean)
       .join(' · ')
-  return `Artifact · ${node.status === 'final' ? 'Final' : 'Draft'}`
+  const word = artifactStatusWord(node.status)
+  return word ? `Artifact · ${word}` : 'Artifact'
 }
 
 export type KnowledgeView = 'map' | 'list'

@@ -5,6 +5,7 @@ import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel, activityMoment } from './activityLabel'
 import { AgentExchangeLine } from './AgentExchangeLine'
+import { isAutomaticMessage } from './automaticMessage'
 import { exchangePlan } from './agentExchange'
 import type { SendFeedback } from './AnswerFooter'
 import type { SendBadAnswer } from './badAnswer'
@@ -65,6 +66,7 @@ export interface TranscriptProps {
   onContinue: (() => void) | null
   onFeedback: SendFeedback
   onAskAgain: (() => void) | null
+  onSetupEngine?: (() => void) | null
   onAskAgainMessage?: ((clientMsgId: string) => void) | null
   decisionHandlers: DecisionHandlers
   notes: NotesContext
@@ -156,6 +158,7 @@ export const Transcript = ({
   onContinue,
   onFeedback,
   onAskAgain,
+  onSetupEngine = null,
   onAskAgainMessage = null,
   decisionHandlers,
   notes,
@@ -362,6 +365,7 @@ export const Transcript = ({
                   ? () => onAskAgainMessage(item.notice.askAgainId ?? '')
                   : onAskAgain
           }
+          onSetupEngine={onSetupEngine}
         />
       )
     }
@@ -374,7 +378,7 @@ export const Transcript = ({
           {(step?.rows ?? []).map((exchange) => (
             <AgentExchangeLine key={exchange.key} exchange={exchange} identity={identity} />
           ))}
-          {!step?.hidden && (
+          {!step?.hidden && !isAutomaticMessage(message, viewer) && (
             <UserMessage
               message={message}
               viewer={viewer}
@@ -500,7 +504,14 @@ export const Transcript = ({
         inert={revalidating}
       >
         <div className="tw:mx-auto tw:flex tw:flex-col tw:gap-6" style={chatReading}>
-          {topNotice && <NoticeRow notice={topNotice} onContinue={null} onRetry={null} />}
+          {topNotice && (
+            <NoticeRow
+              notice={topNotice}
+              onContinue={null}
+              onRetry={null}
+              onSetupEngine={onSetupEngine}
+            />
+          )}
           {shown.map((item, offset) => (
             <Fragment key={itemKey(item)}>
               {cardsAt(offset + from)}

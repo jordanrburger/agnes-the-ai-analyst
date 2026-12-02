@@ -21,6 +21,7 @@ import {
   chatErrorCopy,
   chatErrorDetail,
   chatErrorRetryable,
+  isEngineMissing,
   chatErrorTone,
   isReadOnlyKind,
   RESTARTING_NOTICE_ID,
@@ -282,7 +283,8 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
       tone: chatErrorTone(message, kind),
       text: chatErrorCopy(brand, message, kind),
       details: chatErrorDetail(message, kind) || undefined,
-      retry: chatErrorRetryable(kind),
+      retry: chatErrorRetryable(kind) && !isEngineMissing(message, kind),
+      ...(isEngineMissing(message, kind) ? { cause: 'engine' as const } : {}),
     }
   }
   const text =
@@ -302,6 +304,18 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
 }
 
 const noticeItem = (notice: ChatNotice): TranscriptItem => ({ kind: 'notice', notice })
+
+const AWAITING_IMPORT = 'session_awaiting_import'
+
+// Without a chat engine the server cannot hand a conversation over, and reports
+// that as "awaiting import". The engine notice is the real cause, so it wins.
+const isEngineNotice = (item: TranscriptItem) =>
+  item.kind === 'notice' && item.notice.cause === 'engine'
+
+const isAwaitingImportNotice = (item: TranscriptItem) =>
+  item.kind === 'notice' &&
+  (item.notice.details === AWAITING_IMPORT ||
+    (item.notice.details ?? '').startsWith(`${AWAITING_IMPORT}:`))
 
 const isClearedRow = (row: HistoryMessage) =>
   row.role === 'system' && (row.parts ?? []).some((part) => part.type === 'context_cleared')
@@ -1232,7 +1246,10 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       ],
     }
   }
-  const retry = chatErrorRetryable(kind)
+  const engine = isEngineMissing(raw, kind)
+  if (kind === AWAITING_IMPORT && state.items.some(isEngineNotice))
+    return { ...endTurn(state, state.items), restartInterruptedTurn: false }
+  const retry = chatErrorRetryable(kind) && !engine
   const currentAnswer =
     answer?.kind === 'message' &&
     (answer.message.streaming ||
@@ -1255,7 +1272,10 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
     retryAfterSeconds: frame.retry_after_seconds,
   })
   const restarting = kind === 'server_restarting'
-  const base = withoutRestartNotice(delivered)
+  const misread = engine ? delivered.filter(isAwaitingImportNotice) : []
+  const base = withoutRestartNotice(
+    misread.length ? delivered.filter((item) => !isAwaitingImportNotice(item)) : delivered,
+  )
   const items = notice(
     { ...state, items: base },
     {
@@ -1267,11 +1287,12 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
       askAgainId: frame.client_msg_id && frame.persisted && retry ? frame.client_msg_id : undefined,
+      ...(engine ? { cause: 'engine' as const } : {}),
     },
   )
   return {
     ...endTurn(state, items),
-    readOnly: state.readOnly || isReadOnlyKind(kind),
+    readOnly: (state.readOnly && misread.length === 0) || isReadOnlyKind(kind),
     restartInterruptedTurn: restarting && answerUnderway(state),
   }
 }
@@ -1741,6 +1762,7 @@ const onFrame = (
             parts: [{ type: 'text', text: frame.content }],
             senderEmail: frame.sender_email ?? undefined,
             senderAgent: frame.sender_agent ?? undefined,
+            turnId: frame.turn_id ?? undefined,
             createdAt: new Date(now).toISOString(),
           }),
         ],

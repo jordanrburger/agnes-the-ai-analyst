@@ -1,0 +1,15 @@
+{
+  "path": "/knowledge/score/{set_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Brain Score set",
+    "chrome": "app",
+    "full_width": true,
+    "guard": "knowledge_brain_score",
+    "admin": true,
+    "entity": "brain_score_set"
+  }
+}

@@ -21,10 +21,10 @@ def _exhausted_title() -> str:
 
 
 EXHAUSTED_BODY = (
-    "Your artifact agent has no budget left for another wake this month. "
+    "Artifact updates have no budget left for another check this month. "
     "Changes wait and are handled when the budget is raised or on the 1st."
 )
-EXHAUSTED_URL = "/me/personal-agent"
+EXHAUSTED_URL = "/me/artifact-updates"
 
 
 def _money(value: float | Decimal) -> Decimal:

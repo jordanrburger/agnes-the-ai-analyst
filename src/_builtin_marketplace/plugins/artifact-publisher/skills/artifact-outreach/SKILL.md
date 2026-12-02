@@ -173,7 +173,9 @@ it off (`--comments-private`) before inviting: each guest then sees only their
 own threads, Editors see all. Better still, keep internal discussion on a
 separate internal copy.
 
-**Draft and Final.** While `status` is `draft`, readers see a small "Draft"
+**Draft and Final** (only where the instance uses them; otherwise `status`
+is `null` and setting it answers `409 artifact_status_disabled`). While
+`status` is `draft`, readers see a small "Draft"
 badge — fine while you negotiate. Mark the agreed text final, with a validity
 date for an offer:
 

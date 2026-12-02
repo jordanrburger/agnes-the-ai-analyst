@@ -8,7 +8,7 @@ requires: standing_instructions
 
 ## What a standing instruction is
 
-A standing instruction is something you tell an agent to do every time: "from now on answer in Czech", "always name the table you used", "tell me right away about budget changes in the Q4 plan". The agent keeps it, and follows it in every chat with you, in the runs you start or schedule, and, for your personal artifact agent, whenever it decides what to tell you.
+A standing instruction is something you tell an agent to do every time: "from now on answer in Czech", "always name the table you used", "tell me right away about budget changes in the Q4 plan". The agent keeps it, and follows it in every chat with you, in the runs you start or schedule, and, for Artifact updates, whenever it decides what to tell you.
 
 They are yours. Each person has their own standing instructions for each agent, kept apart from everyone else's: another person who uses the same agent does not see yours, and the agent's owner cannot read them either. An agent that works for you in the background, for example from a schedule you set, follows yours; an agent another agent hands a request to on your behalf follows yours, but only reads them and never records new ones.
 
@@ -28,7 +28,7 @@ Two things to know. An agent only records what you write yourself in a chat with
 
 ## Seeing and changing them
 
-In the web, open an agent on [Agents](/agents) and find **Your standing instructions** in its settings: it lists yours, with **Edit** and **Remove** for each, and a box to **Add an instruction**. **Remove** leaves an **Undo** line in the same place for as long as you stay on the agent. Where the agent panel is turned on, the same list is also its **Instructions** tab. For your personal artifact agent the same list is **Standing instructions** on [Your artifact agent](/me/personal-agent). Both show how many instructions and characters you have used out of the limit.
+In the web, open an agent on [Agents](/agents) and find **Your standing instructions** in its settings: it lists yours, with **Edit** and **Remove** for each, and a box to **Add an instruction**. **Remove** leaves an **Undo** line in the same place for as long as you stay on the agent. Where the agent panel is turned on, the same list is also its **Instructions** tab. For Artifact updates the same list is **Standing instructions** on [Artifact updates](/me/artifact-updates). Both show how many instructions and characters you have used out of the limit.
 
 When something changes in a chat, a line right under your message says so: **Remembered**, **Updated** or **Removed**, with the words as stored. **Undo** reverts that change and **Edit** lets you reword it on the spot. They stay available until the instruction changes again some other way; after that the line only reports what happened.
 
@@ -58,6 +58,6 @@ If you own an agent, you can share one of your own instructions with everyone wh
 
 Everyone else who uses the agent sees the instructions the owner shared under **Shared by the owner**, read only, next to their own list.
 
-## Your personal artifact agent
+## Artifact updates
 
-Where standing instructions are on, the rules you gave your personal artifact agent became standing instructions: they were copied once, unchanged, and nothing is left to confirm. You tell it what matters to you the same way as any other agent, and see and change them at [Your artifact agent](/me/personal-agent), where the old **Rules** list is now **Standing instructions**, or with `agnes agent instructions list`.
+Where standing instructions are on, the rules you gave Artifact updates became standing instructions: they were copied once, unchanged, and nothing is left to confirm. You tell it what matters to you the same way as any other agent, and see and change them at [Artifact updates](/me/artifact-updates), where the old **Rules** list is now **Standing instructions**, or with `agnes agent instructions list`.

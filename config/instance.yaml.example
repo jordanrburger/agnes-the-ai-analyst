@@ -637,7 +637,7 @@ auth:
 #                                      # rollup tables are never touched.
 
 # --- Feature flags (optional) ---
-# See docs/feature-flags.md for the full inventory and resolution order.
+# The registry, app/switches.py, lists every switch; docs/feature-flags.md gives the resolution order.
 # features:
 #   stack_auto_membership: false     # Stack membership mode. true (the default since
 #                                    # Wave 0, 2026-08): auto-membership — every granted
@@ -1149,6 +1149,8 @@ ai:
 #   # sonnet — ~$0.015/review, deeper reasoning, fewer false negatives
 #   # opus   — ~$0.075/review, only for high-stakes deployments
 #   review_model: "haiku"
+#
+#   review_max_bytes: 262144   # bytes the LLM review reads, 65536-1968000
 #
 #   # Per-submitter daily cap on inline-blocked uploads. Bounds disk +
 #   # admin-queue spam. Set to 0 to disable. Default 50.

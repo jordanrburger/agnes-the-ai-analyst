@@ -112,7 +112,7 @@ def test_grantee_duplicates_and_inaccessible_data_is_dropped(seeded_app):
     assert agents_repo().get_scope(body["id"]) == []
 
 
-def test_grantee_copy_leaves_out_memories_and_plugins_they_cannot_see(seeded_app):
+def test_grantee_copy_leaves_out_memories_and_plugins_they_cannot_see(seeded_app, chat_setup_off):
     from src.repositories import agents_repo, memory_domains_repo
 
     domain_id = memory_domains_repo().create(

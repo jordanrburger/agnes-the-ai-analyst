@@ -5,11 +5,13 @@
   },
   "route": {
     "spa": true,
-    "title": "Your artifact agent",
+    "title": "Artifact updates",
     "chrome": "app",
     "guard": "personal_artifact_agent",
     "admin": false,
     "private": true
   },
-  "gate": {}
+  "gate": {
+    "skip": "Retired: the route only redirects to /me/artifact-updates, keeping the search. /me/artifact-updates is gated directly."
+  }
 }

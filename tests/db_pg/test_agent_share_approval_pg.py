@@ -1341,7 +1341,9 @@ def test_direct_and_access_grants_record_added_history_events(tmp_path, monkeypa
     ]
 
 
-def test_inventory_names_attachments_and_resolves_granted_by_like_history(tmp_path, monkeypatch, pg_engine):
+def test_inventory_names_attachments_and_resolves_granted_by_like_history(
+    tmp_path, monkeypatch, pg_engine, chat_setup_off
+):
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
     agent_id = _create_agent(client, env["owner_token"])

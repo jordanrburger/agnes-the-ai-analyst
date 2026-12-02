@@ -37,6 +37,7 @@ one-time setup and what differs.
 | agents in `.claude/agents/` | Codex subagents of the same names, from `.codex/agents/` |
 | the `SessionStart` worktree link | the same script, from `.codex/hooks.json` |
 | the `PostToolUse` quality hook | the same script, once per file an edit touched; its advisory output (a skipped check, type findings) reaches the model too |
+| the `PreToolUse` pre-push gate (`pre_pr_guards.py` before `git push`, `gh pr create`, `gh pr ready`; `CONTRIBUTING.md` → *Verification loop*) | the same script, through `scripts/codex_hook.py` on a `Bash` tool call; a failing check denies the command with the gate's report; Codex runs it only after you approve the changed `.codex/hooks.json` (step 2 above) |
 | the `PostToolUse` PR hook (`pr_next_step.py --hook` after a push or `gh pr …`) | the same script, through `scripts/codex_hook.py` on a `Bash` tool call |
 | the UI review gate (`ui_review_gate.py`): a first UI edit refused until the catalogue and UI playbook are read, a turn that changed UI files held until `agnes-reviewer-ui` reviews them | the same script, through `scripts/codex_hook.py` on edits, shell commands, `Stop` and `SubagentStop` |
 | the `UserPromptSubmit` feature-switch reminder (`scripts/dev/feature_switch_prompt_hook.py`: prompts about issues or features get a reminder of the rollout policy) | the same script, from `.codex/hooks.json` |

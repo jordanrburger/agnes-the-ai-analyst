@@ -20,7 +20,6 @@ import { StatusMark } from '../../patterns/StatusMark'
 import { runStatus } from '../../patterns/statusWords'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { humanError } from '../../api/errorMessages'
-import { builderRetired } from '../agents-list/model'
 
 const SCHEDULES_KEY = ['agent-schedules'] as const
 const REFRESH_MS = 60_000
@@ -353,9 +352,7 @@ export function SchedulesTab({
       <StateView
         state="empty"
         message={
-          builderRetired()
-            ? 'This agent has no schedules. Add one in its panel or with agnes agent schedule add.'
-            : 'This agent has no schedules. Add one in the agent builder or with agnes agent schedule add.'
+          'This agent has no schedules. Add one in its panel or with agnes agent schedule add.'
         }
       />
     )

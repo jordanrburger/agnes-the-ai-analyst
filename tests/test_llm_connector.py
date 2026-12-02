@@ -257,6 +257,22 @@ class TestStrictJsonSchema:
         out = _strict_json_schema({"type": "string"})
         assert "additionalProperties" not in out
 
+    def test_typeless_enum_gets_a_type_the_sdk_transform_accepts(self):
+        from anthropic.lib._parse._transform import transform_schema
+
+        from connectors.llm.anthropic_provider import _strict_json_schema
+
+        schema = {
+            "type": "object",
+            "properties": {"kind": {"enum": ["a", "b"]}, "mixed": {"enum": ["a", 1]}},
+            "required": ["kind"],
+        }
+        out = _strict_json_schema(schema)
+        assert out["properties"]["kind"] == {"enum": ["a", "b"], "type": "string"}
+        assert "type" not in out["properties"]["mixed"]
+        del out["properties"]["mixed"]
+        transform_schema(out)
+
 
 class TestAnthropicExtractor:
     """Tests for connectors.llm.anthropic_provider.AnthropicExtractor."""

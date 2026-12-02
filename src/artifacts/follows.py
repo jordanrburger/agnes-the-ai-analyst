@@ -242,7 +242,7 @@ def follow_manual(user_id: str, artifact_id: str, *, now: datetime | None = None
         raise ArtifactError(
             refusal_code(reason),
             409,
-            "the personal artifact agent is not available to you on this instance",
+            "Artifact updates is not available to you on this instance",
             extra={"reason": reason},
         )
     follows = artifact_follows_repo()

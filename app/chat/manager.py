@@ -348,6 +348,19 @@ _COMPUTER_RUNNER_RETRY_DELAYS = (2.0, 5.0, 10.0)
 _PREWARM_COOLDOWN_SECONDS = 30.0
 _PREWARM_STARTUP_SECONDS = 60.0
 _PREWARM_IDLE_SECONDS = 60.0
+HAND_WARM_SECONDS = 30 * 60.0
+HAND_WARM_POLL_SECONDS = 15.0
+
+
+def _hand_waiting_sessions() -> set[str]:
+    from src.computers.config import enabled
+
+    if not enabled():
+        return set()
+    from src.repositories import computers_repo
+
+    return computers_repo().hand_waiting_sessions(HAND_WARM_SECONDS)
+
 
 _ARTIFACT_STATE_RECHECK_S = 0.25
 
@@ -1974,6 +1987,8 @@ class ChatManager:
         self._config = config
         self._live: dict[str, LiveSession] = {}
         self._computer_spawns: set[str] = set()
+        self._hand_warm_cache: frozenset[str] = frozenset()
+        self._hand_warm_read_at = -HAND_WARM_POLL_SECONDS
         self._idle_task: asyncio.Task | None = None
         #: Set by :meth:`shutdown` before it snapshots the live sessions —
         #: see :class:`ChatShuttingDown`. Never cleared: a manager whose
@@ -2761,6 +2776,7 @@ class ChatManager:
         )
 
     def _attach_record_sources(self, live: Any, sources: dict[str, Any]) -> None:
+        from app.auth.scoring_identity import is_scoring_runner
         from src.corporate_memory.usage import CHAT_SOURCE, record_cited
 
         try:
@@ -2772,6 +2788,8 @@ class ChatManager:
             logger.warning("record sources: no reader for session %s — claims dropped", live.chat_id, exc_info=True)
             owner = reader = None
         cited = attach_record_sources(sources, reader, live.chat_id)
+        if is_scoring_runner(live.user_email):
+            return
         if cited and owner:
             record_cited(str(live.chat_id), cited, user_id=owner.get("id"), source=CHAT_SOURCE)
         decisions = [claim["ref"] for claim in sources.get("claims") or [] if claim.get("kind") == "decision"]
@@ -2817,8 +2835,11 @@ class ChatManager:
         task.add_done_callback(self._cancel_evidence_tasks.discard)
 
     def _schedule_fast_path(self, live: LiveSession) -> None:
+        from app.auth.scoring_identity import is_scoring_runner
         from app.worker.kinds_brain_fast_path import CHAT, enqueue_fast_path
 
+        if is_scoring_runner(live.user_email):
+            return
         task = asyncio.create_task(asyncio.to_thread(enqueue_fast_path, CHAT, live.chat_id))
         self._fast_path_tasks.add(task)
         task.add_done_callback(self._fast_path_tasks.discard)
@@ -4199,11 +4220,27 @@ class ChatManager:
     def list_live(self) -> list[LiveSession]:
         return list(self._live.values())
 
+    async def _hand_warm_sessions(self) -> frozenset[str]:
+        now = time.monotonic()
+        if now - self._hand_warm_read_at < HAND_WARM_POLL_SECONDS:
+            return self._hand_warm_cache
+        try:
+            sessions = frozenset(await asyncio.to_thread(_hand_waiting_sessions))
+        except Exception:
+            logger.warning("hand requests: the conversations waiting for a hand could not be read", exc_info=True)
+            sessions = frozenset()
+        self._hand_warm_cache = sessions
+        self._hand_warm_read_at = now
+        return sessions
+
+    async def _hand_warm(self, chat_id: str) -> bool:
+        return chat_id in await self._hand_warm_sessions()
+
     async def release_idle_on_computer(self, computer_id: str) -> None:
         for chat_id, live in list(self._live.items()):
             if self._live_computer_id(live) != computer_id or live.state == SessionState.DEAD:
                 continue
-            if live.turn_in_flight:
+            if live.turn_in_flight or await self._hand_warm(chat_id):
                 continue
             try:
                 if live.state == SessionState.ACTIVE:
@@ -5867,7 +5904,7 @@ class ChatManager:
     def _admin_state_for_attach(self, live: LiveSession) -> list[dict]:
         from app.auth.admin_gate import chat_admin_writes_on
         from app.chat import admin_changes
-        from src.repositories import chat_admin_changes_repo, chat_outside_content_repo
+        from src.repositories import chat_admin_changes_repo
 
         if not chat_admin_writes_on():
             return []
@@ -5891,7 +5928,7 @@ class ChatManager:
                 frames.append(self._admin_change_frame(row, now))
             elif state in ("executed", "failed", "declined", "expired"):
                 frames.append(self._admin_change_frame(row, now))
-        marks = chat_outside_content_repo().uncleared(live.chat_id)
+        marks = self._outside_content_marks(live)
         if marks:
             frames.append(self._outside_content_frame(marks))
         return frames
@@ -5924,8 +5961,11 @@ class ChatManager:
             await self._broadcast(live, frame, only_to=live.user_email)
 
     def _outside_content_marks(self, live: LiveSession) -> list[dict]:
+        from app.chat.outside_observer import outside_content_checks_on
         from src.repositories import chat_outside_content_repo
 
+        if not outside_content_checks_on():
+            return []
         return chat_outside_content_repo().uncleared(live.chat_id)
 
     async def _deliver_outside_content(self, live: LiveSession) -> None:
@@ -6373,6 +6413,12 @@ class ChatManager:
         # window elapses — the existing detach-linger/reaper machinery is
         # unchanged, only the sleep duration's canonical knob is renamed.
         await asyncio.sleep(self._config.idle_grace_seconds)
+        if await self._hand_warm(live.chat_id):
+            while await self._hand_warm(live.chat_id) and not live.sinks and live.state == SessionState.ACTIVE:
+                await asyncio.sleep(HAND_WARM_POLL_SECONDS)
+            await asyncio.sleep(self._config.idle_grace_seconds)
+            if not await self._wait_for_bound_turns(live):
+                return
         if live.sinks or live.state != SessionState.ACTIVE:
             return  # a sink came back, or state already changed
         await self._pause_live(live)
@@ -9680,6 +9726,7 @@ class ChatManager:
         message_id: str,
         client_msg_id: str | None,
         sender_agent: dict | None = None,
+        turn_id: str | None = None,
     ) -> None:
         """Show a persisted user message to every socket attached to the session,
         so a second tab sees the question beside the answer it is about to get.
@@ -9693,6 +9740,8 @@ class ChatManager:
             frame["client_msg_id"] = client_msg_id
         if sender_agent:
             frame["sender_agent"] = sender_agent
+        if turn_id:
+            frame["turn_id"] = turn_id
         await self._broadcast(live, frame, offload_stamp=True)
 
     @staticmethod
@@ -14750,8 +14799,10 @@ class ChatManager:
         if getattr(live, "channel_seat", False):
             live.auto_title_started = True
             return
+        from app.auth.scoring_identity import session_is_scoring
+
         session = self._repo.get_session(live.chat_id)
-        if session is None or session.title:
+        if session is None or session.title or session_is_scoring(session):
             # Either it already has a title (user-supplied at create
             # time, or a previous auto-title already landed and the
             # flag was reset by a respawn) or the session vanished.
@@ -14818,10 +14869,13 @@ class ChatManager:
         nothing the fallback title is used, so a session with a message ends
         up titled unless persisting the title itself fails or the task is
         cancelled mid-flight (TCRD-290)."""
+        from app.chat.agent_conversations import is_home_conversation_id
         from app.chat.artifact_selection import question_of
         from app.chat.auto_title import attachment_only_title, fallback_title, generate_title
 
         try:
+            if await asyncio.to_thread(is_home_conversation_id, live.chat_id):
+                return
             first_user = await asyncio.to_thread(self._repo.get_first_user_message, live.chat_id)
             if first_user:
                 # A companion's first row starts with the server-composed
@@ -15377,6 +15431,7 @@ class ChatManager:
 
         to_pause: list[str] = []
         to_kill: list[tuple[str, str]] = []
+        hand_warm = await self._hand_warm_sessions()
 
         for chat_id, live in list(self._live.items()):
             if live.state == SessionState.DEAD and live.cancel_teardown_pending:
@@ -15416,7 +15471,11 @@ class ChatManager:
                 to_kill.append((chat_id, "max_session_seconds"))
                 continue
             # Idle TTL: last_activity recency check.
-            if not live._resume_lock.locked() and (now - live.last_activity).total_seconds() > idle_cutoff:
+            if (
+                not live._resume_lock.locked()
+                and chat_id not in hand_warm
+                and (now - live.last_activity).total_seconds() > idle_cutoff
+            ):
                 if self._config.on_detach != "pause":
                     # Same exemption as the pause branch below, extended to
                     # kill mode (#2834 / TEAG-215): idle_ttl_seconds and
@@ -15469,6 +15528,7 @@ class ChatManager:
                 and live.state in (SessionState.ACTIVE, SessionState.IDLE)
                 and not live.turn_in_flight
                 and not live._resume_lock.locked()
+                and chat_id not in hand_warm
                 and (datetime.now(UTC) - live.last_activity).total_seconds() > idle_cutoff
             ):
                 try:

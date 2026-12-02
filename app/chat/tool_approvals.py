@@ -283,3 +283,64 @@ def approved_grant_key_for_frame(tool_name: Any, agent_id: str | None, *, engine
             )
         return None
     return None
+
+
+def _unattended_session(session_id: str | None) -> Any:
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    if not session_id:
+        return None
+    session = chat_session_repo().get_session(session_id)
+    return session if session is not None and session.surface == Surface.API else None
+
+
+def _refused_unattended(
+    entry: Any, row: dict[str, Any], source: dict[str, Any] | None, approved: set[str], read_only: Any, skips: bool
+) -> bool:
+    from app.chat import approval_level
+    from app.chat.slack_post_approval import is_slack_post
+
+    if source is not None and is_slack_post(source, row):
+        return True
+    frame = f"mcp__{AGNES_MCP_SERVER}__{entry.source_name}.{entry.exposed_name}"
+    if read_only(frame) == entry.tool_id:
+        return False
+    if approval_level.enabled() and approval_level.is_critical(frame, None):
+        return True
+    if skips:
+        return False
+    return f"tool:{entry.tool_id}" not in approved and f"source:{entry.source_id}" not in approved
+
+
+def unattended_refused_tool_ids(entries: list[Any], agent_id: str | None, session_id: str | None) -> frozenset[str]:
+    if not agent_id or not entries:
+        return frozenset()
+    try:
+        session = _unattended_session(session_id)
+        if session is None:
+            return frozenset()
+        from app.chat import approval_level
+        from src.repositories import mcp_sources_repo, tool_registry_repo
+        from src.repositories.tool_registry import PASSTHROUGH
+
+        skips = approval_level.enabled() and approval_level.skips_card(
+            approval_level.effective_level(session.user_email, agent_id), human_turn=False
+        )
+        approved = _approved_keys(agent_id)
+        read_only = read_only_frame_resolver()
+        rows = {row["tool_id"]: row for row in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=False)}
+        sources = {source["id"]: source for source in mcp_sources_repo().list_all()}
+        return frozenset(
+            entry.tool_id
+            for entry in entries
+            if _refused_unattended(
+                entry, rows.get(entry.tool_id) or {}, sources.get(entry.source_id), approved, read_only, skips
+            )
+        )
+    except Exception as exc:
+        from src.repositories import RequiresPostgresBackend
+
+        if not isinstance(exc, RequiresPostgresBackend):
+            logger.warning("unattended tool filter failed for agent %s; listing every tool", agent_id, exc_info=True)
+        return frozenset()

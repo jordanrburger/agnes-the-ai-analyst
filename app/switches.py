@@ -126,7 +126,8 @@ def _chat_admin_policy_switches() -> tuple[Switch, ...]:
             description=(
                 f"What an admin's own web chat may do for {CATEGORY_DESCRIPTIONS[category]}: allow runs the "
                 "change at once and shows it, ask holds it for the person to decide on a card in their browser, "
-                "deny refuses it. A tainted conversation or an outside value turns allow into ask. "
+                "deny refuses it. With outside-content checks on, a tainted conversation or an outside value turns "
+                "allow into ask. "
                 "Read on every request."
             ),
         )
@@ -398,39 +399,19 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=6791,
         introduced="2026-11-07",
+        default_on_since="2026-12-02",
         config_keys=("features", "simple_agents_list"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "The Agents page list becomes one flat list: Agnes on top with her own ongoing conversation, then your "
             "agents by recent activity, each with its picture, its name and a mark only when it needs you. Rename "
-            "and delete sit in a row menu, New agent asks for a name, and templates open from there. Off: the "
-            "grouped list with its views, filters and Templates tab. Read on every page load."
-        ),
-    ),
-    Switch(
-        name="agent_builder_retired",
-        purpose="rollout",
-        issue=8799,
-        introduced="2026-11-30",
-        config_keys=("features", "agent_builder_retired"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "On, together with agent_chat_setup, agent conversations and agent profiles: + on the Agents page creates an agent at once, which asks for its "
-            "job and names itself after it; the agent panel sets the agent up (about, what it works with, when "
-            "it runs, where you reach it), the rest is changed by asking the agent, there are no agent templates, "
-            "and /agents/build links open the agent's chat. It has no effect while agent_chat_setup is off, "
-            "because chat setup is what replaces the builder. Off: the agent builder as before. Read on every "
-            "request."
+            "and delete sit in a row menu. Off: the grouped list with its views and filters. Read on every "
+            "page load."
         ),
     ),
     Switch(
@@ -513,10 +494,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=6753,
         introduced="2026-11-06",
+        default_on_since="2026-12-02",
         config_keys=("features", "agent_chat_setup"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -536,7 +518,7 @@ SWITCHES: tuple[Switch, ...] = (
             "and a person changes any agent they own from chat with `agent_settings_update` "
             "(`POST /api/v1/agent-settings-changes`): applied at once with an Undo in their own live turn, a proposal "
             "they confirm on a card otherwise and for a critical change; `my_settings_update` and `my_schedule_set` "
-            "outside the owner's turn also become proposals. Every setting the agent builder edits has this chat path "
+            "outside the owner's turn also become proposals. Every agent setting has this chat path "
             "(status, artifact instructions, team channels, run limits, monthly token cap, runtime and review, triggers, unattended tools, "
             "sharing, spending, voice calls, approval level, pause, copy, template, delete; `agent_settings_get` reads "
             "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
@@ -560,7 +542,7 @@ SWITCHES: tuple[Switch, ...] = (
             "A new agent whose conversation Agnes opens for it (made in chat, or by name on the Agents page, from "
             "Claude or with the CLI, while `agent_chat_setup` and agent conversations are on) opens it with its "
             "greeting and is ready to use: it no longer asks what to do and what to check before acting (the 1-4 / S "
-            "choices). An agent made in the builder never had that opening and is unchanged. A person who wants a check-before rule says it while creating "
+            "choices). A person who wants a check-before rule says it while creating "
             "the agent or sets it later; the creating agent saves it with `agent_settings_update`. An agent whose "
             "setup questions are still open stops asking them, and the web chat no longer shows their choices. Until a "
             "check-before rule is saved, the agent checks with the person before any write, send or delete. "
@@ -1016,8 +998,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
-            "a calendar card) and its rail item. On, Home comes first in the sidebar, and one 'Ask or "
-            "search' field replaces New chat and Search (⌘K and ⇧⌘O open it). The sidebar groups its rows "
+            "a calendar card) and its rail item. On, the sidebar leads with one 'Ask or "
+            "search' field, then Home; the field replaces New chat and Search (⌘K and "
+            "⇧⌘O open it). The sidebar groups its rows "
             "and moves Wallet into the account menu. Unset, it follows new_look: whoever "
             "sees the new look gets Home. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
@@ -1561,6 +1544,25 @@ SWITCHES: tuple[Switch, ...] = (
             "MUTATIONS are always refused from sandboxes, independent of this switch. Read "
             "live per request by `app/api/broker.py` (no restart needed), unlike the other "
             "chat.* switches that resolve through `load_chat_config` at boot."
+        ),
+    ),
+    Switch(
+        name="chat_admin_outside_content",
+        purpose="config",
+        config_keys=("chat_admin_trust", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Permanent setting, the security posture an admin picks per instance. On: when an admin's own web chat "
+            "reads content from a source outside the trusted list (the public web, mail from other domains, a "
+            "browser, anything unclassified), the conversation shows a banner and every admin change that would "
+            "run at once waits for the person on a card until they choose I have checked the content; a change "
+            "that uses a value first seen in that content always asks. Off: nothing is recorded, no banner shows, "
+            "and the chat admin policy alone decides. Read on every request."
         ),
     ),
     Switch(
@@ -2836,7 +2838,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Google Chat notifications: Agnes sends people direct messages in Google Chat as the Agnes Chat app, "
             "next to Slack and Telegram, for the notices those already carry, an artifact watch agent's answer "
-            "and the personal artifact agent's important messages. Needs the Chat app installed for the "
+            "and Artifact updates' important messages. Needs the Chat app installed for the "
             "organization and the service account key stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
             "reaches Google and the Google Chat admin endpoints answer 404. Read on every request."
         ),
@@ -3596,7 +3598,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Personal artifact agent: Agnes records artifact changes as events and keeps each person's "
+            "Artifact updates: Agnes records artifact changes as events and keeps each person's "
             "follow list, filled automatically from what they create, publish, comment on, are mentioned in "
             "or are shared. Off: no events are recorded, no follows are created and the follow routes answer "
             "`409 personal_artifact_agent_disabled`. On, the `personal_agent` settings `include_groups`, "
@@ -3618,10 +3620,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Chief of Staff: each person's default agent becomes their Chief of Staff, bound to them, and works "
-            "with their own context, connections and memory. It is bound when they sign in or first ask for it "
-            "(`GET /api/v1/me/chief-of-staff`); a person who already had a separate Chief of Staff or artifact "
-            "agent has it merged once into the default and retired: its conversations, schedules, tasks, notes, "
+            "One agent per person: each person's Default agent works for them, bound to them, with their own "
+            "context, connections and memory. It is bound when they sign in or first ask for it "
+            "(`GET /api/me/agent`); a person who already had a separate personal agent or artifact "
+            "updates agent has it merged once into the default and retired: its conversations, schedules, tasks, notes, "
             "credentials and settings move, its agent keys are revoked and its webhooks disabled. The "
             "`personal_agent` settings `include_groups` and `exclude_groups` decide who gets one. People land on "
             "its pinned home conversation after sign-in unless the operator set a home route, `agnes chat` "
@@ -3634,7 +3636,7 @@ SWITCHES: tuple[Switch, ...] = (
             "unattended work (`my_task_start`) and pausing its task until a later time (`task_wait`); the last "
             "two also need `autonomous_agent`. Built-in templates with presets connect their sources when an "
             "agent is made from them. Off (the default): nobody gets one, its routes answer "
-            "`404 chief_of_staff_disabled` and those tools are not offered. Postgres only. Read on every request."
+            "`404 agent_setup_disabled` and those tools are not offered. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -3648,7 +3650,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Daily digest of the personal artifact agent: once a day, at the person's local digest time, the "
+            "Daily digest of Artifact updates: once a day, at the person's local digest time, the "
             "agent's parked items and the changes it judged unimportant arrive as one message that lists them. In "
             "the person's main conversation with the agent it is posted in full, checked for access when it is "
             "posted; otherwise it is one Agnes notification that links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
@@ -3659,10 +3661,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="agent_conversations",
         purpose="rollout",
         introduced="2026-10-16",
+        default_on_since="2026-12-02",
         config_keys=("features", "agent_conversations_enabled"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3788,9 +3791,9 @@ SWITCHES: tuple[Switch, ...] = (
             "shown and edited in Agnes. An agent records one the moment the person says it, in a chat the "
             "person types themselves; `/remember <text>` "
             "does the same without a model. The agent's owner may share their own with everyone who uses the "
-            "agent. A person's personal artifact agent rules become standing instructions on the first read "
+            "agent. A person's Artifact updates rules become standing instructions on the first read "
             "after turning this on; while on, the old rule routes and tools refuse changes. Off: nothing is "
-            "recorded or applied and personal artifact agent rules work as before. Postgres only. Turn on "
+            "recorded or applied and Artifact updates rules work as before. Postgres only. Turn on "
             "only once every gateway, API process and worker runs a release that carries it."
         ),
     ),
@@ -3913,7 +3916,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Which list wins for a person in both `personal_agent.include_groups` and "
-            "`personal_agent.exclude_groups`: `exclude` (default) keeps them out of the personal artifact agent; "
+            "`personal_agent.exclude_groups`: `exclude` (default) keeps them out of Artifact updates; "
             "`include` lets membership of an include group override the exclusion. An empty include list never "
             "overrides an exclusion. Read on every call."
         ),
@@ -4717,6 +4720,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_status",
+        purpose="config",
+        config_keys=("features", "artifact_status"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact Draft/Final status and valid-until dates. On: authors mark an artifact Draft or Final, set a "
+            "valid-until date with reminders, and readers see the draft and expiry notices. Off: no status or "
+            "valid-until appears anywhere, setting them is refused with artifact_status_disabled, Final no longer "
+            "freezes content, expiry reminders and Final or Expiry webhooks stay silent. Stored values are kept and "
+            "return when it is turned back on. Trash and access end dates are unaffected. Read on every request."
+        ),
+    ),
+    Switch(
         name="artifact_space_reader",
         purpose="rollout",
         issue=2982,
@@ -4863,7 +4884,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Quiet telemetry: a person who holds a telemetry token older than "
             "`session_telemetry.quiet_after_hours` (24 by default), had a Claude Code or Codex session "
-            "uploaded in that time and from whom no session telemetry arrived in it is "
+            "that ran in that time uploaded and from whom no session telemetry arrived in it is "
             "listed on the Telemetry admin page, by `agnes admin telemetry quiet` and the MCP tool "
             "`admin_telemetry_quiet`; the person sees when their telemetry last arrived in "
             "`agnes telemetry status` and the MCP tool `telemetry_status`. Off: `GET /api/admin/telemetry/quiet` "
@@ -5123,7 +5144,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "In-process LLM runtime: the server's own LLM calls (the structured calls configured under `ai:` "
-            "and the personal artifact agent's wakes) run through one provider-neutral runtime inside the Agnes "
+            "and Artifact updates' wakes) run through one provider-neutral runtime inside the Agnes "
             "process. On, `ai.provider` also accepts `google` (Gemini API) and `openai` (OpenAI API), both "
             "with the AI key, `vertex` serves Gemini models as well as Claude, and `personal_agent.model` may "
             "name a model that is not Claude, served by the `ai:` provider. Off: the existing Anthropic, "
@@ -6512,11 +6533,13 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Brain Score sets, questions and personas: an admin writes a set of questions, each with a "
-            "plain-words expected answer per persona, through /api/admin/brain-score and "
-            "`agnes brain-score`. ON by default. Off answers 404 brain_score_disabled on every "
-            "/api/admin/brain-score route and so in the `agnes brain-score` commands; stored sets are kept. "
-            "Read per request."
+            "Brain Score: an admin writes sets of questions, each with a plain-words expected answer per "
+            "persona, runs them (the brain-score-run job answers every question as every persona and grades "
+            "the result), and reads scores, diagnoses and changed answers in the Brain Score pages "
+            "(/knowledge/score), through /api/admin/brain-score, `agnes brain-score` and three read-only MCP "
+            "tools. ON by default. Off answers 404 brain_score_disabled on every /api/admin/brain-score route "
+            "and so in the `agnes brain-score` commands, hides the pages and the MCP tools, and stops a run "
+            "in progress; stored sets and runs are kept. Read per request."
         ),
     ),
 )

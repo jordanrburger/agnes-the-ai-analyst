@@ -8,6 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.brain_testing.visibility import visible_sql, with_run
 from src.chat_channels.context_cache import invalidates_context
 
 STATUS_PENDING = "pending"
@@ -892,9 +893,10 @@ class ChatChannelContributionsPgRepository:
                     sa.text(
                         "SELECT i.id, i.status, i.scope_kind, i.scope_user_id, i.scope_agent_id, i.source_kind, r.title, r.statement "
                         "FROM memory_items i JOIN memory_item_revisions r "
-                        "ON r.item_id = i.id AND r.revision = i.current_revision WHERE i.id = :id"
+                        f"ON r.item_id = i.id AND r.revision = i.current_revision AND {visible_sql('r')} "
+                        f"WHERE i.id = :id AND {visible_sql('i')}"
                     ),
-                    {"id": item_id},
+                    with_run({"id": item_id}),
                 )
                 .mappings()
                 .first()
@@ -907,12 +909,13 @@ class ChatChannelContributionsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT i.id, r.title FROM memory_items i JOIN memory_item_revisions r "
-                        "ON r.item_id = i.id AND r.revision = i.current_revision "
-                        "WHERE i.status = 'active' AND i.scope_user_id = :u AND i.scope_kind IN ('user', 'agent_user') "
+                        f"ON r.item_id = i.id AND r.revision = i.current_revision AND {visible_sql('r')} "
+                        f"WHERE {visible_sql('i')} "
+                        "AND i.status = 'active' AND i.scope_user_id = :u AND i.scope_kind IN ('user', 'agent_user') "
                         "AND i.source_kind IS DISTINCT FROM 'personal_repo' "
                         "ORDER BY i.updated_at DESC LIMIT :limit"
                     ),
-                    {"u": user_id, "limit": limit},
+                    with_run({"u": user_id, "limit": limit}),
                 )
                 .mappings()
                 .all()

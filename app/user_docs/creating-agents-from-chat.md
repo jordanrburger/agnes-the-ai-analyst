@@ -109,13 +109,16 @@ A schedule runs when nobody is watching, so the agent checks the tools its runs 
 the schedule is saved. A tool that would otherwise ask you, such as reading your email or
 calendar, is approved for the agent's runs nobody watches when the schedule is saved, and the
 card lists those tools under **Will run without asking you**, with the ones that can change data
-listed apart. When a tool can never run without you (sending an email, sending a Slack message,
+listed apart. A run may need a read the agent did not name, so when a schedule uses a connection,
+every tool of that connection that only reads is approved with it (the card says "everything it
+can read"); tools that change data are approved only by name. When a tool can never run without you (sending an email, sending a Slack message,
 a service you are not signed in to, a tool your groups may not use), the agent tells you why and
 saves nothing until you sort it out or leave that step out. **Undo** on the card reverses
 the schedule change but keeps those approvals; a schedule that needs an approval the agent
 does not hold yet always waits for the button on its card, at any level, and one whose
 approvals the agent already holds is saved as the level says; remove them in the agent's **Unattended approvals**
-section if you no longer want them.
+section if you no longer want them. A run nobody watches is offered only the connected tools it
+may use without asking, so it never stops on a tool you were not there to approve.
 
 A schedule that adds rows to a hosted data app's tables names that app, and the same
 rule holds: it is checked before the schedule is saved. The app has to be published, agent access to
@@ -150,12 +153,12 @@ allowed actions always wait for the card. A card that changes routines is applie
 not from a terminal. Sharing an artifact from a chat with an agent someone else shared with you
 also shows a card first.
 
-Everything you can set in the agent builder you can also ask for in chat: its
+Everything you can set on an agent you can also ask for in chat: its
 status (draft or ready), instructions from an artifact, team channels, run
 limits and internet access, the runtime and answer review, triggers, the connection
 tools it may call (allowed actions), the tools it may use in unattended runs, who it is shared with, its spending budget,
 its monthly token cap, voice calls, how much it may do without asking you, pausing or resuming it,
-and making a copy, saving it as a template (not where your admin retired the agent builder) or deleting it. Sharing with more
+and making a copy or deleting it. Sharing with more
 people, a spending budget, a trigger, internet access, a higher limit or token cap, a change
 to allowed actions or unattended tools and deleting always wait for **Apply change**. A new trigger's
 address and secret appear once on the card after you apply it.

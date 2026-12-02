@@ -1203,7 +1203,7 @@ all. Ask your assistant to build the form and to summarise the answers.
 
 Type `@` in a comment or reply on the review page and pick a name to
 **mention** that person. They get an email and a notice in {{ brand }} with a
-link to your comment; if they have a personal artifact agent, that notice can
+link to your comment; if they have Artifact updates, that notice can
 come from their agent instead (see [Agents](/documentation/agents)). You can only mention people who can read that comment:
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
@@ -1291,6 +1291,31 @@ becomes Final. The notification names the version at that moment. Saving the
 same status again does not repeat it; choose **New version** too if the receiver
 should react to later updates. This is an integration hook, not automatic
 publication to the Library or an external catalog.
+
+### When your instance does not use Draft/Final
+
+An administrator can turn off **Draft/Final status and valid-until dates**
+for the whole instance (Instance settings, Integrations, Artifacts). While it is off:
+
+- Readers see no Draft badge or bar, no expiry notice and no status or
+  **Valid until** line in the reader menu or on guest pages.
+- Authors see no status, **Valid until** or reminder settings, no **Mark as
+  final** or **Reopen** actions and no status filter in the artifacts list.
+  A Final artifact can be edited like any other.
+- Setting a status, a valid-until date or a reminder from the API, the CLI,
+  an agent or an older page is refused with `409 artifact_status_disabled`
+  and nothing is saved. The same answer comes back for a list filter on
+  Draft or Final and for a webhook or watch on **Final** or **Expiry**.
+- No expiry reminders are sent, existing expiry items in your Inbox are
+  hidden and webhooks or watches already set to **Final** or **Expiry** stay
+  silent. Reminders and messages sent before the change are not recalled.
+
+Nothing stored is deleted. When an administrator turns it back on, every
+artifact shows its saved status, date and reminders again, and an artifact
+whose date passed in the meantime gets one "expired" reminder. Moving an
+artifact to the bin and restoring it still works and, as before, brings it
+back as Draft without a date. Access end dates for people, groups or a
+public link are a separate setting and keep working.
 
 ## Changing an HTML artifact from the command line
 
@@ -2344,8 +2369,8 @@ artifact someone shared with you, **Watch this artifact** says "Watching" or
 URL of yours when a version is published, someone comments or reads, the
 artifact is about to expire, a measured visit ends, or a certified query it uses
 is certified again (off unless you pick **Certified query certified again**). Enter the receiver URL, pick the events and select
-**Add webhook**; **Send test** tries the URL first. When the personal artifact
-agent is on, the form is for URLs only, because that agent already follows your
+**Add webhook**; **Send test** tries the URL first. When Artifact updates
+are on, the form is for URLs only, because that agent already follows your
 own artifacts; webhooks that point to your agent from before stay listed and can
 be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
@@ -2679,7 +2704,7 @@ copies any of the four. In the command line the Knowledge map is
 ## Following and presenting
 
 - {{ brand }} can **follow** artifacts for you, once your administrator has
-  switched the personal artifact agent on for you (it can be limited to some
+  switched Artifact updates on for you (it can be limited to some
   groups). You follow an artifact by creating
   or publishing it, commenting or replying on it, being mentioned in it or
   having it shared with you; just opening one follows it for 14 days. In your
@@ -2690,8 +2715,8 @@ copies any of the four. In the command line the Knowledge map is
   follow it by hand. Turn automatic following off for yourself with
   `agnes artifact follow settings --auto-follow off`; read what you follow with
   `agnes artifact follow list` and the changes with `agnes artifact events`.
-- Once you follow something, {{ brand }} gives you a **personal agent** (see
-  [Agents](/documentation/agents)). It reads the changes on what you follow and
+- Once you follow something, {{ brand }} turns on **Artifact updates** for you (see
+  [Agents](/documentation/agents#artifact-updates)). It reads the changes on what you follow and
   sends you a message in {{ brand }} only when one matters to you; an
   important one also reaches Slack or Telegram if you have linked them, and
   Google Chat where your instance has set it up. A
@@ -2701,10 +2726,10 @@ copies any of the four. In the command line the Knowledge map is
   read only what you can read and can never change an artifact. Pause it with
   `agnes artifact follow settings --pause` and resume with `--resume`; its
   settings also show when it paused itself because this month's allowance for
-  it was used up. See what it did with `agnes personal-agent runs`.
+  it was used up. See what it did with `agnes artifact updates runs`.
   Once a day it also sends a digest of what it parked and how many changes it
   left alone; read it in your conversation with the agent or at
-  [Your artifact agent](/me/personal-agent), where you can also report a
+  [Artifact updates](/me/artifact-updates), where you can also report a
   change it should have told you about. A digest posted in the conversation is
   checked for access when it is posted and stays there afterwards.
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its

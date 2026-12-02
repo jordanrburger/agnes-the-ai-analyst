@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
+from src.brain_testing.visibility import visible, visible_sql, with_run
 from src.corporate_memory.scope import ORGANISATIONAL_KINDS, MemoryReader, Scope
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
@@ -33,7 +34,8 @@ _OPEN_PROPOSAL_STATUSES = "('drafted', 'evaluating', 'unverified', 'verified')"
 _DUE_FOR_RECHECK = sa.text(
     "SELECT i.id, i.current_revision AS revision, r.scope, i.recheck_requested_at IS NOT NULL AS requested "
     "FROM memory_items i JOIN memory_item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision "
-    "WHERE i.status = 'active' AND i.scope_kind IN ('all', 'group') "
+    f"AND {visible_sql('r')} "
+    f"WHERE {visible_sql('i')} AND i.status = 'active' AND i.scope_kind IN ('all', 'group') "
     "AND EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
     "AND (i.recheck_requested_at IS NOT NULL OR (:interval > 0 AND "
     "COALESCE(i.last_checked_at, i.updated_at) < CAST(:now AS timestamptz) - make_interval(days => :interval))) "
@@ -41,17 +43,19 @@ _DUE_FOR_RECHECK = sa.text(
 )
 _STALE_WHERE = (
     "i.status = 'active' AND i.scope_kind IN ('all', 'group') AND i.updated_at < :cutoff "
-    "AND NOT EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.item_id = i.id AND u.first_seen_at >= :cutoff) "
+    f"AND NOT EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.item_id = i.id AND u.first_seen_at >= :cutoff "
+    f"AND {visible_sql('u')}) "
     "AND NOT EXISTS (SELECT 1 FROM memory_check_evaluations e WHERE e.item_id = i.id AND e.trigger = 'recheck' "
     "AND e.status = 'verified' AND e.finished_at >= :cutoff) "
     "AND NOT EXISTS (SELECT 1 FROM improvement_proposals p WHERE p.target_kind = 'memory' AND p.target_id = i.id "
-    f"AND p.action = 'retire' AND (p.status IN {_OPEN_PROPOSAL_STATUSES} OR p.created_at >= :cutoff))"
+    f"AND {visible_sql('p')} AND p.action = 'retire' "
+    f"AND (p.status IN {_OPEN_PROPOSAL_STATUSES} OR p.created_at >= :cutoff))"
 )
 _STALE_CANDIDATES = sa.text(
-    f"SELECT i.id, i.current_revision AS revision FROM memory_items i WHERE {_STALE_WHERE} "
+    f"SELECT i.id, i.current_revision AS revision FROM memory_items i WHERE {visible_sql('i')} AND {_STALE_WHERE} "
     "ORDER BY i.updated_at, i.id LIMIT :limit"
 )
-_STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {_STALE_WHERE}")
+_STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {visible_sql('i')} AND {_STALE_WHERE}")
 _WITHOUT_CHECKS_WHERE = (
     "i.status = 'active' AND i.scope_kind IN ('all', 'group') "
     "AND NOT EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
@@ -61,11 +65,12 @@ _WITHOUT_CHECKS_WHERE = (
 _WITHOUT_CHECKS_ORDER = " ORDER BY i.updated_at, i.id LIMIT :limit"
 _WITHOUT_CHECKS = sa.text(
     "SELECT i.id, i.current_revision AS revision, i.updated_at FROM memory_items i "
-    f"WHERE {_WITHOUT_CHECKS_WHERE}{_WITHOUT_CHECKS_ORDER}"
+    f"WHERE {visible_sql('i')} AND {_WITHOUT_CHECKS_WHERE}{_WITHOUT_CHECKS_ORDER}"
 )
 _WITHOUT_CHECKS_AFTER = sa.text(
     "SELECT i.id, i.current_revision AS revision, i.updated_at FROM memory_items i "
-    f"WHERE {_WITHOUT_CHECKS_WHERE} AND (i.updated_at, i.id) > (CAST(:after_at AS timestamptz), :after_id)"
+    f"WHERE {visible_sql('i')} AND {_WITHOUT_CHECKS_WHERE} "
+    "AND (i.updated_at, i.id) > (CAST(:after_at AS timestamptz), :after_id)"
     f"{_WITHOUT_CHECKS_ORDER}"
 )
 
@@ -218,7 +223,7 @@ class MemoryItemsPgRepository:
         with self._conn(conn) as c:
             row = c.execute(
                 sa.select(self._items.c.current_revision, self._items.c.status, self._items.c.scope_kind)
-                .where(self._items.c.id == item_id)
+                .where(self._items.c.id == item_id, visible(self._items))
                 .with_for_update()
             ).first()
             if row is None or row.status != ITEM_ACTIVE or row.scope_kind not in ORGANISATIONAL_KINDS:
@@ -275,7 +280,7 @@ class MemoryItemsPgRepository:
             return {}
         rows = conn.execute(
             sa.select(self._items.c.id, self._items.c.status)
-            .where(self._items.c.id.in_(wanted))
+            .where(self._items.c.id.in_(wanted), visible(self._items))
             .order_by(self._items.c.id)
             .with_for_update()
         )
@@ -289,30 +294,38 @@ class MemoryItemsPgRepository:
 
     def _select_current(self) -> sa.Select:
         items, revisions = self._items, self._revisions
-        return sa.select(
-            items.c.id,
-            items.c.status,
-            items.c.provenance,
-            items.c.verification,
-            items.c.legacy_required,
-            items.c.current_revision.label("revision"),
-            items.c.created_at,
-            items.c.updated_at,
-            items.c.retired_at,
-            items.c.retired_by,
-            items.c.retired_note,
-            items.c.retired_by_proposal_id,
-            items.c.recheck_requested_at,
-            items.c.last_checked_at,
-            revisions.c.title,
-            revisions.c.statement,
-            revisions.c.entities,
-            revisions.c.scope,
-            revisions.c.scope.label("audience"),
-            revisions.c.proposal_id,
-        ).join(
-            revisions,
-            sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision),
+        return (
+            sa.select(
+                items.c.id,
+                items.c.status,
+                items.c.provenance,
+                items.c.verification,
+                items.c.legacy_required,
+                items.c.current_revision.label("revision"),
+                items.c.created_at,
+                items.c.updated_at,
+                items.c.retired_at,
+                items.c.retired_by,
+                items.c.retired_note,
+                items.c.retired_by_proposal_id,
+                items.c.recheck_requested_at,
+                items.c.last_checked_at,
+                revisions.c.title,
+                revisions.c.statement,
+                revisions.c.entities,
+                revisions.c.scope,
+                revisions.c.scope.label("audience"),
+                revisions.c.proposal_id,
+            )
+            .join(
+                revisions,
+                sa.and_(
+                    revisions.c.item_id == items.c.id,
+                    revisions.c.revision == items.c.current_revision,
+                    visible(revisions),
+                ),
+            )
+            .where(visible(items))
         )
 
     def _admitted(self, reader: MemoryReader) -> sa.Select:
@@ -324,7 +337,7 @@ class MemoryItemsPgRepository:
         out: dict[str, list[str]] = {item_id: [] for item_id in item_ids}
         for item_id, domain_id in conn.execute(
             sa.select(self._domains.c.item_id, self._domains.c.domain_id)
-            .where(self._domains.c.item_id.in_(list(item_ids)))
+            .where(self._domains.c.item_id.in_(list(item_ids)), visible(self._domains))
             .order_by(self._domains.c.domain_id)
         ):
             out[item_id].append(domain_id)
@@ -393,7 +406,12 @@ class MemoryItemsPgRepository:
         stmt = (
             sa.select(sa.distinct(items.c.id))
             .join(revisions, revisions.c.item_id == items.c.id)
-            .where(revisions.c.proposal_id.in_(wanted), items.c.status == ITEM_ACTIVE, reader.item_clause(items))
+            .where(
+                revisions.c.proposal_id.in_(wanted),
+                items.c.status == ITEM_ACTIVE,
+                visible(revisions),
+                reader.item_clause(items),
+            )
             .order_by(items.c.id)
         )
         return [row[0] for row in conn.execute(stmt)]
@@ -416,7 +434,11 @@ class MemoryItemsPgRepository:
             stmt = stmt.where(self._items.c.status == status)
         if domain_id is not None:
             stmt = stmt.where(
-                self._items.c.id.in_(sa.select(self._domains.c.item_id).where(self._domains.c.domain_id == domain_id))
+                self._items.c.id.in_(
+                    sa.select(self._domains.c.item_id).where(
+                        self._domains.c.domain_id == domain_id, visible(self._domains)
+                    )
+                )
             )
         with self._engine.connect() as conn:
             return self._rows(conn, stmt)
@@ -425,12 +447,18 @@ class MemoryItemsPgRepository:
         items, revisions = self._items, self._revisions
         return items.join(
             revisions,
-            sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision),
+            sa.and_(
+                revisions.c.item_id == items.c.id,
+                revisions.c.revision == items.c.current_revision,
+                visible(revisions),
+            ),
         )
 
     def _in_domains(self, domain_ids: Sequence[str]) -> sa.ColumnElement[bool]:
         domains = self._domains
-        return self._items.c.id.in_(sa.select(domains.c.item_id).where(domains.c.domain_id.in_(list(domain_ids))))
+        return self._items.c.id.in_(
+            sa.select(domains.c.item_id).where(domains.c.domain_id.in_(list(domain_ids)), visible(domains))
+        )
 
     def _matches_term(self, term: str) -> sa.ColumnElement[bool]:
         pattern = _contains_pattern(_fold(term))
@@ -491,7 +519,7 @@ class MemoryItemsPgRepository:
                 domain=self._counts(
                     conn,
                     domains.c.domain_id,
-                    current.join(domains, domains.c.item_id == items.c.id),
+                    current.join(domains, sa.and_(domains.c.item_id == items.c.id, visible(domains))),
                     replace(filters, domain_ids=()),
                     reader,
                 ),
@@ -521,7 +549,7 @@ class MemoryItemsPgRepository:
     ) -> list[dict]:
         reader.require_organisation()
         revisions, items = self._revisions, self._items
-        recent = sa.select(revisions.c.item_id).where(revisions.c.created_at >= since)
+        recent = sa.select(revisions.c.item_id).where(revisions.c.created_at >= since, visible(revisions))
 
         def previous(column: Any) -> Any:
             return sa.func.lag(column).over(partition_by=revisions.c.item_id, order_by=revisions.c.revision)
@@ -543,7 +571,7 @@ class MemoryItemsPgRepository:
                 previous(revisions.c.domain_ids).label("previous_domain_ids"),
                 previous(revisions.c.proposal_id).label("previous_proposal_id"),
             )
-            .where(revisions.c.item_id.in_(recent))
+            .where(revisions.c.item_id.in_(recent), visible(revisions))
             .subquery()
         )
         stmt = (
@@ -658,7 +686,7 @@ class MemoryItemsPgRepository:
             .join(
                 revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision)
             )
-            .where(items.c.id.in_(wanted), reader.item_clause(items))
+            .where(items.c.id.in_(wanted), visible(revisions), reader.item_clause(items))
         )
         with self._engine.connect() as conn:
             return {row[0]: row[1] for row in conn.execute(stmt)}
@@ -673,7 +701,7 @@ class MemoryItemsPgRepository:
             .join(
                 revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision)
             )
-            .where(items.c.id.in_(wanted), reader.item_clause(items))
+            .where(items.c.id.in_(wanted), visible(revisions), reader.item_clause(items))
         )
         with self._engine.connect() as conn:
             return {row[0]: row[1] for row in conn.execute(stmt)}
@@ -712,7 +740,7 @@ class MemoryItemsPgRepository:
                 return {}
             rows = conn.execute(
                 sa.select(revisions.c.item_id, revisions.c.created_by, revisions.c.proposal_id).where(
-                    revisions.c.item_id.in_(sorted(admitted))
+                    revisions.c.item_id.in_(sorted(admitted)), visible(revisions)
                 )
             )
             for item_id, created_by, proposal_id in rows:
@@ -725,10 +753,10 @@ class MemoryItemsPgRepository:
                 people = conn.execute(
                     sa.union(
                         sa.select(proposals.c.id, proposals.c.created_by.label("user_id")).where(
-                            proposals.c.id.in_(ids), proposals.c.created_by.is_not(None)
+                            proposals.c.id.in_(ids), proposals.c.created_by.is_not(None), visible(proposals)
                         ),
                         sa.select(evidence.c.proposal_id, evidence.c.user_id).where(
-                            evidence.c.proposal_id.in_(ids), evidence.c.user_id.is_not(None)
+                            evidence.c.proposal_id.in_(ids), evidence.c.user_id.is_not(None), visible(evidence)
                         ),
                     )
                 )
@@ -759,7 +787,7 @@ class MemoryItemsPgRepository:
             revisions.c.proposal_id,
             revisions.c.scope,
             revisions.c.domain_ids,
-        ).where(revisions.c.item_id.in_(wanted), revisions.c.item_id.in_(self._admitted(reader)))
+        ).where(revisions.c.item_id.in_(wanted), revisions.c.item_id.in_(self._admitted(reader)), visible(revisions))
         if as_of is not None:
             stmt = stmt.where(revisions.c.created_at <= as_of)
         latest: dict[str, dict[str, Any]] = {}
@@ -782,13 +810,14 @@ class MemoryItemsPgRepository:
                         evidence.c.proposal_id.in_(proposal_ids),
                         evidence.c.user_id.is_not(None),
                         evidence.c.withdrawn_at.is_(None),
+                        visible(evidence),
                     )
                     .order_by(evidence.c.created_at.desc(), evidence.c.id)
                 ):
                     speakers.setdefault(str(proposal_id), []).append(str(user_id))
                 for proposal_id, created_by in conn.execute(
                     sa.select(proposals.c.id, proposals.c.created_by).where(
-                        proposals.c.id.in_(proposal_ids), proposals.c.created_by.is_not(None)
+                        proposals.c.id.in_(proposal_ids), proposals.c.created_by.is_not(None), visible(proposals)
                     )
                 ):
                     proposers[str(proposal_id)] = str(created_by)
@@ -823,6 +852,8 @@ class MemoryItemsPgRepository:
                 revisions.c.item_id.in_(self._admitted(reader)),
                 evidence.c.user_id.is_not(None),
                 evidence.c.withdrawn_at.is_(None),
+                visible(revisions),
+                visible(evidence),
             )
             .group_by(revisions.c.item_id)
         )
@@ -844,7 +875,9 @@ class MemoryItemsPgRepository:
     def due_for_recheck(self, *, interval_days: int, limit: int, now: datetime, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
         with self._engine.connect() as conn:
-            rows = conn.execute(_DUE_FOR_RECHECK, {"interval": int(interval_days), "now": now, "limit": limit})
+            rows = conn.execute(
+                _DUE_FOR_RECHECK, with_run({"interval": int(interval_days), "now": now, "limit": limit})
+            )
             return [dict(r._mapping) for r in rows]
 
     def mark_checked(
@@ -878,7 +911,7 @@ class MemoryItemsPgRepository:
     ) -> bool:
         reader.require_organisation()
         cutoff = now - timedelta(days=stale_after_days)
-        return conn.execute(_STILL_STALE, {"item_id": item_id, "cutoff": cutoff}).first() is not None
+        return conn.execute(_STILL_STALE, with_run({"item_id": item_id, "cutoff": cutoff})).first() is not None
 
     def without_checks(
         self,
@@ -895,20 +928,20 @@ class MemoryItemsPgRepository:
             stmt = _WITHOUT_CHECKS_AFTER
             params.update(after_at=after[0], after_id=after[1])
         with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(stmt, params)]
+            return [dict(r._mapping) for r in conn.execute(stmt, with_run(params))]
 
     def stale_candidates(self, *, stale_after_days: int, limit: int, now: datetime, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
         cutoff = now - timedelta(days=stale_after_days)
         with self._engine.connect() as conn:
-            rows = conn.execute(_STALE_CANDIDATES, {"cutoff": cutoff, "limit": limit})
+            rows = conn.execute(_STALE_CANDIDATES, with_run({"cutoff": cutoff, "limit": limit}))
             return [dict(r._mapping) for r in rows]
 
     def delivered_count(self, *, since: datetime, until: datetime, reader: MemoryReader) -> int:
         reader.require_organisation()
         usage = MemoryItemUsage.__table__
         stmt = sa.select(sa.func.count(sa.distinct(usage.c.item_id))).where(
-            usage.c.kind == "delivered", usage.c.first_seen_at >= since, usage.c.first_seen_at < until
+            usage.c.kind == "delivered", usage.c.first_seen_at >= since, usage.c.first_seen_at < until, visible(usage)
         )
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
@@ -933,6 +966,8 @@ class MemoryItemsPgRepository:
                 ),
                 evidence.c.thread_id.not_like(f"{NOTE_THREAD_PREFIX}%"),
                 evidence.c.withdrawn_at.is_(None),
+                visible(revisions),
+                visible(evidence),
             )
             .group_by(revisions.c.item_id)
         )
@@ -958,7 +993,7 @@ class MemoryItemsPgRepository:
         dismissals = self._dismissals
         stmt = (
             sa.select(dismissals.c.item_id)
-            .where(dismissals.c.user_id.in_(people))
+            .where(dismissals.c.user_id.in_(people), visible(dismissals))
             .group_by(dismissals.c.item_id)
             .having(sa.func.count(sa.distinct(dismissals.c.user_id)) == len(people))
         )

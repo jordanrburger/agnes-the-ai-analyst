@@ -25,6 +25,7 @@ export interface WebhooksSectionProps {
   trashed: boolean
   agentProfiles: boolean
   finalEventsEnabled?: boolean
+  statusEventsEnabled?: boolean
 }
 
 type Removing = { kind: 'webhook'; row: Webhook } | { kind: 'watch'; row: ArtifactWatch }
@@ -55,6 +56,7 @@ export function WebhooksSection({
   trashed,
   agentProfiles,
   finalEventsEnabled = false,
+  statusEventsEnabled = true,
 }: WebhooksSectionProps) {
   const queryClient = useQueryClient()
   const [guide, setGuide] = useState<{ secret: string; title: string } | null>(null)
@@ -120,6 +122,7 @@ export function WebhooksSection({
               onTest={() => client.testWebhook(artifact.id, hook.id)}
               onGuide={() => setGuide({ secret: '', title: 'How to verify a delivery' })}
               onRemove={() => setRemoving({ kind: 'webhook', row: hook })}
+              statusEvents={statusEventsEnabled}
             />
           ))}
           {mine.map((row) => (
@@ -129,6 +132,7 @@ export function WebhooksSection({
               removeLabel="Remove"
               onTest={client.testChannel}
               onRemove={() => setRemoving({ kind: 'watch', row })}
+              statusEvents={statusEventsEnabled}
             />
           ))}
         </div>
@@ -144,7 +148,8 @@ export function WebhooksSection({
             </span>
           </div>
           <WebhookForm
-            finalEventsEnabled={finalEventsEnabled}
+            finalEventsEnabled={finalEventsEnabled && statusEventsEnabled}
+            statusEventsEnabled={statusEventsEnabled}
             busy={create.isPending}
             error={
               create.error ? `Could not create the webhook: ${humanError(create.error)}` : null
@@ -165,6 +170,7 @@ export function WebhooksSection({
         artifact={artifact}
         agentProfiles={agentProfiles}
         canManage
+        statusEvents={statusEventsEnabled}
         onWatched={(_channelId, _madeDefault, _events, kind) => {
           toast.success(WATCHED_TOAST[kind])
           refresh()

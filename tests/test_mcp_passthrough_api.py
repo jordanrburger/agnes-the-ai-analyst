@@ -1152,6 +1152,10 @@ def test_list_tools_shows_the_data_app_tools_once_data_apps_are_on(seeded_app, m
 
 
 def test_secret_offer_stays_listed_for_app_secrets_while_agent_chat_setup_is_off(seeded_app, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "agent_chat_setup" else real(name))
     names = ("agent_secret_offer", "agent_settings_get")
     assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1") == {"catalog", "agent_secret_offer"}
     assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="0") == {"catalog"}

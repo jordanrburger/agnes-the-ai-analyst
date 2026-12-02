@@ -239,15 +239,6 @@ def test_ingredient_labels_fall_back_to_a_readable_name():
 
 
 class TestBuilderAddress:
-    def test_the_builder_has_its_own_address(self, web_client):
-        cookie = _login(web_client, "dana", "dana@test.com")
-
-        resp = web_client.get("/agents/build?open=x", cookies=cookie)
-
-        assert resp.status_code == 200
-        assert 'id="agnes-spa"' in resp.text
-
-
     def test_the_list_address_serves_the_spa_shell(self, web_client):
         cookie = _login(web_client, "dana", "dana@test.com")
 
@@ -257,22 +248,22 @@ class TestBuilderAddress:
         assert 'id="agnes-spa"' in resp.text
         assert 'id="ag-viewer"' not in resp.text
 
-    def test_a_builder_link_on_the_list_address_lands_on_the_builder(self, web_client):
+    def test_a_builder_link_on_the_list_address_lands_on_the_list(self, web_client):
         cookie = _login(web_client, "dana", "dana@test.com")
 
         resp = web_client.get("/agents?new=1", cookies=cookie, follow_redirects=False)
 
         assert resp.status_code in (302, 307)
-        assert resp.headers["location"] == "/agents/build?new=1"
+        assert resp.headers["location"] == "/agents"
 
 
 class TestOldLinksReachTheBuilder:
     @pytest.mark.parametrize(
         ("query", "target"),
         [
-            ({"open": "a1", "section": "schedules"}, "/agents/build?open=a1&section=schedules"),
-            ({"new": "1"}, "/agents/build?new=1"),
-            ({"template": "t9"}, "/agents/build?template=t9"),
+            ({"open": "a1", "section": "schedules"}, "/agents?open=a1"),
+            ({"new": "1"}, "/agents"),
+            ({"template": "t9"}, "/agents"),
         ],
     )
     def test_builder_links_redirect(self, query, target):

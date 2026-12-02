@@ -511,7 +511,7 @@ def main() -> None:
         reset(dev_id)
 
     print("== personal artifact agent")
-    call("PATCH", "/api/me/personal-agent/settings", json={"paused": False})
+    call("PATCH", "/api/me/artifact-updates/settings", json={"paused": False})
 
     print("== dev's agents")
     default_id = next(a["id"] for a in index_agents() if a["is_default"])

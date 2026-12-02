@@ -1132,7 +1132,7 @@ export function WhatsNext({
                   own.
                 </p>
                 <Button asChild variant="secondary" size="small">
-                  <AppLink href="/agents?view=templates">Browse agent templates</AppLink>
+                  <AppLink href="/agents">Set up an agent</AppLink>
                 </Button>
               </div>
             )}

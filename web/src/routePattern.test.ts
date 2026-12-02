@@ -57,14 +57,14 @@ describe('routePattern', () => {
     const routes = [
       { path: '/settings/profile', spa: true },
       { path: '/settings/notifications', spa: true },
-      { path: '/me/personal-agent', spa: true },
+      { path: '/me/artifact-updates', spa: true },
       { path: '/login', spa: true, chrome: 'bare' as const },
     ]
     const from = '/settings/profile'
     expect(leavesShell(routes, from, '/settings/notifications', false)).toBe(false)
     expect(leavesShell(routes, from, '/settings/notifications#phone', false)).toBe(false)
     expect(leavesShell(routes, from, '/me/artifact-watches', false)).toBe(true)
-    expect(leavesShell(routes, from, '/me/personal-agent', false)).toBe(false)
+    expect(leavesShell(routes, from, '/me/artifact-updates', false)).toBe(false)
     expect(leavesShell(routes, from, '/login', false)).toBe(true)
     expect(leavesShell(routes, from, '/login', true)).toBe(false)
     expect(leavesShell(routes, from, 'https://example.com/docs', false)).toBe(true)

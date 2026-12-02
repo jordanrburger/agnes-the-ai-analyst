@@ -774,7 +774,9 @@ def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(
         frame = _receive_delivery_frame(ws)
         rows = repo.list_messages(chat_id)
         assert [(row.role, row.content, row.sender_email) for row in rows] == [("user", "hello", sender)]
-        assert frame == {"type": "user_message_ack", "client_msg_id": expected_id, "message_id": rows[0].id}
+        persisted = repo.get_message_by_client_msg_id(chat_id, expected_id)
+        turn = {"turn_id": persisted.turn_id} if persisted is not None and persisted.turn_id else {}
+        assert frame == {"type": "user_message_ack", "client_msg_id": expected_id, "message_id": rows[0].id, **turn}
         ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": expected_id})
         for _ in range(8):
             duplicate = _receive_delivery_frame(ws)

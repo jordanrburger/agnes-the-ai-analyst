@@ -66,7 +66,7 @@ A declared `data_package` scope row stands for its member tables, and a
 declared `collection` row stands for the tables derived from it, both expanded
 LIVE per request, so a package edit or a new upload reaches every agent scoped
 to it without a re-save. A declared row only counts when the agent resolves it
-(its granter holds it, or an admin granted it). The `/agents` builder only ever
+(its granter holds it, or an admin granted it). The agent panel and the agent's chat only ever
 declares packages, memory domains and collections — never bare table ids — so
 an app-owned table reaches a `'selected'` agent only through a package.
 
@@ -894,6 +894,12 @@ backend and a vault key; anything else gets today's refusal and no record.
 
 #### Trusted sources, taint and the value check
 
+All of this runs only while `chat_admin_trust.enabled` (Instance settings →
+Chat → **Check content from untrusted sources**, switch
+`chat_admin_outside_content`) is on. It is off by default: then nothing is
+classified or recorded, no banner shows, and the category policy, the
+own-reach floor and the other `ask` reasons alone decide.
+
 Everything the model reads is classified where it passes the broker's model
 leg (`app/chat/outside_observer.py`, `app/chat/outside_content.py`). Trusted:
 Agnes's own data and tools, the person's own messages and uploads, connectors
@@ -1218,7 +1224,9 @@ run and the attempt. `app/auth/scoring_identity.py` resolves it; `app/middleware
 
 - **Authority.** The token's `sub` is the persona, with a `brain_score` claim and the admin gate closed. The
   persona's grants and row policies apply (`$user_email`, `$user_id`, `$user_groups` bind to the persona).
-  Delivered: data overview, agent profile, standing instructions. Not delivered: personal notes.
+  Delivered for an agent session: the data overview, the agent profile and, only while the standing
+  instructions feature is on, the standing instructions. Agent memory notes are delivered for the persona.
+  Personal notes are not.
 - **Every request** rechecks the claim against the row, that the session is open and runner-owned, that the
   initiator is an active admin allowed to view as the persona, and that the persona is active; else `401`.
   The session is archived when the attempt ends, so its tokens stop at once.
@@ -1232,6 +1240,14 @@ run and the attempt. `app/auth/scoring_identity.py` resolves it; `app/middleware
   refusals log `brain_score.request_refused`, lost authority `brain_score.authority_lost`. Quota is the runner's.
 - **Live tail.** An admin follows a runner session only while allowed to view as its persona
   (`app/api/admin_chat.py`), checked on every frame.
+- **Send to review.** A memory proposal Brain Score files for a persona (`suggested_scope` `user:<id>`) is read and
+  decided only by an admin allowed to view as that persona; anyone else gets it with `content_hidden` and
+  placeholder wording, no evidence or checks, no text-search match on its wording, no place in the admin
+  Learned feed, and `403 content_hidden` on approve, reject, edit or re-running its checks (`persona_hidden`
+  in `src/corporate_memory/review.py`).
+  Approving it is the allowed admin's choice to publish its text, so the item's text then follows the normal rules
+  for an item at its scope, while the proposal's evidence and links stay hidden from those admins in the items
+  list, item detail, Brain page sources and the Learned feed (`hidden_proposal_ids`).
 
 ### Threat model and accepted gaps
 

@@ -9,7 +9,6 @@ import {
   useScreenPick,
   type ScreenFollow,
 } from './ComputerScreen'
-import { HandRequestCard } from './HandRequestCard'
 import {
   BROWSER_UNKNOWN_HEADING,
   BROWSER_UNKNOWN_NOTE,
@@ -49,8 +48,6 @@ function DockBody({
 }) {
   const pick = useScreenPick(computer, follow, true)
   const noScreen = pick.followOnly && !pick.shown ? NO_AGENT_SCREEN_TO_TAKE : undefined
-  const askedBy = computer.hand_request?.session_id
-  const askedHere = !askedBy || askedBy === follow?.sessionId
   const status = computerStatus(computer, true)
   const control = handControl(computer)
   const sites = computer.allowed_sites ?? []
@@ -86,13 +83,6 @@ function DockBody({
           </ButtonInline>
         </span>
       </div>
-      {askedHere ? (
-        <HandRequestCard
-          computer={computer}
-          blockedReason={control.disabledReason ?? noScreen}
-          onTake={() => hand.take.mutate(computer)}
-        />
-      ) : null}
       {hasNoBrowser(computer) ? (
         <Note tone="warn" heading={NO_BROWSER_HEADING}>
           {NO_BROWSER_NOTE}
