@@ -284,6 +284,7 @@ _TRACED_CELL = {
     "source": "component",
     "text": "1,200",
     "separators": ",.",
+    "unverifiable": None,
 }
 _PERSON_ROW = {"id": "person1", "email": "person@test.com", "role": "analyst"}
 
