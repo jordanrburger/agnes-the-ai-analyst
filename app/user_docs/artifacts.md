@@ -1295,7 +1295,7 @@ publication to the Library or an external catalog.
 ### When your instance does not use Draft/Final
 
 An administrator can turn off **Draft/Final status and valid-until dates**
-for the whole instance (Server config, Artifacts). While it is off:
+for the whole instance (Instance settings, Integrations, Artifacts). While it is off:
 
 - Readers see no Draft badge or bar, no expiry notice and no status or
   **Valid until** line in the reader menu or on guest pages.

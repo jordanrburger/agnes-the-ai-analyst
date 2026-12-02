@@ -18,7 +18,7 @@ LIFECYCLE_FIELDS: tuple[str, ...] = (
 STATUS_EVENTS: frozenset[str] = frozenset({"final", "expiry"})
 
 DISABLED_MESSAGE = "Draft/Final status and valid-until dates are turned off on this instance"
-DISABLED_HINT = "an admin can turn them on under Server config, Artifacts; omit status and valid-until fields"
+DISABLED_HINT = "an admin can turn them on under Instance settings, Integrations, Artifacts; omit status and valid-until fields"
 
 
 def status_enabled() -> bool:
