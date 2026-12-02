@@ -70,8 +70,11 @@ def _split(moved: list[dict], source: Ref, targets: list[Ref], extractor: Any) -
     ]
     request = f"Split {source[0]}/{source[1]} into {', '.join(f'{a}/{t}' for a, t in targets)}."
     result = assign_items(moved, existing={}, structure=structure, structure_requests=[request], extractor=extractor)
+    if result.failed:
+        return {}
+    fallback = source if source in targets else targets[0]
     return {
-        item["id"]: result.assigned[item["id"]] if result.assigned.get(item["id"]) in targets else targets[0]
+        item["id"]: result.assigned[item["id"]] if result.assigned.get(item["id"]) in targets else fallback
         for item in moved
     }
 

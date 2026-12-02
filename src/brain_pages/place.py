@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from src.brain_pages.assign import GENERAL_AREA, MIN_PAGE_ITEMS, assign_items, has_enough_items, off_subject
+from src.brain_pages.assign import GENERAL_AREA, assign_items, has_enough_items, off_subject
 from src.brain_pages.audience import Audience, audience_tag
 from src.brain_pages.naming import (
     GENERAL_PAGE_SLUG,
@@ -102,7 +102,7 @@ class Bucket:
         for item_id, ref in sorted(logical.items()):
             held.setdefault(ref, []).append(item_id)
         for ref, ids in sorted(held.items()):
-            if len(ids) < MIN_PAGE_ITEMS:
+            if len(ids) < 2:
                 continue
             title = self.titles.get(ref, humanize(ref[1]))
             found = off_subject(title, [self.items[i] for i in ids], self._extractor())

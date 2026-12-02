@@ -14,7 +14,6 @@ PROCEDURE_MIN_STEPS = 3
 PROCEDURE_MIN_CHARS = 600
 _STEP_LINE = re.compile(r"^\s*(?:\d+[.)]|[-*\u2022])\s")
 GENERAL_AREA = "general"
-OTHER_TOPIC = "other"
 MAX_SLUG = 60
 RESTRUCTURE_KINDS = ("rename", "split", "merge", "move")
 _SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -266,18 +265,18 @@ def _resolve(batch: list[dict], answer: dict) -> list[tuple[str, str, str, str, 
         if item_id not in ids or item_id in seen:
             continue
         seen.add(item_id)
-        area = clean_slug(row.get("area_slug"))
-        topic = clean_slug(row.get("topic_slug"))
-        if area is None or topic is None:
-            placed.append((item_id, GENERAL_AREA, "General", OTHER_TOPIC, "Other"))
+        area = clean_slug(row.get("area_slug")) or _slug_from(row.get("area_title")) or GENERAL_AREA
+        topic = clean_slug(row.get("topic_slug")) or _slug_from(row.get("topic_title"))
+        if topic is None:
             continue
         title = str(row.get("topic_title") or topic).strip()[:MAX_SLUG] or topic
         area_title = str(row.get("area_title") or area).strip()[:MAX_SLUG] or area
         placed.append((item_id, area, area_title, topic, title))
-    for item in batch:
-        if item["id"] not in seen:
-            placed.append((item["id"], GENERAL_AREA, "General", OTHER_TOPIC, "Other"))
     return placed
+
+
+def _slug_from(text: Any) -> str | None:
+    return clean_slug("-".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))[:MAX_SLUG].strip("-"))
 
 
 def _find(structure: list[dict], area: str, topic: str) -> dict | None:
@@ -387,4 +386,7 @@ def assign_items(
         result.asked = result.asked or bool(structure_requests)
         result.restructures.extend(_valid_restructures(answer.get("restructures")))
         _apply(_resolve(batch, answer), working, result)
+        if any(item["id"] not in result.assigned for item in batch):
+            logger.warning("brain pages: the assignment left items out; they are placed on the next run")
+            result.failed = True
     return result
