@@ -228,7 +228,7 @@ class CorpusChunksRepository:
         ).fetchall()
         return [dict(zip(("chunk_id", "ordinal", "section_path", "text"), row)) for row in rows]
 
-    def list_text_for_file(self, file_id: str) -> list[str]:
+    def list_text_for_file(self, file_id: str, limit: int | None = None) -> list[str]:
         """Chunk texts for one file in ordinal order — nothing else.
 
         The whole-file text a preview pages over needs only this column;
@@ -239,7 +239,7 @@ class CorpusChunksRepository:
             "SELECT text FROM corpus_chunks WHERE file_id = ? ORDER BY ordinal",
             [file_id],
         ).fetchall()
-        return [r[0] for r in rows]
+        return [r[0] for r in rows][:limit]
 
     def file_ids_with_text(self, scope: ReadScope, file_ids: list[str]) -> set[str]:
         if not file_ids:

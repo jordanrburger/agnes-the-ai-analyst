@@ -193,13 +193,15 @@ def new_suggestions(
     known.update({item["name"]: item["spec"] for item in pending if item["kind"] == "entity"})
     refused = set(auto.get("dismissed") or []) | set(edge_types) | {item["name"] for item in pending}
     found = proposal_to_ontology(result, fallback_name="", sources=sources, known=known)
-    fresh = [("entity", name, spec) for name, spec in found["node_types"].items()]
-    fresh += [("relationship", name, spec) for name, spec in found["edge_types"].items()]
-    return [
-        {"id": secrets.token_hex(6), "kind": kind, "name": name, "spec": spec}
-        for kind, name, spec in fresh
-        if name not in refused
+    entities = {name: spec for name, spec in found["node_types"].items() if name not in refused}
+    reachable = known.keys() | entities.keys()
+    fresh = [("entity", name, spec) for name, spec in entities.items()]
+    fresh += [
+        ("relationship", name, spec)
+        for name, spec in found["edge_types"].items()
+        if name not in refused and spec["src"] in reachable and spec["dst"] in reachable
     ]
+    return [{"id": secrets.token_hex(6), "kind": kind, "name": name, "spec": spec} for kind, name, spec in fresh]
 
 
 def proposal_to_ontology(
@@ -277,7 +279,9 @@ def make_extractor(default_tier: str | None = None):
     )
 
 
-def call_model(extractor: Any, prompt: str, *, system: str, user_id: str | None, draft_id: str) -> dict[str, Any]:
+def call_model(
+    extractor: Any, prompt: str, *, system: str, user_id: str | None, draft_id: str, max_attempts: int = 2
+) -> dict[str, Any]:
     from src.observability.llm_context import llm_context
 
     with llm_context(workload="semantic_layer", purpose="ontology_draft", user_id=user_id, subject_id=draft_id):
@@ -288,6 +292,6 @@ def call_model(extractor: Any, prompt: str, *, system: str, user_id: str | None,
             schema_name="ontology_proposal",
             system=system,
             timeout_s=90,
-            max_attempts=2,
+            max_attempts=max_attempts,
         )
     return result or {}

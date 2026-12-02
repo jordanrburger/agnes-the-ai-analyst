@@ -41,8 +41,8 @@ newly imported documents and calls the model at most once a day.
   document, SharePoint files are left out. Types already written stay if a
   collection is unshared later.
 - It spends from the same daily cap as claim extraction
-  (`extraction.facts.daily_spend_cap_usd`). With the cap reached, off or set to
-  nothing, it does not run.
+  (`extraction.facts.daily_spend_cap_usd`, $50 when unset). With the cap
+  reached, off or set to 0, it does not run.
 
 ## The words
 

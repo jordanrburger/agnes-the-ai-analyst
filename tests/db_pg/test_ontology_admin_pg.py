@@ -541,8 +541,9 @@ def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, p
     ontology_drafts_repo().update(draft["id"], node_types={"service": {"description": "Edited by hand."}})
 
     def tick(*entities, relationships=()):
-        row = ontology_drafts_repo().get(draft["id"])
-        ontology_drafts_repo().set_auto(draft["id"], {**row["auto"], "ran_at": "2026-01-01T00:00:00+00:00"})
+        ontology_drafts_repo().edit_auto(
+            draft["id"], lambda row: {**row["auto"], "ran_at": "2026-01-01T00:00:00+00:00"}
+        )
         extractor = _ProposingExtractor(*entities, relationships=relationships)
         monkeypatch.setattr(ontology_auto, "make_extractor", lambda **_: extractor)
         return ontology_auto.run()
@@ -564,7 +565,9 @@ def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, p
     assert after["suggestions"] == []
 
     _add_document(corpus_id, "invoice.md", "An invoice.")
-    assert tick("vendor") == {"suggested": 0}
+    assert tick("vendor", relationships=[("sells_to", "vendor", "team")]) == {"suggested": 0}
+    with ontology_drafts_repo().exclusive_run() as held:
+        assert held and ontology_auto.run() == {"skipped": "already_running"}
 
     monkeypatch.setattr(
         "connectors.sharepoint.facts_pass_limits.facts_spend_cap_state",

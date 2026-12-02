@@ -5684,7 +5684,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Drafts the ontology from newly imported documents without being asked. An hourly job makes at most one "
             "model call a day: it fills an empty draft, or, once the draft has types, suggests missing ones for an "
             "admin to accept or dismiss. Nothing is published. It reads only collections shared with everyone, and "
-            "spends from the daily extraction cap; with no cap set it does nothing."
+            "spends from the daily extraction cap; it does nothing while the cap is reached, off or set to 0."
         ),
     ),
     Switch(

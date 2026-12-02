@@ -446,11 +446,12 @@ function SuggestionList({ deps }: { deps: StepDeps }) {
     } catch (failure) {
       toast(humanError(failure), 'error')
       if (failure instanceof ApiError && failure.status === 409) {
-        await deps.adopt(await deps.client.getDraft(deps.draft.id))
+        await reported(deps.client.getDraft(deps.draft.id).then(deps.adopt))
       }
+    } finally {
+      setBusy(null)
+      setDismissing(null)
     }
-    setBusy(null)
-    setDismissing(null)
   }
   const list = (
     <TextRows

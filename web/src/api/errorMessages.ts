@@ -353,6 +353,10 @@ const MESSAGES: Record<string, Message> = {
   capability_evidence_not_found: 'This question is no longer open.',
   capability_evidence_decided: 'You already answered this. Reload the Inbox to see it.',
   invalid_content: (info) => sentence(info.message) || 'Check what you entered and try again.',
+  suggestion_conflict: (info) =>
+    sentence(info.message) || 'This suggestion has changed meanwhile. Reload the page.',
+  spend_cap_reached: (info) =>
+    sentence(info.message) || 'The daily spending cap is reached. Try again tomorrow.',
   vault_key_invalid:
     'Secrets cannot be stored because the encryption key on this instance is not valid. Ask an admin to fix it.',
   too_large: (info) =>

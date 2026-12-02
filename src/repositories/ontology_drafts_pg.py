@@ -22,6 +22,8 @@ from __future__ import annotations
 import json
 import secrets
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -43,6 +45,7 @@ def _decode_row(row: Dict[str, Any]) -> Dict[str, Any]:
     return row
 
 
+_RUN_LOCK_KEY = 7_284_201
 _UNDO_TTL_SECONDS = 600
 _MAX_UNDO_RECORDS = 64
 
@@ -252,12 +255,28 @@ class OntologyDraftsPgRepository:
             )
             return {**_decode_row(dict(updated)), **result}
 
-    def set_auto(self, draft_id: str, auto: dict) -> None:
+    @contextmanager
+    def exclusive_run(self) -> Iterator[bool]:
+        with self._engine.connect() as conn:
+            acquired = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(:key)"), {"key": _RUN_LOCK_KEY}).scalar())
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": _RUN_LOCK_KEY})
+
+    def edit_auto(self, draft_id: str, change: Callable[[dict], dict]) -> None:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE ontology_drafts SET auto = CAST(:auto AS jsonb) WHERE id = :id"),
-                {"auto": json.dumps(auto), "id": draft_id},
+            row = (
+                conn.execute(sa.text("SELECT * FROM ontology_drafts WHERE id = :id FOR UPDATE"), {"id": draft_id})
+                .mappings()
+                .first()
             )
+            if row is not None:
+                conn.execute(
+                    sa.text("UPDATE ontology_drafts SET auto = CAST(:auto AS jsonb) WHERE id = :id"),
+                    {"auto": json.dumps(change(dict(row))), "id": draft_id},
+                )
 
     def resolve_suggestion(self, draft_id: str, suggestion_id: str, accept: bool) -> dict | None:
         with self._engine.begin() as conn:
@@ -288,6 +307,12 @@ class OntologyDraftsPgRepository:
                 changed = ", dry_run_results = '{}'::jsonb, saved_model_slug = NULL, updated_at = now()"
             else:
                 auto["dismissed"] = [*(auto.get("dismissed") or []), found["name"]]
+                if found["kind"] == "entity" and found["name"] not in nodes:
+                    auto["suggestions"] = [
+                        item
+                        for item in auto["suggestions"]
+                        if found["name"] not in (item["spec"].get("src"), item["spec"].get("dst"))
+                    ]
             updated = (
                 conn.execute(
                     sa.text(
