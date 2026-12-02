@@ -104,7 +104,7 @@ def _row_changed(agent: dict[str, Any]) -> bool:
         return True
     if str(agent.get("tone") or "concise").strip() not in ("", "concise") or str(agent.get("greeting") or "").strip():
         return True
-    if agent.get("model") or agent.get("token_budget_monthly") or agent.get("parent_agent_id"):
+    if agent.get("model") or agent.get("token_budget_monthly") is not None or agent.get("parent_agent_id"):
         return True
     return any(_filled(agent.get(column)) for column in ("knowledge", "plugins", "surfaces", "unit_path"))
 
@@ -124,11 +124,14 @@ def _stored_elsewhere(agent: dict[str, Any]) -> bool:
         agent_connection_sign_ins_repo,
         agent_credentials_repo,
         agent_execution_profiles_repo,
+        agent_pauses_repo,
+        agent_prompt_bindings_repo,
         agent_questions_repo,
         agent_responsibilities_repo,
         agent_tool_approvals_repo,
         agent_units_repo,
         agent_voice_settings_repo,
+        chat_channel_repo,
         user_preferences_repo,
         wallet_repo,
     )
@@ -150,6 +153,9 @@ def _stored_elsewhere(agent: dict[str, Any]) -> bool:
         or agent_credentials_repo().list_for_agent(agent_id)
         or agent_tool_approvals_repo().list_keys(agent_id)
         or agent_execution_profiles_repo().get(agent_id)
+        or agent_prompt_bindings_repo().get(agent_id).get("source_mode") not in (None, "editor")
+        or agent_pauses_repo().get(agent_id) is not None
+        or chat_channel_repo().agent_allows_channels(agent_id)
         or wallet_repo().list_mandates(agent_id=agent_id)
         or user_preferences_repo().get_agent_approval_level(owner_id, agent_id) is not None
         or user_preferences_repo().get_agent_admin_tools(owner_id, agent_id) is not None
