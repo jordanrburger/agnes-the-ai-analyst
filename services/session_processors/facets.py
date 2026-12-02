@@ -208,6 +208,7 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
     tool_results: list[ToolResult] = []
     errors_by_name: Counter[str] = Counter()
     user_turns = 0
+    reattributed = 0
     timestamps: list[datetime] = []
     model: str | None = None
 
@@ -288,6 +289,8 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
                 origin_kind=_origin_kind(turn),
                 is_meta=bool(turn.get("isMeta") or turn.get("isCompactSummary")),
             )
+            if authored != (HUMAN_ROLE, text.strip()):
+                reattributed += 1
             role, text = authored if authored else ("tool" if has_tool_result else "", "")
             if role == HUMAN_ROLE:
                 user_turns += 1
@@ -346,6 +349,7 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
         # became of its work.
         external_outcome_rating=None,
         user_id=user_id,
+        reattributed_prompts=reattributed,
     )
 
 
@@ -510,6 +514,10 @@ class FacetsProcessor:
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
         definitions = definitions_for_record(record) if brain_definitions == "resolve" else brain_definitions
+        if record.reattributed_prompts:
+            from app.worker.kinds_session_facets import note_prompt_author_rendering
+
+            note_prompt_author_rendering()
         try:
             facets = extract_facets(
                 record,

@@ -144,8 +144,13 @@ SYSTEM_BLOCKS = re.compile(r"<(system-reminder|local-command-[a-z]+)>.*?</\1>", 
 PEER_WRAPPER = re.compile(r"</?(?:cross-session-message|agent-message|teammate-message)\b[^>]*>")
 
 
+def _without_system_blocks(text: str) -> str:
+    parts = text.split("```")
+    return "```".join(SYSTEM_BLOCKS.sub("", part) if index % 2 == 0 else part for index, part in enumerate(parts))
+
+
 def prompt_author(text: str, *, origin_kind: object = None, is_meta: bool = False) -> tuple[str, str] | None:
-    text = SYSTEM_BLOCKS.sub("", text).strip()
+    text = _without_system_blocks(text).strip()
     if origin_kind == "peer" or text.startswith(PEER_PROMPT_PREFIXES):
         body = PEER_WRAPPER.sub("", text).strip()
         return (PEER_ROLE, body) if body else None

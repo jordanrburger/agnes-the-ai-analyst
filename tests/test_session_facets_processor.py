@@ -158,6 +158,7 @@ def test_record_from_turns_keeps_only_the_persons_words_in_telemetry_prompts():
         prompt("Base directory for this skill: /skills/x"),
         prompt("<system-reminder>context</system-reminder>\nthe revenue column is net, not gross"),
         {"type": "assistant", "message": {"role": "assistant", "content": "noted"}},
+        prompt("keep this sample\n```\n<system-reminder>x</system-reminder>\n```"),
     ]
     rec = record_from_turns(turns, thread_id="s1")
     assert [(m.role, m.content) for m in rec.messages] == [
@@ -166,9 +167,11 @@ def test_record_from_turns_keeps_only_the_persons_words_in_telemetry_prompts():
         ("other_session", 'The operator: "merge it"'),
         ("user", "the revenue column is net, not gross"),
         ("assistant", "noted"),
+        ("user", "keep this sample\n```\n<system-reminder>x</system-reminder>\n```"),
     ]
-    assert rec.turn_count == 1
-    assert [w.user for w in windows(rec, after=-1)] == ["the revenue column is net, not gross"]
+    assert rec.turn_count == 2
+    assert rec.reattributed_prompts == 6
+    assert [w.user for w in windows(rec, after=-1)][0] == "the revenue column is net, not gross"
 
 
 def test_record_from_turns_tags_trailing_tool_result_as_tool_role():

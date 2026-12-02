@@ -72,7 +72,7 @@ before anything else happens:
   through one classifier, `prompt_author` in
   `services/session_pipeline/lib.py`, which usage counting uses too. It first
   removes `<system-reminder>` and `<local-command-*>` blocks anywhere in the
-  text and keeps what the person wrote around them. A message from another
+  text outside fenced code and keeps what the person wrote around them. A message from another
   agent session (origin `peer`, or text that starts with one of
   `PEER_PROMPT_PREFIXES`: `<cross-session-message>`, `<agent-message>`,
   `<teammate-message>`, a side session's opening brief) becomes an
@@ -82,7 +82,11 @@ before anything else happens:
   else nobody typed is dropped: `isMeta` lines, origins other than `human`,
   and text that starts with one of `INJECTED_PROMPT_PREFIXES`. A brief another
   agent wrote and the person pasted as their own prompt carries none of these
-  marks and stays a `user` message.
+  marks and stays a `user` message. The record counts the prompts the
+  classifier dropped or relabelled (`reattributed_prompts`); an analysis of
+  such a conversation made before the first one under this classifier
+  (watermark `session_facets:prompt_author`) shows as stale in the admin
+  view instead of faithful.
   Sessions the telemetry store owns are rebuilt from store events, and
   importing a transcript into the store does not keep attachments yet, so for
   those sessions queued messages are still missing. Every other line Claude Code writes
