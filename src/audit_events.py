@@ -2655,6 +2655,9 @@ CATALOG: dict[str, AuditEvent] = {
     "home.metric.read": AuditEvent(
         "home.metric.read", "read", "A person read a semantic-layer metric's value on their Home."
     ),
+    "home.app_number.read": AuditEvent(
+        "home.app_number.read", "read", "A person's Home read a number a hosted app declares as a metric."
+    ),
     "agent.save_template": AuditEvent(
         "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."
     ),
