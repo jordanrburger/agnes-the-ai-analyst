@@ -346,12 +346,11 @@ To get changes onto one instance before the next week's release, pick one of:
 
 With A or B the instance has every migration of that build, so it cannot go
 back to the release line. It rejoins only on a release that carries every
-revision it has applied, and only by hand, since no stage rollout moves an
-instance on `none`: an instance that was on `rc` or `stable` takes that
-channel's release and platform pair, one that was on `none` its recorded
-`follow_tag` or a pair the operator names, and Kofola and Cuesta their own
-release steps; then its verification and `post_steps`, as
-`references/main-build.md` step 6 says. The fleet procedures are keboola/agnes-fleet's
+revision it has applied (the release manifest's `alembic_revisions`), and only by hand, since no stage rollout moves an
+instance on `none`: a fleet instance takes the `stable` stage's release and
+platform pair, Kofola and Cuesta their own release steps; then its
+verification and `post_steps`, as `references/main-build.md` step 6 says. A
+test instance already on `none` just changes its `follow_tag` or `release`. The fleet procedures are keboola/agnes-fleet's
 `agnes-release` skill: `references/main-build.md` for A and B,
 `references/hotfix.md` for D.
 
