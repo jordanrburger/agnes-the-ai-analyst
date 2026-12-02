@@ -24,6 +24,10 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/prototype_mode.py\" hook prompt; true"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/ui_review_gate.py\" prompt; true"
           }
         ]
       }
@@ -83,6 +87,15 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/ui_review_gate.py\" pre-edit; true"
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/ui_review_gate.py\" pre-agent; true"
           }
         ]
       }

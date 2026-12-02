@@ -44,7 +44,11 @@ def test_work_in_progress_stays_on_its_branch_and_the_prototype_branches_from_it
     assert _git(clone, "status", "--porcelain") == ""
     assert _git(clone, "show", "feature/exports:new.txt") == "untracked"
     assert _git(clone, "rev-parse", "feature/exports") == _git(clone, "rev-parse", "HEAD")
-    assert any(line.startswith("tell the person:") and "feature/exports" in line for line in lines)
+    told = [line for line in lines if line.startswith("tell the person:")]
+    assert len(told) == 1 and "feature/exports" not in told[0] and "proto/" not in told[0]
+    _git(clone, "switch", "-q", "feature/exports")
+    _, again = prototype_mode.enter(str(clone), "second idea")
+    assert not any(line.startswith("tell the person:") for line in again)
 
 
 def test_an_empty_worktree_branch_is_renamed_but_a_pushed_one_is_not(clone, tmp_path):
@@ -71,7 +75,7 @@ def test_on_a_proto_branch_nothing_is_created_and_the_hook_reminds(clone):
     assert "proto/siren" in output["hookSpecificOutput"]["additionalContext"]
 
 
-def test_the_remembered_answer_is_shared_by_worktrees_and_production_silences_the_hook(clone, tmp_path):
+def test_the_remembered_answer_is_shared_by_worktrees_and_production_silences_the_hook(clone, tmp_path, monkeypatch):
     other = tmp_path / "wt-other"
     _git(clone, "worktree", "add", "-q", "-b", "other", str(other))
     assert "ask once" in prototype_mode.context_for("prompt", str(other))
@@ -79,6 +83,11 @@ def test_the_remembered_answer_is_shared_by_worktrees_and_production_silences_th
     prototype_mode.write_answer(common, "production")
     assert prototype_mode.context_for("prompt", str(other)) is None
     assert _git(clone, "status", "--porcelain") == ""
+    prototype_mode.write_answer(common, None)
+    prototype_mode.enter(str(other), "one idea")
+    monkeypatch.chdir(other)
+    assert prototype_mode.main(["prototype_mode.py", "remember", "prototype"]) == 0
+    assert prototype_mode.read_answer(common) is None
 
 
 def test_uncommitted_work_on_main_goes_to_the_prototype_branch_and_main_stays(clone):

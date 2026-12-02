@@ -212,6 +212,14 @@ def test_done_needs_every_inventory_state_captured_a_note_and_a_review_that_walk
     newer = later + 5
     os.utime(sandbox.root / UI_FILE, (newer, newer))
     assert sandbox.codes() == ["state-capture", "state-capture", "note-stale", "review-stale"]
+    assert flow.review_round_refusal(sandbox.root) is None
+    for _ in range(flow.MAX_REVIEW_ROUNDS):
+        flow.count_review_round(sandbox.root)
+    assert sandbox.codes() == ["state-capture", "state-capture", "note-stale"]
+    assert "limit" in flow.review_round_refusal(sandbox.root)
+    flow.reset_review_rounds(sandbox.root)
+    assert flow.review_round_refusal(sandbox.root) is None
+    assert sandbox.codes() == ["state-capture", "state-capture", "note-stale", "review-stale"]
     sandbox.evidence("states.md", STATES.rstrip("\n") + " # seed-demo.sh --many artifacts\n")
     states, _problems = flow.parse_states(STATES.rstrip("\n") + " # seed-demo.sh --many artifacts\n")
     assert (

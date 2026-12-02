@@ -74,7 +74,10 @@ python3 scripts/dev/ui_flow.py states
 ```
 
 Each line is `<id>: <look.sh command>`, followed by `setup first:` when the
-state needs data or a scenario. Do that setup before you look (and undo a
+state needs data or a scenario. Leave the data as you found it where you can:
+do not send a message, create a record or delete one unless a state cannot be
+judged without it, and list each such change in a `Data changed:` line of
+your reply. Do that setup before you look (and undo a
 scenario after), and say in the state's line that you saw the condition (the
 long title, the empty list); a state whose condition you could not see is a
 finding, not `fine`. Run each command yourself with your own label

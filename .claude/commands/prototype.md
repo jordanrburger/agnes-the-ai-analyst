@@ -12,6 +12,14 @@ see.
 The person is never asked a git question. Branches, commits and the launcher
 are yours; tell them only what the steps below say to tell them.
 
+Before anything else tell the person, in one sentence in their language, that
+you are building it, that it takes about an hour, and that they get one
+message when it is ready to open. Then say nothing until the result.
+
+`/prototype` is a choice for this request only: do not run
+`prototype_mode.py remember`. That records the person's answer to the
+prototype-or-implementation question, for every checkout of this clone.
+
 ## 1. Get onto a prototype branch
 
 Pick a topic of two to four lower-case words that names what the person wants
@@ -32,8 +40,9 @@ It decides from the checkout's state and prints what it did:
 | an empty, unpushed branch of a linked worktree (no commits beyond its base) | renames that branch to `proto/<topic>` instead of making a second one |
 | holding production work on a feature branch: uncommitted changes or commits of its own, pushed or not, with or without a PR | commits uncommitted work to that branch (`chore: save work in progress before prototype <topic>`; the output lists the files), creates `proto/<topic>` from it and switches; the original branch is never renamed and gets nothing else |
 
-When the output has a `tell the person:` line, say that sentence to the person,
-once, in their language. A `prototype: FAILED` line names the git step that
+The output has a `tell the person:` line only when uncommitted changes were
+saved. Say that sentence to the person, once, in their language, with the
+opening sentence above; it names no branch. A `prototype: FAILED` line names the git step that
 failed; fix the cause and run it again. Do not ask the person about it.
 
 ## 2. Start the local Agnes

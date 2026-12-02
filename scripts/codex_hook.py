@@ -356,6 +356,7 @@ def main(argv: list[str]) -> int:
     if root is None:
         return 0
     if argv[1] == "user-prompt-submit":
+        ui_gate(root, "prompt", payload)
         sys.stdout.write(prompt_contexts(root, payload))
         return 0
     if argv[1] in ("stop", "subagent-stop"):

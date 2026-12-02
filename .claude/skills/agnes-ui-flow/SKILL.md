@@ -96,10 +96,22 @@ counts; the gate prints each exact path. The scripts are in
    new one. The reviewer numbers its findings (`F1`, `F2`, …); a finding you
    did not fix is named by its id under `Known defects:` (or `Existing
    defects:` when it was there before), and the gate refuses a note that
-   leaves one out. At most three rounds of review and fixing: when the third review
-   still has findings, stop fixing, list what is left under `Known defects:`
-   and ask the person what to do with it. In prototype mode say nothing to the
-   person between rounds: they get one message, the result.
+   leaves one out. At most three rounds of review and fixing per request
+   (`MAX_REVIEW_ROUNDS`): the gate counts the reviewer's runs, refuses a
+   fourth, and no longer asks for a review of what changed after the third.
+   When the third review still has findings, stop fixing, list what is left
+   under `Known defects:` and ask the person what to do with it; their next
+   message starts a new count. Run the code-rules reviewer
+   (`agnes-reviewer-ui`) before the last app review, not after it, so nothing
+   holds the turn once you have written the result.
+   The reviewer may change data while it walks (a sent message, a created
+   record). Take `seed-demo.sh --fingerprint` before each review and again
+   after it; when they differ, run `reset-demo.sh` and redo the `setup first:`
+   steps of the inventory, so the next look starts from the same world.
+   In prototype mode the person gets two messages: one sentence at the start
+   (you are building it, about an hour) and the result. Before you write the
+   result run `python3 scripts/dev/ui_flow.py status` and write only when
+   nothing is unmet.
 6. **The note of what was checked**, written after the last UI change, at
    `<run dir>/evidence/prototype/<branch>/handoff.md` (prototype) or
    `<run dir>/evidence/implementation/<branch>/checked.md` (implementation):
@@ -115,7 +127,10 @@ counts; the gate prints each exact path. The scripts are in
    ```
 
    The link after `Open:` points at this checkout's instance. Your last
-   message gives the person the link and this note, in their language.
+   message gives the person the result in their language: the link, what to
+   try, what is simulated and the few defects that matter most, in plain
+   words, plus your questions. Finding ids, pixel values and the full list
+   stay in the note; say where it is.
 7. **No silent failure.** When the app does not start, a capture fails, the
    reviewer cannot run or the gate errors: stop, report exactly what failed
    with its output, and propose a fix of the cause. Never work around it: no

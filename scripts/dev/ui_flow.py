@@ -87,6 +87,8 @@ OPEN_LINK = re.compile(r"^Open:\s*http://127\.0\.0\.1:(\d+)(/\S*)", re.MULTILINE
 SCREENSHOTS_ENOUGH = re.compile(r"^Screenshots are enough:\s*yes\b", re.IGNORECASE | re.MULTILINE)
 NOT_COMPLETE = "UI flow not complete:"
 MAX_HOLDS = 3
+MAX_REVIEW_ROUNDS = 3
+ROUNDS = "review-rounds"
 HOLD_SPACING_SECONDS = 120
 LISTED_PATHS = 8
 
@@ -682,6 +684,41 @@ def change_stamp(root: Path) -> str | None:
     return f"{len(watched)}:{newest if newest is not None else 0:.3f}:{inventory}"
 
 
+def review_rounds(root: Path) -> int:
+    found = read_text(evidence(sandbox_of(root), mode_of(root), ROUNDS))
+    return int(found[0]) if found and found[0].strip().isdigit() else 0
+
+
+def write_review_rounds(root: Path, rounds: int) -> None:
+    path = evidence(sandbox_of(root), mode_of(root), ROUNDS)
+    if path is not None and (rounds or path.is_file()):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(rounds))
+
+
+def count_review_round(root: Path) -> None:
+    write_review_rounds(root, review_rounds(root) + 1)
+
+
+def reset_review_rounds(root: Path) -> None:
+    write_review_rounds(root, 0)
+
+
+def signed_review(root: Path) -> bool:
+    found = read_text(evidence(sandbox_of(root), mode_of(root), "review.md"))
+    return found is not None and REVIEW_SIGNATURE.match(found[0]) is not None and len(found[0]) >= REVIEW_MIN_CHARS
+
+
+def review_round_refusal(root: Path) -> str | None:
+    if review_rounds(root) < MAX_REVIEW_ROUNDS or not signed_review(root):
+        return None
+    return (
+        f"The reviewer has run {MAX_REVIEW_ROUNDS} times for this request, which is the limit. Do not review or fix "
+        "further: name every finding that is left by its id under `Known defects:` in the note and give the person "
+        f"the result. Their next message starts a new count ({SKILL})."
+    )
+
+
 def review_todo(root: Path, sandbox: Sandbox, mode: str, stamp: str | None) -> Todo | None:
     how = (
         f"run the `{REVIEWER}` agent as a subagent with only the person's request and the path of the screen "
@@ -697,6 +734,8 @@ def review_todo(root: Path, sandbox: Sandbox, mode: str, stamp: str | None) -> T
     signed = REVIEW_SIGNATURE.match(text)
     if signed is None or len(text) < REVIEW_MIN_CHARS:
         return Todo("review", how + f"{where} (the file there is not a review written by the reviewer)" + after)
+    if signed.group(1) != stamp and review_rounds(root) >= MAX_REVIEW_ROUNDS:
+        return None
     if signed.group(1) != stamp:
         return Todo("review-stale", how + f"{where} (files changed after the last review)" + after)
     states_found = read_text(evidence(sandbox, mode, "states.md"))
@@ -834,7 +873,14 @@ def stop_reason(root: Path, last_hold: bool = False) -> str | None:
         f"{lead} Still to do ({mode} mode) before you finish:\n"
         + "\n".join(f"- [{item.code}] {item.text}" for item in todos)
         + "".join(stale)
-        + "\nThen give the person the link and the content of the note in your last message."
+        + "\nThen give the person the result in your last message: the link, what to try, what is simulated and "
+        "the few defects that matter most, in plain words. Ids, pixel values and the full list stay in the note."
+        + (
+            "\nThe person may already have read a message from you this turn. Do not repeat it: after these steps "
+            "say only what changed since, in a sentence or two."
+            if mode == PROTOTYPE
+            else ""
+        )
         + closing
     )
 

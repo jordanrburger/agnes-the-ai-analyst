@@ -23,6 +23,7 @@ CATALOGUE = "web/src/patterns/README.md"
 PLAYBOOK = ".claude/skills/agnes-conventions/references/ui.md"
 JINJA_PLAYBOOK = ".claude/skills/agnes-conventions/references/web-page.md"
 REVIEWER = "agnes-reviewer-ui"
+APP_REVIEWERS = ("agnes-app-reviewer", "agnes-prototype-reviewer")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-ui-review-gate"
 BLOB_DIR = STATE_DIR / "blobs"
 CACHED = "c:"
@@ -239,6 +240,10 @@ def moved_ui(root: Path, old: str, new: str) -> list[str]:
     return [line for line in names.splitlines() if is_ui_path(line)]
 
 
+def restored(root: Path, old: str, rel: str, later: str | None) -> bool:
+    return bool(old) and later == digest_at(root, old, rel)
+
+
 def own_commit(root: Path, old: str, new: str, started: float) -> bool:
     shown = (_git(str(root), "show", "-s", "--format=%P %ct", new) or "").split()
     return len(shown) == 2 and shown[0] == old and shown[1].isdigit() and int(shown[1]) >= int(started)
@@ -258,12 +263,14 @@ def shell_changes(root: Path, before: dict, now: dict, by_tool: dict) -> dict[st
         edited_at = by_tool.get(rel)
         if isinstance(edited_at, (int, float)) and edited_at >= started:
             continue
-        if rel not in was and rel not in has and not committed_here:
-            continue
-        earlier = was[rel] if rel in was else digest_at(root, old, rel)
-        later = has[rel] if rel in has else digest_at(root, new, rel)
-        if earlier != later:
-            changed[rel] = earlier is None
+        committed = digest_at(root, new, rel) if committed_here and rel in moved else None
+        if committed_here and rel in moved and (rel not in was or was[rel] != committed):
+            changed[rel] = digest_at(root, old, rel) is None
+        elif rel in was or rel in has:
+            earlier = was[rel] if rel in was else digest_at(root, old, rel)
+            later = has[rel] if rel in has else digest_at(root, new, rel)
+            if earlier != later:
+                changed[rel] = not restored(root, old, rel, later) and (earlier is None or rel == STATUS_VOCABULARY)
     return changed
 
 
@@ -415,7 +422,7 @@ def reading_decision(rel: str, reads: list[str]) -> dict | None:
 def approval_steps(changed: dict[str, bool]) -> list[str]:
     created = [rel for rel, new in changed.items() if new and is_new_pattern_component(rel)]
     needs = [f"{', '.join(created)}: creates a new shared pattern"] if created else []
-    if STATUS_VOCABULARY in changed:
+    if changed.get(STATUS_VOCABULARY):
         needs.append(f"{STATUS_VOCABULARY}: changes the shared status words")
     if not needs:
         return []
@@ -581,6 +588,15 @@ def handle(event: str, payload: dict) -> dict | None:
     session_name = f"session-{session_id}"
     branch_name = f"branch-{branch_key(root)}"
 
+    if event == "prompt":
+        ui_flow().reset_review_rounds(root)
+        return None
+
+    if event == "pre-agent":
+        agent = str(tool_input.get("subagent_type", ""))
+        refusal = ui_flow().review_round_refusal(root) if agent.endswith(APP_REVIEWERS) else None
+        return deny(refusal) if refusal else None
+
     if event == "pre-shell":
         before = shell_snapshot(root)
         with locked_state(session_name) as session:
@@ -656,6 +672,8 @@ def handle(event: str, payload: dict) -> dict | None:
         return decision
 
     if event == "subagent-stop":
+        if str(payload.get("agent_type", "")).endswith(APP_REVIEWERS):
+            ui_flow().count_review_round(root)
         if is_reviewer(payload):
             with locked_state(branch_name) as branch:
                 seen = _dict(branch, "review_snapshots").pop(actor, None)
@@ -686,8 +704,10 @@ def failure(event: str, payload: dict, error: BaseException) -> dict | None:
     )
     if event in ("pre-edit", "codex-pre-edit"):
         return deny(message)
-    if event == "pre-shell":
+    if event in ("pre-shell", "prompt"):
         return None
+    if event == "pre-agent":
+        return deny(message)
     if event == "stop":
         if payload.get("stop_hook_active"):
             return {"systemMessage": message}

@@ -174,6 +174,17 @@ def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tm
     assert "other.tsx" in told(shell(edit_and_commit))
     assert shell(lambda: gate._git(str(repo), "reset", "-q", "--soft", "HEAD~1")) is None
     assert shell(lambda: gate._git(str(repo), *git, "commit", "-qam", "the person's work")) is None
+
+    def commit_from_the_index_only() -> None:
+        patch = (
+            f"--- a/{ROUTE}\n+++ b/{ROUTE}\n@@ -1 +1 @@\n"
+            f"-{route.read_text().splitlines()[0]}\n+export const staged = 1\n"
+        )
+        assert gate._git(str(repo), "apply", "--cached", "--unidiff-zero", "-", stdin=patch) is not None
+        gate._git(str(repo), *git, "commit", "-qm", "index only")
+
+    assert ROUTE in told(shell(commit_from_the_index_only))
+    gate._git(str(repo), "reset", "-q", "--hard")
     assert ROUTE in told(shell(lambda: gate._git(str(repo), "checkout", "-q", "HEAD~1", "--", ROUTE)))
     gate._git(str(repo), "reset", "-q", "--hard")
     route.write_text("export const reviewed = 1\n")
@@ -186,6 +197,12 @@ def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tm
 
     shared = told(shell(add_shared_parts))
     assert "creates a new shared pattern" in shared and "changes the shared status words" in shared
+    gate._git(str(repo), "add", "-A")
+    gate._git(str(repo), *git, "commit", "-qm", "shared parts")
+    (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['finished']\n")
+    (repo / gate.PATTERNS_DIR / "ExportPanel.tsx").unlink()
+    rollback = told(shell(lambda: gate._git(str(repo), "checkout", "-q", "--", gate.PATTERNS_DIR)))
+    assert "ExportPanel.tsx" in rollback and "approval" not in rollback
 
     monkeypatch.setattr(gate, "ui_flow", lambda: types.SimpleNamespace(pre_edit_reason=lambda root, paths: None))
     for doc in (gate.CATALOGUE, gate.PLAYBOOK):

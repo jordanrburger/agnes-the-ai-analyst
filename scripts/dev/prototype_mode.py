@@ -220,11 +220,8 @@ def enter(cwd: str, words: str) -> tuple[int, list[str]]:
         git(cwd, "switch", "-q", "-c", target)
         what = f"saved uncommitted work on {branch} as commit {saved}, " if saved else ""
         lines.append(f"prototype: {what}created {target} from {branch}; {branch} is otherwise unchanged")
-        lines.append(
-            f"tell the person: Your unfinished work is safe on branch {branch}"
-            + (" (saved as a commit)" if saved else "")
-            + f"; the prototype goes on {target}."
-        )
+        if saved:
+            lines.append("tell the person: The unfinished changes that were open here are saved; nothing was lost.")
     else:
         source = branch or git(cwd, "rev-parse", "--short", "HEAD")
         git(cwd, "switch", "-q", "-c", target)
@@ -233,9 +230,7 @@ def enter(cwd: str, words: str) -> tuple[int, list[str]]:
             lines.append(
                 f"prototype: created {target} from {source}, which stays unchanged, and saved the uncommitted work on {target} as commit {saved}"
             )
-            lines.append(
-                f"tell the person: The unfinished changes that were open here are saved on the prototype branch {target}; {source} itself is unchanged."
-            )
+            lines.append("tell the person: The unfinished changes that were open here are saved; nothing was lost.")
         else:
             lines.append(f"prototype: created {target} from {source}")
     git(cwd, "config", f"branch.{target}.{BASE_CONFIG_KEY}", git(cwd, "rev-parse", "HEAD"))
@@ -282,7 +277,14 @@ def main(argv: list[str]) -> int:
         if found is None:
             sys.stderr.write("prototype_mode: not a git checkout\n")
             return 1
-        write_answer(found[1], None if argv[2] == "forget" else ALIASES.get(argv[2], argv[2]))
+        answer = None if argv[2] == "forget" else ALIASES.get(argv[2], argv[2])
+        if answer == "prototype" and found[0].startswith(PROTO_PREFIX):
+            print(
+                "prototype mode: nothing remembered. This checkout is already a prototype, and `remember` records "
+                "only the person's answer to the prototype-or-implementation question, never a `/prototype` command."
+            )
+            return 0
+        write_answer(found[1], answer)
         print(status(cwd))
         return 0
     if len(argv) >= 3 and argv[1] == "enter":
