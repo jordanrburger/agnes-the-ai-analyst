@@ -13,8 +13,9 @@ DEFAULT_STRETCH = "store"
 ROLES = ("user", "assistant")
 PROPOSAL_KINDS = ("none", "create", "update", "conflict")
 STEPS_MAX = 30
-MESSAGES_MAX = 40
-MESSAGE_MAX = 8000
+MESSAGES_MAX = 20
+MESSAGE_MAX = 4000
+STORY_TEXT_MAX = 100_000
 CHECKS_MAX = 10
 CHECK_TEXT_MAX = 500
 
@@ -36,18 +37,36 @@ class StoryStep:
         return out
 
 
+_MESSAGE_KEYS = frozenset({"role", "content"})
+_CHECK_KEYS: dict[str, frozenset[str]] = {
+    "proposal": frozenset(),
+    "held": frozenset({"reason"}),
+    "stored": frozenset({"contains"}),
+    "page": frozenset({"contains"}),
+    "support": frozenset({"people"}),
+    "decision_request": frozenset({"to"}),
+    "card": frozenset({"persona", "kind"}),
+}
+
+
 def _refuse(path: str, message: str) -> BrainScoreRefusal:
     return BrainScoreRefusal(422, "invalid_story", message, field=path)
 
 
-def _object(value: Any, path: str) -> dict[str, Any]:
+def _object(value: Any, path: str, keys: frozenset[str]) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise _refuse(path, "Write this as an object.")
+    unknown = sorted(str(k) for k in value if k not in keys)
+    if unknown:
+        raise _refuse(f"{path}.{unknown[0]}", f"Use only: {', '.join(sorted(keys))}.")
     return value
 
 
 def _text(value: Any, path: str, limit: int) -> str:
-    text = _checked_text(value, path, limit, multiline=True).strip()
+    try:
+        text = _checked_text(value, path, limit, multiline=True).strip()
+    except BrainScoreRefusal as exc:
+        raise _refuse(path, exc.message) from None
     if not text:
         raise _refuse(path, "This can't be empty.")
     return text
@@ -56,8 +75,13 @@ def _text(value: Any, path: str, limit: int) -> str:
 def _persona(value: Any, path: str, personas: list[dict]) -> str:
     wanted = _text(value, path, 200)
     for persona in personas:
-        if wanted in (persona["id"], persona["label"]):
+        if wanted == persona["id"]:
             return str(persona["id"])
+    named = [p for p in personas if wanted == p["label"]]
+    if len(named) > 1:
+        raise _refuse(path, f"More than one person is named '{wanted}'. Use the persona's id.")
+    if named:
+        return str(named[0]["id"])
     raise _refuse(path, f"'{wanted}' is not a persona of this set. Add the person to the set first.")
 
 
@@ -68,7 +92,7 @@ def _messages(value: Any, path: str) -> list[dict[str, str]]:
         raise _refuse(path, f"Keep a chat to {MESSAGES_MAX} messages or fewer.")
     out = []
     for index, raw in enumerate(value):
-        item = _object(raw, f"{path}[{index}]")
+        item = _object(raw, f"{path}[{index}]", _MESSAGE_KEYS)
         role = item.get("role")
         if role not in ROLES:
             raise _refuse(f"{path}[{index}].role", "A message's role is user or assistant.")
@@ -79,7 +103,7 @@ def _messages(value: Any, path: str) -> list[dict[str, str]]:
 
 
 def _check(raw: Any, path: str, personas: list[dict]) -> dict[str, Any]:
-    item = _object(raw, path)
+    item = _object(raw, path, frozenset(_CHECK_KEYS))
     if len(item) != 1:
         raise _refuse(path, "Write one expectation per check.")
     ((kind, value),) = item.items()
@@ -88,21 +112,21 @@ def _check(raw: Any, path: str, personas: list[dict]) -> dict[str, Any]:
             raise _refuse(f"{path}.proposal", f"Expect one of: {', '.join(PROPOSAL_KINDS)}.")
         return {"proposal": value}
     if kind == "held":
-        reason = _object(value, f"{path}.held").get("reason")
+        reason = _object(value, f"{path}.held", _CHECK_KEYS["held"]).get("reason")
         return {"held": {"reason": _text(reason, f"{path}.held.reason", 100)} if reason is not None else {}}
     if kind in ("stored", "page"):
-        contains = _object(value, f"{path}.{kind}").get("contains")
+        contains = _object(value, f"{path}.{kind}", _CHECK_KEYS[kind]).get("contains")
         return {kind: {"contains": _text(contains, f"{path}.{kind}.contains", CHECK_TEXT_MAX)}}
     if kind == "support":
-        people = _object(value, f"{path}.support").get("people")
+        people = _object(value, f"{path}.support", _CHECK_KEYS["support"]).get("people")
         if isinstance(people, bool) or not isinstance(people, int) or not 1 <= people <= 50:
             raise _refuse(f"{path}.support.people", "Expect 1 to 50 people.")
         return {"support": {"people": people}}
     if kind == "decision_request":
-        to = _object(value, f"{path}.decision_request").get("to")
+        to = _object(value, f"{path}.decision_request", _CHECK_KEYS["decision_request"]).get("to")
         return {"decision_request": {"to": _persona(to, f"{path}.decision_request.to", personas)}}
     if kind == "card":
-        card = _object(value, f"{path}.card")
+        card = _object(value, f"{path}.card", _CHECK_KEYS["card"])
         out = {"persona": _persona(card.get("persona"), f"{path}.card.persona", personas)}
         if card.get("kind") is not None:
             out["kind"] = _text(card.get("kind"), f"{path}.card.kind", 100)
@@ -121,20 +145,20 @@ def _checks(value: Any, path: str, personas: list[dict]) -> list[dict[str, Any]]
 
 
 def _step(raw: Any, path: str, personas: list[dict]) -> StoryStep:
-    item = _object(raw, path)
+    item = _object(raw, path, frozenset({"chat", "brain", "checks"}))
     kinds = [k for k in ("chat", "brain") if k in item]
-    if len(kinds) != 1 or set(item) - {"chat", "brain", "checks"}:
+    if len(kinds) != 1:
         raise _refuse(path, "A step is a chat or a brain step, with optional checks.")
     checks = _checks(item.get("checks"), f"{path}.checks", personas)
     if kinds[0] == "chat":
-        chat = _object(item["chat"], f"{path}.chat")
+        chat = _object(item["chat"], f"{path}.chat", frozenset({"persona", "messages"}))
         return StoryStep(
             kind="chat",
             persona_id=_persona(chat.get("persona"), f"{path}.chat.persona", personas),
             messages=_messages(chat.get("messages"), f"{path}.chat.messages"),
             checks=checks,
         )
-    brain = _object(item["brain"] if item["brain"] is not None else {}, f"{path}.brain")
+    brain = _object(item["brain"] if item["brain"] is not None else {}, f"{path}.brain", frozenset({"to"}))
     stretch = brain.get("to", DEFAULT_STRETCH)
     if stretch not in STRETCH:
         raise _refuse(f"{path}.brain.to", f"Run the Brain up to one of: {', '.join(STRETCH)}.")
@@ -142,13 +166,15 @@ def _step(raw: Any, path: str, personas: list[dict]) -> StoryStep:
 
 
 def parse_story(document: Any, personas: list[dict]) -> list[StoryStep]:
-    root = _object(document, "story")
+    root = _object(document, "story", frozenset({"steps"}))
     steps_raw = root.get("steps")
     if not isinstance(steps_raw, list) or not steps_raw:
         raise _refuse("story.steps", "List the steps of the story.")
     if len(steps_raw) > STEPS_MAX:
         raise _refuse("story.steps", f"Keep a story to {STEPS_MAX} steps or fewer.")
     steps = [_step(raw, f"story.steps[{index}]", personas) for index, raw in enumerate(steps_raw)]
+    if sum(len(m["content"]) for st in steps for m in st.messages or []) > STORY_TEXT_MAX:
+        raise _refuse("story.steps", f"Keep a story's messages to {STORY_TEXT_MAX:,} characters in all.")
     if steps[0].kind != "chat":
         raise _refuse("story.steps[0]", "A story starts with a chat.")
     for index, (before, step) in enumerate(zip(steps, steps[1:], strict=False), start=1):

@@ -985,8 +985,9 @@ def set_story(
         raise _stop(f"Could not read {_plain(file)}: {_plain(exc)}") from None
     if not isinstance(document, dict) or "steps" not in document:
         raise _stop("The file must hold a mapping with a `steps` list.")
+    steps = json.loads(json.dumps(document["steps"], default=str))
     set_id = _resolve_set(set_ref)
-    story = _ok(api_put(f"{_BASE}/sets/{encode_segment(set_id)}/story", json={"steps": document["steps"]}))
+    story = _ok(api_put(f"{_BASE}/sets/{encode_segment(set_id)}/story", json={"steps": steps}))
     if _emit(story, as_json):
         return
     for line in _story_lines(story):
