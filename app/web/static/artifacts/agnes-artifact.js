@@ -358,7 +358,8 @@
       init.body = JSON.stringify(payload);
     }
     var epoch = disclosureEpoch;
-    return (started || fetch(url, init)).then(function (response) {
+    var answered = started ? started.then(null, function () { return fetch(url, init); }) : fetch(url, init);
+    return answered.then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
           var error = new Error(errorText(body, "http_" + response.status));
