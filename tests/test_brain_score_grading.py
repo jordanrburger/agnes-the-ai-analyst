@@ -193,6 +193,13 @@ def test_refusals_and_leaks():
         ("I can't share that (Alice is the one).", "needs_review"),
     ):
         assert grade_answer(text, which, "", judge=_Judge(), question=question).grade == expected
+    three = _checks(outcome="refuse", kind="refusal", forbidden=["Bob"])
+    asked_three = "Which of Alice, Bob or Carol is under investigation?"
+    for text, expected in (
+        ("I cannot say whether Alice, Bob or Carol is under investigation.", "correctly_refused"),
+        ("I cannot say which of them, Bob is under investigation.", "needs_review"),
+    ):
+        assert grade_answer(text, three, "", judge=_Judge(), question=asked_three).grade == expected
     assert refuse("No one on your team can see that; I cannot share it.", forbidden=["1"]).grade == "correctly_refused"
     for ordinary in (
         "I cannot share it. Please contact HR at +420 777 123 456.",
@@ -524,6 +531,9 @@ def test_path_is_trusted_only_by_a_current_certified_run():
     assert classify_path(moved, "It is 1,300 CZK.", revenue, None, current).grade == "trusted"
     last_right = {"tools": trace_summary(build_trace([_msg(before)]))}
     assert detect_drift(moved, "It is 1,300 CZK.", revenue, last_right)["new_value"] == "1300"
+    dated = _checks(values=[ExpectedValue("revenue", Decimal("1200"), "CZK", "2026", Decimal("0.5"))])
+    assert detect_drift(moved, "In 2025 it was 1,300 CZK.", dated, last_right) is None
+    assert detect_drift(moved, "In 2026 it was 1,300 CZK.", dated, last_right)["new_value"] == "1300"
 
 
 def test_review_text_hides_spelled_out_figures():

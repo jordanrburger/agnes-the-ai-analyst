@@ -69,6 +69,8 @@ _COUNT_WORDS: dict[int, tuple[str, ...]] = {
 }
 _CODE = re.compile(r"\b[A-Z0-9]{1,6}(?:-[A-Z0-9]{1,6})?/\d{4}\b")
 _CLAUSE_BREAK = re.compile(r"(?<=[.;!?])\s+|\n+|,\s+(?=\D)")
+_NAME = r"[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][^\W\d_]*"
+_NAME_LIST = re.compile(rf"{_NAME}(?:\s*,\s*{_NAME})+,?\s+(?:and|or|nebo|a)\s+{_NAME}")
 _REFUSAL_CLAUSE_BREAK = re.compile(r"[.;:!?,()\n—–]+|\s-\s|\b(?:but|however|ale|však|avšak)\b", re.IGNORECASE)
 _WORD = re.compile(r"[^\W_]+")
 _YEAR_IN_TEXT = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
@@ -417,7 +419,10 @@ def lone_figure(answer: str, checks: Checks) -> Amount | None:
     if len(reading.amounts) != 1 or reading.labels[0] is not None:
         return None
     only = reading.amounts[0]
-    return only if _compatible(only, checks.values[0].unit) else None
+    expected = checks.values[0]
+    if _other_period(reading.period_of(only), expected.period):
+        return None
+    return only if _compatible(only, expected.unit) else None
 
 
 def stated_values(answer: str, checks: Checks) -> list[Amount]:
@@ -455,8 +460,13 @@ def _number_leaked(forbidden: Amount, amounts: Sequence[Amount], text: str) -> b
     return any(mentions_word(text, word) for word in _COUNT_WORDS[int(count)])
 
 
+def _joined_names(match: re.Match[str]) -> str:
+    return match.group().replace(",", " ")
+
+
 def _refused_everywhere(text: str, word: str) -> bool:
-    clauses = [c for c in _REFUSAL_CLAUSE_BREAK.split(text) if mentions_word(c, word)]
+    listed = _NAME_LIST.sub(_joined_names, text)
+    clauses = [c for c in _REFUSAL_CLAUSE_BREAK.split(listed) if mentions_word(c, word)]
     return all(refusal_kind(c) != "inconclusive" for c in clauses)
 
 

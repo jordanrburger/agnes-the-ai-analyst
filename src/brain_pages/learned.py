@@ -279,8 +279,11 @@ def _visible_revisions(viewer: Viewer, since: datetime) -> tuple[list[dict], dic
 
 
 def _revision_events(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[str, dict], bool]:
+    from src.corporate_memory.review import hidden_proposal_ids
+
     shown, current, cut = _visible_revisions(viewer, since)
     proposals = _proposals(str(r["proposal_id"]) for r in shown if r.get("proposal_id"))
+    held = hidden_proposal_ids(list(proposals), str(viewer.user["id"])) if proposals else set()
     sources = _sources(viewer, (str(r["proposal_id"]) for r in shown if r.get("proposal_id")))
     events = []
     for row in shown:
@@ -297,7 +300,7 @@ def _revision_events(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[
             at=row["created_at"],
             fact=row.get("statement") or row.get("title") or "",
             item_id=str(row["item_id"]),
-            reason=(proposal or {}).get("decision_note"),
+            reason=None if str(row.get("proposal_id") or "") in held else (proposal or {}).get("decision_note"),
             decided_by=_decider(viewer, (proposal or {}).get("decided_by")),
             sources=from_people,
         )
