@@ -61,7 +61,13 @@ jobs:
         run: |
           set -euo pipefail
           BRANCH="release/$(sed -E 's/^([0-9]+)\.([0-9]+)\..*/\1.\2/' <<< "$VERSION")"
-          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+          status=0
+          git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null || status=$?
+          if [ "$status" -ne 0 ] && [ "$status" -ne 2 ]; then
+            echo "::error::could not read whether $BRANCH exists (git ls-remote exit $status)"
+            exit 1
+          fi
+          if [ "$status" -eq 0 ]; then
             echo "::error::$BRANCH exists already, so a later version of its week is a patch on that branch (release_cut.py --patch), never a cut from main. To run more of main on one instance before the next week's release, pin a main build instead: docs/RELEASING.md § A later version of a week"
             exit 1
           fi
