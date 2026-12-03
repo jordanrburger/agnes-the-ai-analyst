@@ -1018,8 +1018,8 @@ SWITCHES: tuple[Switch, ...] = (
             "with the person's access, table access policies included. On by default; a kill switch "
             "because every view of a pinned metric runs its SQL, a paid query on an instance that reads "
             "BigQuery or Databricks remotely. Off: the dialog shows no metrics, a metric already pinned "
-            "shows as unavailable and a monitored indicator on a metric is refused. Needs home_dashboard "
-            "on and a Postgres-backed instance."
+            "shows as unavailable and a monitored indicator that follows a metric pinned to Home is "
+            "refused. Needs home_dashboard on and a Postgres-backed instance."
         ),
     ),
     Switch(
