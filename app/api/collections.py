@@ -573,6 +573,13 @@ async def search_collections(
         ),
     ),
     body_only: bool = False,
+    count_mentions: list[str] | None = Query(
+        None,
+        description=(
+            "Also count the readable documents that contain any of these words or phrases. Repeat the "
+            "parameter for several, e.g. `?count_mentions=incident&count_mentions=incidents`."
+        ),
+    ),
     user=Depends(get_current_user),
     scope: ReadScope = Depends(get_read_scope),
 ):
@@ -628,6 +635,15 @@ async def search_collections(
     no filter; a value that is not a short alphanumeric extension, or more than
     ``MAX_FORMATS`` values, is a 422. The applied list is echoed in
     ``searched_in.formats`` (``null`` when unfiltered).
+
+    ``count_mentions`` (repeatable, rollout switch ``collections_mention_count``)
+    adds a ``mentions`` block: how many readable documents in the same scope
+    contain any of the given words or phrases, whole and exact, plus their
+    ontology names while ``ontology_query_map`` is on. ``status`` is
+    ``complete``, ``incomplete`` (``time_limit``, or ``unread_files`` when some
+    files have no text yet, so ``documents`` is a lower bound) or
+    ``unavailable`` (``switched_off``, ``requires_postgres``). ``listed`` holds
+    up to 50 of the documents, each with one passage to cite.
     """
     from starlette.concurrency import run_in_threadpool
 
@@ -647,6 +663,8 @@ async def search_collections(
         retrieval_mode,
         search_with_meta,
     )
+    from src.search import mentions as mention_count
+    from src.search.mentions import clean_mentions
 
     # A BLANK `corpus_id` means "no filter", not "the collection whose id is
     # the empty string". `is not None` accepted `?corpus_id=` — which every
@@ -663,6 +681,10 @@ async def search_collections(
     # opposite of harmless the day the clause changes shape.
     path_prefix = (path_prefix or "").strip() or None
     formats = _clean_formats(format)
+    try:
+        mentions = clean_mentions(count_mentions)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     k = max(1, min(k, 50))
     try:
         scope, allowed = await run_in_threadpool(_document_search_scope, user, scope, corpus_id)
@@ -682,6 +704,13 @@ async def search_collections(
             formats=formats,
             body_only=body_only,
             document_pilot=bool(corpus_id),
+        )
+        counted = (
+            await asyncio.to_thread(
+                mention_count.count_mentions, scope, mentions, path_prefix=path_prefix, formats=formats
+            )
+            if mentions
+            else None
         )
     except SearchQueryTooBroad as exc:
         raise HTTPException(
@@ -743,6 +772,11 @@ async def search_collections(
     await run_in_threadpool(_attach_paths, results)
     turn_marks.note_files(r.get("file_id") for r in results)
     payload: dict = {"results": results, "retrieval": await run_in_threadpool(retrieval_mode)}
+    if counted is not None:
+        listed = counted.get("listed") or []
+        await run_in_threadpool(_attach_paths, listed)
+        turn_marks.note_files(r.get("file_id") for r in listed)
+        payload["mentions"] = counted
     if meta.get("ontology_terms"):
         payload["ontology_terms"] = meta["ontology_terms"]
     payload["searched_in"] = await run_in_threadpool(_searched_in, allowed, path_prefix, formats)

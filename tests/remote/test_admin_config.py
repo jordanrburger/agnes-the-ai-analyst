@@ -615,6 +615,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_auto_reconcile": SweptFlag(("features", "graph_auto_reconcile")),
     "graph_word_order_key": SweptFlag(("features", "graph_word_order_key")),
     "ontology_query_map": SweptFlag(("features", "ontology_query_map")),
+    "collections_mention_count": SweptFlag(("features", "collections_mention_count")),
     "ontology_auto_proposal": SweptFlag(("features", "ontology_auto_proposal")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),

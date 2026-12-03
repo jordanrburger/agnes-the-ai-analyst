@@ -5430,6 +5430,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="collections_mention_count",
+        purpose="rollout",
+        issue=9106,
+        introduced="2026-12-03",
+        config_keys=("features", "collections_mention_count"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Collections search can also count: given words or phrases, it answers how many documents the caller "
+            "can read mention any of them, with up to 50 of those documents and one passage each, and says when "
+            "the count is incomplete. Postgres only. Off: the answer says counting is switched off. Read on every "
+            "search."
+        ),
+    ),
+    Switch(
         name="collections_rerank",
         purpose="rollout",
         issue=8750,

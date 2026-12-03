@@ -10086,6 +10086,17 @@ these documents before any path or format filters. `searched_collections` and `s
 collections the caller can browse. An explicit `corpus_id` restricts the
 search to that collection and any individually shared files in it.
 
+`GET /api/collections/search` also takes `count_mentions` (repeatable, at most 16
+words or phrases of 128 characters; CLI `--count-mentions`, MCP argument
+`count_mentions`) behind the `collections_mention_count` switch. The response
+adds `mentions`: `status` (`complete`, `incomplete` with `reason` `time_limit` or
+`unread_files`, or `unavailable` with `switched_off` or `requires_postgres`),
+`counted` (the words matched, including ontology names while `ontology_query_map`
+is on), `documents`, `unread_files` and up to 50 `listed` documents with one
+passage each. It counts readable documents with a passage containing any of the
+words, whole and exact, within the request's collection, folder and format
+filters. The count has a 10 s time limit.
+
 **`GET /api/collections/search`** accepts `q` of at most 2,000 characters; a
 longer query answers `422` validation error before ranking. It ranks chunks with a server-side cap
 (`collections.search_max_chunks`, default 25000) on how many chunks of the

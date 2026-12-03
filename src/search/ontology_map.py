@@ -180,3 +180,18 @@ def active_expansions(query: str, scope: Any) -> tuple[list[str], list[list[list
         return expansions(query, readable), synonym_groups(query, readable)
 
     return _when_on(compute, off)
+
+
+def other_names(mentions: Sequence[str], scope: Any) -> list[str]:
+    wanted = [words(mention) for mention in mentions]
+
+    def named(terms: Iterable[Term]) -> list[Term]:
+        return [term for term in terms if any(words(name) in wanted for name in term.names)]
+
+    def compute() -> list[str]:
+        rows, all_terms = _ontology_state()
+        if not named(all_terms):
+            return []
+        return [name for term in named(readable_terms(rows, scope.principal, scope.conn)) for name in term.names]
+
+    return _when_on(compute, [])

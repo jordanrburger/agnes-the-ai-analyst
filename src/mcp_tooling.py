@@ -709,9 +709,37 @@ def _with_document_read(hit: Any, tool_name: str) -> dict | None:
     }
 
 
+_MENTION_FIELDS = ("file_id", "corpus_id", "chunk_id", "page", "passages", "source_url", "filename", "snippet")
+
+
+def _fit_mentions(mentions: dict, budget: int) -> dict:
+    from src.artifacts.agent_access import fence_untrusted
+
+    listed = [
+        {
+            field: fence_untrusted(item[field]) if field in ("filename", "snippet") else item[field]
+            for field in _MENTION_FIELDS
+            if item.get(field) not in (None, "")
+        }
+        for item in mentions.get("listed") or []
+    ]
+    total = len(listed)
+    while budget > 0 and listed and wire_size({**mentions, "listed": listed}) > budget * 0.6:
+        listed.pop()
+    fitted = {**mentions, "listed": listed}
+    if len(listed) < total:
+        fitted["listed_note"] = (
+            f"{len(listed)} of {total} listed documents fit here; narrow with collection_id or path_prefix to see others."
+        )
+    return fitted
+
+
 def compact_search_results(payload: Any, tool_name: str, *, budget: int | None = None) -> Any:
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         return payload
+    if isinstance(payload.get("mentions"), dict) and "listed" in payload["mentions"]:
+        limit = search_max_chars() if budget is None else budget
+        payload = {**payload, "mentions": _fit_mentions(payload["mentions"], limit)}
     first_document = len(payload["results"])
     if tool_name in {"knowledge_search", "collections_search"} and payload.get("source") != "local":
         hits = []

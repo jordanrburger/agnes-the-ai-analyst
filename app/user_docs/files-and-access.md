@@ -392,6 +392,22 @@ of each matching file. It works on already indexed files. If the agent cannot
 verify coverage, it reports an incomplete result. The same operation is available
 with `agnes collections document-counts` and the MCP tool `collections_document_counts`.
 
+### How many documents mention something
+
+Ask your agent how many documents mention a word or phrase, or to list every
+one. The agent answers with the number of documents you can read that contain
+it, names up to 50 of them with a passage from each, and tells you when the
+number is incomplete, for example while some files have no text yet. The number
+counts documents that mention the words, not documents that are about the
+subject. Words match whole and exactly, so a plural or another form is counted
+only when the agent asks for it too. Your administrator turns this on.
+
+From the command line, repeat the option for each form:
+
+```bash
+agnes collections search "incident" --count-mentions incident --count-mentions incidents
+```
+
 ### Cited lists and totals from complete pilot tables
 
 For pilot Collections with a verified source inventory, use

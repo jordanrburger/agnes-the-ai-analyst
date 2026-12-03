@@ -292,6 +292,25 @@ def exhaustive_query(
         typer.echo(f"{fence_knowledge_text(values)}  {citations}")
 
 
+def _echo_mentions(mentions: dict) -> None:
+    from src.artifacts.agent_access import fence_untrusted
+    from src.mcp_tooling import KNOWLEDGE_CONTENT_NOTICE
+
+    status = mentions["status"]
+    if reason := mentions.get("reason"):
+        status = f"{status}: {reason}"
+    if "documents" not in mentions:
+        typer.echo(f"No count ({status}).")
+        return
+    typer.echo(f"{mentions['documents']} document(s) mention {', '.join(mentions['counted'])} ({status}).")
+    if mentions.get("unread_files"):
+        typer.echo(f"  {mentions['unread_files']} file(s) have no searchable text and were not counted.")
+    if mentions["listed"]:
+        typer.echo(KNOWLEDGE_CONTENT_NOTICE)
+    for item in mentions["listed"]:
+        typer.echo(f"  {item['file_id']}  " + fence_untrusted(f"{item['filename']}: {item['snippet']}"))
+
+
 @collections_app.command("search", rich_help_panel="Find and read")
 def search_collections(
     query: str = typer.Argument(..., help="Search query"),
@@ -306,6 +325,11 @@ def search_collections(
         None,
         "--format",
         help="Only files of this format (extension without the dot, e.g. pdf); repeat for several",
+    ),
+    count_mentions: list[str] | None = typer.Option(
+        None,
+        "--count-mentions",
+        help="Also count the documents that mention this word or phrase; repeat for other words or word forms",
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -327,6 +351,8 @@ def search_collections(
     format_clean = [f.strip() for f in (formats or []) if f and f.strip()]
     if format_clean:
         params["format"] = format_clean
+    if count_mentions:
+        params["count_mentions"] = count_mentions
     try:
         body = api_get_json("/api/collections/search", **params)
     except V2ClientError as exc:
@@ -341,6 +367,8 @@ def search_collections(
     results = body.get("results", [])
     if note := (body.get("indexing") or {}).get("note"):
         typer.echo(note, err=True)
+    if mentions := body.get("mentions"):
+        _echo_mentions(mentions)
     if not results:
         # Name the narrowing that was in effect. The command-UX standard's
         # "silent partial scope is forbidden" rule applies here even though

@@ -7427,6 +7427,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Once a day at most, newly imported documents of collections shared with everyone are sent to the model. An empty ontology draft is filled, and a draft with types gets suggested ones to add or dismiss. Nothing is published, and the cost counts against the daily extraction spend cap.",
         "control": "toggle",
     },
+    "features.collections_mention_count": {
+        "label": "Count the documents that mention a term",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Collections search can answer how many documents a person can read mention a word or phrase, "
+        "with up to 50 of them and one passage each. It counts mentions, not what a document is about. Off by default.",
+        "control": "toggle",
+    },
     "features.collections_search_index": {
         "label": "Collections search from the one index",
         "area": "knowledge",
