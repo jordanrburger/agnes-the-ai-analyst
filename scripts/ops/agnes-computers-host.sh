@@ -17,6 +17,7 @@ DISK="${AGNES_COMPUTERS_DISK:-/dev/disk/by-id/google-agnes-computers}"
 DISK_EXPECTED="${AGNES_COMPUTERS_DISK_EXPECTED:-/etc/agnes-computers-disk}"
 POOL_DIR="$INCUS_DIR/storage-pools/agnes"
 NETWORK_DIR="$INCUS_DIR/networks/incusbr0"
+NET_DIR=/sys/class/net
 COMPUTERS_DIR="${AGNES_COMPUTERS_DIR:-/var/lib/agnes-computers}"
 RECOVERY_MARKER="$COMPUTERS_DIR/recovery"
 BOOT_ID_FILE="${AGNES_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"
@@ -386,14 +387,17 @@ PY
 network_info() {
   NETWORK_STATUS="$(python3 -c "$INCUS_PY"'
 for network in query("/1.0/networks?recursion=1"):
-    if network["name"] == "incusbr0" and network["managed"]:
-        print(network["status"])
+    if network["name"] == "incusbr0":
+        print(network["status"] if network["managed"] else "unmanaged")
 ')"
 }
 
 network() {
   local attempt changed=0
   network_info
+  if [ "$NETWORK_STATUS" = unmanaged ]; then
+    return 0
+  fi
   if [ -z "$NETWORK_STATUS" ]; then
     run_incus network create incusbr0 ipv4.address=10.77.0.1/24 ipv4.nat=true ipv6.address=none
     changed=1
@@ -535,7 +539,8 @@ held = query("/1.0/storage-pools") + query("/1.0/instances?all-projects=true") +
 bridge = {"ipv4.address": "10.77.0.1/24", "ipv4.nat": "true", "ipv6.address": "none"}
 for network in query("/1.0/networks?recursion=1"):
     config = {k: v for k, v in network["config"].items() if not k.startswith("volatile.")}
-    if network["managed"] and (network["name"], config) != ("incusbr0", bridge):
+    ours = network["managed"] and (network["name"], config) == ("incusbr0", bridge)
+    if not ours and (network["managed"] or network["name"] == "incusbr0"):
         held.append(network["name"])
 root = {"type": "disk", "path": "/", "pool": "agnes"}
 nic = {"type": "nic", "network": "incusbr0", "name": "eth0"}
@@ -645,7 +650,7 @@ reset_incus() {
   fi
   guard_reset
   stop_bridge_dnsmasq any
-  if [ -d "/sys/class/net/incusbr0/bridge" ]; then
+  if [ -d "$NET_DIR/incusbr0/bridge" ]; then
     ip link delete incusbr0
   fi
   if [ -d "$INCUS_DIR" ]; then
@@ -671,6 +676,7 @@ declare_disk() {
 }
 
 prepare_disk() {
+  local reset=yes
   declare_disk
   read_marker
   if [ -n "$MARKER_PHASE" ]; then
@@ -689,7 +695,10 @@ prepare_disk() {
     hold_sidecar
     classify_disk
     marker_uuid
-    write_marker "$FOUND_UUID" yes started
+    if [ -e "$NET_DIR/incusbr0" ]; then
+      reset=no
+    fi
+    write_marker "$FOUND_UUID" "$reset" started
   fi
 }
 
@@ -950,8 +959,10 @@ for home in homes:
     path = os.path.join(pool, "custom", "default_" + name)
     owner = os.lstat(path).st_uid
     if name not in virtual and not config.get("volatile.idmap.last"):
-        known = next((m for m in (maps.get(name), host_map()) if m and covers(m, owner)), None)
-        if known:
+        known = maps.get(name)
+        if not known or not covers(known, owner):
+            known = host_map()
+        if covers(known, owner):
             print(name, "volatile.idmap.last", known, sep="\t")
         elif owner >= 65536:
             warn(f"the volume {name} belongs to uid {owner}, which no known id range covers; its owner mapping is not restored")

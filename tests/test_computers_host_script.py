@@ -136,7 +136,7 @@ def _run_with_disk(
     return result, calls.read_text().splitlines() if calls.exists() else [], tmp_path
 
 
-def test_a_blank_computers_disk_gets_the_pool_without_force(tmp_path):
+def test_a_blank_computers_disk_asks_for_the_pool_without_force(tmp_path):
     _, calls, root = _run_with_disk(tmp_path)
 
     created = [call for call in calls if "storage create" in call]
@@ -220,6 +220,7 @@ def test_only_an_empty_dnsmasq_pid_is_removed_and_no_import_runs_without_the_net
     validated = any("recover/validate" in call for call in calls)
     assert result.returncode != 0
     assert (kept, validated) == ((False, True) if pid == "" else (True, False))
+    assert not any("recover/import" in call for call in calls)
     assert ("incusbr0 is in state Unavailable" in result.stderr) == (pid != "")
     assert (root / "computers" / "recovery").exists()
 
