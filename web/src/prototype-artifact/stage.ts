@@ -84,7 +84,9 @@ export const createStage = (): Stage => {
     if (!stage || !frame || !viewport) return
     const width = window.innerWidth
     const height = window.innerHeight
-    const room = frame.clientWidth || width
+    const style = getComputedStyle(frame)
+    const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+    const room = frame.clientWidth ? frame.clientWidth - padding : width
     const scale = expanded ? 1 : Math.min(1, room / width, width >= WIDE_SCREEN ? WIDE_SCALE : 1)
     stage.style.width = `${width}px`
     stage.style.height = `${height}px`

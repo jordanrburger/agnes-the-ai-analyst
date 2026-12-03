@@ -1,13 +1,3 @@
-"""The readable document a prototype artifact opens as.
-
-A title, what changed, where to click and what is simulated, then the
-prototype in a window inside the document that expands to the whole reader.
-The description comes from ``--description`` files, else the branch's
-``prototype/HANDOFF.md``, else the UI flow's handoff note and the branch's
-commits. The look comes from a design system when the instance offers one,
-else from the app's own tokens.
-"""
-
 from __future__ import annotations
 
 import html
@@ -374,8 +364,8 @@ html:has(body.agnes-prototype-page),body.agnes-prototype-page{margin:0;backgroun
 #agnes-prototype-window>.pa-bar .pa-bar-title{font-weight:600}
 #agnes-prototype-window>.pa-bar .pa-bar-actions{display:flex;gap:8px;flex-wrap:wrap}
 #agnes-prototype-window>.pa-bar .pa-primary{background:var(--pa-accent);color:var(--pa-on-accent);font-weight:600}
-#agnes-prototype-window>.pa-viewport{position:relative;overflow:hidden;margin:0 auto;border:1px solid var(--pa-border);border-radius:var(--pa-radius);box-shadow:var(--ds-shadow-md,0 8px 24px rgba(0,0,0,.12));background:var(--pa-bg)}
-#agnes-prototype-stage{position:absolute;top:0;left:0;transform-origin:0 0;overflow:auto;margin:0}
+#agnes-prototype-window>.pa-viewport{height:80vh;position:relative;overflow:hidden;margin:0 auto;border:1px solid var(--pa-border);border-radius:var(--pa-radius);box-shadow:var(--ds-shadow-md,0 8px 24px rgba(0,0,0,.12));background:var(--pa-bg)}
+#agnes-prototype-stage{width:100%;height:100%;position:absolute;top:0;left:0;transform-origin:0 0;overflow:auto;margin:0}
 html.agnes-prototype-expanded,html.agnes-prototype-expanded body{overflow:hidden}
 html.agnes-prototype-expanded #agnes-prototype-window{position:fixed;inset:0;margin:0;padding:0;z-index:2147483000;background:var(--pa-bg)}
 html.agnes-prototype-expanded #agnes-prototype-window>.pa-bar{display:none}

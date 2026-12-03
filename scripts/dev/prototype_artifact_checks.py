@@ -1,13 +1,3 @@
-"""Checks the prototype verifier runs on the document around the prototype.
-
-The document reads as a document (title, sections, the language switch when
-there are two languages), the window renders the app, it expands to the
-whole reader and returns by button and by keyboard, and the fixed defects
-stay fixed: no account-change notice, no reader edit mode inside the
-prototype, no success toast for a simulated write, and a read-only composer
-that says why.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -41,7 +31,14 @@ LATEST_MARK = (
 EDIT_MODE = "() => !!document.querySelector('#agnes-prototype-stage [data-agnes-edit]')"
 
 
+READY = """() => {
+  const stage = document.getElementById('agnes-prototype-stage')
+  return !!stage && stage.style.transform !== '' && (document.getElementById('agnes-spa')?.innerText || '').length > 40
+}"""
+
+
 def document_checks(page: Any, frame: Any, out: Path, label: str) -> dict[str, Any]:
+    frame.wait_for_function(READY, timeout=90_000)
     result: dict[str, Any] = {"document": frame.evaluate(DOCUMENT)}
     languages = result["document"]["languages"]
     for language in languages:

@@ -133,7 +133,9 @@ export const createMarks = (recording: Recording, stage: Stage): Marks => {
     if (stage.expanded()) backButton.focus()
   })
   root.addEventListener('keydown', (event) => {
-    if (event instanceof KeyboardEvent && event.key === 'Escape' && open) toggle(false)
+    if (!(event instanceof KeyboardEvent) || event.key !== 'Escape' || !open) return
+    event.preventDefault()
+    toggle(false)
   })
   document.addEventListener(
     'pointerdown',

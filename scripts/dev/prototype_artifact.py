@@ -591,6 +591,9 @@ def check(html: str) -> list[str]:
         problems.extend(
             scan_text(str(answer.get("text", "")) + str(answer.get("query", "")) + str(answer.get("body", "")), where)
         )
+    shell = re.search(r'<article id="agnes-prototype-doc".*?</article>', html, re.S)
+    title = re.search(r"<title>(.*?)</title>", html[: html.find("</head>")], re.S)
+    problems.extend(scan_text((shell.group(0) if shell else "") + (title.group(1) if title else ""), "document"))
     bootstrap = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', html, re.S)
     if bootstrap:
         problems.extend(scan_text(bootstrap.group(1), "bootstrap"))

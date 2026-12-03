@@ -1,14 +1,3 @@
-"""One private artifact per prototype branch, its versions and its comments.
-
-The artifact's id is kept per instance in ``prototype/artifact.json`` on the
-``proto/*`` branch, so every round publishes a new version of the same
-artifact and the link stays the same. A stored artifact that is gone, in the
-trash or owned by another account is replaced by a new one, and the caller
-is told so. Comments are change requests for the prototype's UI only; the
-listing marks those that ask for anything else, and nothing here acts on a
-comment's text.
-"""
-
 from __future__ import annotations
 
 import json
@@ -84,8 +73,10 @@ def stored_id(profile: str) -> str | None:
 def why_not_usable(profile: str, artifact_id: str) -> str | None:
     try:
         shown = agnes(profile, "artifact", "show", artifact_id, "--json")
-    except ShareRefused:
-        return f"the stored artifact {artifact_id} no longer exists"
+    except ShareRefused as problem:
+        if NOT_FOUND.search(str(problem)):
+            return f"the stored artifact {artifact_id} no longer exists"
+        raise
     if shown.get("status") in ("trashed", "deleted", "purged"):
         return f"the stored artifact {artifact_id} is in the trash"
     me = agnes(profile, "whoami", "--json").get("account_id")
@@ -168,11 +159,16 @@ def text_of(row: dict[str, Any]) -> str:
     return ""
 
 
+NOT_FOUND = re.compile(r"(?i)\b(?:404|not[ _]found|no such artifact|does not exist)\b")
 MARKER = re.compile(r"<<<(?:END_)?UNTRUSTED_ARTIFACT_CONTENT [0-9a-f]+>>>")
 
 
 def plain(text: str) -> str:
     return MARKER.sub("", text).strip()
+
+
+def one_line(text: str) -> str:
+    return " ".join(plain(text).split())
 
 
 def classify(text: str) -> str:
@@ -190,9 +186,9 @@ def list_comments(profile: str) -> list[dict[str, str]]:
         text = text_of(row)
         listed.append(
             {
-                "id": str(row.get("id") or row.get("thread_id")),
-                "author": plain(str(row.get("author_name") or row.get("author_email") or row.get("author") or "")),
-                "quote": str(row.get("quote") or row.get("quoted_text") or ""),
+                "id": one_line(str(row.get("id") or row.get("thread_id"))),
+                "author": one_line(str(row.get("author_name") or row.get("author_email") or row.get("author") or "")),
+                "quote": one_line(str(row.get("quote") or row.get("quoted_text") or "")),
                 "text": text,
                 "verdict": classify(plain(f"{row.get('title') or ''} {text}")),
             }
