@@ -154,15 +154,20 @@ it on every push its commits land on), so a source-only push leaves the
 draft running with the new source against the old, now-mismatched `dist/` —
 the same half-deployed state step 3 exists to avoid, triggered by the push
 itself rather than by any explicit deploy call. Instead:
-1. Keep the source change as a local commit in your own checkout only —
+1. Before editing anything, record the branch's starting point:
+   `git rev-parse HEAD` (right after checkout, before your own commit).
+2. Keep the source change as a local commit in your own checkout only —
    **never push it to the draft's branch.**
-2. Generate the diff against the draft branch's current head
-   (`git diff <branch>`) and put it, verbatim, together with the exact
+3. Diff against that recorded SHA, not the branch ref — once you've
+   committed locally, the branch ref *is* your commit, so `git diff
+   <branch>` emits nothing. Use `git diff --binary <base-sha> HEAD`, and put
+   the resulting patch, verbatim, together with that base SHA and the exact
    reason the build can't happen here (no npm registry / wrong-arch binary /
    etc.), into the draft's `description` (`data_app_set_description`) — a
    patch a human can apply is a durable handoff; a local commit only you can
-   see is not.
-3. Tell the user: apply that patch, run the real build, and push source and
+   see is not. The base SHA lets them tell if the draft branch has moved
+   since.
+4. Tell the user: apply that patch, run the real build, and push source and
    rebuilt `dist/` **together as one commit** — that single push is the only
    one that should reach the draft branch, so the auto-reload it triggers
    serves a consistent build. Stop here yourself — push nothing.
