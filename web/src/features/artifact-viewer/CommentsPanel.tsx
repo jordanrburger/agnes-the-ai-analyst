@@ -220,6 +220,7 @@ export interface CommentsContext {
   allPages?: boolean
   pagesPending?: boolean
   imagesEnabled?: boolean
+  trashed?: boolean
 }
 
 const UPLOAD_WAIT = 'Wait for the image to finish uploading.'
@@ -312,6 +313,7 @@ export function useComments(ctx: CommentsContext) {
         reaction: change.reaction,
       }),
     mayReact: query.data?.may_comment !== false,
+    trashed: ctx.trashed === true,
   })
   const [pending, setPending] = useState<Pending>(null)
   const [active, setActive] = useState<string | null>(null)

@@ -85,6 +85,7 @@ export function CommentsSection({
         reaction: change.reaction,
       }),
     mayReact: list.data?.may_comment === true,
+    trashed,
   })
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['artifact-detail', artifactId, 'comments'] })

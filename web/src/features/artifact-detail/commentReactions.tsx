@@ -71,10 +71,12 @@ export function useCommentReactions({
   artifactId,
   send,
   mayReact,
+  trashed = false,
 }: {
   artifactId: string
   send: (change: ReactionChange) => Promise<CommentThread>
   mayReact: boolean
+  trashed?: boolean
 }): (comment: Comment, threadId: string) => CommentReactions {
   const queryClient = useQueryClient()
   const mutationKey = ['comment-reaction', artifactId]
@@ -119,8 +121,8 @@ export function useCommentReactions({
     (comment: Comment, threadId: string): CommentReactions => {
       const mine = comment.reactions?.mine ?? null
       const own = comment.mine === true
-      const canSet = mayReact && !own
-      const takeBackOnly = !canSet && mine !== null
+      const canSet = !trashed && mayReact && !own
+      const takeBackOnly = !trashed && !canSet && mine !== null
       return {
         items: REACTIONS.map((r) => ({
           key: r.key,
@@ -144,11 +146,13 @@ export function useCommentReactions({
                 })
               }
             : undefined,
-        readOnlyReason: own
-          ? 'You can’t react to your own comment'
-          : 'Only people who can comment here can react',
+        readOnlyReason: trashed
+          ? 'This artifact is in the trash, so its Reactions can’t change'
+          : own
+            ? 'You can’t react to your own comment'
+            : 'Only people who can comment here can react',
       }
     },
-    [mayReact, mutate],
+    [mayReact, trashed, mutate],
   )
 }
