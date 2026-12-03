@@ -1558,16 +1558,12 @@ def test_an_open_whose_answer_is_never_read_gives_up_and_releases_its_admission(
 
     async def never_read():
         run, admission = _start(_ManyLines(), reader="never-read", buffered=2, stall_s=0.2)
-        for _ in range(200):
-            if admission not in direct_stream._ADMISSIONS:
-                break
-            await asyncio.sleep(0.05)
+        await asyncio.to_thread(run.producer.join, 10)
         return run, admission
 
     run, admission = asyncio.run(never_read())
     assert admission not in direct_stream._ADMISSIONS
     assert run.cancelled.is_set()
-    run.producer.join(5)
     assert not run.producer.is_alive()
 
 
@@ -1577,6 +1573,7 @@ def test_a_running_open_keeps_its_admission_until_its_work_ends_and_releases_it_
     from app.artifacts import direct_stream
 
     proceed = threading.Event()
+    entered = threading.Event()
     released: list[str] = []
     plain_release = direct_stream.release
 
@@ -1588,12 +1585,13 @@ def test_a_running_open_keeps_its_admission_until_its_work_ends_and_releases_it_
 
     class Slow:
         def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, **kwargs):
+            entered.set()
             assert proceed.wait(10)
             emit(b'{"name":"slow"}\n')
 
     async def stream():
         run, admission = _start(Slow(), reader="slow-reader")
-        await asyncio.sleep(0.3)
+        await asyncio.to_thread(entered.wait, 10)
         held_while_running = admission in direct_stream._ADMISSIONS
         proceed.set()
         lines = [line async for line in direct_stream._lines(run, _Request())]
