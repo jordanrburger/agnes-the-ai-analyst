@@ -29,6 +29,7 @@ belongs in the edit loop instead:
 * the OpenAPI snapshot refreshed without regenerating the SPA's API types
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
+* an Alembic revision already on the base that gains a new parent
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 * (WARN) a LIKE or ILIKE pattern from a bound value without an ESCAPE clause
 * (WARN) an added test assertion that compares user-visible prose (REVIEW.md section 7)
@@ -1994,6 +1995,78 @@ def check_new_env_reads(
 SHIPPED_MARKER_PREFIX = "migrations/shipped/"
 SHIPPED_MARKER_README = "README"
 RENUMBERED_REPAIR_PREFIX = "migrations/renumbered/"
+MIGRATION_VERSIONS_PREFIX = "migrations/versions/"
+
+
+def revision_parents(source: str) -> tuple[str | None, frozenset[str], int]:
+    revision: str | None = None
+    parents: frozenset[str] = frozenset()
+    line = 1
+    tree = _parse(source)
+    for node in tree.body if tree else []:
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+            continue
+        target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+        name = getattr(target, "id", None)
+        if name not in {"revision", "down_revision"}:
+            continue
+        value = ast.literal_eval(node.value)
+        if name == "revision":
+            revision = value
+        else:
+            parents = frozenset((value,) if isinstance(value, str) else value or ())
+            line = node.lineno
+    return revision, parents, line
+
+
+def check_migration_reparented(base_sources: list[str], changed: dict[str, str]) -> list[Finding]:
+    graph = {revision: parents for revision, parents, _ in map(revision_parents, base_sources) if revision}
+    findings: list[Finding] = []
+    for path, source in changed.items():
+        revision, parents, line = revision_parents(source)
+        if revision not in graph:
+            continue
+        reachable: set[str] = set()
+        queue = list(graph[revision])
+        while queue:
+            parent = queue.pop()
+            if parent not in reachable:
+                reachable.add(parent)
+                queue.extend(graph.get(parent, ()))
+        added = sorted(parents - reachable)
+        if added:
+            findings.append(
+                Finding(
+                    file=path,
+                    line=line,
+                    severity=BLOCKING,
+                    rule="migration-reparented",
+                    message=(
+                        f"revision {revision!r} is already on the base branch and gains parent(s) {added}. A database "
+                        "that ran it counts them as applied and skips them without an error. Keep down_revision."
+                    ),
+                    mirror="docs/migrations.md -> A revision on more than one branch",
+                )
+            )
+    return findings
+
+
+def reparented_candidates(name_status: str, base: str) -> tuple[list[str], dict[str, str]]:
+    changed: dict[str, str] = {}
+    for line in name_status.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2 or parts[0][:1] not in {"M", "R"}:
+            continue
+        old, new = parts[1], parts[-1]
+        if not new.startswith(MIGRATION_VERSIONS_PREFIX) or not new.endswith(".py"):
+            continue
+        source = _read_or_empty(REPO_ROOT / new)
+        if revision_parents(source)[1] != revision_parents(_git_or_empty("show", f"{base}:{old}"))[1]:
+            changed[new] = source
+    if not changed:
+        return [], {}
+    paths = _git("ls-tree", "--name-only", base, MIGRATION_VERSIONS_PREFIX).split()
+    return [_git_or_empty("show", f"{base}:{path}") for path in paths if path.endswith(".py")], changed
 
 
 def check_shipped_markers(name_status: str) -> list[Finding]:
@@ -2355,6 +2428,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     )
     name_status = _git_or_empty("diff", "--name-status", "-M", base)
     findings += check_shipped_markers(name_status)
+    findings += check_migration_reparented(*reparented_candidates(name_status, base))
     findings += check_desktop_parity_ledger(changed_paths)
     findings += check_css_unused()
     findings += check_label_exemptions(

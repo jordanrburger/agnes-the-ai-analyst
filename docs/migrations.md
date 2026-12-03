@@ -368,6 +368,62 @@ boot repairs (see the next section). No new repair file is written, because a
 dated id is not renamed. A database stamped with a dated id this image does not
 know is AHEAD of the image (roll the image forward), never stranded.
 
+## A revision on more than one branch
+
+This applies to every branch that instances deploy from besides `main`, to a
+cherry-pick in either direction, and to merging such a branch back.
+
+Alembic treats every ancestor of a stamped revision as applied. So a revision
+that is already on a branch instances deploy from keeps its id and its
+`down_revision`. Give it a new parent and every database that ran it skips that
+parent: the upgrade succeeds, the app boots, and the objects are missing. Those
+databases cannot be reset. "Point your `down_revision` at the sibling" in the
+section above is only for a revision that is not yet on the target branch.
+`scripts/verify_syncmap.py` (rule `migration-reparented`) blocks a change that
+gives a revision present on the base a parent outside its old ancestry; the
+lift of [a patch release](#a-migration-a-patch-release-carries) stays allowed.
+
+**Merge `main` into the branch, or the branch into `main`.** Keep every id and
+parent. Two heads are expected, and the next revision made with
+`new_migration.py` follows both. A conflict on `migrations/HEAD` (a branch older
+than the dated ids) is resolved by deleting the file.
+
+**Cherry-pick a revision.** Take the file and its `migrations/shipped/` marker
+byte for byte. If the tree then fails to load with `KeyError: '<parent>'`, the
+pick left a parent behind: pick that revision too. If the parent must not come,
+leave the original where it is and write a new revision with
+`new_migration.py` whose `upgrade()` is idempotent, so the database that ran the
+original can run it as well.
+
+**One change under two ids.** Every database must be able to run both files:
+
+- The revision on `main` owns the body and creates with `IF NOT EXISTS`
+  (`if_not_exists=True`, `ADD COLUMN IF NOT EXISTS`). Editing its body is safe:
+  a database that ran it does not run it again. Keep its `downgrade()`.
+- The other copy keeps its file, id and parents, and its `upgrade()` and
+  `downgrade()` become `pass`. Two copies that both drop would fail a downgrade.
+- Empty the copy in the merge commit that brings the two files together, never
+  earlier: until then it is the only thing that creates those objects on its
+  branch.
+
+`IF NOT EXISTS` accepts an object of any shape, so use it only when both bodies
+build the same thing. If they differ, add a new revision that converges them.
+
+**An instance on a side branch cannot run a plain `main` image** until `main`
+holds every revision the instance ran. The boot refuses and names the unknown
+revision (a numbered id can be reported as stranded). Deploy an image that has
+it; never stamp over it.
+
+| What fails | Cause | Fix |
+|---|---|---|
+| `DuplicateTable` or `DuplicateColumn` after merging two branches | one change under two ids | *One change under two ids* above |
+| `KeyError: '<revision>'` while Alembic loads the tree | a cherry-pick left a parent behind | *Cherry-pick a revision* above |
+| `verify_syncmap` reports `migration-reparented` | a revision on the base was re-pointed | restore its `down_revision`; fix with a new revision |
+| `test_alembic_head_order.py` fails, your revision is not on the target branch | siblings touch one object | order them (section above) |
+| the same, both revisions already deploy somewhere | siblings touch one object | make both bodies run in either order; converge what still differs with a new revision |
+| the roundtrip tests fail on `DROP ... does not exist` | two revisions drop one object | empty the copy's `downgrade()` |
+| an instance refuses to boot on an unknown revision | the image lacks a revision the database ran | deploy an image that has it |
+
 ## A database stranded by a renumbered revision
 
 Revision ids are immutable once shipped — see
