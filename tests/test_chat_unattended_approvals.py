@@ -585,29 +585,22 @@ def test_only_everything_or_the_owners_pre_approval_answers_an_unattended_card(
 
 
 @pytest.mark.parametrize(
-    "switch,human,tool,arguments,allowed",
+    "human,tool,arguments,allowed",
     [
-        (True, True, "artifact_share", {"users": ["pavel.d@x.com"], "level": "manage"}, True),
-        (True, True, "artifact_unshare", {"group_id": "g_sales"}, True),
-        (True, False, "artifact_share", {"users": ["pavel.d@x.com"]}, False),
-        (True, True, "artifact_share", {"group_id": "Everyone"}, False),
-        (False, True, "artifact_share", {"users": ["pavel.d@x.com"]}, False),
+        (True, "artifact_share", {"users": ["pavel.d@x.com"], "level": "manage"}, True),
+        (True, "artifact_unshare", {"group_id": "g_sales"}, True),
+        (False, "artifact_share", {"users": ["pavel.d@x.com"]}, False),
+        (True, "artifact_share", {"group_id": "Everyone"}, False),
     ],
     ids=[
         "a-share-in-the-persons-live-turn",
         "an-unshare-in-the-persons-live-turn",
         "a-turn-nobody-typed-asks",
         "sharing-with-everyone-asks",
-        "switch-off-asks",
     ],
 )
-def test_a_share_in_the_persons_live_turn_skips_the_card(
-    manager, approvals, levels, monkeypatch, switch, human, tool, arguments, allowed
-):
-    from app.chat import share_request
-
+def test_a_share_in_the_persons_live_turn_skips_the_card(manager, approvals, levels, human, tool, arguments, allowed):
     levels.update(human=human)
-    monkeypatch.setattr(share_request, "enabled", lambda: switch)
     frame = {"tool": f"mcp__agnes__{tool}", "arguments": {"artifact_id": "a1", **arguments}}
 
     async def _run():
