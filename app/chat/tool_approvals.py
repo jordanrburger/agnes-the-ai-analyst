@@ -166,14 +166,15 @@ def agnes_passthrough_names(source_name: str, exposed_name: str) -> tuple[str, .
     return (f"{source_name}.{exposed_name}", f"{source_name}_{exposed_name}")
 
 
-def _stdio_tool_name(rest: str) -> bool:
+def stdio_tool_name(rest: str) -> bool:
     from app.chat.outside_content import stdio_static_tool_names
 
-    return "." not in rest and rest in stdio_static_tool_names()
+    names = stdio_static_tool_names()
+    return "." not in rest and (not names or rest in names)
 
 
 def agnes_passthrough_matches(rest: str, index: Callable[[], list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
-    if _stdio_tool_name(rest):
+    if stdio_tool_name(rest):
         return {}
     return {t["tool_id"]: t for t in index() if rest in agnes_passthrough_names(t["source_name"], t["exposed_name"])}
 

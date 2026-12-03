@@ -187,7 +187,20 @@ def _sends_mail(name: str) -> bool:
     return "gmail" in name.lower() and any(name.endswith(f"_{tool}") for tool in _OUTBOUND_MAIL_TOOLS)
 
 
+def _dotted_names(tool: Any) -> list[str]:
+    prefix = "mcp__agnes__"
+    if not isinstance(tool, str) or not tool.startswith(prefix) or "." in tool:
+        return []
+    from app.chat.tool_approvals import _passthrough_index, agnes_passthrough_matches
+
+    matches = agnes_passthrough_matches(tool[len(prefix) :], _passthrough_index)
+    return [f"{prefix}{t['source_name']}.{t['exposed_name']}" for t in matches.values()]
+
+
 def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
+    dotted = _dotted_names(tool)
+    if dotted:
+        return any(is_critical(name, arguments, command) for name in dotted)
     name = bare_name(tool)
     args = arguments if isinstance(arguments, dict) else None
     if name in _CRITICAL_TOOLS or _sends_mail(name):
@@ -217,6 +230,9 @@ def _mentions_sharing(text: Any) -> bool:
 
 
 def opens_sharing(tool: Any, arguments: dict | None, command: Any = None) -> bool:
+    dotted = _dotted_names(tool)
+    if dotted:
+        return any(opens_sharing(name, arguments, command) for name in dotted)
     args = arguments if isinstance(arguments, dict) else {}
     if bare_name(tool) in _CRITICAL_TOOLS:
         return False

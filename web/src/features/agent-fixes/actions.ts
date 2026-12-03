@@ -34,16 +34,13 @@ export function matchTool(available: ToolAvailable[], tool: string): ToolAvailab
   const lower = (value: unknown) => String(value || '').toLowerCase()
   const exact = available.filter((item) => lower(item.key) === name || lower(item.label) === name)
   if (exact.length === 1) return exact[0] ?? null
+  const runName = tool.split('__').at(-1) ?? tool
   const hits = available.filter((item) => {
     const key = lower(item.key)
-    const label = lower(item.label)
-    const source = lower(item.source)
     return (
-      label === tail ||
+      lower(item.label) === tail ||
       key.slice(key.lastIndexOf(':') + 1) === tail ||
-      (server === 'agnes' &&
-        source !== '' &&
-        [`${source}_${label}`, `${source}.${label}`].includes(tail))
+      (server === 'agnes' && item.run_names.includes(runName))
     )
   })
   if (hits.length <= 1) return hits[0] ?? null

@@ -92,6 +92,15 @@ class TestNativeRunnerNames:
         assert ta.tool_approval_keys_for_frame("mcp__agnes__report_issue", "ag_1") == ["agnes:report_issue"]
         assert ta.read_only_tool_for_frame("mcp__agnes__report_issue") is None
 
+    def test_the_underscore_name_of_a_critical_tool_stays_critical(self, monkeypatch):
+        from app.chat import approval_level
+
+        mail = dict(_TOOLS[0], tool_id="t_mail", source_name="outlook", exposed_name="send_message")
+        monkeypatch.setattr(ta, "_passthrough_index", lambda: [*_TOOLS, mail])
+        assert approval_level.is_critical("mcp__agnes__outlook.send_message", {})
+        assert approval_level.is_critical("mcp__agnes__outlook_send_message", {})
+        assert not approval_level.is_critical("mcp__agnes__github_create_pr", {})
+
     def test_another_server_is_not_agnes_on_the_native_runner(self):
         # A plugin's MCP server exposing a same-named tool must not inherit
         # an approval meant for the Agnes tool.

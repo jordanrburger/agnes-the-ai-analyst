@@ -66,13 +66,15 @@ def _digest(source: dict[str, Any], tool: dict[str, Any], arguments: dict[str, A
 
 
 def _agnes_slack_posts(rest: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    from app.chat.tool_approvals import agnes_passthrough_names
+    from app.chat.tool_approvals import stdio_tool_name, agnes_passthrough_names
     from src.repositories import mcp_sources_repo, tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
 
+    if stdio_tool_name(rest):
+        return []
     return [
         (source, row)
-        for source in mcp_sources_repo().list_all()
+        for source in mcp_sources_repo().list_all(enabled_only=True)
         if is_slack_source(source)
         for row in tool_registry_repo().list_for_source(source["id"])
         if row["mode"] == PASSTHROUGH

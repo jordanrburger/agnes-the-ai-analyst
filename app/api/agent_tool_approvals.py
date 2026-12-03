@@ -72,6 +72,7 @@ class ToolApprovalAvailable(BaseModel):
     source: str
     mutating: bool
     kind: str
+    run_names: list[str] = []
 
 
 class ToolApprovalsResponse(BaseModel):
@@ -176,6 +177,7 @@ def _available(
                 "source": source_name,
                 "mutating": bool(tool.get("mutating")),
                 "kind": "passthrough",
+                "run_names": list(ta.agnes_passthrough_names(source.get("name") or "", tool.get("exposed_name") or "")),
             }
         )
     out.sort(key=lambda item: (item["source"], item["label"]))
