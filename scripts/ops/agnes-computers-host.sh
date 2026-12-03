@@ -536,12 +536,7 @@ check_marker_disk() {
 incus_is_empty() {
   python3 -c "$INCUS_PY"'
 held = query("/1.0/storage-pools") + query("/1.0/instances?all-projects=true") + query("/1.0/images?all-projects=true")
-bridge = {"ipv4.address": "10.77.0.1/24", "ipv4.nat": "true", "ipv6.address": "none"}
-for network in query("/1.0/networks?recursion=1"):
-    config = {k: v for k, v in network["config"].items() if not k.startswith("volatile.")}
-    ours = network["managed"] and (network["name"], config) == ("incusbr0", bridge)
-    if not ours and (network["managed"] or network["name"] == "incusbr0"):
-        held.append(network["name"])
+held += [n["name"] for n in query("/1.0/networks?recursion=1") if n["managed"] or n["name"] == "incusbr0"]
 root = {"type": "disk", "path": "/", "pool": "agnes"}
 nic = {"type": "nic", "network": "incusbr0", "name": "eth0"}
 for profile in query("/1.0/profiles?recursion=1"):

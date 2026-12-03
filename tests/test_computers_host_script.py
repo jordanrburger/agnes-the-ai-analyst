@@ -203,7 +203,7 @@ def test_a_recovery_that_cannot_finish_keeps_its_marker_and_the_sidecar_down(tmp
 
     assert result.returncode != 0
     assert "a profile" in result.stderr
-    assert (root / "computers" / "recovery").read_text() == "disk-uuid boot yes started\n"
+    assert (root / "computers" / "recovery").read_text() == "disk-uuid boot no started\n"
     assert (root / "app" / ".env").read_text() == "COMPOSE_PROFILES=tls\n"
     assert "docker rm -f agnes-computers-runner-1" in calls
     guarded = next(i for i, call in enumerate(calls) if '"boot.autostart": "false"' in call)
