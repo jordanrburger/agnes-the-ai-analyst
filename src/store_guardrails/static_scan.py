@@ -117,6 +117,18 @@ def _strip_template_placeholders(line: str) -> str:
             pos = i + 1
     return "".join(out)
 
+# A key starts where no letter or digit sits before it, or right after a JSON
+# escape such as `\n` (whose `n` would defeat a plain `\b`), so an underscore
+# or an escape in front never hides one. The check sits after the prefix, so
+# each rule still starts with a literal and the regex engine skips ahead fast.
+# A key character never starts a `-----` run, so a key glued to a PEM header
+# leaves the header whole.
+def key_start(prefix_width: int) -> str:
+    return rf"(?<!(?<!\\)[A-Za-z0-9][\s\S]{{{prefix_width}}})"
+
+
+KEY_CHAR = r"(?:[A-Za-z0-9_]|-(?!----))"
+
 # Each rule: (severity, category, regex, human-readable reason).
 # Severities: "high" — always a blocker; "medium" — currently treated as
 # a blocker too (we ramp severity tiers in once we have real-world false
@@ -143,23 +155,27 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
     # Hardcoded secrets / credentials. Patterns aimed at high-confidence
     # provider tokens — false positives in skills should be near zero.
     ("high", "secret_leak",
-     re.compile(r"\bsk-[a-zA-Z0-9_\-]{32,}"),
+     re.compile(r"sk-" + key_start(3) + KEY_CHAR + r"{32,}"),
      "Anthropic / OpenAI-style API key literal"),
     ("high", "secret_leak",
-     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+     re.compile(r"AKIA" + key_start(4) + r"[0-9A-Z]{16}(?![0-9A-Z])"),
      "AWS access key ID literal"),
     ("high", "secret_leak",
-     re.compile(r"\bghp_[A-Za-z0-9]{36}\b"),
+     re.compile(r"ghp_" + key_start(4) + r"[A-Za-z0-9]{36}(?![A-Za-z0-9])"),
      "GitHub personal access token literal"),
     ("high", "secret_leak",
-     re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}"),
+     re.compile(r"xox[baprs]-" + key_start(5) + KEY_CHAR + r"{10,}"),
      "Slack token literal"),
     ("medium", "secret_leak",
      # The whole block, so a mask built from these rules hides the key body too:
-     # to the footer, or without one over the base64 lines (raw `\n` escapes too).
+     # base64 lines (raw `\n` escapes too), `Name: value` header lines, and a
+     # body split over JSON values, then the footer if there is one. No lazy
+     # scan to a far footer: every part stops at the first other character.
      re.compile(
-         r"-----BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY-----"
-         r"(?:[^\"]{0,10000}?-----END (?:RSA |EC |OPENSSH |)PRIVATE KEY-----|[A-Za-z0-9+/=\\\r\n]*)"
+         r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+         r"(?:[A-Za-z0-9+/=\\\r\n]|[A-Za-z-]+: [^\\\r\n\"]*"
+         r"|\"[\s,:\[\]{}\\]*(?:\"[\w-]{0,64}\\*\"[\s:\\]*)?\")*"
+         r"(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)?"
      ),
      "embedded private key"),
 

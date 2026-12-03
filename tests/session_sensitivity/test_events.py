@@ -245,3 +245,61 @@ def test_raw_lines_are_masked(monkeypatch, tmp_path):
     monkeypatch.setattr(ev, "_uploaded_files", lambda thread_id, user_id: [path])
     _, raw = ev.session_events("t1", "u1")
     assert json.loads(raw[0])["message"]["content"] == "token <secret>"
+
+
+# Fake keys built at run time; none is a real credential.
+SK = "sk-proj-" + "Ab1" * 13 + "x"
+GHP = "ghp_" + "Zq7" * 12
+XOX = "xoxb-" + "1" * 12 + "-" + "Qw2" * 8
+JWT = "eyJ" + "a" * 20 + ".eyJ" + "b" * 30 + "." + "c" * 30
+
+
+@pytest.mark.parametrize("key", [SK, GHP, XOX, JWT, AWS])
+@pytest.mark.parametrize("before, after", [("line\\n", ""), ("col\\t", ""), ("X_", ""), ("", "_x")])
+def test_a_key_after_a_json_escape_or_an_underscore_is_masked_and_counted(key, before, after):
+    text = '{"t": "' + before + key + after + '"}'
+    event = ev._event("k", "user", text, None)
+    assert (key not in event.text, event.has_secret) == (True, True)
+    assert key not in ev.mask_secrets(text)
+    command = ev._tool_call_text("Bash", None, {"command": "echo hi\n" + key})
+    event = ev._event("k", "tool_call", command, None)
+    assert key not in event.text and event.has_secret
+
+
+def test_the_scanner_finds_an_aws_key_after_a_json_escape_or_before_an_underscore():
+    from src.store_guardrails.static_scan import secret_findings
+
+    assert secret_findings(json.dumps({"t": "a\n" + AWS})) == ["AWS access key ID literal"]
+    assert secret_findings(AWS + "_x") == ["AWS access key ID literal"]
+
+
+PEM_BODY = "MIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{SK[:17]}{PEM}",
+        f"{XOX}{PEM}",
+        f"{GHP}{SK}",
+        "-----BEGIN " + f"DSA PRIVATE KEY-----\n{PEM_BODY}\n-----END " + "DSA PRIVATE KEY-----",
+        "-----BEGIN " + f"ENCRYPTED PRIVATE KEY-----\n{PEM_BODY}\n-----END " + "ENCRYPTED PRIVATE KEY-----",
+        f"{PEM_HEAD}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B2C3D\n\n{PEM_BODY}\n{PEM_FOOT}",
+        json.dumps({"a": PEM_HEAD, "b": PEM_BODY}),
+        json.dumps([f"{PEM_HEAD}\nMIIBOg", PEM_BODY, PEM_FOOT]),
+    ],
+)
+def test_adjacent_keys_and_other_private_key_blocks_leave_no_key_text(text):
+    event = ev._event("k", "user", text, None)
+    assert event.has_secret
+    for part in ("Ab1Ab1", "Qw2Qw2", "Zq7Zq7", PEM_BODY[:12], "KUpRKfF"):
+        assert part not in event.text, event.text
+
+
+def test_masking_a_long_text_of_footerless_headers_stays_fast():
+    import time
+
+    text = ("-----BEGIN " + "PRIVATE KEY----- x\n") * 50_000 + "y" * 1_000_000
+    start = time.perf_counter()
+    ev.mask_secrets(text)
+    assert time.perf_counter() - start < 0.5

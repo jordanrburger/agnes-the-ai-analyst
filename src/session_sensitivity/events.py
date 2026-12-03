@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from src.session_telemetry.clients import STORED_CLIENTS
-from src.store_guardrails.static_scan import SECRET_PATTERNS
+from src.store_guardrails.static_scan import KEY_CHAR, SECRET_PATTERNS, key_start
 
 STORE_CLIENTS = STORED_CLIENTS
 CHAT_SURFACE_ORIGINS = {
@@ -24,17 +24,22 @@ CHAT_SURFACE_ORIGINS = {
 SUMMARY_PREFIX = "This session is being continued"
 SECRET_PLACEHOLDER = "<secret>"
 # The scanner's key shapes plus wider session ones; every match is masked and
-# counts as a secret. `\b` keeps a word such as task-management-service unmasked.
+# counts as a secret. key_start keeps a word such as task-management-service
+# unmasked; the trailing key characters take the rest of a key glued to another.
 _SECRET = re.compile(
-    "|".join(
+    "(?:"
+    + "|".join(
         [
-            r"\bsk-[A-Za-z0-9_\-]{12,}",
-            r"\beyJ[A-Za-z0-9_\-]{5,}\.eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]+",
-            r"\bghp_[A-Za-z0-9]{20,}",
-            r"\bxox[abprs]-[A-Za-z0-9\-]{10,}",
+            r"sk-" + key_start(3) + KEY_CHAR + r"{12,}",
+            r"eyJ" + key_start(3) + KEY_CHAR + r"{5,}\.eyJ" + KEY_CHAR + r"{5,}\." + KEY_CHAR + "+",
+            r"ghp_" + key_start(4) + r"[A-Za-z0-9]{20,}",
+            r"xox[abprs]-" + key_start(5) + KEY_CHAR + r"{10,}",
             *(regex.pattern for regex in SECRET_PATTERNS),
         ]
     )
+    + ")"
+    + KEY_CHAR
+    + "*"
 )
 _INJECTED = re.compile(
     r"<(system-reminder|user-prompt-submit-hook|local-command-caveat)>.*?</\1>",
