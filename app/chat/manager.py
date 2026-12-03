@@ -3948,7 +3948,8 @@ class ChatManager:
             ):
                 return False
             await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
-            write_audit(
+            await asyncio.to_thread(
+                write_audit,
                 user_email=session.user_email,
                 action="chat.session_segment_renewed",
                 details={
@@ -13503,6 +13504,12 @@ class ChatManager:
         if applied:
             await self.publish_admitted_turn_state(chat_id, row["turn_id"])
 
+    async def _renew_segment_before_dispatch(self, chat_id: str) -> None:
+        try:
+            await self.renew_conversation_segment(chat_id)
+        except Exception:
+            logger.warning("segment renewal before pending dispatch failed for %s", chat_id, exc_info=True)
+
     async def _dispatch_pending_chat(self, chat_id: str) -> None:
         repo = chat_turns_repo()
         rows = await asyncio.to_thread(repo.list_pending_turns, chat_id)
@@ -13513,10 +13520,7 @@ class ChatManager:
             with contextlib.suppress(inbound.InboundPublishFailed):
                 await inbound.publish_pending_wake(chat_id)
             return
-        try:
-            await self.renew_conversation_segment(chat_id)
-        except Exception:
-            logger.warning("segment renewal before pending dispatch failed for %s", chat_id, exc_info=True)
+        renewal_tried = False
         for row in rows:
             if self._shutting_down:
                 return
@@ -13528,6 +13532,9 @@ class ChatManager:
             try:
                 try:
                     async with asyncio.timeout(max((deadline - datetime.now(UTC)).total_seconds(), 0.0)):
+                        if not renewal_tried:
+                            renewal_tried = True
+                            await self._renew_segment_before_dispatch(chat_id)
                         async with self._get_session_lock(chat_id):
                             live = await self._ensure_live_locked(chat_id)
                 except TimeoutError as exc:
