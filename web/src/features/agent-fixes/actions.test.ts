@@ -57,13 +57,21 @@ describe('matchTool', () => {
         key: 'tool:src_a_id__search_items',
         label: 'search_items',
         source: 'Source A',
+        kind: 'passthrough',
         run_names: ['src_a.search_items', 'src_a_search_items'],
       },
-      { key: 'tool:src_b_id__search', label: 'search', source: 'src_b', run_names: [] },
+      {
+        key: 'tool:src_b_id__search',
+        label: 'search',
+        source: 'src_b',
+        kind: 'passthrough',
+        run_names: [],
+      },
       {
         key: 'tool:tracker_list',
         label: 'list__items',
         source: 'tracker',
+        kind: 'passthrough',
         run_names: ['tracker.list__items', 'tracker_list__items'],
       },
     ] as never
@@ -76,10 +84,33 @@ describe('matchTool', () => {
 
   it('refuses an underscore name two connection tools could mean', () => {
     const available = [
-      { key: 'tool:t_ab_c', label: 'c', source: 'a_b', run_names: ['a_b.c', 'a_b_c'] },
-      { key: 'tool:t_a_bc', label: 'b_c', source: 'a', run_names: ['a.b_c', 'a_b_c'] },
+      {
+        key: 'tool:t_ab_c',
+        label: 'c',
+        source: 'a_b',
+        kind: 'passthrough',
+        run_names: ['a_b.c', 'a_b_c'],
+      },
+      {
+        key: 'tool:t_a_bc',
+        label: 'b_c',
+        source: 'a',
+        kind: 'passthrough',
+        run_names: ['a.b_c', 'a_b_c'],
+      },
     ] as never
     expect(matchTool(available, 'mcp__agnes__a_b_c')).toBeNull()
+    const listed = [
+      { key: 'tool:t_ab_c', label: 'c', source: 'a_b', kind: 'passthrough', run_names: ['a_b.c'] },
+      {
+        key: 'tool:t_x',
+        label: 'a_b_c',
+        source: 'x',
+        kind: 'passthrough',
+        run_names: ['x.a_b_c', 'x_a_b_c'],
+      },
+    ] as never
+    expect(matchTool(listed, 'mcp__agnes__a_b_c')).toBeNull()
   })
 })
 

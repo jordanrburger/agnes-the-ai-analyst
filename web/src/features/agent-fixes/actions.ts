@@ -39,12 +39,10 @@ export function matchTool(available: ToolAvailable[], tool: string): ToolAvailab
   const runServer = namespaced ? segments[1]?.toLowerCase() : undefined
   const runName = namespaced ? segments.slice(2).join('__') : tool
   const hits = available.filter((item) => {
+    if (runServer === 'agnes' && item.kind === 'passthrough')
+      return item.run_names.includes(runName)
     const key = lower(item.key)
-    return (
-      lower(item.label) === tail ||
-      key.slice(key.lastIndexOf(':') + 1) === tail ||
-      (runServer === 'agnes' && item.run_names.includes(runName))
-    )
+    return lower(item.label) === tail || key.slice(key.lastIndexOf(':') + 1) === tail
   })
   if (hits.length <= 1) return hits[0] ?? null
   const fromServer = server
