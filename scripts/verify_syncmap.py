@@ -976,9 +976,20 @@ def _blocking_call_name(call: ast.Call) -> str | None:
         module = func.value.id
         if module in _BLOCKING_MODULES or (module, func.attr) in _BLOCKING_MODULE_CALLS:
             return f"{module}.{func.attr}"
+    if func.attr == "acquire" and _non_blocking_acquire(call):
+        return None
     if func.attr in _BLOCKING_ATTRS:
         return f".{func.attr}"
     return None
+
+
+def _non_blocking_acquire(call: ast.Call) -> bool:
+    flags = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "blocking")]
+    return any(isinstance(f, ast.Constant) and f.value is False for f in flags)
+
+
+def _callee_line(call: ast.Call) -> int:
+    return call.func.end_lineno or call.lineno
 
 
 def _calls_left_on_loop(node: ast.AST) -> list[ast.Call]:
@@ -991,12 +1002,19 @@ def _calls_left_on_loop(node: ast.AST) -> list[ast.Call]:
                 continue
             if isinstance(child, ast.Await) and isinstance(child.value, ast.Call):
                 awaited.add(id(child.value))
+                awaited.update(id(arg) for arg in child.value.args if _is_acquire(arg))
+            if isinstance(child, ast.AsyncWith):
+                awaited.update(id(item.context_expr) for item in child.items)
             if isinstance(child, ast.Call) and id(child) not in awaited:
                 found.append(child)
             visit(child)
 
     visit(node)
     return found
+
+
+def _is_acquire(node: ast.expr) -> bool:
+    return isinstance(node, ast.Call) and _call_name(node) == "acquire"
 
 
 def _blocking_via(
@@ -1034,13 +1052,14 @@ def check_async_blocking_on_added_lines(
                 continue
             if _first_added_line(node.lineno, node.end_lineno, added_linenos) is None:
                 continue
-            if _new_route_repo_calls(node, added_linenos):
+            if path.startswith("app/") and _new_route_repo_calls(node, added_linenos):
                 continue
             defs = {**module_defs, **_local_helpers(node)}
             memo: dict[str, str | None] = {}
             reported: set[int] = set()
             for call in _calls_left_on_loop(node):
-                if call.lineno not in added_linenos or call.lineno in reported:
+                line = _callee_line(call)
+                if line not in added_linenos or line in reported:
                     continue
                 name = _blocking_call_name(call)
                 if name is None and isinstance(call.func, ast.Name) and call.func.id in defs:
@@ -1048,11 +1067,11 @@ def check_async_blocking_on_added_lines(
                     name = f"{call.func.id}() -> {via}" if via else None
                 if name is None:
                     continue
-                reported.add(call.lineno)
+                reported.add(line)
                 findings.append(
                     Finding(
                         file=path,
-                        line=call.lineno,
+                        line=line,
                         severity=WARN,
                         rule="Added line → no blocking call on the event loop",
                         message=(
