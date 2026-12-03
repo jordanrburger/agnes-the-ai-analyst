@@ -5,7 +5,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from src.repositories.corpus_chunks_pg import CorpusChunksPgRepository
-from src.sharepoint_access.scope import ReadScope
+from src.sharepoint_access.scope import ReadScope, raise_search_work_mem
 
 TIMEOUT_MS = 10_000
 
@@ -57,7 +57,7 @@ class CorpusMentionsPgRepository:
             f"  AND NOT EXISTS (SELECT 1 FROM {any_text.text} WHERE x.file_id = rf.id) {file_sql}"
         )
         with self._engine.connect() as conn:
-            scope.tune_search_connection(conn)
+            raise_search_work_mem(conn)
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {TIMEOUT_MS}"))
             rows = (
                 conn.execute(
