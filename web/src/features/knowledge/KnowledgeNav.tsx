@@ -73,6 +73,14 @@ interface Place {
   match: (path: string, search: string) => boolean
 }
 
+const BRAIN_PAGES_PLACE: Place = {
+  id: 'brain-pages',
+  label: 'Brain pages',
+  icon: { agnes: 'artifacts' },
+  href: '/artifacts?origin=brain',
+  match: (p, s) => p === '/artifacts' && new URLSearchParams(s).get('origin') === 'brain',
+}
+
 const placeIcon = (icon: PlaceIcon) =>
   'agnes' in icon ? (
     <AgnesIcon name={icon.agnes} size={16} className="knav-ico" />
@@ -331,18 +339,7 @@ export function KnowledgeNav({
       href: '/knowledge/memory',
       match: (p) => p.startsWith('/knowledge/memory'),
     },
-    ...(bootstrap.nav?.can.brain_pages === true
-      ? [
-          {
-            id: 'brain-pages',
-            label: 'Brain pages',
-            icon: { agnes: 'artifacts' } as PlaceIcon,
-            href: '/artifacts?origin=brain',
-            match: (p: string, s: string) =>
-              p === '/artifacts' && new URLSearchParams(s).get('origin') === 'brain',
-          },
-        ]
-      : []),
+    ...(bootstrap.nav?.can.brain_pages === true ? [BRAIN_PAGES_PLACE] : []),
     {
       id: 'answers',
       label: 'Certified queries',
@@ -422,7 +419,11 @@ function BrainNav({ api, bootstrap }: { api: ApiClient; bootstrap: BrainBootstra
     }
   }
   const main = menuPages('main', bootstrap).map(place)
-  const stores = menuPages('stores', bootstrap).map(place)
+  const stores = menuPages('stores', bootstrap).flatMap((page) =>
+    page.id === 'company-memory' && bootstrap.nav?.can.brain_pages === true
+      ? [place(page), BRAIN_PAGES_PLACE]
+      : [place(page)],
+  )
   const domainsOn = menuPages('domains', bootstrap).length > 0
   const currentSubject = subjectOf(subjects, pathname)
   const here =

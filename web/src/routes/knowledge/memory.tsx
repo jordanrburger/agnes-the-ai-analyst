@@ -60,6 +60,8 @@ import { useFolded } from '../../features/knowledge/useFolded'
 import { learnedChecksOn } from '../../features/knowledge/learnedChecks'
 import { useValidatedSearch } from '../../useValidatedSearch'
 import { BrainHomePages } from '../../features/knowledge/brainHomePages'
+import { brainHomeOn } from '../../features/knowledge/brainHomeSwitch'
+import { pageOpens } from '../../routeGate'
 
 interface KnowledgeMemorySearch {
   q?: string
@@ -192,6 +194,11 @@ function KnowledgeMemoryRoute() {
           </>
         ),
       }}
+      secondaryAction={
+        brainHomeOn(bootstrap) && pageOpens(bootstrap, '/memory/items')
+          ? { label: 'Facts that reach you', href: '/memory/items' }
+          : undefined
+      }
       nav={knowledgeNav(api, bootstrap)}
       chrome="full"
       intro={

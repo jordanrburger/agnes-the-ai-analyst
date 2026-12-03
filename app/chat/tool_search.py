@@ -103,8 +103,7 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
         id="knowledge",
         sentence=(
             "For knowledge (collections, the knowledge graph and facts, personal knowledge repositories, company "
-            "decisions, Brain pages, the overview of your Brain, earlier conversations) there are dedicated tools: "
-            "find them with tool search."
+            "decisions, Brain pages, earlier conversations) there are dedicated tools: find them with tool search."
         ),
         prefixes=(
             "collection",

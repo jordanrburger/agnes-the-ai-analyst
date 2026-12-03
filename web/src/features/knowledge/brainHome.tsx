@@ -24,7 +24,13 @@ import {
 import { sessionAnalysisApi } from '../admin-session-analysis/api'
 import { brainScoreAvailable, useBrainScoreSummary } from '../brain-score/api'
 import { improvementApi } from '../improvement/api'
-import { brainMap, subPagesOf, type BrainBootstrap, type MapPart } from './brainPages'
+import {
+  brainMap,
+  subPagesOf,
+  type BrainBootstrap,
+  type BrainSubPage,
+  type MapPart,
+} from './brainPages'
 import { subjectHref, subjectsOf, useTopicShapes, type Subject } from './KnowledgeNav'
 import { useReviewItems, type ReviewItem } from './reviewItems'
 import type { TopicShape } from './topics'
@@ -44,6 +50,7 @@ interface MapCard {
   title: string
   description: string
   detail?: ReactNode
+  subPages: BrainSubPage[]
 }
 
 function domainsLine(subjects: Subject[]): string {
@@ -69,10 +76,10 @@ function mapCards(
           title: page.label,
           description: page.description,
           detail: domainsLine(subjects),
+          subPages: [],
         },
       ]
     }
-    const subs = subPagesOf(page, bootstrap).map((sub) => sub.label)
     const needsYou = page.id === 'review' && waiting > 0
     return [
       {
@@ -80,13 +87,8 @@ function mapCards(
         href: page.href,
         title: page.label,
         description: page.description,
-        detail:
-          needsYou || subs.length > 0 ? (
-            <>
-              {needsYou ? <StatusMark tone="needs-you" label="Needs you" /> : null}
-              {subs.length > 0 ? subs.join(' · ') : null}
-            </>
-          ) : undefined,
+        detail: needsYou ? <StatusMark tone="needs-you" label="Needs you" /> : undefined,
+        subPages: subPagesOf(page, bootstrap).filter((sub) => sub.href !== page.href),
       },
     ]
   })
@@ -125,6 +127,10 @@ export function BrainPartsMap({
       state="ready"
       messages={{ loading: `Loading ${label}`, empty: 'No Brain parts are on for you yet.' }}
       onRowActivate={(card) => open(card.href)}
+      rowActions={{
+        menu: (card) => card.subPages.map((sub) => ({ label: sub.label, href: sub.href })),
+        label: (card) => `Pages in ${card.title}`,
+      }}
       card={(card) => (
         <IndexCardLink
           href={card.href}
@@ -218,7 +224,7 @@ export function useBrainHomePage(
         {
           id: 'search',
           title: `Ask what ${brand} knows`,
-          meta: 'Facts, metrics, terms and your notes. Results say where each one lives.',
+          meta: 'Company memory, metrics, terms, data and documents. Results say where each one lives.',
           body: <BrainSearch brand={brand} />,
           footer: examples.length > 0 ? <SearchExamples examples={examples} /> : undefined,
         },
@@ -311,11 +317,11 @@ function useHealthTiles(api: ApiClient, bootstrap: BrainBootstrap) {
       href: '/admin/session-analysis',
     })
   const use = summary.data?.brain_use
-  if (use && use.analysed > 0)
+  if (use && use.with_definition > 0)
     tiles.push({
       label: 'Brain used and accepted',
-      value: formatPercent(use.used_and_accepted / use.analysed),
-      footnote: `of ${pluralize(use.analysed, 'analysed answer')}, last 30 days`,
+      value: formatPercent(use.used_and_accepted / use.with_definition),
+      footnote: `of ${pluralize(use.with_definition, 'conversation with a definition', 'conversations with a definition')}, last 30 days`,
     })
   const pending =
     (brainScoreAvailable(bootstrap) && score.isPending) ||

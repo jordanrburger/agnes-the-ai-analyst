@@ -66,9 +66,12 @@ class BrainOverviewScoreOut(BaseModel):
 
 class BrainOverviewTotalsOut(BaseModel):
     facts: int | None = Field(None, description="Active company memory items, for everyone.")
-    brain_pages: int | None = Field(None, description="Open Brain pages, in every Brain.")
+    brain_pages: int | None = Field(None, description="Open Brain pages, in every Brain; Brain Spaces are not counted.")
     domains: int | None = Field(None, description="Memory domains.")
-    proposals_waiting: int | None = Field(None, description="Company memory proposals waiting for a person.")
+    proposals_waiting: int | None = Field(
+        None,
+        description="Open proposals only a person can move, the human-review bucket of Improvement's loop health.",
+    )
 
 
 class BrainOverviewAdminOut(BaseModel):
@@ -76,14 +79,21 @@ class BrainOverviewAdminOut(BaseModel):
     brain_score: BrainOverviewScoreOut | None = Field(
         None, description="The headline Brain Score set's latest score and change; null while `brain_score` is off."
     )
-    conversations_analysed: int | None = Field(None, description="Conversations session analysis has analysed.")
+    conversations_analysed: int | None = Field(
+        None,
+        description="Conversations session analysis has analysed; null unless the caller may read transcripts.",
+    )
 
 
 class BrainOverviewOut(BaseModel):
     parts: list[BrainOverviewPartOut]
     waiting: BrainOverviewWaitingOut
     domains: list[BrainOverviewDomainOut]
-    admin: BrainOverviewAdminOut | None = Field(None, description="Only for admins: numbers across all people.")
+    admin: BrainOverviewAdminOut | None = Field(
+        None,
+        description="Only for an admin on a full-surface credential (a browser session or an unscoped token): "
+        "numbers across all people. Null for a stack-scoped token.",
+    )
 
 
 def brain_home_enabled() -> bool:
@@ -166,12 +176,18 @@ def _notes(user: dict, person: bool) -> int | None:
 
 
 def _brain_pages(user: dict) -> int | None:
-    from src.brain_pages.access import readable_brain_ids
+    from src.brain_pages.access import reader_for
     from src.brain_pages.sync import enabled
+    from src.repositories import brain_pages_repo
 
     if not enabled():
         return None
-    return _pg_count(lambda: len(readable_brain_ids(user)))
+
+    def read() -> int:
+        readable = reader_for(user)
+        return sum(1 for key in brain_pages_repo().open_page_keys().values() if readable(key))
+
+    return _pg_count(read)
 
 
 def _models(user: dict, conn: duckdb.DuckDBPyConnection) -> int:
@@ -335,18 +351,32 @@ def _score(user: dict) -> BrainOverviewScoreOut | None:
     )
 
 
-def _conversations_analysed() -> int | None:
+def _passes(gate: Callable[..., Any], user: dict, conn: duckdb.DuckDBPyConnection) -> bool:
+    try:
+        gate(user=user, conn=conn)
+    except HTTPException:
+        return False
+    return True
+
+
+def _conversations_analysed(user: dict, conn: duckdb.DuckDBPyConnection) -> int | None:
+    from app.auth.super_admin import require_transcript_access
     from app.instance_config import get_session_analysis_config
     from src.repositories import session_facets_repo
 
-    if get_session_analysis_config() is None:
+    if get_session_analysis_config() is None or not _passes(require_transcript_access, user, conn):
         return None
     return _pg_count(lambda: int(session_facets_repo().count_rows(None)))
 
 
-def _admin_block(user: dict) -> BrainOverviewAdminOut:
+def _proposals_waiting_on_person() -> int:
+    from src.corporate_memory.loop_health import PERSON, review_work
+
+    return int(review_work()[PERSON]["count"])
+
+
+def _admin_block(user: dict, conn: duckdb.DuckDBPyConnection) -> BrainOverviewAdminOut:
     from src.brain_pages.sync import enabled as brain_pages_enabled
-    from src.corporate_memory.curator_queue import open_memory_proposals
     from src.corporate_memory.delivery import delivery_enabled
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import brain_pages_repo, memory_domains_repo, memory_items_repo
@@ -356,18 +386,18 @@ def _admin_block(user: dict) -> BrainOverviewAdminOut:
         facts=_pg_count(lambda: len(memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation())))
         if memory_on
         else None,
-        brain_pages=_pg_count(lambda: len(brain_pages_repo().open_artifact_keys())) if brain_pages_enabled() else None,
+        brain_pages=_pg_count(lambda: len(brain_pages_repo().open_page_keys())) if brain_pages_enabled() else None,
         domains=_pg_count(lambda: len(memory_domains_repo().list(limit=10_000))),
-        proposals_waiting=_pg_count(lambda: len(open_memory_proposals(include_admin_only=True))) if memory_on else None,
+        proposals_waiting=_pg_count(_proposals_waiting_on_person) if memory_on else None,
     )
     return BrainOverviewAdminOut(
-        totals=totals, brain_score=_score(user), conversations_analysed=_conversations_analysed()
+        totals=totals, brain_score=_score(user), conversations_analysed=_conversations_analysed(user, conn)
     )
 
 
 def build_overview(user: dict, conn: duckdb.DuckDBPyConnection, *, person: bool, admin: bool) -> BrainOverviewOut:
     from app.api.knowledge_topics import visible_knowledge
-    from app.chat.user_memory import chat_user_memory_available
+    from app.chat.user_memory import user_memory_page_visible
     from app.switches import switch_value
     from src.brain_pages.learned import enabled as learned_enabled
     from src.corporate_memory.delivery import delivery_enabled
@@ -413,7 +443,7 @@ def build_overview(user: dict, conn: duckdb.DuckDBPyConnection, *, person: bool,
         )
 
     your_brain = [_page("map", "Map", "/knowledge/map")]
-    if chat_user_memory_available():
+    if user_memory_page_visible(user):
         your_brain.append(_page("my_memory", "My memory", "/settings/memory", _notes(user, person), ("note", "notes")))
     your_brain.append(
         _page("company_memory", "Company memory", "/knowledge/memory", facts, ("fact", "facts"), memory_subs)
@@ -449,7 +479,7 @@ def build_overview(user: dict, conn: duckdb.DuckDBPyConnection, *, person: bool,
         ],
         waiting=waiting,
         domains=_domains(topics),
-        admin=_admin_block(user) if admin else None,
+        admin=_admin_block(user, conn) if admin else None,
     )
 
 
@@ -460,8 +490,9 @@ def build_overview(user: dict, conn: duckdb.DuckDBPyConnection, *, person: bool,
     "Learning, Your Brain, Answers). Each page has its id, label and link, and a count with its noun where one "
     "exists (company memory facts that reach the caller, their notes, metrics, terms, models, certified queries, "
     "Brain pages). `waiting` counts what waits on the caller on Needs review, `domains` lists the domains the "
-    "caller sees with their facts and metrics, and `admin` (admins only) adds totals across all people, the "
-    "headline Brain Score while `brain_score` is on and the conversations analysed. Behind the `brain_home` "
+    "caller sees with their facts and metrics, and `admin` (admins on a full-surface credential only) adds totals "
+    "across all people, the headline Brain Score while `brain_score` is on and, for a caller who may read "
+    "transcripts, the conversations analysed. Behind the `brain_home` "
     "switch and `knowledge` (`404 brain_home_disabled` while off). A person's own sign-in, token, chat or "
     "connector.",
 )
@@ -470,7 +501,7 @@ def brain_overview(
     user: dict = Depends(require_person_or_their_agent_surface),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> BrainOverviewOut:
-    from app.auth.access import is_admin_session
+    from app.auth.access import require_admin_all_surface
     from src.company_decisions.rights import holds_person_credential
 
     if not brain_home_enabled():
@@ -479,4 +510,4 @@ def brain_overview(
             detail={"error": "brain_home_disabled", "message": "Brain home is switched off on this instance."},
         )
     person = holds_person_credential(user, getattr(request.state, "token_payload", None))
-    return build_overview(user, conn, person=person, admin=is_admin_session(user))
+    return build_overview(user, conn, person=person, admin=_passes(require_admin_all_surface, user, conn))

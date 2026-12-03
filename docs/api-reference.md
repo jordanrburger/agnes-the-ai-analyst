@@ -13010,10 +13010,15 @@ connector; an agent running with its own scope is refused.
   certified queries, Brain pages and what waits on Needs review. `waiting` is
   `{count, conflicts, decisions, questions, definitions, learned, href}`.
   `domains` are the domains the caller sees, `{name, slug, href, facts,
-  metrics}`, most topics first. `admin` is null for everyone but admins, who
-  get `{totals: {facts, brain_pages, domains, proposals_waiting},
-  brain_score, conversations_analysed}`; `brain_score` is `{set_id, title,
-  score, change}` of the headline set while `brain_score` is on, else null.
+  metrics}`, most topics first. `admin` is null for everyone but admins on a
+  full-surface credential (a stack-scoped token gets null), who get
+  `{totals: {facts, brain_pages, domains, proposals_waiting}, brain_score,
+  conversations_analysed}`: `brain_pages` counts Brain pages, not Brain
+  Spaces, `proposals_waiting` is the proposals only a person can move (the
+  same number as Improvement's loop health), and `conversations_analysed` is
+  null unless the caller may read transcripts; `brain_score` is `{set_id,
+  title, score, change}` of the headline set while `brain_score` is on, else
+  null.
   CLI `agnes brain overview`, MCP `brain_overview`.
 
 ### `/api/brain-pages` — Brain pages

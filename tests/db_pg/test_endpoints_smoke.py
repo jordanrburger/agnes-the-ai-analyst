@@ -7617,3 +7617,30 @@ class TestBrainOverviewSmoke:
         assert analyst.json()["admin"] is None and "brain_score" not in mine
         assert "brain_score" in theirs
         assert set(admin.json()["admin"]["totals"]) == {"facts", "brain_pages", "domains", "proposals_waiting"}
+
+    def test_a_stack_scoped_admin_token_gets_no_admin_block(self, seeded_app_both, monkeypatch):
+        self._on(monkeypatch)
+        c = seeded_app_both["client"]
+        stack = TestCliAuthRescopeSmoke._mint_pat("admin1", "admin@test.com", surface="stack")
+        full = TestCliAuthRescopeSmoke._mint_pat("admin1", "admin@test.com", surface="all")
+        scoped = c.get("/api/brain/overview", headers={"Authorization": f"Bearer {stack}"})
+        unscoped = c.get("/api/brain/overview", headers={"Authorization": f"Bearer {full}"})
+        assert scoped.status_code == 200, scoped.text
+        assert unscoped.status_code == 200, unscoped.text
+        assert scoped.json()["admin"] is None
+        assert unscoped.json()["admin"] is not None
+
+    def test_conversations_analysed_needs_transcript_access(self, seeded_app_both, monkeypatch, super_admin_on):
+        from src.repositories import use_pg
+
+        self._on(monkeypatch)
+        monkeypatch.setattr("app.instance_config.get_session_analysis_config", lambda: {"model": "m"})
+
+        def analysed():
+            r = seeded_app_both["client"].get("/api/brain/overview", headers=_admin_headers(seeded_app_both))
+            assert r.status_code == 200, r.text
+            return r.json()["admin"]["conversations_analysed"]
+
+        assert (analysed() is not None) == use_pg()
+        super_admin_on(["someone-else@test.com"])
+        assert analysed() is None

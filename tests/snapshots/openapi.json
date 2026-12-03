@@ -36140,7 +36140,7 @@
                 "type": "null"
               }
             ],
-            "description": "Conversations session analysis has analysed.",
+            "description": "Conversations session analysis has analysed; null unless the caller may read transcripts.",
             "title": "Conversations Analysed"
           },
           "totals": {
@@ -36199,7 +36199,7 @@
                 "type": "null"
               }
             ],
-            "description": "Only for admins: numbers across all people."
+            "description": "Only for an admin on a full-surface credential (a browser session or an unscoped token): numbers across all people. Null for a stack-scoped token."
           },
           "domains": {
             "items": {
@@ -36413,7 +36413,7 @@
                 "type": "null"
               }
             ],
-            "description": "Open Brain pages, in every Brain.",
+            "description": "Open Brain pages, in every Brain; Brain Spaces are not counted.",
             "title": "Brain Pages"
           },
           "domains": {
@@ -36449,7 +36449,7 @@
                 "type": "null"
               }
             ],
-            "description": "Company memory proposals waiting for a person.",
+            "description": "Open proposals only a person can move, the human-review bucket of Improvement's loop health.",
             "title": "Proposals Waiting"
           }
         },
@@ -268822,7 +268822,7 @@
     },
     "/api/brain/overview": {
       "get": {
-        "description": "Your Brain: what the caller's Brain holds, in the caller's reach, part by part (Conversations, Learning, Your Brain, Answers). Each page has its id, label and link, and a count with its noun where one exists (company memory facts that reach the caller, their notes, metrics, terms, models, certified queries, Brain pages). `waiting` counts what waits on the caller on Needs review, `domains` lists the domains the caller sees with their facts and metrics, and `admin` (admins only) adds totals across all people, the headline Brain Score while `brain_score` is on and the conversations analysed. Behind the `brain_home` switch and `knowledge` (`404 brain_home_disabled` while off). A person's own sign-in, token, chat or connector.",
+        "description": "Your Brain: what the caller's Brain holds, in the caller's reach, part by part (Conversations, Learning, Your Brain, Answers). Each page has its id, label and link, and a count with its noun where one exists (company memory facts that reach the caller, their notes, metrics, terms, models, certified queries, Brain pages). `waiting` counts what waits on the caller on Needs review, `domains` lists the domains the caller sees with their facts and metrics, and `admin` (admins on a full-surface credential only) adds totals across all people, the headline Brain Score while `brain_score` is on and, for a caller who may read transcripts, the conversations analysed. Behind the `brain_home` switch and `knowledge` (`404 brain_home_disabled` while off). A person's own sign-in, token, chat or connector.",
         "operationId": "brain_overview_api_brain_overview_get",
         "parameters": [
           {

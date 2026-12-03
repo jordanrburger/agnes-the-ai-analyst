@@ -12,13 +12,13 @@ requires: knowledge
 
 When an admin turns on the `brain_home` switch, Brain opens on **Your Brain**: one page that shows what your Brain holds. It has three parts:
 
-- **A search.** Ask what {{ brand }} knows; it opens All facts with your words.
+- **A search.** Ask what {{ brand }} knows; it opens All facts with your words and searches company memory, metrics, terms, data and documents. Your own notes are not searched there; find them in **My memory**.
 - **Your Brain, part by part.** Every Brain page, on a map of four parts: **Conversations**, **Learning** (What the Brain learned, Needs review), **Your Brain** (Map, My memory, Company memory, Semantic layer, the data you can query, your skills and documents) and **Answers**. A card shows one number where there is one to count, such as the facts that reach you, your notes or the metrics you may read. Data packages and skills link to the Library and the Marketplace.
 - **Waiting for you.** Up to three things on Needs review, with a link to the rest.
 
 Everything is counted only from what you may read. The Brain menu then shows a count only on **Needs review**. Admins also get **Admin › Brain**, with the Brain's health and the same map with the admin pages under each part, and Brain Score in the menu.
 
-Agents and scripts read the same overview: `agnes brain overview` (`--json` for the full answer) and the MCP tool `brain_overview`. Admins also get totals across all people, the latest Brain Score and how many conversations were analysed.
+Agents and scripts read the same overview: `agnes brain overview` (`--json` for the full answer) and the MCP tool `brain_overview`. Admins signed in or on a token that is not limited to their stack also get totals across all people and the latest Brain Score, and admins who may read transcripts also get how many conversations were analysed.
 
 ## Topics
 

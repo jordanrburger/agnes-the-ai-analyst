@@ -72,6 +72,10 @@ export interface BrainPage {
 const knowledgeOn = (b: BrainBootstrap) => b.switches?.knowledge === true
 const guard = (b: BrainBootstrap, name: string) => b.flags?.guards[name] === true
 const isAdmin = (b: BrainBootstrap) => b.user.is_admin === true
+const myMemoryOpens = (b: BrainBootstrap) =>
+  b.flags?.guards.user_memory !== false && b.flags?.access.user_memory !== false
+const readsTranscripts = (b: BrainBootstrap) =>
+  isAdmin(b) && b.flags?.requires?.transcript_access !== false
 
 export const BRAIN_PAGES: readonly BrainPage[] = [
   {
@@ -131,7 +135,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     description: 'What {brand} remembers about you. Only you see it.',
     part: 'brain',
     menu: 'stores',
-    available: (b) => b.flags?.guards.user_memory !== false,
+    available: myMemoryOpens,
     routes: ['/settings/memory'],
     subPages: [{ label: 'My notes', href: '/settings/memory' }],
   },
@@ -221,7 +225,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     description: 'Conversations on every surface: what people asked and how it went.',
     part: 'conversations',
     adminOnly: true,
-    available: isAdmin,
+    available: readsTranscripts,
     routes: [],
   },
   {
