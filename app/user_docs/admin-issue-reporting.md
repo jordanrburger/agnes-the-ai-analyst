@@ -107,14 +107,14 @@ domains whose posters should be recognised as users; with none, everyone
 posts as an external reporter. Through an Issue Connector, admins act only as
 members of their responder groups.
 The list marks an Issue Connector that is on, not paused and has an active
-service account **Feed stalled** when it has not fetched its feed for 15
-minutes (it fetches every minute), or has never fetched it 15 minutes after it
-was created.
+service account **Feed stalled** when it has not read its feed for 15 minutes
+(it reads it every minute), or has never read it 15 minutes after it was
+created.
 
 **Most reports a minute** and **Most comments a minute** in **Edit** cap what
 an Issue Connector may send; over the reports cap twice in a short time, its
 filing pauses until an admin chooses **Resume filing** on its row.
-**Resync…** has it read its events over and catch up each
+**Resync…** has it read its feed over from the start and catch up each
 report's thread.
 
 **Open a thread for each report filed here** has it open a thread for each

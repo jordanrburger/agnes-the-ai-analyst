@@ -75,7 +75,7 @@ function AdminIssueConnectorsRoute() {
   })
   const resync = useMutation({
     mutationFn: client.resync,
-    meta: { success: 'It catches up the next time it fetches events.', errorShownInline: true },
+    meta: { success: 'It catches up the next time it reads its feed.', errorShownInline: true },
     onSuccess: () => {
       setResyncing(null)
       return refresh()
@@ -201,7 +201,7 @@ function AdminIssueConnectorsRoute() {
       <ConfirmAction
         open={resyncing !== null}
         title={`Resync ${resyncing?.name ?? ''}?`}
-        body="It starts reading its events over and catches up each report’s thread. Nothing is lost."
+        body="It reads its feed over from the start and catches up each report’s thread. Nothing is lost."
         confirmLabel="Resync"
         busyLabel="Resyncing…"
         busy={resync.isPending}

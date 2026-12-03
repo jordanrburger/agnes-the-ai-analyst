@@ -200,7 +200,7 @@ who receives it:
   reports waiting for triage, and how often triage was unsure or failed
   over the last 7 days.
 - `/admin/issues/connectors`: Issue Connectors, each one with its status,
-  settings, last fetch and events not yet posted. **New Issue Connector**
+  settings, when it last read its feed and events not yet posted. **New Issue Connector**
   creates one and shows its token once; a row's menu edits its settings,
   rotates its token (earlier tokens stop working), resumes filing and
   resyncs it. Shown wherever `/admin/issues` is.

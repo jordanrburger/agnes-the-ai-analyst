@@ -24,6 +24,7 @@ export interface ResourceNameProps {
   linkProps?: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'className'> & {
     [data: `data-${string}`]: string | undefined
   }
+  /** Lines a title may wrap to before it is cut (card 2, row 1 by default). */
   titleLines?: number
   /** Lines the second line may wrap to before it is cut (row 1, card 2 by default). */
   metaLines?: number

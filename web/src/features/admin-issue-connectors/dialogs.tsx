@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { PlacedErrors } from '../../api/errorMessages'
 import { ConfirmAction, CopyValue, Note, ResultDialog, Timestamp } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
+import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import type { ConnectorChanges, ConnectorWithToken, IssueConnector, NewConnector } from './api'
 import { pausedReason } from './columns'
@@ -310,6 +311,7 @@ function NumberField({
   value,
   min,
   max,
+  help,
   onChange,
 }: {
   id: string
@@ -317,6 +319,7 @@ function NumberField({
   value: string
   min: number
   max: number
+  help: string
   onChange: (value: string) => void
 }) {
   const invalid = wholeNumber(value, min, max) === null
@@ -324,7 +327,12 @@ function NumberField({
     <Field
       id={id}
       label={label}
-      error={invalid ? `Enter a whole number from ${min} to ${max}.` : undefined}
+      help={help}
+      error={
+        invalid
+          ? `Enter a whole number from ${formatNumber(min)} to ${formatNumber(max)}.`
+          : undefined
+      }
     >
       <TextInput
         id={id}
@@ -482,6 +490,7 @@ export function EditConnectorDialog({
                     value={draft.timeout}
                     min={MIN_TIMEOUT}
                     max={MAX_TIMEOUT}
+                    help={`From ${MIN_TIMEOUT} to ${MAX_TIMEOUT}.`}
                     onChange={(value) => set('timeout', value)}
                   />
                 )}
@@ -493,6 +502,7 @@ export function EditConnectorDialog({
               value={draft.filingCap}
               min={1}
               max={MAX_CAP}
+              help={`From 1 to ${formatNumber(MAX_CAP)}; a new Issue Connector starts at 20. Over it twice within 10 minutes, its filing pauses until you choose Resume filing.`}
               onChange={(value) => set('filingCap', value)}
             />
             <NumberField
@@ -501,6 +511,7 @@ export function EditConnectorDialog({
               value={draft.commentCap}
               min={1}
               max={MAX_CAP}
+              help={`From 1 to ${formatNumber(MAX_CAP)}; a new Issue Connector starts at 120. Comments over it are refused until the minute is up.`}
               onChange={(value) => set('commentCap', value)}
             />
           </>

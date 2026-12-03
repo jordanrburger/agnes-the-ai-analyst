@@ -32,7 +32,7 @@ function connectorProblem(row: IssueConnector) {
     return { mark: <StatusMark tone="unavailable" label="Turned off" quiet />, reason: undefined }
   if (row.filing_paused_at)
     return {
-      mark: <StatusMark tone="paused" label="Filing paused" quiet />,
+      mark: <StatusMark tone="needs-you" label="Filing paused" quiet />,
       reason: `${pausedReason(row)} Resume filing from its menu.`,
     }
   if (feedStalled(row))
@@ -52,7 +52,7 @@ function settingWords(row: IssueConnector): string {
   return words.length > 0 ? words.join(' · ') : 'Files reports only'
 }
 
-function lastFetch(row: IssueConnector) {
+function lastRead(row: IssueConnector) {
   return row.last_feed_read_at ? <Timestamp value={row.last_feed_read_at} /> : 'Never'
 }
 
@@ -79,10 +79,10 @@ function NameCell({ row, shown }: { row: IssueConnector; shown: ReadonlySet<stri
       <span key="feed">
         {row.last_feed_read_at ? (
           <>
-            Last fetch <Timestamp value={row.last_feed_read_at} />
+            Feed read <Timestamp value={row.last_feed_read_at} />
           </>
         ) : (
-          'Never fetched'
+          'Feed never read'
         )}{' '}
         · {pluralize(row.unacked_events ?? 0, 'event')} not yet posted
       </span>
@@ -95,7 +95,7 @@ function NameCell({ row, shown }: { row: IssueConnector; shown: ReadonlySet<stri
       title={row.name}
       meta={<span title={allDomains || words}>{words}</span>}
       titleLines={3}
-      metaLines={3}
+      metaLines={4}
       detail={lines.length > 0 ? <span className="tw:flex tw:flex-col">{lines}</span> : undefined}
     />
   )
@@ -109,9 +109,9 @@ export const CONNECTOR_COLUMNS: Column<IssueConnector>[] = [
   },
   {
     id: 'feed',
-    header: 'Last fetch',
-    headTitle: 'When it last fetched its events',
-    cell: lastFetch,
+    header: 'Feed last read',
+    headTitle: 'When it last read its feed',
+    cell: lastRead,
     compact: 'hide',
     col: { width: '136px' },
   },
