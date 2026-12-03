@@ -1411,6 +1411,31 @@ def test_rows_whose_table_access_or_share_changed_during_the_run_are_never_sent(
     assert (line["error"]["code"], line["error"]["status"]) == (code, 409)
 
 
+def test_admin_reach_removed_during_the_run_is_read_fresh_before_the_rows_are_sent(
+    live, pub, runner, review, direct_switch, monkeypatch
+):
+    from src import refresh_auth_cache
+
+    admins = {VIEWER["id"]}
+    primed: list = []
+
+    def admin_reach(user, table_id):
+        return refresh_auth_cache.refresh_cached(("admin_reach", user["id"]), lambda: user["id"] in admins)
+
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        primed.append((refresh_auth_cache._store.get() is not None, live._can_read(VIEWER, "subs_tbl")))
+        admins.clear()
+        return plain_run(sql, **kwargs)
+
+    monkeypatch.setattr(live, "_table_access", admin_reach)
+    monkeypatch.setattr(runner, "run", run)
+    line, _meta = _open_directly(live, pub)["big"]
+    assert primed == [(True, True)] and "rows" not in line
+    assert (line["error"]["code"], line["error"]["status"]) == ("access_changed", 409)
+
+
 def test_a_hand_made_request_cannot_open_certified_inputs_the_report_does_not_offer_directly(
     live, pub, upstream, runner, review, direct_switch, monkeypatch
 ):
