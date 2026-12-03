@@ -83,6 +83,7 @@ class MirrorIds(BaseModel):
     entity: str
     child: str | None = None
     ids: list[str]
+    roots: list[str] | None = None
     next: str | None
 
 

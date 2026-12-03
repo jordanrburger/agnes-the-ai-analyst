@@ -74,17 +74,19 @@ class SourceClient:
             {
                 "entity": entity,
                 "child": child,
-                "roots": json.dumps(list(root_ids)),
+                "roots": json.dumps(list(root_ids), ensure_ascii=False),
                 "after": json.dumps(list(after)) if after else None,
                 "limit": limit,
             },
         )
 
     def rows_by_ids(self, entity: str, ids: Sequence[str]) -> dict[str, Any]:
-        return self._get("/rows", {"entity": entity, "ids": json.dumps(list(ids))})
+        return self._get("/rows", {"entity": entity, "ids": json.dumps(list(ids), ensure_ascii=False)})
 
     def eligible(self, entity: str, after: str | None, limit: int) -> dict[str, Any]:
         return self._get("/eligible", {"entity": entity, "after": after, "limit": limit})
 
     def eligible_children(self, entity: str, child: str, root_ids: Sequence[str]) -> dict[str, Any]:
-        return self._get("/eligible", {"entity": entity, "child": child, "roots": json.dumps(list(root_ids))})
+        return self._get(
+            "/eligible", {"entity": entity, "child": child, "roots": json.dumps(list(root_ids), ensure_ascii=False)}
+        )

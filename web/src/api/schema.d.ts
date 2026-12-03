@@ -46136,6 +46136,7 @@ export interface components {
             entity: string;
             ids: string[];
             next: string | null;
+            roots?: string[] | null;
             wire: number;
         };
         MirrorManifest: {

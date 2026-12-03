@@ -611,19 +611,22 @@ class InstanceMirrorPgRepository:
             )
             return {str(row.id) for row in rows}
 
-    def eligible_child_ids(self, root: Root, child: Child, root_ids: Sequence[str], *, strict: bool) -> list[str]:
+    def eligible_child_ids(
+        self, root: Root, child: Child, root_ids: Sequence[str], *, strict: bool
+    ) -> list[tuple[str, str]]:
         if len(child.key) != 1 or not root_ids:
             return []
         where = [root.keep, f"t.{quote_ident(root.key)} = any(:ids)"]
         if child.where:
             where.append(child.where)
         sql = (
-            f"select cast(c.{quote_ident(child.key[0])} as text) as id from {quote_ident(child.table)} c "
-            f"join {_joined(root.source)} on {child.join} where {' and '.join(where)}{_tagged('c', child.tagged)}"
+            f"select cast(t.{quote_ident(root.key)} as text) as root, cast(c.{quote_ident(child.key[0])} as text) as id "
+            f"from {quote_ident(child.table)} c join {_joined(root.source)} on {child.join} "
+            f"where {' and '.join(where)}{_tagged('c', child.tagged)}"
         )
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), {"ids": list(root_ids), "mirror_strict": strict})
-            return [str(row.id) for row in rows]
+            return [(str(row.root), str(row.id)) for row in rows]
 
     @_every_run
     def delete_children_except(self, root: Root, child: Child, root_ids: Sequence[str], keep: Sequence[str]) -> int:

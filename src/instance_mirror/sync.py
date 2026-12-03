@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Mapping, Sequence
@@ -24,6 +25,7 @@ CHILD_PAGE = 2000
 ELIGIBLE_PAGE = 2000
 DELETE_BATCH = 500
 BACKFILL_LIMIT = 5000
+ID_CHARS = 6000
 SYNC = "sync"
 RECONCILE = "reconcile"
 RESET = "reset"
@@ -94,6 +96,22 @@ def _repo() -> Any:
     from src.repositories import instance_mirror_repo
 
     return instance_mirror_repo()
+
+
+def _batches(values: Sequence[str], size: int, max_chars: int) -> list[list[str]]:
+    batches: list[list[str]] = []
+    current: list[str] = []
+    used = 0
+    for value in values:
+        cost = len(json.dumps(value, ensure_ascii=False)) + 2
+        if current and (len(current) >= size or used + cost > max_chars):
+            batches.append(current)
+            current, used = [], 0
+        current.append(value)
+        used += cost
+    if current:
+        batches.append(current)
+    return batches
 
 
 def _chunks(values: Sequence[str], size: int) -> list[list[str]]:
@@ -173,7 +191,7 @@ class Mirror:
 
     def refresh(self, root: Root, ids: Sequence[str]) -> int:
         stats: dict[str, Any] = {"pages": 0, "rows": 0, "written": 0, "refused": 0, "unmapped": 0, "children": {}}
-        for chunk in _chunks(list(ids), ROOT_BATCH):
+        for chunk in _batches(list(ids), ROOT_BATCH, ID_CHARS):
             if self.out_of_time():
                 break
             page = self.client.rows_by_ids(root.name, chunk)
@@ -189,7 +207,7 @@ class Mirror:
         out: dict[str, list[dict[str, Any]]] = {}
         for child in root.children:
             fetched: list[dict[str, Any]] = []
-            for chunk in _chunks(ids, ROOT_BATCH):
+            for chunk in _batches(ids, ROOT_BATCH, ID_CHARS):
                 after: list[str] | None = None
                 while True:
                     page = self.client.children(root.name, child.name, chunk, after, CHILD_PAGE)
@@ -236,11 +254,13 @@ class Mirror:
         for child in root.children:
             if not child.where or len(child.key) != 1:
                 continue
-            for chunk in _chunks(marked, ROOT_BATCH):
-                keep = {str(v) for v in self.client.eligible_children(root.name, child.name, chunk).get("ids") or []}
-                trimmed += self.repo.delete_children_except(root, child, chunk, sorted(keep))
-                if keep - self.repo.child_ids(root, child, chunk):
-                    stale.update(chunk)
+            for chunk in _batches(marked, ROOT_BATCH, ID_CHARS):
+                page = self.client.eligible_children(root.name, child.name, chunk)
+                ids = [str(v) for v in page.get("ids") or []]
+                owners = [str(v) for v in page.get("roots") or []]
+                trimmed += self.repo.delete_children_except(root, child, chunk, sorted(set(ids)))
+                present = self.repo.child_ids(root, child, chunk)
+                stale.update(owner for owner, child_id in zip(owners, ids, strict=False) if child_id not in present)
         missing = sorted(eligible - set(marked))[:BACKFILL_LIMIT] if backfill else []
         backfilled = self.refresh(root, missing) if missing else 0
         refreshed = self.refresh(root, sorted(stale)) if stale and backfill else 0

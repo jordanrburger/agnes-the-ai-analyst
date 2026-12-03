@@ -115318,6 +115318,20 @@
             ],
             "title": "Next"
           },
+          "roots": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roots"
+          },
           "wire": {
             "title": "Wire",
             "type": "integer"

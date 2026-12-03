@@ -124,5 +124,12 @@ def eligible_page(entity: str, after: str | None, limit: int) -> dict[str, Any]:
 def eligible_children_page(entity: str, child_name: str, root_ids: Sequence[str]) -> dict[str, Any]:
     spec = root(entity)
     sub = child(entity, child_name)
-    ids = _repo().eligible_child_ids(spec, sub, [str(value) for value in root_ids][:MAX_ROOT_IDS], strict=_strict())
-    return {"wire": WIRE_VERSION, "entity": spec.name, "child": sub.name, "ids": ids, "next": None}
+    pairs = _repo().eligible_child_ids(spec, sub, [str(value) for value in root_ids][:MAX_ROOT_IDS], strict=_strict())
+    return {
+        "wire": WIRE_VERSION,
+        "entity": spec.name,
+        "child": sub.name,
+        "ids": [child_id for _, child_id in pairs],
+        "roots": [root_id for root_id, _ in pairs],
+        "next": None,
+    }
