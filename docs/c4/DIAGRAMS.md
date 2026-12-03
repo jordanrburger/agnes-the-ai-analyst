@@ -1986,7 +1986,7 @@ flowchart LR
   e_apiArtifactsReader -->|"Redeems an identity-less preview grant; preview-bound data and asset tokens…"| e_apiRender
   e_apiArtifactsService -->|"Queues a preview after a live publish or head pin, and cancels previews and…"| e_apiRender
   e_apiArtifactsReader -->|"Audience, secrets and the design kit; renders a working-copy preview with the…"| e_apiArtifactsService
-  e_apiArtifactsReader -->|"Serves live data and queues a refresh [in-process]"| e_apiArtifactsLiveData
+  e_apiArtifactsReader -->|"Serves live data, queues a refresh and streams a per-reader open in one…"| e_apiArtifactsLiveData
   e_apiArtifactsReader -->|"Similar sections: Nearby at section level under the reader's list filters…"| e_apiArtifacts
   e_apiArtifactsReader -->|"Reads current curation and bounded hierarchy snapshots using reader-host…"| e_apiArtifactKnowledgeSpaces
   e_apiArtifactsReader -->|"Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session…"| e_apiPatResolver

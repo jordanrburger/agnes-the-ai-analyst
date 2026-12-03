@@ -2185,9 +2185,7 @@ def _menu_tail(
                         edit_url = manage_url + "?edit=1"
                     else:
                         edit_url = manage_url + "?" + urlencode({"edit": "1", "page": str(page["id"])})
-                    edit_label = (
-                        f"Edit with {get_instance_brand_short()}" if entry.route == "agnes" else "Edit"
-                    )
+                    edit_label = f"Edit with {get_instance_brand_short()}" if entry.route == "agnes" else "Edit"
     context_query = pages.space_context_query(space_parent) if space_parent else {}
     nearby_url = _nearby_url(ctx, page, context_query) if "nearby" not in hidden else None
     from app.artifacts import similar
@@ -2291,7 +2289,7 @@ def _serves_sheet(ctx: ReaderContext, number: Any) -> bool:
 NUMBERS_DATA_MODES = ("shared", "viewer")
 
 
-def verifiable_numbers_capability(artifact: dict, *, signed_in: bool, version: Any = None) -> bool:
+def verifiable_numbers_capability(artifact: dict, *, signed_in: bool, version: Any = None, live: Any = None) -> bool:
     from app.instance_config import get_metric_governance_enabled
 
     if not get_metric_governance_enabled() or not signed_in:
@@ -2304,7 +2302,25 @@ def verifiable_numbers_capability(artifact: dict, *, signed_in: bool, version: A
     from src.repositories import artifacts_repo
 
     row = artifacts_repo().get_version(artifact["id"], int(number))
-    return bool((row or {}).get("queries_metrics"))
+    if not (row or {}).get("queries_metrics"):
+        return False
+    return not _direct_open_offered_for(artifact, live)
+
+
+def _direct_open_offered_for(artifact: dict, live: Any = None) -> bool:
+    from src.artifacts import manifest_cache
+
+    if (artifact.get("data_mode") or "none") != "viewer" or not manifest_cache.enabled():
+        return False
+    if live is None:
+        from src.artifacts.live_data import live_data_service
+
+        live = live_data_service()
+    try:
+        return not _runs_with_own_sign_in(live.manifest(artifact))
+    except Exception:
+        log.warning("artifacts: could not tell whether %s opens directly", artifact.get("id"), exc_info=True)
+        return False
 
 
 def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
@@ -6124,7 +6140,9 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
         for entry in manifest["queries"]:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold
-    manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None)
+    manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None, live=live)
+    if not hold and direct_open_offered(ctx, live):
+        manifest["direct"] = True
     from src.artifacts import prepared_numbers
 
     prepared = None if hold or ctx.user is None else prepared_numbers.manifest_flag(ctx.artifact, ctx.claims, ctx.user)
@@ -6572,6 +6590,97 @@ def data_refresh_progress(
     if (ctx.artifact.get("data_mode") or "none") != "viewer":
         raise ArtifactError("refresh_run_unknown", 404, "no such refresh for this page")
     return _data_body(_viewer_progress_answer(request, ctx, live, run_id, after))
+
+
+def direct_open_offered(ctx: DataContext, live: Any) -> bool:
+    return ctx.user is not None and _direct_open_offered_for(ctx.artifact, live)
+
+
+def _direct_unavailable() -> ArtifactError:
+    return ArtifactError(
+        "direct_unavailable", 404, "this report does not open its numbers in one request; use a refresh instead"
+    )
+
+
+def _direct_admissible(ctx: DataContext) -> None:
+    from src.artifacts import manifest_cache
+
+    if (ctx.artifact.get("data_mode") or "none") != "viewer" or ctx.user is None or not manifest_cache.enabled():
+        raise _direct_unavailable()
+
+
+def _direct_plan(request: Request, ctx: DataContext, live: Any, body: dict) -> tuple[list[Any], int, int, str]:
+    from app.artifacts import direct_stream
+
+    generation = body.get("generation")
+    if isinstance(generation, bool) or not isinstance(generation, int) or not 0 <= generation <= 2**31:
+        raise ArtifactError("invalid_body", 400, "generation must be a whole number")
+    hold = _viewer_hold(ctx)
+    if hold:
+        from src.artifacts.code_review import hold_error
+
+        raise hold_error(hold)
+    live.refuse_view_as_passthrough(ctx.artifact, ctx.user)
+    live.require_person_session(ctx.artifact, ctx.user, request)
+    queries = live.direct_queries(ctx.artifact, body.get("queries"))
+    admission = direct_stream.admit(ctx.user_id)
+    try:
+        live.charge_direct_open(ctx.artifact, ctx.user)
+    except BaseException:
+        direct_stream.release(admission)
+        raise
+    return queries, generation, direct_stream.buffered_lines(live.viewer_query_workers()), admission
+
+
+@router.post("/p/{share_id}/data/query", dependencies=[Depends(_require_host_scope)])
+async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
+    """Run the named queries of a per-reader report for this reader and stream each result as it finishes.
+
+    Body ``{queries: [name, ...], generation}``: the queries run with their
+    published defaults, as this reader, at most the reader's live-data query
+    slots at once. The answer is ``application/x-ndjson``: one line per query
+    in the order they finish, ``{name, generation, columns, rows, row_count,
+    truncated, refreshed_at, ms}`` or ``{name, generation, error: {code,
+    status, message}}``, then ``{done: true, generation}``. Nothing is kept on
+    the server. With the ``artifact_live_direct`` switch off, or for a report
+    that is not per-reader, it answers ``404 direct_unavailable`` and the page
+    uses the refresh.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    from app.artifacts import direct_stream
+
+    entered = refresh_timing.clock()
+    await run_in_threadpool(_direct_admissible, ctx)
+    timing = refresh_timing.begin(
+        "direct",
+        user_id=ctx.user_id,
+        share_id=str(ctx.artifact.get("share_id") or ""),
+        entered=entered,
+        request=request,
+    )
+    try:
+        body = await _json_body(request)
+        queries, generation, buffered, admission = await run_in_threadpool(_direct_plan, request, ctx, live, body)
+    except Exception as exc:
+        refresh_timing.admitted(timing, entered)
+        await run_in_threadpool(
+            refresh_timing.finish, timing, status="refused", error_type=refresh_timing.error_code(exc)
+        )
+        raise
+    refresh_timing.admitted(timing, entered)
+    run = direct_stream.start(
+        live,
+        ctx,
+        request,
+        queries,
+        generation=generation,
+        timing=timing,
+        buffered=buffered,
+        admission=admission,
+        stall_s=float(max(1, int(live.limits.get("query_timeout_s", 60)))),
+    )
+    return direct_stream.response(run, request)
 
 
 def _prepared_gate(request: Request, ctx: DataContext, live: Any) -> None:

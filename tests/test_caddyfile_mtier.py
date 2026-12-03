@@ -121,7 +121,7 @@ def test_reader_host_block_denies_metrics_and_streams_through_the_api_upstreams(
 
 
 def test_live_cursors_and_viewer_refresh_runs_reach_the_one_gateway_process_on_both_proxies():
-    matcher = "@reader_gateway path /p/*/presence/* /p/*/data/refresh /p/*/data/refresh/*"
+    matcher = "@reader_gateway path /p/*/presence/* /p/*/data/refresh /p/*/data/refresh/* /p/*/data/query"
     block = _reader_block()
     pinned = block.index("reverse_proxy @reader_gateway gateway:8000 {")
     assert block.index(matcher) < pinned < block.index("reverse_proxy api1:8000 api2:8000")
