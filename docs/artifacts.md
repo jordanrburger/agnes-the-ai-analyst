@@ -2511,8 +2511,9 @@ allowlist with no author callbacks.
   no attribute is evaluated as code or HTML. Styling is `--agnes-*` custom
   properties with defaults that fall back to the document's `--ds-*`
   tokens.
-- **`<agnes-kpi>`** needs a query that returns exactly one row and a numeric
-  `value` column. A literal `target` and a `target-query`/`target-value`
+- **`<agnes-kpi>`** needs a query that returns exactly one row and a
+  `value="<column>"` attribute naming its numeric column
+  (`<agnes-kpi query="totals" value="revenue">`). A literal `target` and a `target-query`/`target-value`
   pair are mutually exclusive. Status is the relative deviation from the
   target in the bad direction (`direction="higher"` by default): below
   `at-risk` (default `0.05`) is on track, below `off-track` (default `0.10`)

@@ -46,6 +46,8 @@ DEFAULT_SEPARATORS = ",."
 _SPACES = frozenset({" ", "\u00a0", "\u202f"})
 _MINUS = ("-", "\u2212")
 _DIGITS = re.compile(r"\d")
+_UNIT_WORD = re.compile(r"\b[^\W\d_]\w*\d\w*\b")
+_MULTIPLIER = re.compile(r"[xX\u00d7]\d+")
 _NULL_TEXT = frozenset({"", "\u2014", "(empty)"})
 
 
@@ -268,9 +270,25 @@ def _ascii_digits(text: str) -> str:
     return "".join(str(unicodedata.decimal(ch)) if ch.isdecimal() else ch for ch in text)
 
 
+def _unit_words(text: str, marks: str) -> str:
+    def masker(trailing: bool):
+        def mask(match: re.Match[str]) -> str:
+            word, after = match.group(0), text[match.end() : match.end() + 2]
+            if _MULTIPLIER.fullmatch(word) or (len(after) == 2 and after[0] in marks and after[1].isdigit()):
+                return word
+            if not trailing and word[-1].isdigit():
+                return word
+            return re.sub(r"\d", "x", word)
+
+        return mask
+
+    masked = _UNIT_WORD.sub(masker(True), text)
+    return masked if _DIGITS.search(masked) else _UNIT_WORD.sub(masker(False), text)
+
+
 def reading(text: str, separators: str) -> tuple[Decimal, int, str] | None:
-    text = _ascii_digits(text)
     group, decimal = separators[0], separators[1]
+    text = _unit_words(_ascii_digits(text), group + decimal)
     first = _DIGITS.search(text)
     if first is None:
         return None
