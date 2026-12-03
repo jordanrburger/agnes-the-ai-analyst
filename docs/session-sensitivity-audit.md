@@ -254,7 +254,10 @@ still be shown, but it can no longer be re-derived.
   categories on the next rating run, without asking the provider again. The
   first run after the upgrade that adds `secrets` does this once for every
   stored rating, because the shipped actions changed; ratings stored before
-  it carry no `secrets` until the session is rated again.
+  it carry no `secrets` until the session is rated again. A `secrets` Yes an
+  HTTP provider returned before that upgrade is not acted on, but a
+  re-decision never makes that rating's decision less strict until the
+  session is rated again.
 - Changing a built-in threshold or aggregation re-decides built-in ratings
   from their stored chunk scores on the next daily retention sweep.
 - Changing a built-in question needs `builtin.questions_version` raised;

@@ -257,6 +257,7 @@ class SessionClassificationPgRepository:
                     sa.insert(_HISTORY).values(
                         source=source,
                         thread_id=thread_id,
+                        user_id=previous["user_id"] if previous["status"] == "ok" else None,
                         rated_at=previous["rated_at"],
                         provider=previous["provider"],
                         status=previous["status"],
@@ -980,16 +981,13 @@ class SessionClassificationPgRepository:
         """
         conditions = []
         if user_id is not None:
-            conditions.append(_TABLE.c.user_id == user_id)
+            conditions.append(_HISTORY.c.user_id == user_id)
         if source is not None:
             conditions.append(_HISTORY.c.source == source)
         if thread_id is not None:
             conditions.append(_HISTORY.c.thread_id == thread_id)
         if after is not None:
             conditions.append(sa.tuple_(_HISTORY.c.rated_at, _HISTORY.c.id) < sa.tuple_(*after))
-        joined = _HISTORY.outerjoin(
-            _TABLE, sa.and_(_TABLE.c.source == _HISTORY.c.source, _TABLE.c.thread_id == _HISTORY.c.thread_id)
-        )
         with self._engine.connect() as conn:
             rows = [
                 dict(row)
@@ -998,7 +996,7 @@ class SessionClassificationPgRepository:
                         _HISTORY.c.id,
                         _HISTORY.c.source,
                         _HISTORY.c.thread_id,
-                        _TABLE.c.user_id,
+                        _HISTORY.c.user_id,
                         _HISTORY.c.rated_at,
                         _HISTORY.c.provider,
                         _HISTORY.c.status,
@@ -1006,7 +1004,6 @@ class SessionClassificationPgRepository:
                         _HISTORY.c.categories,
                         _HISTORY.c.versions,
                     )
-                    .select_from(joined)
                     .where(*conditions)
                     .order_by(_HISTORY.c.rated_at.desc(), _HISTORY.c.id.desc())
                     .limit(limit + 1)

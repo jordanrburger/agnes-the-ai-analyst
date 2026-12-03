@@ -390,6 +390,7 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
                 load={client.sensitivityRatings}
                 columns={ratingColumns({ owner: true })}
                 empty="No session has been rated yet."
+                searchParam="ratings_q"
               />
             ),
           },

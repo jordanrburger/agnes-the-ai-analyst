@@ -127,3 +127,36 @@ test('the Ratings search asks the server and lists only what it returns', async 
   expect(asked).toContain('chat')
   await expect(page).toHaveURL(/ratings_q=chat/)
 })
+
+test('the admin Ratings list searches by thread id on the server', async ({ page }) => {
+  const asked: (string | null)[] = []
+  await page.route('**/api/admin/session-analysis/sensitivity?*', (route) =>
+    route.fulfill({
+      status: 200,
+      json: {
+        enabled: true,
+        can_override: true,
+        days: 30,
+        counts: {},
+        overridden: 0,
+        purged: 0,
+        unclassified: 0,
+        held: [],
+      },
+    }),
+  )
+  await page.route('**/api/admin/session-analysis/sensitivity/ratings?*', (route) => {
+    const q = new URL(route.request().url()).searchParams.get('q')
+    asked.push(q)
+    const rows = q ? ROWS.filter((row) => row.thread_id.includes(q)) : ROWS
+    return route.fulfill({ status: 200, json: { total: rows.length, offset: 0, limit: 50, rows } })
+  })
+  await page.goto('/admin/session-analysis?view=sensitivity')
+  await expect(page.getByRole('row', { name: /rated-chat/ })).toHaveCount(1)
+
+  await page.getByRole('searchbox', { name: /^Search rating/ }).fill('chat')
+
+  await expect(page.getByRole('row', { name: /rated-analyst/ })).toHaveCount(0)
+  expect(asked).toContain('chat')
+  await expect(page).toHaveURL(/ratings_q=chat/)
+})

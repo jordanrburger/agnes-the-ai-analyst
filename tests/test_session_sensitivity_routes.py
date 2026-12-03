@@ -652,3 +652,5 @@ def test_the_mcp_tool_refuses_history_filters_without_history():
         asyncio.run(mcp_mod.session_ratings(thread_id="abc", source="chat"))
     with pytest.raises(ValueError, match="history"):
         asyncio.run(mcp_mod.session_ratings(cursor="abc"))
+    with pytest.raises(ValueError, match="offset"):
+        asyncio.run(mcp_mod.session_ratings(history=True, offset=10))

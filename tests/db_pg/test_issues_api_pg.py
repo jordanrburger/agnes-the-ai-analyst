@@ -1001,7 +1001,9 @@ def test_search_narrows_mine_and_the_queue_never_widens_them(state_backend, seed
 
     c = seeded_app_both["client"]
     analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
-    own = c.post("/api/issues", json={"title": "Přehled tabulek padá", "body": "graf od Nguyễn"}, headers=analyst).json()
+    own = c.post(
+        "/api/issues", json={"title": "Přehled tabulek padá", "body": "graf od Nguyễn"}, headers=analyst
+    ).json()
     c.post("/api/issues", json={"title": "Unrelated", "body": "nothing"}, headers=analyst)
 
     def report(title: str, surface: str) -> dict:
@@ -1160,6 +1162,18 @@ def test_the_earlier_ratings_of_another_user_or_a_made_up_thread_give_the_same_4
     for thread in ("t-other", "t-made-up"):
         r = c.get("/api/me/sessions/ratings/history", params={"source": "analyst", "thread_id": thread}, headers=tok)
         assert r.status_code == 404 and r.json()["detail"]["error"] == "rating_not_found"
+
+
+def test_a_new_owner_does_not_read_earlier_ratings_made_for_the_previous_owner(
+    state_backend, seeded_app_both, monkeypatch
+):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    rate("t", "someone-else")
+    rate("t", "analyst1")
+
+    assert c.get("/api/me/sessions/ratings/history", headers=tok).json()["rows"] == []
 
 
 def test_own_ratings_search_matches_the_thread_id_on_the_server(state_backend, seeded_app_both, monkeypatch):

@@ -286,6 +286,31 @@ def test_a_providers_own_secrets_answer_is_never_stored_or_acted_on(job):
     assert (row["decision"], row["erase_due_at"]) == ("normal", None)
 
 
+def test_an_upgrade_never_releases_a_session_a_providers_secrets_answer_restricted(job):
+    _append(job.engine, "s-old", ["a", "b"], ENDED)
+    _received(job.engine, "s-old", ENDED)
+    job.run()
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update session_classification set decision = 'restrict', versions = versions - 'actions', "
+                """categories = categories || '{"secrets": {"score": 95, "decision": "yes"}}' where thread_id = 's-old'"""
+            )
+        )
+    job.run()
+    assert job.row("s-old")["decision"] == "restrict"
+
+
+def test_a_rule_made_secrets_yes_follows_the_configured_action_on_redecide(job):
+    _append(job.engine, "s-rule", [f"use {'ghp_' + 'a' * 36} please", "ok"], ENDED)
+    _received(job.engine, "s-rule", ENDED)
+    strict = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "restrict"}
+    job.run(actions=strict)
+    assert job.row("s-rule")["decision"] == "restrict"
+    job.run()
+    assert job.row("s-rule")["decision"] == "normal"
+
+
 def test_session_without_events_is_not_due(job):
     _append(job.engine, "s8", ["<system-reminder>only injected</system-reminder>"], ENDED)
     result = job.run()

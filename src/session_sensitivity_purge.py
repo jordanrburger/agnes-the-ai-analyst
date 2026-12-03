@@ -36,7 +36,15 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
     from app.instance_config import get_session_sensitivity_config
     from src.repositories import session_classification_repo
     from src.session_sensitivity.builtin import aggregate, thresholds_digest
-    from src.session_sensitivity.policy import NORMAL, decide, kept_rule_categories, missing_required, never_looser
+    from src.session_sensitivity.policy import (
+        NORMAL,
+        RULE_CATEGORIES,
+        category_entry,
+        decide,
+        missing_required,
+        never_looser,
+        stored_categories,
+    )
 
     result = {"checked": 0, "changed": 0}
     config = get_session_sensitivity_config()
@@ -65,11 +73,15 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
             )
             if rated is None or missing_required(rated, config.actions):
                 continue
-            rated = {**rated, **kept_rule_categories(row["categories"])}
+            stored, legacy = stored_categories(row["categories"])
+            builtin = {name: value for name, value in rated.items() if name not in RULE_CATEGORIES}
+            rated = {**builtin, **{name: stored[name] for name in RULE_CATEGORIES if name in stored}}
             decision = never_looser(
                 row["decision"],
                 decide(rated, config.actions),
-                running=_running(row["last_event_at"], config.quiet_minutes, now) or row["content_seen_at"] is None,
+                running=_running(row["last_event_at"], config.quiet_minutes, now)
+                or row["content_seen_at"] is None
+                or legacy,
             )
             if repo.redecide(
                 row["source"],
@@ -78,7 +90,10 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
                 was_decision=row["decision"],
                 was_rated_at=row["rated_at"],
                 erase_after=erase_after,
-                categories={name: {"score": value.score, "decision": value.decision} for name, value in rated.items()},
+                categories={
+                    **{name: category_entry(name, value) for name, value in builtin.items()},
+                    **{name: entry for name, entry in (row["categories"] or {}).items() if name in RULE_CATEGORIES},
+                },
                 versions={**versions, "thresholds": digest},
             ):
                 result["changed"] += int(decision != row["decision"])

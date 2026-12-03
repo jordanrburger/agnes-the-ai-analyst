@@ -119,3 +119,17 @@ def test_history_text_names_the_cursor_of_the_next_page():
     assert result.exit_code == 0, result.output
     assert get.call_args.kwargs["params"] == {"limit": 1, "cursor": "c1"}
     assert "pass --cursor c2 for more" in result.output
+
+
+def test_ratings_and_history_text_escape_control_characters_from_the_server():
+    row = {**_history_row(1, "t\x1b[2J\nsource: server"), "user_id": "u\x07", "provider": "p\r"}
+    pages = {"rows": [row], "next_cursor": "c\x1b]0;x\x07"}
+    for args, body in (
+        (["sessions", "ratings", "--all"], {"total": 1, "offset": 0, "limit": 50, "rows": [row]}),
+        (["sessions", "ratings", "--history", "--all"], pages),
+    ):
+        with patch("cli.client.api_get", return_value=_response(200, body)):
+            result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        assert not any(ch in result.output.replace("\n", "") for ch in "\x1b\x07\r")
+        assert result.output.count("\n") == 2 + ("--history" in args)

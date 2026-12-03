@@ -2845,11 +2845,12 @@ user_id, rated_at, provider, status, decision, categories: {name: {score, decisi
 session, never chunk details or provider extras. It needs a super admin while super admin mode is on
 (an ordinary admin gets `403`) and is audited as `session_analysis.sensitivity_rating.list_view`. CLI:
 `agnes sessions ratings --all`; no MCP tool. `GET .../sensitivity/history?source=&thread_id=&limit=&cursor=` lists
-the earlier ratings of sessions, newest rating first, as `{limit, rows, next_cursor}` with each row in the same shape plus the row `id`;
+the earlier ratings of sessions, newest rating first, as `{limit, rows, next_cursor}` with each row in the same shape plus the row `id`,
+`user_id` being the owner when rated (empty for ratings archived before this version);
 `next_cursor` (null on the last page) is the `cursor` of the next page, and a malformed one gives `400 invalid_cursor`; `thread_id` needs `source`
 (`422` otherwise). Same access as `/ratings`, audited as `session_analysis.sensitivity_rating.history_view`. CLI:
 `agnes sessions ratings --history --all` (`--csv` for a spreadsheet); no MCP tool. A person reads their own earlier
-ratings at `/api/me/sessions/ratings/history`. `POST .../sensitivity/backfill/estimate` with `{"from", "to"}`
+ratings at `/api/me/sessions/ratings/history`: the ratings made while they owned the session, never those made for an earlier owner. `POST .../sensitivity/backfill/estimate` with `{"from", "to"}`
 (both required, `from` before `to`, at most 366 days apart, otherwise `422`) returns `{sessions,
 chunks_estimate, estimated_usd, provider}`: the sessions whose conversation ended in the window that a run
 would rate, chunks from the average of stored ratings, and the cost for the built-in provider (`null` for

@@ -65,7 +65,8 @@ The Ratings view of [your activity](/me/activity?view=ratings) lists each of
 your rated sessions and chats with each category's score and its Yes or No.
 `agnes sessions ratings` lists the same in the terminal, and
 `agnes sessions ratings --history` lists the earlier ratings of your own
-sessions, newest first. You never see another person's ratings.
+sessions, newest first. You never see another person's ratings, nor the
+ratings a session had before it became yours.
 
 ## Report a wrong rating
 
@@ -77,10 +78,11 @@ with transcript access read. It carries the decision, not the scores.
 ## For super admins
 
 A super admin changes a decision with **Change decision** on the Sensitivity
-view of the Session analysis page. `agnes sessions ratings --all` lists every
-session's current rating, and `agnes sessions ratings --history --all` lists
-the earlier ratings, newest first (`--csv` for a spreadsheet). Each read is
-audited.
+view of the Session analysis page, whose Ratings list searches by thread id.
+`agnes sessions ratings --all` lists every session's current rating, and
+`agnes sessions ratings --history --all` lists the earlier ratings, newest
+first (`--csv` for a spreadsheet), each with the owner when rated; that is
+empty for ratings archived before this version. Each read is audited.
 
 ## Tips
 

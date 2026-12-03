@@ -10253,6 +10253,8 @@ def register_foundation_tools(
         """
         if not history and (source or thread_id or cursor):
             raise ValueError("source, thread_id and cursor need history=True")
+        if history and offset:
+            raise ValueError("history pages with cursor, not offset")
         params = {
             "limit": limit,
             **{k: v for k, v in (("source", source), ("thread_id", thread_id), ("cursor", cursor)) if v},

@@ -127,18 +127,28 @@ def rule_categories(events: Sequence[SessionEvent], actions: Mapping[str, str]) 
     return {SECRETS: CategoryResult(score=0.0, decision="no")}
 
 
-def kept_rule_categories(stored: object) -> dict[str, CategoryResult]:
-    if not isinstance(stored, Mapping):
-        return {}
-    kept: dict[str, CategoryResult] = {}
-    for name in RULE_CATEGORIES:
-        entry = stored.get(name)
-        if isinstance(entry, Mapping) and entry.get("decision") in ("yes", "no"):
-            score = entry.get("score")
-            kept[name] = CategoryResult(
-                score=float(score) if isinstance(score, (int, float)) else 0.0, decision=entry["decision"]
-            )
-    return kept
+def category_entry(name: str, value: CategoryResult) -> dict[str, object]:
+    entry: dict[str, object] = {"score": value.score, "decision": value.decision}
+    return {**entry, "by": "rule"} if name in RULE_CATEGORIES else entry
+
+
+def stored_categories(raw: object) -> tuple[dict[str, CategoryResult], bool]:
+    """Stored categories, and whether a rule category answered yes without the rule's mark (a provider's answer)."""
+    parsed: dict[str, CategoryResult] = {}
+    legacy = False
+    if not isinstance(raw, Mapping):
+        return parsed, legacy
+    for name, entry in raw.items():
+        if not isinstance(entry, Mapping) or entry.get("decision") not in ("yes", "no"):
+            continue
+        if name in RULE_CATEGORIES and entry.get("by") != "rule":
+            legacy = legacy or entry["decision"] == "yes"
+            continue
+        score = entry.get("score")
+        parsed[name] = CategoryResult(
+            score=float(score) if isinstance(score, (int, float)) else 0.0, decision=entry["decision"]
+        )
+    return parsed, legacy
 
 
 def never_looser(previous: str | None, new: str, *, running: bool) -> str:

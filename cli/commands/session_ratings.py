@@ -8,6 +8,7 @@ from enum import StrEnum
 import typer
 
 from cli import client
+from cli.lib.terminal_text import terminal_plain
 
 sessions_app = typer.Typer(help="Your sessions: how sensitive each one was rated.", no_args_is_help=True)
 
@@ -36,6 +37,10 @@ def _fail(resp, context: str) -> None:
     else:
         typer.echo(f"[err] {context}: server returned {resp.status_code}: {detail}", err=True)
     raise typer.Exit(1)
+
+
+def _one_line(text: str) -> str:
+    return terminal_plain(text).replace("\t", "\\u0009").replace("\n", "\\u000a")
 
 
 def _scores(categories: dict) -> str:
@@ -146,12 +151,14 @@ def ratings(
         owner = f" {row.get('user_id')}" if all_sessions else ""
         prefix = f"{row.get('id')}  " if history else ""
         typer.echo(
-            f"{prefix}{row.get('rated_at') or '-'}  {row.get('source')}/{row.get('thread_id')}{owner}  {row.get('decision')}  "
-            f"{row.get('provider') or '-'}  {_scores(row.get('categories') or {})}"
+            _one_line(
+                f"{prefix}{row.get('rated_at') or '-'}  {row.get('source')}/{row.get('thread_id')}{owner}  "
+                f"{row.get('decision')}  {row.get('provider') or '-'}  {_scores(row.get('categories') or {})}"
+            )
         )
     shown = body.get("offset", 0) + len(rows)
     if history and body.get("next_cursor"):
-        typer.echo(f"More rows; pass --cursor {body['next_cursor']} for more.")
+        typer.echo(_one_line(f"More rows; pass --cursor {body['next_cursor']} for more."))
     elif shown < body.get("total", 0):
         typer.echo(f"{shown} of {body.get('total')} shown; pass --offset {shown} for more.")
     typer.echo("source: server")

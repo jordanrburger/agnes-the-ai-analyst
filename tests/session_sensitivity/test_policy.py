@@ -12,6 +12,7 @@ from src.session_sensitivity.policy import (
     missing_required,
     never_looser,
     rule_categories,
+    stored_categories,
 )
 
 ACTIONS = {"personal": ERASE, "pii_high": ERASE, "mnpi": RESTRICT}
@@ -73,3 +74,14 @@ def test_a_provider_answer_without_secrets_is_not_missing_a_category():
     full = {"mnpi": _no(), "personal": _no(), "pii_high": _no()}
     assert missing_required(full, {**ACTIONS, "secrets": RECORD}) is False
     assert rule_categories(_events(True), {**ACTIONS, "secrets": OFF}) == {}
+
+
+def test_stored_categories_set_an_unmarked_secrets_answer_aside():
+    raw = {"mnpi": {"score": 1.0, "decision": "no"}, "secrets": {"score": 95, "decision": "yes"}}
+    assert stored_categories(raw) == ({"mnpi": _no()}, True)
+    assert stored_categories({**raw, "secrets": {"score": 0, "decision": "no"}}) == ({"mnpi": _no()}, False)
+
+
+def test_stored_categories_keep_a_rule_made_secrets_entry():
+    raw = {"mnpi": {"score": 1.0, "decision": "no"}, "secrets": {"score": 100.0, "decision": "yes", "by": "rule"}}
+    assert stored_categories(raw) == ({"mnpi": _no(), "secrets": _yes(100.0)}, False)
