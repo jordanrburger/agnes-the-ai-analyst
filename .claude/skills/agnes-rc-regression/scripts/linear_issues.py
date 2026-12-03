@@ -90,6 +90,8 @@ def keys_of(finding: dict) -> list[str]:
     if key is not None:
         if not isinstance(key, str) or not key.strip():
             raise SystemExit(f"{finding['id']}: key must be a finding key of result.json")
+        if SUITE_PREFIX in key:
+            raise SystemExit(f"{finding['id']}: key is the key of result.json, without {SUITE_PREFIX}; put node ids in tests")
         return [key.strip()]
     tests = finding.get("tests")
     if tests is None:
@@ -112,9 +114,9 @@ def fingerprints_of(finding: dict) -> list[str]:
 
 def domain_of(finding: dict) -> str:
     label = finding.get("domain")
-    if label:
+    if label is not None:
         known = domains.load_domains().labels
-        if label not in known:
+        if not isinstance(label, str) or label not in known:
             raise SystemExit(f"{finding['id']}: domain {shown(label)} is not one of {sorted(known)}")
         return label
     keys = keys_of(finding)
@@ -591,6 +593,26 @@ def open_matches(team: str, fp: str) -> list[str]:
     return [issue.identifier for issue in reporter.issues_marked_with(data["issues"]["nodes"], fp) if not issue.closed]
 
 
+TARGET_QUERY = "query($id: String!) { issue(id: $id) { archivedAt state { type } } }"
+
+
+def is_open(issue: str) -> bool:
+    answer = json.loads(linear("api", TARGET_QUERY, "--variables-json", json.dumps({"id": issue})))
+    node = (answer.get("data") or {}).get("issue")
+    if answer.get("errors") or not node:
+        raise RuntimeError(f"linear api gave no issue {issue}")
+    return not node["archivedAt"] and node["state"]["type"] not in reporter.CLOSED_STATE_TYPES
+
+
+def refuse_closed_targets(rows: list[dict]) -> None:
+    targets = {row["target"]: row["finding"] for row in rows if row["action"] == "comment"}
+    closed = [f"{finding} is mapped to {issue}" for issue, finding in targets.items() if not is_open(issue)]
+    if closed:
+        raise SystemExit(
+            f"{closed}: the issue is closed; map it as related (or incomplete-fix with its match_state), then re-run --apply"
+        )
+
+
 def refuse_duplicates(team: str, rows: list[dict]) -> None:
     owners: dict[str, dict[str, str]] = {}
     creating: dict[str, set[str]] = {}
@@ -613,8 +635,13 @@ def refuse_duplicates(team: str, rows: list[dict]) -> None:
                 f"{sorted(creating[fp])} already open as {issue}: map each as a duplicate in linear_map.jsonl"
                 for issue in found
             ]
-        else:
-            for target in sorted(set(members.values()) - set(found)):
+        elif found and set(members.values()) - set(found):
+            problems.append(
+                f"{sorted(members)} mapped to {sorted(set(members.values()))} but already open as {sorted(found)}: "
+                "correct linear_map.jsonl"
+            )
+        elif not found:
+            for target in sorted(set(members.values())):
                 print(
                     f"{sorted(members)}: add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {target}",
                     file=sys.stderr,
@@ -698,6 +725,7 @@ def apply(args, rows: list[dict]) -> None:
         attach(out, pending["issue"], str(archive))
         record(ledger, pending, pending["issue"], confirmed=True, attach_pending=False)
         print(f"{pending['finding']}: attachment completed on {pending['issue']}")
+    refuse_closed_targets(rows)
     refuse_duplicates(meta["team"], rows)
     for row in rows:
         if row["action"] == "create":
