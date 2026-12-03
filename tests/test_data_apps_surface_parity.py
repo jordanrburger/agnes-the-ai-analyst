@@ -61,6 +61,11 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "action_call": ("POST /api/data-apps/{slug}/actions/{action}/call", "app actions call", "data_app_action_call"),
     "ui_command": ("POST /api/data-apps/{slug}/ui-commands", "app ui run", "data_app_ui_command"),
     "action_read": ("POST /api/data-apps/{slug}/actions/{action}/call", "app actions call", "data_app_action_read"),
+    "progress": (
+        "GET /api/data-apps/{slug}/progress/{report}",
+        "exempt: Home's close card reads it; in a terminal agnes app actions call runs the declared progress action",
+        "exempt: Home's close card reads it; agents call the declared progress action with data_app_action_read",
+    ),
     "ui_step": ("POST /api/data-apps/{slug}/ui-commands", "app ui run", "data_app_ui_step"),
     "ui_commands_poll": (
         "GET /api/data-apps/{slug}/ui-commands",
@@ -225,6 +230,7 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "action_call": ("", "exempt: actions are called by agents, people use the app itself"),
     "ui_command": ("", "exempt: UI commands are sent by agents, the person watches them run in the viewer"),
     "action_read": ("", "exempt: an agent's read-only action call, the person sees nothing change"),
+    "progress": ("web/src/features/dashboard/useAppProgress.ts", "app-progress"),
     "ui_step": ("", "exempt: UI steps are sent by agents, the person watches them run in the viewer"),
     "ui_commands_poll": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),
     "ui_command_result": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),

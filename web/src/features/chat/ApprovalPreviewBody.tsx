@@ -7,24 +7,48 @@ import { TEXT_LINK } from '../../patterns/textLink'
 const MUTED = 'tw:m-0 tw:text-sm tw:text-muted-foreground'
 
 export const previewHasSummary = (preview: ApprovalPreview) =>
+  (preview.factsOpen === true && preview.facts.length > 0) ||
   preview.notes.length > 0 ||
   Boolean(preview.listing) ||
   Boolean(preview.queriesNote) ||
   Boolean(preview.link)
 
 export const previewHasDetails = (preview: ApprovalPreview) =>
-  preview.facts.length > 0 ||
+  (preview.factsOpen !== true && preview.facts.length > 0) ||
   Boolean(preview.card) ||
   Boolean(preview.markdownExport) ||
   preview.queries.length > 0
 
+// Short values sit two to a row, label over value; a sentence (a reason) gets the full width.
+const WIDE_VALUE = 32
+
+const AppFacts = ({ facts }: { facts: ApprovalPreview['facts'] }) => {
+  const short = facts.filter((fact) => String(fact.value).length <= WIDE_VALUE)
+  const wide = facts.filter((fact) => String(fact.value).length > WIDE_VALUE)
+  return (
+    <div className="approval-facts">
+      {short.length > 0 && <FactList label="What changes" layout="grid" facts={short} />}
+      {wide.length > 0 && (
+        <div className="approval-facts__wide">
+          <FactList label="More of what changes" layout="grid" facts={wide} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export const ApprovalPreviewSummary = ({ preview }: { preview: ApprovalPreview }) => (
   <div className="tw:flex tw:flex-col tw:gap-2">
-    {preview.notes.map((note, index) => (
-      <p key={index} className={MUTED}>
-        {note}
-      </p>
-    ))}
+    {preview.factsOpen && preview.facts.length > 0 && <AppFacts facts={preview.facts} />}
+    {preview.factsOpen && preview.notes.length > 0 ? (
+      <p className="approval-note">{preview.notes.join(' ')}</p>
+    ) : (
+      preview.notes.map((note, index) => (
+        <p key={index} className={MUTED}>
+          {note}
+        </p>
+      ))
+    )}
     {preview.listing && <p className={MUTED}>{preview.listing}</p>}
     {preview.queriesNote && <p className={MUTED}>{preview.queriesNote}</p>}
     {preview.link && (
@@ -37,7 +61,9 @@ export const ApprovalPreviewSummary = ({ preview }: { preview: ApprovalPreview }
 
 export const ApprovalPreviewDetails = ({ preview }: { preview: ApprovalPreview }) => (
   <div className="tw:flex tw:flex-col tw:gap-2">
-    {preview.facts.length > 0 && <FactList label="Details" facts={preview.facts} />}
+    {!preview.factsOpen && preview.facts.length > 0 && (
+      <FactList label="Details" facts={preview.facts} />
+    )}
     {preview.card && <ApprovalPreviewCard card={preview.card} />}
     {preview.markdownExport && (
       <div className="tw:flex tw:flex-col tw:gap-1">

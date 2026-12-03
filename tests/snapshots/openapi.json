@@ -13668,6 +13668,152 @@
         "title": "AppMenuSectionSave",
         "type": "object"
       },
+      "AppProgressCountsOut": {
+        "properties": {
+          "blocked": {
+            "title": "Blocked",
+            "type": "integer"
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "done",
+          "ready",
+          "open",
+          "blocked"
+        ],
+        "title": "AppProgressCountsOut",
+        "type": "object"
+      },
+      "AppProgressItemOut": {
+        "description": "One item the report counts (a company), its state and who owns it in the app.",
+        "properties": {
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppProgressOwnerOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "state"
+        ],
+        "title": "AppProgressItemOut",
+        "type": "object"
+      },
+      "AppProgressOut": {
+        "description": "How far along a report is for a month, as the app itself reports it (its declared progress action).",
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AppProgressCountsOut"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AppProgressItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "object"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "report": {
+            "title": "Report",
+            "type": "string"
+          },
+          "to_decide": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Decide"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "report",
+          "period",
+          "total",
+          "unit",
+          "counts",
+          "labels"
+        ],
+        "title": "AppProgressOut",
+        "type": "object"
+      },
+      "AppProgressOwnerOut": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "AppProgressOwnerOut",
+        "type": "object"
+      },
       "AppliedPurchaseFilters": {
         "properties": {
           "agent_id": {
@@ -82879,8 +83025,46 @@
         "title": "FinanceSharingBody",
         "type": "object"
       },
+      "FlagAction": {
+        "properties": {
+          "label": {
+            "description": "The one thing to do, starting with a verb, such as `Open entries` or `Review the correction`.",
+            "maxLength": 40,
+            "title": "Label",
+            "type": "string"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A page on this instance where it is done. Without it the action opens `link`.",
+            "title": "Link"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "FlagAction",
+        "type": "object"
+      },
       "FlagAgent": {
         "properties": {
+          "avatar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlagAgentLook"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -82897,8 +83081,139 @@
         "title": "FlagAgent",
         "type": "object"
       },
+      "FlagAgentLook": {
+        "properties": {
+          "accessory": {
+            "title": "Accessory",
+            "type": "string"
+          },
+          "colour": {
+            "title": "Colour",
+            "type": "string"
+          },
+          "shape": {
+            "title": "Shape",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "colour",
+          "accessory",
+          "shape",
+          "source"
+        ],
+        "title": "FlagAgentLook",
+        "type": "object"
+      },
+      "FlagAmount": {
+        "properties": {
+          "currency": {
+            "description": "ISO 4217 code, such as `CZK`.",
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Currency",
+            "type": "string"
+          },
+          "document": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The document this amount belongs to.",
+            "title": "Document"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "description": "Signed: positive for incoming, negative for outgoing. Never a sum of both.",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "currency"
+        ],
+        "title": "FlagAmount",
+        "type": "object"
+      },
+      "FlagBackAgain": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "by": {
+            "$ref": "#/components/schemas/FlagPerson"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "by"
+        ],
+        "title": "FlagBackAgain",
+        "type": "object"
+      },
       "FlagBody": {
         "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlagAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The one thing the person should do about it."
+          },
+          "amounts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FlagAmount"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The amounts it concerns, one per document.",
+            "title": "Amounts"
+          },
+          "blocks_close": {
+            "default": false,
+            "description": "The period can't be closed while this is open. A person can't dismiss such a flag: it has to be fixed.",
+            "title": "Blocks Close",
+            "type": "boolean"
+          },
           "body": {
             "anyOf": [
               {
@@ -82911,6 +83226,19 @@
             ],
             "title": "Body"
           },
+          "check": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The check that found it, such as `Bank`.",
+            "title": "Check"
+          },
           "document_number": {
             "anyOf": [
               {
@@ -82921,7 +83249,50 @@
                 "type": "null"
               }
             ],
+            "description": "One document. With `documents`, it comes first.",
             "title": "Document Number"
+          },
+          "documents": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The accounting documents it concerns, the most important first.",
+            "title": "Documents"
+          },
+          "entity": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The company it concerns, as the app identifies it, such as an entity code.",
+            "title": "Entity"
+          },
+          "entity_label": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The company's name as people know it, shown on the flag, such as `Acme CZ`.",
+            "title": "Entity Label"
           },
           "key": {
             "description": "Your own stable id for what you flag, such as `bank:2026-10:item-4411`. Raising the same key again updates the flag, or reopens it after it was resolved.",
@@ -82965,6 +83336,18 @@
             "description": "A page in Agnes, as a path or an Agnes URL.",
             "title": "Link"
           },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The month it belongs to, as `YYYY-MM`.",
+            "title": "Period"
+          },
           "report": {
             "anyOf": [
               {
@@ -82977,6 +83360,19 @@
             ],
             "description": "The report it concerns, such as `balance_sheet`.",
             "title": "Report"
+          },
+          "report_label": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report's name as people read it, such as `Balance sheet`.",
+            "title": "Report Label"
           },
           "title": {
             "description": "What is wrong or what to do, in one line.",
@@ -83020,8 +83416,41 @@
       },
       "FlagChangeOut": {
         "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlagAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "agent": {
             "$ref": "#/components/schemas/FlagAgent"
+          },
+          "amounts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FlagAmount"
+            },
+            "title": "Amounts",
+            "type": "array"
+          },
+          "back_again": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlagBackAgain"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "blocks_close": {
+            "default": false,
+            "title": "Blocks Close",
+            "type": "boolean"
           },
           "body": {
             "anyOf": [
@@ -83033,6 +83462,17 @@
               }
             ],
             "title": "Body"
+          },
+          "check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check"
           },
           "created_at": {
             "format": "date-time",
@@ -83050,6 +83490,11 @@
             ],
             "title": "Delivered To"
           },
+          "dismissed_by_you": {
+            "default": false,
+            "title": "Dismissed By You",
+            "type": "boolean"
+          },
           "document_number": {
             "anyOf": [
               {
@@ -83060,6 +83505,36 @@
               }
             ],
             "title": "Document Number"
+          },
+          "documents": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
+          "entity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity"
+          },
+          "entity_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Label"
           },
           "id": {
             "title": "Id",
@@ -83101,11 +83576,24 @@
               "updated",
               "reopened",
               "unchanged",
+              "kept_dismissed",
               "resolved",
-              "already_resolved"
+              "already_resolved",
+              "dismissed"
             ],
             "title": "Outcome",
             "type": "string"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
           },
           "report": {
             "anyOf": [
@@ -83117,6 +83605,17 @@
               }
             ],
             "title": "Report"
+          },
+          "report_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Label"
           },
           "resolution": {
             "anyOf": [
@@ -83140,6 +83639,16 @@
               }
             ],
             "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlagResolvedBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "run_id": {
             "anyOf": [
@@ -83199,6 +83708,22 @@
         "title": "FlagChangeOut",
         "type": "object"
       },
+      "FlagDismissBody": {
+        "properties": {
+          "reason": {
+            "description": "Why it can be set aside, in one line, such as `Fixed at the source` or `Not a problem`.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "FlagDismissBody",
+        "type": "object"
+      },
       "FlagListOut": {
         "properties": {
           "data": {
@@ -83222,8 +83747,41 @@
       },
       "FlagOut": {
         "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlagAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "agent": {
             "$ref": "#/components/schemas/FlagAgent"
+          },
+          "amounts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FlagAmount"
+            },
+            "title": "Amounts",
+            "type": "array"
+          },
+          "back_again": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlagBackAgain"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "blocks_close": {
+            "default": false,
+            "title": "Blocks Close",
+            "type": "boolean"
           },
           "body": {
             "anyOf": [
@@ -83236,10 +83794,26 @@
             ],
             "title": "Body"
           },
+          "check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "dismissed_by_you": {
+            "default": false,
+            "title": "Dismissed By You",
+            "type": "boolean"
           },
           "document_number": {
             "anyOf": [
@@ -83251,6 +83825,36 @@
               }
             ],
             "title": "Document Number"
+          },
+          "documents": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
+          "entity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity"
+          },
+          "entity_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Label"
           },
           "id": {
             "title": "Id",
@@ -83286,6 +83890,17 @@
             ],
             "title": "Link"
           },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
           "report": {
             "anyOf": [
               {
@@ -83296,6 +83911,17 @@
               }
             ],
             "title": "Report"
+          },
+          "report_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Label"
           },
           "resolution": {
             "anyOf": [
@@ -83319,6 +83945,16 @@
               }
             ],
             "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlagResolvedBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "run_id": {
             "anyOf": [
@@ -83375,6 +84011,34 @@
           "updated_at"
         ],
         "title": "FlagOut",
+        "type": "object"
+      },
+      "FlagPerson": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "FlagPerson",
         "type": "object"
       },
       "FlagRecipient": {
@@ -83444,6 +84108,45 @@
           }
         },
         "title": "FlagResolveBody",
+        "type": "object"
+      },
+      "FlagResolvedBy": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "type": {
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "FlagResolvedBy",
         "type": "object"
       },
       "FleaEditLintFinding": {
@@ -278869,6 +279572,91 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/progress/{report}": {
+      "get": {
+        "description": "How far along ``report`` (for example ``close``) is for ``period``, from the app's own data.\n\nThe app declares which read action answers this in ``progress`` in ``agnes-config/views.json``;\nit runs as the person asking, so they only see what they may see in the app.",
+        "operationId": "read_data_app_progress_api_data_apps__slug__progress__report__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "report",
+            "required": true,
+            "schema": {
+              "title": "Report",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The month as YYYY-MM.",
+            "in": "query",
+            "name": "period",
+            "required": true,
+            "schema": {
+              "description": "The month as YYYY-MM.",
+              "title": "Period",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppProgressOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Data App Progress",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/query-cost": {
       "get": {
         "description": "Queries a hosted data app sent, the data they scanned and billed, how long they ran and who ran them.\n\nOwner, collaborator or Admin only. Counts only queries stamped with the app's slug. Only BigQuery\nreports billed bytes.",
@@ -319882,7 +320670,7 @@
         ]
       },
       "post": {
-        "description": "Raise an Agent flag from inside a running agent's conversation or run: a finding (something wrong) or an action (something a person should do) for the agent's owner (the default), a person in a group the agent is shared with (`to_email`), or such a group (`to_group`); anyone else gets `403 flag_recipient_not_allowed`. It shows in the recipient's Inbox and under Needs you on Home until the agent resolves it, and links to the run that raised it. `link` must point into Agnes (`422 link_not_agnes`). The same `key` from the same agent updates the flag in place, or reopens it when it was resolved; an identical repeat changes nothing (`outcome: unchanged`) but restores a missing Inbox item. A key another person's run raised is refused with `409 flag_key_in_use` unless you own the agent. The agent and the run come from the session, never from the body; a session without an agent gets `409 flag_requires_agent_session`.",
+        "description": "Raise an Agent flag from inside a running agent's conversation or run: a finding (something wrong) or an action (something a person should do) for the agent's owner (the default), a person in a group the agent is shared with (`to_email`), or such a group (`to_group`); anyone else gets `403 flag_recipient_not_allowed`. It shows in the recipient's Inbox and under Needs you on Home until the agent resolves it, and links to the run that raised it. `link` must point into Agnes (`422 link_not_agnes`). The same `key` from the same agent updates the flag in place, or reopens it when it was resolved; an identical repeat changes nothing (`outcome: unchanged`) but restores a missing Inbox item, and an identical repeat of a flag a person dismissed stays dismissed (`outcome: kept_dismissed`; `resolution` holds their reason) until what you report changes. A key another person's run raised is refused with `409 flag_key_in_use` unless you own the agent. The agent and the run come from the session, never from the body; a session without an agent gets `409 flag_requires_agent_session`.",
         "operationId": "raise_agent_flag_api_v1_agent_flags_post",
         "parameters": [
           {
@@ -320011,6 +320799,81 @@
         ]
       }
     },
+    "/api/v1/agent-flags/{flag_id}/dismiss": {
+      "post": {
+        "description": "Set aside an Agent flag that reached you, directly or through a group, with a one-line `reason`. It leaves Needs you for everyone it reached, the agent sees your reason, and it stays dismissed while the agent keeps raising the same thing; if what the agent reports changes, it comes back with `back_again`. A flag that blocks the close can't be dismissed (`409 flag_blocks_close`): fix what blocks instead. Only a person can dismiss; an agent session gets `403 flags_require_person`. A flag that isn't open gets `409 flag_not_open`; one you can't see, `404 flag_not_found`.",
+        "operationId": "dismiss_agent_flag_api_v1_agent_flags__flag_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flag_id",
+            "required": true,
+            "schema": {
+              "title": "Flag Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlagDismissBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Agent Flag",
+        "tags": [
+          "agent-flags"
+        ]
+      }
+    },
     "/api/v1/agent-flags/{flag_id}/resolve": {
       "post": {
         "description": "Resolve an Agent flag the same agent raised, by its id or its `key`, when what it flagged is gone. It leaves Needs you for everyone it reached, and `resolution` says what changed. Only a run or conversation of the agent that raised it can resolve it, and only for the person it was raised for or the agent's owner; anything else gets `404 flag_not_found`. Resolving twice is harmless (`outcome: already_resolved`); raising the same key again reopens it.",
@@ -320081,6 +320944,71 @@
           }
         },
         "summary": "Resolve Agent Flag",
+        "tags": [
+          "agent-flags"
+        ]
+      }
+    },
+    "/api/v1/agent-flags/{flag_id}/undo-dismiss": {
+      "post": {
+        "description": "Take back your own dismissal of an Agent flag: it is open again in Needs you for everyone it reached. Only the person who dismissed it can; anything else gets `409 flag_not_dismissed_by_you`, and an agent session `403 flags_require_person`.",
+        "operationId": "undo_dismiss_agent_flag_api_v1_agent_flags__flag_id__undo_dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flag_id",
+            "required": true,
+            "schema": {
+              "title": "Flag Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Dismiss Agent Flag",
         "tags": [
           "agent-flags"
         ]
