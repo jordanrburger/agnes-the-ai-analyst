@@ -381,14 +381,31 @@ def _prune_plan(connection: dict[str, Any]) -> tuple[ExcludedSelection, set[str]
     return selection, feeding, skipped
 
 
+def _mark_pruned(connection_ids: Iterable[str], file_ids: Sequence[str]) -> None:
+    from connectors.sharepoint.state_store import merge_docs
+
+    if not file_ids:
+        return
+    entry = {"status": EXCLUDED_STATUS, "at": datetime.now(UTC).isoformat()}
+    for connection_id in connection_ids:
+        merge_docs("facts", connection_id, set_entries={file_id: entry for file_id in file_ids})
+
+
 def prune_excluded_chunk(
-    engine: Any, graph: Any, selection: ExcludedSelection, *, max_files: int, sweep_limit: int
+    engine: Any,
+    graph: Any,
+    selection: ExcludedSelection,
+    *,
+    max_files: int,
+    sweep_limit: int,
+    ledgers: Iterable[str] = (),
 ) -> dict[str, Any]:
     with engine.connect() as conn:
         batch = _next_files_with_claims(conn, selection, max_files + 1)
     more_files = len(batch) > max_files
     batch = batch[:max_files]
     claims_deleted = sum(graph.delete_claims_for_file(file_id) for file_id in batch)
+    _mark_pruned(ledgers, batch)
     sweep: dict[str, Any] = {"edges_deleted": 0, "nodes_deleted": 0, "skipped": False}
     if not more_files:
         sweep = sweep_orphans_chunk(limit=sweep_limit, engine=engine)
@@ -430,5 +447,8 @@ def prune_excluded_evidence(
             summary.update(count_excluded(conn, selection, _unimported_done(feeding)))
         return summary
     _refuse_while_extracting(sorted(feeding))
-    summary.update(prune_excluded_chunk(engine, graph_repo(), selection, max_files=max_files, sweep_limit=sweep_limit))
+    chunk = prune_excluded_chunk(
+        engine, graph_repo(), selection, max_files=max_files, sweep_limit=sweep_limit, ledgers=sorted(feeding)
+    )
+    summary.update(chunk)
     return summary

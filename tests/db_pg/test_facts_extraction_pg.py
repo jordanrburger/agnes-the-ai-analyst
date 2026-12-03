@@ -709,6 +709,63 @@ def test_a_collection_key_drives_the_counts_the_job_queue_and_the_ledger_cleanup
     assert load_state(key)["docs"] == {}
 
 
+def test_the_sweep_queues_one_pass_per_changed_collection_and_misses_no_file_added_while_it_runs(pg_env, monkeypatch):
+    from connectors.sharepoint.facts_extraction import run_facts_extraction
+    from src.facts.collection_scope import ledger_key
+    from src.graph_extraction_sweep import _SEEN, run
+    from src.repositories import jobs_repo
+
+    from src.repositories import source_connections_repo
+
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "1")
+    _SEEN.clear()
+    key = ledger_key(CORPUS_A)
+    _seed_collection()
+    _seed_ontology()
+    _seed_document(file_id="cf_1", doc_id="doc1", text="The Northwind rollout began in March.")
+    _seed_document(file_id="cf_2", doc_id="doc2", text="The Contoso audit ended in May.")
+    _seed_collection("col_crawled")
+    _seed_document(corpus_id="col_crawled", file_id="cf_sp", doc_id="doc_sp", text="Crawled by SharePoint.")
+    source_connections_repo().create(
+        id="conn-crawling",
+        name="SharePoint",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "site:1", "collection_id": "col_crawled"}]},
+    )
+
+    def passes() -> list[str]:
+        return [job["status"] for job in jobs_repo().list(kind="sharepoint-facts-extraction")]
+
+    assert run()["queued"] == [key]
+    assert passes() == ["queued"]
+
+    _seed_document(file_id="cf_3", doc_id="doc3", text="The Fabrikam plan was signed.")
+    assert run()["queued"] == []
+    assert passes() == ["queued"]
+
+    def finish_pass(replies: dict | None = None) -> None:
+        job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+        if replies:
+            run_facts_extraction(key, extractor=StubExtractor(replies), transport="sync")
+        jobs_repo().complete(job["id"], "w1", job["lease_token"])
+
+    finish_pass()
+    assert run()["queued"] == [key]
+
+    finish_pass(
+        {
+            "Northwind": _collection_fact("doc1", "northwind", "rollout began in March"),
+            "Contoso": _collection_fact("doc2", "contoso", "audit ended in May"),
+            "Fabrikam": _collection_fact("doc3", "fabrikam", "plan was signed"),
+        }
+    )
+    assert run()["queued"] == []
+
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET sha256 = 'sha-new', updated_at = now() WHERE id = 'cf_1'"))
+    assert run()["queued"] == [key]
+
+
 def test_a_full_listing_then_a_change_leaves_the_same_ledger_as_a_full_re_listing(pg_env):
     from connectors.sharepoint.facts_extraction import load_state, run_facts_extraction
     from src.db_pg import get_engine
@@ -3045,6 +3102,10 @@ def test_prune_of_a_shared_collection_takes_only_what_every_connection_excludes(
     real = prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
     assert (real["files_pruned"], real["claims_deleted"]) == (1, 1)
     assert _claim_files(pg_env) == ["cf_own"]
+
+    from connectors.sharepoint.facts_extraction import load_state
+
+    assert load_state(CONNECTION_ID)["docs"]["cf_room"]["status"] == "skipped-excluded"
 
 
 def test_prune_leaves_a_shared_collection_when_another_connection_excludes_nothing(pg_env, monkeypatch):

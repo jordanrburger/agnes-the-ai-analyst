@@ -3142,9 +3142,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Deprecated: the ontology is no longer an input of ingestion (crawl, conversion, chunking and "
-            "embedding never read it); this stage stays only until the ontology search map "
-            "(features.ontology_query_map) replaces it, and no new feature builds on it. "
+            "Reads indexed documents into the knowledge graph. Every 10 minutes a run is queued for each "
+            "Collection with new or changed documents, including everything already there when this is "
+            "turned on; Collections fed by SharePoint are read after their crawl instead, and managed "
+            "document Collections are not read. "
             "The LLM stage of the built-in extraction pipeline "
             "(connectors/sharepoint/facts_extraction.py) — after a successful crawl, read "
             "each newly ingested prose document and turn it into evidence-carrying graph "

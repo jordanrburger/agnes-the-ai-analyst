@@ -1568,7 +1568,11 @@ can be compared.
 
 The graph can be built from the documents of any Collection, not only from a
 SharePoint connection. Turn on **Extract facts from documents** and the knowledge
-graph in **Server configuration**, save an ontology, then run
+graph in **Server configuration** and save an ontology. From then on every 10
+minutes Agnes starts a run for each Collection with new or changed documents,
+including all documents already there when you turn it on. Collections that a
+SharePoint connection feeds and managed document Collections are left out. To
+start a run yourself, use
 `agnes admin graph collection extract <collection-id>`. Only documents that are
 new or changed since the last run are read, a plain upload counts as a document,
 and the daily spend cap still applies. A Collection that a SharePoint connection

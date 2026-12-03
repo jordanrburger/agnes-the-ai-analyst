@@ -2604,6 +2604,12 @@ def _run_collections_search_mirror(payload: dict) -> dict:
     return run_mirror_job(payload)
 
 
+def _run_graph_extraction_sweep(payload: dict) -> dict:
+    from src.graph_extraction_sweep import run
+
+    return run(payload)
+
+
 def _run_graph_record_reconcile(payload: dict) -> dict:
     from src.record_route import run_reconcile_job
 
@@ -4561,6 +4567,16 @@ def register_all_kinds() -> None:
         JobKind(
             name="ontology-auto-proposal",
             handler=_run_ontology_auto_proposal,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
+            name="graph-extraction-sweep",
+            handler=_run_graph_extraction_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,
