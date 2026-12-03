@@ -56,7 +56,7 @@ from app.chat.copilot_background_policy import BACKGROUND_RUN_BUDGET_USD
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.cursor import MAX_INT4, MAX_OFFSET
-from app.instance_config import get_instance_brand_short, with_brand, with_brand_deep
+from app.instance_config import get_instance_brand_short, with_brand
 from app.instance_overlay import load_raw_overlay as _load_raw_overlay
 from app.instance_overlay import overlay_write_lock as _overlay_write_lock
 from app.instance_overlay import replace_overlay_file as _replace_overlay_file
@@ -16025,6 +16025,18 @@ def _ensure_bq_optional_fields(sections: dict[str, Any]) -> None:
 _UNSET = object()
 
 
+def _brand_hints(node: Any) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "hint" and isinstance(value, str):
+                node[key] = with_brand(value)
+            else:
+                _brand_hints(value)
+    elif isinstance(node, list):
+        for item in node:
+            _brand_hints(item)
+
+
 def _known_fields_resolved() -> dict:
     """Per-request view of ``_KNOWN_FIELDS`` with preset-aware defaults.
 
@@ -16115,7 +16127,8 @@ def _known_fields_resolved() -> dict:
     # And for the `support` leaves an AGNES_SUPPORT_* variable overrides.
     _apply_support_env_locks(fields)
     _apply_artifacts_env_locks(fields)
-    return with_brand_deep(fields)
+    _brand_hints(fields)
+    return fields
 
 
 def _chat_concurrency_in_force() -> int:

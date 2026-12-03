@@ -56,6 +56,8 @@ from __future__ import annotations
 
 import json
 
+from anyio import to_thread
+
 from starlette.requests import HTTPConnection
 
 from app.auth.view_as import (
@@ -190,7 +192,7 @@ class ViewAsReadOnlyMiddleware:
 
     @staticmethod
     async def _refuse(send) -> None:
-        body = _refused_body()
+        body = await to_thread.run_sync(_refused_body)
         await send(
             {
                 "type": "http.response.start",
