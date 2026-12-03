@@ -28,6 +28,7 @@ BRIDGE_WORKFLOW = "devin-clean-approves.yml"
 BRIDGE_APPROVES = frozenset({"MEMBER", "OWNER"})
 RELEASE_CUT_LABEL = "release-cut"
 REQUIRED_CHECKS = ("test", "docker-build")
+CI_WORKFLOW = "CI"
 FAILED_OUTCOMES = frozenset({"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"})
 DONE_OUTCOMES = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
 WATCH_INTERVAL = timedelta(seconds=60)
@@ -191,6 +192,7 @@ class Signals:
     default_branch: str = "main"
     parent_pr: int | None = None
     base_changed_at: datetime | None = None
+    ci_run_at: datetime | None = None
     ship_intent: bool = False
     author_type: str = "User"
     author_association: str = "MEMBER"
@@ -404,10 +406,7 @@ RULES: tuple[Rule, ...] = (
             and s.base_ref == s.default_branch
             and s.base_changed_at is not None
             and s.base_changed_at > s.pushed_at
-            and not any(
-                c.name in REQUIRED_CHECKS and (c.started_at is None or c.started_at >= s.base_changed_at)
-                for c in s.checks
-            )
+            and (s.ci_run_at is None or s.ci_run_at < s.base_changed_at)
         ),
         "Retargeted to {default} after your last push, and a base change starts no CI. Push to start it: "
         "git fetch origin && git merge origin/{default}, resolve, git push (merge, never rebase). If the merge "
@@ -817,7 +816,10 @@ query($owner: String!, $name: String!, $number: Int!) {
         pageInfo { hasNextPage }
         nodes {
           __typename
-          ... on CheckRun { name status conclusion startedAt completedAt }
+          ... on CheckRun {
+            name status conclusion startedAt completedAt
+            checkSuite { workflowRun { createdAt workflow { name } } }
+          }
           ... on StatusContext { context state description createdAt creator { login } }
         }
       } } } } }
@@ -900,6 +902,12 @@ def parse_signals(
     removals = [n for n in pr["timelineItems"]["nodes"] if n]
     last_removal = Removal(removals[-1]["reason"], _ts_required(removals[-1]["createdAt"])) if removals else None
     base_changes = [n for n in pr["baseChanges"]["nodes"] if n]
+    ci_runs = [
+        _ts_required(run["createdAt"])
+        for node in rollup["contexts"]["nodes"]
+        if (run := (node.get("checkSuite") or {}).get("workflowRun"))
+        and (run.get("workflow") or {}).get("name") == CI_WORKFLOW
+    ]
     reviews = pr["reviews"]["nodes"]
     entry = pr.get("mergeQueueEntry") or {}
     approvals = [_ts_required(r["submittedAt"]) for r in reviews if r["state"] == "APPROVED" and r.get("submittedAt")]
@@ -953,6 +961,7 @@ def parse_signals(
         default_branch=default_branch,
         parent_pr=parent_pr,
         base_changed_at=_ts_required(base_changes[-1]["createdAt"]) if base_changes else None,
+        ci_run_at=max(ci_runs, default=None),
         author_type=(pr["author"] or {}).get("__typename") or "User",
         author_association=pr["authorAssociation"],
         release_cut=any(label["name"] == RELEASE_CUT_LABEL for label in pr["labels"]["nodes"]),
