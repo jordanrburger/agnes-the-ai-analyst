@@ -105,6 +105,7 @@
   var directMemoryBytes = 0;
   var directPending = Object.create(null);
   var directClaims = Object.create(null);
+  var directRefusals = Object.create(null);
   var directQueue = [];
   var directFlushTimer = null;
 
@@ -830,7 +831,7 @@
       return;
     }
     var failed = line.error && typeof line.error.code === "string";
-    if (failed && directRefused(line.error)) { directForgetQuery(name); }
+    if (failed && directRefused(line.error)) { directRefuseQuery(name, line.error); }
     directKeep(stream, name, failed ? { error: line.error } : { body: directBody(line) });
     if (stream === direct) { announce("progress", [name]); }
   }
@@ -1060,6 +1061,17 @@
     });
   }
 
+  function directRefuseQuery(name, failure) {
+    var last = directRefusals[name];
+    directRefusals[name] = { count: (last ? last.count : 0) + 1, failure: failure };
+    directForgetQuery(name);
+  }
+
+  function directRefusalCount(name) {
+    var last = directRefusals[name];
+    return last ? last.count : 0;
+  }
+
   function directRefused(failure) {
     var status = Number(failure && failure.status);
     return status === 401 || status === 403 || status === 409;
@@ -1183,7 +1195,10 @@
       generation: directGeneration, epoch: disclosureEpoch, items: batch, live: batch.length,
       reader: null, aborted: false, received: false
     };
-    batch.forEach(function (pending) { pending.request = request; });
+    batch.forEach(function (pending) {
+      pending.request = request;
+      pending.refusals = directRefusalCount(pending.name);
+    });
     var queries = batch.map(function (pending) { return pending.body; });
     call("/query", { method: "POST", body: { queries: queries, generation: request.generation }, stream: true })
       .then(function (response) { return directRunsRead(request, response); })
@@ -1242,8 +1257,12 @@
         directLegacy(pending);
         return;
       }
-      if (directRefused(line.error)) { directForgetQuery(pending.name); }
+      if (directRefused(line.error)) { directRefuseQuery(pending.name, line.error); }
       directSettle(pending, null, directRunError(line.error));
+      return;
+    }
+    if (directRefusalCount(pending.name) !== pending.refusals) {
+      directSettle(pending, null, directRunError(directRefusals[pending.name].failure));
       return;
     }
     var result = directRunResult(line);

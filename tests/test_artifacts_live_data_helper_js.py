@@ -1531,6 +1531,28 @@ Object.assign(scenarios, {
     return {got, firstBody, steps};
   },
 
+  async a_success_sent_before_a_sibling_refusal_is_neither_kept_nor_shown() {
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [
+      ['stream', [{done: true, generation: 1}]],
+      ['stream', [{name: 'a', generation: 2, item: 1, error: {code: 'metric_lapsed', status: 409, message: 'lapsed'}},
+        {name: 'a', generation: 2, item: 0, columns: ['v'], rows: [['before revocation']], row_count: 1},
+        {done: true, generation: 2}]],
+      ['stream', [{name: 'a', generation: 3, item: 0, error: {code: 'metric_lapsed', status: 409, message: 'lapsed'}},
+        {done: true, generation: 3}]]]};
+    const Agnes = load();
+    await settle();
+    const seen = {};
+    const keep = label => [r => { seen[label] = r.rows[0][0]; }, e => { seen[label] = [e.code, e.detail && e.detail.error]; }];
+    Agnes.run('a', {filters: {c: ['CZ']}}).then(...keep('a'));
+    Agnes.run('a', {filters: {c: ['FR']}}).then(...keep('b'));
+    await runNext();
+    await settle();
+    Agnes.run('a', {filters: {c: ['CZ']}}).then(...keep('again'));
+    await runNext();
+    await settle();
+    return {seen, posts: count('POST /query')};
+  },
+
   async direct_runs_key_relative_dates_by_the_day_they_were_asked() {
     clock = 86400000 - 5000;
     let release = null;
@@ -4187,6 +4209,17 @@ def test_direct_runs_normalise_their_values_and_forget_what_a_refusal_a_refresh_
     assert (got["aLapsed"], got["aAfterRefusal"], got["bAfterRefusal"]) == ("run_failed", "a:CZ+DE", "b:CZ")
     assert got["bigAgain"] == "\u4e00" * 12
     assert result["steps"] == [2, 2, 4, 6, 7, 8, 8, 9]
+
+
+def test_a_success_line_sent_before_a_sibling_refusal_is_neither_kept_nor_shown():
+    assert _run("a_success_sent_before_a_sibling_refusal_is_neither_kept_nor_shown") == {
+        "seen": {
+            "a": ["run_failed", "metric_lapsed"],
+            "b": ["run_failed", "metric_lapsed"],
+            "again": ["run_failed", "metric_lapsed"],
+        },
+        "posts": 3,
+    }
 
 
 def test_a_direct_run_asked_before_midnight_is_not_served_the_next_day():
