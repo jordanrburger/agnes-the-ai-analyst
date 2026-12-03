@@ -51,13 +51,13 @@ enum AskOutcome: Equatable {
 final class AgnesComposerModel {
   static let titleLength = 60
 
-  var text = "" {
-    didSet {
-      guard text != oldValue else { return }
-      if sending {
-        text = oldValue
-        return
-      }
+  private var typed = ""
+
+  var text: String {
+    get { typed }
+    set {
+      guard !sending, newValue != typed else { return }
+      typed = newValue
       uncertain = false
     }
   }
@@ -98,6 +98,7 @@ final class AgnesComposerModel {
     if uncertain { return say(PhoneText.agnesCheckTeam) }
     guard canSend else { return .dropped }
     sending = true
+    DictationSession.stopRunning(.messageSent)
     notice = nil
     defer { sending = false }
     do {

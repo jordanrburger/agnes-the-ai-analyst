@@ -432,8 +432,11 @@ final class HomeTests: XCTestCase {
     let sending = Task { await model.start(backend: backend, stillCurrent: { true }) }
     while await !backend.isHolding { await Task.yield() }
     XCTAssertTrue(model.sending)
-    model.text = typed + " Break them down by region"
-    XCTAssertEqual(model.text, typed)
+    for word in ["Break", "them", "down", "by", "region"] {
+      model.text = model.text + " " + word
+      XCTAssertEqual(model.text, typed)
+    }
+    XCTAssertTrue(model.sending)
 
     await backend.release()
     let outcome = await sending.value

@@ -160,6 +160,19 @@ final class DictationTests: XCTestCase {
     XCTAssertNil(insertion.apply(.partial("more text"), to: text + "!"))
   }
 
+  func testSendingFromAskStopsTheRunningDictationAtOnce() async {
+    let platform = FakePlatform()
+    platform.supports = [.english: .onDevice(.analyzer)]
+    let session = makeSession(platform, makeSettings(), FakeClock())
+    await start(session)
+    XCTAssertTrue(session.isListening)
+
+    DictationSession.stopRunning(.messageSent)
+
+    XCTAssertEqual(session.phase, .idle)
+    XCTAssertEqual(session.lastStop, .messageSent)
+  }
+
   func testStartingADictationStopsTheOneAlreadyRunning() async {
     let first = FakePlatform()
     first.supports = [.english: .onDevice(.analyzer)]

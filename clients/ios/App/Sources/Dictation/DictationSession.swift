@@ -68,6 +68,7 @@ enum DictationStopReason: Equatable, Sendable {
   case fieldCleared
   case fieldEdited
   case otherDictation
+  case messageSent
 
   var finishesGracefully: Bool {
     self == .tap || self == .silence || self == .cap
@@ -114,6 +115,10 @@ final class DictationSession {
   @ObservationIgnored private var graceTimer: (any DictationTimer)?
   @ObservationIgnored private var flow: Task<Void, Never>?
   private static weak var running: DictationSession?
+
+  static func stopRunning(_ reason: DictationStopReason) {
+    running?.stop(reason)
+  }
 
   init(
     platform: any DictationPlatform, settings: DictationSettings, clock: any DictationClock = TaskClock(),
