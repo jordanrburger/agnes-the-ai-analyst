@@ -399,7 +399,7 @@ Simply `UPDATE alembic_version SET version_num = '<the new id>'` would tell
 Alembic "you are here" for a database that is NOT actually there: every
 later migration that assumes `ontology_drafts` exists (a `add_column` on it,
 a foreign key into it, …) now runs against a schema silently missing it, and
-future `alembic upgrade head` runs never revisit the gap because, as far as
+future `alembic upgrade heads` runs never revisit the gap because, as far as
 Alembic is concerned, that step is already behind it.
 
 **The automatic repair.** `src/db_pg.py`'s `RENUMBERED_REVISION_REPAIRS` maps
@@ -536,7 +536,7 @@ psql "$DATABASE_URL" -c "
 # Confirm exactly one row changed ("UPDATE 1") before continuing.
 
 # 4. Restart the app. ensure_pg_at_head() (or a manual `alembic upgrade
-#    head`) picks up from the freshly-stamped id and migrates the rest of
+#    heads`) picks up from the freshly-stamped id and migrates the rest of
 #    the way normally — the stranded id no longer matches any
 #    RENUMBERED_REVISION_REPAIRS key, so this is now an ordinary
 #    behind-head upgrade.
@@ -872,7 +872,7 @@ These run on every PR and protect against the most dangerous mistakes:
 
   - `test_baseline_upgrade_creates_only_alembic_version` — baseline must
     never grow user tables.
-  - `test_full_chain_roundtrip` — `upgrade head → downgrade base → upgrade head`
+  - `test_full_chain_roundtrip` — `upgrade heads → downgrade base → upgrade heads`
     preserves the schema bit-for-bit. Catches a missing or broken
     `downgrade()` body.
   - `test_pairwise_roundtrip` — for every (N, N+1) pair, `upgrade N →
