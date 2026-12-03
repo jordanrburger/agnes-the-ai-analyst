@@ -1443,7 +1443,7 @@ def _copy_registered_table(conn, source, name: str, give_up_at: float | None, *,
             bounded = f"SELECT count(*) FROM (SELECT 1 FROM {relation} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1})"
             if source.execute(bounded).fetchone()[0] > _PG_MATERIALIZE_ROW_CAP:
                 raise _registered_cap_error(name)
-        stream = source.execute(f"SELECT * FROM {relation} LIMIT {limit}").to_arrow_reader(_PG_COPY_BATCH_ROWS)
+        stream = source.execute(f"SELECT * FROM {relation} LIMIT {int(limit)}").to_arrow_reader(_PG_COPY_BATCH_ROWS)
         conn.register("_registered_src", stream)
         try:
             _execute_copy_statement(conn, f"CREATE TABLE {relation} AS SELECT * FROM _registered_src", give_up_at)
