@@ -1022,11 +1022,6 @@ def test_the_entries_of_one_refresh_share_its_calls_and_no_other_refresh_does(
 CURSOR = {"paging": {"cursor_arg": "after", "next_cursor_path": "next", "has_more_path": "more"}, "max_pages": 3}
 
 
-@pytest.mark.parametrize(
-    ("paging", "run_bytes", "pages", "upstream_calls"),
-    [({}, None, 1, 1), (CURSOR, None, 3, 3), ({}, 60, 1, 2)],
-    ids=["shared", "cursor_paged_shared", "past_the_byte_budget_unshared"],
-)
 def _tool_calls(registry, monkeypatch, pages: int = 1):
     from types import SimpleNamespace
 
@@ -1056,6 +1051,11 @@ def _tool_calls(registry, monkeypatch, pages: int = 1):
     return calls
 
 
+@pytest.mark.parametrize(
+    ("paging", "run_bytes", "pages", "upstream_calls"),
+    [({}, None, 1, 1), (CURSOR, None, 3, 3), ({}, 60, 1, 2)],
+    ids=["shared", "cursor_paged_shared", "past_the_byte_budget_unshared"],
+)
 def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_audits_each_entry(
     svc, repos, live, joined, registry, runner, monkeypatch, paging, run_bytes, pages, upstream_calls
 ):
