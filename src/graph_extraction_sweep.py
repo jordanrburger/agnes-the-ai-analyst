@@ -21,6 +21,12 @@ def _eligible_collections() -> list[str]:
     return sorted(found, key=lambda collection_id: position.get(collection_id, -1))
 
 
+def may_run(key: str) -> bool:
+    from src.facts.collection_scope import collection_id_of
+
+    return collection_id_of(key) in _eligible_collections()
+
+
 def _remember(collection_id: str, change: str, pending: int, wait_until: datetime | None = None) -> None:
     _SEEN.pop(collection_id, None)
     _SEEN[collection_id] = (change, pending, wait_until)
@@ -30,15 +36,18 @@ def run() -> dict[str, Any]:
     from connectors.sharepoint.facts_counts import count_pending_documents
     from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
     from connectors.sharepoint.facts_gate import streamed_pass_ready
-    from connectors.sharepoint.facts_pass_limits import batch_results_in_flight, facts_jobs_in_flight
-    from src.facts.collection_scope import collection_id_of, ledger_key
-    from src.repositories import corpus_file_sources_repo, use_pg
+    from connectors.sharepoint.facts_pass_limits import batch_results_in_flight
+    from src.facts.collection_scope import KEY_PREFIX, ledger_key
+    from src.repositories import corpus_file_sources_repo, jobs_repo, use_pg
 
     if not use_pg() or not streamed_pass_ready():
         return {"skipped": "extraction_off", "queued": []}
 
-    busy = {str((job.get("payload_json") or {}).get("connection_id")) for job in facts_jobs_in_flight()}
-    slots = MAX_IN_FLIGHT - sum(1 for key in busy if collection_id_of(key))
+    live = jobs_repo().list_by_idempotency_prefix(
+        f"sharepoint-facts-extraction:{KEY_PREFIX}", statuses=("queued", "running")
+    )
+    busy = {str((job.get("payload_json") or {}).get("connection_id")) for job in live}
+    slots = MAX_IN_FLIGHT - len(live)
     queued: list[str] = []
     if slots <= 0:
         return {"queued": queued}
@@ -63,7 +72,9 @@ def run() -> dict[str, Any]:
             _remember(collection_id, change, pending, now + RETRY)
             continue
         if pending:
-            jobs = enqueue_facts_extraction_passes(key, pending=pending, priority=PRIORITY)
+            jobs = enqueue_facts_extraction_passes(
+                key, extra_payload={"sweep": True}, pending=pending, priority=PRIORITY
+            )
             if all(job["deduped"] for job in jobs):
                 continue
             queued.append(key)

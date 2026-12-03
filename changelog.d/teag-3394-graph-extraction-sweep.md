@@ -1,8 +1,9 @@
 ### Changed
 - **With fact extraction on, shared Collections are read into the knowledge graph
   by themselves.** Every 10 minutes runs are queued for Collections shared with a
-  group that have new or changed documents, at most two at once, including
-  everything already there when the upgrade lands, within the daily spend cap.
+  group that have new or changed documents, none while two such runs wait or
+  run, including everything already there when the upgrade lands, within the
+  daily spend cap.
   Collections fed by SharePoint keep being read after their crawl; private and
   managed document Collections are not read by themselves.
 

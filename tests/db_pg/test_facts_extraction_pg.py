@@ -736,6 +736,17 @@ def test_the_sweep_queues_one_pass_per_changed_collection_and_misses_no_file_add
     assert run()["queued"] == [key]
     assert passes() == ["queued"]
 
+    from app.worker.kinds import _run_sharepoint_facts_extraction
+    from app.worker.runtime import _maybe_continue_facts_extraction
+
+    queued = jobs_repo().list(kind="sharepoint-facts-extraction")[0]
+    _maybe_continue_facts_extraction(queued, {"interrupted": True, "interrupted_reason": "timeout"})
+    assert passes() == ["queued"]
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("DELETE FROM resource_grants WHERE resource_id = :id"), {"id": CORPUS_A})
+    assert _run_sharepoint_facts_extraction(queued["payload_json"]) == {"skipped": "collection_not_eligible"}
+    _share_with_a_group(CORPUS_A)
+
     _seed_document(file_id="cf_3", doc_id="doc3", text="The Fabrikam plan was signed.")
     assert run()["queued"] == []
     assert passes() == ["queued"]

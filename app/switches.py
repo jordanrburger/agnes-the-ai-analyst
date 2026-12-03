@@ -3143,8 +3143,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Reads indexed documents into the knowledge graph. Every 10 minutes runs are queued for "
-            "Collections shared with a group that have new or changed documents, at most two at once, "
-            "including everything already there when this is turned on. Collections fed by SharePoint "
+            "Collections shared with a group that have new or changed documents, none while two such runs wait "
+            "or run, including everything already there when this is turned on. Collections fed by SharePoint "
             "are read after their crawl instead; private and managed document Collections are not read "
             "by themselves. "
             "The LLM stage of the built-in extraction pipeline "

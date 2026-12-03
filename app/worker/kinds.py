@@ -2452,6 +2452,10 @@ def _run_sharepoint_facts_extraction(payload: dict) -> dict:
         raise RuntimeError("sharepoint-facts-extraction: sharepoint.enabled is false — refusing to run")
 
     from connectors.sharepoint.facts_extraction import run_standalone_facts_extraction
+    from src.graph_extraction_sweep import may_run
+
+    if payload.get("sweep") and not may_run(connection_id):
+        return {"skipped": "collection_not_eligible"}
 
     doc_ids = payload.get("doc_ids")
     timeout_s = payload.get("timeout_s")
