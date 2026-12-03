@@ -181,7 +181,7 @@ export const createStage = (): Stage => {
 
   const go = (path: string) => {
     window.agnesPrototype?.navigate?.(path)
-    document.getElementById(WINDOW_ID)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    setExpanded(true)
   }
 
   const wire = () => {

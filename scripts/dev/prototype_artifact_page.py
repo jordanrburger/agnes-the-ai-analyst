@@ -393,6 +393,8 @@ html:has(body.agnes-prototype-page),body.agnes-prototype-page{margin:0;backgroun
 #agnes-prototype-window>.pa-bar .pa-bar-title{font-weight:600}
 #agnes-prototype-window>.pa-bar .pa-bar-actions{display:flex;gap:8px;flex-wrap:wrap}
 #agnes-prototype-window>.pa-bar .pa-primary{background:var(--pa-accent);color:var(--pa-on-accent);font-weight:600}
+#agnes-prototype-window>.pa-bar button.pa-primary:hover,#agnes-prototype-window>.pa-bar button.pa-primary:focus-visible{background:var(--pa-accent);color:var(--pa-on-accent);filter:brightness(1.1)}
+#agnes-prototype-doc .pa-go button:hover,#agnes-prototype-doc .pa-go button:focus-visible{background:var(--pa-accent);color:var(--pa-on-accent);filter:brightness(1.1)}
 #agnes-prototype-window>.pa-viewport{height:80vh;position:relative;overflow:hidden;margin:0 auto;border:1px solid var(--pa-border);border-radius:var(--pa-radius);box-shadow:var(--ds-shadow-md,0 8px 24px rgba(0,0,0,.12));background:var(--pa-bg)}
 #agnes-prototype-stage{width:100%;height:100%;position:absolute;top:0;left:0;transform-origin:0 0;overflow:auto;margin:0}
 html.agnes-prototype-expanded,html.agnes-prototype-expanded body{overflow:hidden}

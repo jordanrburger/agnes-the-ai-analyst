@@ -84,6 +84,11 @@ export const createMissing = (recording: Recording): Missing => {
   root.append(element('style', STYLE), card)
   host.hidden = true
 
+  const shelter = (covered: boolean) => {
+    const app = document.getElementById('agnes-spa')
+    if (app) app.inert = covered
+  }
+
   const place = () => {
     const stage = window.agnesPrototypeBody?.()
     if (!stage) return
@@ -101,6 +106,7 @@ export const createMissing = (recording: Recording): Missing => {
     if (!host.isConnected) (window.agnesPrototypeBody?.() ?? document.body).append(host)
     place()
     host.hidden = false
+    shelter(true)
     back.focus()
   }
 
@@ -112,6 +118,7 @@ export const createMissing = (recording: Recording): Missing => {
     at: (href) => {
       here = withoutHash(href)
       host.hidden = true
+      shelter(false)
     },
     seen: () => {
       if (![...recorded].some((page) => covers(page, here)) && host.hidden) show()
