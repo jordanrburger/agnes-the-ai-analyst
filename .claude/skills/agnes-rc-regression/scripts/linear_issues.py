@@ -154,7 +154,7 @@ def domain_of(finding: dict) -> str:
         if not isinstance(label, str) or label not in known:
             raise SystemExit(f"{finding['id']}: domain {shown(label)} is not one of {sorted(known)}")
         return label
-    keys = keys_of(finding)
+    keys = keys_of({**finding, "key": None}) or keys_of(finding)
     if keys:
         return domain_for_key(keys[0])[0]
     return domains.load_domains().fallback
@@ -726,7 +726,13 @@ def refuse_unmarked(team: str, run: Path, ledger_rows: list[dict]) -> None:
             found = open_matches(team, fp)
             if not found and not is_open:
                 continue
-            if not found:
+            if not found and not row.get("attach_pending"):
+                print(
+                    f"{row['finding']}: no open issue carries '{reporter.FINGERPRINT_PREFIX}{fp}'; add the line to "
+                    f"{row['issue']} unless its finding was moved or fixed",
+                    file=sys.stderr,
+                )
+            elif not found:
                 problems.append(
                     f"add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {row['issue']}"
                 )
