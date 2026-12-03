@@ -35,7 +35,7 @@ def _fail(resp, context: str) -> None:
     elif resp.status_code == 403:
         typer.echo(f"[err] {context}: needs a super admin while super admin mode is on", err=True)
     else:
-        typer.echo(f"[err] {context}: server returned {resp.status_code}: {detail}", err=True)
+        typer.echo(_one_line(f"[err] {context}: server returned {resp.status_code}: {detail}"), err=True)
     raise typer.Exit(1)
 
 
@@ -183,8 +183,10 @@ def sensitivity_backfill(
     cost = estimate.get("estimated_usd")
     cost_text = f"about ${cost:.2f}" if isinstance(cost, (int, float)) else "not estimated for this provider"
     typer.echo(
-        f"{estimate.get('sessions', 0)} sessions, about {estimate.get('chunks_estimate', 0)} chunks, "
-        f"provider {estimate.get('provider')}, cost {cost_text}."
+        _one_line(
+            f"{estimate.get('sessions', 0)} sessions, about {estimate.get('chunks_estimate', 0)} chunks, "
+            f"provider {estimate.get('provider')}, cost {cost_text}."
+        )
     )
     if not yes and not typer.confirm("Queue the rating?", default=False):
         raise typer.Exit(1)
@@ -193,10 +195,13 @@ def sensitivity_backfill(
         _fail(resp, "sensitivity-backfill")
     result = resp.json()
     if result.get("status") == "already_queued":
-        typer.echo(f"Rating these sessions is already queued (job {result.get('job_id')}).")
+        typer.echo(_one_line(f"Rating these sessions is already queued (job {result.get('job_id')})."))
     else:
         typer.echo(
-            f"Rating queued (job {result.get('job_id')}). It continues by itself until every session in the range is rated."
+            _one_line(
+                f"Rating queued (job {result.get('job_id')}). "
+                "It continues by itself until every session in the range is rated."
+            )
         )
 
 
@@ -225,6 +230,6 @@ def report(
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    typer.echo(f"Filed #{body['number']} ({body['id']})")
-    typer.echo(f"Follow it: agnes issue show {body['number']}")
+    typer.echo(_one_line(f"Filed #{body['number']} ({body['id']})"))
+    typer.echo(_one_line(f"Follow it: agnes issue show {body['number']}"))
     typer.echo("source: server")

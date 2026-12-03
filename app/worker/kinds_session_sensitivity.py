@@ -286,11 +286,20 @@ class _Run:
         provided = {name: value for name, value in rating.categories.items() if name not in RULE_CATEGORIES}
         categories = {**provided, **rule_categories(events[:covered], self.config.actions)}
         previous_decision = row["decision"] if row["rated_at"] is not None else None
+        legacy = previous_decision is not None and stored_categories(row["categories"])[1]
         decision = never_looser(
             previous_decision,
             decide(categories, self.config.actions),
-            running=job.running or covered < len(events),
+            running=job.running or covered < len(events) or legacy,
         )
+        stored = {name: category_entry(name, value) for name, value in categories.items()}
+        if legacy:
+            # A provider's stored rule-category Yes stays the floor of every later rating until an admin override.
+            stored |= {
+                name: entry
+                for name, entry in row["categories"].items()
+                if name in RULE_CATEGORIES and entry.get("by") != "rule" and entry.get("decision") == "yes"
+            }
         saved = self.repo.save_rating(
             source,
             thread_id,
@@ -298,7 +307,7 @@ class _Run:
             provider=self.provider.name,
             status="ok",
             error=None,
-            categories={name: category_entry(name, value) for name, value in categories.items()},
+            categories=stored,
             extras=rating.extras,
             versions={**rating.versions, "actions": self.digest},
             checked=[[event.key, event.sha256] for event in events[:covered]],

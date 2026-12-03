@@ -324,7 +324,11 @@ class SessionClassificationPgRepository:
         stmt = stmt.on_conflict_do_update(
             index_elements=["source", "thread_id"],
             set_={
-                "user_id": sa.func.coalesce(stmt.excluded.user_id, _TABLE.c.user_id),
+                # A rated row keeps the owner its rating was made for; a new owner takes it with its own rating.
+                "user_id": sa.case(
+                    (_TABLE.c.rated_at.is_not(None), sa.func.coalesce(_TABLE.c.user_id, stmt.excluded.user_id)),
+                    else_=sa.func.coalesce(stmt.excluded.user_id, _TABLE.c.user_id),
+                ),
                 "provider": stmt.excluded.provider,
                 "status": "error",
                 "error": stmt.excluded.error,

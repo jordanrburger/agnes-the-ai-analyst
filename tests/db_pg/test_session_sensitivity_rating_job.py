@@ -301,6 +301,27 @@ def test_an_upgrade_never_releases_a_session_a_providers_secrets_answer_restrict
     assert job.row("s-old")["decision"] == "restrict"
 
 
+def test_a_re_rating_never_releases_a_session_a_providers_secrets_answer_restricted(job):
+    _append(job.engine, "s-retry", ["a", "b"], ENDED)
+    _received(job.engine, "s-retry", ENDED)
+    job.run()
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update session_classification set decision = 'restrict', status = 'error', "
+                """categories = categories || '{"secrets": {"score": 95, "decision": "yes"}}' """
+                "where thread_id = 's-retry'"
+            )
+        )
+    for _ in range(2):
+        job.run()
+        row = job.row("s-retry")
+        assert (row["status"], row["decision"]) == ("ok", "restrict")
+        assert row["categories"]["secrets"] == {"score": 95, "decision": "yes"}
+        with job.engine.begin() as conn:
+            conn.execute(sa.text("update session_classification set status = 'error' where thread_id = 's-retry'"))
+
+
 def test_a_rule_made_secrets_yes_follows_the_configured_action_on_redecide(job):
     _append(job.engine, "s-rule", [f"use {'ghp_' + 'a' * 36} please", "ok"], ENDED)
     _received(job.engine, "s-rule", ENDED)

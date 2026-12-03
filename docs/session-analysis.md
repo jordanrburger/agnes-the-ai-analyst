@@ -1820,7 +1820,7 @@ the answer without effect, `off` also stops requiring the category. Shipped
 actions: `personal` and `pii_high` erase, `mnpi` restricts, `secrets` records. A rating that lacks a
 category whose action is not `off` is an error, except `secrets`, which Agnes sets from its own secret scan. A running session, and a rating that covers only
 part of a session, never move to a less strict decision; once it is quiet and
-fully rated, the last rating's decision stands. A changed action re-decides stored ratings on the next run; a
+fully rated, the last rating's decision stands. A provider's own `secrets` yes stored before the built-in scan existed stays on the session and keeps every later decision at least as strict, until an admin override. A changed action re-decides stored ratings on the next run; a
 changed built-in threshold or aggregate re-decides built-in ratings from their
 stored chunk scores on the next daily retention sweep (trail
 `session_not_saved`), or at once with `POST /api/admin/run-retention-prune`.
@@ -1929,7 +1929,7 @@ only the earlier ratings of their own sessions, with `GET /api/me/sessions/ratin
 ratings --history` or the `session_ratings` tool with `history`: each earlier rating keeps the owner it was
 made for, so a session's new owner never reads the ratings made for the previous one. An earlier rating
 archived before that owner was kept, or one replaced after a failed rating, has no owner and is listed only
-to a super admin.
+to a super admin. A failed rating never hands the current rating to a new owner: the new owner sees the session once a rating made for them is stored.
 
 **Owner restriction.** A person can restrict one of their own analyst sessions with
 the Restrict button in the Sessions table of `/me/activity` or with

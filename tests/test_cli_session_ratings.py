@@ -133,3 +133,24 @@ def test_ratings_and_history_text_escape_control_characters_from_the_server():
         assert result.exit_code == 0, result.output
         assert not any(ch in result.output.replace("\n", "") for ch in "\x1b\x07\r")
         assert result.output.count("\n") == 2 + ("--history" in args)
+
+
+def test_errors_estimates_and_report_ids_escape_control_characters_from_the_server():
+    bad = "x\x1b[2J\x07\ry"
+    estimate = {**ESTIMATE, "provider": bad}
+    queued = _response(200, {"status": "enqueued", "job_id": bad})
+    for invoke in (
+        lambda: runner.invoke(app, ["sessions", "ratings"]),
+        lambda: runner.invoke(app, ["admin", "sensitivity-backfill", "--from", "a", "--to", "b", "--yes"]),
+        lambda: runner.invoke(app, ["sessions", "report", "t", "-m", "x"]),
+    ):
+        with (
+            patch("cli.client.api_get", return_value=_response(500, {"detail": bad})),
+            patch("cli.client.api_post", side_effect=[_response(200, estimate), queued]),
+        ):
+            result = invoke()
+        assert not any(ch in result.output for ch in "\x1b\x07\r"), result.output
+    filed = _response(201, {"id": bad, "number": 7})
+    with patch("cli.client.api_post", return_value=filed):
+        result = runner.invoke(app, ["sessions", "report", "t", "-m", "x"])
+    assert not any(ch in result.output for ch in "\x1b\x07\r"), result.output

@@ -379,6 +379,17 @@ def test_a_rating_replaced_after_an_error_under_a_new_owner_is_kept_from_that_ow
     assert [(row["status"], row["user_id"]) for row in rows] == [("error", None)]
 
 
+def test_an_error_under_a_new_owner_never_hands_over_the_previous_owners_rating(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t", "restrict", user_id="old")
+    repo.record_error("analyst", "t", user_id="new", provider="builtin", error="boom", error_after=3)
+    assert repo.ratings_page(user_id="new", limit=50, offset=0) == (0, [])
+    total, rows = repo.ratings_page(user_id="old", limit=50, offset=0)
+    assert (total, rows[0]["status"], rows[0]["decision"]) == (1, "error", "restrict")
+    repo.record_error("analyst", "fresh", user_id="first", provider="builtin", error="boom", error_after=3)
+    assert repo.get("analyst", "fresh")["user_id"] == "first"
+
+
 def test_history_rows_archived_without_an_owner_are_listed_only_unfiltered(pg_engine_at_head):
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     _rate(repo, "t", "normal", user_id="owner")
