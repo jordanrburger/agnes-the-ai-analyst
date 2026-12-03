@@ -39,6 +39,7 @@ RC_SCRIPTS = HERE.parents[4] / "scripts" / "rc"
 SUITE_PREFIX = "tests/remote/"
 QA_LABEL = "QA"
 SUITE_CHARTER = "baseline"
+EVIDENCE_DIRS = {"evidence", "shots"}
 UPGRADE_DOMAIN = "domain:operation"
 find_secrets = _load("scan_secrets", RC_SCRIPTS / "scan_secrets.py").find_secrets
 domains = _load("rc_domains", RC_SCRIPTS / "domains.py")
@@ -89,16 +90,25 @@ def priority_of(finding: dict, plain: dict) -> str:
     return "low"
 
 
+def is_baseline_instance(path: Path) -> bool:
+    return path.name == "junit.baseline-instance.xml" or SUITE_CHARTER in path.parts[:-1]
+
+
 def suite_keys(run: Path) -> dict[str, str]:
     keys: dict[str, str] = {}
     root = run / SUITE_CHARTER
-    for path in sorted(root.rglob("*.xml")):
+    reports = [path for path in sorted(root.rglob("*")) if EVIDENCE_DIRS.isdisjoint(path.relative_to(root).parts[:-1])]
+    for path in reports:
+        if path.suffix != ".xml" or is_baseline_instance(path.relative_to(root)):
+            continue
         try:
             cases = summary.parse_junit(path)
         except summary.InputError as error:
             raise SystemExit(f"{path.relative_to(run)}: unreadable junit ({type(error).__name__})") from None
-        keys.update({case.node_id: summary.group_key(case.node_id)[0] for case in cases})
-    for path in sorted(root.rglob("result.json")):
+        keys.update({case.node_id: summary.group_key(case.node_id)[0] for case in cases if case.outcome == "failed"})
+    for path in reports:
+        if path.name != "result.json":
+            continue
         for found in json.loads(path.read_text()).get("findings") or []:
             keys[found["key"]] = found["key"]
             keys.update(dict.fromkeys(found.get("node_ids") or [], found["key"]))
@@ -695,10 +705,15 @@ def refuse_unmarked(team: str, run: Path, ledger_rows: list[dict]) -> None:
         members = [known[m] for m in members_of(row) if m in known]
         if not any(m["charter"] == SUITE_CHARTER or suite_names(m) for m in members):
             continue
-        if target_state(row["issue"]) != (team, True):
+        marks = list(dict.fromkeys(fp for member in members for fp in fingerprints_of(member)))
+        owner_team, is_open = target_state(row["issue"])
+        if owner_team != team:
+            problems.append(f"{row['finding']} is filed as {row['issue']}, which is not in team {team}")
             continue
-        for fp in dict.fromkeys(fp for member in members for fp in fingerprints_of(member)):
+        for fp in marks:
             found = open_matches(team, fp)
+            if not found and not is_open:
+                continue
             if not found:
                 problems.append(
                     f"add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {row['issue']}"
