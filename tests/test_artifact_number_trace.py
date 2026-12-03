@@ -128,6 +128,7 @@ def test_r3_a_typed_key_matches_only_its_own_type_in_the_key_column():
         ("USD120.50", "0.50", "currency", ",.", "mismatch"),
         ("USD120", 120, "currency", ",.", "verified"),
         ("120 x2", 120, "number", ",.", "mismatch"),
+        ("CO2e", 2, "number", ",.", "mismatch"),
         ("1.00", "1.005", "number", ",.", "mismatch"),
         ("-1,234,567,890,123,456,789,012,345,678.90", "-1234567890123456789012345679.00", "number", ",.", "mismatch"),
         ("-1,234,567,890,123,456,789,012,345,678.90", "-1234567890123456789012345678.90", "number", ",.", "verified"),

@@ -271,14 +271,19 @@ def _ascii_digits(text: str) -> str:
 
 
 def _unit_words(text: str, marks: str) -> str:
-    def mask(match: re.Match[str]) -> str:
-        word, after = match.group(0), text[match.end() : match.end() + 2]
-        if _MULTIPLIER.fullmatch(word) or (len(after) == 2 and after[0] in marks and after[1].isdigit()):
-            return word
-        return re.sub(r"\d", "x", word)
+    def masker(trailing: bool):
+        def mask(match: re.Match[str]) -> str:
+            word, after = match.group(0), text[match.end() : match.end() + 2]
+            if _MULTIPLIER.fullmatch(word) or (len(after) == 2 and after[0] in marks and after[1].isdigit()):
+                return word
+            if not trailing and word[-1].isdigit():
+                return word
+            return re.sub(r"\d", "x", word)
 
-    masked = _UNIT_WORD.sub(mask, text)
-    return masked if _DIGITS.search(masked) else text
+        return mask
+
+    masked = _UNIT_WORD.sub(masker(True), text)
+    return masked if _DIGITS.search(masked) else _UNIT_WORD.sub(masker(False), text)
 
 
 def reading(text: str, separators: str) -> tuple[Decimal, int, str] | None:
