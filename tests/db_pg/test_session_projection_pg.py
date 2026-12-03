@@ -15,7 +15,7 @@ from hypothesis import strategies as st
 from services.session_processors.usage_lib import USAGE_PROCESSOR_VERSION, MarketplaceItemLookup
 from src.session_telemetry.events import SessionEvent, make_event
 from src.session_telemetry.ingest import ingest
-from tests.session_telemetry_fixtures import batches
+from tests.session_telemetry_fixtures import batches, claude_prompt_batch
 
 pytestmark = pytest.mark.integration
 
@@ -90,6 +90,23 @@ def test_a_telemetry_session_appears_once_with_its_subagent_tokens(pg_factories)
         > 0
     )
     assert client_sessions_repo().get(sid)["legacy_key"] == sf
+
+
+def test_a_projected_session_counts_the_claude_organization_it_reported(pg_factories):
+    from src.repositories import client_sessions_repo, usage_repo
+    from src.session_telemetry.projection import project_session
+
+    sid = _ingest(pg_factories, "claude_rich", PERSON)
+    csid = client_sessions_repo().get(sid)["client_session_id"]
+    ingest(
+        "logs",
+        claude_prompt_batch(csid, "hi", attrs={"organization.id": "org-1", "prompt.id": f"{csid}-org"}),
+        token_user=PERSON,
+        token_id="tok",
+    )
+    project_session(sid)
+    since = datetime(2020, 1, 1, tzinfo=UTC)
+    assert usage_repo().claude_organization_counts(since, ["u-anna"]) == {"u-anna": 1}
 
 
 def test_projection_is_idempotent_and_skips_an_unchanged_session(pg_factories):

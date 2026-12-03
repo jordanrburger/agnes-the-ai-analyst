@@ -642,6 +642,19 @@ class UsagePgRepository:
         )
         return {account or "unknown": int(count) for account, count in rows}
 
+    def claude_organization_counts(self, since: datetime, user_ids: Sequence[str]) -> dict[str, int]:
+        if not user_ids:
+            return {}
+        ctes, params = self._active_session_days(since, user_ids=user_ids)
+        rows = self._activity_read(
+            f"WITH {ctes} SELECT a.user_id, count(DISTINCT lower(btrim(c.organization_id))) "
+            "FROM active_sessions a "
+            "JOIN client_sessions c ON c.legacy_key = a.session "
+            "WHERE btrim(coalesce(c.organization_id, '')) <> '' GROUP BY a.user_id",
+            params,
+        )
+        return {user_id: int(count) for user_id, count in rows}
+
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         # PG has no approx_quantile; pull raw durations and reuse the shared
         # Python percentile helper so DuckDB and PG return identical shapes.

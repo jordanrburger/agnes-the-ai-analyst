@@ -29803,6 +29803,7 @@ export interface components {
         ActivityClaudeAccounts: {
             enterprise_org: number;
             no_account: number;
+            organizations?: number | null;
             other_account: number;
             unknown: number;
         };
@@ -29832,6 +29833,7 @@ export interface components {
             state: "unavailable" | "empty" | "ready";
             teams: components["schemas"]["LeaderboardTeam"][];
             top_count?: number | null;
+            with_organizations: boolean;
             with_seat: boolean;
         };
         ActivityMilestone: {
@@ -43599,6 +43601,7 @@ export interface components {
         };
         LeaderboardRow: {
             active_days: number;
+            claude_organizations?: number | null;
             display_name: string;
             enterprise: boolean;
             is_me: boolean;

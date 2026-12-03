@@ -68,6 +68,38 @@ def test_sessions_are_counted_per_claude_account_for_one_person(usage):
     assert usage.sessions_by_claude_account("u1", since) == {"enterprise_org": 2, "no_account": 1, "unknown": 1}
 
 
+def _client_session(engine, session_id: str, session_file: str, organization_id: str | None) -> None:
+    now = datetime(2026, 10, 5, tzinfo=UTC)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into client_sessions (id, client, client_session_id, part, legacy_key, organization_id, "
+                "first_received_at, last_received_at) values (:id, 'claude_code', :id, :part, :file, :org, :now, :now)"
+            ),
+            {"id": session_id, "part": now.date(), "file": session_file, "org": organization_id, "now": now},
+        )
+
+
+def test_claude_organizations_are_counted_once_per_person(usage, pg_engine_with_schema):
+    sessions = [
+        ("u1", "a", "Org-One"),
+        ("u1", "b", "org-one"),
+        ("u1", "c", "org-two"),
+        ("u1", "d", "org-three"),
+        ("u1", "e", ""),
+        ("u1", "f", None),
+        ("u2", "g", "org-one"),
+        ("u2", "h", ""),
+        ("u3", "i", None),
+    ]
+    for user_id, name, organization_id in sessions:
+        usage.upsert_summary(_summary(session_file=f"telemetry/{name}.jsonl", user_id=user_id), processor_version=13)
+        _client_session(pg_engine_with_schema, name, f"telemetry/{name}.jsonl", organization_id)
+    since = datetime(2026, 10, 1, tzinfo=UTC)
+    assert usage.claude_organization_counts(since, ["u1", "u2", "u3"]) == {"u1": 3, "u2": 1}
+    assert usage.claude_organization_counts(since, []) == {}
+
+
 def test_a_file_summary_has_no_origin(usage, pg_engine_with_schema):
     usage.upsert_summary(_summary(session_file="u1/f.jsonl"), processor_version=13)
     assert _one(pg_engine_with_schema, "select origin from usage_session_summary") is None

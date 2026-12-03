@@ -3550,6 +3550,17 @@
             "title": "No Account",
             "type": "integer"
           },
+          "organizations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organizations"
+          },
           "other_account": {
             "title": "Other Account",
             "type": "integer"
@@ -3701,6 +3712,11 @@
               }
             ],
             "title": "Top Count"
+          },
+          "with_organizations": {
+            "default": false,
+            "title": "With Organizations",
+            "type": "boolean"
           },
           "with_seat": {
             "default": false,
@@ -99184,6 +99200,17 @@
           "active_days": {
             "title": "Active Days",
             "type": "integer"
+          },
+          "claude_organizations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claude Organizations"
           },
           "display_name": {
             "title": "Display Name",

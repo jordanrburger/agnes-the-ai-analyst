@@ -14439,6 +14439,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "are shown as 'Not in the directory'). Read on every render."
             ),
         },
+        "activity_leaderboard_organizations": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Add a Claude organizations column to the leaderboard: how many different Claude "
+                "organizations each listed person's sessions ran under in the selected period. "
+                "Off by default: it shows a fact about each named colleague's Claude organizations."
+            ),
+        },
     },
     "data_source": {
         "type": {
