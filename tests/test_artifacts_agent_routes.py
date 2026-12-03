@@ -655,7 +655,7 @@ def test_both_agent_data_handlers_hand_back_a_response_built_off_the_event_loop(
     )
     monkeypatch.setattr(artifacts, "_require_reader_data_parity", lambda user, pub: None)
     monkeypatch.setattr(artifacts, "_hold_filtered_viewer_data", lambda pub: None)
-    read = asyncio.run(artifacts.get_data_query("q", _hanging_request(), (user, pub, "read")))
+    read = asyncio.run(artifacts.get_data_query("q", _hanging_request(), compute=True, ctx=(user, pub, "read")))
     run = asyncio.run(
         artifacts.create_filtered_run(
             "a1", "q", ArtifactFilteredRunRequest(params={"a": 1}), _hanging_request(), Response(), (user, pub, "read")
