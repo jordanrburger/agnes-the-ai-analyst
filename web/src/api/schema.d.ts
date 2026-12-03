@@ -32819,7 +32819,7 @@ export interface components {
             result_duration_ms?: number | null;
             row_count?: number | null;
             stale_seconds?: number | null;
-            state: "ready" | "withheld" | "failed" | "refused" | "not_run";
+            state: "ready" | "withheld" | "failed" | "refused" | "not_run" | "computed_on_read";
         };
         ArtifactLiveDataStatus: {
             as_of_due: boolean;

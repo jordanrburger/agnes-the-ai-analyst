@@ -32,6 +32,7 @@ REASON_NEVER_RUN = "never_run"
 REASON_NO_KEPT_RESULT = "no_kept_result"
 REASON_VERSION_NOT_CURRENT = "version_not_current"
 REASON_COMPUTED_ON_READ = "computed_on_read"
+QUERY_COMPUTED_ON_READ = "computed_on_read"
 
 FRAME_CONNECTED = "connected"
 FRAME_DISCONNECTED = "disconnected"
@@ -334,8 +335,10 @@ def status_for(
     with artifact_live_phase("hold"):
         hold = _hold(reader_pub, version)
     own = caller.kind == READER_SELF and caller.person is not None
+    if on_read and mode == "viewer":
+        return _computed_on_read(live, artifact, reader_pub, version, caller, hold, own=own, listed=with_queries)
     if mode == "viewer":
-        viewer = caller.person if own and hold is None and not on_read else None
+        viewer = caller.person if own and hold is None else None
     else:
         viewer = caller.person if own else None
     from src.artifacts.data_approvals import open_manifest
@@ -344,8 +347,8 @@ def status_for(
         computed = live.manifest_for(reader_pub, viewer=viewer)
     with artifact_live_phase("approvals"):
         manifest = open_manifest(reader_pub, reader, computed)
-    per_reader = mode == "shared" or (own and hold is None and not on_read)
-    may_refresh = own and hold is None and not on_read
+    per_reader = mode == "shared" or (own and hold is None)
+    may_refresh = own and hold is None
     out["held"] = {"state": hold["state"], "message": hold["message"]} if hold else None
     out["readers_note"] = (
         readers_message(artifact, version, hold["state"] if hold else None)
@@ -361,8 +364,7 @@ def status_for(
     out.update(summary)
     out["last_attempt"] = last_attempt(manifest, summary["last_attempt_at"]) if per_reader else None
     if with_queries:
-        listed = per_reader or (on_read and own and hold is None)
-        out["queries"] = query_states(manifest) if listed else []
+        out["queries"] = query_states(manifest) if per_reader else []
     if mode == "shared":
         with artifact_live_phase("refresh_state"):
             out["refresh"] = {"state": shared_refresh_state(str(artifact["id"]))}
@@ -373,6 +375,29 @@ def status_for(
         out["refresh"] = {"state": "unobservable"}
     else:
         out["refresh"] = {"state": "idle"}
+    return out
+
+
+def _computed_on_read(
+    live: Any, artifact: dict, reader_pub: dict, version: int, caller: Caller, hold: Any, *, own: bool, listed: bool
+) -> dict[str, Any]:
+    from app.artifacts.access import at_least
+    from src.artifacts.code_review import readers_message
+
+    out: dict[str, Any] = {"mode": "viewer", "version": version, "reader": caller.kind}
+    out["held"] = {"state": hold["state"], "message": hold["message"]} if hold else None
+    out["readers_note"] = (
+        readers_message(artifact, version, hold["state"] if hold else None)
+        if at_least(caller.level, "manage")
+        else None
+    )
+    out["contact"] = _contact(artifact) if hold else None
+    out["can_refresh"] = False
+    out["has_fetches"] = False
+    if listed:
+        shown = own and hold is None
+        names = [query.name for query in live.manifest(reader_pub).queries] if shown else []
+        out["queries"] = [{"name": name, "state": QUERY_COMPUTED_ON_READ} for name in names]
     return out
 
 

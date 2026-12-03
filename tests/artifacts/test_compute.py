@@ -509,7 +509,7 @@ def test_an_agent_read_computes_fresh_for_the_caller_and_answers_the_query_resul
     assert result["refreshed_at"] and result["as_of"] == result["refreshed_at"]
     assert (result["verification"]["status"], result["verification"]["reason"]) == ("unverified", "sql_entry")
     assert result["last_attempt_status"] == "succeeded" and result["result_duration_ms"] is not None
-    assert not {"stale_seconds", "due", "stale", "attempt", "run_date", "verification_detail"} & result.keys()
+    assert not {"stale_seconds", "due", "stale", "attempt", "verification_detail"} & result.keys()
     assert [call["user"] for call in runner.calls] == [VIEWER]
     assert _charges(repos, pub) == (1, 0) and compute.admitted() == 0
 

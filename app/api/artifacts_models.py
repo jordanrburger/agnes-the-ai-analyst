@@ -1018,12 +1018,12 @@ class ArtifactDataStatus(_ArtifactDataStatusFields):
 
 class ArtifactLiveDataQueryStatus(ArtifactQueryTiming):
     name: str
-    state: Literal["ready", "withheld", "failed", "refused", "not_run"] = Field(
+    state: Literal["ready", "withheld", "failed", "refused", "not_run", "computed_on_read"] = Field(
         description=(
             "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a "
             "result exists but is not shown, and its counts and timing are hidden; failed: the latest attempt left "
             "no result; refused: the caller's access refuses it; not_run: no attempt on record (for personal "
-            "results, none kept)."
+            "results, none kept); computed_on_read: each read computes this query for you and nothing is kept."
         )
     )
     row_count: int | None = None

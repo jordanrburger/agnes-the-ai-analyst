@@ -3269,6 +3269,9 @@ def get_data(
         manifest = live.manifest_for(pub, viewer=reader)
     if on_read:
         manifest.update(can_refresh=False, next_allowed_at=None, computed_on_read=True)
+        for entry in manifest["queries"]:
+            for field in _KEPT_RESULT_FIELDS:
+                entry.pop(field, None)
     for entry in manifest["queries"]:
         entry.pop("own_sign_in", None)
     if has_fetches:
@@ -3303,6 +3306,22 @@ def get_data(
                 (snapshot.get("verification") or {}).get("result_id"),
             )
     return {**manifest, "snapshots": snapshots}
+
+
+_KEPT_RESULT_FIELDS = (
+    "refreshed_at",
+    "stale_seconds",
+    "row_count",
+    "truncated",
+    "last_error",
+    "last_attempt_at",
+    "result_duration_ms",
+    "last_attempt_duration_ms",
+    "last_attempt_status",
+    "auto_refresh_due",
+    "withheld",
+    "result_generation",
+)
 
 
 def _may_see_own_viewer_data(live: Any, pub: dict, reader: dict, request: Request | None) -> bool:
@@ -3455,27 +3474,35 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
     audience.require_audience(pub, reader=user, status_code=403)
 
 
-DISCONNECT_CHECK_S = 1.0
-
-
 async def _watch_disconnect(request: Request, cancel: threading.Event) -> None:
     while not cancel.is_set():
-        if await request.is_disconnected():
+        message = await request.receive()
+        if message.get("type") == "http.disconnect":
             cancel.set()
             return
-        await asyncio.sleep(DISCONNECT_CHECK_S)
 
 
 async def _until_disconnected(request: Request, cancel: threading.Event, work: Callable[[], Any]) -> Any:
     watcher = asyncio.create_task(_watch_disconnect(request, cancel))
     try:
         return await run_in_threadpool(work)
+    except BaseException:
+        cancel.set()
+        raise
     finally:
         watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+
+def _model_response(model: type[BaseModel], content: dict, status_code: int = 200) -> Response:
+    from app.serialization import AgnesJSONResponse
+
+    shaped = model.model_validate(content).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    return AgnesJSONResponse(shaped, status_code=status_code)
 
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
-async def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agent_read)) -> dict:
+async def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agent_read)) -> Response:
     """One published query's current result, as the CALLER would see it.
 
     Declared after ``/data``/``/data/refresh`` so a literal path segment is
@@ -3505,7 +3532,11 @@ async def get_data_query(name: str, request: Request, ctx: Any = Depends(_requir
     which without ``error`` would read indistinguishably from "the query ran
     and found nothing"."""
     cancel = threading.Event()
-    return await _until_disconnected(request, cancel, partial(_data_query_answer, name, request, ctx, cancel))
+    return await _until_disconnected(request, cancel, partial(_data_query_response, name, request, ctx, cancel))
+
+
+def _data_query_response(name: str, request: Request, ctx: Any, cancel: threading.Event) -> Response:
+    return _model_response(ArtifactQueryResult, _data_query_answer(name, request, ctx, cancel))
 
 
 @read_once_per_request
@@ -3565,7 +3596,7 @@ async def create_filtered_run(
     request: Request,
     response: Response,
     ctx: Any = Depends(_require_agent_read),
-) -> dict:
+) -> Response:
     """Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.
 
     `200` with the result when an identical run is cached; `202` with the
@@ -3588,11 +3619,21 @@ async def create_filtered_run(
     wait on an in-flight run costs nothing.
     """
     cancel = threading.Event()
-    status, payload = await _until_disconnected(
-        request, cancel, partial(_filtered_run_answer, artifact_id, name, body, request, ctx, cancel)
+    return await _until_disconnected(
+        request, cancel, partial(_filtered_run_response, artifact_id, name, body, request, ctx, cancel)
     )
-    response.status_code = status
-    return payload
+
+
+def _filtered_run_response(
+    artifact_id: str,
+    name: str,
+    body: ArtifactFilteredRunRequest,
+    request: Request,
+    ctx: Any,
+    cancel: threading.Event,
+) -> Response:
+    status, payload = _filtered_run_answer(artifact_id, name, body, request, ctx, cancel)
+    return _model_response(ArtifactFilteredRun, payload, status)
 
 
 def _filtered_run_answer(

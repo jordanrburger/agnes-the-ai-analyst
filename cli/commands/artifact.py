@@ -2304,9 +2304,11 @@ def query(
     Exits non-zero when ``error`` is set and there are no rows — a query
     failure or a revoked access, not a legitimate empty result. Where the
     server computes per-viewer ("viewer" mode) numbers on read, every read
-    and every filtered run computes your own rows fresh, keeps nothing and
-    costs one of your daily opens of the report, a repeat or a retry
-    included. Otherwise a first read may take a while: it computes your own
+    and every filtered run computes your own rows fresh and keeps nothing: a
+    read costs one of your daily opens of the report, a run with --filter,
+    --from/--to or --param one of your daily filtered runs of it plus your
+    and the report's hourly filtered runs, a repeat or a retry included.
+    Otherwise a first read may take a while: it computes your own
     rows by running the artifact's queries, later reads answer from that kept
     result and never refresh it, ``as_of`` and ``due`` in --json say how old
     it is, and opening the report in the browser refreshes it.

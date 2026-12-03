@@ -466,7 +466,6 @@ READ_POLICIES = frozenset({FRESH_WHEN_ENABLED, LEGACY_SNAPSHOT})
 UNSUPPORTED_CONSUMER = "agent_unsupported"
 FRESH_RUN_PREFIX = "fresh-"
 _REQUEST_FAILURES = frozenset({"query_slots_busy"})
-_LAPSE_CODES = frozenset({"metric_lapsed", "certified_query_lapsed"})
 _LEGACY = "legacy"
 _UNSUPPORTED = "unsupported"
 
@@ -519,6 +518,8 @@ def read_query(
     the snapshot itself carries one.
     """
     _require_policy(policy, origin)
+    if policy == FRESH_WHEN_ENABLED:
+        http_request = _origin_request(origin)
     from app.artifacts.access import at_least
 
     if not at_least(level, "read"):
@@ -674,6 +675,18 @@ def _require_policy(policy: str, origin: Any) -> None:
         raise TypeError("a fresh read states the origin of its caller")
 
 
+def _origin_request(origin: Any) -> Any:
+    from src.artifacts.compute import HttpOrigin, SessionOrigin
+
+    if isinstance(origin, HttpOrigin):
+        return origin.request
+    if isinstance(origin, SessionOrigin):
+        from app.auth.session_binding import session_context
+
+        return session_context(origin.chat_session_id)
+    return None
+
+
 def _restricted(viewer: Any) -> bool:
     from app.auth.session_principal import PRINCIPAL_TYPES
 
@@ -743,22 +756,12 @@ def _fresh_read(
         return _LEGACY
     started = query_timing.start()
     result = core.compute_one(context, name, purpose="agent", cancel=cancel, available=available)
-    return _fresh_result(artifact, query, result.answer, query_timing.elapsed_ms(started))
+    return _fresh_result(artifact, query, result, query_timing.elapsed_ms(started))
 
 
-def _fresh_verification(query: Any, answer: dict, error: Any) -> dict:
-    from datetime import UTC, datetime
-
-    from src.artifacts import verified_metrics
-
-    shown = answer.get("verification")
-    if isinstance(shown, dict):
-        return shown
-    now = datetime.now(UTC)
-    if isinstance(error, dict) and error.get("code") in _LAPSE_CODES:
-        lapse = str(error.get("reason") or error["code"])
-        return {**verified_metrics.labelled(query, "lapsed", lapse, now), "data_mode": "viewer"}
-    return verified_metrics.evaluate(query, mode="viewer", row=None, has_object=False, now=now)
+def _label(meta: Any) -> dict[str, Any]:
+    projection = getattr(meta, "projection", None)
+    return {"verification": projection} if isinstance(projection, dict) else {}
 
 
 def _raise_request_failure(error: dict) -> None:
@@ -779,7 +782,8 @@ def _error_text(error: dict) -> str:
     return str(error.get("message") or "this query failed")
 
 
-def _fresh_result(artifact: dict, query: Any, answer: dict, took: int) -> dict:
+def _fresh_result(artifact: dict, query: Any, result: Any, took: int) -> dict:
+    answer = result.answer
     error = answer.get("error")
     base = {
         "artifact_id": artifact["id"],
@@ -788,7 +792,7 @@ def _fresh_result(artifact: dict, query: Any, answer: dict, took: int) -> dict:
         "mode": "viewer",
         "description": query.description,
     }
-    verification = _fresh_verification(query, answer, error)
+    label = _label(result.meta)
     if isinstance(error, dict):
         _raise_request_failure(error)
         out = {
@@ -802,7 +806,7 @@ def _fresh_result(artifact: dict, query: Any, answer: dict, took: int) -> dict:
             "result_duration_ms": None,
             "last_attempt_duration_ms": took,
             "last_attempt_status": query_timing.FAILED,
-            "verification": verification,
+            **label,
         }
         if error.get("connection"):
             out["error_connection"] = error_connection(str(error["connection"]))
@@ -811,6 +815,7 @@ def _fresh_result(artifact: dict, query: Any, answer: dict, took: int) -> dict:
         return out
     computed_at = answer.get("refreshed_at")
     ms = answer.get("ms")
+    run_date = getattr(result.meta, "run_date", None)
     return {
         **base,
         "columns": answer.get("columns") or [],
@@ -822,8 +827,9 @@ def _fresh_result(artifact: dict, query: Any, answer: dict, took: int) -> dict:
         "result_duration_ms": ms,
         "last_attempt_duration_ms": ms,
         "last_attempt_status": query_timing.SUCCEEDED,
-        "as_of": verification.get("data_as_of") or computed_at,
-        "verification": verification,
+        "as_of": (label.get("verification") or {}).get("data_as_of") or computed_at,
+        **({"run_date": run_date} if run_date else {}),
+        **label,
     }
 
 
@@ -875,7 +881,7 @@ def run_variant(
     available = _admitted(core, context)
     if available is None:
         return None
-    runs.charge_artifact_hour(artifact["id"])
+    hour = runs.charge_artifact_hour(artifact["id"])
     started = query_timing.start()
     try:
         result = core.compute_one(
@@ -883,12 +889,28 @@ def run_variant(
         )
     except Exception as exc:
         if not (isinstance(exc, ArtifactError) and exc.code == "compute_cancelled"):
-            runs.charge_artifact_hour(artifact["id"], -1)
+            runs.give_back_artifact_hour(artifact["id"], hour)
         raise
-    return _fresh_run(plan, live.manifest(artifact).get(name), result.answer, query_timing.elapsed_ms(started))
+    if _never_ran(result.meta):
+        runs.give_back_artifact_hour(artifact["id"], hour)
+    error = result.answer.get("error")
+    if isinstance(error, dict) and getattr(result.meta, "refused", False):
+        raise ArtifactError(
+            str(error.get("code") or "invalid_filters"),
+            int(error.get("status") or 422),
+            str(error.get("message") or ""),
+            hint=error.get("hint"),
+        )
+    return _fresh_run(plan, live.manifest(artifact).get(name), result, query_timing.elapsed_ms(started))
 
 
-def _fresh_run(plan: Any, query: Any, answer: dict, took: int) -> dict:
+def _never_ran(meta: Any) -> bool:
+    definition = getattr(meta, "definition", None)
+    return isinstance(definition, dict) and bool(definition) and definition.get("sql_sha256") is None
+
+
+def _fresh_run(plan: Any, query: Any, result: Any, took: int) -> dict:
+    answer = result.answer
     error = answer.get("error")
     base = {"run_key": FRESH_RUN_PREFIX + plan.run_key, "name": query.name, "mode": "viewer"}
     if isinstance(error, dict):
@@ -902,6 +924,7 @@ def _fresh_run(plan: Any, query: Any, answer: dict, took: int) -> dict:
             "result_duration_ms": None,
             "last_attempt_duration_ms": took,
             "last_attempt_status": query_timing.FAILED,
+            **_label(result.meta),
         }
     ms = answer.get("ms")
     return {
@@ -917,5 +940,5 @@ def _fresh_run(plan: Any, query: Any, answer: dict, took: int) -> dict:
         "result_duration_ms": ms,
         "last_attempt_duration_ms": ms,
         "last_attempt_status": query_timing.SUCCEEDED,
-        "verification": _fresh_verification(query, answer, None),
+        **_label(result.meta),
     }

@@ -1227,6 +1227,9 @@ Home pins and chat grounding pass `legacy_snapshot` and keep the kept result
 (a pin never computes) until their own migration; `purpose="agent"` is
 attribution only, and a fresh read without a stated origin is refused (no
 person origin is ever derived from a missing request or an agent's owner).
+The stated origin also drives a read that falls back to the kept-result path:
+its request (`HttpOrigin`) or chat session (`SessionOrigin`) is what the
+person-session rule checks there.
 The route builds its context with `ComputeContext.for_agent`, which takes the
 artifact as `as_seen_at` resolved it once (the served version, so the hold,
 the manifest and the run name the same version), the caller's resolved level
@@ -1243,15 +1246,21 @@ that offers the direct open (`certified_input_live.direct_eligible`): a
 report with MCP tool fetches, or with certified inputs over passthrough
 BigQuery, keeps the kept-result path for agents until a later change, and its
 ledger accesses count under the `agent_unsupported` consumer instead of
-`agent_access`. The fresh answer has the `ArtifactQueryResult` shape: rows,
-columns, `row_count` and `truncated` from the line; `verification` exactly the
-projection the core put on the line (the transient evaluation, never read
-from a stored result; a failed line gets `unverified`, or `lapsed` with the
-lapse it carried); `refreshed_at` the computation time of a success and null
-on a failure; `as_of` the certified or approved `data_as_of` where known, else
-the computation time; timing from this attempt; `error_connection` from the
-refused connection; no `stale_seconds`, `due`, `stale`, `attempt`,
-`run_date` or `verification_detail`. Errors: admission busy is `429
+`agent_access`. Plain SQL over passthrough BigQuery is computed on read, as the
+reader host's direct open computes it. The core re-checks every line's table
+access and access policies after the run, outside the refresh auth cache, for
+base queries as for variants, so access revoked while a query runs sends no
+rows on either surface. The fresh answer has the `ArtifactQueryResult` shape:
+rows, columns, `row_count` and `truncated` from the line; `verification` the
+core's projection for the line (`ComputeMeta.projection`: the transient
+evaluation on a certified or metric line, else the projection of the line's
+label, `sql_entry`, `refused` or the lapse it carried), forwarded unchanged and
+omitted when the core has none; `refreshed_at` the computation time of a
+success and null on a failure; `as_of` the certified or approved `data_as_of`
+where known, else the computation time; `run_date` the UTC date the core
+resolved the query's parameters and relative dates with (`ComputeMeta.run_date`);
+timing from this attempt; `error_connection` from the refused connection; no
+`stale_seconds`, `due`, `stale`, `attempt` or `verification_detail`. Errors: admission busy is `429
 direct_open_busy`, a spent daily allowance `429 direct_open_quota_exhausted`
 (or `filtered_runs_quota_exhausted` for runs) with its reset hint, no query
 slot in time `503 query_slots_busy`, a caller who leaves `409
@@ -1269,16 +1278,25 @@ key with a `fresh-` prefix, which `GET .../runs/{run_key}` answers with `404
 run_not_found` without reading the filtered-run store; genuine earlier runs
 stay readable there. It costs one variant of the caller's daily count, the
 identity's hourly count and, as before, the artifact-wide hourly count
-(`max_filtered_runs_per_hour`), which is given back when the core refuses the
-run before it starts. The core writes the run's single
+(`max_filtered_runs_per_hour`), which is given back, in the hour it was
+charged in, when the core refuses the run before it executes (admission,
+quota, no query slot, a refusal while planning). The route plans the run once
+to answer refusals as before; when the core's own plan refuses what the first
+plan allowed (a filter revoked in between), the run answers that refusal as the
+same HTTP error, not as a failed run. The core writes the run's single
 `artifact.data.filtered_run` audit row (`surface: agent_api`) and counts it as
 the request's row, so the route's fallback row is not written twice. The
-route runs the read in the thread pool and sets the core's cancel event when
-the caller disconnects. `GET /api/artifacts/{id}/data` answers such a report
-with `computed_on_read: true`, `can_refresh: false` and only the query
-definitions (names, descriptions, parameters, SQL for editors), and
-`GET .../live-data-status` gives the person in their own browser `scope:
-personal` with `reason: computed_on_read`; neither reads a kept result.
+route runs the read and the response model in the thread pool, watches the
+request's receive channel and sets the core's cancel event when the caller
+disconnects (behind the app's middleware too) or the request task is
+cancelled. `GET /api/artifacts/{id}/data` answers such a report with
+`computed_on_read: true`, `can_refresh: false` and only the query definitions
+(names, descriptions, parameters, SQL for editors, no refresh times, counts or
+attempts), and `GET .../live-data-status` gives the person in their own
+browser `scope: personal`, `reason: computed_on_read` and each query by name
+with `state: computed_on_read` and nothing else; neither reads a kept result.
+The browser viewer's `GET .../data-status` still answers from the kept result
+until the viewer itself moves.
 `/data/refresh` stays shared-only. With the switch off every one of these
 answers exactly as before.
 

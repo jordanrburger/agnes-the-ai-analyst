@@ -223,6 +223,9 @@ class ComputeMeta:
     timing: dict[str, int]
     definition: dict[str, Any]
     verification: dict[str, str | None]
+    projection: dict[str, Any] | None = None
+    run_date: str | None = None
+    refused: bool = False
 
 
 @dataclass(frozen=True)
@@ -244,6 +247,7 @@ class _Trace:
     timing: dict[str, int] = field(default_factory=dict)
     verification: dict[str, str | None] | None = None
     deliverable: Callable[[], dict[str, Any] | None] | None = None
+    run_date: str | None = None
 
 
 def admit(reader_id: str) -> str:
@@ -514,16 +518,20 @@ class ArtifactCompute:
                     hint="try again next hour, or raise artifacts.limits.max_filtered_runs_per_identity_per_hour",
                 )
 
-    def _compute_executable(self, query: Any, plan: Any) -> tuple[str, Any, dict[str, Any] | None]:
+    def _compute_executable(self, query: Any, plan: Any, now: datetime) -> tuple[str, Any, dict[str, Any] | None, str]:
         live = self._live
         if plan is None:
+            if query.parameters and query.metric is None and query.certified is None:
+                from src.artifacts import reader_params
+
+                return reader_params.bind_entry(query, day=now.date()).sql, None, None, now.date().isoformat()
             sql, resolution = live._resolve_executable(query)
-            return sql, resolution, None
+            return sql, resolution, None, now.date().isoformat()
         if plan.kind == "params":
             live._assert_executable_sql(plan.sql)
-            return plan.sql, None, {"params": plan.param_echo}
+            return plan.sql, None, {"params": plan.param_echo}, str(plan.run_date or now.date().isoformat())
         try:
-            resolution = verified_metrics.resolve_for_run(plan.query, datetime.now(UTC), plan.empty_keys)
+            resolution = verified_metrics.resolve_for_run(plan.query, now, plan.empty_keys)
         except CompileError as exc:
             raise ArtifactError("invalid_filters", 422, exc.message) from exc
         if resolution.lapse is not None:
@@ -533,7 +541,12 @@ class ArtifactCompute:
             raise ArtifactError("invalid_filters", 422, "this metric could not be computed with these filters")
         live._assert_executable_sql(compiled.sql)
         echo = compiled.params_echo
-        return compiled.sql, resolution, {"filters": echo.get("filters"), "time_range": echo.get("time_range")}
+        return (
+            compiled.sql,
+            resolution,
+            {"filters": echo.get("filters"), "time_range": echo.get("time_range")},
+            now.date().isoformat(),
+        )
 
     def _compute_entry(
         self,
@@ -562,11 +575,11 @@ class ArtifactCompute:
         ran = plan.query if plan is not None else query
         with refresh_timing.entry():
             try:
-                sql, resolution, echo = self._compute_executable(query, plan)
+                sql, resolution, echo, run_date = self._compute_executable(query, plan, begun)
             except ArtifactError as exc:
                 return {"error": _direct_error(exc)}
             if trace is not None:
-                trace.sql, trace.resolution = sql, resolution
+                trace.sql, trace.resolution, trace.run_date = sql, resolution, run_date
             try:
                 dependencies = live._dependencies(sql, viewer)
             except Exception:
@@ -606,10 +619,9 @@ class ArtifactCompute:
                     if trace is not None:
                         trace.verification = {"status": "lapsed", "reason": held.reason}
                     return {"error": _direct_error(_EntryLapsed(held.reason, held.message))}
-            if plan is not None:
-                withheld = self._compute_withheld(query, plan, viewer, {**dependencies, "computed_at": begun})
-                if withheld is not None:
-                    return {"error": _direct_error(withheld)}
+            withheld = self._compute_withheld(query, plan, viewer, {**dependencies, "computed_at": begun})
+            if withheld is not None:
+                return {"error": _direct_error(withheld)}
             entry = {
                 "columns": list(result.columns),
                 "rows": [list(row) for row in result.rows],
@@ -646,6 +658,7 @@ class ArtifactCompute:
                 return {"error": _input_error(prepared)}
             if trace is not None:
                 trace.sql, trace.resolution = prepared.sql, prepared.resolution
+                trace.run_date = begun.date().isoformat()
             if proceed is not None and not proceed():
                 raise _ViewerQueryCancelled()
             try:
@@ -694,12 +707,19 @@ class ArtifactCompute:
     def _compute_withheld(
         self, query: Any, plan: Any, viewer: dict, dependencies: dict[str, Any]
     ) -> ArtifactError | None:
+        from src.artifacts import fetch_live
+
+        return fetch_live.fresh(lambda: self._compute_recheck(query, plan, viewer, dependencies))
+
+    def _compute_recheck(
+        self, query: Any, plan: Any, viewer: dict, dependencies: dict[str, Any]
+    ) -> ArtifactError | None:
         live = self._live
         try:
             denial = live._denial(query, viewer, dependencies, check_expiry=False)
             if denial is not None:
                 return ArtifactError("access_denied", 403, denial)
-            if plan.kind == "params":
+            if plan is None or plan.kind == "params":
                 return None
             from src.artifacts.filtered_runs import FilteredRuns
 
@@ -1110,6 +1130,7 @@ def _meta(
     context: ComputeContext, asked_for: DirectItem, entry: dict[str, Any], trace: _Trace, purpose: str, lane: str
 ) -> ComputeMeta:
     query, plan = asked_for.query, asked_for.plan
+    label = _verification(trace, entry)
     return ComputeMeta(
         purpose=purpose,
         lane=lane,
@@ -1123,8 +1144,19 @@ def _meta(
             "sql_sha256": hashlib.sha256(trace.sql.encode("utf-8")).hexdigest() if trace.sql else None,
             "certified": _certified_ref(query, trace.resolution),
         },
-        verification=_verification(trace, entry),
+        verification=label,
+        projection=_projection(query, entry, label),
+        run_date=trace.run_date if "error" not in entry else None,
+        refused=asked_for.refusal is not None,
     )
+
+
+def _projection(query: Any, entry: dict[str, Any], label: dict[str, str | None]) -> dict[str, Any]:
+    shown = entry.get("verification")
+    if isinstance(shown, dict) and "error" not in entry:
+        return dict(shown)
+    now = datetime.now(UTC)
+    return {**verified_metrics.labelled(query, str(label["status"]), label.get("reason"), now), "data_mode": "viewer"}
 
 
 def _certified_ref(query: Any, resolution: Any) -> dict[str, Any] | None:

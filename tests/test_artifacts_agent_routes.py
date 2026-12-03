@@ -669,7 +669,9 @@ def test_with_the_switch_off_the_agent_data_read_answers_the_bytes_fastapi_would
     monkeypatch.setattr("src.artifacts.agent_access.read_query", kept)
     served = client.get(f"/api/artifacts/{public_pub['id']}/data/q", headers=other_user_headers)
     assert served.status_code == 200, served.text
-    reference = FastAPI()
+    from app.serialization import AgnesJSONResponse
+
+    reference = FastAPI(default_response_class=AgnesJSONResponse)
     reference.get("/r", response_model=ArtifactQueryResult, response_model_exclude_unset=True)(lambda: answered[0])
     expected = Plain(reference).get("/r")
     assert served.content == expected.content

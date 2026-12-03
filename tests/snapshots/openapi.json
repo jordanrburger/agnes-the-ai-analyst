@@ -24620,13 +24620,14 @@
             "title": "Stale Seconds"
           },
           "state": {
-            "description": "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a result exists but is not shown, and its counts and timing are hidden; failed: the latest attempt left no result; refused: the caller's access refuses it; not_run: no attempt on record (for personal results, none kept).",
+            "description": "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a result exists but is not shown, and its counts and timing are hidden; failed: the latest attempt left no result; refused: the caller's access refuses it; not_run: no attempt on record (for personal results, none kept); computed_on_read: each read computes this query for you and nothing is kept.",
             "enum": [
               "ready",
               "withheld",
               "failed",
               "refused",
-              "not_run"
+              "not_run",
+              "computed_on_read"
             ],
             "title": "State",
             "type": "string"

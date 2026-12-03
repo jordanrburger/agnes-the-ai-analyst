@@ -19315,7 +19315,8 @@ def register_foundation_tools(
         numbers and nothing is kept). A ``withheld`` query exists but is not shown
         to you, so its counts and timing are hidden.
         ``state`` is ``ready``,
-        ``withheld``, ``failed``, ``refused`` or ``not_run``.
+        ``withheld``, ``failed``, ``refused``, ``not_run`` or
+        ``computed_on_read``.
         ``result_duration_ms`` is how long the run behind the result shown
         took; ``last_attempt_duration_ms`` and ``last_attempt_status`` describe
         the latest attempt, failed ones included; ``null`` when not measured.
@@ -19466,9 +19467,11 @@ def register_foundation_tools(
         In ``"viewer"`` data mode, where the instance computes on read
         (``artifact_data`` shows ``computed_on_read``), every read and every
         filtered run computes the numbers fresh under the caller's own access
-        and keeps nothing; each costs one of the caller's daily opens of the
-        report, a repeat or a retry included, so read a query once and reuse
-        the answer. Otherwise a caller's FIRST read of a query computes it
+        and keeps nothing: a read costs one of the caller's daily opens of the
+        report, a call with ``filters``, ``time_range`` or ``params`` one of the
+        caller's daily filtered runs of it plus the caller's and the report's
+        hourly filtered runs, a repeat or a retry included, so read a query
+        once and reuse the answer. Otherwise a caller's FIRST read of a query computes it
         fresh (cooldown-gated against repeated re-runs); later reads answer
         from that kept result and never refresh it. ``as_of`` says when its
         numbers were current and ``due`` (kept results only) is true once it
