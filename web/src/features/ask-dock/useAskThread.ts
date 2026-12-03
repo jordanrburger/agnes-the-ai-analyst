@@ -109,6 +109,8 @@ function turnFailure(message: HistoryMessage): Partial<AskAnswer> | null {
 
 const SELECTION_REFUSED = /^(artifact_chat_disabled|selection_[a-z_]+)$/
 
+const NOT_RECEIVED = 'Agnes didn’t get your question. Try again.'
+
 const QUOTED_INLINE = '\n\nThe passage I mean, quoted from the page:\n'
 
 function quotedInline<T extends { question: string; quote: string | null }>(blocks: T): T {
@@ -164,6 +166,7 @@ export function useAskThread(
     patch: (next: Partial<AskAnswer>) => void
     text: () => string
     decide: (choice: ApprovalChoice) => void
+    acked: () => boolean
   } | null>(null)
   const round = useRef(0)
   const last = useRef<{
@@ -429,7 +432,14 @@ export function useAskThread(
       card = { ...card, sending: true, submitted: choice }
       patch({ approval: card })
     }
-    current.current = { frame: onFrame, fail, patch, text: () => text, decide }
+    current.current = {
+      frame: onFrame,
+      fail,
+      patch,
+      text: () => text,
+      decide,
+      acked: () => acked,
+    }
     let live = stream.current
     if (!live) {
       const now = () => current.current
@@ -449,10 +459,10 @@ export function useAskThread(
         onStatus: (status) => {
           if (status.phase === 'failed')
             now()?.fail(status.message ?? 'The connection to Agnes dropped.')
-          else if (status.phase === 'idle' && isBusy(latest.current))
-            now()?.fail('The connection to Agnes dropped before the answer came back. Try again.')
+          else if (status.phase === 'idle' && isBusy(latest.current) && now()?.acked() === false)
+            now()?.fail(NOT_RECEIVED)
         },
-        onUndelivered: () => now()?.fail('Agnes didn’t get your question. Try again.'),
+        onUndelivered: () => now()?.fail(NOT_RECEIVED),
         onAdmitting: () => now()?.patch({ status: 'working', note: 'Thinking' }),
         onSendFailure: (copy) => now()?.fail(copy),
         onStopCopy: () => undefined,
@@ -471,7 +481,7 @@ export function useAskThread(
       if (round.current !== mine) return
     }
     const sent = await live.send(msgId, question, [], context ?? {})
-    if (!sent) fail('Agnes didn’t get your question. Try again.')
+    if (!sent) fail(NOT_RECEIVED)
   }
   const stop = () => {
     stopped.current = round.current
