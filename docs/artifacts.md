@@ -705,6 +705,23 @@ Mark as final records that the current published version has completed a creatio
 
 An owner webhook can explicitly subscribe to `final` while this feature is enabled. A committed Draft-to-Final transition queues an existing signed `artifact.changed` delivery with `kinds: ["final"]`, `status: "final"` and the `version_number` captured at that transition. Re-saving Final or publishing a later update does not repeat the phase-completion event. Existing `version` subscriptions can observe later updates. Defaults are unchanged, and ordinary reader watches do not subscribe to this event. Deliveries use the existing best-effort enqueue and retry pipeline; consumers must deduplicate by event identity and fetch the specified version rather than assume the head is unchanged. No Library or external catalog publisher is installed by enabling the feature.
 
+#### Brain Artifacts
+
+A Final artifact can be added to the Brain as a Brain Artifact: listed on its Brain's page and ranked first in artifact search, with its description. Nothing is pushed into sessions, and no facts are extracted from it. Needs `brain_pages` and corporate memory (`brain.available()`); otherwise Final behaves as before.
+
+State lives in four `artifacts` columns from revision `0732_artifact_brain`: `brain_state` (`added`, `declined` or null; a check constraint), `brain_changed_at`, `brain_changed_by` (a user id, or `backfill`) and `brain_domain_id`. The partial index `ix_artifacts_brain_added` covers `brain_state = 'added'`.
+
+- Final adds through `ArtifactsService._write_settings` (`brain` and `brain_description` in the settings body, `agnes artifact settings --status final [--no-brain] [--description]`, MCP `brain`); there is no second write path. The CLI and agents add unless told not to; the web window asks first.
+- A description edited in the window replaces the head version's summary. An artifact without a summary cannot be added by the backfill.
+- Moving to Draft or trash clears the state. Removing by hand sets `declined`, so the backfill skips it; adding again by hand is allowed.
+- Only the owner or an admin adds. Removing is also open to a Domain Owner of its domain. An editor's add returns HTTP 200 with `result: "owner_only"` and the Final transition still applies. Re-sending Final to an artifact already Final changes nothing.
+- The domain is chosen after commit by word matching of title and summary against the domain profiles; the owner does not choose it.
+- `PUT /api/artifacts/{id}/brain` with `{added, description?}` adds or removes (`BrainOut`: `state`, `result`, `domain_label`, `listed_on_brain_page`, `description`, `message`). Detail and list rows carry `brain_state`, `brain_domain_label`, `can_add_to_brain`; detail also `brain_available`, which the web bootstrap sends as `artifacts.brain_available`.
+- `in_brain` on `GET /api/artifacts`, MCP `artifact_list` and `agnes artifact list --in-brain|--not-in-brain` filters; Brain Artifacts rank above equal matches.
+- `POST /api/admin/brain-artifacts/backfill` (`{limit 1..100, dry_run}`, admin only; `agnes admin brain-artifacts backfill`) adds Final artifacts that have a summary and no Brain decision, oldest first, and reports `added`, `skipped_no_description` and `remaining`.
+- Audit events `artifact.brain.add` and `artifact.brain.remove`.
+- The Brain page lists a Brain Artifact in a "Brain Artifacts" group only when everyone who reads that Brain can open it (`src/brain_pages/brain_artifacts.py`).
+
 **Removing is always allowed; adding is limited.** A group the caller cannot
 share into — one an Admin or a previous owner added, that the owner is not a
 member of — is *foreign*. The owner may always take it away: its row on the
@@ -10649,6 +10666,12 @@ in `src/artifacts/viewer_authors.py`.
   resolves. Rotation issues new words, retires the old ones and moves the share
   id, `share_generation` and `password_epoch` in one transaction, so the old
   readable link dies with the old reader link. *Check:* `tests/db_pg/test_artifact_link_words_pg.py`.
+- **ART-10 — Brain state changes only through the service.** `brain_state` is
+  written only by `ArtifactsService._write_settings` and `set_brain`, which
+  hold the owner-or-admin rule for adding, clear the state when the artifact
+  leaves Final or goes to the trash, and mark a manual remove `declined` so the
+  backfill leaves it. A new surface calls the service, never the repository.
+  *Check:* `tests/db_pg/test_artifacts_brain_pg.py`.
 
 ## Security model
 

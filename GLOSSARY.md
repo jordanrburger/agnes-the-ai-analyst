@@ -547,7 +547,7 @@ _Avoid_: metadata (unqualified), front matter, Attribute
 An Artifact whose content can still be changed. Draft describes work in progress, not who may read it; a shared Draft remains shared.
 
 **Final Artifact**:
-An Artifact whose current published version has completed a creation phase and is considered valid for use. It remains a living document that can receive updates; the transition from Draft can notify downstream publication processes. Final does not change its sharing, freeze live data or finalize the independent members of a Space.
+An Artifact whose current published version has completed a creation phase and is considered valid for use. It remains a living document that can receive updates; the transition from Draft can notify downstream publication processes. Final does not change its sharing, freeze live data or finalize the independent members of a Space. Its owner can add it to the Brain as a Brain Artifact.
 
 **Artifact reader experience**:
 How an Artifact opens and which presentation choices, reader-menu shortcuts and companion chat it offers. These display choices do not grant or revoke access to the Artifact, its data or commenting.
@@ -1200,6 +1200,10 @@ _Avoid_: majority vote, auto-resolve, consensus (alone)
 **Brain Space**:
 The Space where one Brain reads company memory as Brain Pages: **Brain · Company** for what reaches everyone, **Brain · Finance** for the Finance Memory Domain. A person sees the Brain Space of every Brain they may read, and its index groups the Brain Pages by Memory Domain or function. Agnes Brain publishes and arranges it; Memory Items stay the truth behind it. There are no combined group Spaces.
 _Avoid_: Brain (the rail destination), knowledge base, wiki, Area
+
+**Brain Artifact**:
+A Final Artifact its owner or an admin added to the Brain. It is listed on its Brain's page and found first by artifact search, with its description; the Brain picks its Memory Domain. Nothing about it is pushed into sessions.
+_Avoid_: Brain reference, indexed artifact, Library
 
 **Brain Page**:
 One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Under Brain autopilot it can end with a short part for definitions of its subject that nobody has settled yet, which are not facts. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment. The facts of subjects with fewer items share one page per Brain, **General**, until their subject has three and gets its own page.

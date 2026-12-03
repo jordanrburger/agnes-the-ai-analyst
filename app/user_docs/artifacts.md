@@ -1286,6 +1286,12 @@ and organize its Pages or space members without reopening it as Draft.
 The status stays Final unless you explicitly change it. Without this feature,
 the existing Final content protection remains in effect.
 
+**Add to the Brain.** When the Brain is on, marking an artifact Final can also add it to the Brain as a **Brain Artifact**. Every place that marks Final (the artifact page, the list, the status bar in the reader and the bulk bar) opens the same small window. It shows who can read the artifact, an **Add to the Brain** box that is ticked, and a description you can edit; the description is what search and the Brain page show about it. {{ brand }} picks the domain; you do not. Untick the box for a plain Final. Only the owner or an admin can add; an editor sees **Ask the owner to add it to the Brain.** and the artifact is still marked Final. In a bulk action the box applies to all selected artifacts you own, and the descriptions stay as they are.
+
+A Brain Artifact shows a **Brain Artifact** badge with its domain and a **Remove** button for the owner, an admin or a Domain Owner of that domain. Removing it leaves the artifact Final and keeps an admin's batch from adding it again. Moving it back to Draft or to the trash takes it out of the Brain. Brain Artifacts are listed on their Brain's page and found first in search; nothing is pushed into conversations.
+
+From the command line, `agnes artifact settings <id> --status final` adds it to the Brain unless you pass `--no-brain`; `--description "..."` sets the description. `agnes artifact brain add <id>` and `agnes artifact brain remove <id>` change it later. `agnes artifact list --in-brain "<words>"` searches only Brain Artifacts, and the `artifact_list` tool takes `in_brain`. The `artifact_settings` tool takes `brain` and `brain_description` with `status` final.
+
 Under **Webhooks**, **Marked as final** can notify a receiver when Draft first
 becomes Final. The notification names the version at that moment. Saving the
 same status again does not repeat it; choose **New version** too if the receiver

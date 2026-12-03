@@ -163,6 +163,10 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    With `brain_pages`, `src/brain_pages/` also publishes the items as pages
    (`sync.py`, job `brain-pages-sync`, per audience, so a page never shows more
    than a session would receive); `knowledge_search` hits carry `page_url`.
+   Brain Artifacts (Final artifacts an owner added, `src/artifacts/brain.py`)
+   are found by search (`artifact_list` with `in_brain`) and listed on Brain
+   pages (`src/brain_pages/brain_artifacts.py`), never pushed; `delivery.py`
+   is unchanged.
 
 **Hidden test data.** A Brain Score run that tests the loop on a real instance
 writes real rows tagged with its run id in `test_run_id`
