@@ -491,7 +491,7 @@ def test_keboola_gpu_fills_the_endpoint_and_a_built_in_model_empties_it(seeded_a
         assert response.status_code == 200, response.text
 
     without_reranker = {**_PRESET, "reranker_url": "", "reranker_model": ""}
-    old_reranker = {"url": "https://gpu.example.com/old/rerank", "model": "old/rerank"}
+    old_reranker = {"url": "https://gpu.example.com/old/rerank", "model": "old/rerank", "provider": "models-box"}
     moved_reranker = {**_PRESET, "reranker_model": "example/rerank-2"}
     _write_overlay(
         {
@@ -510,6 +510,7 @@ def test_keboola_gpu_fills_the_endpoint_and_a_built_in_model_empties_it(seeded_a
     )
     save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
     assert reranker_config() is None
+    assert not get_value("search", "reranker", "provider")
 
     save({"search": {"keboola_gpu": {**without_reranker, "dimensions": None}}})
     save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})

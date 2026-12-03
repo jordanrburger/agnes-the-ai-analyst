@@ -219,10 +219,13 @@ function offerSearchProviders(data: SettingsResponse, byKey: Map<string, Setting
     const picked = typeof item.value === 'string' ? item.value : ''
     item.kind = 'select'
     item.control = undefined
-    item.options = names.map((name) => ({ value: name, label: name }))
+    item.options = [
+      { value: '', label: 'None' },
+      ...names.map((name) => ({ value: name, label: name })),
+    ]
     if (picked && !names.includes(picked))
       item.options.push({ value: picked, label: `${picked} (not usable)` })
-    if (!item.options.length)
+    if (item.options.length === 1)
       item.options.push({
         value: '_none',
         label: 'No provider yet',

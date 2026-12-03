@@ -2359,6 +2359,8 @@ def _apply_search_model_choice(sections: dict[str, dict[str, Any]], current: Any
             search[part] = None
         else:
             search[part] = {**sent, **values} if chosen else {**values, **sent}
+    if chosen:
+        search["embeddings"]["provider"] = search["reranker"]["provider"] = ""
     return sections
 
 
