@@ -36,6 +36,7 @@ from cli.fixed_width import column_width, fixed_width_cell, fixed_width_row
 from cli.issue_render import comment_author as _comment_author
 from cli.issue_render import header_line as _header_line
 from cli.issue_render import reporter_name
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import issue_not_found_hint
 
@@ -296,7 +297,7 @@ def _print_rubric(body: dict) -> None:
     typer.echo(f"Triage: {state}")
     typer.echo(f"Coordinators group: {body.get('coordinators_group_id') or 'Admin (no group named)'}")
     if body.get("coordinators_description"):
-        typer.echo(f"Coordinators also take: {body['coordinators_description']}")
+        typer.echo(f"Coordinators also take: {terminal_plain(body['coordinators_description'])}")
     responders = body.get("responders") or []
     if not responders:
         typer.echo("No responders: every report goes to the coordinators.")

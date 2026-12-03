@@ -3130,7 +3130,7 @@ The instance's list of issue responders, each with a description of what it take
 _Avoid_: Routing rules, triage config
 
 **Default Responder**:
-The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, when the reporter is the only member of the chosen group, or when the report is withheld from outside services. Staffed by the coordinators group, or by the `Admin` group when none is named.
+The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, when the reporter is the only member of the chosen group, or when the report is withheld from outside services; also the kinds of report the rubric's coordinators description names. Staffed by the coordinators group, or by the `Admin` group when none is named.
 _Avoid_: Fallback queue, catch-all
 
 **Released Key**:

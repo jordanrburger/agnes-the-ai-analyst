@@ -14,7 +14,7 @@ follow a report is in [Reporting a problem](/documentation/reporting-a-problem).
 ## Two ways to run it
 
 **Coordinators** are the group of your people who take every report no team
-clearly takes. With no group named, the `Admin` group is the coordinators.
+clearly takes, and any kind of report the rubric gives them on purpose. With no group named, the `Admin` group is the coordinators.
 
 | | Your own support only | With the support team (recommended) |
 | --- | --- | --- |

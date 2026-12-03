@@ -198,6 +198,8 @@ def parse_coordinators_description(raw: Mapping[str, Any]) -> str | None:
     value = raw.get("coordinators_description")
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
+    if not isinstance(value, str):
+        raise RubricError("invalid_rubric", "coordinators: `coordinators_description` must be text or null")
     return _text(raw, "coordinators_description", MAX_DESCRIPTION_CHARS, where="coordinators")
 
 
@@ -464,7 +466,7 @@ def triage_extractor() -> Any:
         return _extractor_cache[1]
 
 
-def _system(responders: tuple[Responder, ...], coordinators_description: str | None = None) -> str:
+def _system(responders: tuple[Responder, ...], coordinators_description: str | None) -> str:
     lines = [f"- `{r.id}`: {r.name}. Takes: {r.description}" for r in responders]
     default = f"- `{DEFAULT_RESPONDER_ID}`: the coordinators. Takes every report no other responder clearly takes."
     lines.append(f"{default} Also takes: {coordinators_description}" if coordinators_description else default)
