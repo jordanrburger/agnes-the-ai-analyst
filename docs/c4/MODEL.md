@@ -3665,6 +3665,7 @@ The only container that talks to the host's Incus socket, in the computers compo
 
 - Uses:
   - → `computer` Computer — Creates, starts, hibernates, resets; exec, files, screen relay [Incus socket]
+  - → `computersPool` Computers pool — Creates, snapshots, restores and removes home volumes and machines [Incus socket]
 - Used by:
   - ← `api` role: api — Computer lifecycle, files, services and the screen relay [HTTP]
   - ← `gateway` role: gateway — Starts the computer; runs the session; stdin and frame stream [HTTP]
@@ -3678,6 +3679,7 @@ scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick (by a cron l
 
 - Uses:
   - → `computersRunner` computers-runner — Starts the sidecar; reads the running version and the image build files from it [Docker CLI]
+  - → `computersPool` Computers pool — Creates it, recovers it from the dedicated disk after a VM replacement, grows it [Incus CLI, btrfs]
   - → `computer` Computer — Builds and replaces the agnes-computer image computers start from [Incus CLI]
   - → `stateDisk` Instance data disk — Reads the features and computers blocks of the instance.yaml overlay [File]
 
@@ -3688,6 +3690,7 @@ scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick (by a cron l
 Owned by a person and shared by their agents by default, with more only up to computers.max_per_owner (default 1): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker.
 
 - Uses:
+  - → `computersPool` Computers pool — Its machine disk and home volume [Incus storage]
   - → `apiBroker` Secret broker — Every model call, ticket-gated [HTTP]
   - → `publicWeb` Public web sites — The agent's browser opens and drives sites, limited to the computer's allowed sites [HTTPS]
   - → `api` role: api — The saved-logins filler in the agent's browser waits for a fill request and redeems a signed single-use grant for one login [HTTP, per-computer credential]
@@ -4047,6 +4050,17 @@ legacy: a file rebuilt and swapped in atomically; ducklake: catalog in Postgres 
   - ← `apiMcp` MCP server — Constrained SELECT for /api/mcp/query-table [DuckDB]
   - ← `apiInstanceAdmin` Instance admin and operations — Master-view rebuild after a remote Keboola registration in every role; other rebuilds only with the worker role [DuckDB]
   - ← `wkOrchestrator` SyncOrchestrator — Rebuilds master views, or copy-ingests into DuckLake [DuckDB / DuckLake]
+
+### Computers pool — `computersPool`
+
+*Container · Incus storage pool, btrfs*
+
+The Incus storage pool agnes: every computer's home volume, machine disk and snapshots, and the computer images. As a btrfs pool on the dedicated Computers disk it survives a VM replacement; as a file on the boot disk it is lost with the VM.
+
+- Used by:
+  - ← `computersHost` Computers host setup — Creates it, recovers it from the dedicated disk after a VM replacement, grows it [Incus CLI, btrfs]
+  - ← `computersRunner` computers-runner — Creates, snapshots, restores and removes home volumes and machines [Incus socket]
+  - ← `computer` Computer — Its machine disk and home volume [Incus storage]
 
 ### Instance data disk — `stateDisk`
 

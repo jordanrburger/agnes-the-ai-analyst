@@ -142,6 +142,10 @@ analytics = container "Analytics plane" "legacy: a file rebuilt and swapped in a
     tags "Datastore"
 }
 
+computersPool = container "Computers pool" "The Incus storage pool agnes: every computer's home volume, machine disk and snapshots, and the computer images. As a btrfs pool on the dedicated Computers disk it survives a VM replacement; as a file on the boot disk it is lost with the VM." "Incus storage pool, btrfs" {
+    tags "Datastore"
+}
+
 stateDisk = container "Instance data disk" "DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, chat workspaces, uploaded sessions and CLAUDE.local.md, marketplace clones, Store entities, collection files, packaged knowledge data-app repositories and a private immutable CLI wheel cache." "Filesystem" {
     tags "Datastore"
 }

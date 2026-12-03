@@ -198,6 +198,7 @@ flowchart TB
     e_appState[("App state<br/>[Container: PostgreSQL #124; DuckDB]")]
     e_extracts[("Extracts tree<br/>[Container: Filesystem]")]
     e_analytics[("Analytics plane<br/>[Container: DuckDB #124; DuckLake]")]
+    e_computersPool[("Computers pool<br/>[Container: Incus storage pool, btrfs]")]
     e_stateDisk[("Instance data disk<br/>[Container: Filesystem]")]
   end
   subgraph b2["Analyst workstation"]
@@ -281,6 +282,9 @@ flowchart TB
   e_appsRunner -->|"Creates, wakes and sleeps the container, and runs and removes the one-off…"| e_dataApp
   e_computersRunner -->|"Creates, starts, hibernates, resets; exec, files, screen relay [Incus socket]"| e_computer
   e_computersHost -->|"Starts the sidecar; reads the running version and the image build files from…"| e_computersRunner
+  e_computersHost -->|"Creates it, recovers it from the dedicated disk after a VM replacement, grows…"| e_computersPool
+  e_computersRunner -->|"Creates, snapshots, restores and removes home volumes and machines [Incus…"| e_computersPool
+  e_computer -->|"Its machine disk and home volume [Incus storage]"| e_computersPool
   e_computersHost -->|"Builds and replaces the agnes-computer image computers start from [Incus CLI]"| e_computer
   e_computersHost -->|"Reads the features and computers blocks of the instance.yaml overlay [File]"| e_stateDisk
   e_sandbox -->|"Docker provider: Agnes API and MCP calls over the internal network; model…"| e_api
@@ -309,7 +313,7 @@ flowchart TB
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
-  class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
+  class e_appState,e_extracts,e_analytics,e_computersPool,e_stateDisk,e_localAnalytics datastore
   class e_renderBrowser,e_renderEgressProxy,e_stepEgressProxy,e_computer,e_sandbox,e_sandboxMetadataGuard,e_fetchSqlRunner,e_sheetEngineWorker,e_xlsxParser,e_httpErrorWorker,e_dataApp ephemeral
   class e_caddy,e_documentOcrRunner,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_previewBrowser,e_previewEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_coordination infra
   class e_businessUser,e_administrator person
