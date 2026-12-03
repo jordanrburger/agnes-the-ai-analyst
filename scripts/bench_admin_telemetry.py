@@ -147,7 +147,7 @@ def seed(pgdata: Path, history_days: int) -> None:
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = engine.url.render_as_string(hide_password=False)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     params = {**SCALE, "history_days": history_days}
     per_day = (SCALE["events_7d"] - SCALE["events_1d"]) / 6
     chunks = [

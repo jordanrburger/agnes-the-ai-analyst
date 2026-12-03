@@ -1547,6 +1547,17 @@ CATALOG: dict[str, AuditEvent] = {
         "A running agent resolved an Agent flag it had raised. Params carry the flag id and the outcome, never "
         "the resolution text.",
     ),
+    "agent.flag.dismissed": AuditEvent(
+        "agent.flag.dismissed",
+        "mutation",
+        "A person set aside an Agent flag that reached them. Params carry the agent id and the person's one-line "
+        "reason, the record a reviewer needs for why it was set aside.",
+    ),
+    "agent.flag.undismissed": AuditEvent(
+        "agent.flag.undismissed",
+        "mutation",
+        "A person took back their own dismissal of an Agent flag, so it is open again for everyone it reached.",
+    ),
     "agent.task.wait": AuditEvent(
         "agent.task.wait",
         "mutation",
@@ -3058,6 +3069,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An ontology draft was filled with a proposal drafted from a sample of documents.",
     ),
+    "ontology_draft.suggestion_accept": AuditEvent(
+        "ontology_draft.suggestion_accept", "mutation", "A suggested type was added to an ontology draft."
+    ),
+    "ontology_draft.suggestion_dismiss": AuditEvent(
+        "ontology_draft.suggestion_dismiss", "mutation", "A suggested type was dismissed from an ontology draft."
+    ),
     "data_package.builder_turn": AuditEvent(
         "data_package.builder_turn", "mutation", "An admin exchanged one turn with the data-package builder assistant."
     ),
@@ -4089,6 +4106,13 @@ CATALOG: dict[str, AuditEvent] = {
         "A declared view of a hosted data app was read through the agent view surface. Params carry the view "
         "name, the agent id when an agent asked, the person who asked, the identity it ran as, the data identity, "
         "the surface and the row count, never the rows or the SQL. A refused read carries the refusal code.",
+    ),
+    "data_app.progress_read": AuditEvent(
+        "data_app.progress_read",
+        "read",
+        "How far along a report is for a month was read from a hosted data app's declared progress action, "
+        "as the person asking (Home's report card). Params carry the report, the month and the identity it ran "
+        "as, never the answer.",
     ),
     "data_app.agent_action_call": AuditEvent(
         "data_app.agent_action_call",

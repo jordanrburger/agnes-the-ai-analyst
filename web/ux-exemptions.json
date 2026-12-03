@@ -264,10 +264,6 @@
       "kind": "not-a-page",
       "reason": "Filters a shared item's tables inside the hover popover of the share-request review (inline on touch); it ends when the popover closes, and several items can each show one at a time."
     },
-    "features/agents-list/NewAgentGallery.tsx": {
-      "kind": "not-a-page",
-      "reason": "A search inside the new-agent gallery dialog; it ends when the dialog closes."
-    },
     "features/artifact-detail/AddArtifactsDialog.tsx": {
       "kind": "not-a-page",
       "reason": "The search finds artifacts inside the Add artifacts dialog, which closes when you save."

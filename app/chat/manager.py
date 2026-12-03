@@ -3756,34 +3756,6 @@ class ChatManager:
                     # as two different facts.
                     session_ids=tuple(sorted(active_ids)),
                 )
-        from app.chat.profile_context import profile_subject_is_exclusive
-
-        if profile and profile_subject_id and profile_subject_is_exclusive(profile):
-            # One live builder conversation per draft. Two tabs on the same
-            # one each create a session, both leave the rail, and the lookup
-            # hands back only the newest — so the older transcript was
-            # reachable from nowhere (Devin Review, #2736). Releasing before
-            # the insert hands it back to the archive, where its owner can
-            # still read it, and leaves exactly one conversation current.
-            # Best-effort: a failure here must not refuse a conversation.
-            #
-            # Gated on `profile_subject_is_exclusive`: `release_profile_
-            # subject` archives EVERY session carrying this subject with no
-            # user/profile filter, which is only safe for a subject with one
-            # owner and one live conversation about it (the agent builder's
-            # draft). A profile like `artifact-discuss`, whose subject (the
-            # artifact) many different users hold their own conversation
-            # about, must never call it — that would archive a stranger's
-            # transcript the moment another reader opened Discuss on the same
-            # artifact.
-            try:
-                self._repo.release_profile_subject(profile_subject_id)
-            except Exception:
-                logger.warning(
-                    "chat: could not release the earlier builder conversations of %s",
-                    profile_subject_id,
-                    exc_info=True,
-                )
         created = self._repo.create_session(
             user_email=user_email,
             surface=surface,

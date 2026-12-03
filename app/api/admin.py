@@ -8499,6 +8499,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 10,
             "hint": "Seconds of the render's time limit kept for each viewport still to capture while live data loads (3-30); the data wait ends early enough to leave them. Read on every call.",
         },
+        "trace_max_elements": {
+            "kind": "int",
+            "default": 500,
+            "hint": "Most bound numbers one render's trace lists per viewport (1-2000); more are counted and reported as truncated. Read on every call.",
+        },
+        "trace_max_bytes": {
+            "kind": "int",
+            "default": 262144,
+            "hint": "Largest stored trace of one viewport, in bytes (16384-1048576); elements past it are dropped and the trace is reported as truncated. Read on every call.",
+        },
         "retention_minutes": {
             "kind": "int",
             "default": 60,
@@ -13441,14 +13451,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
             ),
         },
-        "agent_opens_ready": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_opens_ready", False),
-            "hint": (
-                "A new agent opens with its greeting, ready to use, without asking what to do and what to check "
-                "before acting. OFF by default. Takes effect on the next request."
-            ),
-        },
         "approval_levels": {
             "kind": "bool",
             "default": _flag_default("features", "approval_levels", False),
@@ -16456,6 +16458,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "agent_opens_ready"): (
+        "it is ignored; every new agent opens its conversation with its greeting and asks no setup questions. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "settings_card_outcomes"): (
         "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "
         "a card proposed by mistake. Send null to remove a leftover value."

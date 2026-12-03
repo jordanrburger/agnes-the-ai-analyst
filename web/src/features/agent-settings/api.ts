@@ -44,6 +44,5 @@ export function agentBuilderApi(api: ApiClient) {
       )
     },
     remove: list.remove,
-    saveTemplate: list.saveTemplate,
   }
 }

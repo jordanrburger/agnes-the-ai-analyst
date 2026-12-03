@@ -118,7 +118,7 @@ def test_cutover_from_a_pre_0206_source_carries_a_null_tier_as_available(pg_engi
     source_url = pg_engine.url.set(database=source_db)
     source = sa.create_engine(source_url)
     try:
-        command.upgrade(_alembic_config(source_url.render_as_string(hide_password=False)), "head")
+        command.upgrade(_alembic_config(source_url.render_as_string(hide_password=False)), "heads")
         with source.begin() as conn:
             conn.execute(sa.text("ALTER TABLE resource_grants ALTER COLUMN requirement DROP DEFAULT"))
             conn.execute(sa.text("ALTER TABLE resource_grants ALTER COLUMN requirement DROP NOT NULL"))

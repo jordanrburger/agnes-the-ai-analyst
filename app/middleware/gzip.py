@@ -38,7 +38,10 @@ def is_compressible_content_type(content_type: str) -> bool:
 
 
 def _streams_events(headers: Headers) -> bool:
-    return _media_type(headers.get("content-type", "")) in _NEVER_COMPRESSED_MEDIA_TYPES
+    return (
+        _media_type(headers.get("content-type", "")) in _NEVER_COMPRESSED_MEDIA_TYPES
+        or headers.get("x-accel-buffering", "").strip().lower() == "no"
+    )
 
 
 async def _send_start_now(responder: IdentityResponder) -> None:
@@ -87,6 +90,7 @@ class _ContentTypeGZipResponder(GZipResponder):
                 or partial_content
                 or should_annotate_error(self.scope, message["status"], headers)
                 or not is_compressible_content_type(headers.get("content-type", ""))
+                or _streams_events(headers)
             )
             if _streams_events(headers):
                 await _send_start_now(self)

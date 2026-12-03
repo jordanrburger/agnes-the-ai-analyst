@@ -46,6 +46,7 @@ EXCLUDED_FROM_SWEEP = {
     "collections_rerank": "gates a call to the search re-ranker inside Collections search and has no page or route to probe; covered by tests/test_ingest_retrieval.py",
     "search_index_mirror": "gates a background copy into the search index and has no page or route to probe; covered by tests/test_search_index_mirror_switch.py",
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
+    "artifact_live_direct": "keeps checked query sets in memory and refuses remote reads at run time; no response differs while the catalog is stable, so the sweep cannot probe it; covered by tests/artifacts/test_manifest_cache.py",
     "chat_admin_policy_data_apps": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_tables": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_jobs_routine": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
@@ -527,7 +528,6 @@ SWEEP: dict[str, SweptFlag] = {
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
-    "agent_opens_ready": SweptFlag(("features", "agent_opens_ready")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
@@ -615,6 +615,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_auto_reconcile": SweptFlag(("features", "graph_auto_reconcile")),
     "graph_word_order_key": SweptFlag(("features", "graph_word_order_key")),
     "ontology_query_map": SweptFlag(("features", "ontology_query_map")),
+    "ontology_auto_proposal": SweptFlag(("features", "ontology_auto_proposal")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),

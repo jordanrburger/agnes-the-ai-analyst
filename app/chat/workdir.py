@@ -1286,13 +1286,9 @@ class WorkdirManager:
         and those are written for a chat USER, not for an author: the
         `agnes-web-guide` skill advertises itself as the thing to load
         "whenever a chat user asks ... how to do something in the UI", which
-        is the exact shape of the sentence an owner opens a builder with. Seen
-        live on the agent builder — "I need an agent that writes hi to me
-        every day" was answered with directions to the Agents page, a list of
-        the owner's other empty drafts and a mermaid diagram, with
-        `agent_builder_propose` never called and the configuration panel left
-        empty. The persona's "You LEAD" lost to a guide whose whole job is to
-        send the reader somewhere else. A profiled session therefore carries
+        is the exact shape of the sentence an owner opens a builder with. The
+        persona's "You LEAD" loses to a guide whose whole job is to send the
+        reader somewhere else. A profiled session therefore carries
         exactly one skill: its own.
         """
         import shutil

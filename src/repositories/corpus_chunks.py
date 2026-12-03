@@ -8,11 +8,11 @@ Template: src/repositories/corpus_files.py.
 
 from __future__ import annotations
 
-import secrets
 from typing import TYPE_CHECKING, Any
 
 import duckdb
 
+from src.search.chunk_ids import chunk_ids
 from src.search.chunk_window import CHUNK_WINDOW_SQL
 from src.search.words import words
 
@@ -135,13 +135,15 @@ class CorpusChunksRepository:
             emb = chunk.get("embedding")
             if emb is not None and len(emb) != _EMBED_DIM:
                 raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(emb)}")
-        for chunk in chunks:
-            chunk_id = "ck_" + secrets.token_hex(8)
+        for chunk_id, chunk in zip(chunk_ids(chunks), chunks):
             self.conn.execute(
                 "INSERT INTO corpus_chunks "
                 "(id, corpus_id, file_id, ordinal, text, embedding, "
                 " section_path, page, bbox, metadata) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (id) DO UPDATE SET corpus_id = EXCLUDED.corpus_id, ordinal = EXCLUDED.ordinal, "
+                "page = EXCLUDED.page, bbox = EXCLUDED.bbox, metadata = EXCLUDED.metadata, "
+                "created_at = now()" + ("" if chunk.get("embedding") is None else ", embedding = EXCLUDED.embedding"),
                 [
                     chunk_id,
                     chunk["corpus_id"],
@@ -228,7 +230,7 @@ class CorpusChunksRepository:
         ).fetchall()
         return [dict(zip(("chunk_id", "ordinal", "section_path", "text"), row)) for row in rows]
 
-    def list_text_for_file(self, file_id: str) -> list[str]:
+    def list_text_for_file(self, file_id: str, limit: int | None = None) -> list[str]:
         """Chunk texts for one file in ordinal order — nothing else.
 
         The whole-file text a preview pages over needs only this column;
@@ -239,7 +241,7 @@ class CorpusChunksRepository:
             "SELECT text FROM corpus_chunks WHERE file_id = ? ORDER BY ordinal",
             [file_id],
         ).fetchall()
-        return [r[0] for r in rows]
+        return [r[0] for r in rows][:limit]
 
     def file_ids_with_text(self, scope: ReadScope, file_ids: list[str]) -> set[str]:
         if not file_ids:

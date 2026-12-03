@@ -1,30 +1,33 @@
 ---
-paths: ["migrations/**", "scripts/dev/renumber_migration.py"]
+paths: ["migrations/**", "scripts/dev/new_migration.py"]
 ---
 
 # Alembic migrations
 
-`migrations/HEAD` holds one line: the id of the chain's single head. Every PR
-that adds a revision rewrites it to its own id, so two PRs on the same parent
-conflict in git as soon as one lands, instead of failing every `test-pg` shard
-in the merge queue with `Multiple head revisions are present`.
+A revision id never changes and the chain may have several heads, so two PRs
+that add a migration never touch the same line.
 
-- After `alembic revision`, and after merging `main` when `migrations/HEAD`
-  conflicts, run `python3 scripts/dev/renumber_migration.py`. It re-parents
-  and renumbers only this branch's own revisions onto `main`'s head, moves
-  their `migrations/shipped/` markers, renames the old id in files the branch
-  changed, rewrites `migrations/HEAD`, and stages the result.
-- An open pull request whose only conflict with `main` is `migrations/HEAD`
-  is renumbered and pushed by the `migration-renumber` workflow after it
-  proves the result; pull before your next push. `--merge` makes the script
-  merge `main` first and refuse any other conflict.
-- Never renumber a revision `main` already has: databases are stamped with it
-  (issue #2086). The script refuses by construction; do not do it by hand.
-- A pushed id may already be applied to that branch's dev database, so the
-  script writes `migrations/renumbered/<old id>.json`, a repair the app runs at
-  boot. Commit it with the renumber and never delete one.
-- Resolving the conflict by keeping your own line without re-parenting leaves
-  two heads; `tests/test_alembic_revision_ratchet.py` fails on it.
+- Create a revision with `python3 scripts/dev/new_migration.py <slug>`. The id
+  is `YYMMDD_<slug>` (32 characters at most), `down_revision` is every head of
+  your tree, and the empty `migrations/shipped/<id>` marker is created with it.
+  Do not run `alembic revision` and do not number a file by hand.
+- The date in an id is only a name. Order comes from `down_revision` alone, so
+  a revision dated earlier than one already applied still runs on a database
+  that has the later one.
+- Never use `depends_on` and never list a parent that another listed parent
+  already descends from: either can make `upgrade heads` crash.
+- Never rename or renumber a revision.
+- `tests/db_pg/test_alembic_head_order.py` upgrades the heads in every order
+  and fails when one order breaks or gives another schema. It fails after you
+  merge `main` when your revision and a sibling now on `main` touch the same
+  object: point your revision's `down_revision` at that sibling, replacing the
+  old parent it descends from, or adding to it when it does not. Only a revision
+  that is not on `main` may be edited this way, and a dev database that already
+  applied it must be reset, because it would skip the sibling.
+- Merging `main` into your branch never conflicts in `migrations/`. If two
+  revisions share one id, stop and ask: a database may already carry it.
+- Legacy ids `NNNN_name` and `migrations/renumbered/*.json` stay for the
+  databases that carry them; no new repair file is written.
 
 Full rules: [`docs/migrations.md`](../../docs/migrations.md) → "Two pull
-requests on the same parent".
+requests that add a migration".

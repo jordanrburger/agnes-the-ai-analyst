@@ -1391,7 +1391,6 @@ TITLE_OVERRIDES: dict[str, str] = {
     "admin_directory_absences_import": "Set The Absences Of A Directory Source",
     "notification_mark_unread": "Update Notification As Unread",
     "collection_folder_reindex": "Reindex A Collection Folder",
-    "agent_builder_propose": "Update The Agent Builder Draft",
     "remember": "Add A Note To Remember",
     "catalog": "List Available Tables",
     "wallet_overview": "Read The Agent Wallet Overview",

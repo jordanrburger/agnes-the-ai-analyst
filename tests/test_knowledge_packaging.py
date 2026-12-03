@@ -374,15 +374,21 @@ class TestDeadline:
         assert (artifacts_dir() / "col_a.duckdb").exists()
 
 
-def test_the_fingerprint_flips_when_a_vector_of_another_length_is_replaced(monkeypatch):
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ({"embedding": [0.1] * 384}, {"embedding": [0.1] * 1024}),
+        ({"created_at": "2026-01-01 00:00:00"}, {"created_at": "2026-01-02 00:00:00"}),
+    ],
+    ids=["vector of another length", "written again under the same id"],
+)
+def test_the_fingerprint_flips_when_a_chunk_row_changes_under_the_same_id(monkeypatch, old, new):
     from src.knowledge_packaging import corpus_fingerprint
 
     monkeypatch.setattr("src.knowledge_packaging.embedding_dimension", lambda: 1024)
-    old = [dict(CHUNKS[1], embedding=[0.1] * 384)]
-    new = [dict(CHUNKS[1], embedding=[0.1] * 1024)]
     prints = []
-    for chunks in (old, new):
-        p1, p2, p3 = _patched(chunks)
+    for change in (old, new):
+        p1, p2, p3 = _patched([{**CHUNKS[1], **change}])
         with p1, p2, p3:
             prints.append(corpus_fingerprint("col_a"))
 

@@ -2,6 +2,7 @@ import { Button, HoverCard, Kbd, ThinkingIndicator } from '@keboola/design'
 import {
   ArrowRight,
   ChevronDown,
+  Clock,
   Info,
   MessageCircle,
   Pencil,
@@ -556,6 +557,7 @@ const NOTICE_ICON = {
   warn: TriangleAlert,
   info: Info,
   stopped: Square,
+  waiting: Clock,
 } as const
 
 export type ChatNoticeAction =
@@ -614,7 +616,7 @@ export function ChatInlineNotice({
   const detailsId = useId()
   const notice = useRef<HTMLDivElement>(null)
   const Icon = NOTICE_ICON[tone]
-  const quiet = tone === 'stopped'
+  const quiet = tone === 'stopped' || tone === 'waiting'
   const variant = quiet ? 'invisible' : 'secondary'
   useEffect(() => {
     const el = notice.current

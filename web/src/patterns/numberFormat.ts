@@ -35,7 +35,13 @@ export function formatPercent(ratio: number, options: NumberOptions = {}): strin
 export function formatMoney(
   amount: number,
   currency: string,
-  options: { digits?: number; minDigits?: number; compact?: boolean } = {},
+  options: {
+    digits?: number
+    minDigits?: number
+    compact?: boolean
+    signed?: boolean
+    narrow?: boolean
+  } = {},
 ): string {
   const { digits, minDigits } = options
   const fraction: Intl.NumberFormatOptions =
@@ -44,12 +50,15 @@ export function formatMoney(
       : minDigits !== undefined
         ? { minimumFractionDigits: minDigits }
         : {}
-  return format({
+  const text = format({
     style: 'currency',
     currency: currency.toUpperCase(),
     ...fraction,
     ...(options.compact ? { notation: 'compact' } : {}),
+    ...(options.signed ? { signDisplay: 'exceptZero' } : {}),
+    ...(options.narrow ? { currencyDisplay: 'narrowSymbol' } : {}),
   }).format(amount)
+  return options.signed ? text.replace('-', '\u2212') : text
 }
 
 export function formatUsd(amount: number, digits = 2): string {
