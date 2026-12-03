@@ -1009,6 +1009,8 @@ def _execute_internal_statement(
     *,
     timeout_s: float | None = None,
     plan_only: bool = False,
+    registered: list[dict] | None = None,
+    registered_source=None,
 ) -> tuple[list[str], list[tuple], _TruncationFields, bool, dict | None]:
     from src.db import _get_state_dir
 
@@ -1034,6 +1036,7 @@ def _execute_internal_statement(
         params: dict[str, object] = {
             "sql_hash": _internal_query_sql_hash(request.sql or "", dry_run=plan_only),
             "internal_tables": internal_refs,
+            **_registered_audit_fields(registered),
             "is_admin": is_admin,
             "refusal": refusal,
             "duration_ms": int((time.monotonic() - t0) * 1000),
@@ -1046,7 +1049,7 @@ def _execute_internal_statement(
             first_table = _first_table_from_sql(request.sql)
             resource = f"table:{first_table}" if first_table else "adhoc"
         else:
-            resource = "table:" + ",".join(internal_refs)
+            resource = _internal_audit_resource(internal_refs, registered)
         log_safe(
             user_id=_identity_for_audit(user)[0],
             action=_audit_action(plan_only, "query.internal"),
@@ -1075,6 +1078,8 @@ def _execute_internal_statement(
             withhold_transcript_columns=not reads_transcript_derived(user, conn),
             reads_transcripts=internal_reads_transcripts(user, conn),
             plan_only=plan_only,
+            registered_tables=tuple(view_name_for_registry_row(row) for row in registered or ()),
+            registered_source=registered_source,
         )
     except InternalAccessError as exc:
         raise _refused("internal_access", f"Internal query rejected: {exc}") from exc
@@ -1103,6 +1108,8 @@ def _run_internal_query(
     internal_refs: list[str],
     *,
     timeout_s: float | None = None,
+    registered: list[dict] | None = None,
+    registered_source=None,
 ) -> "QueryResponse":
     """Execute a SELECT against system.duckdb under per-request RBAC views.
 
@@ -1112,7 +1119,14 @@ def _run_internal_query(
     a hint that points at ``agnes catalog`` for the registered ids.
     """
     columns, rows, truncation, is_admin, row_scope = _execute_internal_statement(
-        request, user, conn, t0, internal_refs, timeout_s=timeout_s
+        request,
+        user,
+        conn,
+        t0,
+        internal_refs,
+        timeout_s=timeout_s,
+        registered=registered,
+        registered_source=registered_source,
     )
     audit_user_id, _audit_email = _identity_for_audit(user)
     serializable = [
@@ -1121,6 +1135,7 @@ def _run_internal_query(
     params: dict[str, object] = {
         "sql_hash": _internal_query_sql_hash(request.sql or "", dry_run=False),
         "internal_tables": internal_refs,
+        **_registered_audit_fields(registered),
         "is_admin": is_admin,
         "rows_returned": len(serializable),
         "duration_ms": int((time.monotonic() - t0) * 1000),
@@ -1129,7 +1144,7 @@ def _run_internal_query(
     log_safe(
         user_id=audit_user_id,
         action="query.internal",
-        resource=("table:" + ",".join(internal_refs))[:256],
+        resource=_internal_audit_resource(internal_refs, registered)[:256],
         params=with_data_app_slug(params, user),
         result="success",
         client_kind=client_kind_from_user(user),
@@ -1141,6 +1156,14 @@ def _run_internal_query(
         row_scope=row_scope,
         **truncation,
     )
+
+
+def _registered_audit_fields(registered: list[dict] | None) -> dict[str, object]:
+    return {"registered_tables": [str(row["id"]) for row in registered]} if registered else {}
+
+
+def _internal_audit_resource(internal_refs: list[str], registered: list[dict] | None) -> str:
+    return "table:" + ",".join([*internal_refs, *(str(row["id"]) for row in registered or ())])
 
 
 AUDIT_LOG_TABLE_ID = "agnes_audit"
@@ -2543,7 +2566,41 @@ def _dry_run_report(
     return report
 
 
-def _prepare_catalog_request(sql: str, *, max_rows: int, user, conn, local_gate) -> tuple[QueryRequest, str, list[str]]:
+def _joinable_registered_rows(references, user, conn, sql_lower: str) -> list[dict]:
+    from src.repositories import use_pg
+
+    rows = [
+        row
+        for row in table_registry_repo().list_all()
+        if row.get("id")
+        and not is_internal_table(row["id"])
+        and (references(str(row["id"]).lower()) or references(view_name_for_registry_row(row).lower()))
+    ]
+    for row in rows:
+        rid = str(row["id"])
+        require_table_access(user, rid, conn, surface="query")
+        reason = (
+            "joins happen only on a Postgres-backed instance"
+            if not use_pg()
+            else "it has an access policy, and only registered tables without one join built-in tables"
+            if row.get("access_policy_sql")
+            else "its rows are not stored on the server"
+            if not _schema_is_read_locally(row)
+            else None
+        )
+        if reason:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Built-in tables can't be joined with registered table {rid!r} in a single SELECT: {reason}.",
+            )
+    if rows:
+        _refuse_materialized_bigquery_reference(sql_lower, user, references)
+    return rows
+
+
+def _prepare_catalog_request(
+    sql: str, *, max_rows: int, user, conn, local_gate, analytics=None
+) -> tuple[QueryRequest, str, list[str], list[dict]]:
     request = QueryRequest(sql=sql, limit=max_rows)
     sql_lower = request.sql.strip().lower()
 
@@ -2572,16 +2629,6 @@ def _prepare_catalog_request(sql: str, *, max_rows: int, user, conn, local_gate)
     request.sql = _strip_trailing_semicolon_outside_comments(request.sql)
     sql_lower = request.sql.strip().lower()
 
-    # ----- Internal-source short-circuit ----------------------------------
-    # SQL referencing one of the seeded internal tables (agnes_sessions,
-    # agnes_usage, agnes_audit) is executed against system.duckdb with a
-    # per-request RBAC view, not against analytics.duckdb. Mixing internal
-    # + BQ/local refs in one SQL is rejected — the two backends live in
-    # different DuckDB instances, joining across requires materialising
-    # one side and isn't worth the complexity in v1. The BQ guardrail
-    # logic doesn't apply (no BQ traffic), and the view-name RBAC check
-    # below doesn't either (internal tables don't live in analytics.duckdb
-    # at all).
     internal_refs = find_internal_refs(request.sql)
     if internal_refs:
         parsed = local_gate.enforce()
@@ -2599,27 +2646,21 @@ def _prepare_catalog_request(sql: str, *, max_rows: int, user, conn, local_gate)
         if not isinstance(user, PRINCIPAL_TYPES):
             for _rid in internal_refs:
                 require_table_access(user, _rid, conn, surface="query.internal")
-        references = _relation_names_test(parsed)
-        registry_rows = table_registry_repo().list_all()
-        for r in registry_rows:
-            rid = r.get("id") or ""
-            if not rid or is_internal_table(rid):
-                continue
-            if references(rid.lower()):
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Internal tables can't be joined with registered "
-                    f"table {rid!r} in a single SELECT (v1 limitation).",
-                )
-    return request, sql_lower, internal_refs
+        registered = _joinable_registered_rows(_relation_names_test(parsed), user, conn, sql_lower)
+        if registered and analytics is None:
+            from src.sql_gate import catalog_unavailable_refusal, refusal_to_http
+
+            raise refusal_to_http(catalog_unavailable_refusal())
+        return request, sql_lower, internal_refs, registered
+    return request, sql_lower, internal_refs, []
 
 
 def _catalog_request_prelude(
-    sql: str, *, max_rows: int, user, conn, timeout_s, local_gate, _t0: float, dry_run: bool = False
+    sql: str, *, max_rows: int, user, conn, timeout_s, local_gate, _t0: float, dry_run: bool = False, analytics=None
 ):
     try:
-        request, sql_lower, internal_refs = _prepare_catalog_request(
-            sql, max_rows=max_rows, user=user, conn=conn, local_gate=local_gate
+        request, sql_lower, internal_refs, registered = _prepare_catalog_request(
+            sql, max_rows=max_rows, user=user, conn=conn, local_gate=local_gate, analytics=analytics
         )
     except HTTPException as exc:
         _audit_query_http_error(user, sql, exc, _t0, action=None, dry_run=dry_run)
@@ -2628,7 +2669,15 @@ def _catalog_request_prelude(
     if internal_refs:
         if dry_run:
             *_planned, row_scope = _execute_internal_statement(
-                request, user, conn, _t0, internal_refs, timeout_s=timeout_s, plan_only=True
+                request,
+                user,
+                conn,
+                _t0,
+                internal_refs,
+                timeout_s=timeout_s,
+                plan_only=True,
+                registered=registered,
+                registered_source=analytics,
             )
             report = QueryDryRunResponse(
                 engine="duckdb",
@@ -2641,7 +2690,19 @@ def _catalog_request_prelude(
         return (
             request,
             sql_lower,
-            QueryResult.of(_run_internal_query(request, user, conn, _t0, internal_refs, timeout_s=timeout_s), _t0),
+            QueryResult.of(
+                _run_internal_query(
+                    request,
+                    user,
+                    conn,
+                    _t0,
+                    internal_refs,
+                    timeout_s=timeout_s,
+                    registered=registered,
+                    registered_source=analytics,
+                ),
+                _t0,
+            ),
         )
     return request, sql_lower, None
 
@@ -2807,6 +2868,7 @@ def run_catalog_query(
             local_gate=local_gate,
             _t0=_t0,
             dry_run=dry_run,
+            analytics=analytics,
         )
         _steps.lap("gate_ms")
     except BaseException:

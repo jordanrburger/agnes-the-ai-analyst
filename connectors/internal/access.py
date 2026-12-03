@@ -746,8 +746,16 @@ def _visible_columns(table: InternalTable, physical_columns: list[str]) -> list[
     return visible
 
 
+_BUILT_IN_COPY_SCHEMA = "agnes_builtin_copy"
+
+
 def _local_table(table: InternalTable) -> str:
-    return f"{table.registry_id}_rows"
+    return f"{quote_ident(_BUILT_IN_COPY_SCHEMA)}.{quote_ident(f'{table.registry_id}_rows')}"
+
+
+def _local_target(conn, table: InternalTable) -> str:
+    conn.execute(f"CREATE SCHEMA IF NOT EXISTS {quote_ident(_BUILT_IN_COPY_SCHEMA)}")
+    return _local_table(table)
 
 
 # ---------------------------------------------------------------------------
@@ -1131,12 +1139,15 @@ class _InternalCopySlots:
 _internal_copy_slots = _InternalCopySlots()
 
 
+def _internal_copy_memory_mb() -> int:
+    return _positive_query_setting("internal_memory_limit_mb", _INTERNAL_COPY_MEMORY_MB_DEFAULT, int)
+
+
 def _open_internal_copy_duckdb():
     from src.db import _apply_memory_caps, _open_duckdb
 
-    memory_mb = _positive_query_setting("internal_memory_limit_mb", _INTERNAL_COPY_MEMORY_MB_DEFAULT, int)
     conn = _open_duckdb(":memory:")
-    _apply_memory_caps(conn, f"{memory_mb}MB", label="internal-query")
+    _apply_memory_caps(conn, f"{_internal_copy_memory_mb()}MB", label="internal-query")
     conn.execute("SET preserve_insertion_order=true")
     return conn
 
@@ -1297,7 +1308,7 @@ def _create_empty_copy_from_pg(
     definitions = ", ".join(
         f"{quote_ident(name)} {column_type}" for name, column_type in zip(columns, types, strict=True)
     )
-    conn.execute(f"CREATE TABLE {quote_ident(_local_table(table))} ({definitions})")
+    conn.execute(f"CREATE TABLE {_local_target(conn, table)} ({definitions})")
     return True
 
 
@@ -1345,7 +1356,7 @@ def _execute_copy_statement(conn, statement: str, give_up_at: float | None) -> N
 def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: float | None = None) -> None:
     import pandas as pd
 
-    target = quote_ident(_local_table(table))
+    target = _local_target(conn, table)
     batches: list[tuple[str, set[str]]] = []
     copied = 0
 
@@ -1406,6 +1417,50 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
         conn.execute(f"DROP TABLE {batch}")
 
 
+def _registered_copy_error(name: str, exc: duckdb.Error) -> InternalAccessError:
+    if isinstance(exc, duckdb.OutOfMemoryException):
+        return InternalAccessError(
+            f"registered table {name!r} is too large to join with built-in tables "
+            f"within the {_internal_copy_memory_mb()} MB a query over built-in tables may use"
+        )
+    logger.warning("copy of registered table %s failed", name, exc_info=exc)
+    return InternalAccessError(f"registered table {name!r} could not be read for this query")
+
+
+def _registered_cap_error(name: str) -> InternalAccessError:
+    return InternalAccessError(
+        f"registered table {name!r} holds more than {_PG_MATERIALIZE_ROW_CAP} rows, "
+        "which is too many to join with built-in tables in one query"
+    )
+
+
+def _copy_registered_table(conn, source, name: str, give_up_at: float | None, *, empty: bool) -> None:
+    relation = quote_ident(name)
+    limit = 0 if empty else _PG_MATERIALIZE_ROW_CAP + 1
+    deadline = arm_query_deadline(source, _seconds_until(give_up_at))
+    try:
+        if empty:
+            bounded = f"SELECT count(*) FROM (SELECT 1 FROM {relation} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1})"
+            if source.execute(bounded).fetchone()[0] > _PG_MATERIALIZE_ROW_CAP:
+                raise _registered_cap_error(name)
+        stream = source.execute(f"SELECT * FROM {relation} LIMIT {int(limit)}").to_arrow_reader(_PG_COPY_BATCH_ROWS)
+        conn.register("_registered_src", stream)
+        try:
+            _execute_copy_statement(conn, f"CREATE TABLE {relation} AS SELECT * FROM _registered_src", give_up_at)
+        finally:
+            conn.unregister("_registered_src")
+    except duckdb.InterruptException:
+        raise
+    except duckdb.Error as exc:
+        _raise_if_copy_stopped(give_up_at)
+        raise _registered_copy_error(name, exc) from exc
+    finally:
+        if deadline is not None:
+            deadline.cancel()
+    if conn.execute(f"SELECT count(*) FROM {relation}").fetchone()[0] > _PG_MATERIALIZE_ROW_CAP:
+        raise _registered_cap_error(name)
+
+
 def _materialized_internal_duckdb(
     refs,
     where_clauses: Mapping[str, str],
@@ -1414,6 +1469,8 @@ def _materialized_internal_duckdb(
     empty_copy: bool = False,
     give_up_at: float | None = None,
     pushed: Mapping[str, tuple[Pushed, ...]] | None = None,
+    registered_tables: tuple[str, ...] = (),
+    registered_source=None,
 ):
     """Build a fresh in-memory DuckDB holding ONLY the referenced internal
     source tables, each populated with the caller's RBAC-filtered rows read
@@ -1468,9 +1525,10 @@ def _materialized_internal_duckdb(
                     table, columns, masks, select_list, where = source_of(pg, table_id)
                     if not _create_empty_copy_from_pg(pg, conn, table, columns, masks, select_list, where):
                         to_copy.append(table_id)
-        if to_copy:
+        if to_copy or (registered_tables and not empty_copy):
             _internal_copy_slots.acquire(_seconds_until(give_up_at))
             holds_slot = True
+        if to_copy:
             with engine.connect() as pg:
                 sources = [source_of(pg, table_id) for table_id in to_copy]
                 if not empty_copy:
@@ -1487,6 +1545,10 @@ def _materialized_internal_duckdb(
                         f"{where} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}",
                         give_up_at,
                     )
+        for name in registered_tables:
+            _copy_registered_table(conn, registered_source, name, give_up_at, empty=empty_copy)
+        conn.execute("SET enable_external_access = false")
+        conn.execute("SET lock_configuration = true")
     except (SQLAlchemyError, ValueError) as exc:
         release()
         raise _internal_copy_error(exc) from exc
@@ -1558,11 +1620,11 @@ def _materialized_internal_duckdb_from_duckdb(
                     raise _materialisation_cap_error(table, filters_narrow=False)
                 if src_df.empty:
                     definitions = ", ".join(f"{quote_ident(name)} {column_type}" for name, column_type in column_types)
-                    mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} ({definitions})")
+                    mem.execute(f"CREATE TABLE {_local_target(mem, table)} ({definitions})")
                     continue
                 mem.register("_src_df", src_df)
                 _execute_copy_statement(
-                    mem, f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _src_df", give_up_at
+                    mem, f"CREATE TABLE {_local_target(mem, table)} AS SELECT * FROM _src_df", give_up_at
                 )
                 mem.unregister("_src_df")
         finally:
@@ -1599,6 +1661,8 @@ def execute_internal_query(
     withhold_transcript_columns: bool = False,
     reads_transcripts: bool = False,
     plan_only: bool = False,
+    registered_tables: tuple[str, ...] = (),
+    registered_source=None,
 ) -> tuple[list[str], list[tuple], RowCutoff | None]:
     """Run a SELECT against per-request-scoped internal views.
 
@@ -1696,7 +1760,10 @@ def execute_internal_query(
     stripped = _strip_sql_noise(sql)
     if restricted:
         # Backend-aware denylist — never opens the system DuckDB on Postgres.
-        sensitive = _sensitive_table_reference(stripped, _state_table_denylist())
+        copied = {name.lower() for name in registered_tables}
+        sensitive = _sensitive_table_reference(
+            stripped, [name for name in _state_table_denylist() if name.lower() not in copied]
+        )
         if sensitive is not None:
             raise InternalAccessError(
                 f"non-admin SQL cannot reference table {sensitive!r}; query one of the agnes_* aliases instead"
@@ -1716,7 +1783,7 @@ def execute_internal_query(
     for table_id in refs:
         table = INTERNAL_TABLES_BY_ID[table_id]
         where_clause = "" if pg or table_id in shared_tables else where_clauses[table_id]
-        source = quote_ident(_local_table(table)) if pg or restricted else table.source_table
+        source = _local_table(table) if pg or restricted else table.source_table
         # Identical on both backends: the agnes_* alias selects from the source
         # table. On PG that table is a per-request DuckDB copy holding only the
         # caller's RBAC-filtered rows (built by _materialized_internal_duckdb),
@@ -1738,6 +1805,8 @@ def execute_internal_query(
             empty_copy=plan_only,
             give_up_at=give_up_at,
             pushed=pushable_filters(sql, refs, stripped),
+            registered_tables=registered_tables,
+            registered_source=registered_source,
         )
     elif restricted:
         # DuckDB backend, non-admin: allowlist-by-construction. Materialise ONLY
