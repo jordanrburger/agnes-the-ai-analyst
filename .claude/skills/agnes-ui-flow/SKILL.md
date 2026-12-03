@@ -109,10 +109,16 @@ counts; the gate prints each exact path. The scripts are in
    - **Implementation mode: three full rounds** of review and fixing. When
      the third review still has findings, stop fixing, list what is left
      under `Known defects:` and ask the person what to do with it.
-   - **A state added after the last allowed run** gets no review and does not
-     reopen one: capture it, read its screenshots and layout findings, fix
-     what you can, and write `State <id>: <what you saw>` on its own line in
-     the note. The gate then lets the flow complete.
+   - **A state added or changed after the last allowed run** gets no review
+     and does not reopen one: capture it, read its screenshots and layout
+     findings, fix what you can, and write `State <id>: <what you saw>` on its
+     own line in the note. The gate then lets the flow complete. A state is
+     known by its id and its steps and setup together: a state whose steps
+     or setup changed after a review is new to that review, even with the
+     same id. A state that was in the inventory the last allowed run was
+     given (`ui_flow.py stamp` keeps a copy of it) and that the run did not
+     walk is not yours to check: it stays unmet, and the flow ends not
+     complete.
    Run the code-rules reviewer (`agnes-reviewer-ui`) before the last app
    review, not after it, so nothing holds the turn once you have written the
    result.
