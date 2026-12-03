@@ -37,6 +37,12 @@
   min-width: 0;
 }
 
+.chat-card__dismiss {
+  align-self: flex-start;
+  margin: -6px -8px -6px 0;
+  color: var(--ds-text-muted);
+}
+
 .chat-card__who {
   display: flex;
   min-width: 0;

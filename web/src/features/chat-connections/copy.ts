@@ -42,6 +42,11 @@ export const cardState = (card: ConnectionCard): string => {
   }
 }
 
+export const dismissedState = (card: ConnectionCard): string =>
+  card.kind === 'attach' || card.kind === 'not_in_agent'
+    ? `${agentName(card)} doesn’t use it`
+    : cardState(card)
+
 export const cardDetail = (card: ConnectionCard): string => {
   switch (card.kind) {
     case 'connect':
