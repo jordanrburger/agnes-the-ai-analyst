@@ -172,7 +172,7 @@ const shimStreams = (marks: Marks) => {
       this.readyState = 3
     }
     send() {
-      marks.add('simulated', 'this needs the real Agnes, so nothing was sent or saved', {
+      marks.add('simulated', 'this needs a live server, so nothing was sent or saved', {
         quiet: true,
         detail: `live connection ${new URL(this.url, document.baseURI).pathname}`,
       })

@@ -61,7 +61,7 @@ def reach(frame: Any, path: str, title: str) -> str:
         except Exception:
             pass
     open_menu(frame)
-    frame.locator(f'agnes-prototype-marks .panel button[data-path="{path}"]').first.click()
+    frame.locator("agnes-prototype-marks .panel").get_by_title(path, exact=True).first.click()
     return "menu"
 
 

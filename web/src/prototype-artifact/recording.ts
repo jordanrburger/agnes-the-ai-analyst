@@ -125,7 +125,7 @@ export const createReplay = (recording: Recording, marks: Marks): Replay => {
       })
       return explain(404, 'not-recorded', `Not recorded in this prototype: ${url.pathname}`)
     }
-    marks.add('simulated', 'this needs the real Agnes, so nothing was sent or saved', {
+    marks.add('simulated', 'this needs a live server, so nothing was sent or saved', {
       quiet,
       detail: `${upper} ${url.pathname}`,
     })
