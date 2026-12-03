@@ -285,10 +285,11 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
 
     moment = now or datetime.now(UTC)
     repo = _repo()
-    result = {"reaped": 0, "expired": 0, "purged": 0, "orphans": 0}
+    result = {"reaped": 0, "expired": 0, "orphaned": 0, "purged": 0, "orphans": 0}
     steps = (
         ("reaped", lambda: repo.reap_stale_approved(now=moment)),
         ("expired", lambda: repo.expire_due(now=moment)),
+        ("orphaned", lambda: repo.expire_orphaned(now=moment)),
     )
     for key, call in steps:
         try:
@@ -313,12 +314,12 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
                     },
                     "error",
                 )
-            if key == "expired":
+            if key in ("expired", "orphaned"):
                 _audit(
                     changed["user_id"],
                     "chat.admin_change.expire",
                     changed,
-                    {"reason": "timeout", "category": changed.get("category")},
+                    {"reason": changed.get("state_reason") or "timeout", "category": changed.get("category")},
                     "success",
                 )
             admin_changes.publish_change(changed)
