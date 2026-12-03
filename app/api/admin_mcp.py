@@ -1808,7 +1808,7 @@ async def update_mcp_source(
         mcp_oauth_flows_repo().delete_for_source(source_id)
         mcp_source_oauth_clients_repo().delete(source_id)
         purged.append("oauth_client_and_tokens")
-    if (url_repointed or was_oauth != still_oauth) and drop_mcp_source_credentials(source_id):
+    if (url_repointed or was_oauth != still_oauth) and await asyncio.to_thread(drop_mcp_source_credentials, source_id):
         purged.append("agent_credentials")
 
     try:
@@ -1905,7 +1905,7 @@ async def delete_mcp_source(
     mcp_user_oauth_tokens_repo().delete_for_source(source_id)
     mcp_oauth_flows_repo().delete_for_source(source_id)
     mcp_source_oauth_clients_repo().delete(source_id)
-    drop_mcp_source_credentials(source_id)
+    await asyncio.to_thread(drop_mcp_source_credentials, source_id)
     _audit(
         conn,
         user["id"],
