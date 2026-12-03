@@ -57,7 +57,9 @@ function refusal(error: unknown): { code: string; message: string } | undefined 
   const detail = error.detail
   if (!detail || typeof detail !== 'object') return undefined
   const { error: code, message } = detail as { error?: unknown; message?: unknown }
-  const known = typeof code === 'string' && (code in FIELD_OF || code === 'service_account_inactive')
+  const known =
+    typeof code === 'string' &&
+    (Object.hasOwn(FIELD_OF, code) || code === 'service_account_inactive')
   return known && typeof message === 'string' ? { code, message } : undefined
 }
 

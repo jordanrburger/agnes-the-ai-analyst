@@ -98,7 +98,7 @@ def create(
 ):
     """Register an Issue Connector and print its token once.
 
-    Needs an interactive admin session: create one on the Issue Connectors admin page.
+    Needs an interactive admin session; create it on the Issue Connectors admin page instead.
     """
     payload: dict = {
         "name": name,
@@ -204,7 +204,7 @@ def rotate_token(
 ):
     """Mint a new token, print it once, and revoke the connector's earlier tokens.
 
-    Needs an interactive admin session: rotate it on the Issue Connectors admin page.
+    Needs an interactive admin session; rotate it on the Issue Connectors admin page instead.
     """
     payload = {} if expires_in_days is None else {"expires_in_days": expires_in_days}
     body = _emit(api_post(f"{_PATH}/{_resolve(ref)}/token", json=payload), 200, as_json)

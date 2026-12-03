@@ -9,7 +9,6 @@ import {
   type ConnectorChanges,
   type ConnectorWithToken,
   type IssueConnector,
-  type NewConnector,
 } from '../../features/admin-issue-connectors/api'
 import { CONNECTOR_COLUMNS } from '../../features/admin-issue-connectors/columns'
 import {
@@ -18,6 +17,7 @@ import {
   RotateTokenDialog,
   TokenShownOnce,
 } from '../../features/admin-issue-connectors/dialogs'
+import { brandNames } from '../../brand'
 import { ConfirmAction, IndexPage } from '../../patterns'
 import { termParams, useUrlSearchTerm } from '../../patterns/listState'
 
@@ -28,6 +28,7 @@ export const Route = createFileRoute('/admin/issues_/connectors')({
 
 function AdminIssueConnectorsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
+  const accountsV2 = bootstrap.flags?.guards.service_accounts_v2 === true
   const client = useMemo(() => issueConnectorsApi(api), [api])
   const queryClient = useQueryClient()
   const { term, setTerm } = useUrlSearchTerm()
@@ -41,8 +42,8 @@ function AdminIssueConnectorsRoute() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: CONNECTORS_KEY })
 
   const create = useMutation({
-    mutationFn: (body: NewConnector) => client.create(body),
-    meta: { success: { inPlace: true } },
+    mutationFn: client.create,
+    meta: { success: { inPlace: true }, errorShownInline: true },
     onSuccess: (result) => {
       setCreating(false)
       setShown(result)
@@ -52,7 +53,7 @@ function AdminIssueConnectorsRoute() {
   const save = useMutation({
     mutationFn: ({ id, changes }: { id: string; changes: ConnectorChanges }) =>
       client.update(id, changes),
-    meta: { success: 'Connector saved.' },
+    meta: { success: 'Issue Connector saved.', errorShownInline: true },
     onSuccess: () => {
       setEditing(null)
       return refresh()
@@ -60,7 +61,7 @@ function AdminIssueConnectorsRoute() {
   })
   const rotate = useMutation({
     mutationFn: ({ id, days }: { id: string; days: number | null }) => client.rotate(id, days),
-    meta: { success: { inPlace: true } },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     onSuccess: (result) => {
       setRotating(null)
       setShown(result)
@@ -68,13 +69,13 @@ function AdminIssueConnectorsRoute() {
     },
   })
   const resume = useMutation({
-    mutationFn: (id: string) => client.resumeFiling(id),
+    mutationFn: client.resumeFiling,
     meta: { success: 'Filing resumed.' },
     onSuccess: refresh,
   })
   const resync = useMutation({
-    mutationFn: (id: string) => client.resync(id),
-    meta: { success: 'The connector catches up on its next feed read.' },
+    mutationFn: client.resync,
+    meta: { success: 'It catches up the next time it fetches events.', errorShownInline: true },
     onSuccess: () => {
       setResyncing(null)
       return refresh()
@@ -101,20 +102,15 @@ function AdminIssueConnectorsRoute() {
   return (
     <IndexPage
       header={{
+        eyebrow: `${brandNames(bootstrap.instance).full} Content`,
         title: 'Issue Connectors',
         subtitle:
-          'Each connector carries issue reports to and from a chat or ticketing tool, with a token of its own.',
+          'Each Issue Connector carries issue reports to and from a chat or ticketing tool, with a token of its own.',
       }}
-      primaryAction={{ label: 'New connector', onClick: openCreate }}
-      query={{
-        data: connectors.data,
-        isPending: connectors.isPending,
-        isError: connectors.isError,
-        error: connectors.error,
-        refetch: () => connectors.refetch(),
-      }}
+      primaryAction={{ label: 'New Issue Connector', onClick: openCreate }}
+      query={connectors}
       search={{
-        label: 'Search connectors',
+        label: 'Search Issue Connectors',
         placeholder: 'Name or email domain…',
         value: term,
         onChange: setTerm,
@@ -123,6 +119,7 @@ function AdminIssueConnectorsRoute() {
       body={{
         columns: CONNECTOR_COLUMNS,
         rowKey: (row) => row.id,
+        pinnedActions: true,
         onRowActivate: openEdit,
         rowActions: {
           label: (row) => `Actions for ${row.name}`,
@@ -138,12 +135,16 @@ function AdminIssueConnectorsRoute() {
             ...(row.filing_paused_at
               ? [{ label: 'Resume filing', onSelect: () => resume.mutate(row.id) }]
               : []),
-            { label: 'Resync feed…', onSelect: () => openResync(row) },
-            {
-              label: 'Open service account',
-              href: `/admin/service-accounts/${encodeURIComponent(row.service_account_id)}`,
-              separator: true,
-            },
+            { label: 'Resync…', onSelect: () => openResync(row) },
+            ...(accountsV2
+              ? [
+                  {
+                    label: 'Open service account',
+                    href: `/admin/service-accounts/${encodeURIComponent(row.service_account_id)}`,
+                    separator: true,
+                  },
+                ]
+              : []),
           ],
         },
         messages: {
@@ -153,9 +154,9 @@ function AdminIssueConnectorsRoute() {
             message:
               'Create one to carry issue reports to a chat or ticketing tool. Its token is shown once.',
           },
-          nothingFound: 'No connector matches this search.',
+          nothingFound: 'No Issue Connector matches this search.',
           failed: connectors.error
-            ? 'Couldn’t load the connectors: ' + connectorErrorText(connectors.error)
+            ? 'Couldn’t load the Issue Connectors: ' + connectorErrorText(connectors.error)
             : undefined,
         },
       }}
@@ -164,6 +165,9 @@ function AdminIssueConnectorsRoute() {
         open={creating}
         busy={create.isPending}
         problems={connectorProblems(create.error)}
+        onEdit={() => {
+          if (create.error) create.reset()
+        }}
         onCancel={() => setCreating(false)}
         onCreate={(body) => create.mutate(body)}
       />
@@ -172,6 +176,9 @@ function AdminIssueConnectorsRoute() {
         triage={bootstrap.issue_triage === true}
         busy={save.isPending}
         problems={connectorProblems(save.error)}
+        onEdit={() => {
+          if (save.error) save.reset()
+        }}
         onCancel={() => setEditing(null)}
         onSave={(row, changes) => save.mutate({ id: row.id, changes })}
       />
@@ -184,9 +191,9 @@ function AdminIssueConnectorsRoute() {
       />
       <ConfirmAction
         open={resyncing !== null}
-        title={`Resync the feed of ${resyncing?.name ?? ''}?`}
-        body="Its next feed read starts over and it catches up from its links. Nothing is lost."
-        confirmLabel="Resync feed"
+        title={`Resync ${resyncing?.name ?? ''}?`}
+        body="It starts reading its events over and catches up each report’s thread. Nothing is lost."
+        confirmLabel="Resync"
         busyLabel="Resyncing…"
         busy={resync.isPending}
         tone="primary"

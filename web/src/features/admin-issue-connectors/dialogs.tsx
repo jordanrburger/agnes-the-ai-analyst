@@ -1,7 +1,8 @@
-import { Checkbox, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { PlacedErrors } from '../../api/errorMessages'
 import { ConfirmAction, CopyValue, ResultDialog, Timestamp } from '../../patterns'
+import { DialogShell } from '../../patterns/DialogShell'
 import { pluralize } from '../../patterns/pluralize'
 import type { ConnectorChanges, ConnectorWithToken, IssueConnector, NewConnector } from './api'
 
@@ -14,10 +15,7 @@ const SHARES_PEOPLE_HELP =
   'Tell it the names and email addresses of the people in the team that holds each report, and the reporter’s email.'
 
 function parseDomains(text: string): string[] {
-  return text
-    .split(/[\s,]+/)
-    .map((part) => part.trim())
-    .filter(Boolean)
+  return text.split(/[\s,]+/).filter(Boolean)
 }
 
 function wholeNumber(text: string, min: number, max: number): number | null {
@@ -74,6 +72,37 @@ function DomainsField({
   )
 }
 
+function ReachChoices({
+  opensThreads,
+  sharesPeople,
+  onOpensThreads,
+  onSharesPeople,
+}: {
+  opensThreads: boolean
+  sharesPeople: boolean
+  onOpensThreads: (on: boolean) => void
+  onSharesPeople: (on: boolean) => void
+}) {
+  return (
+    <>
+      <Checkbox
+        checked={opensThreads}
+        description="The report form then says the report is also posted there."
+        onCheckedChange={(on) => onOpensThreads(on === true)}
+      >
+        Open a thread for each report filed here
+      </Checkbox>
+      <Checkbox
+        checked={sharesPeople}
+        description={SHARES_PEOPLE_HELP}
+        onCheckedChange={(on) => onSharesPeople(on === true)}
+      >
+        Share people with this Issue Connector
+      </Checkbox>
+    </>
+  )
+}
+
 function LifetimeField({
   value,
   invalid,
@@ -88,7 +117,7 @@ function LifetimeField({
       id="icn-lifetime"
       label="Token lifetime in days"
       error={invalid ? `Enter a whole number from 1 to ${MAX_TTL_DAYS}.` : undefined}
-      help="Leave empty for the instance default."
+      help={`From 1 to ${MAX_TTL_DAYS}. Leave empty for the instance default.`}
     >
       <TextInput
         id="icn-lifetime"
@@ -111,12 +140,14 @@ export function CreateConnectorDialog({
   open,
   busy,
   problems,
+  onEdit,
   onCancel,
   onCreate,
 }: {
   open: boolean
   busy: boolean
   problems: PlacedErrors
+  onEdit: () => void
   onCancel: () => void
   onCreate: (body: NewConnector) => void
 }) {
@@ -135,28 +166,46 @@ export function CreateConnectorDialog({
     }
   }, [open])
   const ttl = lifetimeOf(lifetime)
+  const edited = (apply: () => void) => {
+    onEdit()
+    apply()
+  }
+  const reason = !name.trim()
+    ? 'Name it first.'
+    : ttl.invalid
+      ? 'Fix the token lifetime.'
+      : undefined
   return (
-    <ConfirmAction
+    <DialogShell
       open={open}
       title="New Issue Connector"
-      body="Its token is shown once, after you create it. Give it to whoever runs the connector."
-      tone="primary"
-      confirmLabel="Create"
-      busyLabel="Creating…"
-      busy={busy}
-      confirmDisabled={!name.trim() || ttl.invalid}
-      confirmDisabledReason={!name.trim() ? 'Name the connector first.' : 'Fix the token lifetime.'}
+      body="Its token is shown once, after you create it. Give it to whoever runs this Issue Connector."
       initialFocusId="icn-name"
       error={problems.rest}
-      onCancel={onCancel}
-      onConfirm={() =>
-        onCreate({
-          name: name.trim(),
-          match_email_domains: parseDomains(domains),
-          opens_threads: opensThreads,
-          shares_people: sharesPeople,
-          token_expires_in_days: ttl.days,
-        })
+      dirty={name.trim() !== '' || domains.trim() !== '' || lifetime.trim() !== ''}
+      onDismiss={onCancel}
+      actions={
+        <>
+          <Button variant="invisible" onClick={onCancel} disabled={busy}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            disabled={busy}
+            disabledReason={reason}
+            onClick={() =>
+              onCreate({
+                name: name.trim(),
+                match_email_domains: parseDomains(domains),
+                opens_threads: opensThreads,
+                shares_people: sharesPeople,
+                token_expires_in_days: ttl.days,
+              })
+            }
+          >
+            {busy ? 'Creating…' : 'Create'}
+          </Button>
+        </>
       }
     >
       <Field id="icn-name" label="Name" error={problems.at('name')}>
@@ -165,26 +214,22 @@ export function CreateConnectorDialog({
           value={name}
           maxLength={80}
           autoComplete="off"
-          onValueChange={setName}
+          onValueChange={(value) => edited(() => setName(value))}
         />
       </Field>
-      <DomainsField value={domains} error={problems.at('domains')} onChange={setDomains} />
-      <Checkbox
-        checked={opensThreads}
-        description="The report form then says the report is also posted there."
-        onCheckedChange={(on) => setOpensThreads(on === true)}
-      >
-        Open a thread for each report filed here
-      </Checkbox>
-      <Checkbox
-        checked={sharesPeople}
-        description={SHARES_PEOPLE_HELP}
-        onCheckedChange={(on) => setSharesPeople(on === true)}
-      >
-        Share people with the connector
-      </Checkbox>
+      <DomainsField
+        value={domains}
+        error={problems.at('domains')}
+        onChange={(value) => edited(() => setDomains(value))}
+      />
+      <ReachChoices
+        opensThreads={opensThreads}
+        sharesPeople={sharesPeople}
+        onOpensThreads={setOpensThreads}
+        onSharesPeople={setSharesPeople}
+      />
       <LifetimeField value={lifetime} invalid={ttl.invalid} onChange={setLifetime} />
-    </ConfirmAction>
+    </DialogShell>
   )
 }
 
@@ -218,8 +263,10 @@ function sameList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((item, i) => item === b[i])
 }
 
-export function changesOf(c: IssueConnector, d: Draft): ConnectorChanges | null {
-  const timeout = wholeNumber(d.timeout, MIN_TIMEOUT, MAX_TIMEOUT)
+function changesOf(c: IssueConnector, d: Draft): ConnectorChanges | null {
+  const timeout = d.answersFirst
+    ? wholeNumber(d.timeout, MIN_TIMEOUT, MAX_TIMEOUT)
+    : c.answer_timeout_minutes
   const filing = wholeNumber(d.filingCap, 1, MAX_CAP)
   const comment = wholeNumber(d.commentCap, 1, MAX_CAP)
   if (timeout === null || filing === null || comment === null || !d.name.trim()) return null
@@ -237,13 +284,13 @@ export function changesOf(c: IssueConnector, d: Draft): ConnectorChanges | null 
   return out
 }
 
-function consequences(c: IssueConnector, changes: ConnectorChanges): string[] {
+function consequences(changes: ConnectorChanges): string[] {
   const lines: string[] = []
-  if (changes.enabled === false && c.enabled)
-    lines.push('Turned off, the connector’s calls are refused until you turn it back on.')
-  if (changes.shares_people === true && !c.shares_people)
+  if (changes.enabled === false)
+    lines.push('Turned off, its calls are refused until you turn it back on.')
+  if (changes.shares_people === true)
     lines.push(
-      'The connector is told the names and email addresses of the people in each report’s team, and the reporter’s email.',
+      'It is told the names and email addresses of the people in each report’s team, and the reporter’s email.',
     )
   return lines
 }
@@ -286,6 +333,7 @@ export function EditConnectorDialog({
   triage,
   busy,
   problems,
+  onEdit,
   onCancel,
   onSave,
 }: {
@@ -293,6 +341,7 @@ export function EditConnectorDialog({
   triage: boolean
   busy: boolean
   problems: PlacedErrors
+  onEdit: () => void
   onCancel: () => void
   onSave: (connector: IssueConnector, changes: ConnectorChanges) => void
 }) {
@@ -302,12 +351,15 @@ export function EditConnectorDialog({
     setDraft(connector ? draftOf(connector) : null)
     setReviewing(false)
   }, [connector])
-  const fieldProblem = problems.at('name') ?? problems.at('domains') ?? problems.at('answers_first')
-  const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
+  const answersProblem = problems.at('answers_first')
+  const fieldProblem = problems.at('name') ?? problems.at('domains') ?? answersProblem
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    onEdit()
     setDraft((current) => (current ? { ...current, [key]: value } : current))
+  }
   const changes = connector && draft ? changesOf(connector, draft) : null
   const empty = changes !== null && Object.keys(changes).length === 0
-  const warnings = connector && changes ? consequences(connector, changes) : []
+  const warnings = changes ? consequences(changes) : []
   const save = () => {
     if (!connector || !changes) return
     if (warnings.length > 0 && !reviewing) {
@@ -316,118 +368,123 @@ export function EditConnectorDialog({
     }
     onSave(connector, changes)
   }
+  const reason =
+    changes === null ? 'Fix the fields marked in red.' : empty ? 'Nothing changed yet.' : undefined
   const showAnswersFirst = triage || connector?.answers_first === true
   return (
-    <ConfirmAction
-      open={connector !== null && draft !== null}
-      title={
-        reviewing ? `Save the changes to ${connector?.name}?` : `Edit ${connector?.name ?? ''}`
-      }
-      body={
-        reviewing ? (
+    <>
+      <ConfirmAction
+        open={connector !== null && reviewing}
+        title={`Save the changes to ${connector?.name ?? ''}?`}
+        body={
           <>
             {warnings.map((line) => (
               <p key={line}>{line}</p>
             ))}
           </>
-        ) : undefined
-      }
-      tone={reviewing && changes?.enabled === false ? 'danger' : 'primary'}
-      confirmLabel={reviewing ? 'Save anyway' : 'Save'}
-      busyLabel="Saving…"
-      busy={busy}
-      confirmDisabled={changes === null || empty}
-      confirmDisabledReason={
-        changes === null ? 'Fix the fields marked in red.' : 'Nothing changed yet.'
-      }
-      initialFocusId={reviewing ? undefined : 'icn-edit-name'}
-      error={reviewing ? (problems.rest ?? fieldProblem) : problems.rest}
-      onCancel={reviewing ? () => setReviewing(false) : onCancel}
-      cancelLabel={reviewing ? 'Back' : undefined}
-      onConfirm={save}
-    >
-      {draft && !reviewing && (
-        <>
-          <Field id="icn-edit-name" label="Name" error={problems.at('name')}>
-            <TextInput
-              id="icn-edit-name"
-              value={draft.name}
-              maxLength={80}
-              autoComplete="off"
-              onValueChange={(value) => set('name', value)}
+        }
+        tone={changes?.enabled === false ? 'danger' : 'primary'}
+        confirmLabel="Save anyway"
+        busyLabel="Saving…"
+        busy={busy}
+        error={problems.rest ?? fieldProblem}
+        cancelLabel="Back"
+        onCancel={() => setReviewing(false)}
+        onConfirm={save}
+      />
+      <DialogShell
+        open={connector !== null && draft !== null && !reviewing}
+        title={`Edit ${connector?.name ?? ''}`}
+        initialFocusId="icn-edit-name"
+        error={problems.rest}
+        dirty={changes === null || !empty}
+        onDismiss={onCancel}
+        actions={
+          <>
+            <Button variant="invisible" onClick={onCancel} disabled={busy}>
+              Cancel
+            </Button>
+            <Button variant="primary" disabled={busy} disabledReason={reason} onClick={save}>
+              {busy ? 'Saving…' : 'Save'}
+            </Button>
+          </>
+        }
+      >
+        {draft && (
+          <>
+            <Field id="icn-edit-name" label="Name" error={problems.at('name')}>
+              <TextInput
+                id="icn-edit-name"
+                value={draft.name}
+                maxLength={80}
+                autoComplete="off"
+                onValueChange={(value) => set('name', value)}
+              />
+            </Field>
+            <Checkbox
+              checked={draft.enabled}
+              description="Untick it and its calls are refused until you turn it back on."
+              onCheckedChange={(on) => set('enabled', on === true)}
+            >
+              Turned on
+            </Checkbox>
+            <DomainsField
+              value={draft.domains}
+              error={problems.at('domains')}
+              onChange={(value) => set('domains', value)}
             />
-          </Field>
-          <Checkbox
-            checked={draft.enabled}
-            description="Turned off, its calls are refused."
-            onCheckedChange={(on) => set('enabled', on === true)}
-          >
-            Turned on
-          </Checkbox>
-          <DomainsField
-            value={draft.domains}
-            error={problems.at('domains')}
-            onChange={(value) => set('domains', value)}
-          />
-          <Checkbox
-            checked={draft.opensThreads}
-            description="The report form then says the report is also posted there."
-            onCheckedChange={(on) => set('opensThreads', on === true)}
-          >
-            Open a thread for each report filed here
-          </Checkbox>
-          <Checkbox
-            checked={draft.sharesPeople}
-            description={SHARES_PEOPLE_HELP}
-            onCheckedChange={(on) => set('sharesPeople', on === true)}
-          >
-            Share people with the connector
-          </Checkbox>
-          {showAnswersFirst && (
-            <>
-              <FormGroup state={problems.at('answers_first') ? 'error' : 'default'}>
-                <Checkbox
-                  checked={draft.answersFirst}
-                  description="Each report waits for the connector’s answer before it reaches its responder."
-                  onCheckedChange={(on) => set('answersFirst', on === true)}
-                >
-                  Answer each report first
-                </Checkbox>
-                {problems.at('answers_first') && (
-                  <FormGroup.Error role="alert">{problems.at('answers_first')}</FormGroup.Error>
+            <ReachChoices
+              opensThreads={draft.opensThreads}
+              sharesPeople={draft.sharesPeople}
+              onOpensThreads={(on) => set('opensThreads', on)}
+              onSharesPeople={(on) => set('sharesPeople', on)}
+            />
+            {showAnswersFirst && (
+              <>
+                <FormGroup state={answersProblem ? 'error' : 'default'}>
+                  <Checkbox
+                    checked={draft.answersFirst}
+                    description="Each report waits for this Issue Connector’s answer before it reaches its responder."
+                    onCheckedChange={(on) => set('answersFirst', on === true)}
+                  >
+                    Answer each report first
+                  </Checkbox>
+                  {answersProblem && (
+                    <FormGroup.Error role="alert">{answersProblem}</FormGroup.Error>
+                  )}
+                </FormGroup>
+                {draft.answersFirst && (
+                  <NumberField
+                    id="icn-timeout"
+                    label="Minutes a report waits for the answer"
+                    value={draft.timeout}
+                    min={MIN_TIMEOUT}
+                    max={MAX_TIMEOUT}
+                    onChange={(value) => set('timeout', value)}
+                  />
                 )}
-              </FormGroup>
-              {draft.answersFirst && (
-                <NumberField
-                  id="icn-timeout"
-                  label="Minutes a report waits for the answer"
-                  value={draft.timeout}
-                  min={MIN_TIMEOUT}
-                  max={MAX_TIMEOUT}
-                  onChange={(value) => set('timeout', value)}
-                />
-              )}
-            </>
-          )}
-          <NumberField
-            id="icn-filing-cap"
-            label="Most reports a minute"
-            value={draft.filingCap}
-            min={1}
-            max={MAX_CAP}
-            onChange={(value) => set('filingCap', value)}
-          />
-          <NumberField
-            id="icn-comment-cap"
-            label="Most comments a minute"
-            value={draft.commentCap}
-            min={1}
-            max={MAX_CAP}
-            onChange={(value) => set('commentCap', value)}
-          />
-        </>
-      )}
-    </ConfirmAction>
+              </>
+            )}
+            <NumberField
+              id="icn-filing-cap"
+              label="Most reports a minute"
+              value={draft.filingCap}
+              min={1}
+              max={MAX_CAP}
+              onChange={(value) => set('filingCap', value)}
+            />
+            <NumberField
+              id="icn-comment-cap"
+              label="Most comments a minute"
+              value={draft.commentCap}
+              min={1}
+              max={MAX_CAP}
+              onChange={(value) => set('commentCap', value)}
+            />
+          </>
+        )}
+      </DialogShell>
+    </>
   )
 }
 
@@ -453,7 +510,7 @@ export function RotateTokenDialog({
     <ConfirmAction
       open={connector !== null}
       title={`Rotate the token of ${connector?.name ?? ''}?`}
-      body="Every token this connector holds stops working at once. The new one is shown once."
+      body="Every token it holds stops working at once. The new one is shown once."
       tone="danger"
       confirmLabel="Rotate token"
       busyLabel="Rotating…"
@@ -479,7 +536,7 @@ export function TokenShownOnce({
   const { token, connector, revoked_tokens: revoked } = result
   return (
     <ResultDialog title={`Token for ${connector.name}`} closeLabel="Done" onClose={onClose}>
-      <p>This token is shown once. Copy it now and give it to whoever runs the connector.</p>
+      <p>This token is shown once. Copy it now and give it to whoever runs this Issue Connector.</p>
       <CopyValue label="Token" value={token.token} secret />
       <p>
         {token.expires_at ? (

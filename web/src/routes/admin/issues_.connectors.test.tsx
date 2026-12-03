@@ -108,7 +108,7 @@ describe('Issue Connectors admin page', () => {
     )
     mount()
     await screen.findByText('Support chat')
-    await user.click(screen.getAllByRole('button', { name: 'New connector' })[0]!)
+    await user.click(screen.getAllByRole('button', { name: 'New Issue Connector' })[0]!)
     await user.type(screen.getByLabelText('Name'), 'Desk')
     await user.type(screen.getByLabelText('Email domains'), 'a.com{enter}b.com')
     await user.click(screen.getByRole('button', { name: 'Create' }))
