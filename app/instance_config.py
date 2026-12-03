@@ -2200,6 +2200,31 @@ def get_instance_brand_short() -> str:
     return value or get_instance_brand()
 
 
+BRAND_PLACEHOLDER = "{brand}"
+_ARTICLE_BEFORE_BRAND = re.compile(r"\b([Aa])n? \{brand\}")
+
+
+def with_brand(text: str) -> str:
+    if BRAND_PLACEHOLDER not in text:
+        return text
+    brand = get_instance_brand_short()
+    article = "n" if brand[:1].lower() in "aeiou" else ""
+    text = _ARTICLE_BEFORE_BRAND.sub(lambda m: f"{m.group(1)}{article} {BRAND_PLACEHOLDER}", text)
+    return text.replace(BRAND_PLACEHOLDER, brand)
+
+
+def with_brand_deep(value: Any) -> Any:
+    if isinstance(value, str):
+        return with_brand(value)
+    if isinstance(value, dict):
+        return {key: with_brand_deep(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [with_brand_deep(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(with_brand_deep(item) for item in value)
+    return value
+
+
 def get_instance_logo_svg() -> str:
     """Raw inline ``<svg>`` markup rendered into the nav brand slot
     (``_app_rail.html``). When non-empty, replaces the text brand in

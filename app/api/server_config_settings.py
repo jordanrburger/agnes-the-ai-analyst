@@ -10,6 +10,7 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, Field
 
 from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
+from app.instance_config import with_brand, with_brand_deep
 from src.artifacts import search_preset
 
 logger = logging.getLogger(__name__)
@@ -495,8 +496,8 @@ def build_settings_response() -> ServerConfigSettingsResponse:
                 key=key,
                 section=section,
                 path=path,
-                label=meta["label"],
-                help=meta.get("help"),
+                label=with_brand(meta["label"]),
+                help=with_brand(help_text) if (help_text := meta.get("help")) else help_text,
                 area=meta["area"],
                 group=meta["group"],
                 essential=meta.get("essential"),
@@ -528,7 +529,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
 
     cards = [
         SettingsCard(
-            **card,
+            **with_brand_deep(card),
             href="/admin/initial-workspace"
             if card["card_id"] == "iw-section"
             else f"/admin/server-config/{card['area']}#card-{card['card_id']}",
@@ -536,7 +537,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         for card in CARDS
         if card_shown(card["card_id"])
     ]
-    areas = [SettingsArea(**area) for area in AREAS]
+    areas = [SettingsArea(**with_brand_deep(area)) for area in AREAS]
     return ServerConfigSettingsResponse(
         areas=areas, settings=_operator_groups_last(settings), cards=cards, stored_issues=stored_issues
     )

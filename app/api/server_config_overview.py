@@ -25,6 +25,7 @@ from app.api.server_config_ai_providers import (
     read_signals,
 )
 from app.api.server_config_layout import AREAS, FIELDS, card_shown
+from app.instance_config import with_brand
 from app.switches import switch_value
 from src.audit_helpers import classify_result
 from src.sharepoint_access import read_model
@@ -207,7 +208,7 @@ def _area_for_path(path: str) -> str:
 
 def _label_for_path(path: str) -> str:
     _, meta = _field_for_path(path)
-    return str(meta["label"]) if meta else _humanize(path)
+    return with_brand(str(meta["label"])) if meta else _humanize(path)
 
 
 def _who(user_ids: set[str]) -> dict[str, str]:
