@@ -869,7 +869,8 @@ def direct_deliverable(
             "report_changed",
             "the report's sharing or version changed while these numbers were computed; open it again",
         )
-    denied = live._denial(query, viewer, {**direct.dependencies, "computed_at": computed_at}, check_expiry=False)
+    served = {**direct.dependencies, "computed_at": computed_at}
+    denied = fetch_live.fresh(lambda: live._denial(query, viewer, served, check_expiry=False))
     return Failure(CHANGED, "access_changed", denied) if denied is not None else None
 
 

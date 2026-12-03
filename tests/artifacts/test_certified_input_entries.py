@@ -1429,6 +1429,7 @@ def test_admin_reach_removed_during_the_run_is_read_fresh_before_the_rows_are_se
         admins.clear()
         return plain_run(sql, **kwargs)
 
+    monkeypatch.setattr(refresh_auth_cache, "_principal", lambda viewer: str(viewer["id"]))
     monkeypatch.setattr(live, "_table_access", admin_reach)
     monkeypatch.setattr(runner, "run", run)
     line, _meta = _open_directly(live, pub)["big"]
