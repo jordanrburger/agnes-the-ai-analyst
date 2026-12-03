@@ -45,6 +45,24 @@ export const sortedQuery = (search: string) => {
   return new URLSearchParams(params).toString()
 }
 
+const CACHE_KEYS = new Set(['v', '_', 't', 'ts'])
+
+const resultParams = (search: string) =>
+  [...new URLSearchParams(search).entries()].filter(([key]) => !CACHE_KEYS.has(key))
+
+const resultQuery = (search: string) =>
+  sortedQuery(new URLSearchParams(resultParams(search)).toString())
+
+const closest = (recorded: RecordedAnswer[], search: string) => {
+  const asked = new Set(resultParams(search).map(([key, value]) => `${key}=${value}`))
+  const shared = (answer: RecordedAnswer) =>
+    resultParams(answer.query).filter(([key, value]) => asked.has(`${key}=${value}`)).length
+  return recorded.reduce<RecordedAnswer | undefined>(
+    (best, answer) => (!best || shared(answer) > shared(best) ? answer : best),
+    undefined,
+  )
+}
+
 const canonical = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(canonical)
   if (value && typeof value === 'object')
@@ -86,19 +104,29 @@ const explain = (status: number, mark: string, detail: string) =>
 
 export const createReplay = (recording: Recording, marks: Marks, onMissing: () => void): Replay => {
   const exact = new Map<string, RecordedAnswer>()
-  const byPath = new Map<string, RecordedAnswer>()
+  const byPath = new Map<string, RecordedAnswer[]>()
   let lastSimulated = 0
   for (const answer of recording.answers) {
     const body = READS.has(answer.method) ? '' : bodyKey(answer.body)
     exact.set(`${answer.method} ${answer.path}?${sortedQuery(answer.query)} ${body}`, answer)
-    if (READS.has(answer.method) && !byPath.has(`${answer.method} ${answer.path}`))
-      byPath.set(`${answer.method} ${answer.path}`, answer)
+    if (READS.has(answer.method)) {
+      const key = `${answer.method} ${answer.path}`
+      byPath.set(key, [...(byPath.get(key) ?? []), answer])
+    }
+  }
+
+  const otherRead = (method: string, url: URL) => {
+    const recorded = byPath.get(`${method} ${url.pathname}`) ?? []
+    const asked = resultQuery(url.search)
+    const same = recorded.find((answer) => resultQuery(answer.query) === asked)
+    if (same || userJustActed()) return same
+    return closest(recorded, url.search)
   }
 
   const find = (method: string, url: URL, body: string) => {
     const read = READS.has(method)
     const key = `${method} ${url.pathname}?${sortedQuery(url.search)} ${read ? '' : bodyKey(body)}`
-    return exact.get(key) ?? (read ? byPath.get(`${method} ${url.pathname}`) : undefined)
+    return exact.get(key) ?? (read ? otherRead(method, url) : undefined)
   }
 
   const answer = async (method: string, href: string, body: string) => {

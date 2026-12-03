@@ -34,7 +34,17 @@ const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '', class
 
 const withoutHash = (href: string) => href.split('#')[0] ?? href
 
-const RECORD_KEY = 'open'
+const RECORD_KEYS = [
+  'open',
+  'session',
+  'agent',
+  'run',
+  'file',
+  'person',
+  'thread',
+  'focus',
+  'comment',
+]
 
 const screenOf = (href: string) => {
   const url = new URL(withoutHash(href), 'https://prototype.invalid')
@@ -45,7 +55,8 @@ const covers = (page: string, here: string) => {
   const recordedScreen = screenOf(page)
   const shown = screenOf(here)
   if (recordedScreen.path !== shown.path) return false
-  if (recordedScreen.params.get(RECORD_KEY) !== shown.params.get(RECORD_KEY)) return false
+  if (RECORD_KEYS.some((key) => recordedScreen.params.get(key) !== shown.params.get(key)))
+    return false
   return [...recordedScreen.params].every(([key, value]) => shown.params.get(key) === value)
 }
 

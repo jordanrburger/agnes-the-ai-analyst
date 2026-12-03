@@ -19,6 +19,7 @@ import sys
 from functools import partial
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -150,6 +151,15 @@ def simulate_write(page: Any, frame: Any, out: Path, label: str, pages: list[dic
     return {"clicked": True, "marks": shown, "simulated": shown.startswith("Simulated")}
 
 
+def origin_of(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def with_token(token: str, route: Any) -> None:
+    route.continue_(headers={**route.request.headers, "authorization": f"Bearer {token}"})
+
+
 def guarded(check: Any, fallback: dict[str, Any]) -> dict[str, Any]:
     try:
         result: dict[str, Any] = check()
@@ -181,12 +191,12 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
         for width in widths:
             for theme in themes:
                 label = f"{width}-{theme}"
-                headers = {"Authorization": f"Bearer {token}"} if token else {}
                 context = browser.new_context(
                     viewport={"width": width, "height": WIDTHS.get(width, 900)},
                     color_scheme="dark" if theme == "dark" else "light",
-                    extra_http_headers=headers,
                 )
+                if token:
+                    context.route(f"{origin_of(url)}/**", partial(with_token, token))
                 context.add_init_script(WATCH_VIOLATIONS)
                 page = context.new_page()
                 console: list[str] = []

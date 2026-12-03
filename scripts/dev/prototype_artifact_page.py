@@ -165,6 +165,10 @@ def from_files(specs: list[str]) -> Description:
             language, path = "en", spec
         text = Path(path).read_text(encoding="utf-8")
         description.texts[language.lower()] = split_sections(text)
+    description.start = next(
+        (where for sections in description.texts.values() if (where := first_path(sections.get("where", [])))),
+        None,
+    )
     return description
 
 
@@ -213,9 +217,12 @@ def from_note(note: Path | None) -> Description:
 
 
 def describe(specs: list[str], note: Path | None) -> Description:
-    if specs:
-        return from_files(specs)
-    return from_handoff() or from_note(note)
+    found = from_handoff() or from_note(note)
+    if not specs:
+        return found
+    described = from_files(specs)
+    described.start = described.start or found.start
+    return described
 
 
 def instance_design_system(profile: str, wanted: str | None) -> tuple[str | None, dict[str, str]]:
@@ -244,7 +251,13 @@ def instance_design_system(profile: str, wanted: str | None) -> tuple[str | None
     if done.returncode != 0:
         raise ValueError(f"design system {ref!r} is not available on this instance: {done.stderr.strip()}")
     data = json.loads(done.stdout)
-    version = ref.split("@", 1)[1] if "@" in ref else str(data.get("head_version") or data.get("version") or 1)
+    head = str(data.get("head_version") or data.get("version") or 1)
+    version = ref.split("@", 1)[1] if "@" in ref else head
+    if version != head:
+        raise ValueError(
+            f"design system {ref!r}: only the head version's colours can be read (v{head}); "
+            f"use {name}@{head}, leave out the version, or pass --design-system none"
+        )
     swatches = data.get("swatches") or {}
     return f"{data.get('id') or name}@{version}", {k: str(v) for k, v in swatches.items() if k in SWATCH_VARS}
 

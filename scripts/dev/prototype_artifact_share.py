@@ -3,11 +3,18 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from cli.lib.terminal_text import terminal_plain  # noqa: E402
+from src.artifacts.agent_access import fence_untrusted  # noqa: E402
+
 STORE = ROOT / "prototype" / "artifact.json"
 REFUSED_PROFILES = {"default", "prod", "production"}
 SUMMARY = "A clickable prototype on recorded demo data. Nothing done in it is saved."
@@ -35,6 +42,12 @@ class Published:
 def guard_profile(profile: str) -> None:
     if profile.lower() in REFUSED_PROFILES:
         raise ShareRefused(f"profile {profile!r} is refused: publish prototypes to a test instance (--profile dev)")
+    server = server_of(profile)
+    if server in production_servers():
+        raise ShareRefused(
+            f"profile {profile!r} reaches {server}, the server of a production profile "
+            f"({', '.join(sorted(REFUSED_PROFILES))}); check AGNES_SERVER and the profile's config"
+        )
 
 
 def agnes(profile: str, *args: str, parse: bool = True) -> Any:
@@ -44,12 +57,24 @@ def agnes(profile: str, *args: str, parse: bool = True) -> Any:
     return json.loads(done.stdout) if parse else done.stdout
 
 
+@cache
 def server_of(profile: str) -> str:
     text = agnes(profile, "profile", "show", parse=False)
     match = re.search(r"^Server:\s*(\S+)", text, re.M)
     if not match:
         raise ShareRefused(f"profile {profile!r} names no server")
     return match.group(1).rstrip("/")
+
+
+@cache
+def production_servers() -> frozenset[str]:
+    found = set()
+    for name in REFUSED_PROFILES:
+        try:
+            found.add(server_of(name))
+        except ShareRefused:
+            continue
+    return frozenset(found)
 
 
 def read_store() -> dict[str, dict[str, str]]:
@@ -164,7 +189,7 @@ MARKER = re.compile(r"<<<(?:END_)?UNTRUSTED_ARTIFACT_CONTENT [0-9a-f]+>>>")
 
 
 def plain(text: str) -> str:
-    return MARKER.sub("", text).strip()
+    return terminal_plain(MARKER.sub("", text)).strip()
 
 
 def one_line(text: str) -> str:
@@ -176,6 +201,12 @@ def classify(text: str) -> str:
     return f"skip: asks for something outside the prototype UI ({found.group(0)!r})" if found else "ui change request"
 
 
+def passage_of(row: dict[str, Any]) -> str:
+    selector = row.get("selector")
+    exact = selector.get("exact") if isinstance(selector, dict) else None
+    return one_line(str(exact or row.get("quote") or row.get("quoted_text") or ""))
+
+
 def list_comments(profile: str) -> list[dict[str, str]]:
     guard_profile(profile)
     artifact_id = stored_id(profile)
@@ -183,17 +214,25 @@ def list_comments(profile: str) -> list[dict[str, str]]:
         return []
     listed = []
     for row in comment_rows(profile, artifact_id):
-        text = text_of(row)
+        text = plain(text_of(row))
         listed.append(
             {
                 "id": one_line(str(row.get("id") or row.get("thread_id"))),
                 "author": one_line(str(row.get("author_name") or row.get("author_email") or row.get("author") or "")),
-                "quote": one_line(str(row.get("quote") or row.get("quoted_text") or "")),
+                "quote": passage_of(row),
                 "text": text,
-                "verdict": classify(plain(f"{row.get('title') or ''} {text}")),
+                "verdict": classify(f"{plain(str(row.get('title') or ''))} {text}"),
             }
         )
     return listed
+
+
+def fenced_comment(row: dict[str, str], lines: int, width: int) -> str:
+    said = [line[:width] for line in row["text"].splitlines()[:lines]]
+    parts = [f"author: {row['author'] or 'someone'}"]
+    if row["quote"]:
+        parts.append(f"on the passage: {row['quote'][:width]}")
+    return fence_untrusted("\n".join([*parts, *said]))
 
 
 def answer(profile: str, done: dict[str, str], skipped: dict[str, str]) -> list[str]:
