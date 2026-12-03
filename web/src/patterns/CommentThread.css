@@ -170,6 +170,10 @@
   color: var(--ds-accent-danger-ink);
 }
 
+.comment-reactions__icon > svg {
+  color: inherit !important;
+}
+
 .comment-reactions__icon:not(.comment-reactions__icon--none) svg {
   fill: currentColor;
 }
