@@ -19,7 +19,7 @@ from src.workflows import definition_view as view
 from src.workflows import form as form_rules
 from src.workflows import readiness_fix as fixes
 from src.workflows import rights, shared_agents, web_sources
-from src.workflows.dsl import RUN_STARTER
+from src.workflows.dsl import ESCALATE_TO_MANAGER, RUN_STARTER
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +30,8 @@ PROBE_MAX_CONNECTIONS = 12
 PROBE_BUDGET_S = 20.0
 MAX_NESTED_READINESS_DEPTH = 3
 
-CheckStatus = Literal["ok", "red", "unknown"]
+CheckStatus = Literal["ok", "warning", "red", "unknown"]
+PASSING: frozenset[str] = frozenset({"ok", "warning"})
 CheckKind = Literal["local", "probe"]
 ReadinessState = Literal["needs_attention", "active_ok", "ready_to_activate"]
 
@@ -380,6 +381,10 @@ class _Run:
         fix = fix or fixes.default_fix(code, self.artifact_id, person)
         self.checks.append(Check(code, "red", kind, message, path, subject, fix))
 
+    def warning(self, code: str, message: str, *, path: str = "", subject: str | None = None):
+        fix = fixes.default_fix(code, self.artifact_id)
+        self.checks.append(Check(code, "warning", "local", message, path, subject, fix))
+
     def unknown(
         self, code: str, message: str, *, path: str = "", subject: str | None = None, fix: fixes.Fix | None = None
     ):
@@ -410,10 +415,12 @@ def readiness(
         logger.exception("workflow readiness failed for %s", artifact_id)
         run.red("readiness_failed", f"the readiness check could not finish ({type(exc).__name__})")
     report.checks = run.checks
-    report.ready = bool(run.checks) and all(c.status == "ok" for c in run.checks) and report.digest is not None
+    report.ready = bool(run.checks) and all(c.status in PASSING for c in run.checks) and report.digest is not None
     report.probe_scope = _probe_scope(report, run, probe)
     report.to_confirm_count = sum(1 for c in run.checks if c.code == "disclosure_unacknowledged")
-    report.blocking_count = sum(1 for c in run.checks if c.status != "ok" and c.code != "disclosure_unacknowledged")
+    report.blocking_count = sum(
+        1 for c in run.checks if c.status not in PASSING and c.code != "disclosure_unacknowledged"
+    )
     report.readiness_state = _readiness_state(report)
     report.duration_ms = int((time.perf_counter() - started) * 1000)
     if _depth == 0:
@@ -522,6 +529,7 @@ def _evaluate(
     borrowed = _borrowed_connections(definition)
     _binding_checks(run, definition, owner, borrowed)
     _starter_checks(run, definition, owner)
+    _escalation_checks(run, definition, owner)
     _form_checks(run, report, definition, owner)
     _data_read_checks(run, report, definition, owner)
     _agent_data_checks(run, report, definition, owner)
@@ -825,10 +833,13 @@ def _role_check(run: _Run, owner: str, address: str, path: str) -> None:
 
 
 def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[tuple[str, str]]) -> None:
+    escalation_only = _escalation_only_bindings(definition)
     for name, entry in (definition.get("bindings") or {}).items():
         kind = next((k for k in entry if k != "owner"), None)
         value = str(entry.get(kind)) if kind else ""
         path = f"bindings.{name}"
+        if name in escalation_only:
+            continue
         if kind == "person":
             person = rights.user_by_email(value) if isinstance(value, str) else None
             if person is None or not rights.user_is_active(person["id"]):
@@ -861,6 +872,106 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.red("binding_web_domain", problem, path=path)
         else:
             run.ok("binding_resolves", f"{kind} {value} is fixed in the definition", path=path)
+
+
+def _escalations(definition: dict[str, Any]) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
+    return [
+        (name, body, body["escalate"])
+        for name, body in view.iter_steps(definition.get("do") or [])
+        if isinstance(body, dict) and "human" in body and isinstance(body.get("escalate"), dict)
+    ]
+
+
+def _escalation_only_bindings(definition: dict[str, Any]) -> set[str]:
+    targets = set()
+    for _name, _body, escalate in _escalations(definition):
+        found = view.binding_entry(definition, escalate.get("to"))
+        if found is not None and found[0] in ("person", "role"):
+            targets.add(str(escalate["to"]).removeprefix("$bindings."))
+    if not targets:
+        return set()
+    return targets - view.referenced_bindings(_without_escalations(definition))
+
+
+def _without_escalations(item: Any) -> Any:
+    if isinstance(item, dict):
+        return {key: _without_escalations(value) for key, value in item.items() if key != "escalate"}
+    if isinstance(item, list):
+        return [_without_escalations(value) for value in item]
+    return item
+
+
+def _person_at(definition: dict[str, Any], owner: str, ref: Any) -> tuple[dict[str, Any] | None, str]:
+    from src.people import roles
+    from src.people.switch import people_enabled
+    from src.repositories import users_repo
+
+    found = view.binding_entry(definition, ref)
+    if found is None:
+        return None, f"{ref} names no person"
+    kind, address = found[0], str(found[1])
+    if kind == "role":
+        if not people_enabled():
+            return None, f"{address} needs the People section, which is switched off"
+        try:
+            person = roles.resolve(address, users_repo().get_by_id(owner) or {})["person"]
+        except roles.RoleRefused as refusal:
+            return None, refusal.message
+        user = users_repo().get_by_id(person["user_id"]) if person.get("user_id") else None
+    else:
+        user = users_repo().get_by_id(address) or users_repo().get_by_email_ci(address)
+    if user is None or user.get("active") is False:
+        return None, f"{address} is not an active person"
+    return user, ""
+
+
+def _manager_of(person: dict[str, Any], owner: str) -> tuple[dict[str, Any] | None, str]:
+    from src.people import roles
+    from src.people.switch import people_enabled
+    from src.repositories import users_repo
+
+    if not people_enabled():
+        return None, "a manager is looked up in the People section, which is switched off"
+    try:
+        found = roles.resolve(f"manager:{person['email']}", users_repo().get_by_id(owner) or {})["person"]
+    except roles.RoleRefused as refusal:
+        return None, refusal.message
+    user = users_repo().get_by_id(found["user_id"]) if found.get("user_id") else None
+    if user is None or user.get("active") is False:
+        return None, f"the manager of {person['email']} is not an active person"
+    return user, ""
+
+
+def _escalation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
+    for name, body, escalate in _escalations(definition):
+        step = fixes.step_label(name)
+        path = f"do.{name}.escalate"
+        to = escalate.get("to")
+        first, _ = (None, "") if body.get("human") == RUN_STARTER else _person_at(definition, owner, body.get("human"))
+        if to == ESCALATE_TO_MANAGER:
+            if first is None:
+                continue
+            second, problem = _manager_of(first, owner)
+        else:
+            second, problem = _person_at(definition, owner, to)
+        if second is not None and first is not None and second["id"] == first["id"]:
+            second, problem = None, f"it would go back to {first.get('name') or first['email']}, who is asked first"
+        if second is None:
+            run.warning(
+                "escalation_unresolved",
+                f"{step} has nobody to escalate to today: {problem}. An unanswered question stays with the first "
+                "person and the owner is told",
+                path=path,
+                subject=name,
+            )
+        else:
+            run.ok(
+                "escalation",
+                f"{step} goes to {second.get('name') or second['email']} after {escalate.get('after_hours')} hours "
+                "without an answer",
+                path=path,
+                subject=name,
+            )
 
 
 _STARTS_BY_ITSELF = {"schedule": "a schedule", "webhook": "a webhook", "event": "a Jira event"}
@@ -2241,7 +2352,7 @@ def _nested_checks(
             _depth=depth + 1,
             _visited=visited,
         )
-        red = [c for c in child_report.checks if c.status != "ok" and c.code != "disclosure_unacknowledged"]
+        red = [c for c in child_report.checks if c.status not in PASSING and c.code != "disclosure_unacknowledged"]
         if red:
             for c in red[:5]:
                 run.red("nested_not_ready", f"{child_id}: {c.message}", path=path, subject=c.code)

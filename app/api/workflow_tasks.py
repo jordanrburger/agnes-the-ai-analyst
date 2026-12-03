@@ -21,6 +21,16 @@ class WorkflowTaskPart(BaseModel):
     value: str | None = Field(default=None, description="The value under that label, Markdown; untrusted text.")
 
 
+class WorkflowTaskEscalation(BaseModel):
+    mode: str = Field(
+        description="add: both people may answer and the first answer counts. hand_over: only the second may."
+    )
+    escalated_at: datetime | None = None
+    first_person: str = Field(description="The name of the person the question went to first.")
+    second_person: str = Field(description="The name of the person it was escalated to.")
+    yours: bool = Field(description="True when you are the second person.")
+
+
 class WorkflowTaskItem(BaseModel):
     id: str
     artifact_id: str | None = None
@@ -40,6 +50,14 @@ class WorkflowTaskItem(BaseModel):
     test_run: bool
     expires_at: datetime
     created_at: datetime
+    can_answer: bool = Field(
+        default=True,
+        description="False once the question was handed over to someone else: you can read it, not answer it.",
+    )
+    escalation: WorkflowTaskEscalation | None = Field(
+        default=None,
+        description="Set once an unanswered question was escalated to a second person; null before that.",
+    )
 
 
 class WorkflowTaskList(BaseModel):
@@ -77,13 +95,13 @@ def list_my_tasks(
     ),
     user: Any = Depends(get_current_user),
 ) -> dict[str, list[dict[str, Any]]]:
-    """Workflow steps waiting for your answer: the tasks given to you by name."""
+    """Workflow steps waiting for your answer: the tasks given to you by name or escalated to you."""
     return {"data": human_tasks.list_pending(require_person(user), limit, artifact_id, q)}
 
 
 @router.get("/api/workflow-tasks/{task_id}", response_model=WorkflowTaskItem)
 def show_task(task_id: str, user: Any = Depends(get_current_user)) -> dict[str, Any]:
-    """One workflow task, for the person it was given to. It needs no access to the workflow itself."""
+    """One workflow task, for the person it was given to or escalated to. It needs no access to the workflow."""
     try:
         return human_tasks.view_task(task_id, require_person(user))
     except NotEligible as exc:

@@ -194097,6 +194097,50 @@
         "title": "WorkflowTaskAnswerOut",
         "type": "object"
       },
+      "WorkflowTaskEscalation": {
+        "properties": {
+          "escalated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalated At"
+          },
+          "first_person": {
+            "description": "The name of the person the question went to first.",
+            "title": "First Person",
+            "type": "string"
+          },
+          "mode": {
+            "description": "add: both people may answer and the first answer counts. hand_over: only the second may.",
+            "title": "Mode",
+            "type": "string"
+          },
+          "second_person": {
+            "description": "The name of the person it was escalated to.",
+            "title": "Second Person",
+            "type": "string"
+          },
+          "yours": {
+            "description": "True when you are the second person.",
+            "title": "Yours",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "first_person",
+          "second_person",
+          "yours"
+        ],
+        "title": "WorkflowTaskEscalation",
+        "type": "object"
+      },
       "WorkflowTaskItem": {
         "properties": {
           "answer_schema": {
@@ -194116,10 +194160,27 @@
             ],
             "title": "Artifact Id"
           },
+          "can_answer": {
+            "default": true,
+            "description": "False once the question was handed over to someone else: you can read it, not answer it.",
+            "title": "Can Answer",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "escalation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowTaskEscalation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once an unanswered question was escalated to a second person; null before that."
           },
           "expires_at": {
             "format": "date-time",
@@ -348876,7 +348937,7 @@
     },
     "/api/workflow-tasks": {
       "get": {
-        "description": "Workflow steps waiting for your answer: the tasks given to you by name.",
+        "description": "Workflow steps waiting for your answer: the tasks given to you by name or escalated to you.",
         "operationId": "list_my_tasks_api_workflow_tasks_get",
         "parameters": [
           {
@@ -348982,7 +349043,7 @@
     },
     "/api/workflow-tasks/{task_id}": {
       "get": {
-        "description": "One workflow task, for the person it was given to. It needs no access to the workflow itself.",
+        "description": "One workflow task, for the person it was given to or escalated to. It needs no access to the workflow.",
         "operationId": "show_task_api_workflow_tasks__task_id__get",
         "parameters": [
           {

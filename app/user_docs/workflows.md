@@ -649,6 +649,26 @@ When a run reaches it, that person gets a question in their {{ brand }} Inbox un
 **Waiting for you** on the workflow page (for an Editor of the workflow the tab appears and updates by itself while a run is going); the notification opens a page of its own for the question, which you can answer even if the workflow is not shared with you. They fill in the fields and send the answer; the run goes on with it.
 To only tell a person something, add `answer: none` to the step (in the step's panel: **Answer**, *No answer, only a message*). The person gets the `task` as a message in their Inbox and reads it on a page of its own, even without access to the workflow; the run goes on at once, without waiting. Such a step takes no `output_schema`, and later steps cannot read an answer from it. A test run sends the message to whoever started the test.
 
+**When nobody answers: escalate the question.** A question that waits for an answer can go on to a second person after a time you set. Add `escalate` to the step in the YAML view:
+
+```yaml
+- ask:
+    human: $bindings.checker
+    task: "Is the plan fine?"
+    escalate:
+      after_hours: 24
+      to: manager
+      mode: add
+```
+
+- `after_hours` is a whole number of hours, from 1 to 720, counted from the moment the question was asked.
+- `to` is `manager`, the manager of whoever the question went to in the People directory, or `$bindings.<name>` for a person or a role you bound.
+- `mode: add` (used when you leave `mode` out) lets the second person answer too; the first answer counts, and the first person is told that the question was escalated. `mode: hand_over` passes the question on: from then on only the second person can answer.
+
+The second person finds the question in their Inbox under "Needs you". Its page says who was asked first and since when, and they can answer it even if the workflow is not shared with them. A question is escalated once, to one person. Escalating does not give it more time: a question nobody answers still expires when it would have, the step fails and the run counts as failed, so set `after_hours` well before the question expires. A test run never escalates to anyone else, and a step with `answer: none` cannot escalate. Approvals of an action are not escalated this way.
+
+If there is nobody to escalate to (the People section is switched off, the directory lists no manager, nobody holds the role, the person is no longer active, or it would go back to the person asked first), the workflow can still be activated: the readiness check shows a warning that names the step. In a run, the question then stays with the first person and you, the owner, are told once in your Inbox.
+
 Someone who has the run open on the workflow's Runs tab can also answer it there: a step that waits for you opens by itself, marked "waits for you", with the same fields as the Inbox, and an action that waits for your approval shows Approve and Reject in its step. Anyone else who opens the run sees the step read-only, with whom it waits for ("Waits for an answer from Dana"). A required field left empty is marked and gets the focus when you send, with what it needs below it; nothing is sent until it is filled in.
 Keep the `task` short: one or two sentences saying what to decide, then one line per value the person needs, written `Label: $<step>.output.<field>`. The question shows each such line as a labelled row, shortens a long value behind **Read more**, and keeps the task's line breaks; the rest of the task reads as text. A task that holds a code block (a ``` or ~~~ fence) is shown whole, as written. A `Label:` line on its own with a reference on the next line (`Draft reply:` then `$quote.output.reply`) is a labelled block, for a value of several paragraphs.
 A step that declares no `output_schema` asks for one piece of text and returns it as `answer`.

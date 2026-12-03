@@ -78,7 +78,7 @@ def _task_title(user: dict[str, Any], task_id: str) -> str:
     task = repo.get(task_id)
     if (
         task is None
-        or task["assignee_user_id"] != user["id"]
+        or user["id"] not in (task["assignee_user_id"], task.get("escalated_to_user_id"))
         or task["state"] not in ("open", "delivered")
         or (task["state"] == "open" and task["expires_at"] <= datetime.now(UTC))
     ):

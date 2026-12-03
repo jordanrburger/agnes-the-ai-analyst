@@ -57742,12 +57742,21 @@ export interface components {
             id: string;
             state: string;
         };
+        WorkflowTaskEscalation: {
+            escalated_at?: string | null;
+            first_person: string;
+            mode: string;
+            second_person: string;
+            yours: boolean;
+        };
         WorkflowTaskItem: {
             answer_schema: {
                 [key: string]: unknown;
             };
             artifact_id?: string | null;
+            can_answer: boolean;
             created_at: string;
+            escalation?: components["schemas"]["WorkflowTaskEscalation"] | null;
             expires_at: string;
             id: string;
             run_id: string;
