@@ -181,7 +181,7 @@ from src.repositories import (
 from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
 from src.request_memo import request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions
-from src.sharepoint_access.scope import read_scope_for_request
+from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.source_access import session_audience
 from src.source_access.session_origin import origin_for_request
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
@@ -3917,6 +3917,7 @@ def _message_sources(
     subject_ref: str | None = None,
     record_resolver: RecordClaimResolver | None = None,
     brain_resolver: BrainSourceResolver | None = None,
+    read_scope: Callable[[], ReadScope] | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
@@ -3939,7 +3940,7 @@ def _message_sources(
     attach_card(sources, m.content or "", getattr(m, "created_at", None))
     attach_cant_help(sources, m.content or "")
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
-        attach_document_urls(sources, user, read_scope_for_request(user))
+        attach_document_urls(sources, user, read_scope() if read_scope is not None else read_scope_for_request(user))
     attach_record_sources(
         sources,
         user,
@@ -4118,6 +4119,7 @@ def _message_row(
     subject_ref: str | None = None,
     record_resolver: RecordClaimResolver | None = None,
     brain_resolver: BrainSourceResolver | None = None,
+    read_scope: Callable[[], ReadScope] | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -4163,6 +4165,7 @@ def _message_row(
                     subject_ref,
                     record_resolver,
                     brain_resolver,
+                    read_scope,
                 )
             }
             if m.role == "assistant"
@@ -4271,6 +4274,7 @@ def _message_rows(
     artifact_cache = ArtifactResolver(user)
     record_resolver = RecordClaimResolver(user, getattr(rows[0], "session_id", None) if rows else None)
     brain_resolver = BrainSourceResolver(user)
+    read_scope = functools.cache(lambda: read_scope_for_request(user))
     for earlier in seed_messages or []:
         brain_resolver.note(earlier)
     out: list[dict] = []
@@ -4292,6 +4296,7 @@ def _message_rows(
                 subject_ref,
                 record_resolver,
                 brain_resolver,
+                read_scope,
             )
         )
         if m.role == "user" and m.id in instruction_events:
