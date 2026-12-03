@@ -2330,11 +2330,13 @@ def test_ticket_recheck_leaves_routed_body_its_full_dispatch_deadline(routing_ap
     from app.chat import copilot_routing
 
     app, session, _, _ = routing_app
-    monkeypatch.setattr(copilot_routing, "BODY_DISPATCH_SECONDS", 1.0)
+    monkeypatch.setattr(copilot_routing, "BODY_DISPATCH_SECONDS", 100.0)
+    elapsed = 0.0
     routing_authority = broker._routing_authority
 
     async def delayed_authority(*args, **kwargs):
-        await asyncio.sleep(0.65)
+        nonlocal elapsed
+        elapsed += 65.0
         return await routing_authority(*args, **kwargs)
 
     monkeypatch.setattr(broker, "_routing_authority", delayed_authority)
@@ -2342,12 +2344,19 @@ def test_ticket_recheck_leaves_routed_body_its_full_dispatch_deadline(routing_ap
 
     class UploadTransport(httpx.AsyncBaseTransport):
         async def handle_async_request(self, request):
+            nonlocal elapsed
             async for chunk in request.stream:
-                await asyncio.sleep(0.65)
+                elapsed += 65.0
+                uploaded = asyncio.Event()
+                asyncio.get_running_loop().call_later(0, uploaded.set)
+                await uploaded.wait()
                 received.append(json.loads(chunk)["model"])
             return httpx.Response(200, json={"model": "claude-opus-5-5"})
 
     async def run():
+        loop = asyncio.get_running_loop()
+        clock = loop.time
+        monkeypatch.setattr(loop, "time", lambda: clock() + elapsed)
         await _ready(session)
         ticket = ticket_repo().mint(session.id, "main")
         async with httpx.AsyncClient(transport=UploadTransport()) as upstream:
