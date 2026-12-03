@@ -727,7 +727,7 @@ def evidence_report(root: Path, rev: str, found: Match, cwd: Path) -> str:
         return ""
     if note:
         text = f"pre-push gate: {note}, so the evidence check shows only what will be needed; the PR evidence CI job reports on the description.\n{text}"
-    return "\n" + text
+    return "\n\n" + text
 
 
 def _summary(results: list[Result]) -> str:

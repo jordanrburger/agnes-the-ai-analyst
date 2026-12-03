@@ -200,7 +200,7 @@ def describe(found: Surfaces) -> str:
         lines.append(f"Surfaces the changed paths reach: {reached}.")
     if found.named:
         named = "; ".join(f"{surface} ({_listed(paths)})" for surface, paths in found.named.items())
-        lines.append(f"Surfaces the changelog fragment or user docs name: {named}.")
+        lines.append(f"Surfaces the added changelog or user-doc lines name: {named}.")
     if found.unmapped:
         lines.append(f"Behaviour paths no surface rule covers: {_listed(found.unmapped)}.")
     return "\n".join(lines)
@@ -233,6 +233,11 @@ def _lines(output: str | None) -> list[str]:
     return [line for line in (output or "").splitlines() if line.strip()]
 
 
+def added_text(repo: Path, base: str, head: str, path: str) -> str:
+    diff = git(repo, "diff", "--no-renames", "--unified=0", base, head, "--", path) or ""
+    return "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
+
+
 def assess(repo: Path, base: str, head: str, body: str | None, rules: dict | None = None) -> tuple[str, str]:
     rules = rules or load_rules()
     merge_base = (git(repo, "merge-base", base, head) or "").strip()
@@ -242,7 +247,7 @@ def assess(repo: Path, base: str, head: str, body: str | None, rules: dict | Non
             f"### Scenario evidence: {NOT_EVALUATED}\n\nCannot find the merge base of {head} and {base}.\n",
         )
     paths = _lines(git(repo, "diff", "--no-renames", "--name-only", merge_base, head))
-    found = surfaces(paths, lambda path: git(repo, "show", f"{head}:{path}"), rules)
+    found = surfaces(paths, lambda path: added_text(repo, merge_base, head, path), rules)
     commits = _lines(git(repo, "rev-list", "--topo-order", f"{merge_base}..{head}"))
     if body is None:
         if not found.needed:

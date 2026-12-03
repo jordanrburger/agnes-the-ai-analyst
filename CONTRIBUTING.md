@@ -866,8 +866,8 @@ The gate also reports, without ever refusing a command, the scenario evidence
 the change needs (`scripts/ci/pr_evidence.py`, rules in
 `scripts/ci/pr_evidence.json`). From the diff against `origin/main` it lists
 the surfaces the change reaches (web, API, CLI, MCP, chat, background, the iOS
-and macOS apps, deployment) by changed path and by what the changelog
-fragment or user docs in the diff name. The bar is the change's main scenario
+and macOS apps, deployment) by changed path and by what the lines the diff
+adds to a changelog fragment or user docs name. The bar is the change's main scenario
 run on the last commit with its observed result: the Validation section names
 the commit and says what the run returned or showed. A named commit older than
 the last one still counts when the commits after it change no behaviour path;
