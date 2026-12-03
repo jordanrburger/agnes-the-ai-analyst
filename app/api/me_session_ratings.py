@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
-from starlette.concurrency import run_in_threadpool
 
 from app.api.issues import _issues_repo, _public_base_url, _reporter, _server_context, _surface, file_report
 from app.api.session_sensitivity_models import (
@@ -11,7 +10,8 @@ from app.api.session_sensitivity_models import (
     RatingReportBody,
     RatingReported,
     RatingsPage,
-    rating_history_out,
+    history_after,
+    rating_history_page,
     rating_out,
 )
 from app.auth.dependencies import get_current_user
@@ -52,11 +52,12 @@ def _own_rated_row(source: str, thread_id: str, user_id: str) -> dict[str, Any]:
 def own_ratings(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    q: str | None = Query(None, max_length=200, description="Only thread ids that contain this text."),
     user: dict = Depends(get_current_user),
 ) -> RatingsPage:
     """The caller's own rated sessions with their scores, decisions, rating date, provider and versions."""
     _require_own_ratings(user)
-    total, rows = session_classification_repo().ratings_page(user_id=str(user["id"]), limit=limit, offset=offset)
+    total, rows = session_classification_repo().ratings_page(user_id=str(user["id"]), limit=limit, offset=offset, q=q)
     return RatingsPage(total=total, offset=offset, limit=limit, rows=[rating_out(row) for row in rows])
 
 
@@ -65,7 +66,7 @@ def own_rating_history(
     source: Literal["analyst", "chat"] | None = Query(None),
     thread_id: str | None = Query(None, min_length=1),
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    cursor: str | None = Query(None, description="`next_cursor` of the previous page."),
     user: dict = Depends(get_current_user),
 ) -> RatingHistoryPage:
     """Earlier ratings of the caller's own sessions, newest first. The current rating is in `/ratings`."""
@@ -74,14 +75,15 @@ def own_rating_history(
         raise HTTPException(status_code=422, detail="thread_id needs source")
     if thread_id is not None:
         _own_rated_row(source, thread_id, str(user["id"]))
-    total, rows = session_classification_repo().history_page(
-        source=source, thread_id=thread_id, limit=limit, offset=offset, user_id=str(user["id"])
+    after = history_after(cursor)
+    rows, more = session_classification_repo().history_page(
+        source=source, thread_id=thread_id, limit=limit, after=after, user_id=str(user["id"])
     )
-    return RatingHistoryPage(total=total, offset=offset, limit=limit, rows=[rating_history_out(row) for row in rows])
+    return rating_history_page(rows, more, limit)
 
 
 @router.post("/ratings/{source}/{thread_id}/report", response_model=RatingReported, status_code=201)
-async def report_rating(
+def report_rating(
     source: Literal["analyst", "chat"],
     thread_id: str,
     body: RatingReportBody,
@@ -94,7 +96,7 @@ async def report_rating(
     _require_own_ratings(user)
     reporter_id, reporter_email = _reporter(user)
     row = _own_rated_row(source, thread_id, reporter_id)
-    base_url = await run_in_threadpool(_public_base_url, request)
+    base_url = _public_base_url(request)
     issue = file_report(
         repo,
         background,

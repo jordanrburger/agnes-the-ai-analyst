@@ -10226,7 +10226,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def session_ratings(
-        limit: int = 50, offset: int = 0, history: bool = False, source: str = "", thread_id: str = ""
+        limit: int = 50, offset: int = 0, history: bool = False, source: str = "", thread_id: str = "", cursor: str = ""
     ) -> dict:
         """List how sensitive your own sessions were rated, newest first.
 
@@ -10236,7 +10236,8 @@ def register_foundation_tools(
         ``total`` counts all of them. Only the caller's own sessions, never
         conversation text. With ``history`` it lists the earlier ratings of
         your own sessions instead (rows also carry ``id``; ``thread_id`` needs
-        ``source``); other people's ratings are never readable here. Reads
+        ``source``; no ``total``, and ``next_cursor`` names the next page);
+        other people's ratings are never readable here. Reads
         ``GET /api/me/sessions/ratings`` or, with ``history``,
         ``GET /api/me/sessions/ratings/history``; mirrors
         ``agnes sessions ratings [--history]``. Listed only while the
@@ -10244,17 +10245,18 @@ def register_foundation_tools(
 
         Args:
             limit: Rows per page, 1 to 200.
-            offset: Rows to skip.
+            offset: Rows to skip; not with ``history``.
             history: Earlier ratings instead of the current ones.
             source: With ``history``: only ``analyst`` or ``chat``.
             thread_id: With ``history``: only this thread; needs ``source``.
+            cursor: With ``history``: the ``next_cursor`` of the previous page.
         """
-        if not history and (source or thread_id):
-            raise ValueError("source and thread_id need history=True")
+        if not history and (source or thread_id or cursor):
+            raise ValueError("source, thread_id and cursor need history=True")
         params = {
             "limit": limit,
-            "offset": offset,
-            **{k: v for k, v in (("source", source), ("thread_id", thread_id)) if v},
+            **{k: v for k, v in (("source", source), ("thread_id", thread_id), ("cursor", cursor)) if v},
+            **({} if history else {"offset": offset}),
         }
         async with _self_call_client() as c:
             r = await c.get(

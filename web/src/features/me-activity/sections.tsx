@@ -8,7 +8,7 @@ import {
 } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { loadFailureReason } from '../../api/errorMessages'
+import { humanError, loadFailureReason } from '../../api/errorMessages'
 import {
   AppLink,
   Chart,
@@ -1084,7 +1084,7 @@ function RatingsRecord({ api }: { api: ApiClient }) {
         description: <AppLink href="/me/issues">Follow it in your issues</AppLink>,
       })
     },
-    onError: (error) => toast.error(`Could not send the report: ${errorDetail(error)}`),
+    onError: (error) => toast.error(`Could not send the report: ${humanError(error)}`),
   })
   return (
     <>
@@ -1112,6 +1112,7 @@ function RatingsRecord({ api }: { api: ApiClient }) {
             ),
         })}
         empty="None of your sessions or chats has been rated yet."
+        searchParam="ratings_q"
         disabledNote={
           <Note tone="neutral" role="status">
             This instance does not rate sessions.
@@ -1133,7 +1134,13 @@ function RatingsRecord({ api }: { api: ApiClient }) {
         }}
         onConfirm={() => reporting && report.mutate(reporting)}
       >
-        <Textarea aria-label="What is wrong" value={reason} onValueChange={setReason} minRows={3} />
+        <Textarea
+          aria-label="What is wrong"
+          value={reason}
+          onValueChange={setReason}
+          minRows={3}
+          maxLength={8000}
+        />
       </ConfirmAction>
     </>
   )

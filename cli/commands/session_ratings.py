@@ -74,17 +74,16 @@ def _csv_cell(column: str, value):
 def _write_history_csv(path: str, params: dict) -> None:
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(_CSV_COLUMNS)
-    offset = 0
+    cursor = None
     while True:
-        resp = client.api_get(path, params={**params, "limit": _CSV_PAGE, "offset": offset})
+        resp = client.api_get(path, params={**params, "limit": _CSV_PAGE, **({"cursor": cursor} if cursor else {})})
         if resp.status_code != 200:
             _fail(resp, "sessions ratings")
         body = resp.json()
-        rows = body.get("rows") or []
-        for row in rows:
+        for row in body.get("rows") or []:
             writer.writerow([_csv_cell(column, row.get(column)) for column in _CSV_COLUMNS])
-        offset += len(rows)
-        if not rows or offset >= body.get("total", 0):
+        cursor = body.get("next_cursor")
+        if not cursor:
             break
     typer.echo("source: server", err=True)
 
@@ -94,6 +93,7 @@ def ratings(
     all_sessions: bool = typer.Option(False, "--all", help="Every session's rating (super admin only)."),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str = typer.Option(None, "--cursor", help="With --history: the next page, from the previous output."),
     as_json: bool = typer.Option(False, "--json"),
     history: bool = typer.Option(
         False, "--history", help="Earlier ratings of your sessions; with --all, of every session (super admin only)."
@@ -117,6 +117,8 @@ def ratings(
         (not history and (source or thread or as_csv), "--source, --thread and --csv need --history"),
         (as_csv and as_json, "--csv and --json do not combine"),
         (as_csv and offset, "--csv always starts at the first row"),
+        (not history and cursor, "--cursor needs --history"),
+        (history and offset, "--history pages with --cursor, not --offset"),
     )
     for refused, message in bad:
         if refused:
@@ -126,9 +128,10 @@ def ratings(
     if as_csv:
         _write_history_csv(_HISTORY if all_sessions else _OWN_HISTORY, filters)
         return
+    page = ({"cursor": cursor} if cursor else {}) if history else {"offset": offset}
     resp = client.api_get(
         (_HISTORY if all_sessions else _OWN_HISTORY) if history else _ALL if all_sessions else _OWN,
-        params={"limit": limit, "offset": offset, **filters},
+        params={"limit": limit, **page, **filters},
     )
     if resp.status_code != 200:
         _fail(resp, "sessions ratings")
@@ -147,7 +150,9 @@ def ratings(
             f"{row.get('provider') or '-'}  {_scores(row.get('categories') or {})}"
         )
     shown = body.get("offset", 0) + len(rows)
-    if shown < body.get("total", 0):
+    if history and body.get("next_cursor"):
+        typer.echo(f"More rows; pass --cursor {body['next_cursor']} for more.")
+    elif shown < body.get("total", 0):
         typer.echo(f"{shown} of {body.get('total')} shown; pass --offset {shown} for more.")
     typer.echo("source: server")
 

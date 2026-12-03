@@ -47,8 +47,12 @@ export function meActivityApi(api: ApiClient) {
           body: { restricted, source: 'analyst' },
         }),
       ),
-    ratings: (offset: number, limit: number): Promise<RatingsPage> =>
-      unwrap(api.GET('/api/me/sessions/ratings', { params: { query: { offset, limit } } })),
+    ratings: (offset: number, limit: number, q?: string): Promise<RatingsPage> =>
+      unwrap(
+        api.GET('/api/me/sessions/ratings', {
+          params: { query: { offset, limit, ...(q ? { q } : {}) } },
+        }),
+      ),
     reportRating: (source: Rating['source'], threadId: string, reason: string) =>
       unwrap(
         api.POST('/api/me/sessions/ratings/{source}/{thread_id}/report', {

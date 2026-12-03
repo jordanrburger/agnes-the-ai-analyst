@@ -5,6 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_cursor
+
 
 class CategoryScore(BaseModel):
     score: float | None = None
@@ -72,11 +74,24 @@ class RatingHistoryRow(RatingOut):
 
 
 class RatingHistoryPage(BaseModel):
-    total: int
-    offset: int
     limit: int
     rows: list[RatingHistoryRow]
+    next_cursor: str | None = None
 
 
-def rating_history_out(row: dict[str, Any]) -> RatingHistoryRow:
-    return RatingHistoryRow(**rating_out(row).model_dump(), id=row["id"])
+def history_after(cursor: str | None) -> tuple[datetime, int] | None:
+    """The `(rated_at, id)` a history cursor resumes after; a malformed cursor is a 400 `invalid_cursor`."""
+    try:
+        key = decode_key_cursor(cursor, parts=2)
+        return None if key is None else (datetime.fromisoformat(key[0]), int(key[1]))
+    except ValueError:
+        raise_invalid_cursor()
+
+
+def rating_history_page(rows: list[dict[str, Any]], more: bool, limit: int) -> RatingHistoryPage:
+    last = rows[-1] if more and rows else None
+    return RatingHistoryPage(
+        limit=limit,
+        rows=[RatingHistoryRow(**rating_out(row).model_dump(), id=row["id"]) for row in rows],
+        next_cursor=encode_key_cursor((last["rated_at"].isoformat(), str(last["id"]))) if last else None,
+    )

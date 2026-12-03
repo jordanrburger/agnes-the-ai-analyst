@@ -2839,13 +2839,14 @@ conversation. A dry run, the default, stores nothing; `dry_run=false` stores the
 [`session-analysis.md`](session-analysis.md#correct-refusals).
 
 Session sensitivity ratings and backfill (all `404 session_sensitivity_disabled` while the
-`session_sensitivity` switch is off). `GET /api/admin/session-analysis/sensitivity/ratings?limit=&offset=`
-lists every stored rating, newest first: `{total, offset, limit, rows}` with one `{source, thread_id,
+`session_sensitivity` switch is off). `GET /api/admin/session-analysis/sensitivity/ratings?limit=&offset=&q=`
+lists every stored rating, newest first (`q` keeps thread ids that contain it, any case): `{total, offset, limit, rows}` with one `{source, thread_id,
 user_id, rated_at, provider, status, decision, categories: {name: {score, decision}}, versions}` per
 session, never chunk details or provider extras. It needs a super admin while super admin mode is on
 (an ordinary admin gets `403`) and is audited as `session_analysis.sensitivity_rating.list_view`. CLI:
-`agnes sessions ratings --all`; no MCP tool. `GET .../sensitivity/history?source=&thread_id=&limit=&offset=` lists
-the earlier ratings of sessions, newest first, in the same shape plus the row `id`; `thread_id` needs `source`
+`agnes sessions ratings --all`; no MCP tool. `GET .../sensitivity/history?source=&thread_id=&limit=&cursor=` lists
+the earlier ratings of sessions, newest rating first, as `{limit, rows, next_cursor}` with each row in the same shape plus the row `id`;
+`next_cursor` (null on the last page) is the `cursor` of the next page, and a malformed one gives `400 invalid_cursor`; `thread_id` needs `source`
 (`422` otherwise). Same access as `/ratings`, audited as `session_analysis.sensitivity_rating.history_view`. CLI:
 `agnes sessions ratings --history --all` (`--csv` for a spreadsheet); no MCP tool. A person reads their own earlier
 ratings at `/api/me/sessions/ratings/history`. `POST .../sensitivity/backfill/estimate` with `{"from", "to"}`
@@ -12274,15 +12275,16 @@ with a `Retry-After` header. `409` with `feature_disabled` (SharePoint off),
 view-as. Audit `sharepoint.membership_refresh_self`. CLI: `agnes auth
 sharepoint-refresh`.
 
-`GET /api/me/sessions/ratings?limit=&offset=` → the caller's own rated sessions, newest first:
+`GET /api/me/sessions/ratings?limit=&offset=&q=` → the caller's own rated sessions, newest first (`q` keeps thread
+ids that contain it, any case):
 `{total, offset, limit, rows}` with one `{source, thread_id, user_id, rated_at, provider, status,
 decision, categories: {name: {score, decision}}, versions}` per session; never chunk details or provider
 extras. `404 session_sensitivity_disabled` while the `session_sensitivity` switch is off. `GET
 /api/me/stats/sessions` carries the same `scores` and `rated_at` on each of the caller's rated rows. CLI:
 `agnes sessions ratings`. MCP: `session_ratings`.
 
-`GET /api/me/sessions/ratings/history?source=&thread_id=&limit=&offset=` → the earlier ratings of the caller's
-own sessions only, newest first, in the shape of the admin history (the row `id` too); the current rating is
+`GET /api/me/sessions/ratings/history?source=&thread_id=&limit=&cursor=` → the earlier ratings of the caller's
+own sessions only, newest rating first, in the shape of the admin history (`{limit, rows, next_cursor}`, the row `id` too); the current rating is
 in `/ratings`. `thread_id` needs `source` (`422` otherwise); a `thread_id` that is not the caller's own rated
 session, or does not exist, gives `404 rating_not_found`. `404 session_sensitivity_disabled` while the switch
 is off, `403` in view-as. CLI: `agnes sessions ratings --history`. MCP: `session_ratings` with

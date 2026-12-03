@@ -139,7 +139,8 @@ are those whose configured action is not `off`; with the shipped
 configuration that is `mnpi`, `personal` and `pii_high`
 (`session_analysis.sensitivity.actions`). The `secrets` category is not one of
 them: Agnes sets it itself from its own secret scan, never asks a provider for
-it, and overwrites a `secrets` key a provider returns. You may return more
+it, and ignores a `secrets` key a provider returns, also when the action is
+`off`. You may return more
 categories: a `yes` on a category the instance has no action for restricts the
 session. A `no` never restricts anything.
 

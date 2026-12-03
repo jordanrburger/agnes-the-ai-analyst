@@ -23,6 +23,7 @@ type ActivitySearch = {
   rhythm?: RhythmMetric
   skills_q?: string
   contributors_q?: string
+  ratings_q?: string
 }
 
 export const Route = createFileRoute('/me/activity')({
@@ -37,7 +38,7 @@ export const Route = createFileRoute('/me/activity')({
       days: days === 7 || days === 30 || days === 90 ? days : undefined,
       view,
       rhythm,
-      ...termParams(raw, ['skills_q', 'contributors_q']),
+      ...termParams(raw, ['skills_q', 'contributors_q', 'ratings_q']),
     }
   },
   component: MeActivityRoute,

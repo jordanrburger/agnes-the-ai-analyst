@@ -19,6 +19,7 @@ class FakeProvider:
         self.calls = []
         self.texts = []
         self.answer = {}
+        self.extra = {}
         self.covered = None
         self.fail = False
 
@@ -30,7 +31,7 @@ class FakeProvider:
         categories = {
             name: CategoryResult(score=90.0, decision="yes") if name in self.answer else CategoryResult(1.0, "no")
             for name in ("mnpi", "personal", "pii_high")
-        }
+        } | self.extra
         position = len(events) - 1 if self.covered is None else self.covered
         return Rating(
             status="ok",
@@ -272,6 +273,19 @@ def test_changed_actions_redecide_stored_ratings_without_the_provider(job):
     assert job.row("s7")["decision"] == "erase"
 
 
+def test_a_providers_own_secrets_answer_is_never_stored_or_acted_on(job):
+    _append(job.engine, "s-prov", ["a", "b"], ENDED)
+    _received(job.engine, "s-prov", ENDED)
+    job.provider.extra = {"secrets": CategoryResult(score=95.0, decision="yes")}
+    off = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "off"}
+    job.run(actions=off)
+    row = job.row("s-prov")
+    assert ("secrets" not in row["categories"], row["decision"]) == (True, "normal")
+    job.run(actions={**off, "secrets": "erase"})
+    row = job.row("s-prov")
+    assert (row["decision"], row["erase_due_at"]) == ("normal", None)
+
+
 def test_session_without_events_is_not_due(job):
     _append(job.engine, "s8", ["<system-reminder>only injected</system-reminder>"], ENDED)
     result = job.run()
@@ -395,7 +409,7 @@ def test_owner_sees_own_scores_only(job, monkeypatch):
     _route_on(monkeypatch, me_session_ratings, job)
     _rated(job, "t-own", "owner")
     _rated(job, "t-other", "other")
-    page = me_session_ratings.own_ratings(limit=50, offset=0, user={"id": "owner"})
+    page = me_session_ratings.own_ratings(limit=50, offset=0, q=None, user={"id": "owner"})
     assert page.total == 1
     assert [row.thread_id for row in page.rows] == ["t-own"]
     assert page.rows[0].categories["mnpi"].score == 81.5

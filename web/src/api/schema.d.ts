@@ -49419,9 +49419,8 @@ export interface components {
         };
         RatingHistoryPage: {
             limit: number;
-            offset: number;
+            next_cursor?: string | null;
             rows: components["schemas"]["RatingHistoryRow"][];
-            total: number;
         };
         RatingHistoryRow: {
             categories: {
@@ -81797,7 +81796,7 @@ export interface operations {
                 source?: ("analyst" | "chat") | null;
                 thread_id?: string | null;
                 limit?: number;
-                offset?: number;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -81965,6 +81964,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -122512,6 +122512,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -122557,7 +122558,7 @@ export interface operations {
                 source?: ("analyst" | "chat") | null;
                 thread_id?: string | null;
                 limit?: number;
-                offset?: number;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;

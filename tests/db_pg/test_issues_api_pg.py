@@ -1132,11 +1132,20 @@ def test_a_person_reads_the_earlier_ratings_of_their_own_sessions_only(state_bac
     rate("t-once", "analyst1")
 
     body = c.get(url, headers=tok).json()
-    assert (body["total"], [r["thread_id"] for r in body["rows"]]) == (1, ["t-own"])
+    assert ([r["thread_id"] for r in body["rows"]], body["next_cursor"]) == (["t-own"], None)
     assert {"id", "source", "thread_id", "decision", "categories"} <= set(body["rows"][0])
-    assert c.get(url, params={"source": "analyst", "thread_id": "t-own"}, headers=tok).json()["total"] == 1
+    assert len(c.get(url, params={"source": "analyst", "thread_id": "t-own"}, headers=tok).json()["rows"]) == 1
     assert c.get(url, params={"source": "analyst", "thread_id": "t-once"}, headers=tok).json()["rows"] == []
     assert c.get(url, params={"thread_id": "t-own"}, headers=tok).status_code == 422
+
+    rate("t-own", "analyst1")
+    first = c.get(url, params={"limit": 1}, headers=tok).json()
+    assert len(first["rows"]) == 1 and first["next_cursor"]
+    rest = c.get(url, params={"limit": 1, "cursor": first["next_cursor"]}, headers=tok).json()
+    assert len(rest["rows"]) == 1 and rest["next_cursor"] is None
+    assert rest["rows"][0]["id"] != first["rows"][0]["id"]
+    bad = c.get(url, params={"cursor": "junk!"}, headers=tok)
+    assert bad.status_code == 400 and bad.json()["detail"]["error"] == "invalid_cursor"
 
 
 def test_the_earlier_ratings_of_another_user_or_a_made_up_thread_give_the_same_404(
@@ -1151,3 +1160,20 @@ def test_the_earlier_ratings_of_another_user_or_a_made_up_thread_give_the_same_4
     for thread in ("t-other", "t-made-up"):
         r = c.get("/api/me/sessions/ratings/history", params={"source": "analyst", "thread_id": thread}, headers=tok)
         assert r.status_code == 404 and r.json()["detail"]["error"] == "rating_not_found"
+
+
+def test_own_ratings_search_matches_the_thread_id_on_the_server(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    for thread in ("abc", "xyz", "a_c"):
+        rate(thread, "analyst1")
+    rate("abc-theirs", "someone-else")
+
+    def found(q):
+        body = c.get("/api/me/sessions/ratings", params={"q": q}, headers=tok).json()
+        return body["total"], sorted(row["thread_id"] for row in body["rows"])
+
+    assert found("AB") == (1, ["abc"])
+    assert found("_") == (1, ["a_c"])
+    assert found("%") == (0, [])

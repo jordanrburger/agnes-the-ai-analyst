@@ -3,6 +3,8 @@ import type { ReactNode } from 'react'
 import { loadFailureReason } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import { IndexBody, LoadMore, Timestamp, formatNumber, type Column } from '../../patterns'
+import { ListSearch } from '../../patterns/LongList'
+import { useUrlSearchTerm } from '../../patterns/listState'
 import type { Rating, RatingsPage } from './api'
 
 const RATINGS_PAGE = 50
@@ -90,16 +92,20 @@ export function RatingsTable({
   columns,
   empty,
   disabledNote,
+  searchParam,
 }: {
   queryKey: readonly unknown[]
-  load: (offset: number, limit: number) => Promise<RatingsPage>
+  load: (offset: number, limit: number, q?: string) => Promise<RatingsPage>
   columns: Column<Rating>[]
   empty: string
   disabledNote?: ReactNode
+  searchParam?: string
 }) {
+  const search = useUrlSearchTerm(searchParam, { enabled: searchParam !== undefined })
+  const q = search.committed
   const ratings = useInfiniteQuery({
-    queryKey,
-    queryFn: ({ pageParam }) => load(pageParam, RATINGS_PAGE),
+    queryKey: [...queryKey, q],
+    queryFn: ({ pageParam }) => load(pageParam, RATINGS_PAGE, q || undefined),
     retry: (count, error) => !ratingDisabled(error) && count < 1,
     initialPageParam: 0,
     getNextPageParam: (last) => {
@@ -111,36 +117,51 @@ export function RatingsTable({
   const total = ratings.data?.pages[0]?.total ?? 0
   if (disabledNote && ratingDisabled(ratings.error)) return disabledNote
   return (
-    <IndexBody<Rating>
-      columns={columns}
-      rows={rows}
-      rowKey={(row) => `${row.source}/${row.thread_id}`}
-      state={
-        ratings.isPending
-          ? 'loading'
-          : ratings.isError
-            ? 'failed'
-            : rows.length === 0
-              ? 'empty'
-              : 'ready'
-      }
-      onRetry={() => void ratings.refetch()}
-      tableClassName="ds-table"
-      messages={{
-        loading: 'Loading ratings…',
-        empty,
-        failed: `Failed to load ratings. ${loadFailureReason(ratings.error)}`,
-      }}
-      footer={
-        rows.length > 0 ? (
-          <LoadMore
-            hasMore={ratings.hasNextPage}
-            busy={ratings.isFetchingNextPage}
-            onLoad={() => void ratings.fetchNextPage()}
-            shown={{ count: rows.length, noun: `of ${formatNumber(total)} ratings` }}
-          />
-        ) : undefined
-      }
-    />
+    <>
+      {searchParam !== undefined && (q !== '' || total > 0) ? (
+        <ListSearch
+          count={total}
+          noun={{ one: 'rating', other: 'ratings' }}
+          value={search.term}
+          onChange={search.setTerm}
+          placeholder="Search by thread id"
+        />
+      ) : null}
+      <IndexBody<Rating>
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => `${row.source}/${row.thread_id}`}
+        state={
+          ratings.isPending
+            ? 'loading'
+            : ratings.isError
+              ? 'failed'
+              : rows.length === 0
+                ? q
+                  ? 'nothing_found'
+                  : 'empty'
+                : 'ready'
+        }
+        onRetry={() => void ratings.refetch()}
+        onClear={() => search.setTerm('')}
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading ratings…',
+          empty,
+          failed: `Failed to load ratings. ${loadFailureReason(ratings.error)}`,
+          nothingFound: 'No rating matches that thread id.',
+        }}
+        footer={
+          rows.length > 0 ? (
+            <LoadMore
+              hasMore={ratings.hasNextPage}
+              busy={ratings.isFetchingNextPage}
+              onLoad={() => void ratings.fetchNextPage()}
+              shown={{ count: rows.length, noun: `of ${formatNumber(total)} ratings` }}
+            />
+          ) : undefined
+        }
+      />
+    </>
   )
 }

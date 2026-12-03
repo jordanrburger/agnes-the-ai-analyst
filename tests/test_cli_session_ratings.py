@@ -69,15 +69,14 @@ def test_history_csv_pages_the_route_and_guards_formulas():
     import io
 
     pages = [
-        _response(
-            200, {"total": 3, "offset": 0, "limit": 200, "rows": [_history_row(3, "=cmd"), _history_row(2, "t2")]}
-        ),
-        _response(200, {"total": 3, "offset": 2, "limit": 200, "rows": [_history_row(1, "t1")]}),
+        _response(200, {"limit": 200, "next_cursor": "c2", "rows": [_history_row(3, "=cmd"), _history_row(2, "t2")]}),
+        _response(200, {"limit": 200, "next_cursor": None, "rows": [_history_row(1, "t1")]}),
     ]
     with patch("cli.client.api_get", side_effect=pages) as get:
         result = runner.invoke(app, ["sessions", "ratings", "--history", "--all", "--csv"])
     assert result.exit_code == 0, result.output
-    assert [call.kwargs["params"]["offset"] for call in get.call_args_list] == [0, 2]
+    assert [call.kwargs["params"].get("cursor") for call in get.call_args_list] == [None, "c2"]
+    assert not any("offset" in call.kwargs["params"] for call in get.call_args_list)
     assert get.call_args_list[0].args[0] == "/api/admin/session-analysis/sensitivity/history"
     rows = list(csv.reader(io.StringIO(result.stdout)))
     assert len(rows) == 4
@@ -86,7 +85,13 @@ def test_history_csv_pages_the_route_and_guards_formulas():
 
 
 def test_history_flags_are_refused_in_bad_mixes():
-    for flags in (["--csv"], ["--source", "chat"], ["--history", "--csv", "--json"]):
+    for flags in (
+        ["--csv"],
+        ["--source", "chat"],
+        ["--history", "--csv", "--json"],
+        ["--cursor", "c2"],
+        ["--history", "--offset", "5"],
+    ):
         with patch("cli.client.api_get") as get:
             result = runner.invoke(app, ["sessions", "ratings", *flags])
         assert result.exit_code == 2, flags
@@ -94,7 +99,7 @@ def test_history_flags_are_refused_in_bad_mixes():
 
 
 def test_history_without_all_reads_the_own_route_and_with_all_the_admin_route():
-    page = _response(200, {"total": 1, "offset": 0, "limit": 50, "rows": [_history_row(1, "t1")]})
+    page = _response(200, {"limit": 50, "next_cursor": None, "rows": [_history_row(1, "t1")]})
     for flags, path in (
         (["--history"], "/api/me/sessions/ratings/history"),
         (["--history", "--all"], "/api/admin/session-analysis/sensitivity/history"),
@@ -105,3 +110,12 @@ def test_history_without_all_reads_the_own_route_and_with_all_the_admin_route():
         assert get.call_args.args[0] == path
         assert get.call_args.kwargs["params"]["thread_id"] == "t1"
         assert result.output.startswith("1  ")
+
+
+def test_history_text_names_the_cursor_of_the_next_page():
+    page = _response(200, {"limit": 1, "next_cursor": "c2", "rows": [_history_row(2, "t2")]})
+    with patch("cli.client.api_get", return_value=page) as get:
+        result = runner.invoke(app, ["sessions", "ratings", "--history", "--limit", "1", "--cursor", "c1"])
+    assert result.exit_code == 0, result.output
+    assert get.call_args.kwargs["params"] == {"limit": 1, "cursor": "c1"}
+    assert "pass --cursor c2 for more" in result.output

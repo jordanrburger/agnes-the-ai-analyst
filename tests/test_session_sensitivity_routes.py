@@ -304,6 +304,8 @@ def test_the_rating_history_checks_its_inputs(seeded_app, monkeypatch):
     for query in ("?thread_id=t1", "?limit=201", "?source=other"):
         resp = seeded_app["client"].get(base + query, headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 422, (query, resp.text)
+    resp = seeded_app["client"].get(base + "?cursor=junk", headers=_auth(seeded_app["admin_token"]))
+    assert resp.status_code == 400 and resp.json()["detail"]["error"] == "invalid_cursor"
 
 
 def test_backfill_window_is_validated(seeded_app, monkeypatch):
@@ -648,3 +650,5 @@ def test_the_mcp_tool_refuses_history_filters_without_history():
 
     with pytest.raises(ValueError, match="history"):
         asyncio.run(mcp_mod.session_ratings(thread_id="abc", source="chat"))
+    with pytest.raises(ValueError, match="history"):
+        asyncio.run(mcp_mod.session_ratings(cursor="abc"))

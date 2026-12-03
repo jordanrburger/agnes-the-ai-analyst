@@ -19,6 +19,7 @@ from src.session_sensitivity.events import SessionEvent, chat_events, checked_pr
 from src.session_sensitivity.policy import (
     ERASE,
     NORMAL,
+    RULE_CATEGORIES,
     SensitivityConfig,
     decide,
     erase_delay,
@@ -294,7 +295,8 @@ class _Run:
         if covered < len(events) and covered <= self.stored_coverage(job, rating):
             self.error(row, _no_progress(job))
             return
-        categories = {**rating.categories, **rule_categories(events[:covered], self.config.actions)}
+        provided = {name: value for name, value in rating.categories.items() if name not in RULE_CATEGORIES}
+        categories = {**provided, **rule_categories(events[:covered], self.config.actions)}
         previous_decision = row["decision"] if row["rated_at"] is not None else None
         decision = never_looser(
             previous_decision,

@@ -74,3 +74,56 @@ test('a wrong rating is reported with a reason and the row then shows it was rep
   await expect(analystRow.getByRole('button')).toHaveCount(1)
   expect(posted).toEqual([{ reason: 'reason-b' }])
 })
+
+test('a refused report shows a readable reason, not the raw server answer', async ({ page }) => {
+  await stubRatings(page, 200, { total: 2, offset: 0, limit: 50, rows: ROWS })
+  await page.route('**/api/me/sessions/ratings/chat/*/report', (route) =>
+    route.fulfill({
+      status: 422,
+      json: {
+        detail: [
+          {
+            type: 'string_too_long',
+            loc: ['body', 'reason'],
+            msg: 'String should have at most 8000 characters',
+            input: 'AAAAAAAA',
+          },
+        ],
+      },
+    }),
+  )
+  await page.goto('/me/activity?view=ratings')
+
+  await page
+    .getByRole('row', { name: /rated-chat/ })
+    .getByRole('button')
+    .click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('textbox')).toHaveAttribute('maxlength', '8000')
+  await dialog.getByRole('textbox').fill('reason')
+  await dialog.getByRole('button').last().click()
+
+  const toast = page.getByText(/Could not send the report/)
+  await expect(toast).toContainText('at most 8000')
+  await expect(toast).not.toContainText('[{')
+  await expect(toast).not.toContainText('AAAA')
+})
+
+test('the Ratings search asks the server and lists only what it returns', async ({ page }) => {
+  const asked: (string | null)[] = []
+  await page.route('**/api/me/sessions/ratings?*', (route) => {
+    const q = new URL(route.request().url()).searchParams.get('q')
+    asked.push(q)
+    const rows = q ? ROWS.filter((row) => row.thread_id.includes(q)) : ROWS
+    return route.fulfill({ status: 200, json: { total: rows.length, offset: 0, limit: 50, rows } })
+  })
+  await page.goto('/me/activity?view=ratings')
+  await expect(page.getByRole('row', { name: /rated-chat/ })).toHaveCount(1)
+
+  await page.getByRole('searchbox', { name: /^Search rating/ }).fill('chat')
+
+  await expect(page.getByRole('row', { name: /rated-analyst/ })).toHaveCount(0)
+  await expect(page.getByRole('row', { name: /rated-chat/ })).toHaveCount(1)
+  expect(asked).toContain('chat')
+  await expect(page).toHaveURL(/ratings_q=chat/)
+})
