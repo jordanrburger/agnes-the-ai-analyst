@@ -14167,10 +14167,10 @@ for a shared session. `params.principal` names `kind`, `session_id`, `agent_id`,
 internal rows; audit attribution does not grant the owner's access.
 
 On Postgres a built-in table query may also join registered tables that are
-stored on the server, carry no access policy and are readable by the caller; the
-`query.internal` audit record then lists them under `registered_tables`. A
-registered table the caller may not read answers `403`; any other, and any
-registered table on a DuckDB-backed instance, answers `400`.
+stored on the server, carry no access policy and are readable by the caller, and
+its `query.internal` audit record lists them under `registered_tables`; any other
+registered table, or any on a DuckDB-backed instance, is refused (`403` when the
+caller may not read it, otherwise `400`).
 
 For a built-in table query refused during statement preparation, the audit
 record includes `sql_hash`, `internal_tables` and `refusal: "prelude"`.
