@@ -32,6 +32,7 @@ import {
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
 import { enterpriseSections, type EnterpriseState } from './claudeEnterprise'
+import { RatingsTable, ratingColumns } from '../admin-session-analysis/ratings'
 import { LeaderboardPerson } from './leaderboardPerson'
 
 import {
@@ -52,7 +53,7 @@ import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
 import { useUrlSearchTerm } from '../../patterns/listState'
 
-export const RECORD_VIEWS = ['sessions', 'tokens', 'queries', 'sync'] as const
+export const RECORD_VIEWS = ['sessions', 'ratings', 'tokens', 'queries', 'sync'] as const
 export type RecordView = (typeof RECORD_VIEWS)[number]
 export const RHYTHM_METRICS = ['sessions', 'tokens', 'prompts'] as const
 export type RhythmMetric = (typeof RHYTHM_METRICS)[number]
@@ -72,6 +73,7 @@ export interface ActivityContext {
 
 const RECORD_LABELS: Record<RecordView, string> = {
   sessions: 'Sessions',
+  ratings: 'Ratings',
   tokens: 'Tokens & cost',
   queries: 'Data you read',
   sync: 'Workspace syncs',
@@ -1066,6 +1068,28 @@ function QueriesRecord({ api, days }: { api: ApiClient; days: number }) {
   )
 }
 
+function RatingsRecord({ api }: { api: ApiClient }) {
+  return (
+    <>
+      <Lead>
+        How each of your Claude Code sessions and chats was rated, newest first. This list covers
+        every period.
+      </Lead>
+      <RatingsTable
+        queryKey={['me-activity', 'ratings']}
+        load={meActivityApi(api).ratings}
+        columns={ratingColumns({ owner: false })}
+        empty="None of your sessions or chats has been rated yet."
+        disabledNote={
+          <Note tone="neutral" role="status">
+            This instance does not rate sessions.
+          </Note>
+        }
+      />
+    </>
+  )
+}
+
 function SyncRecord({ api, days }: { api: ApiClient; days: number }) {
   const [now] = useState(() => new Date())
   const sync = useQuery({
@@ -1117,6 +1141,7 @@ function RecordBody({
         compact
       />
       {view === 'sessions' ? <SessionsRecord api={api} days={days} /> : null}
+      {view === 'ratings' ? <RatingsRecord api={api} /> : null}
       {view === 'tokens' ? <TokensRecord api={api} days={days} /> : null}
       {view === 'queries' ? <QueriesRecord api={api} days={days} /> : null}
       {view === 'sync' ? <SyncRecord api={api} days={days} /> : null}

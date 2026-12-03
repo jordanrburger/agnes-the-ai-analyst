@@ -147,7 +147,9 @@ What changes for you:
 Collaborative channel threads are not rated and are shared as before. You can
 always mark a session private yourself, and it is never rated afterwards.
 
-You can see how each of your sessions was rated: the Sessions table of
+You can see how each of your sessions and chats was rated: the Ratings view of
+[your activity](/me/activity?view=ratings) lists them with each category's score
+and a Yes or No, the Sessions table of
 [your activity](/me/activity?view=sessions) shows the scores and when the session
 was rated, and `agnes sessions ratings` lists the same for all your rated sessions
 and chats. Other administrators see only whether a conversation is restricted, to
