@@ -646,6 +646,7 @@ _ROUTINE = frozenset(
         "distribution-mirror",
         "document-reader-refresh",
         "document-source-sync",
+        "graph-extraction-sweep",
         "graph-record-reconcile",
         "ontology-auto-proposal",
         "issue-triage",

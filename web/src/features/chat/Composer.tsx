@@ -7,9 +7,10 @@ import {
   PROMPT_INPUT_CONTAINER,
   PromptInput,
 } from '@keboola/design'
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { X } from '@keboola/design/icons'
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
-import { composerShellClass } from '../../patterns/Composer'
+import { composerShellClass, composerShellStackedClass } from '../../patterns/Composer'
 import { AiBeam } from '../../patterns/motion'
 import { useToastClearance } from '../../patterns/toast'
 import type { SessionRow } from './api'
@@ -22,7 +23,6 @@ import type { MediaUpload } from './mediaAccept'
 import { PAUSED_PLACEHOLDER } from './errorCopy'
 import { mentionGroupHeading } from './mentions'
 import { MEMORY_OFF_LABEL, MEMORY_OFF_TITLE, memoryHint } from './memory'
-import { MemoryToggle } from './MemoryToggle'
 import { PlusMenu, type ConnectMode, type UploadAction } from './PlusMenu'
 import type { ComposerAttachments } from './useComposerAttachments'
 import type { ComposerContextState } from './useComposerContext'
@@ -68,6 +68,7 @@ export interface ComposerProps {
   dragActive: boolean
   idlePlaceholder?: string | null
   call?: ReactNode
+  approvals?: ReactNode
   model?: ReactNode
   dialog: UploadAction | null
   onDialogChange: (action: UploadAction | null) => void
@@ -135,6 +136,7 @@ export const Composer = ({
   dragActive,
   idlePlaceholder,
   call,
+  approvals,
   model,
   dialog,
   onDialogChange,
@@ -144,7 +146,6 @@ export const Composer = ({
   wide = false,
 }: ComposerProps) => {
   const next = useLookNext()
-  const [focused, setFocused] = useState(false)
   const touch = useNarrow('(hover: none) and (pointer: coarse)')
   const focusedWhileBusy = useRef(false)
   useEffect(() => {
@@ -180,6 +181,41 @@ export const Composer = ({
         ? memoryHint(memory.off, memoryNotes)
         : ''
   const locked = readOnly || paused
+  const steer =
+    streaming && onSteer && !waitingOn ? (
+      <Button
+        variant="invisible"
+        size="small"
+        disabled={steeringPending || tooLong}
+        disabledReason={
+          tooLong
+            ? hint
+            : readOnly
+              ? 'This conversation is read-only'
+              : paused
+                ? 'Resume the agent before updating its answer'
+                : attachments.count > 0 || hasContext
+                  ? 'Send attachments and selected context as a follow-up'
+                  : !value.trim()
+                    ? 'Write a change to the current answer first'
+                    : undefined
+        }
+        title={
+          steeringPending
+            ? 'Waiting for the agent to confirm the update'
+            : attachments.count > 0 || hasContext
+              ? 'Send attachments and selected context as a follow-up'
+              : !value.trim()
+                ? 'Write a change to the current answer first'
+                : 'Send this change to the current answer; Send queues a follow-up'
+        }
+        onClick={() => {
+          if (onSteer(value)) onValueChange('')
+        }}
+      >
+        Update current answer
+      </Button>
+    ) : null
   return (
     <div
       ref={shell}
@@ -196,11 +232,28 @@ export const Composer = ({
         if (event.key === 'Escape') onEscape()
       }}
     >
+      {queued && (
+        <div className="composer-queued" aria-live="polite">
+          <span className="composer-queued__label">{queued.label}</span>
+          <span className="composer-queued__text" title={queued.text}>
+            {queued.text}
+          </span>
+          <Button
+            variant="invisible"
+            size="icon-sm"
+            aria-label="Cancel the queued message"
+            title="Put it back in the box, unsent"
+            onClick={() => {
+              queued.onCancel()
+              textareaRef.current?.focus()
+            }}
+          >
+            <X />
+          </Button>
+        </div>
+      )}
       <AiBeam
         active={streaming || (quietPreparation && preparationPending && !locked)}
-        ready={
-          !(quietPreparation && preparationPending) && !streaming && (focused || value.length > 0)
-        }
         quiet={quietPreparation && preparationPending && !streaming}
         radius={26}
       >
@@ -221,9 +274,9 @@ export const Composer = ({
             onValueChange('')
           }}
           onAbort={onStop}
-          variant="inline"
-          shellClassName={composerShellClass}
-          onFocusChange={setFocused}
+          variant="default"
+          minRows={1}
+          shellClassName={`${composerShellClass} ${composerShellStackedClass}`}
           textareaRef={textareaRef}
           status={streaming ? 'streaming' : 'ready'}
           busy={busy}
@@ -241,31 +294,41 @@ export const Composer = ({
           mentionsEmptyText={mentions.loading ? 'Loading…' : 'Nothing you can see matches'}
           disableSubmit={overCap || sendHeld || tooLong}
           onPasteFiles={sendHeld ? undefined : attachments.addFiles}
-          prefix={
-            <div className="tw:flex tw:items-center tw:gap-1">
-              <PlusMenu
-                artifacts={canArtifacts}
-                connection={connect}
-                disabled={locked || sendHeld}
-                mediaAccept={mediaUpload?.accept}
-                onFiles={attachments.addFiles}
-                onChoose={(action) => onDialogChange(action)}
-              />
-              {call}
-              {memory.canToggle && (
-                <MemoryToggle off={memory.off} disabled={locked} onToggle={memory.toggle} />
-              )}
-              {memory.off &&
-                (memory.canToggle ? (
-                  <ModeChip removeLabel={MEMORY_OFF_TITLE} onRemove={memory.toggle}>
-                    {MEMORY_OFF_LABEL}
-                  </ModeChip>
-                ) : (
-                  <Badge color="gray-inverse">{MEMORY_OFF_LABEL}</Badge>
-                ))}
+          suffix={
+            <div className="composer-toolbar">
+              <div className="composer-toolbar__start">
+                <PlusMenu
+                  artifacts={canArtifacts}
+                  connection={connect}
+                  disabled={locked || sendHeld}
+                  mediaAccept={mediaUpload?.accept}
+                  onFiles={attachments.addFiles}
+                  onChoose={(action) => onDialogChange(action)}
+                  memory={
+                    memory.canToggle
+                      ? { off: memory.off, disabled: locked, onToggle: memory.toggle }
+                      : null
+                  }
+                />
+                {memory.off &&
+                  (memory.canToggle ? (
+                    <ModeChip removeLabel={MEMORY_OFF_TITLE} onRemove={memory.toggle}>
+                      {MEMORY_OFF_LABEL}
+                    </ModeChip>
+                  ) : (
+                    <Badge color="gray-inverse">{MEMORY_OFF_LABEL}</Badge>
+                  ))}
+              </div>
+              <PromptInput.Action>
+                <div className="composer-toolbar__end">
+                  {steer}
+                  {approvals}
+                  {!streaming && model}
+                  {!streaming && call}
+                </div>
+              </PromptInput.Action>
             </div>
           }
-          suffix={model}
           attachments={
             attachments.count > 0 || hasContext || pendingView ? (
               <div className="tw:flex tw:flex-col tw:gap-1">
@@ -297,58 +360,6 @@ export const Composer = ({
           autoFocus={!touch}
         />
       </AiBeam>
-      {streaming && onSteer && !waitingOn && (
-        <Button
-          variant="invisible"
-          size="small"
-          disabled={steeringPending || tooLong}
-          disabledReason={
-            tooLong
-              ? hint
-              : readOnly
-                ? 'This conversation is read-only'
-                : paused
-                  ? 'Resume the agent before updating its answer'
-                  : attachments.count > 0 || hasContext
-                    ? 'Send attachments and selected context as a follow-up'
-                    : !value.trim()
-                      ? 'Write a change to the current answer first'
-                      : undefined
-          }
-          title={
-            steeringPending
-              ? 'Waiting for the agent to confirm the update'
-              : attachments.count > 0 || hasContext
-                ? 'Send attachments and selected context as a follow-up'
-                : !value.trim()
-                  ? 'Write a change to the current answer first'
-                  : 'Send this change to the current answer; Send queues a follow-up'
-          }
-          onClick={() => {
-            if (onSteer(value)) onValueChange('')
-          }}
-        >
-          Update current answer
-        </Button>
-      )}
-      {queued && (
-        <div
-          aria-live="polite"
-          className="tw:mt-1 tw:flex tw:min-w-0 tw:items-center tw:gap-2 tw:px-1 tw:text-xs tw:text-muted-foreground"
-        >
-          <span className="tw:min-w-0 tw:flex-1 tw:truncate" title={queued.text}>
-            {queued.label}: {queued.text}
-          </span>
-          <Button
-            variant="invisible"
-            size="small"
-            title="Put it back in the box, unsent"
-            onClick={queued.onCancel}
-          >
-            Cancel
-          </Button>
-        </div>
-      )}
       {hint && (
         <p
           aria-live="polite"

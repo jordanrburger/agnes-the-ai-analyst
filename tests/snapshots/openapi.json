@@ -12817,7 +12817,8 @@
               "cascade",
               "fallback",
               "chat",
-              "chat_model"
+              "chat_model",
+              "search"
             ],
             "title": "Kind",
             "type": "string"
@@ -90970,10 +90971,6 @@
             "title": "Focus",
             "type": "boolean"
           },
-          "guided_add": {
-            "title": "Guided Add",
-            "type": "boolean"
-          },
           "monitored_indicators": {
             "default": false,
             "title": "Monitored Indicators",
@@ -90982,8 +90979,7 @@
         },
         "required": [
           "artifacts",
-          "agents",
-          "guided_add"
+          "agents"
         ],
         "title": "HomePageData",
         "type": "object"
@@ -177527,7 +177523,7 @@
             "type": "array"
           },
           "usage": {
-            "description": "Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.",
+            "description": "Counted usage numbers the caller may pin; empty while Home is off.",
             "items": {
               "$ref": "#/components/schemas/UsageCandidate"
             },
@@ -202912,7 +202908,7 @@
     },
     "/api/admin/ai/providers/{name}/key": {
       "delete": {
-        "description": "Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the\nllm_model_routing switch is on.",
+        "description": "Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the\nllm_model_routing switch is on, or for a provider chat's gateway or search uses.",
         "operationId": "remove_provider_key_api_admin_ai_providers__name__key_delete",
         "parameters": [
           {
@@ -202968,7 +202964,7 @@
         ]
       },
       "get": {
-        "description": "Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the\nllm_model_routing switch is on.",
+        "description": "Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the\nllm_model_routing switch is on, or for a provider chat's gateway or search uses.",
         "operationId": "provider_key_status_api_admin_ai_providers__name__key_get",
         "parameters": [
           {
@@ -203031,7 +203027,7 @@
         ]
       },
       "put": {
-        "description": "Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next\ncall; no other provider ever does, and the provider never uses the instance's own AI key. Only while the\nllm_model_routing switch is on.",
+        "description": "Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next\ncall; no other provider ever does, and the provider never uses the instance's own AI key. Only while the\nllm_model_routing switch is on, or for a provider chat's gateway or search uses.",
         "operationId": "set_provider_key_api_admin_ai_providers__name__key_put",
         "parameters": [
           {
@@ -260536,7 +260532,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}": {
       "get": {
-        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a held security check of a ``viewer``-mode version\nrefuses with ``409`` (``src/artifacts/code_review.py::hold_error``)\nbefore anything runs. Where the instance computes per-reader numbers on\nread (``artifact_live_direct``), every ``viewer``-mode read computes the\nquery fresh for the caller and keeps nothing: it costs one open of the\ncaller's daily allowance for the report (``429\ndirect_open_quota_exhausted`` once spent, ``429 direct_open_busy`` while\ntoo many of the caller's opens run, ``503 query_slots_busy`` when no query\nslot frees in time), a repeated or retried read computes and costs again,\nand a read the caller abandons stops (``409 compute_cancelled``).\n``refreshed_at`` is when it was computed; ``stale_seconds`` and ``due``\nare absent. Otherwise a ``viewer``-mode query answers as the caller's own\nkept result, and a caller's FIRST read computes it on the spot, subject\nto the same refresh cooldown and daily refresh cap a manual refresh is\n(``409`` once the daily cap is exhausted). ``artifact.data_mode ==\n\"none\"`` is ``409 data_disabled``; an unknown query ``name`` is ``404\nno_such_query``; a known query with genuinely no result is ``404\nno_snapshot``. A query over its row cap is ``422 row_cap_exceeded``. The\nresult's ``error`` field carries a failed or entitlement-denied query's\nmessage \u2014 such a query still answers ``200`` with its rows emptied out,\nwhich without ``error`` would read indistinguishably from \"the query ran\nand found nothing\".",
+        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a held security check of a ``viewer``-mode version\nrefuses with ``409`` (``src/artifacts/code_review.py::hold_error``)\nbefore anything runs. Where the instance computes per-reader numbers on\nread (``artifact_live_direct``), every ``viewer``-mode read computes the\nquery fresh for the caller and keeps nothing: it costs one open of the\ncaller's daily allowance for the report (``429\ndirect_open_quota_exhausted`` once spent, ``429 direct_open_busy`` while\ntoo many of the caller's opens run, ``503 query_slots_busy`` when no query\nslot frees in time), a repeated or retried read computes and costs again,\nand a read the caller abandons stops (``409 compute_cancelled``).\n``refreshed_at`` is when it was computed; ``stale_seconds`` and ``due``\nare absent. Otherwise a ``viewer``-mode query answers as the caller's own\nkept result, and a caller's FIRST read computes it on the spot, subject\nto the same refresh cooldown and daily refresh cap a manual refresh is\n(``409`` once the daily cap is exhausted). ``compute=false`` never\ncomputes: it reads only a stored result, runs nothing and requests no\nsecurity review (a query needing a connection the caller lacks still\nanswers with that error, as by default). ``artifact.data_mode ==\n\"none\"`` is ``409 data_disabled``; an unknown query ``name`` is ``404\nno_such_query``; a known query with genuinely no result is ``404\nno_snapshot``. A query over its row cap is ``422 row_cap_exceeded``. The\nresult's ``error`` field carries a failed or entitlement-denied query's\nmessage \u2014 such a query still answers ``200`` with its rows emptied out,\nwhich without ``error`` would read indistinguishably from \"the query ran\nand found nothing\".",
         "operationId": "get_data_query_api_artifacts__artifact_id__data__name__get",
         "parameters": [
           {
@@ -260546,6 +260542,18 @@
             "schema": {
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "False answers only from a result already stored for the caller and never runs the query: a viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller has not made, which answers as a normal read does (200 with the connection error and no rows).",
+            "in": "query",
+            "name": "compute",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "False answers only from a result already stored for the caller and never runs the query: a viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller has not made, which answers as a normal read does (200 with the connection error and no rows).",
+              "title": "Compute",
+              "type": "boolean"
             }
           },
           {
@@ -274928,7 +274936,7 @@
     },
     "/api/collections/search": {
       "get": {
-        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviors that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\n``body_only=true`` returns only passages whose text matched: the file-name\nfallback is skipped, so files matched by name cannot take the ``k`` slots\na caller listing content matches needs.\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".\n\n``format`` (repeatable) narrows the search to files whose extension is one\nof the given values (``pdf``, ``docx``, ``md`` ...; case-insensitive, no\ndot). It is applied while candidates are selected, not to the top ``k``\nafterwards, so a format filter never hides a real match. Blank values mean\nno filter; a value that is not a short alphanumeric extension, or more than\n``MAX_FORMATS`` values, is a 422. The applied list is echoed in\n``searched_in.formats`` (``null`` when unfiltered).",
+        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviors that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\n``body_only=true`` returns only passages whose text matched: the file-name\nfallback is skipped, so files matched by name cannot take the ``k`` slots\na caller listing content matches needs.\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".\n\n``format`` (repeatable) narrows the search to files whose extension is one\nof the given values (``pdf``, ``docx``, ``md`` ...; case-insensitive, no\ndot). It is applied while candidates are selected, not to the top ``k``\nafterwards, so a format filter never hides a real match. Blank values mean\nno filter; a value that is not a short alphanumeric extension, or more than\n``MAX_FORMATS`` values, is a 422. The applied list is echoed in\n``searched_in.formats`` (``null`` when unfiltered).\n\n``count_mentions`` (repeatable, rollout switch ``collections_mention_count``)\nadds a ``mentions`` block: how many readable documents in the same scope\ncontain any of the given words or phrases, whole and exact, plus their\nontology names while ``ontology_query_map`` is on. ``status`` is\n``complete``, ``incomplete`` (``time_limit``, or ``unread_files`` when some\nfiles have no searchable text, so ``documents`` is a lower bound) or\n``unavailable`` (``switched_off``, ``requires_postgres``). ``listed`` holds\nup to 50 of the documents, each with one passage to cite. Documents whose\ntext is withheld from the caller are neither counted nor listed.",
         "operationId": "search_collections_api_collections_search_get",
         "parameters": [
           {
@@ -275014,6 +275022,27 @@
               "default": false,
               "title": "Body Only",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Also count the readable documents that contain any of these words or phrases. Repeat the parameter for several, e.g. `?count_mentions=incident&count_mentions=incidents`.",
+            "in": "query",
+            "name": "count_mentions",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Also count the readable documents that contain any of these words or phrases. Repeat the parameter for several, e.g. `?count_mentions=incident&count_mentions=incidents`.",
+              "title": "Count Mentions"
             }
           },
           {
@@ -282509,7 +282538,7 @@
     },
     "/api/data-packages/{slug}/access-requests": {
       "post": {
-        "description": "Ask the operator's own approval process for access to restricted tables of a data package.\n\n`tables` are table ids of the package that are restricted for the caller; an empty list asks for the\npackage itself and is accepted only for a package that is not shared with the caller. The reason is plain\ntext of at most 500 characters. A destination of `url` answers the address to open (`409\naccess_request_destination_invalid` when the URL template is not a valid https address); a destination of\n`webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver\ncannot be reached after three attempts. The request only reaches the operator; it never grants access.\nOnly a browser session can file it. A person's CLI login token or personal token is accepted only while the\n`agent_surface_parity` switch is on (it is off by default), and a chat sandbox's credential is refused.\nOne open request per reader, package and table: tables that already have a pending or opened request are\nnot filed again, and `requests` lists every request that covers the submission (the new one first) with\n`created` true when a new one was filed. A declined request does not block a new one. Answers `404\naccess_requests_off` while the switch is off or no destination is set up.",
+        "description": "Ask the operator's own approval process for access to restricted tables of a data package.\n\n`tables` are table ids of the package that are restricted for the caller; an empty list asks for the\npackage itself and is accepted only for a package that is not shared with the caller. The reason is plain\ntext of at most 500 characters. A destination of `url` answers the address to open (`409\naccess_request_destination_invalid` when the URL template is not a valid https address); a destination of\n`webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver\ncannot be reached after three attempts. The request only reaches the operator; it never grants access.\nOnly a browser session can file it. A person's CLI login token or personal token is accepted only while the\n`agent_surface_parity` switch is on (it is on by default), and a chat sandbox's credential is refused.\nOne open request per reader, package and table: tables that already have a pending or opened request are\nnot filed again, and `requests` lists every request that covers the submission (the new one first) with\n`created` true when a new one was filed. A declined request does not block a new one. Answers `404\naccess_requests_off` while the switch is off or no destination is set up.",
         "operationId": "create_access_request_api_data_packages__slug__access_requests_post",
         "parameters": [
           {

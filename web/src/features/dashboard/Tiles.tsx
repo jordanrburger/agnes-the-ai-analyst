@@ -71,7 +71,7 @@ import {
 } from './metricTiles'
 import { USAGE_GROUP, USAGE_UNAVAILABLE, pinSource } from './usageTiles'
 import { credentialFailure, useCandidateFix, type CandidateFailure } from './candidateFix'
-import { AskToTrack, trackPrompt } from './AskToTrack'
+import { AskToTrack } from './AskToTrack'
 import { askInChat } from './HomeAsk'
 import { NEEDS_CHAT, NoNumbersYet } from './NoNumbersYet'
 import { SuggestedNumbers } from './SuggestedNumbers'
@@ -612,7 +612,6 @@ export function AddTileDialog({
 }) {
   const queryClient = useQueryClient()
   const monitoring = useMonitoringHome()
-  const guided = !!client.features.guidedAdd
   const [asking, setAsking] = useState(false)
   useEffect(() => {
     if (!open) setAsking(false)
@@ -797,7 +796,7 @@ export function AddTileDialog({
   const subject = term.trim()
   const track =
     onTrack && !atLimit ? (
-      guided && asking ? (
+      asking ? (
         <AskToTrack brand={brand} initial={subject} onCancel={() => setAsking(false)} />
       ) : (
         <ListRow
@@ -809,22 +808,11 @@ export function AddTileDialog({
           title={
             subject ? `Ask ${brand} to track “${subject}”…` : `Ask ${brand} to track a number…`
           }
-          sub={
-            guided
-              ? `Say what you want to follow and ${brand} sets it up for you`
-              : 'Describe it and it gets built with live data you can pin here'
-          }
-          onClick={() => {
-            if (guided) {
-              setAsking(true)
-              return
-            }
-            setHanding(trackPrompt(subject))
-            onClose()
-          }}
+          sub={`Say what you want to follow and ${brand} sets it up for you`}
+          onClick={() => setAsking(true)}
         />
       )
-    ) : guided && !atLimit ? (
+    ) : !atLimit ? (
       <ListRow
         interactive={false}
         muted
@@ -955,7 +943,7 @@ export function AddTileDialog({
       body={
         atLimit
           ? `Home holds ${limit} numbers. Unpin one to add another.`
-          : guided && none
+          : none
             ? 'Keep the numbers you check every day on Home. Each person sees them with their own access.'
             : 'Pick the numbers you want to see every day. Each person sees them with their own access.'
       }
@@ -975,7 +963,7 @@ export function AddTileDialog({
           <span className="metric-gallery__count" aria-live="polite">
             {count} of {limit} on Home
           </span>
-          <Button variant={guided && asking ? 'secondary' : 'primary'} onClick={onClose}>
+          <Button variant={asking ? 'secondary' : 'primary'} onClick={onClose}>
             Done
           </Button>
         </>
@@ -996,7 +984,7 @@ export function AddTileDialog({
         ) : candidates.isError ? (
           <LoadFailed what="the numbers you can pin" query={candidates} />
         ) : none ? (
-          <NoNumbersYet guided={guided} brand={brand} canAsk={Boolean(onTrack) && !atLimit} />
+          <NoNumbersYet brand={brand} canAsk={Boolean(onTrack) && !atLimit} />
         ) : groups.length === 0 && !usageGroup && !metricsGroup && !appsGroup ? (
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
@@ -1044,10 +1032,6 @@ export function AddTileDialog({
 }
 
 const ROW = 4
-
-const STARTERS_CHECKED = 8
-
-const readsSnapshotOnly = (c: TileCandidate) => c.data_mode === 'shared'
 
 function keepValues(next: HomePinList, old: HomePinList | undefined): HomePinList {
   const known = new Map((old?.pins ?? []).map((pin) => [pin.id, pin.last_value]))
@@ -1194,7 +1178,6 @@ export function Tiles({
   const queryClient = useQueryClient()
   const monitoring = useMonitoringHome()
   const [adding, setAdding] = useState(false)
-  const guided = !!client.features.guidedAdd
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const reorder = useMutation({
     meta: { success: { inPlace: true } },
@@ -1247,25 +1230,12 @@ export function Tiles({
   const offered = useQuery({
     queryKey: CANDIDATES_KEY,
     queryFn: client.candidates,
-    enabled: addTile || (guided && filled === 0),
+    enabled: addTile || filled === 0,
     select: (list: TileCandidateList) => ({
       usage: (list.usage ?? []).length > 0,
       metrics: (list.metrics ?? []).length > 0 || (list.apps ?? []).length > 0,
     }),
   })
-  const starterChecks = useQueries({
-    queries: (starters.data ?? [])
-      .slice(0, STARTERS_CHECKED)
-      .map((c) => candidateTileQuery(client, c, readsSnapshotOnly(c))),
-  })
-  const pinnable = (starters.data ?? [])
-    .slice(0, STARTERS_CHECKED)
-    .filter((c, i) => {
-      if (!readsSnapshotOnly(c)) return true
-      const check = candidateState(starterChecks[i]!, c.data_mode)
-      return check.settled && !check.broken
-    })
-    .slice(0, ROW)
   const pinStarter = useMutation({
     meta: { success: { inPlace: true } },
     mutationFn: (c: TileCandidate) => client.pin(c.artifact_id, c.query_name),
@@ -1490,42 +1460,15 @@ export function Tiles({
             onRetry={() => tiles.forEach((tile) => void tile.refetch())}
           />
         ) : filled === 0 && numberSearch ? null : filled === 0 ? (
-          guided ? (
-            <SuggestedNumbers
-              client={client}
-              candidates={starters.data ?? []}
-              shown={ROW - 1}
-              busy={pinStarter.isPending}
-              onPin={(c) => pinStarter.mutate(c)}
-              more={addNumber}
-              fallback={noneYet}
-            />
-          ) : (
-            <>
-              {noneYet}
-              {pinnable.length > 0 && (
-                <MetricTileGrid label="Numbers you could pin">
-                  {pinnable.map((c) => (
-                    <MetricTileNotice
-                      key={`${c.artifact_id}:${c.query_name}`}
-                      title={tileLabel(c.query_name, c.description)}
-                      hint={c.artifact_title ?? 'Artifact'}
-                      action={
-                        <Button
-                          variant="secondary"
-                          size="small"
-                          disabled={pinStarter.isPending}
-                          onClick={() => pinStarter.mutate(c)}
-                        >
-                          Pin
-                        </Button>
-                      }
-                    />
-                  ))}
-                </MetricTileGrid>
-              )}
-            </>
-          )
+          <SuggestedNumbers
+            client={client}
+            candidates={starters.data ?? []}
+            shown={ROW - 1}
+            busy={pinStarter.isPending}
+            onPin={(c) => pinStarter.mutate(c)}
+            more={addNumber}
+            fallback={noneYet}
+          />
         ) : (
           <LandingArrange
             kind="tiles"

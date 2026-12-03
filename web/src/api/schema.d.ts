@@ -31355,7 +31355,7 @@ export interface components {
             uses: components["schemas"]["AiProviderUse"][];
         };
         AiProviderUse: {
-            kind: "own_calls" | "tier" | "route" | "cascade" | "fallback" | "chat" | "chat_model";
+            kind: "own_calls" | "tier" | "route" | "cascade" | "fallback" | "chat" | "chat_model" | "search";
             label: string;
             setting?: string | null;
         };
@@ -42508,7 +42508,6 @@ export interface components {
             agents: boolean;
             artifacts: boolean;
             focus: boolean;
-            guided_add: boolean;
             monitored_indicators: boolean;
         };
         HomePin: {
@@ -95954,7 +95953,9 @@ export interface operations {
     };
     get_data_query_api_artifacts__artifact_id__data__name__get: {
         parameters: {
-            query?: never;
+            query?: {
+                compute?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -104771,6 +104772,7 @@ export interface operations {
                 path_prefix?: string | null;
                 format?: string[] | null;
                 body_only?: boolean;
+                count_mentions?: string[] | null;
             };
             header?: {
                 authorization?: string | null;

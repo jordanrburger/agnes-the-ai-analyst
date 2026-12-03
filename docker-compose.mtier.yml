@@ -189,6 +189,7 @@ services:
       - AGNES_ARTIFACTS_HOST=${AGNES_ARTIFACTS_HOST:-artifacts.invalid}
     volumes:
       - ./deploy/caddy/Caddyfile.mtier:/etc/caddy/Caddyfile:ro
+      - ./static:/caddy-static:ro
     depends_on: [api1, api2]
     profiles: [mtier]
 

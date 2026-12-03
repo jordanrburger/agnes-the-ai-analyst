@@ -14,6 +14,7 @@ from src.data_package_quality import table_quality
 from src.access_policy import PolicyError, PolicyIdentityUnresolvable, effective_schema, policy_cache_identity
 from app.api.v2_cache import TTLCache
 from connectors.bigquery.access import BqAccess, BqAccessError, get_bq_access
+from connectors.internal.claude_enterprise_notes import schema_with_claude_enterprise_notes
 
 from src.repositories import (
     audit_repo,
@@ -495,7 +496,7 @@ def schema(
     t0 = time.monotonic()
     resource = f"table:{table_id}"[:256]
     try:
-        result = build_schema(conn, user, table_id, bq=bq)
+        result = schema_with_claude_enterprise_notes(build_schema(conn, user, table_id, bq=bq), user, conn)
         quality = table_quality(table_id, user, conn)
         if quality:
             result = {**result, "quality": quality}

@@ -230,7 +230,6 @@ export const BootstrapSchema = z.object({
     .object({
       artifacts: z.boolean(),
       agents: z.boolean(),
-      guided_add: z.boolean().optional(),
       monitored_indicators: z.boolean().optional(),
       focus: z.boolean().optional(),
     })
@@ -291,7 +290,6 @@ export const BootstrapSchema = z.object({
       admin_apps_status_marks: z.boolean().optional(),
       learned_check_results: z.boolean().optional(),
       watch_channel_edit: z.boolean().optional(),
-      agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
       agent_topics: z.boolean().optional(),
       agent_chat_setup: z.boolean().optional(),

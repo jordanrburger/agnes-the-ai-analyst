@@ -29,6 +29,21 @@ def pending_request_id(resp: httpx.Response) -> str | None:
     return request_id if isinstance(request_id, str) and request_id else None
 
 
+def parks(resp: httpx.Response) -> bool:
+    try:
+        body = resp.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("parks") is True
+
+
+def parked_hint() -> str:
+    return (
+        "End your turn now and do not wait for it: the conversation continues once the person decides, "
+        "and you are told the outcome then."
+    )
+
+
 def is_wait_path(path: str) -> bool:
     return path.startswith(ROUTE_PREFIX)
 

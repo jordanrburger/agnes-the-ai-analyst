@@ -3603,6 +3603,7 @@ JOB_POSTURE: dict[str, str] = {
     "corpus-chunks-embed": "job.run",
     "corpus-chunks-pages": "job.run",
     "collections-search-mirror": "job.run",
+    "graph-extraction-sweep": "job.run",
     "graph-record-reconcile": "job.run",
     "ontology-auto-proposal": "job.run",
     "analytics-rebuild": "job.run",

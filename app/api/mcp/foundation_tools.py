@@ -95,14 +95,18 @@ _ADMIN_CHANGE_REFUSAL_STATES = {
 }
 
 
-def _is_held_body(response: httpx.Response) -> bool:
+def _held_body(response: httpx.Response) -> dict | None:
     if response.status_code != 202:
-        return False
+        return None
     try:
         body = response.json()
     except ValueError:
-        return False
-    return isinstance(body, dict) and body.get("status") == "admin_change_pending"
+        return None
+    return body if isinstance(body, dict) and body.get("status") == "admin_change_pending" else None
+
+
+def _is_held_body(response: httpx.Response) -> bool:
+    return _held_body(response) is not None
 
 
 def _waiting_on_card_id(response: httpx.Response) -> str | None:
@@ -118,19 +122,30 @@ def _waiting_on_card_id(response: httpx.Response) -> str | None:
     return request_id if isinstance(request_id, str) and request_id else None
 
 
-def _waiting_on_card_response(request: httpx.Request, change_id: str) -> httpx.Response:
-    from app.chat.admin_changes import HEADER
+def _waiting_on_card_response(request: httpx.Request, change_id: str, *, parks: bool = False) -> httpx.Response:
+    from app.chat.admin_changes import HEADER, PARKED_MESSAGE
 
     message = (
-        "This admin change waits for the person on a card in this conversation and has not run. "
-        "Do not send it again or look for another way to make it. "
-        f"Call admin_change_wait with request id {change_id} to learn the outcome: it waits up to "
-        f"{ADMIN_CHANGE_POLL_S} seconds, so call it again while it says pending. If you end your turn "
-        "first, a later message tells you what happened."
+        PARKED_MESSAGE
+        if parks
+        else (
+            "This admin change waits for the person on a card in this conversation and has not run. "
+            "Do not send it again or look for another way to make it. "
+            f"Call admin_change_wait with request id {change_id} to learn the outcome: it waits up to "
+            f"{ADMIN_CHANGE_POLL_S} seconds, so call it again while it says pending. If you end your turn "
+            "first, a later message tells you what happened."
+        )
     )
     return httpx.Response(
         409,
-        json={"detail": {"code": "admin_change_waiting_on_card", "message": message, "request_id": change_id}},
+        json={
+            "detail": {
+                "code": "admin_change_waiting_on_card",
+                "message": message,
+                "request_id": change_id,
+                "parks": parks,
+            }
+        },
         headers={HEADER: change_id},
         request=request,
     )
@@ -148,10 +163,11 @@ class _AdminChangeHeldTransport(httpx.AsyncBaseTransport):
         if response.status_code != 202 or not change_id:
             return response
         await response.aread()
-        if not _is_held_body(response):
+        held = _held_body(response)
+        if held is None:
             return response
         await response.aclose()
-        return _waiting_on_card_response(request, change_id)
+        return _waiting_on_card_response(request, change_id, parks=held.get("parks") is True)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -4001,9 +4017,14 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_search(
-        query: str, k: int = 10, collection_id: str = "", path_prefix: str = "", formats: list[str] | None = None
+        query: str,
+        k: int = 10,
+        collection_id: str = "",
+        path_prefix: str = "",
+        formats: list[str] | None = None,
+        count_mentions: list[str] | None = None,
     ) -> dict:
-        """Hybrid search across your accessible file Collections (RBAC-filtered). Open a relevant document hit with collection_file_read using all of its read.arguments. Use collections_document_counts for Collection-wide title counts and duplicate content. Verify folder membership for folder totals. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """Hybrid search across your accessible file Collections (RBAC-filtered). Open a relevant document hit with collection_file_read using all of its read.arguments. For "how many" or "list every" questions about a word or phrase, pass count_mentions. Use collections_document_counts for Collection-wide title counts and duplicate content. Verify folder membership for folder totals. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Search with 2 to 4 distinctive keywords, not a whole sentence. Every extra
         word adds a pass over the corpus, and on a very large collection a long
@@ -4111,6 +4132,16 @@ def register_foundation_tools(
                 (e.g. ``"00_Customers/Acme/"``). Empty string means no filter.
             formats: Optional file formats (extensions without the dot, e.g.
                 ``["pdf", "docx"]``) to restrict the search to. Empty means no filter.
+            count_mentions: Words or phrases to count, for "how many" and "list
+                every" questions. The response gains ``mentions``: ``documents``
+                readable documents contain at least one of them, ``listed`` names
+                up to 50 with one passage each, ``counted`` shows what was matched.
+                Pass the term itself, never the question, and every form you want
+                counted (``["incident", "incidents"]``). Say that the number counts
+                documents that MENTION the term, not documents about it. When
+                ``status`` is ``incomplete`` say so (with ``unread_files`` the
+                number is a lower bound); ``unavailable`` means search cannot count here:
+                use collections_document_counts and state its limits.
         """
         params: dict = {"q": query, "k": k}
         if collection_id:
@@ -4119,6 +4150,8 @@ def register_foundation_tools(
             params["path_prefix"] = path_prefix
         if formats:
             params["format"] = list(formats)
+        if count_mentions:
+            params["count_mentions"] = list(count_mentions)
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/collections/search",

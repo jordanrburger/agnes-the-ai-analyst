@@ -3509,7 +3509,17 @@ def _model_response(model: type[BaseModel], content: dict, status_code: int = 20
 
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
-async def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agent_read)) -> Response:
+async def get_data_query(
+    name: str,
+    request: Request,
+    compute: bool = Query(
+        True,
+        description="False answers only from a result already stored for the caller and never runs the query: a "
+        "viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller "
+        "has not made, which answers as a normal read does (200 with the connection error and no rows).",
+    ),
+    ctx: Any = Depends(_require_agent_read),
+) -> Response:
     """One published query's current result, as the CALLER would see it.
 
     Declared after ``/data``/``/data/refresh`` so a literal path segment is
@@ -3530,7 +3540,10 @@ async def get_data_query(name: str, request: Request, ctx: Any = Depends(_requir
     are absent. Otherwise a ``viewer``-mode query answers as the caller's own
     kept result, and a caller's FIRST read computes it on the spot, subject
     to the same refresh cooldown and daily refresh cap a manual refresh is
-    (``409`` once the daily cap is exhausted). ``artifact.data_mode ==
+    (``409`` once the daily cap is exhausted). ``compute=false`` never
+    computes: it reads only a stored result, runs nothing and requests no
+    security review (a query needing a connection the caller lacks still
+    answers with that error, as by default). ``artifact.data_mode ==
     "none"`` is ``409 data_disabled``; an unknown query ``name`` is ``404
     no_such_query``; a known query with genuinely no result is ``404
     no_snapshot``. A query over its row cap is ``422 row_cap_exceeded``. The
@@ -3539,17 +3552,19 @@ async def get_data_query(name: str, request: Request, ctx: Any = Depends(_requir
     which without ``error`` would read indistinguishably from "the query ran
     and found nothing"."""
     cancel = threading.Event()
-    return await _until_disconnected(request, cancel, partial(_data_query_response, name, request, ctx, cancel))
+    return await _until_disconnected(
+        request, cancel, partial(_data_query_response, name, request, ctx, cancel, compute)
+    )
 
 
-def _data_query_response(name: str, request: Request, ctx: Any, cancel: threading.Event) -> Response:
-    return _model_response(ArtifactQueryResult, _data_query_answer(name, request, ctx, cancel))
+def _data_query_response(name: str, request: Request, ctx: Any, cancel: threading.Event, compute: bool) -> Response:
+    return _model_response(ArtifactQueryResult, _data_query_answer(name, request, ctx, cancel, compute))
 
 
 @read_once_per_request
-def _data_query_answer(name: str, request: Request, ctx: Any, cancel: threading.Event) -> dict:
+def _data_query_answer(name: str, request: Request, ctx: Any, cancel: threading.Event, compute: bool = True) -> dict:
     from app.artifacts.reader_auth import browser_reader
-    from src.artifacts.agent_access import FRESH_WHEN_ENABLED, read_query
+    from src.artifacts.agent_access import FRESH_WHEN_ENABLED, LEGACY_SNAPSHOT, read_query
     from src.artifacts.compute import HttpOrigin
 
     user, pub, level = ctx
@@ -3560,9 +3575,11 @@ def _data_query_answer(name: str, request: Request, ctx: Any, cancel: threading.
             name,
             level=level,
             viewer=user,
-            policy=FRESH_WHEN_ENABLED,
+            policy=FRESH_WHEN_ENABLED if compute else LEGACY_SNAPSHOT,
             origin=HttpOrigin(request),
             http_request=request,
+            compute=compute,
+            schedule_review=compute,
             reader=browser_reader(request, user),
             cancel=cancel,
         )

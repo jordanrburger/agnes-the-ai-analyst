@@ -101,6 +101,8 @@ def removal(search: Any, sent: dict[str, Any]) -> dict[str, Any]:
         patch[part] = {
             field: value for field, value in _values(part, {}).items() if active.get(field) == record.get(field)
         }
+        if active.get("provider"):
+            patch[part]["provider"] = ""
     if not still_applied(deep_merge(deep_merge(search, patch), sent)):
         patch[APPLIED] = None
     return patch

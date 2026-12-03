@@ -55,7 +55,6 @@ from app.auth.super_admin import require_audit_log_access, require_super_admin, 
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_admin_apps_status_marks_enabled,
-    get_agent_first_prompts_enabled,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
@@ -2400,7 +2399,6 @@ def build_bootstrap(
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
         "learned_check_results": get_learned_check_results_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
-        "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
         "agent_topics": agent_topics_nav_enabled(raw_user),
         "agent_chat_setup": agent_chat_setup_available(),
@@ -2463,16 +2461,9 @@ def _home_features(user_id: str | None = None) -> dict[str, bool]:
     return {
         "artifacts": safe(_artifacts_available),
         "agents": safe(get_agent_profiles_enabled),
-        "guided_add": safe(_home_guided_add_enabled),
         "monitored_indicators": safe(_home_monitoring_enabled),
         "focus": safe(lambda: _home_focus_enabled(user_id)),
     }
-
-
-def _home_guided_add_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("home_numbers_guided_add"))
 
 
 def _home_focus_enabled(user_id: str | None = None) -> bool:

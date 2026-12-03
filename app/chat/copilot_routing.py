@@ -75,24 +75,33 @@ class RoutingClaims:
 
 
 class RoutedRequestBody(httpx.AsyncByteStream):
-    def __init__(self, body: bytes, authorize: Callable[[], Awaitable[RoutedAttempt]]):
+    def __init__(self, body: bytes, authorize: Callable[[Callable[[], None]], Awaitable[RoutedAttempt]]):
         self.body = body
         self.authorize = authorize
         self.attempt: RoutedAttempt | None = None
         self.closed = False
         self.transport_traced = False
         self.deadline: asyncio.Timeout | None = None
+        self.phase = "ticket and budget recheck"
+
+    def _arm_deadline(self) -> None:
+        if self.deadline is not None:
+            self.deadline.reschedule(asyncio.get_running_loop().time() + BODY_DISPATCH_SECONDS)
+
+    def _begin_claim(self) -> None:
+        self.phase = "routing claim"
+        self._arm_deadline()
 
     async def __aiter__(self):
         if self.closed:
             raise RuntimeError("The routed provider body is already closed")
-        if self.deadline is not None:
-            self.deadline.reschedule(asyncio.get_running_loop().time() + BODY_DISPATCH_SECONDS)
-        attempt = await self.authorize()
+        self._arm_deadline()
+        attempt = await self.authorize(self._begin_claim)
         if self.closed:
             await release_attempt(attempt)
             raise RuntimeError("The routed provider body was closed before dispatch")
         self.attempt = attempt
+        self.phase = "body upload"
         try:
             yield self.body
         finally:

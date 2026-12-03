@@ -30,7 +30,7 @@ _STATES = (
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
-    op.execute("CREATE SEQUENCE artifact_prepared_consent_generation_seq")
+    op.execute("CREATE SEQUENCE IF NOT EXISTS artifact_prepared_consent_generation_seq")
     op.create_table(
         "artifact_prepared_consents",
         sa.Column("artifact_id", sa.String(), sa.ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False),
@@ -55,8 +55,9 @@ def upgrade() -> None:
             name="ck_artifact_prepared_consents_state",
         ),
         sa.CheckConstraint("generation >= 1", name="ck_artifact_prepared_consents_generation"),
+        if_not_exists=True,
     )
-    op.create_index("ix_artifact_prepared_consents_user", "artifact_prepared_consents", ["user_id"])
+    op.create_index("ix_artifact_prepared_consents_user", "artifact_prepared_consents", ["user_id"], if_not_exists=True)
     op.create_table(
         "artifact_prepared_results",
         sa.Column("artifact_id", sa.String(), nullable=False),
@@ -78,8 +79,11 @@ def upgrade() -> None:
             name="fk_artifact_prepared_results_consent",
         ),
         sa.CheckConstraint("expires_at > computed_at", name="ck_artifact_prepared_results_expiry"),
+        if_not_exists=True,
     )
-    op.create_index("ix_artifact_prepared_results_expires", "artifact_prepared_results", ["expires_at"])
+    op.create_index(
+        "ix_artifact_prepared_results_expires", "artifact_prepared_results", ["expires_at"], if_not_exists=True
+    )
 
 
 def downgrade() -> None:

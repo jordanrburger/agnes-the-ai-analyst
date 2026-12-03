@@ -55,7 +55,9 @@ Read `CONTRIBUTING.md` → "Sync-map" + "Parity enforcement reality" first.
    `tests/db_pg/test_<cluster>_contract.py` → BLOCKING. A new PG-only repo
    needs no test of its own (`CONTRIBUTING.md` → *Tests are the exception, not the
    default*); a missing one is not a finding.
-5. **Migration ladder.** A new Alembic revision under `migrations/` must
+5. **Migration ladder.** A revision the base branch already has never gains a
+   parent (`docs/migrations.md` → *A revision on more than one branch*;
+   BLOCKING). A new Alembic revision under `migrations/` must
    NOT have a matching new `_vN_to_v(N+1)` in `src/db.py` — `SCHEMA_VERSION`
    must stay at `FROZEN_DUCKDB_SCHEMA_VERSION`. Finding a new DuckDB ladder
    step added alongside a new Alembic revision is BLOCKING (that is the

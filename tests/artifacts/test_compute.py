@@ -1090,3 +1090,28 @@ def test_home_pins_read_their_values_without_computing_on_read(
     with pytest.raises(Exception) as missing:
         home_pins.pin_value("pin-unknown", _request(), dict(VIEWER))
     assert getattr(missing.value, "status_code", None) == 404
+
+
+def test_a_stored_only_agent_read_never_computes_on_read(svc, repos, live, runner, review, direct_switch, monkeypatch):
+    import threading
+
+    from fastapi import HTTPException
+
+    from app.api import artifacts
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+
+    def no_core(*args, **kwargs):
+        raise AssertionError("compute=false must not compute on read")
+
+    monkeypatch.setattr(compute.ArtifactCompute, "compute_one", no_core)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    monkeypatch.setattr(artifacts, "_require_reader_data_parity", lambda user, pub: None)
+    ctx = (dict(VIEWER), pub, "read")
+    with pytest.raises(HTTPException) as missing:
+        artifacts._data_query_answer("revenue", _request(), ctx, threading.Event(), False)
+    assert missing.value.status_code == 404 and runner.calls == [] and _charges(repos, pub) == (0, 0)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    kept = artifacts._data_query_answer("revenue", _request(), ctx, threading.Event(), False)
+    assert kept["rows"] == [[1]] and _charges(repos, pub) == (0, 0)

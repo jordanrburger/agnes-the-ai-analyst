@@ -61,7 +61,7 @@ repo_root=$(cd "$(dirname "$0")/.." && pwd)
 script=$repo_root/scripts/ops/agnes-auto-upgrade.sh
 runtime_python=$(command -v python3)
 
-group_names=(basic gc-defer host-artifacts provider native handoff)
+group_names=(basic gc-defer host-artifacts provider native handoff spa-assets)
 declare -A section_group=(
     [A]=basic [B]=basic [C]=basic [C2]=basic [D]=basic [E]=basic [F]=basic [G]=basic
     [H]=gc-defer [M]=gc-defer [N]=gc-defer [O]=gc-defer [P]=gc-defer [Q]=gc-defer
@@ -71,6 +71,7 @@ declare -A section_group=(
     [provider]=provider
     [native]=native [native-no-drift-missing]=native
     [handoff]=handoff [resolver-callers]=handoff
+    [spa-assets]=spa-assets [spa-startup]=spa-assets
 )
 declare -A sections_seen=()
 sections_run=0
@@ -267,6 +268,10 @@ else
                 exit 0
             fi
             cid="${*: -1}"
+            if [ "$cid" = "${FAKE_EXTRACT_CID:-}" ] && [ -n "${FAKE_EXTRACT_IMAGE_ID:-}" ]; then
+                printf '%s\n' "$FAKE_EXTRACT_IMAGE_ID"
+                exit 0
+            fi
             if [ "${cid#cid_}" != "$cid" ]; then
                 image_var="FAKE_IMAGE_${cid#cid_}"
                 image_var="${image_var//-/_}"
@@ -1667,6 +1672,99 @@ for resolver_caller in sh startup-script.sh agnes-state-applier.sh "$tmp/custom/
 done
 [ ! -s "$transcript" ] || fail "resolver-callers: generic POSIX callers must not bootstrap a driver"
 echo "OK: resolver-callers"
+rm -rf "$tmp"
+fi
+
+if scenario_selected spa-assets; then
+for spa_case in degraded blocked moving-tag; do
+    run_scenario "spa-$spa_case"
+    host_artifacts="$tmp/host-artifacts"
+    store="$tmp/opt/agnes/static/spa-static"
+    mkdir -p "$host_artifacts/scripts/ops" "$store/static"
+    printf 'previous bytes\n' > "$store/static/previous.js"
+    printf 'raise SystemExit(1)\n' > "$host_artifacts/scripts/ops/agnes_publish_spa_assets.py"
+    printf 'old-config\n' > "$tmp/opt/agnes/.agnes-config-applied"
+    cat > "$fake_bin/mv" <<'FAKE'
+#!/bin/bash
+if [ "$1" = "-T" ]; then
+    [ "${FAKE_DETACH_FAIL:-0}" != 1 ] || exit 1
+    shift
+fi
+exec /bin/mv "$@"
+FAKE
+    chmod +x "$fake_bin/mv"
+    detach_fail=0
+    extract_image=sha256:newimage000
+    [ "$spa_case" != blocked ] || detach_fail=1
+    [ "$spa_case" != moving-tag ] || extract_image=sha256:refreshimage000
+
+    rc=0
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        READYZ_STATE_DIR="$readyz_state_dir" \
+        FAKE_HAS_CADDY=1 FAKE_DETACH_FAIL="$detach_fail" \
+        FAKE_EXTRACT_CID=extractcid123 FAKE_EXTRACT_IMAGE_ID="$extract_image" \
+        FAKE_HOST_ARTIFACTS_DIR="$host_artifacts" \
+        PATH="$fake_bin:$PATH" WEBHOOK_URL="" bash "$sandboxed" || rc=$?
+
+    case "$spa_case" in
+        degraded)
+            [ "$rc" -eq 0 ] && [ ! -e "$store" ] || fail "publisher failure must detach the public store"
+            grep -qF 'docker compose up -d' "$transcript" || fail "safe fallback must allow application upgrade"
+            ;;
+        blocked)
+            [ "$rc" -ne 0 ] && [ -f "$store/static/previous.js" ] || fail "failed detachment must preserve the store and fail"
+            grep -qF 'docker compose up -d' "$transcript" && fail "unsafe cache must hold the serving release"
+            ;;
+        moving-tag)
+            [ "$rc" -eq 0 ] && [ -f "$store/static/previous.js" ] || fail "tag drift must defer without touching the store"
+            [ "$(cat "$tmp/opt/agnes/.agnes-config-applied")" = old-config ] || fail "tag drift must preserve the applied config"
+            grep -qE 'docker compose up -d|unsafe SPA store' "$transcript" && fail "tag drift must neither deploy nor page"
+            ;;
+    esac
+    printf 'OK: spa-%s\n' "$spa_case"
+    rm -rf "$tmp"
+done
+fi
+
+if scenario_selected spa-startup; then
+run_scenario spa-startup
+APP_DIR="$tmp/opt/agnes"
+IMAGE_REPO=fixture
+IMAGE_TAG=fixture
+EFFECTIVE_AGNES_TAG=$IMAGE_TAG
+EXTRACT_CONTAINER=extractcid123
+export APP_DIR IMAGE_REPO IMAGE_TAG EFFECTIVE_AGNES_TAG EXTRACT_CONTAINER
+mkdir -p "$APP_DIR/static"
+awk '/^if command -v agnes_publish_spa_or_detach / { capture=1 } capture { if (/^COMPOSE_UP_OK=0/) exit; print }' \
+    "$repo_root/infra/modules/customer-instance/startup-script.sh.tpl" | sed 's/\$\$/\$/g' > "$tmp/spa-startup.sh"
+cat > "$fake_bin/docker" <<'FAKE'
+#!/bin/bash
+printf 'docker %s\n' "$*" >> "$TRANSCRIPT"
+case "$1:$2:$5" in
+    image:inspect:fixture:pinned) printf 'sha256:pinned\n' ;;
+    image:inspect:*|inspect:--format:*) printf 'sha256:fixture\n' ;;
+    create:sha256:pinned:*) printf 'pinnedcid456\n' ;;
+    rm:pinnedcid456:*) ;;
+    *) exit 1 ;;
+esac
+FAKE
+chmod +x "$fake_bin/docker"
+PATH="$fake_bin:$PATH" TRANSCRIPT="$transcript" bash -c '. "$APP_DIR/scripts/ops/agnes-compose-file.sh"; . "$1"' _ "$tmp/spa-startup.sh" \
+    || fail "missing publisher must not block startup"
+printf 'from pathlib import Path\nimport sys\nPath(sys.argv[1]).joinpath("published").write_text(sys.argv[2])\n' > "$APP_DIR/scripts/ops/agnes_publish_spa_assets.py"
+mkdir -p "$APP_DIR/static/spa-static"
+PATH="$fake_bin:$PATH" TRANSCRIPT="$transcript" bash -c '. "$APP_DIR/scripts/ops/agnes-compose-file.sh"; . "$1"' _ "$tmp/spa-startup.sh" \
+    || fail "publisher from the boot image must not block startup"
+[ "$(cat "$APP_DIR/static/spa-static/published")" = extractcid123 ] || fail "startup must publish assets from the default boot image"
+PATH="$fake_bin:$PATH" TRANSCRIPT="$transcript" EFFECTIVE_AGNES_TAG=pinned bash -c '. "$APP_DIR/scripts/ops/agnes-compose-file.sh"; . "$1"' _ "$tmp/spa-startup.sh" \
+    || fail "operator-pinned publisher must not block startup"
+[ "$(cat "$APP_DIR/static/spa-static/published")" = pinnedcid456 ] || fail "startup must publish assets from the operator-pinned boot image"
+grep -qxF 'docker rm pinnedcid456' "$transcript" || fail "startup must clean up the temporary pinned container"
+printf 'raise SystemExit(1)\n' > "$APP_DIR/scripts/ops/agnes_publish_spa_assets.py"
+PATH="$fake_bin:$PATH" TRANSCRIPT="$transcript" bash -c '. "$APP_DIR/scripts/ops/agnes-compose-file.sh"; . "$1"' _ "$tmp/spa-startup.sh" \
+    || fail "safe fallback must allow application startup"
+[ ! -e "$APP_DIR/static/spa-static" ] || fail "startup failure must detach the public store"
+echo "OK: spa-startup"
 rm -rf "$tmp"
 fi
 
