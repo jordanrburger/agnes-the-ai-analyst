@@ -311,3 +311,28 @@ def send_check(page: Any, frame: Any, out: Path, label: str, go: Any, paths: lis
 def locked_composers(frame: Any) -> list[str]:
     found: list[str] = frame.evaluate(LOCKED_COMPOSERS)
     return found
+
+
+ANSWER_FIELD = "#agnes-spa form textarea:visible, #agnes-spa form input[type=text]:visible"
+
+
+def answer_check(page: Any, frame: Any, out: Path, label: str, go: Any) -> dict[str, Any]:
+    go("/inbox")
+    page.wait_for_timeout(1500)
+    answer = frame.locator("#agnes-spa button:visible", has_text="Answer").first
+    if not answer.count():
+        return {"passed": None, "why": "no Answer button on this layout"}
+    answer.click()
+    page.wait_for_timeout(800)
+    field = frame.locator(ANSWER_FIELD).first
+    if not field.count():
+        return {"passed": None, "why": "Answer opened no form field"}
+    field.fill("Prototype answer check")
+    send = field.locator("xpath=ancestor::form[1]").locator("button[type=submit]:visible, button:not([type]):visible")
+    if not send.count():
+        return {"passed": None, "why": "the answer form has no submit button"}
+    send.last.click()
+    page.wait_for_timeout(1500)
+    mark = frame.evaluate(LATEST_MARK)
+    page.screenshot(path=str(out / f"{label}-inbox-answer.png"))
+    return {"mark": mark, "passed": bool(mark)}

@@ -11,9 +11,9 @@ export interface Missing {
 const LISTED_SCREENS = 12
 
 const STYLE = `
-:host { all: initial; position: fixed; z-index: 2147483000; display: flex; align-items: flex-start; justify-content: center; box-sizing: border-box; padding: 48px 24px; background: var(--ds-surface, Canvas); font: 14px/1.5 var(--ds-font, system-ui), sans-serif; color: var(--ds-text-primary, CanvasText); overflow: auto; }
+:host { all: initial; position: fixed; z-index: 2147483000; display: flex; align-items: flex-start; justify-content: center; box-sizing: border-box; padding: 0; background: var(--ds-surface, Canvas); font: 14px/1.5 var(--ds-font, system-ui), sans-serif; color: var(--ds-text-primary, CanvasText); overflow: auto; }
 :host([hidden]) { display: none; }
-.card { max-width: 520px; width: 100%; }
+.card { max-width: 520px; width: 100%; box-sizing: border-box; padding: 48px 24px; }
 h2 { font-size: 20px; font-weight: 600; margin: 0 0 8px; }
 p { margin: 0 0 16px; color: var(--ds-text-muted, GrayText); }
 .mark { display: inline-block; margin: 0 0 12px; padding: 2px 10px; border-radius: var(--ds-radius-pill, 999px); background: var(--ds-warn-bg, Mark); color: var(--ds-warn-ink, MarkText); font-size: 12px; font-weight: 600; }
@@ -114,6 +114,8 @@ export const createMissing = (recording: Recording): Missing => {
     back.focus()
   }
 
+  const coveredHere = () => [...recorded].some((page) => covers(page, here))
+
   window.addEventListener('resize', () => {
     if (!host.hidden) place()
   })
@@ -123,9 +125,10 @@ export const createMissing = (recording: Recording): Missing => {
       here = withoutHash(href)
       host.hidden = true
       shelter(false)
+      if (!coveredHere()) show()
     },
     seen: () => {
-      if (![...recorded].some((page) => covers(page, here)) && host.hidden) show()
+      if (!coveredHere() && host.hidden) show()
     },
   }
 }

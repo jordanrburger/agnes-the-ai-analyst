@@ -6,6 +6,7 @@ import { createMissing } from './missing'
 import { createReplay, type Recording, type Replay } from './recording'
 import { createStage } from './stage'
 import { installStageGeometry, realRect } from './geometry'
+import { submitFormsInPlace } from './forms'
 import { isWordKey, word } from './words'
 
 const RECORDING_ID = 'agnes-prototype-recording'
@@ -353,6 +354,7 @@ const holdSuccess = (replay: Replay, marks: Marks) => {
 
 const install = () => {
   installStageGeometry()
+  submitFormsInPlace()
   window.agnesPrototypeWord = (key) => (isWordKey(key) ? word(key) : key)
   window.agnesPrototypeRealRect = realRect
   const recording = readRecording()

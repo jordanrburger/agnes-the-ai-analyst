@@ -214,6 +214,10 @@ export const createStage = (): Stage => {
     for (const button of document.querySelectorAll<HTMLElement>('[data-prototype-go]'))
       button.addEventListener('click', () => go(button.dataset.prototypeGo ?? '/'))
     const frame = document.getElementById(WINDOW_ID)
+    for (const box of [frame, stageElement()?.parentElement])
+      box?.addEventListener('scroll', () => {
+        if (box.scrollTop || box.scrollLeft) box.scrollTo(0, 0)
+      })
     if (frame && 'ResizeObserver' in window) {
       const watch = new ResizeObserver(fit)
       watch.observe(frame)

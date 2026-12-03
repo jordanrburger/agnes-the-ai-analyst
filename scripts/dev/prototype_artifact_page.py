@@ -413,5 +413,5 @@ html.agnes-prototype-expanded #agnes-prototype-window{position:fixed;inset:0;mar
 html.agnes-prototype-expanded #agnes-prototype-window{display:flex;flex-direction:column;align-items:center}
 html.agnes-prototype-expanded #agnes-prototype-window>.pa-bar{width:100%;max-width:none;margin:0;padding:8px 16px}
 html.agnes-prototype-expanded #agnes-prototype-window>.pa-viewport{border:0;border-radius:0;box-shadow:none}
-@media (max-width:640px){#agnes-prototype-doc{padding:24px 16px 4px}#agnes-prototype-doc h1{font-size:26px}#agnes-prototype-window{padding:0 12px}html.agnes-prototype-expanded #agnes-prototype-window>.pa-bar .pa-bar-title{display:none}html.agnes-prototype-expanded #agnes-prototype-window>.pa-bar{padding:8px 12px}}
+@media (max-width:640px){#agnes-prototype-doc{padding:24px 16px 4px}#agnes-prototype-doc h1{font-size:26px}#agnes-prototype-window{padding:0 12px}#agnes-prototype-window>.pa-bar .pa-bar-title{display:none}html.agnes-prototype-expanded #agnes-prototype-window>.pa-bar{padding:8px 12px}}
 """

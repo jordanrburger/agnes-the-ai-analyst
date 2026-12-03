@@ -30,6 +30,7 @@ const KIND_KEY: Record<MarkKind, WordKey> = {
 
 const SLOT = '[data-prototype-marks]'
 const LATEST_SHOWN_MS = 10000
+const SCREEN_GAP = 12
 
 const STYLE = `
 :host { all: initial; position: relative; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; font: 14px/1.4 var(--pa-font, system-ui), sans-serif; color: var(--pa-text, CanvasText); }
@@ -121,9 +122,17 @@ export const createMarks = (recording: Recording): Marks => {
     panel.hidden = !open
   }
 
+  const keepInScreen = () => {
+    panel.style.left = '0px'
+    const box = panel.getBoundingClientRect()
+    const overflow = box.right - (window.innerWidth - SCREEN_GAP)
+    if (overflow > 0) panel.style.left = `${-Math.min(overflow, box.left - SCREEN_GAP)}px`
+  }
+
   const toggle = (next: boolean) => {
     open = next
     showMarks()
+    if (open) keepInScreen()
     if (open) panel.querySelector('button')?.focus()
     else toggleButton.focus()
   }

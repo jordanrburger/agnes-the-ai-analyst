@@ -31,6 +31,7 @@ from prototype_artifact_checks import (
     locked_composers,
     missing_check,
     send_check,
+    answer_check,
     simulated_success_check,
 )
 
@@ -210,6 +211,9 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
                     partial(simulated_success_check, page, frame, out, label, partial(reach_path, frame)),
                     {"passed": None},
                 )
+                answered = guarded(
+                    partial(answer_check, page, frame, out, label, partial(reach_path, frame)), {"passed": None}
+                )
                 recorded = {screen["path"] for screen in pages}
                 agent_paths = sorted(
                     (path for path in recorded if path.startswith("/agents")), key=lambda path: "open=" not in path
@@ -238,6 +242,7 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
                         "fill_window": fill_window,
                         "fill_expanded": fill_expanded,
                         "send": sent,
+                        "answer": answered,
                         "not_recorded": missing,
                         "focus": focus,
                         "console_errors": console,
@@ -286,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
                 ("list does not fill the window", item["fill_window"].get("passed") is False),
                 ("list does not fill the expanded view", item["fill_expanded"].get("passed") is False),
                 ("a send stays at Sending", item["send"].get("passed") is False),
+                ("an Inbox answer does nothing visible", item["answer"].get("passed") is False),
                 (
                     "a screen the recording lacks shows no Not recorded state",
                     item["not_recorded"].get("passed") is False,
