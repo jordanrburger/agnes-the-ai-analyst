@@ -66,10 +66,10 @@ describe('BudgetCard', () => {
 
   it('sets a budget when there is none', async () => {
     const client = setup()
-    await userEvent.click(await screen.findByRole('button', { name: 'Set a budget' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Set a spending budget' }))
     await userEvent.type(screen.getByLabelText('Amount in USD'), '7.5')
     await userEvent.type(screen.getByLabelText('What it is for'), 'Buy weather data')
-    await userEvent.click(screen.getByRole('button', { name: 'Set budget' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(client.POST).toHaveBeenCalled())
     expect(client.POST.mock.calls[0]?.[1].body).toMatchObject({
       agent_id: 'a1',
@@ -81,9 +81,9 @@ describe('BudgetCard', () => {
 
   it('shows the missing task at its field and sends nothing', async () => {
     const client = setup()
-    await userEvent.click(await screen.findByRole('button', { name: 'Set a budget' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Set a spending budget' }))
     await userEvent.type(screen.getByLabelText('Amount in USD'), '7.5')
-    await userEvent.click(screen.getByRole('button', { name: 'Set budget' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Describe what the budget is for.')).toBeInTheDocument()
     expect(client.POST).not.toHaveBeenCalled()
   })
@@ -105,7 +105,7 @@ describe('BudgetCard', () => {
     expect(client.DELETE).not.toHaveBeenCalled()
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(/cannot be turned back on/)).toBeInTheDocument()
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke budget' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }))
     await waitFor(() => expect(client.DELETE).toHaveBeenCalled())
   })
 
@@ -113,7 +113,7 @@ describe('BudgetCard', () => {
     setup({ recipient: true, funding: { source: 'shared', payer_name: 'Ada' } })
     expect(await screen.findByText('Paid by Ada.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Use my own budget' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Use my own spending budget' }))
     expect(screen.getByLabelText('Amount in USD')).toBeInTheDocument()
   })
 })

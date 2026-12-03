@@ -73,7 +73,7 @@ export function BudgetCard({
       setDraft(null)
     },
     meta: {
-      success: (made: unknown) => `Budget set: ${mandateHeadline(made as Mandate)}.`,
+      success: (made: unknown) => `Spending budget set: ${mandateHeadline(made as Mandate)}.`,
       errorShownInline: true,
     },
   })
@@ -90,7 +90,7 @@ export function BudgetCard({
       void refresh()
     },
     meta: {
-      success: (saved: unknown) => `Budget updated: ${mandateHeadline(saved as Mandate)}.`,
+      success: (saved: unknown) => `Spending budget updated: ${mandateHeadline(saved as Mandate)}.`,
       errorShownInline: true,
     },
   })
@@ -100,7 +100,7 @@ export function BudgetCard({
       await refresh()
       setRevoking(false)
     },
-    meta: { success: 'Budget revoked.', errorShownInline: true },
+    meta: { success: 'Spending budget revoked.', errorShownInline: true },
   })
 
   const failure = create.error ?? update.error
@@ -146,7 +146,7 @@ export function BudgetCard({
     ? budgetLabel(budgetFigures(first))
     : shared
       ? `Paid by ${payer}`
-      : 'No budget'
+      : 'No spending budget'
 
   const submit = () => {
     if (!draft) return
@@ -173,13 +173,7 @@ export function BudgetCard({
       />
       <div className="agent-panel-compact__actions">
         <Button variant="primary" size="small" disabled={busy} onClick={submit}>
-          {draft.kind === 'create'
-            ? create.isPending
-              ? 'Setting…'
-              : 'Set budget'
-            : update.isPending
-              ? 'Saving…'
-              : 'Save'}
+          {create.isPending || update.isPending ? 'Saving…' : 'Save'}
         </Button>
         <Button variant="invisible" size="small" disabled={busy} onClick={() => open(null)}>
           Cancel
@@ -243,7 +237,7 @@ export function BudgetCard({
             </>
           ) : (
             <p className="agent-panel-field__text" data-tone="body">
-              No budget set. Purchases by this agent are refused until you set one.
+              No spending budget yet. This agent can buy nothing until you set one.
             </p>
           )}
           <div className="agent-panel-compact__actions">
@@ -252,7 +246,7 @@ export function BudgetCard({
               size="small"
               onClick={() => open({ kind: 'create', form: blankBudget(Date.now()) })}
             >
-              {shared ? 'Use my own budget' : 'Set a budget'}
+              {shared ? 'Use my own spending budget' : 'Set a spending budget'}
             </Button>
           </div>
         </>
@@ -265,13 +259,13 @@ export function BudgetCard({
       ) : null}
       <ConfirmAction
         open={revoking && standing !== null}
-        title={standing ? `Revoke the ${mandateHeadline(standing)} budget?` : ''}
+        title={standing ? `Revoke the ${mandateHeadline(standing)} spending budget?` : ''}
         body={
           recipient
-            ? 'Your runs of this agent can no longer buy anything. A revoked budget cannot be turned back on; you would set a new one.'
-            : 'Every purchase this agent and its tokens make is refused from now on. A revoked budget cannot be turned back on; you would set a new one.'
+            ? 'Your runs of this agent can no longer buy anything. A revoked spending budget cannot be turned back on; you would set a new one.'
+            : 'Every purchase this agent and its tokens make is refused from now on. A revoked spending budget cannot be turned back on; you would set a new one.'
         }
-        confirmLabel="Revoke budget"
+        confirmLabel="Revoke"
         busyLabel="Revoking…"
         busy={revoke.isPending}
         error={revoke.error ? spendingError(revoke.error) : undefined}
