@@ -89,6 +89,21 @@ class ArtifactReaderUrls(_Out):
     )
 
 
+class BrainOut(_Out):
+    state: Literal["added", "declined"] | None = None
+    result: Literal["added", "declined", "removed", "owner_only", "unchanged"]
+    domain_id: str | None = None
+    domain_label: str | None = None
+    listed_on_brain_page: bool = False
+    description: str | None = None
+    message: str
+
+
+class BrainUpdate(BaseModel):
+    added: bool
+    description: str | None = Field(default=None, max_length=2000)
+
+
 class ArtifactOut(ArtifactReaderUrls):
     """One artifact as the service hands it out (``_decorated``): the stored
     row without its password hash, plus ``password_active`` /
@@ -158,6 +173,21 @@ class ArtifactOut(ArtifactReaderUrls):
     remote_allowed: bool | None = None
     readership_enabled: bool | None = None
     live_cursors: bool | None = None
+    brain_state: Literal["added", "declined"] | None = Field(
+        default=None, description="Brain Artifact state: added, declined, or null when never decided."
+    )
+    brain_domain_id: str | None = None
+    brain_changed_at: Stamp | None = None
+    can_add_to_brain: bool | None = Field(
+        default=None, description="Whether the caller may add this artifact to the Brain (owner or admin)."
+    )
+    can_remove_from_brain: bool | None = Field(
+        default=None,
+        description="Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+    )
+    brain: BrainOut | None = Field(
+        default=None, description="Only after a PATCH that carried brain or moved status: what happened to the Brain."
+    )
     share_generation: int | None = None
     data_generation: int | None = None
     public_snapshot_allowed: bool | None = None
@@ -438,6 +468,12 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     cover_url: str | None = Field(
         default=None,
         description="Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
+    )
+    brain_domain_label: str | None = Field(
+        default=None, description="Name of the Memory Domain a Brain Artifact was routed to; null means Company."
+    )
+    brain_available: bool | None = Field(
+        default=None, description="Whether this instance can add Final artifacts to the Brain."
     )
     offline_copies: bool | None = Field(
         default=None,

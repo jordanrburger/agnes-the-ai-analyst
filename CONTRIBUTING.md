@@ -1060,24 +1060,52 @@ reds. Quarantine keeps it running and visible without letting it gate.
   the CI owner (today `jhvlk-keb`); `.github/CODEOWNERS` lists the same handle for
   the CI paths and `tests/test_quarantine.py` fails when the two drift. An entry
   carries `test` (a file or node id), `reason`, `added`, `expires`, `issue` and an
-  optional `owner`.
+  optional `owner`. A vitest entry names the test as vitest prints it, from the
+  repository root: `web/src/x.test.tsx > describe > test`; a file or a describe
+  block quarantines everything under it.
 - **What it does:** in `pull_request` and `merge_group` runs the root `conftest.py`
   registers `scripts/ci/quarantine.py`. A quarantined test still runs; a failure
   is reported as an xfail (`wasxfail` starts with `quarantined`), does not fail the
   job and does not trigger a rerun, and every quarantined test is listed in the
   pytest output and the job's step summary. In the nightly, on push to `main` and
-  locally it runs as a normal test; `--quarantine` opts a local run in.
+  locally it runs as a normal test; `--quarantine` opts a local run in. A
+  quarantined vitest test is skipped in the same runs (`web/src/test-quarantine.ts`,
+  the reason shows on the skipped line); `AGNES_QUARANTINE=1` opts a local run in.
 - **When to quarantine:** only a test shown flaky by evidence (it failed and passed
   on the same commit, in logs you link in the issue) and whose fix is not in the
   current PR. A test that is red every time is broken: fix or revert, never quarantine.
+- **Who adds an entry:** `.github/workflows/quarantine-update.yml` runs every weekday
+  morning. `scripts/ci/flaky_evidence.py` flags a pytest or vitest test that failed and
+  then passed on the same commit in at least `QUARANTINE_MIN_EVENTS` (2) distinct `ci.yml`
+  runs within `QUARANTINE_WINDOW_DAYS` (14): a pass on pytest's rerun in the merge queue
+  (the run's rerun annotation), or a failed attempt of a `pull_request` run whose re-run
+  passed (the test named in the failed attempt's job log). For each flagged test that is not
+  listed yet and still exists it opens a Linear ticket assigned to the owner and one pull
+  request (`bot/quarantine/<date>`) adding the entries; the owner reviews it through
+  CODEOWNERS. While one such PR is open the next run adds nothing. A "pass" inferred from
+  another run of the same commit does not count: that run may never have selected the test.
+  The evidence read on earlier days is kept in the Actions cache, so a run reads only the
+  new runs. Playwright tests and failures the log names no test for (a crash, a timeout)
+  are not flagged. It runs as a dry run until the
+  repository variable `QUARANTINE_UPDATE_LIVE` is `true`. A live run needs a GitHub App
+  (`QUARANTINE_APP_CLIENT_ID`, `QUARANTINE_APP_PRIVATE_KEY`; Contents and Pull requests
+  write) so the PR gets CI, and a Linear OAuth app with the client-credentials grant
+  (`QUARANTINE_LINEAR_CLIENT_ID`, `QUARANTINE_LINEAR_CLIENT_SECRET`) plus the target
+  `QUARANTINE_LINEAR_TEAM_ID`, `QUARANTINE_LINEAR_PROJECT_ID` and
+  `QUARANTINE_LINEAR_ASSIGNEE_ID`; without them it stops with an error. A person may still
+  add an entry by hand; `issue` is the Linear ticket (`TEAG-123` or its URL).
 - **Expiry:** at most 30 days; an entry without `expires` gets `added` plus 14 days. An expired entry stops quarantining
-  (the test gates again) and `tests/test_quarantine.py` fails until the test is fixed
-  and the entry removed, or the entry is renewed with a new reason.
-- **Who fixes:** the CI owner triages the linked issue and assigns it; the guard
-  refuses an entry with no linked issue, and closing the issue is the owner's cue to remove the entry.
-  How to fix one: the `agnes-flaky-tests` skill; its PR removes the entry and closes the issue.
-- **vitest:** not covered; a flaky vitest test is listed in the linked issue and
-  retried by hand until the owner decides.
+  (the test gates again); it does not fail anyone's CI. The same workflow comments once on
+  the entry's Linear ticket, which notifies its assignee, until the test is fixed and the
+  entry removed, or the entry is renewed with a new reason.
+- **Who fixes:** the CI owner triages the linked ticket and assigns it; the guard
+  refuses an entry with no linked ticket, and closing the ticket is the owner's cue to remove the entry.
+  A quarantine hides only failures in the test call, not fixture errors, so a test whose
+  flakes are setup or teardown errors still gates and needs its fixture fixed.
+  How to fix one: the `agnes-flaky-tests` skill; its PR removes the entry and closes the ticket.
+- **vitest:** covered like pytest: the daily workflow reads vitest failures from the job
+  logs, and an entry has the same format, owner and expiry; a quarantined vitest test is
+  skipped rather than run, since vitest cannot turn a failure into a non-gating result.
 ## Sync-map
 
 Surfaces that must change together — and that CI does **not** fully guard. When

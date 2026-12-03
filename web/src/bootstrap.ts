@@ -205,6 +205,7 @@ export const BootstrapSchema = z.object({
       sheet_engine_version: z.string().nullish(),
       space_reader_enabled: z.boolean().optional(),
       confluence_import_enabled: z.boolean().optional(),
+      brain_available: z.boolean().optional(),
       editor_assistant: z
         .object({
           enabled: z.boolean(),

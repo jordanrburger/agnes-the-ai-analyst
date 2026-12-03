@@ -4946,6 +4946,16 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.cover.clear": AuditEvent(
         "artifact.cover.clear", "mutation", "An artifact's author cover image was removed."
     ),
+    "artifact.brain.add": AuditEvent(
+        "artifact.brain.add",
+        "mutation",
+        "A Final artifact was added to the Brain as a Brain Artifact (params: domain_id, described).",
+    ),
+    "artifact.brain.remove": AuditEvent(
+        "artifact.brain.remove",
+        "mutation",
+        "A Brain Artifact left the Brain: removed by its owner, an admin or a Domain Owner, reopened as Draft or trashed.",
+    ),
     "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
     "artifact.review.trash": AuditEvent(
         "artifact.review.trash",

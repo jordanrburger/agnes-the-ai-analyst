@@ -47,6 +47,10 @@ NO_TESTS_EXIT_CODE = 5
 BROWSER_TESTS = re.compile(r"^tests/(test_narrow_width_[a-z_]+|test_rc_ui_offenders)\.py")
 _OUTCOME = re.compile(r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b")
 FAILED_CONCLUSIONS = frozenset({"failure", "timed_out"})
+BASE_INSTALL = ("dev", "server", "extraction")
+NIGHTLY_JOB_INSTALL = {"rich-extras": ("dev", "server", "docling", "embeddings")}
+ROLLUP_JOB = "test"
+ADOPT_POLL_SECONDS = 60
 
 _TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -190,6 +194,31 @@ def run_covers_full_suite(jobs: Iterable[dict], sizes: dict[str, int]) -> bool:
     return all(passed[job] >= sizes[job] for job in sizes)
 
 
+def jobs_passed(jobs: Iterable[dict], names: Iterable[str]) -> bool:
+    passed = {item.get("name") for item in jobs if item.get("conclusion") == "success"}
+    return all(name in passed for name in names)
+
+
+def is_test_job(name: str) -> bool:
+    return name.startswith("test-") or name in NIGHTLY_JOB_INSTALL or name == ROLLUP_JOB
+
+
+def nightly_jobs(names: Iterable[str]) -> list[str]:
+    return sorted({name for name in names if name in NIGHTLY_JOB_INSTALL})
+
+
+def lane_install(names: Iterable[str]) -> list[str]:
+    nightly = nightly_jobs(names)
+    if not nightly:
+        return list(BASE_INSTALL)
+    return list(dict.fromkeys(extra for name in nightly for extra in NIGHTLY_JOB_INSTALL[name]))
+
+
+def lane_jobs(jobs: Sequence[dict]) -> list[dict]:
+    nightly = nightly_jobs(job["name"] for job in jobs)
+    return [job for job in jobs if job["name"] in nightly] if nightly else list(jobs)
+
+
 def merge_pr_number(subject: str) -> int | None:
     match = _MERGE_SUBJECT.match(subject)
     return int(match.group(1)) if match else None
@@ -221,14 +250,17 @@ class Github:
     def __init__(self, repo: str) -> None:
         self.repo = repo
 
-    def full_suiterecorded_pass(self, sha: str, sizes: dict[str, int]) -> str | None:
+    def full_suiterecorded_pass(self, sha: str, sizes: dict[str, int], also: Sequence[str] = ()) -> str | None:
+        status = "completed" if also else "success"
         runs = _gh_lines(
-            f"repos/{self.repo}/actions/workflows/{CI_WORKFLOW}/runs?head_sha={sha}&status=success&per_page=30",
+            f"repos/{self.repo}/actions/workflows/{CI_WORKFLOW}/runs?head_sha={sha}&status={status}&per_page=30",
             ".workflow_runs[] | {id, event, html_url}",
         )
         for run in runs:
+            if also and run["event"] not in ADOPTABLE_EVENTS:
+                continue
             jobs = _gh_lines(f"repos/{self.repo}/actions/runs/{run['id']}/jobs?per_page=100&filter=latest", ".jobs[]")
-            if run_covers_full_suite(jobs, sizes):
+            if run_covers_full_suite(jobs, sizes) and jobs_passed(jobs, also):
                 return run["html_url"]
         return None
 
@@ -403,9 +435,16 @@ def cmd_resolve(args: argparse.Namespace) -> int:
     return 0
 
 
+def without_redundant_rollup(jobs: Sequence[dict]) -> list[dict]:
+    others = [job for job in jobs if job["name"] != ROLLUP_JOB]
+    return others or list(jobs)
+
+
 def failed_jobs(repo: str, run_id: int) -> list[dict]:
     jobs = _gh_lines(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&filter=latest", ".jobs[]")
-    return [j for j in jobs if j.get("conclusion") in FAILED_CONCLUSIONS and j["name"].startswith("test-")]
+    return without_redundant_rollup(
+        [j for j in jobs if j.get("conclusion") in FAILED_CONCLUSIONS and is_test_job(j["name"])]
+    )
 
 
 def junit_artifact_name(job_name: str) -> str:
@@ -461,11 +500,10 @@ def log_failures(repo: str, job: dict) -> list[str] | None:
     return parse_summary_failures(proc.stdout)
 
 
-def collect_failures(repo: str, run_id: int) -> tuple[list[str], list[str], list[str]]:
+def collect_failures(repo: str, run_id: int, jobs: Sequence[dict]) -> tuple[list[str], list[str], list[str]]:
     tests: list[str] = []
     unattributed: list[str] = []
     unreadable: list[str] = []
-    jobs = failed_jobs(repo, run_id)
     with tempfile.TemporaryDirectory(prefix="postmerge-junit-") as tmp:
         if jobs:
             download_junit_reports(repo, run_id, Path(tmp))
@@ -487,14 +525,16 @@ def lock_hash() -> str:
     return hashlib.sha256(lock.read_bytes()).hexdigest() if lock.exists() else ""
 
 
-def pytest_runner(extra_args: Sequence[str], installed_hash: str | None = None) -> RunAt:
+def pytest_runner(
+    extra_args: Sequence[str], installed_hash: str | None = None, install: Sequence[str] = BASE_INSTALL
+) -> RunAt:
     installed_lock = {"hash": installed_hash}
 
     def ensure_deps() -> None:
         current = lock_hash()
         if installed_lock["hash"] not in (None, current):
             subprocess.run(
-                ["scripts/ci/install-from-lock.sh", "dev", "server", "extraction"],
+                ["scripts/ci/install-from-lock.sh", *install],
                 cwd=REPO_ROOT,
                 env={**os.environ, "INSTALL_PYTHON": sys.executable},
                 check=True,
@@ -579,10 +619,10 @@ def first_parent_history(good: str, bad: str) -> list[str]:
     return _sh("git", "rev-list", "--first-parent", "--reverse", f"{good}..{bad}").stdout.split()
 
 
-def find_last_good(gh: Github, bad: str, sizes: dict[str, int], lookback: int) -> str | None:
+def find_last_good(gh: Github, bad: str, sizes: dict[str, int], lookback: int, also: Sequence[str] = ()) -> str | None:
     older = _sh("git", "rev-list", "--first-parent", f"--max-count={lookback + 1}", bad).stdout.split()[1:]
     for sha in older:
-        if gh.full_suiterecorded_pass(sha, sizes):
+        if gh.full_suiterecorded_pass(sha, sizes, also):
             return sha
     return None
 
@@ -618,13 +658,25 @@ def cmd_triage(args: argparse.Namespace) -> int:
     result["run_id"] = args.run_id
     installed_hash = lock_hash()
     _sh("git", "checkout", "--detach", "--force", args.bad)
-    failed, unattributed, unreadable = collect_failures(args.repo, args.run_id)
+    jobs = failed_jobs(args.repo, args.run_id)
+    lane = lane_jobs(jobs)
+    nightly = nightly_jobs(job["name"] for job in lane)
+    result["nightly_jobs"] = nightly
+    result["left_to_hourly_net"] = [job["name"] for job in jobs if job not in lane]
+    failed, unattributed, unreadable = collect_failures(args.repo, args.run_id, lane)
     result["failed"] = failed
     result["unattributed_jobs"] = unattributed
     result["unreadable_jobs"] = unreadable
     candidates = [t for t in failed if not is_quarantined(t, quarantine)]
+    if not failed and (unattributed or unreadable):
+        result["note"] = (
+            f"no test to re-run: {', '.join(unattributed + unreadable)} failed without a readable failing test; "
+            "read the run"
+        )
     result["quarantined"] = [t for t in failed if t not in candidates]
-    run_at = pytest_runner(["-n", "logical"] if len(candidates) > 8 else [], installed_hash)
+    run_at = pytest_runner(
+        ["-n", "logical"] if len(candidates) > 8 else [], installed_hash, lane_install(job["name"] for job in lane)
+    )
     confirmed: list[str] = []
     try:
         if candidates:
@@ -636,10 +688,11 @@ def cmd_triage(args: argparse.Namespace) -> int:
             )
             confirmed = []
         if confirmed:
-            good = find_last_good(gh, args.bad, sizes, args.lookback)
+            good = find_last_good(gh, args.bad, sizes, args.lookback, nightly)
             result["good_sha"] = good
             if good is None:
-                result["note"] = f"no commit with a full green run in the {args.lookback} commits before {args.bad[:8]}"
+                wanted = f"a full green run{' with ' + ', '.join(nightly) + ' green' if nightly else ''}"
+                result["note"] = f"no commit with {wanted} in the {args.lookback} commits before {args.bad[:8]}"
             else:
                 history = first_parent_history(good, args.bad)
                 outcome = bisect_first_bad(history, good, confirmed, failing_twice(run_at))
@@ -863,30 +916,64 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             break
         time.sleep(60)
     conclusion = run.get("conclusion") or "timed_out"
-    _output({"run_id": run["id"], "run_sha": run["head_sha"], "run_url": run["html_url"], "conclusion": conclusion})
-    return 0
-
-
-def cmd_adopt(args: argparse.Namespace) -> int:
-    run = _gh_json("api", f"repos/{args.repo}/actions/runs/{args.run_id}")
-    if (
-        not isinstance(run, dict)
-        or run.get("path", "").split("/")[-1].split("@")[0] != CI_WORKFLOW
-        or run.get("status") != "completed"
-        or run.get("head_branch") != ADOPTABLE_BRANCH
-        or run.get("event") not in ADOPTABLE_EVENTS
-    ):
-        print(
-            f"::error::run {args.run_id} is not a completed {CI_WORKFLOW} full-suite run on {ADOPTABLE_BRANCH} "
-            f"(event {'/'.join(sorted(ADOPTABLE_EVENTS))})"
-        )
-        return USAGE_ERROR_EXIT_CODE
     _output(
         {
             "run_id": run["id"],
             "run_sha": run["head_sha"],
             "run_url": run["html_url"],
-            "conclusion": run.get("conclusion") or "timed_out",
+            "conclusion": conclusion,
+            "install": " ".join(BASE_INSTALL),
+            "nightly": "false",
+        }
+    )
+    return 0
+
+
+def adoptable(run: object) -> bool:
+    return (
+        isinstance(run, dict)
+        and run.get("path", "").split("/")[-1].split("@")[0] == CI_WORKFLOW
+        and run.get("head_branch") == ADOPTABLE_BRANCH
+        and run.get("event") in ADOPTABLE_EVENTS
+    )
+
+
+def suite_jobs(repo: str, run_id: int) -> list[dict]:
+    jobs = _gh_lines(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&filter=latest", ".jobs[]")
+    return [job for job in jobs if is_test_job(job["name"])]
+
+
+def jobs_settled(jobs: Sequence[dict]) -> bool:
+    return bool(jobs) and all(job.get("status") == "completed" for job in jobs)
+
+
+def jobs_conclusion(jobs: Sequence[dict]) -> str:
+    return "failure" if any(job.get("conclusion") in FAILED_CONCLUSIONS for job in jobs) else "success"
+
+
+def cmd_adopt(args: argparse.Namespace) -> int:
+    deadline = time.time() + args.wait
+    found = _gh_json("api", f"repos/{args.repo}/actions/runs/{args.run_id}")
+    run = found if isinstance(found, dict) else {}
+    jobs = suite_jobs(args.repo, args.run_id) if adoptable(run) else []
+    while adoptable(run) and not jobs_settled(jobs) and time.time() < deadline:
+        time.sleep(ADOPT_POLL_SECONDS)
+        jobs = suite_jobs(args.repo, args.run_id)
+    if not adoptable(run) or not jobs_settled(jobs):
+        print(
+            f"::error::run {args.run_id} is not a {CI_WORKFLOW} full-suite run on {ADOPTABLE_BRANCH} "
+            f"(event {'/'.join(sorted(ADOPTABLE_EVENTS))}) whose test jobs finished"
+        )
+        return USAGE_ERROR_EXIT_CODE
+    failed = [job["name"] for job in jobs if job.get("conclusion") in FAILED_CONCLUSIONS]
+    _output(
+        {
+            "run_id": run["id"],
+            "run_sha": run["head_sha"],
+            "run_url": run["html_url"],
+            "conclusion": jobs_conclusion(jobs),
+            "install": " ".join(lane_install(failed)),
+            "nightly": "true" if nightly_jobs(failed) else "false",
         }
     )
     return 0
@@ -906,6 +993,7 @@ def build_parser() -> argparse.ArgumentParser:
     adopt = sub.add_parser("adopt")
     adopt.add_argument("--repo", required=True)
     adopt.add_argument("--run-id", type=int, required=True)
+    adopt.add_argument("--wait", type=int, default=0, help="seconds to wait for the run's test jobs to finish")
     adopt.set_defaults(func=cmd_adopt)
     triage = sub.add_parser("triage")
     triage.add_argument("--repo", required=True)

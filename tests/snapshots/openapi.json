@@ -16788,6 +16788,83 @@
       },
       "ArtifactCreated": {
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only after a PATCH that carried brain or moved status: what happened to the Brain."
+          },
+          "brain_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Changed At"
+          },
+          "brain_domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Domain Id"
+          },
+          "brain_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain Artifact state: added, declined, or null when never decided.",
+            "title": "Brain State"
+          },
+          "can_add_to_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
+            "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -19287,6 +19364,107 @@
       "ArtifactDetail": {
         "description": "``GET /api/artifacts/{id}`` \u2014 the artifact plus its head version's summary and cover.",
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only after a PATCH that carried brain or moved status: what happened to the Brain."
+          },
+          "brain_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether this instance can add Final artifacts to the Brain.",
+            "title": "Brain Available"
+          },
+          "brain_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Changed At"
+          },
+          "brain_domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Domain Id"
+          },
+          "brain_domain_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the Memory Domain a Brain Artifact was routed to; null means Company.",
+            "title": "Brain Domain Label"
+          },
+          "brain_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain Artifact state: added, declined, or null when never decided.",
+            "title": "Brain State"
+          },
+          "can_add_to_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
+            "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -22923,6 +23101,107 @@
             ],
             "description": "With a search term and semantic search on: the section of the current document that matched best."
           },
+          "brain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only after a PATCH that carried brain or moved status: what happened to the Brain."
+          },
+          "brain_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether this instance can add Final artifacts to the Brain.",
+            "title": "Brain Available"
+          },
+          "brain_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Changed At"
+          },
+          "brain_domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Domain Id"
+          },
+          "brain_domain_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the Memory Domain a Brain Artifact was routed to; null means Company.",
+            "title": "Brain Domain Label"
+          },
+          "brain_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain Artifact state: added, declined, or null when never decided.",
+            "title": "Brain State"
+          },
+          "can_add_to_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
+            "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "capabilities": {
             "anyOf": [
               {
@@ -25104,6 +25383,83 @@
       "ArtifactOut": {
         "description": "One artifact as the service hands it out (``_decorated``): the stored\nrow without its password hash, plus ``password_active`` /\n``has_password`` and the reader URLs.",
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only after a PATCH that carried brain or moved status: what happened to the Brain."
+          },
+          "brain_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Changed At"
+          },
+          "brain_domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Domain Id"
+          },
+          "brain_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain Artifact state: added, declined, or null when never decided.",
+            "title": "Brain State"
+          },
+          "can_add_to_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
+            "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -31470,6 +31826,11 @@
             "title": "Apps",
             "type": "boolean"
           },
+          "brain_available": {
+            "default": false,
+            "title": "Brain Available",
+            "type": "boolean"
+          },
           "confluence_import_enabled": {
             "default": false,
             "title": "Confluence Import Enabled",
@@ -33222,6 +33583,74 @@
         "title": "BackfillEstimateOut",
         "type": "object"
       },
+      "BackfillRequest": {
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "BackfillRequest",
+        "type": "object"
+      },
+      "BackfillResponse": {
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/BackfilledArtifact"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/FailedArtifact"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "remaining": {
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "skipped_decided": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedArtifact"
+            },
+            "title": "Skipped Decided",
+            "type": "array"
+          },
+          "skipped_no_description": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedArtifact"
+            },
+            "title": "Skipped No Description",
+            "type": "array"
+          },
+          "skipped_no_description_total": {
+            "title": "Skipped No Description Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "skipped_no_description",
+          "skipped_no_description_total",
+          "skipped_decided",
+          "failed",
+          "remaining"
+        ],
+        "title": "BackfillResponse",
+        "type": "object"
+      },
       "BackfillResult": {
         "properties": {
           "job_id": {
@@ -33270,6 +33699,41 @@
           "to"
         ],
         "title": "BackfillWindow",
+        "type": "object"
+      },
+      "BackfilledArtifact": {
+        "properties": {
+          "domain_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Label"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "BackfilledArtifact",
         "type": "object"
       },
       "Backlink": {
@@ -35592,6 +36056,84 @@
         "title": "BrainLearnedWeekOut",
         "type": "object"
       },
+      "BrainOut": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Id"
+          },
+          "domain_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Label"
+          },
+          "listed_on_brain_page": {
+            "default": false,
+            "title": "Listed On Brain Page",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "added",
+              "declined",
+              "removed",
+              "owner_only",
+              "unchanged"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "result",
+          "message"
+        ],
+        "title": "BrainOut",
+        "type": "object"
+      },
       "BrainPageEntryOut": {
         "properties": {
           "id": {
@@ -37278,6 +37820,16 @@
           },
           "run": {
             "$ref": "#/components/schemas/BrainScoreRunOut"
+          },
+          "story": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreStoryResultOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -37542,6 +38094,16 @@
           "questions": {
             "title": "Questions",
             "type": "integer"
+          },
+          "story": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreStoryPlanOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -37984,6 +38546,66 @@
         "title": "BrainScoreStoryPersonaOut",
         "type": "object"
       },
+      "BrainScoreStoryPlanOut": {
+        "properties": {
+          "chats": {
+            "title": "Chats",
+            "type": "integer"
+          },
+          "estimate_usd": {
+            "title": "Estimate Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "chats",
+          "estimate_usd"
+        ],
+        "title": "BrainScoreStoryPlanOut",
+        "type": "object"
+      },
+      "BrainScoreStoryResultOut": {
+        "properties": {
+          "checks_ok": {
+            "title": "Checks Ok",
+            "type": "integer"
+          },
+          "checks_total": {
+            "title": "Checks Total",
+            "type": "integer"
+          },
+          "first_failed_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Failed Step"
+          },
+          "not_checked": {
+            "title": "Not Checked",
+            "type": "integer"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreStoryStepResultOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "checks_ok",
+          "checks_total",
+          "not_checked",
+          "steps"
+        ],
+        "title": "BrainScoreStoryResultOut",
+        "type": "object"
+      },
       "BrainScoreStoryStepOut": {
         "properties": {
           "checks": {
@@ -38051,6 +38673,43 @@
           "kind"
         ],
         "title": "BrainScoreStoryStepOut",
+        "type": "object"
+      },
+      "BrainScoreStoryStepResultOut": {
+        "properties": {
+          "checks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "chat",
+              "brain"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "outcome": {
+            "additionalProperties": true,
+            "title": "Outcome",
+            "type": "object"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position",
+          "kind",
+          "outcome",
+          "checks"
+        ],
+        "title": "BrainScoreStoryStepResultOut",
         "type": "object"
       },
       "BrainScoreSummaryOut": {
@@ -38321,6 +38980,31 @@
           "when"
         ],
         "title": "BrainSourceOut",
+        "type": "object"
+      },
+      "BrainUpdate": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "boolean"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "required": [
+          "added"
+        ],
+        "title": "BrainUpdate",
         "type": "object"
       },
       "BrainUseKindRow": {
@@ -79988,6 +80672,40 @@
         "title": "FactsResetNoClaimsRequest",
         "type": "object"
       },
+      "FailedArtifact": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "error",
+          "message"
+        ],
+        "title": "FailedArtifact",
+        "type": "object"
+      },
       "FailureTypeRow": {
         "properties": {
           "failure_type": {
@@ -120833,6 +121551,13 @@
             "title": "Edge Types",
             "type": "object"
           },
+          "example_links": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Example Links",
+            "type": "object"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -145406,6 +146131,18 @@
         "additionalProperties": false,
         "description": "The rubric an admin saves. The read-only fields of the rubric as read are accepted and ignored.",
         "properties": {
+          "coordinators_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the coordinators take on purpose, beyond reports nobody else takes; triage reads it.",
+            "title": "Coordinators Description"
+          },
           "coordinators_group_id": {
             "anyOf": [
               {
@@ -145438,6 +146175,17 @@
       "RubricView": {
         "description": "The instance's rubric and its default responder.",
         "properties": {
+          "coordinators_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coordinators Description"
+          },
           "coordinators_group_id": {
             "anyOf": [
               {
@@ -145510,6 +146258,7 @@
         "required": [
           "responders",
           "coordinators_group_id",
+          "coordinators_description",
           "default_group_id",
           "enabled",
           "enabled_at",
@@ -161316,6 +162065,30 @@
       },
       "SettingsUpdate": {
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With status final: whether the artifact also goes into the Brain. Only the owner or an admin can add it.",
+            "title": "Brain"
+          },
+          "brain_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What search shows about a Brain Artifact; replaces the head version's summary.",
+            "title": "Brain Description"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -165721,6 +166494,30 @@
           "skills"
         ],
         "title": "SkillsResponse",
+        "type": "object"
+      },
+      "SkippedArtifact": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SkippedArtifact",
         "type": "object"
       },
       "SkippedEventOut": {
@@ -198309,7 +199106,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.0"
+    "version": "2026.49.9"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -204976,6 +205773,72 @@
           }
         },
         "summary": "Test Connection",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/brain-artifacts/backfill": {
+      "post": {
+        "description": "Add up to `limit` Final artifacts that have a summary and no Brain decision to the Brain, oldest first; with `dry_run` nothing is written. An artifact whose Brain decision changed after it was selected is listed under `skipped_decided`. Artifacts without a summary are listed as skipped (the first 50, with the full count), artifacts that could not be added are listed as failed, and `remaining` counts those with a summary still waiting.",
+        "operationId": "backfill_brain_artifacts_api_admin_brain_artifacts_backfill_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackfillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackfillResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backfill Brain Artifacts",
         "tags": [
           "admin"
         ]
@@ -253172,7 +254035,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title, section_id, revision,\nsection_sha256, address_unavailable}``, ``page_id`` null for the home\ndocument; the section address (``section_id`` at ``revision``, read through\nthe Page section routes with page ``home`` for the home document) is set only\nwhen the caller may read the retained source and the index matches the\ncurrent revision, else ``address_unavailable`` names the reason; for the\nfirst five results the re-ranking model picks the best section among up to\neight matching passages;\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them and ``search_stats`` what the search did:\n``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,\n``vectors_compared`` rounded down to two significant digits and\n``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order),\n``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``\nset under the same rules as a row's own) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title, section_id, revision,\nsection_sha256, address_unavailable}``, ``page_id`` null for the home\ndocument; the section address (``section_id`` at ``revision``, read through\nthe Page section routes with page ``home`` for the home document) is set only\nwhen the caller may read the retained source and the index matches the\ncurrent revision, else ``address_unavailable`` names the reason; for the\nfirst five results the re-ranking model picks the best section among up to\neight matching passages;\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them and ``search_stats`` what the search did:\n``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,\n``vectors_compared`` rounded down to two significant digits and\n``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order),\n``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``\nset under the same rules as a row's own) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).\n``in_brain=true`` keeps the Brain Artifacts (Final artifacts added to the Brain) and ``false``\nthe rest; Brain Artifacts rank above equal matches, and each row adds ``brain_state``.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -253417,6 +254280,22 @@
                 }
               ],
               "title": "Is Space"
+            }
+          },
+          {
+            "in": "query",
+            "name": "in_brain",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "In Brain"
             }
           },
           {
@@ -257704,6 +258583,80 @@
           }
         },
         "summary": "Preview Asset",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/brain": {
+      "put": {
+        "operationId": "set_artifact_brain_api_artifacts__artifact_id__brain_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrainUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Artifact Brain",
         "tags": [
           "artifacts"
         ]

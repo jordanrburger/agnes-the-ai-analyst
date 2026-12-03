@@ -35,6 +35,7 @@ import logging
 import secrets
 from datetime import datetime
 from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple
+from urllib.parse import quote
 from uuid import UUID
 
 import yaml
@@ -44,6 +45,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.read_scope import get_read_scope
+from app.library_model import library_file_href
 from app.switches import switch_value
 from scripts.ontology.import_ontology import translate_ontology
 from src.facts.ontology_attrs import format_attribute, resolve_vocabulary_refs
@@ -204,6 +206,7 @@ class OntologyDraftOut(BaseModel):
     dry_run_results: Optional[Any] = None
     saved_model_slug: Optional[str] = None
     suggestions: List[OntologySuggestionOut] = Field(default_factory=list)
+    example_links: Dict[str, str] = Field(default_factory=dict)
     created_by: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
@@ -295,7 +298,30 @@ def _visible_draft(row: Dict[str, Any], scope: ReadScope) -> Dict[str, Any]:
         {**item, "spec": _without_hidden_example(item["spec"], scope, reserved)}
         for item in (row.get("auto") or {}).get("suggestions") or []
     ]
+    visible["example_links"] = _example_links(visible)
     return visible
+
+
+def _example_links(visible: Dict[str, Any]) -> Dict[str, str]:
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    specs = [
+        *visible["node_types"].values(),
+        *visible["edge_types"].values(),
+        *(item["spec"] for item in visible["suggestions"]),
+    ]
+    files = {
+        str(spec[EXAMPLE_KEY]["file_id"]): str(spec[EXAMPLE_KEY]["collection_id"])
+        for spec in specs
+        if isinstance(spec, dict) and EXAMPLE_KEY in spec
+    }
+    slugs = file_corpora_repo().slugs_for_ids(sorted(set(files.values())))
+    stored = corpus_files_repo().get_many(list(files))
+    return {
+        file_id: library_file_href(quote(slugs[collection_id], safe=""), quote(file_id, safe=""))
+        for file_id, collection_id in files.items()
+        if collection_id in slugs and file_id in stored
+    }
 
 
 def _with_hidden_examples(
