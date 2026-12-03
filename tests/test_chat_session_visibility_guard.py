@@ -126,7 +126,7 @@ def test_every_read_of_a_chat_session_by_id_checks_session_visibility(shared_app
     assert routes
     assert missing == [], (
         "these routes read a chat session by id without session_audience.hidden_under_view_as: under View-as "
-        "they serve a session list_messages hides. Answer 404 when it is True, as list_messages does"
+        f"they serve a session list_messages hides. Answer 404 when it is True, as list_messages does: {missing}"
     )
     assert stale == []
 
