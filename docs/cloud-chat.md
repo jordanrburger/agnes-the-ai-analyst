@@ -670,6 +670,13 @@ the `X-Agnes-Mcp-Surface` request header that the server reads on a native
 `agnes-foundation`, so approvals, audit, step labels and turn records see the
 same `mcp__agnes-foundation__<tool>` name on both harnesses.
 
+The internal `agnes` stdio server uses the MCP initialize handshake in a
+Copilot sandbox. Copilot probes for the newer protocol before sending
+`initialize`. If loading the source catalog outlasts the probe, Copilot
+sends the handshake on the same connection. Using the handshake protocol
+for this subprocess lets both requests finish on that connection and
+preserves the source instructions loaded at startup.
+
 ### Marketplace plugins in a chat session
 
 A plugin in the user's stack reaches their chat session whole — skills, agents,
@@ -2978,8 +2985,9 @@ until started preparation has settled and does not start a runner afterward.
 This ownership covers these preparation bundles, not every older
 asynchronous staging callback in the sandbox lifecycle.
 
-For a fresh managed single-user Web session using the Docker Copilot harness,
-this gated path can omit the unused personal marketplace export. The session
+When a managed single-user Web session needs a new Docker Copilot sandbox,
+this path omits the unused personal marketplace export, including when a
+previous start already created the session directory. The session
 receives its own current scoped marketplace, with a mandatory refresh and
 fingerprint check before spawn. Workspace initialization, feature skills and
 corporate memory still reconcile; other workspace callers keep their existing

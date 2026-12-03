@@ -430,6 +430,31 @@ agnes_compose_file_missing() {
     printf '%s' "$_acf_missing" | sed 's/^ //'
 }
 
+agnes_publish_spa_or_detach() (
+    _aps_publisher=$1
+    _aps_store=$2
+    shift 2
+    _aps_result=1
+    {
+        if flock -x 8; then
+            if [ -f "$_aps_publisher" ] && python3 "$_aps_publisher" "$_aps_store" "$@"; then
+                _aps_result=0
+            elif [ -e "$_aps_store" ] || [ -L "$_aps_store" ]; then
+                if rm -rf -- "$_aps_store.detached" && mv -T -- "$_aps_store" "$_aps_store.detached"; then
+                    rm -rf -- "$_aps_store.detached" || true
+                    _aps_result=2
+                fi
+            else
+                _aps_result=2
+            fi
+        fi
+    } 8>"$_aps_store.lock" || true
+    if [ "$_aps_result" -eq 1 ] && [ ! -e "$_aps_store" ] && [ ! -L "$_aps_store" ]; then
+        _aps_result=2
+    fi
+    exit "$_aps_result"
+)
+
 agnes_release_config_files() {
     cat <<'LIST'
 docker-compose.yml

@@ -1146,7 +1146,7 @@ export const ChatPage = ({
     client,
     chatId,
     sessions: sessions.data,
-    ready: !session.loading && active && host?.revealed !== false,
+    ready: host === null && !session.loading && active,
     quiet: () => !draft.value.trim() && !session.state.turnInFlight,
   })
 
