@@ -1,6 +1,10 @@
+import { useQuery } from '@tanstack/react-query'
+import { useRouteContext } from '@tanstack/react-router'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Nav } from '../bootstrap'
+import { ADMIN_OVERVIEW_KEY, dashboardApi } from '../features/admin-dashboard/api'
 import { AppLink } from '../patterns/AppLink'
+import { Note } from '../patterns/Note'
 import { rememberGroup, storedOpenGroup, useAdminNavScroll } from './adminNavState'
 import { adminActiveHref, adminActiveSection, adminHomeActive } from './railActive'
 import { Glyphs, UiIcon } from './railIcons'
@@ -20,6 +24,15 @@ const waitingLabel = (label: string, count: number) =>
   count ? `${label} — ${count} waiting for you` : undefined
 
 export function AdminRailNav({ admin, path }: { admin: AdminNav; path: string }) {
+  const api = useRouteContext({ from: '__root__', select: (context) => context.api })
+  const waiting = useQuery({
+    queryKey: ADMIN_OVERVIEW_KEY,
+    queryFn: () => dashboardApi(api).overview(),
+    enabled: admin.attention_pending === true,
+    select: (overview) => overview.rail_waiting,
+    staleTime: 30_000,
+  })
+  const { attention, hints } = waiting.data ?? admin
   const activeHref = adminActiveHref(admin, path)
   const activeSection = adminActiveSection(admin, path)
   const homeOn = adminHomeActive(path)
@@ -49,10 +62,19 @@ export function AdminRailNav({ admin, path }: { admin: AdminNav; path: string })
           <Glyphs.adminHome />
           <span className="rail-i-label">{admin.home.label}</span>
         </AppLink>
+        {admin.attention_pending && waiting.isError && !waiting.data ? (
+          <Note
+            tone="warn"
+            role="status"
+            action={{ label: 'Try again', onClick: () => void waiting.refetch() }}
+          >
+            Waiting counts are unavailable.
+          </Note>
+        ) : null}
         {admin.sections.map((section) => {
           const current = section.key === activeSection
-          const waiting = admin.attention[`section:${section.key}`] ?? 0
-          const hint = admin.hints[`section:${section.key}`]
+          const waiting = attention[`section:${section.key}`] ?? 0
+          const hint = hints[`section:${section.key}`]
           const divider = section.divider_before ? (
             <div className="rail-admin-nav__label">
               <span>{section.divider_before}</span>
@@ -109,7 +131,7 @@ export function AdminRailNav({ admin, path }: { admin: AdminNav; path: string })
                 >
                   {section.items.map((item) => {
                     const on = item.href === activeHref
-                    const itemWaiting = admin.attention[item.href] ?? 0
+                    const itemWaiting = attention[item.href] ?? 0
                     return (
                       <AppLink
                         key={item.href}
@@ -125,7 +147,7 @@ export function AdminRailNav({ admin, path }: { admin: AdminNav; path: string })
                         aria-label={waitingLabel(item.label, itemWaiting)}
                       >
                         <span className="rail-admin-group__label">{item.label}</span>
-                        <Waiting count={itemWaiting} hint={admin.hints[item.href]} className="" />
+                        <Waiting count={itemWaiting} hint={hints[item.href]} className="" />
                       </AppLink>
                     )
                   })}

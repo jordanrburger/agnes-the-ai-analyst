@@ -60306,6 +60306,16 @@
             "title": "Needs You",
             "type": "array"
           },
+          "rail_waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RailWaiting"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "server_resources": {
             "default": false,
             "title": "Server Resources",
@@ -137346,6 +137356,30 @@
           "unread"
         ],
         "title": "RailTopicOut",
+        "type": "object"
+      },
+      "RailWaiting": {
+        "properties": {
+          "attention": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Attention",
+            "type": "object"
+          },
+          "hints": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Hints",
+            "type": "object"
+          }
+        },
+        "required": [
+          "attention",
+          "hints"
+        ],
+        "title": "RailWaiting",
         "type": "object"
       },
       "RateRequest": {
