@@ -1372,6 +1372,7 @@ export function useArtifactViewer(
     api,
     id: enabled && afterFirst ? id : '',
     imagesEnabled: !!pageFlags?.knowledge_spaces_enabled,
+    trashed,
     pages: pageTitles,
     allPages: flagsPending
       ? undefined

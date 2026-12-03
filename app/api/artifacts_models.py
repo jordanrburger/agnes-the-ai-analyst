@@ -1661,6 +1661,12 @@ class ArtifactCommentMention(_Out):
     name: str | None = None
 
 
+class ArtifactCommentReactions(_Out):
+    counts: dict[str, int] = Field(description="How many people gave each reaction: `up`, `down`, `heart`.")
+    names: dict[str, list[str]] = Field(description="The display names of the people behind each count.")
+    mine: Literal["up", "down", "heart"] | None = Field(default=None, description="The caller's own reaction.")
+
+
 class ArtifactMentionablePerson(_Out):
     user_id: str
     email: str | None = None
@@ -1679,6 +1685,8 @@ class ArtifactCommentReply(_Imported):
     author_name: str | None = None
     created_at: Stamp | None = None
     mentions: list[ArtifactCommentMention] | None = None
+    reactions: ArtifactCommentReactions | None = None
+    mine: bool | None = None
     artifact_title: str | None = None
     url: str | None = None
 
@@ -1705,6 +1713,7 @@ class ArtifactCommentThread(_Imported):
     origin: str | None = None
     replies: list[ArtifactCommentReply] | None = None
     mentions: list[ArtifactCommentMention] | None = None
+    reactions: ArtifactCommentReactions | None = None
     mine: bool | None = None
     anchor_stale: bool | None = Field(
         default=None,

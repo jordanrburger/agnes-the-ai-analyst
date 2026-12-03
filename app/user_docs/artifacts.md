@@ -1098,10 +1098,12 @@ The side panel lists comments newest first, so a comment you just posted
 appears right below the box you wrote it in.
 
 Write a comment and press **Post**; under a comment, **Reply** opens the reply
-box and **Post** sends it. Every time on the artifact's pages reads the same
-way: "just now", "12 min ago", the clock for today, "Yesterday 23:10",
-"6 days ago", then the date. Hover a time to see the exact date and time with
-its time zone.
+box and **Post** sends it. Under a comment you can also give a Reaction (thumbs
+up, thumbs down or a heart), in the Comments section of the artifact's page and
+in the editor's comments as well as in the viewer; see below. Every time on the
+artifact's pages reads the same way: "just now", "12 min ago", the clock for
+today, "Yesterday 23:10", "6 days ago", then the date. Hover a time to see the
+exact date and time with its time zone.
 
 The side panel shows comments of every status until you pick one. The
 **Filter and sort comments** button, marked with a dot while it hides
@@ -1645,6 +1647,8 @@ What comes across, and what does not:
   over. A reference to a version the source had deleted is listed in the report.
 - Names and dates of the original authors are shown as "Originally Alice, 3 Oct 2026"
   next to your own name: they are what the file says, not accounts on this instance.
+- Reactions on comments are not exported or imported: a Reaction belongs to a person's
+  account here, and the file carries only names, so an imported comment starts with none.
 - Sharing, the reader link, passwords, webhooks and live-data settings are not imported
   and live data is switched off. Queries in the file are kept but inactive and listed in
   the report; publish a new version with them to run them here.
@@ -2528,6 +2532,18 @@ on resolved and dismissed comments too. **Settings…** opens one
 sheet for who sees it, comment rules, lifecycle, readers, Ask {{ brand }},
 live data, who opened it and notifications; each change applies as soon as
 you make it, with no Save button.
+
+Under every comment and every reply you can give a Reaction: thumbs up, thumbs
+down or a heart. Reactions someone has given show with their count; the others
+appear when you point at the comment or move to it with the keyboard (on a
+touch screen they always show). You give one Reaction per comment; click it
+again to take it back, or click another to switch. Rest the pointer on a count
+to see who reacted. Anyone who may reply can react, on open and resolved
+comments alike, but never to their own comment, where the counts only show.
+Nobody is notified of a Reaction, and deleting a comment removes its Reactions.
+You can always take back a Reaction you gave, even after comments close. Only
+you, in your own browser, can react: a token, the command line or an assistant
+acting for you cannot.
 
 A reader opens the version readers see; an Editor reads the current version,
 and the version picker says which version readers see when it is another one.

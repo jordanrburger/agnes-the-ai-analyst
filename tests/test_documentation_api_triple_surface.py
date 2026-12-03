@@ -5992,6 +5992,12 @@ _EXEMPT: dict[str, str] = {
         "browser streams the raw bytes. A CLI or MCP caller writes the comment text through artifact comment / "
         "artifact_comment; image upload from those surfaces is out of scope (TEAG-1935)"
     ),
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/reactions": (
+        "web comment panel only: a Reaction is a person's own one-click signal on someone else's comment, and an "
+        "agent or a script acting for that person must not cast it in their name, so the service refuses agent "
+        "principals. The counts and names are read through artifact comments --json / artifact_comments and "
+        "artifact_comment_get, which carry `reactions` on every thread and reply"
+    ),
     "/api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}": (
         "web comment views only: a browser image request for an image shown inside a comment, which an agent or "
         "script has no use for; the comment text itself, with its `agnes-asset:` marker, is what artifact comment "

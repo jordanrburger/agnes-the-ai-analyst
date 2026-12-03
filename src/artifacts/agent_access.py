@@ -134,6 +134,17 @@ def fence_comment_thread(thread: dict) -> dict:
             {**m, "name": fence_untrusted(m["name"])} if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] else m
             for m in out["mentions"]
         ]
+    reactions = out.get("reactions")
+    if isinstance(reactions, dict) and isinstance(reactions.get("names"), dict):
+        out["reactions"] = {
+            **reactions,
+            "names": {
+                key: [fence_untrusted(n) if isinstance(n, str) and n else n for n in names]
+                if isinstance(names, list)
+                else names
+                for key, names in reactions["names"].items()
+            },
+        }
     if isinstance(out.get("replies"), list):
         out["replies"] = [fence_comment_thread(r) if isinstance(r, dict) else r for r in out["replies"]]
     return out
