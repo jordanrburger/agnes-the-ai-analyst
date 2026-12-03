@@ -43,7 +43,8 @@ button:focus-visible { outline: var(--ds-focus-outline, 2px solid Highlight); ou
 .panel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 2147483001; background: var(--pa-bg, Canvas); border: 1px solid var(--pa-border, GrayText); border-radius: var(--ds-radius-xl, 16px); box-shadow: var(--ds-shadow-md); padding: 12px; max-height: min(60vh, 520px); overflow: auto; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; overscroll-behavior: contain; }
 .panel p { margin: 0 0 12px; }
 .panel h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
-.panel ul { list-style: none; margin: 0 -8px 12px; padding: 0; }
+.panel ul { list-style: none; margin: 0 0 12px; padding: 0; }
+.panel ul.screens { margin: 0 -8px 12px; }
 .panel li { margin: 0 0 4px; overflow-wrap: anywhere; }
 .panel li button { padding: 6px 8px; min-height: 32px; width: 100%; background: transparent; }
 .panel li button:hover { background: var(--ds-state-hover, Canvas); }
@@ -62,7 +63,7 @@ const markText = (mark: Pick<Mark, 'kind' | 'key' | 'values'>) =>
   `${word(KIND_KEY[mark.kind])}: ${word(mark.key, mark.values)}`
 
 const screenList = (recording: Recording, onPick: () => void) => {
-  const screens = element('ul')
+  const screens = element('ul', '', 'screens')
   const titles = recording.pages.map((page) => page.title || page.path)
   const repeated = new Set(titles.filter((title, index) => titles.indexOf(title) !== index))
   for (const page of recording.pages) {
