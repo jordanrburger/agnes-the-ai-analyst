@@ -1,10 +1,11 @@
 ### Fixed
-- **Computers whose pool is on the dedicated Computers disk keep their files when
-  the server is replaced.** A host without a pool now sets one up on that disk by
-  itself and brings the computers back from it; a disk holding anything else is
-  left untouched. A pool already on the boot disk stays there and is lost with the
-  server: check where it is with `incus storage show agnes` and move it before you
-  replace the server. A pool made by hand with ZFS is not brought back. A server that upgrades manually now sets Computers up too;
+- **Computers in the btrfs pool on the dedicated Computers disk keep their files
+  when the server is replaced.** A host without a pool now sets one up on that disk by
+  itself and brings the computers back from it; a disk with another
+  filesystem it recognizes is left untouched. A pool already on the boot disk stays there and is lost with the
+  server: check where it is with `incus storage show agnes` (a source
+  under `/var/lib/incus/disks` is the boot disk) and move it before you replace
+  the server. A pool made by hand with ZFS is not brought back. A server that upgrades manually now sets Computers up too;
   an existing one gets this when its VM is next replaced.
 
 ### Changed
