@@ -350,10 +350,12 @@ runaway-conversation guard — ten context windows of re-sent input; the
 per-sender daily spend cap is the cost control. When it trips, the user is
 told the conversation has reached its token budget and to start a new one;
 the reason string surfaces to operators as `max_session_tokens_exhausted`.
-Two kinds of conversation count from a fresh start instead of from their
-first message: an agent's main conversation and topics count from their
-current segment, and a workflow designer conversation (profile
-`workflow-designer`) counts from its last clear. A designer conversation that
+An agent's main conversation and its topics are never refused by this
+budget: they never end, so the per-sender daily spend cap and the agent's
+monthly token budget bound their cost, and reaching the budget only renews
+the conversation's segment (a fresh runtime) before the next turn. A
+workflow designer conversation (profile `workflow-designer`) counts from
+its last clear. A designer conversation that
 has reached the budget is cleared by the server before the socket admits the
 next message, with a divider whose stored part carries
 `reason: "length_limit"`, so the person keeps working in the same
