@@ -3252,10 +3252,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
     else:
         hidden.add("agent_secret_offer")
     try:
-        from app.auth.agent_surface_parity import enabled as surface_parity_enabled
         from app.chat.approval_level import enabled as approval_levels_enabled
 
-        person_levels_on = approval_levels_enabled() and surface_parity_enabled()
+        person_levels_on = approval_levels_enabled()
     except Exception:  # noqa: BLE001
         person_levels_on = False
     if not person_levels_on:
@@ -3378,9 +3377,8 @@ def _with_share_undo(
     with_everyone: bool = False,
 ) -> dict:
     from app.artifacts.share_undo import share_undo
-    from app.chat.share_request import enabled
 
-    if not enabled() or not isinstance(after, dict):
+    if not isinstance(after, dict):
         return after
     names = {str(g["id"]): str(g["name"]) for g in available if g.get("id") and g.get("name")}
     groups = [group_id] if group_id and group_id != "everyone" else []
@@ -22611,9 +22609,8 @@ def register_foundation_tools(
     # -----------------------------------------------------------------
     async def _share_person_email(ref: str) -> str:
         from app.artifacts.share_people import fits_name, folded, search_terms
-        from app.chat.share_request import enabled
 
-        if "@" in ref or not enabled():
+        if "@" in ref:
             return ref
         seen: dict[str, dict] = {}
         found: dict[str, dict] = {}
@@ -23039,9 +23036,7 @@ def register_foundation_tools(
                 for u in (state.get("users") or [])
                 if u.get("email") and u["email"].lower() not in remove_set
             ]
-        from app.chat.share_request import enabled as share_undo_enabled
-
-        if resolved and resolved != "everyone" and not available and share_undo_enabled():
+        if resolved and resolved != "everyone" and not available:
             try:
                 available = await _fetch_share_groups()
             except Exception:

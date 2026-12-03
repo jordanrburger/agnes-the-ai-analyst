@@ -5572,16 +5572,6 @@ FIELDS: dict[str, _Field] = {
         "still get short answers. Off by default.",
         "control": "toggle",
     },
-    "features.answer_card": {
-        "label": "Answer card",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "A chat answer with one headline number declares the number, its period, what it is compared with "
-        "and the filters used, so the chat can show it as a card. An instance with its own saved workspace prompt "
-        "keeps it. On by default.",
-        "control": "toggle",
-    },
     "features.monitored_indicators": {
         "label": "Monitored indicators",
         "area": "ai",
@@ -5600,15 +5590,6 @@ FIELDS: dict[str, _Field] = {
         "help": "A person can ask an agent in a live chat to create a new agent for them, and it is created at once "
         "without an approval card, or create and edit agents from Claude and the CLI. The new agent never gets "
         "more access than the person has. On by default.",
-        "control": "toggle",
-    },
-    "features.chat_artifact_sharing": {
-        "label": "Share artifacts from chat",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
-        "is shared at once with an Undo. Sharing with everyone still asks. On by default.",
         "control": "toggle",
     },
     "features.approval_levels": {
@@ -5636,17 +5617,6 @@ FIELDS: dict[str, _Field] = {
             "except_critical": ["Everything except critical", "Live chat requests run without a card"],
             "everything": ["Everything", "Also scheduled, triggered and delegated runs"],
         },
-    },
-    "features.agent_surface_parity": {
-        "label": "Manage agents from the CLI and Claude too",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "A person lists, declines and undoes agent settings changes and sees connection requests from the "
-        "CLI and their Claude connector, not only in the web chat, and sets their approval level there where "
-        "approval levels are on. Confirming a change stays in the web chat or with a full-surface personal token. "
-        "Agent runs still cannot do any of it for themselves. On by default.",
-        "control": "toggle",
     },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
