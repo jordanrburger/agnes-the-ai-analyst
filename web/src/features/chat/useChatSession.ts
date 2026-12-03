@@ -31,7 +31,6 @@ import {
   OFFLINE_ANSWER_COPY,
   OFFLINE_APPROVAL_COPY,
   HISTORY_RETRY_WAIT,
-  RECONNECT_FAILED_COPY,
   RESTARTING_NOTICE_ID,
   refusalCopy,
   RESTORE_COPY,
@@ -292,8 +291,6 @@ const hasSending = (state: TranscriptState) =>
 
 const reloadPage = () => window.location.reload()
 
-const RELOAD_ACTION = { label: 'Reload', run: reloadPage }
-
 const lineFor = (status: StreamStatus): StatusLine | null | undefined => {
   if (status.phase === 'readOnly') return undefined
   if (status.message)
@@ -301,9 +298,8 @@ const lineFor = (status: StreamStatus): StatusLine | null | undefined => {
       text: status.message,
       tone: status.phase === 'failed' ? 'error' : 'info',
       ...(status.phase === 'starting' ? { origin: 'startup' as const } : {}),
-      ...(status.message === RECONNECT_FAILED_COPY ? { action: RELOAD_ACTION } : {}),
     }
-  return status.phase === 'open' ? null : undefined
+  return status.phase === 'open' || status.phase === 'idle' ? null : undefined
 }
 
 const carryUploads = async (api: UploadsApi, extras: TakenAttachments, chatId: string) => {
@@ -928,7 +924,12 @@ export const useChatSession = ({
         )
       },
       onStatus: (status) => {
-        if (status.phase === 'closed' || status.phase === 'failed' || status.phase === 'readOnly') {
+        if (
+          status.phase === 'closed' ||
+          status.phase === 'failed' ||
+          status.phase === 'readOnly' ||
+          status.phase === 'idle'
+        ) {
           const pending = steering.current
           if (pending)
             receiveSteering(
@@ -996,6 +997,7 @@ export const useChatSession = ({
       onTurn: (inFlight) => dispatch({ type: 'turn', inFlight }),
       onConnected: (inFlight) => dispatch({ type: 'connected', inFlight }),
       onReadOnly: (text) => dispatch({ type: 'readOnly', text }),
+      isHidden: () => document.visibilityState === 'hidden',
       waitForServer: () => serverIsBack(),
     })
     holder.stream = stream
@@ -1182,13 +1184,23 @@ export const useChatSession = ({
   }, [queryClient, reconcile])
 
   useEffect(() => {
-    const onVisibility = () => watcher.visibilityChanged()
+    const onVisibility = () => {
+      watcher.visibilityChanged()
+      if (document.visibilityState === 'visible') stream.wake()
+    }
+    const onWake = () => stream.wake()
     document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('online', onWake)
+    window.addEventListener('pageshow', onWake)
+    window.addEventListener('focus', onWake)
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('online', onWake)
+      window.removeEventListener('pageshow', onWake)
+      window.removeEventListener('focus', onWake)
       watcher.stop()
     }
-  }, [watcher])
+  }, [watcher, stream])
 
   const historyFailure = useCallback(
     (id: string, error: unknown) => {

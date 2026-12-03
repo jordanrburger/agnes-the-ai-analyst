@@ -1,0 +1,8 @@
+### Fixed
+- **Chat and agent conversations reconnect on their own.** A dropped connection, a
+  server restart, a runner that comes back slowly or a conversation that cannot
+  start while nobody is sending no longer ends in a red "reload the page" banner.
+  The conversation keeps reconnecting quietly in the background and right away
+  when you come back to the tab or your network returns. A message you were
+  sending still comes back to the composer. Only a conversation that is really
+  gone or no longer yours says so.

@@ -81,8 +81,8 @@ export const readOnlyCopy = (kind: string | null | undefined): string =>
   (kind && Object.hasOwn(READ_ONLY_COPY, kind) ? READ_ONLY_COPY[kind] : undefined) ??
   SESSION_READ_ONLY_COPY
 
-export const RECONNECT_FAILED_COPY =
-  'Could not get back to this conversation. Your saved messages are still available — reload the page to reconnect.'
+export const CONVERSATION_GONE_COPY =
+  'This conversation is no longer available to you. Start a new conversation to keep working.'
 
 export const STALE_PROBLEM_COPY =
   'A problem was reported. Your saved messages are still available; try continuing here.'

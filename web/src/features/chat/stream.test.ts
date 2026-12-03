@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
 import { ApiError } from '../../api/errors'
 import type { TurnCancel, TurnStatus } from './api'
-import { QUIESCE_COPY, readOnlyCopy, RECONNECT_FAILED_COPY, START_FAILED_COPY } from './errorCopy'
+import { CONVERSATION_GONE_COPY, QUIESCE_COPY, readOnlyCopy, START_FAILED_COPY } from './errorCopy'
 import { STOP_COPY } from './turnStatus'
 import {
   CLOSE,
   createChatStream,
+  IDLE_RETRY_FIRST_MS,
   QUIESCE_DEADLINE_MS,
   READY_TIMEOUT_MS,
   RESTART_RECONNECT_DEADLINE_MS,
@@ -606,18 +607,18 @@ describe('chat stream: connect and send', () => {
     t.stream.close()
   })
 
-  it('bounds idle runner recovery despite healthy heartbeats and clears it for a real runner ready', async () => {
+  it('reconnects when idle runner recovery outlasts its bound despite healthy heartbeats', async () => {
     const t = await connected()
     t.serve({ type: 'error', kind: 'subprocess_crashed', auto_respawn: true })
     for (let elapsed = 0; elapsed < QUIESCE_DEADLINE_MS; elapsed += 20_000) {
       await vi.advanceTimersByTimeAsync(20_000)
       t.serve({ type: 'pong', turn_in_flight: false })
     }
-    expect(t.phase()).toBe('failed')
-    expect(t.deps.mintTicket).toHaveBeenCalledTimes(1)
-    expect(await t.stream.send('after-expiry', 'Do not admit this')).toBe(false)
-    expect(t.last().sent).not.toContainEqual(expect.objectContaining({ type: 'user_msg' }))
-    t.serve({ type: 'runner_ready' })
+    expect(t.statuses.some((status) => status.phase === 'failed')).toBe(false)
+    expect(t.sockets[0]?.closed).toBe(true)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(t.deps.mintTicket).toHaveBeenCalledTimes(2)
+    t.accept()
     expect(t.phase()).toBe('open')
     t.stream.close()
   })
@@ -792,17 +793,21 @@ describe('chat stream: background reconnect', () => {
     expect(t.deps.onUndelivered).not.toHaveBeenCalled()
   })
 
-  it('stops retrying temporary ticket failures at the recovery deadline', async () => {
+  it('keeps retrying temporary ticket failures quietly past the recovery deadline', async () => {
     const t = await connected()
-    vi.mocked(t.deps.mintTicket).mockRejectedValue(new ApiError('503 Service Unavailable', 503))
+    const mint = vi.mocked(t.deps.mintTicket)
+    const ticket = mint.getMockImplementation()
+    mint.mockRejectedValue(new ApiError('503 Service Unavailable', 503))
     t.drop(1006)
-    await vi.advanceTimersByTimeAsync(15_000)
+    await vi.advanceTimersByTimeAsync(135_000)
+    expect(t.phase()).toBe('idle')
+    const attempts = mint.mock.calls.length
+    if (ticket) mint.mockImplementation(ticket)
+    await vi.advanceTimersByTimeAsync(IDLE_RETRY_FIRST_MS)
+    expect(mint.mock.calls.length).toBeGreaterThan(attempts)
+    t.accept()
+    expect(t.phase()).toBe('open')
     expect(t.statuses.some((status) => status.phase === 'failed')).toBe(false)
-    await vi.advanceTimersByTimeAsync(120_000)
-    expect(t.phase()).toBe('failed')
-    const attempts = vi.mocked(t.deps.mintTicket).mock.calls.length
-    await vi.advanceTimersByTimeAsync(120_000)
-    expect(t.deps.mintTicket).toHaveBeenCalledTimes(attempts)
   })
 
   it.each([401, 403, 404])('does not retry a fatal initial ticket refusal (%i)', async (status) => {
@@ -816,7 +821,7 @@ describe('chat stream: background reconnect', () => {
     expect(t.deps.onOpenFailure).toHaveBeenCalledWith(error)
   })
 
-  it('retries three times with backoff, then says so and gives the submit back', async () => {
+  it('retries three times with backoff, then rests quietly, gives the submit back and wakes on demand', async () => {
     const t = await connected()
     await t.stream.send('m1', 'pending')
     t.drop(CLOSE.ticketRejected)
@@ -828,13 +833,18 @@ describe('chat stream: background reconnect', () => {
       expect(t.sockets.length).toBe(before + 1)
       t.drop(CLOSE.ticketRejected)
     }
-    expect(t.statuses.at(-1)).toEqual({ phase: 'failed', message: RECONNECT_FAILED_COPY })
+    expect(t.statuses.at(-1)).toEqual({ phase: 'idle', message: undefined })
     expect(t.deps.onUndelivered).toHaveBeenCalledWith(
       [{ clientMsgId: 'm1', text: 'pending' }],
       true,
     )
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(IDLE_RETRY_FIRST_MS - 1)
     expect(t.sockets).toHaveLength(4)
+    t.stream.wake()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.sockets).toHaveLength(5)
+    t.accept()
+    expect(t.phase()).toBe('open')
   })
 
   it('keeps recovering through repeated abnormal socket failures within a bounded window', async () => {
@@ -849,10 +859,10 @@ describe('chat stream: background reconnect', () => {
       await vi.advanceTimersByTimeAsync(1_000)
       if (!t.last().closed) t.drop(1006)
     }
-    expect(t.phase()).toBe('failed')
+    expect(t.phase()).toBe('idle')
     const sockets = t.sockets.length
-    await vi.advanceTimersByTimeAsync(120_000)
-    expect(t.sockets).toHaveLength(sockets)
+    await vi.advanceTimersByTimeAsync(IDLE_RETRY_FIRST_MS)
+    expect(t.sockets).toHaveLength(sockets + 1)
   })
 
   it('resets the budget once an answer arrives', async () => {
@@ -901,18 +911,43 @@ describe('chat stream: close codes', () => {
     expect(t.sockets).toHaveLength(2)
   })
 
-  it.each([CLOSE.sessionNotFound, CLOSE.refused])(
-    'does not retry a rejection (%i) and gives the submit back',
-    async (code) => {
-      const t = await connected()
-      await t.stream.send('m1', 'kept')
-      t.drop(code)
-      expect(t.deps.onUndelivered).toHaveBeenCalledWith([{ clientMsgId: 'm1', text: 'kept' }], true)
-      expect(t.statuses.at(-1)).toEqual({ phase: 'failed', message: RECONNECT_FAILED_COPY })
-      await vi.advanceTimersByTimeAsync(60_000)
-      expect(t.sockets).toHaveLength(1)
-    },
-  )
+  it('stops quietly on a companion refusal (4409) and gives the submit back', async () => {
+    const t = await connected()
+    await t.stream.send('m1', 'kept')
+    t.drop(CLOSE.refused)
+    expect(t.deps.onUndelivered).toHaveBeenCalledWith([{ clientMsgId: 'm1', text: 'kept' }], true)
+    expect(t.phase()).toBe('closed')
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(t.sockets).toHaveLength(1)
+  })
+
+  it('lets a fresh ticket decide after 4404: reconnects, or says the conversation is gone', async () => {
+    const t = await connected()
+    t.drop(CLOSE.sessionNotFound)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(t.sockets).toHaveLength(2)
+    t.accept()
+    expect(t.phase()).toBe('open')
+    vi.mocked(t.deps.mintTicket).mockRejectedValue(new ApiError('Not Found', 404))
+    t.drop(CLOSE.sessionNotFound)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(t.statuses.at(-1)).toEqual({ phase: 'failed', message: CONVERSATION_GONE_COPY })
+    const minted = vi.mocked(t.deps.mintTicket).mock.calls.length
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(t.deps.mintTicket).toHaveBeenCalledTimes(minted)
+  })
+
+  it('hands a sign-in refusal during a reconnect to the access handler', async () => {
+    const t = await connected()
+    const error = new ApiError('Unauthorized', 401)
+    vi.mocked(t.deps.mintTicket).mockRejectedValue(error)
+    t.drop(1006)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(t.deps.onRefused).toHaveBeenCalledWith(error)
+    expect(t.phase()).toBe('closed')
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(t.deps.mintTicket).toHaveBeenCalledTimes(2)
+  })
 
   it('keeps the draft and does not reconnect when the server shuts down (4512)', async () => {
     const t = await connected()
@@ -931,9 +966,10 @@ describe('chat stream: close codes', () => {
     ['during a normal reconnect', null],
     ['while recovering from a restart', CLOSE.serviceRestart],
   ])(
-    'stops reconnecting after the bound when the sandbox cannot start %s, even though pongs arrive before ready',
+    'stops reconnecting after the bound when the sandbox cannot start %s while a message waits, even though pongs arrive before ready',
     async (_label, firstClose) => {
       const t = await connected()
+      await t.stream.send('m1', 'waiting')
       if (firstClose !== null) {
         t.drop(firstClose)
         await vi.advanceTimersByTimeAsync(10_000)
@@ -962,9 +998,9 @@ describe('chat stream: close codes', () => {
     },
   )
 
-  it('gives a newly opened conversation its own start-failure budget', async () => {
+  it('rests quietly when an idle conversation cannot start, and gives a newly opened one its own budget', async () => {
     const t = await connected()
-    for (let attempt = 0; attempt < 10 && t.phase() !== 'failed'; attempt += 1) {
+    for (let attempt = 0; attempt < 10 && t.phase() !== 'idle'; attempt += 1) {
       t.drop(CLOSE.sandboxStartFailed, 'sandbox_start_failed')
       await vi.advanceTimersByTimeAsync(10_000)
       const next = t.last()
@@ -972,11 +1008,15 @@ describe('chat stream: close codes', () => {
       next.open = true
       next.handlers.onOpen()
     }
-    expect(t.phase()).toBe('failed')
+    expect(t.phase()).toBe('idle')
+    expect(t.statuses.some((status) => status.phase === 'failed')).toBe(false)
+    const sockets = t.sockets.length
+    await vi.advanceTimersByTimeAsync(IDLE_RETRY_FIRST_MS)
+    expect(t.sockets).toHaveLength(sockets + 1)
     await t.stream.open('c2')
     t.accept(t.last(), { type: 'admission_ready', protocol: 1 })
     t.drop(CLOSE.sandboxStartFailed, 'sandbox_start_failed')
-    expect(t.phase()).not.toBe('failed')
+    expect(t.phase()).toBe('reconnecting')
   })
 
   it('treats a 1012 close as a restart: shows the notice and keeps retrying past three attempts', async () => {

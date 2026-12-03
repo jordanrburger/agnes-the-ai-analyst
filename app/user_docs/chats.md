@@ -368,11 +368,15 @@ answers but the answer you are waiting for has already finished, the page
 reconnects by itself and shows the answer as it stands; you do not need to
 reload. A long step that is still running is left alone.
 
-Temporary network outages and server restarts are retried automatically for a
-bounded period. A question the server has already accepted is not sent again
-during reconnect. A connection problem after an answer finishes does not mark
-that completed answer as failed; its saved content and answer actions remain
-available. If the connection cannot recover, reload the page to reconnect.
+Network outages, server restarts and an agent that is slow to come back are
+retried automatically. After a few quick tries the page keeps trying quietly in
+the background, and right away when you come back to the tab or your network
+returns, so you never need to reload. A message you were sending when the
+connection dropped comes back to the message box. A question the server has
+already accepted is not sent again during reconnect. A connection problem after
+an answer finishes does not mark that completed answer as failed; its saved
+content and answer actions remain available. Only a conversation that was
+removed or is no longer shared with you says so.
 
 If the chat engine recovers automatically between answers, the page shows a
 temporary reconnecting status until the engine is ready. Your completed answer

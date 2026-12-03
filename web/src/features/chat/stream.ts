@@ -3,8 +3,8 @@ import type { ChatAbout } from '../../patterns/askHandoff'
 import { localTimeZone } from '../../patterns/moment'
 import { errorStatus, type TurnCancel, type TurnStatus } from './api'
 import {
+  CONVERSATION_GONE_COPY,
   QUIESCE_COPY,
-  RECONNECT_FAILED_COPY,
   START_FAILED_COPY,
   SEND_FAILURE_COPY,
   isEngineMissing,
@@ -53,6 +53,8 @@ export const STOP_FALLBACK_MS = 5_000
 export const QUIESCE_DEADLINE_MS = 120_000
 const QUIESCE_FIRST_DELAY_MS = 2_000
 const QUIESCE_MAX_DELAY_MS = 10_000
+export const IDLE_RETRY_FIRST_MS = 15_000
+export const IDLE_RETRY_MAX_MS = 300_000
 const ABNORMAL_CLOSE = 1006
 
 export const CLOSE = {
@@ -142,6 +144,7 @@ export interface StreamDeps {
   onTurn: (inFlight: boolean) => void
   onConnected: (inFlight: boolean) => void
   onReadOnly: (message: string) => void
+  isHidden?: () => boolean
   waitForServer?: () => Promise<void>
 }
 
@@ -158,7 +161,7 @@ const AWAITING_IMPORT = 'session_awaiting_import'
 
 export const closeAction = (code: number, reason: string, readOnly: boolean): CloseAction => {
   if (readOnly || isReadOnlyKind(reason)) return 'read_only'
-  if (code === CLOSE.sessionNotFound || code === CLOSE.refused) return 'rejected'
+  if (code === CLOSE.refused) return 'rejected'
   if (code === CLOSE.shuttingDown) return 'shutting_down'
   if (code === CLOSE.sandboxStartFailed) return 'start_failed'
   if (code === CLOSE.tryAgainLater && reason in QUIESCE_COPY) return 'quiesce_retry'
@@ -220,6 +223,9 @@ export const createChatStream = (deps: StreamDeps) => {
   let startFailures = 0
   let gen = 0
   let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let idleTimer: ReturnType<typeof setTimeout> | null = null
+  let idleRound = 0
+  let dormant = false
   let reopening: Promise<boolean> | null = null
   let resolveReopening: ((ok: boolean) => void) | null = null
   let stopTimer: ReturnType<typeof setTimeout> | null = null
@@ -231,7 +237,7 @@ export const createChatStream = (deps: StreamDeps) => {
   } | null = null
   let restart: { startedAt: number; attempt: number; outlasted?: boolean } | null = null
   let outlasting: number | null = null
-  let runnerRecovery: 'waiting' | 'expired' | null = null
+  let runnerRecovery = false
   let runnerRecoveryTimer: ReturnType<typeof setTimeout> | null = null
   let readOnly = false
   // Without a chat engine the server reports the failed hand-over as
@@ -258,11 +264,7 @@ export const createChatStream = (deps: StreamDeps) => {
     if (preparation) return
     deps.onStatus(
       phase === 'open' && runnerRecovery
-        ? {
-            phase: runnerRecovery === 'expired' ? 'failed' : 'reconnecting',
-            message:
-              runnerRecovery === 'expired' ? RECONNECT_FAILED_COPY : QUIESCE_COPY.server_upgrading,
-          }
+        ? { phase: 'reconnecting', message: QUIESCE_COPY.server_upgrading }
         : phase === 'open' && live?.admissionReady && !live.runnerReady
           ? { phase: 'starting', message: 'Getting the agent ready…' }
           : { phase, message },
@@ -277,7 +279,7 @@ export const createChatStream = (deps: StreamDeps) => {
   const clearRunnerRecovery = () => {
     if (runnerRecoveryTimer !== null) clearTimeout(runnerRecoveryTimer)
     runnerRecoveryTimer = null
-    runnerRecovery = null
+    runnerRecovery = false
   }
 
   const startRuntime = (current: Live) => {
@@ -292,7 +294,7 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const recoverRunner = (current: Live) => {
     if (runnerRecovery) return
-    runnerRecovery = 'waiting'
+    runnerRecovery = true
     current.runnerReady = false
     current.ready = new Promise<boolean>((resolve) => {
       current.resolveReady = resolve
@@ -300,15 +302,20 @@ export const createChatStream = (deps: StreamDeps) => {
     status('reconnecting', QUIESCE_COPY.server_upgrading)
     runnerRecoveryTimer = setTimeout(() => {
       runnerRecoveryTimer = null
-      runnerRecovery = 'expired'
-      live?.resolveReady(false)
-      status('failed', RECONNECT_FAILED_COPY)
+      runnerRecovery = false
+      if (live === current) dropSocket(current)
     }, QUIESCE_DEADLINE_MS)
   }
 
   const clearRetry = () => {
     if (retryTimer !== null) clearTimeout(retryTimer)
     retryTimer = null
+  }
+
+  const clearIdle = () => {
+    if (idleTimer !== null) clearTimeout(idleTimer)
+    idleTimer = null
+    dormant = false
   }
 
   const settleReopening = (ok: boolean) => {
@@ -337,12 +344,49 @@ export const createChatStream = (deps: StreamDeps) => {
     stopPoll = null
   }
 
-  const giveUp = (copy: string = RECONNECT_FAILED_COPY) => {
+  const stopTrying = (phase: StreamPhase, copy?: string) => {
     clearRunnerRecovery()
+    clearRetry()
+    clearIdle()
+    quiesce = null
+    restart = null
     settleReopening(false)
-    status('failed', copy)
+    status(phase, copy)
     if (earlyPending.size === 0 && admittedTurns.size === 0) deps.onTurn(false)
     restorePending(true)
+  }
+
+  const giveUp = (copy: string) => stopTrying('failed', copy)
+
+  const refuse = (error: unknown) => {
+    if (errorStatus(error) === 404) {
+      giveUp(CONVERSATION_GONE_COPY)
+      return
+    }
+    stopTrying('closed')
+    deps.onRefused(error)
+  }
+
+  const rest = () => {
+    const id = chatId
+    stopTrying('idle')
+    if (!id || readOnly || revoked) return
+    dormant = true
+    const delay = Math.min(IDLE_RETRY_MAX_MS, IDLE_RETRY_FIRST_MS * 2 ** idleRound)
+    idleRound += 1
+    const at = gen
+    idleTimer = setTimeout(() => {
+      idleTimer = null
+      if (at !== gen || chatId !== id || live || deps.isHidden?.() === true) return
+      void openConnection(id, undefined, false)
+    }, delay)
+  }
+
+  const wake = () => {
+    if (!dormant || !chatId || live || preparation) return
+    clearIdle()
+    idleRound = 0
+    void openConnection(chatId, undefined, false)
   }
 
   const teardown = () => {
@@ -403,7 +447,7 @@ export const createChatStream = (deps: StreamDeps) => {
       )
         return
       restart = null
-      giveUp()
+      rest()
       return
     }
     restart.attempt += 1
@@ -422,7 +466,7 @@ export const createChatStream = (deps: StreamDeps) => {
     }
     if (attempts >= RECONNECT_MAX_ATTEMPTS) {
       if (abnormal) scheduleQuiesce(id, 'server_upgrading')
-      else giveUp()
+      else rest()
       return
     }
     const delay = reconnectDelay(attempts)
@@ -447,7 +491,7 @@ export const createChatStream = (deps: StreamDeps) => {
       )
         return
       quiesce = null
-      giveUp()
+      rest()
       return
     }
     quiesce.attempt += 1
@@ -471,7 +515,7 @@ export const createChatStream = (deps: StreamDeps) => {
         },
         (error: unknown) => {
           if (at !== gen || chatId !== id) return
-          if (isFatalStatus(error)) giveUp()
+          if (isFatalStatus(error)) refuse(error)
           else if (isTemporaryUnavailable(error) && !restart)
             scheduleQuiesce(id, 'server_upgrading')
           else onMintFailure()
@@ -502,7 +546,7 @@ export const createChatStream = (deps: StreamDeps) => {
         markReadOnly(readOnlyCopy(reason))
         return
       case 'rejected':
-        giveUp()
+        stopTrying('closed')
         return
       case 'shutting_down':
         clearRunnerRecovery()
@@ -511,8 +555,9 @@ export const createChatStream = (deps: StreamDeps) => {
         return
       case 'start_failed':
         startFailures += 1
-        if (startFailures > RECONNECT_MAX_ATTEMPTS) giveUp(START_FAILED_COPY)
-        else scheduleReconnect(id)
+        if (startFailures <= RECONNECT_MAX_ATTEMPTS) scheduleReconnect(id)
+        else if (pending.size > 0 || deps.isTurnInFlight()) giveUp(START_FAILED_COPY)
+        else rest()
         return
       case 'quiesce_retry':
         scheduleQuiesce(id, reason)
@@ -631,6 +676,7 @@ export const createChatStream = (deps: StreamDeps) => {
         if (isRuntimeReadyFrame(frame, deps.requiresRuntimeReady?.() === true)) {
           if (frame.type === 'runner_ready' || frame.heartbeat !== true) clearRunnerRecovery()
           attempts = 0
+          idleRound = 0
           quiesce = null
           restart = null
           if (!runnerRecovery) {
@@ -910,6 +956,7 @@ export const createChatStream = (deps: StreamDeps) => {
     gen += 1
     checkingAdmissions = false
     clearRetry()
+    clearIdle()
     settleReopening(false)
     clearStop()
     if (chatId !== id) {
@@ -950,8 +997,13 @@ export const createChatStream = (deps: StreamDeps) => {
         scheduleQuiesce(id, 'server_upgrading')
         return
       }
+      if (!report) {
+        if (isFatalStatus(error)) refuse(error)
+        else rest()
+        return
+      }
       status('closed')
-      if (report) deps.onOpenFailure(error)
+      deps.onOpenFailure(error)
     }
   }
 
@@ -991,7 +1043,6 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const ensureReady = async (): Promise<Live | string | null> => {
     if (!chatId || preparation || readOnly || revoked) return null
-    if (runnerRecovery === 'expired') return RECONNECT_FAILED_COPY
     const id = chatId
     if (!live && !reopening) {
       attempts = 0
@@ -1200,6 +1251,8 @@ export const createChatStream = (deps: StreamDeps) => {
     clearRunnerRecovery()
     gen += 1
     clearRetry()
+    clearIdle()
+    idleRound = 0
     settleReopening(false)
     clearStop()
     clearStopPoll()
@@ -1213,6 +1266,7 @@ export const createChatStream = (deps: StreamDeps) => {
     send,
     stop,
     close,
+    wake,
     noteStops,
     noteAccepted,
     noteTurnStatus,
