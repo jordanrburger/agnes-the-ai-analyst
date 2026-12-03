@@ -13,6 +13,7 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
 ):
     import src.repositories as repos
     from src.db_pg import get_engine
+    from src.search import mentions as mention_count
     from src.search import ontology_map
     from src.semantic.document_validation import SPEC_VERSION
 
@@ -57,12 +58,15 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
 
     client = seeded_app_both["client"]
 
-    def search(token, *mentions):
+    def search(token, *mentions, status=200, **filters):
         response = client.get(
             "/api/collections/search",
             headers={"Authorization": f"Bearer {seeded_app_both[token]}"},
-            params={"q": "outage", "count_mentions": list(mentions)},
+            params={"q": "outage", "count_mentions": list(mentions), **filters},
         )
+        if status != 200:
+            assert response.status_code == status, response.text
+            return None
         assert response.status_code == 200, response.text
         return response.json()["mentions"]
 
@@ -107,12 +111,25 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
     assert admin["counted"] == ["outage", "Incidents"]
     assert [(row["file_id"], row["passages"]) for row in admin["listed"]][0] == (twice, 2)
     assert "outage" in admin["listed"][0]["snippet"]
+    assert search("admin_token", "outage", format="pdf")["documents"] == 0
+    assert search("admin_token", "outage", path_prefix="nowhere")["documents"] == 0
+    search("admin_token", "!!!", status=422)
+    with monkeypatch.context() as patched:
+        patched.setattr(mention_count, "LISTED", 1)
+        capped = search("admin_token", "outage")
+    assert capped["documents"] == 4 and len(capped["listed"]) == 1
+
+    below_top = search("analyst_token", "outage")
+    assert below_top["counted"] == ["outage"] and below_top["documents"] == 1
+    assert [row["file_id"] for row in below_top["listed"]] == [twice]
 
     reader = search("analyst_token", "payments team", "monthly")
     assert reader["documents"] == 2 and {row["file_id"] for row in reader["listed"]} == {twice, once}
     assert search("analyst_token", "nobody")["documents"] == 0
 
     add(open_id, "unread.txt")
+    add(closed_id, "unread-closed.txt")
+    add(tiered_id, "unread-tiered.txt")
     partial = search("analyst_token", "payments")
     assert (partial["status"], partial["reason"], partial["unread_files"], partial["documents"]) == (
         "incomplete",
@@ -126,8 +143,7 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
     monkeypatch.setattr(corpus_mentions_pg, "TIMEOUT_MS", 20)
     with get_engine().connect() as blocker:
         blocker.execute(sa.text("LOCK TABLE corpus_chunks IN ACCESS EXCLUSIVE MODE"))
-        from src.search.mentions import count_mentions
         from tests.helpers.read_scope import collection_scope
 
-        late = count_mentions(collection_scope([open_id]), ["payments"])
+        late = mention_count.count_mentions(collection_scope([open_id]), ["payments"])
     assert late["status"] == "incomplete" and late["reason"] == "time_limit" and "documents" not in late

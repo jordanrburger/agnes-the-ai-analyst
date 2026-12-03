@@ -98,7 +98,19 @@ _HIT = {
     **{field: PLANTED for field in ("text", "snippet", "title", "section", "filename", "content", "description")},
 }
 
-_SEARCH = {"query": "q", "results": [_HIT], "retrieval": "hybrid", "retrieval_mode": "lexical", "source": "server"}
+_SEARCH = {
+    "query": "q",
+    "results": [_HIT],
+    "retrieval": "hybrid",
+    "retrieval_mode": "lexical",
+    "source": "server",
+    "mentions": {
+        "status": "complete",
+        "documents": 1,
+        "counted": ["q"],
+        "listed": [{"file_id": "cf_1", "filename": PLANTED, "snippet": PLANTED}],
+    },
+}
 
 _READ = {
     "kind": "text",

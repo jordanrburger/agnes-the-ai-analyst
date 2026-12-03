@@ -1242,6 +1242,9 @@ def test_search_hit_carries_bounded_read_after_compaction(tool, budget):
         "arguments": {"collection_id": first["corpus_id"], "file_id": first["file_id"], "chunk_id": first["chunk_id"]},
     }
     assert second["read"]["arguments"] == {"collection_id": second["corpus_id"], "file_id": second["file_id"]}
+    counted = [{"file_id": f"cf_{i}", "snippet": "word " * 40} for i in range(50)]
+    mentions = protected_search({"results": [], "mentions": {"listed": counted}}, tool, budget=budget)["mentions"]
+    assert (0 < len(mentions["listed"]) < 50 and "listed_note" in mentions) if budget else len(mentions["listed"]) == 50
     if tool == "knowledge_search":
         assert "read" not in third
         only_table = protected_search({"results": [payload["results"][2]]}, tool)
