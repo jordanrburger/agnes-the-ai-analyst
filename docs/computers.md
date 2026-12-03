@@ -72,7 +72,13 @@ The Incus state stays in `/var/lib/incus` on the boot disk. Never move it under 
 3. Run the check above. Go on only if it prints more than 0.
 4. Turn the switch on.
 
-If the old script already made a pool on the boot disk, the homes on the Computers disk are still there. Make sure the VM's release has this change, then read the notes above the steps in Move the pool to a dedicated disk, take `computers` out of `COMPOSE_PROFILES`, and do steps 2 to 4 for **every** home in the boot-disk pool (pause, stop, export, verify) and keep the exports off the host. Nothing may start until the VM is replaced. Then replace the VM: the new one brings the older computers back from the disk, and the boot-disk pool goes with the old VM. What was saved meanwhile in a home is only in the exports. Files outside the homes are lost, unless you also export each stopped machine (`incus export <name> <file>`) and check that file.
+If the old script already made a pool on the boot disk, the homes on the Computers disk are still there. Files people saved meanwhile are only on the boot disk, which goes with the VM. Their shared folder (`<data>/users/<email>`) is safe on the data disk.
+
+1. Read the notes above the steps in Move the pool to a dedicated disk. Do its step 2 (pause, wait, stop everything).
+2. Then take `computers` out of `COMPOSE_PROFILES`, and make sure no TLS rotation is running. Nothing may start until step 5.
+3. Do steps 3 and 4 there for **every** home, with the exports off the host.
+4. Export every stopped machine too (`incus export <name> <file>`), also off the host, and check that each file can be read. It holds what was saved outside the home.
+5. Make sure the VM's release has this change. Only then replace the VM. The new one brings the older computers back from the disk.
 
 While there is no pool `agnes` and `/dev/disk/by-id/google-agnes-computers` is attached, the script looks at what is on the disk:
 
