@@ -70,6 +70,9 @@ class FakeLive:
         self.viewer_results: dict | None = None
         self.direct_runs: list[dict] = []
         self.direct_charges = 0
+        self.charged: list[tuple[int, int]] = []
+        self.planned: list | None = None
+        self.item_refusal: Exception | None = None
         self.session_refusal: Exception | None = None
 
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
@@ -110,26 +113,36 @@ class FakeLive:
         if self.session_refusal is not None:
             raise self.session_refusal
 
-    def direct_queries(self, artifact: dict, names):
+    def direct_items(self, artifact: dict, viewer, raw):
         from types import SimpleNamespace
 
         from src.artifacts.live_data import LiveDataService
 
+        if self.item_refusal is not None:
+            raise self.item_refusal
+        if self.planned is not None:
+            return self.planned
         published = SimpleNamespace(queries=[SimpleNamespace(name=name) for name in self.snapshots])
-        return LiveDataService.direct_queries(SimpleNamespace(manifest=lambda _: published), artifact, names)
+        return LiveDataService.direct_items(SimpleNamespace(manifest=lambda _: published), artifact, viewer, raw)
 
-    def charge_direct_open(self, artifact: dict, viewer: dict) -> None:
+    def charge_direct_open(self, artifact: dict, viewer: dict, *, opens: int = 1, variants: int = 0) -> None:
         self.direct_charges += 1
+        self.charged.append((opens, variants))
 
     @staticmethod
     def viewer_query_workers() -> int:
         return 4
 
-    def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, **kwargs) -> None:
+    def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, outcomes=None, **kwargs):
         self.direct_runs.append(viewer)
-        for query in queries:
+        for position, query in enumerate(queries):
             room.acquire()
-            line = {"name": query.name, "generation": generation, "columns": ["n"], "rows": [[7]], "row_count": 1}
+            line = {"name": query.query.name, "generation": generation, "columns": ["n"], "rows": [[7]], "row_count": 1}
+            if query.refusal is not None:
+                error = {"code": query.refusal.code, "status": query.refusal.status}
+                line = {"name": query.query.name, "generation": generation, "item": query.item, "error": error}
+            elif outcomes is not None:
+                outcomes[position] = "ready"
             emit(json.dumps(line).encode() + b"\n")
 
     def enqueue_refresh(self, artifact_id: str, actor_user_id: str | None) -> str:
@@ -1431,6 +1444,116 @@ def test_w6_a_body_that_is_not_json_is_refused(data_client, reader_state, live, 
         content=json.dumps({"queries": ["revenue"], "generation": 1}),
     )
     assert response.status_code == 415 and live.direct_runs == []
+
+
+@pytest.mark.parametrize(
+    ("status", "code"), [(403, "filter_not_allowed"), (409, "metric_lapsed"), (422, "parameter_out_of_range")]
+)
+def test_a_refused_variant_answers_its_own_error_line_and_charges_only_the_open(
+    data_client, reader_state, live, direct_on, status, code
+):
+    from types import SimpleNamespace
+
+    from src.artifacts.live_data import DirectItem
+
+    _viewer(reader_state, live)
+    revenue = SimpleNamespace(name="revenue")
+    live.planned = [
+        DirectItem(query=revenue),
+        DirectItem(query=revenue, item=1, refusal=ArtifactError(code, status, "no")),
+    ]
+    body = {"queries": ["revenue", {"name": "revenue", "filters": {"country": ["CZ"]}}], "generation": 2}
+    response = _query(data_client, _token(reader_state["artifact"]), body)
+    assert response.status_code == 200, response.text
+    lines = _ndjson(response)
+    assert {"name": "revenue", "generation": 2, "item": 1, "error": {"code": code, "status": status}} in lines
+    assert live.charged == [(1, 0)]
+
+
+def test_a_request_of_only_refused_variants_charges_nothing(data_client, reader_state, live, direct_on):
+    from types import SimpleNamespace
+
+    from src.artifacts.live_data import DirectItem
+
+    _viewer(reader_state, live)
+    refused = DirectItem(
+        query=SimpleNamespace(name="revenue"), item=0, refusal=ArtifactError("filter_not_allowed", 403, "no")
+    )
+    live.planned = [refused]
+    body = {"queries": [{"name": "revenue", "filters": {"country": ["CZ"]}}], "generation": 2}
+    assert _query(data_client, _token(reader_state["artifact"]), body).status_code == 200
+    assert live.charged == [(0, 0)]
+
+
+def test_with_the_switch_off_a_variant_request_is_unavailable_and_plans_nothing(data_client, reader_state, live):
+    _viewer(reader_state, live)
+    live.item_refusal = AssertionError("planned with the switch off")
+    body = {"queries": [{"name": "revenue", "params": {"from": "2026-01-01"}}], "generation": 2}
+    response = _query(data_client, _token(reader_state["artifact"]), body)
+    assert response.status_code == 404 and response.json()["error"] == "direct_unavailable"
+    assert (live.direct_runs, live.direct_charges) == ([], 0)
+
+
+def test_a_mixed_direct_request_charges_each_variant_and_records_each_filtered_run_without_values(
+    data_client, reader_state, live, direct_on
+):
+    from types import SimpleNamespace
+
+    from src.artifacts.live_data import DirectItem
+    from src.repositories import audit_repo
+    from tests._wait import wait_until
+
+    _viewer(reader_state, live)
+    revenue = SimpleNamespace(name="revenue")
+    plan = SimpleNamespace(query=revenue, filter_keys=("country",), used_range=True, param_names=())
+    live.planned = [DirectItem(query=revenue), DirectItem(query=revenue, item=1, plan=plan)]
+    correlation = "direct-variant-audit"
+    body = {
+        "queries": ["revenue", {"name": "revenue", "filters": {"country": ["Secret Co"]}, "time_range": None}],
+        "generation": 2,
+    }
+    response = _query(data_client, _token(reader_state["artifact"]), body, **{"X-Request-ID": correlation})
+    assert response.status_code == 200, response.text
+    assert [line.get("name") for line in _ndjson(response)] == ["revenue", "revenue", None]
+    assert live.charged == [(1, 1)]
+
+    def rows() -> list[dict]:
+        found, _ = audit_repo().query(action="artifact.data.filtered_run", correlation_id=correlation, limit=5)
+        return found
+
+    wait_until(lambda: len(rows()) == 1, timeout=10)
+    params = rows()[0]["params"]
+    params = json.loads(params) if isinstance(params, str) else params
+    assert params == {
+        "query": "revenue",
+        "filter_keys": ["country"],
+        "time_range": True,
+        "param_names": [],
+        "status": "ready",
+        "surface": "reader_host",
+        "mode": "direct",
+    }
+    assert "Secret Co" not in json.dumps(rows()[0], default=str)
+
+
+def test_a_request_of_only_variants_charges_no_open(data_client, reader_state, live, direct_on):
+    from types import SimpleNamespace
+
+    from src.artifacts.live_data import DirectItem
+
+    _viewer(reader_state, live)
+    revenue = SimpleNamespace(name="revenue")
+    plan = SimpleNamespace(query=revenue, filter_keys=(), used_range=False, param_names=("from",))
+    live.planned = [DirectItem(query=revenue, item=0, plan=plan), DirectItem(query=revenue, item=1, plan=plan)]
+    body = {
+        "queries": [
+            {"name": "revenue", "params": {"from": "2026-01-01"}},
+            {"name": "revenue", "params": {"from": "x"}},
+        ],
+        "generation": 2,
+    }
+    assert _query(data_client, _token(reader_state["artifact"]), body).status_code == 200
+    assert live.charged == [(0, 2)]
 
 
 @pytest.mark.parametrize("case", ["expired", "share_moved", "trashed", "no_token", "public_snapshot_reader"])

@@ -96,6 +96,22 @@
   var directOff = false;
   var directSkip = Object.create(null);
   var directResults = Object.create(null);
+  var DIRECT_EXTRA_ITEMS = 8;
+  var DIRECT_MEMORY_ENTRIES = 64;
+  var DIRECT_MEMORY_BYTES = 2097152;
+  var DAY_MS = 86400000;
+  var DIRECT_BUSY_RETRY_MS = 1500;
+  var DIRECT_BODY_BYTES = 60000;
+  var DIRECT_IN_FLIGHT = 2;
+  var directInFlight = 0;
+  var directWaiters = [];
+  var directMemory = new Map();
+  var directMemoryBytes = 0;
+  var directPending = Object.create(null);
+  var directClaims = Object.create(null);
+  var directRefusals = Object.create(null);
+  var directQueue = [];
+  var directFlushTimer = null;
 
   /* The statuses `/data/token` answers when it has DECIDED: 403
      invalid_data_token / sign_in_required / password_required /
@@ -193,6 +209,7 @@
     disclosureEpoch += 1;
     preparedShown = null;
     directResults = Object.create(null);
+    directForget();
     resetCache();
     fetchedAt = {};
     if (pass) { pass.delivered = Object.create(null); }
@@ -642,6 +659,23 @@
     return failed;
   }
 
+  function legacyRun(name, options) {
+    var payload = {};
+    if (options && options.filters) { payload.filters = options.filters; }
+    if (options && options.time_range) { payload.time_range = options.time_range; }
+    if (options && options.params) { payload.params = options.params; }
+    var epoch = disclosureEpoch;
+    return call("/" + encodeURIComponent(name) + "/runs", { method: "POST", body: payload }).then(function (body) {
+      if (body.status === "ready") { return runResult(body); }
+      if (body.status === "failed") { throw runFailure(body); }
+      return followRun(name, body.run_key, body.max_wait_s, epoch);
+    }).then(function (result) {
+      var late = refusedSince(epoch);
+      if (late) { throw late; }
+      return copyBody(result);
+    });
+  }
+
   function followRun(name, runKey, maxWaitS, epoch) {
     var key = name + "\u0000" + runKey + "\u0000" + epoch;
     if (!following[key]) {
@@ -800,7 +834,9 @@
       slot.resolve(null);
       return;
     }
-    directKeep(stream, name, line.error && typeof line.error.code === "string" ? { error: line.error } : { body: directBody(line) });
+    var failed = line.error && typeof line.error.code === "string";
+    if (failed) { directRefuseQuery(name, line.error); }
+    directKeep(stream, name, failed ? { error: line.error } : { body: directBody(line) });
     if (stream === direct) { announce("progress", [name]); }
   }
 
@@ -867,13 +903,44 @@
     return stream;
   }
 
+  function directSlot(stream) {
+    if (directInFlight < DIRECT_IN_FLIGHT && !directWaiters.length) {
+      directInFlight += 1;
+      return Promise.resolve(true);
+    }
+    return new Promise(function (resolve) { directWaiters.push({ stream: stream, resolve: resolve }); });
+  }
+
   function refreshDirect() {
     var stream = directStart();
     var started = Date.now();
-    var run = call("/query", { method: "POST", body: { queries: stream.names, generation: stream.generation }, stream: true })
+    var slotted = false;
+    var run = directSlot(stream).then(function (granted) {
+      if (!granted) {
+        directRelease(stream);
+        return { status: "superseded", error: null, refreshed: false, generation: stream.generation };
+      }
+      slotted = true;
+      started = Date.now();
+      return refreshDirectSend(stream, started);
+    });
+    refreshing = run;
+    var settle = function () {
+      if (refreshing === run) { refreshing = null; }
+      if (slotted) { directFinished(); }
+      refreshState();
+    };
+    run.then(settle, settle);
+    refreshState();
+    return run;
+  }
+
+  function refreshDirectSend(stream, started) {
+    return call("/query", { method: "POST", body: { queries: stream.names, generation: stream.generation }, stream: true })
       .then(function (response) { return directRead(stream, response); })
       .then(function () {
         lastRefreshMs = Date.now() - started;
+        if (stream === direct && !stream.failed) { directForget(); }
         if (stream === direct && directSkipped()) {
           refreshing = null;
           return Agnes.refresh();
@@ -893,18 +960,442 @@
           directRelease(stream);
           return legacy;
         }
-        if (stream === direct) { directResults = Object.create(null); }
+        if (stream === direct) {
+          directResults = Object.create(null);
+          directForget();
+        }
         directFailRest(stream, { code: error.code || "refresh_failed", status: error.status || 500, message: error.message }, true);
         throw error;
       });
-    refreshing = run;
-    var settle = function () {
-      if (refreshing === run) { refreshing = null; }
-      refreshState();
+  }
+
+  function directCanonical(value) {
+    if (Array.isArray(value)) { return "[" + value.map(directCanonical).join(",") + "]"; }
+    if (value && typeof value === "object") {
+      return "{" + Object.keys(value).sort().map(function (key) {
+        return JSON.stringify(key) + ":" + directCanonical(value[key]);
+      }).join(",") + "}";
+    }
+    return JSON.stringify(value === undefined ? null : value);
+  }
+
+  function directCodePoints(text) {
+    var points = [];
+    for (var i = 0; i < text.length; i++) {
+      var point = text.codePointAt(i);
+      points.push(point);
+      if (point > 0xffff) { i += 1; }
+    }
+    return points;
+  }
+
+  function directOrder(a, b) {
+    var left = a && typeof a === "object" && typeof a.date === "string" ? a.date : a;
+    var right = b && typeof b === "object" && typeof b.date === "string" ? b.date : b;
+    if (typeof left !== typeof right) { return typeof left < typeof right ? -1 : 1; }
+    if (typeof left === "string") {
+      var x = directCodePoints(left);
+      var y = directCodePoints(right);
+      for (var i = 0; i < Math.min(x.length, y.length); i++) {
+        if (x[i] !== y[i]) { return x[i] - y[i]; }
+      }
+      return x.length - y.length;
+    }
+    if (left === right) { return 0; }
+    return left < right ? -1 : 1;
+  }
+
+  function directSorted(values) {
+    if (!values.every(function (value) { return value === null || typeof value !== "object" || !Array.isArray(value); })) {
+      return values;
+    }
+    return values.slice().sort(directOrder);
+  }
+
+  function directNormal(field, value) {
+    if (field === "time_range" || !value || typeof value !== "object" || Array.isArray(value)) { return value; }
+    var out = {};
+    Object.keys(value).sort().forEach(function (key) {
+      var member = value[key];
+      if (field === "filters") {
+        out[key] = directSorted(Array.isArray(member) ? member : [member]);
+      } else {
+        out[key] = Array.isArray(member) ? directSorted(member) : member;
+      }
+    });
+    return out;
+  }
+
+  function directToday() { return Math.floor(Date.now() / DAY_MS); }
+
+  function directVariant(name, options) {
+    var opts = options || {};
+    var asked = { name: name };
+    var given = false;
+    ["params", "filters", "time_range"].forEach(function (field) {
+      var value = opts[field];
+      if (value === undefined || value === null) { return; }
+      if (typeof value === "object" && !Array.isArray(value) && !Object.keys(value).length) { return; }
+      asked[field] = directNormal(field, JSON.parse(JSON.stringify(value)));
+      given = true;
+    });
+    if (!given) { return null; }
+    var day = directToday();
+    return { body: asked, day: day, key: name + "\u0000" + directCanonical(asked) + "\u0000" + day };
+  }
+
+  function directRemembered(key) {
+    var kept = directMemory.get(key);
+    if (!kept) { return null; }
+    directMemory.delete(key);
+    var stale = Date.now() - kept.at >= minInterval() * 1000;
+    if (stale || kept.epoch !== disclosureEpoch || kept.day !== directToday()) {
+      directMemoryBytes -= kept.bytes;
+      return null;
+    }
+    directMemory.set(key, kept);
+    return kept;
+  }
+
+  function directRemember(key, result, bytes, epoch, day) {
+    var old = directMemory.get(key);
+    if (old) {
+      directMemory.delete(key);
+      directMemoryBytes -= old.bytes;
+    }
+    if (epoch !== disclosureEpoch || day !== directToday() || bytes > DIRECT_MEMORY_BYTES) { return; }
+    directMemory.set(key, { result: result, bytes: bytes, epoch: epoch, day: day, at: Date.now() });
+    directMemoryBytes += bytes;
+    while (directMemory.size > DIRECT_MEMORY_ENTRIES || directMemoryBytes > DIRECT_MEMORY_BYTES) {
+      var oldest = directMemory.keys().next().value;
+      directMemoryBytes -= directMemory.get(oldest).bytes;
+      directMemory.delete(oldest);
+    }
+  }
+
+  function directForget() {
+    directMemory = new Map();
+    directMemoryBytes = 0;
+  }
+
+  function directForgetKey(key) {
+    var kept = directMemory.get(key);
+    if (!kept) { return; }
+    directMemoryBytes -= kept.bytes;
+    directMemory.delete(key);
+  }
+
+  function directForgetQuery(name) {
+    var prefix = name + "\u0000";
+    Array.from(directMemory.keys()).forEach(function (key) {
+      if (key.indexOf(prefix) !== 0) { return; }
+      directMemoryBytes -= directMemory.get(key).bytes;
+      directMemory.delete(key);
+    });
+  }
+
+  function directRefuseQuery(name, failure) {
+    if (!directRefused(failure) || directOwnValues(failure)) { return; }
+    directForgetQuery(name);
+    if (failure.code === "filter_not_allowed") { return; }
+    var last = directRefusals[name];
+    directRefusals[name] = { count: (last ? last.count : 0) + 1, failure: failure };
+  }
+
+  function directRefusalCount(name) {
+    var last = directRefusals[name];
+    return last ? last.count : 0;
+  }
+
+  var OWN_VALUE_REFUSALS = {
+    invalid_filters: true, invalid_time_range: true, time_range_outside_entry: true, no_filters: true,
+    params_not_allowed: true, filters_not_allowed: true, invalid_parameter_value: true,
+    parameter_out_of_range: true, parameter_not_allowed: true, missing_parameter: true, unexpected_parameter: true
+  };
+  var OWN_RESULT_LIMITS = { row_cap_exceeded: true, result_too_large: true };
+
+  function directRefused(failure) {
+    var status = Number(failure && failure.status);
+    return !!failure && failure.code !== "direct_unsupported" && status > 0 && status < 500;
+  }
+
+  function directOwnValues(failure) {
+    return OWN_RESULT_LIMITS[failure.code] === true ||
+      (Number(failure.status) === 422 && OWN_VALUE_REFUSALS[failure.code] === true);
+  }
+
+  function directUnclaim(name, scope) {
+    var claim = scope + "\u0000" + name;
+    var prior = directClaims[claim];
+    delete directClaims[claim];
+    if (prior) { directDrop(prior, scope); }
+  }
+
+  function directRunResult(line) {
+    return {
+      rows: Array.isArray(line.rows) ? line.rows : [],
+      columns: Array.isArray(line.columns) ? line.columns : [],
+      verification: null,
+      checked: false,
+      result_id: null,
+      filters_echo: line.filters || null,
+      truncated: !!line.truncated,
+      refreshed_at: line.refreshed_at || null,
+      run_key: null
     };
-    run.then(settle, settle);
-    refreshState();
-    return run;
+  }
+
+  function directRunError(failure) {
+    var status = Number(failure.status) || 500;
+    var error = helperError(status < 500 ? failure.code : "run_failed", failure.message || failure.code);
+    error.status = status;
+    error.detail = { error: failure.code, message: failure.message || failure.code, status: error.status };
+    return error;
+  }
+
+  function directSettle(pending, value, error) {
+    if (pending.done) { return; }
+    pending.done = true;
+    if (directPending[pending.key] === pending) { delete directPending[pending.key]; }
+    if (pending.request) { pending.request.live -= 1; }
+    if (error) { pending.reject(error); } else { pending.resolve(value); }
+  }
+
+  function directInterest(pending, scope) {
+    if (scope === null) { pending.anyone = true; } else { pending.scopes[scope] = true; }
+  }
+
+  function directAbort(request) {
+    request.aborted = true;
+    if (request.reader) { request.reader.cancel().catch(function () {}); }
+  }
+
+  function directDrop(key, scope) {
+    var pending = directPending[key];
+    if (!pending) { return; }
+    delete pending.scopes[scope];
+    if (pending.anyone || Object.keys(pending.scopes).length) { return; }
+    var request = pending.request;
+    directSettle(pending, null, helperError("superseded", "a newer selection replaced this one"));
+    if (!request) {
+      var at = directQueue.indexOf(pending);
+      if (at >= 0) { directQueue.splice(at, 1); }
+      return;
+    }
+    if (request.live <= 0) { directAbort(request); }
+  }
+
+  function directLegacy(pending) {
+    pending.request = null;
+    legacyRun(pending.name, pending.body).then(function (result) {
+      directSettle(pending, result);
+    }, function (error) {
+      directSettle(pending, null, error);
+    });
+  }
+
+  function directRun(name, options) {
+    if (!directWanted() || directSkip[name]) { return null; }
+    var scope = options && typeof options.scope === "string" ? options.scope : null;
+    var variant = directVariant(name, options);
+    if (!variant) {
+      if (scope !== null) { directUnclaim(name, scope); }
+      return null;
+    }
+    var claim = scope === null ? null : scope + "\u0000" + name;
+    var prior = claim === null ? null : directClaims[claim];
+    if (claim !== null) { directClaims[claim] = variant.key; }
+    var pending = directPending[variant.key];
+    if (pending) { directInterest(pending, scope); }
+    if (prior && prior !== variant.key) { directDrop(prior, scope); }
+    var kept = directRemembered(variant.key);
+    if (kept) { return Promise.resolve(copyBody(kept.result)); }
+    if (!pending) {
+      pending = {
+        key: variant.key, name: name, body: variant.body, day: variant.day, scopes: Object.create(null),
+        anyone: false, request: null, done: false
+      };
+      pending.promise = new Promise(function (resolve, reject) {
+        pending.resolve = resolve;
+        pending.reject = reject;
+      });
+      directPending[variant.key] = pending;
+      directInterest(pending, scope);
+      directQueue.push(pending);
+      if (!directFlushTimer) { directFlushTimer = window.setTimeout(directFlush, 0); }
+    }
+    return pending.promise;
+  }
+
+  function directFinished() {
+    directInFlight -= 1;
+    while (directWaiters.length && directInFlight < DIRECT_IN_FLIGHT) {
+      var waiter = directWaiters.shift();
+      if (waiter.stream !== direct) {
+        waiter.resolve(false);
+        continue;
+      }
+      directInFlight += 1;
+      waiter.resolve(true);
+    }
+    if (directQueue.length && !directFlushTimer) { directFlushTimer = window.setTimeout(directFlush, 0); }
+  }
+
+  function directFlush() {
+    directFlushTimer = null;
+    if ((directInFlight >= DIRECT_IN_FLIGHT || directWaiters.length) && directWanted()) { return; }
+    var most = Math.max(1, ((manifest && manifest.queries) || []).length + DIRECT_EXTRA_ITEMS);
+    var size = 0;
+    var take = 0;
+    while (take < directQueue.length && take < most) {
+      var bytes = draftBytes(JSON.stringify(directQueue[take].body)) + 1;
+      if (take > 0 && size + bytes > DIRECT_BODY_BYTES) { break; }
+      size += bytes;
+      take += 1;
+    }
+    var batch = directQueue.splice(0, take);
+    if (directQueue.length) { directFlushTimer = window.setTimeout(directFlush, 0); }
+    if (!batch.length) { return; }
+    if (!directWanted()) {
+      batch.forEach(directLegacy);
+      return;
+    }
+    directGeneration += 1;
+    var request = {
+      generation: directGeneration, epoch: disclosureEpoch, items: batch, live: batch.length,
+      reader: null, aborted: false, received: false
+    };
+    batch.forEach(function (pending) {
+      pending.request = request;
+      pending.refusals = directRefusalCount(pending.name);
+    });
+    var queries = batch.map(function (pending) { return pending.body; });
+    directInFlight += 1;
+    call("/query", { method: "POST", body: { queries: queries, generation: request.generation }, stream: true })
+      .then(function (response) { return directRunsRead(request, response); })
+      .then(null, function (error) { directRunsFailed(request, error); })
+      .then(directFinished, directFinished);
+  }
+
+  function directRunsOpen(request) {
+    return request.items.filter(function (pending) { return pending.request === request && !pending.done; });
+  }
+
+  function directRunsEnd(request, failure) {
+    directRunsOpen(request).forEach(function (pending) { directSettle(pending, null, failure); });
+  }
+
+  function directRetry(pendings) {
+    pendings.forEach(function (pending) {
+      pending.retried = true;
+      pending.request = null;
+    });
+    window.setTimeout(function () {
+      var waiting = pendings.filter(function (pending) { return !pending.done; });
+      if (!waiting.length) { return; }
+      directQueue = waiting.concat(directQueue);
+      if (!directFlushTimer) { directFlushTimer = window.setTimeout(directFlush, 0); }
+    }, DIRECT_BUSY_RETRY_MS);
+  }
+
+  function directRunsFailed(request, error) {
+    if (request.aborted) { return; }
+    var open = directRunsOpen(request);
+    if (error && error.status === 429 && error.code === "direct_open_busy") {
+      var again = open.filter(function (pending) { return !pending.retried; });
+      open.forEach(function (pending) { if (pending.retried) { directSettle(pending, null, error); } });
+      if (again.length) { directRetry(again); }
+      return;
+    }
+    if (directFallback(error)) {
+      if (error.status === 404 && error.code === "direct_unavailable") { directOff = true; }
+      open.forEach(directLegacy);
+      return;
+    }
+    directForget();
+    open.forEach(function (pending) { directSettle(pending, null, error); });
+  }
+
+  function directRunLine(request, text) {
+    var line = JSON.parse(text);
+    if (!line || typeof line !== "object" || line.generation !== request.generation) { return; }
+    if (line.done === true) { return; }
+    var positions = Array.isArray(line.items) ? line.items : [line.item];
+    var failed = !!(line.error && typeof line.error.code === "string");
+    if (failed && directRefused(line.error)) {
+      var named = positions.some(function (position) {
+        var asked = typeof position === "number" ? request.items[position] : null;
+        return !!asked && asked.request === request && asked.name === line.name;
+      });
+      if (named) { directRefuseQuery(line.name, line.error); }
+    }
+    var result = failed ? null : directRunResult(line);
+    var bytes = failed ? 0 : draftBytes(text);
+    positions.forEach(function (position) {
+      var pending = typeof position === "number" ? request.items[position] : null;
+      if (!pending || pending.request !== request || pending.done || pending.name !== line.name) { return; }
+      if (failed) {
+        if (line.error.code === "direct_unsupported") {
+          directSkip[pending.name] = true;
+          request.live -= 1;
+          directLegacy(pending);
+          return;
+        }
+        directForgetKey(pending.key);
+        directSettle(pending, null, directRunError(line.error));
+        return;
+      }
+      if (directRefusalCount(pending.name) !== pending.refusals) {
+        directSettle(pending, null, directRunError(directRefusals[pending.name].failure));
+        return;
+      }
+      directRemember(pending.key, result, bytes, request.epoch, pending.day);
+      directSettle(pending, copyBody(result));
+    });
+  }
+
+  function directRunsRead(request, response) {
+    var reader = response && response.body && typeof response.body.getReader === "function" ? response.body.getReader() : null;
+    var broken = directError({ code: "live_data_stream_broken", status: 502, message: "the numbers stopped arriving; try the selection again" });
+    if (!reader || typeof TextDecoder !== "function") {
+      directRunsEnd(request, broken);
+      return null;
+    }
+    request.reader = reader;
+    if (request.aborted) {
+      reader.cancel().catch(function () {});
+      return null;
+    }
+    var decoder = new TextDecoder();
+    var buffered = "";
+    function pump() {
+      return reader.read().then(function (chunk) {
+        if (chunk.value && chunk.value.length) { request.received = true; }
+        if (request.aborted) { return null; }
+        var gone = refusedSince(request.epoch);
+        if (gone) {
+          reader.cancel().catch(function () {});
+          directRunsEnd(request, gone);
+          return null;
+        }
+        buffered += chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
+        var at = buffered.indexOf("\n");
+        while (at >= 0) {
+          var text = buffered.slice(0, at);
+          buffered = buffered.slice(at + 1);
+          if (text.trim()) { directRunLine(request, text); }
+          at = buffered.indexOf("\n");
+        }
+        if (!chunk.done) { return pump(); }
+        if (buffered.trim()) { directRunLine(request, buffered); }
+        directRunsEnd(request, broken);
+        return null;
+      });
+    }
+    return pump().then(null, function (error) {
+      if (!request.received) { throw error; }
+      directRunsEnd(request, broken);
+    });
   }
 
   function directReadOnce(name) {
@@ -1771,21 +2262,17 @@
     },
 
     run: function (name, options) {
-      var payload = {};
-      if (options && options.filters) { payload.filters = options.filters; }
-      if (options && options.time_range) { payload.time_range = options.time_range; }
-      if (options && options.params) { payload.params = options.params; }
       var epoch = disclosureEpoch;
-      return call("/" + encodeURIComponent(name) + "/runs", { method: "POST", body: payload }).then(function (body) {
-        if (body.status === "ready") { return runResult(body); }
-        if (body.status === "failed") { throw runFailure(body); }
-        return followRun(name, body.run_key, body.max_wait_s, epoch);
-      }).then(function (result) {
+      var viaDirect = directRun(name, options);
+      if (!viaDirect) { return legacyRun(name, options); }
+      return viaDirect.then(function (result) {
         var late = refusedSince(epoch);
         if (late) { throw late; }
         return copyBody(result);
       });
     },
+
+    runsDirect: function (name) { return directWanted() && !directSkip[name]; },
 
     verification: function (name) {
       dropExpiredPrepared();
@@ -2061,7 +2548,10 @@
 
   var readQuery = Agnes.data;
   var runQuery = Agnes.run;
-  Agnes.data = function (name, mark) { return track(name, "data", readQuery(name), mark); };
+  Agnes.data = function (name, mark, scope) {
+    if (typeof scope === "string" && directWanted()) { directUnclaim(name, scope); }
+    return track(name, "data", readQuery(name), mark);
+  };
   Agnes.run = function (name, options, mark) { return track(name, runVariant(options), runQuery(name, options), mark); };
 
   if (window.Agnes && window.Agnes.composed === true && typeof window.Agnes.data !== "function") {
