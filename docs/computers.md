@@ -51,7 +51,7 @@ An admin turns computers on under Admin → Instance settings → **Computers**,
 
 1. installs Incus from the Incus project's LTS 6.0 packages (Zabbly) when it is missing, after checking the signing key's fingerprint;
 2. creates whichever of the pool `agnes`, the bridge `incusbr0` and the default profile's `root` and `eth0` devices is missing. With the dedicated disk attached the pool goes there or is recovered from it (The dedicated disk, below), never onto the boot disk; without one it is a 24 GiB file on the boot disk. A pool that already exists stays where it is. While the boot disk has no room for the pool it logs that and stops before the sidecar, so chats keep falling back to the docker sandbox (Boot disk in Host requirements);
-3. keeps the egress-only `DOCKER-USER` rules from Host requirements as the unit `agnes-incus-forward`, with the metadata server's address rejected first on every run; at boot the unit runs before Incus, so a machine that was running does not start ahead of it;
+3. keeps the egress-only `DOCKER-USER` rules from Host requirements as the unit `agnes-incus-forward`, with the metadata server's address rejected first on every run; at boot the unit runs before Incus, so a machine that was running does not start ahead of it (if the unit fails, Incus still starts);
 4. remounts the data disk `nosuid,nodev` and adds both options to its line in `/etc/fstab` (only when the data directory is a mount of its own; it logs and leaves `/` alone otherwise), so a file a computer's root marks setuid in a shared folder is never honoured on the host or in a container that mounts `/data`;
 5. sets `INCUS_GID` and adds `computers` to `COMPOSE_PROFILES` in `/opt/agnes/.env`, keeping the profiles already there, since the startup script rewrites that file at every boot;
 6. starts the computers sidecar, and recreates it after Incus was installed or `.env` changed, so it binds the new Incus socket.
@@ -206,13 +206,13 @@ With `max_running` set, capacity is checked under a lock (`admit_start`). Size t
 
 ### Move the pool to a dedicated disk
 
-Only for a host whose pool is already on the boot disk (`incus storage show agnes` shows a source under `/var/lib/incus/disks`). A host that had the disk attached before computers were turned on needs none of this.
+For a host whose pool is already on the boot disk (`incus storage show agnes` shows a source under `/var/lib/incus/disks`). Retiring a disk and moving a hand-made ZFS pool start with the same four steps. A host that had the disk attached before computers were turned on needs none of this.
 
 **Replacing the VM deletes its boot disk, and every home in that pool with it.** So the snapshot comes first. Read every `terraform plan` before you apply it, and stop if it replaces the VM and there is no snapshot.
 
 1. Hibernate every computer (`GET /api/admin/computers` shows none running), then turn the Computers switch off.
 2. Stop the VM. Nothing can write to the disks any more.
-3. Take a snapshot of the boot disk, and of the Computers disk if there is one. Outside a cloud, make a full copy of these disks. Wait until it is finished.
+3. Take a snapshot of the boot disk, of the Computers disk if there is one, and of every other disk that holds the pool (a hand-made ZFS pool can use several; an engineer lists them before step 2). Outside a cloud, make a full copy of these disks. Wait until it is finished. Check that a full copy can be read: compare it with the stopped source, or open it on another VM and see every home.
 4. Keep the snapshots until every owner has checked their files. They hold login tokens: only admins may reach them.
 
 The old pool is now safe, and any later mistake can be undone. Moving homes to another pool is a one-off job for an engineer, done from the snapshot. Restore points (snapshots of a computer) and files outside the home do not move with a home volume; tell the owners. The Computers switch stays off until the engineer has checked that every home is in the new pool, because a computer whose home is missing gets a new empty one.
