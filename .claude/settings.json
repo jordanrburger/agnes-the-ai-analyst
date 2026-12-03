@@ -131,6 +131,11 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/ui_review_gate.py\" stop; true"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/web_typecheck.py\" stop; true",
+            "timeout": 660
           }
         ]
       }
