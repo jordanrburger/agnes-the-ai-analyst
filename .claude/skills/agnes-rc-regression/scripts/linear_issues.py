@@ -690,7 +690,7 @@ def refuse_duplicates(team: str, rows: list[dict]) -> None:
             )
         found = open_matches(team, fp)
         if len(found) > 1:
-            problems.append(f"{sorted(members)} is open more than once, as {sorted(found)}: close all but one")
+            problems.append(f"{sorted(members)} is open more than once, as {sorted(found)}: keep its rc-fingerprint line on one")
         if fp in creating:
             problems += [
                 f"{sorted(creating[fp])} already open as {issue}: map each as a duplicate in linear_map.jsonl"
@@ -737,7 +737,7 @@ def refuse_unmarked(team: str, run: Path, ledger_rows: list[dict]) -> None:
                     f"add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {row['issue']}"
                 )
             elif len(found) > 1 or (row.get("attach_pending") and found != [row["issue"]]):
-                problems.append(f"{row['finding']} is filed as {row['issue']} but open as {sorted(found)}: keep one open")
+                problems.append(f"{row['finding']} is filed as {row['issue']} but open as {sorted(found)}: keep its rc-fingerprint line on one")
     if problems:
         raise SystemExit("; ".join(problems) + "; then re-run --apply")
 
