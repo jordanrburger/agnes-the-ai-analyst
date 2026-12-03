@@ -138,6 +138,8 @@ RUN_TIME_LIMIT = "run_time_limit"
 AUTHORITY_UNAVAILABLE = "authority_unavailable"
 NOT_SENT = "not_sent"
 BLOCKED_TOO_LONG = "blocked_too_long"
+ACTIVATION_REPLACED = "activation_replaced"
+ACTIVATION_REPLACED_REASON = "another version was activated, or the workflow was deactivated, while this run was open"
 TICKS_LOST = "ticks_lost"
 NESTED_VERSION_MOVED = "nested_version_moved"
 

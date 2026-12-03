@@ -242,6 +242,46 @@ def test_an_unanswered_task_expires_and_ends_the_step(svc):
     assert _notices(OTHER)[0]["resolved_at"] is not None
 
 
+LONG_REPORT = """
+workflow: human-long
+goal: "A long answer is passed on to the next person"
+trigger: {manual: true}
+budget: {minutes: 90}
+bindings:
+  checker: {person: wf-other}
+do:
+  - ask:
+      human: $bindings.checker
+      task: "Write the report"
+      output_schema: {note: string}
+  - confirm:
+      human: $bindings.checker
+      task: "Read this: $ask.output.note"
+      output_schema: {ok: bool}
+"""
+
+
+def test_a_task_lasts_no_longer_than_the_run_and_a_long_text_is_shortened_not_refused(svc):
+    from src.repositories import workflow_human_tasks_repo, workflow_runs_repo
+
+    _, activation = _save(svc, LONG_REPORT)
+    root = _root(activation)
+    assert not _tick(root).done
+    first = _task(root)
+    assert first["expires_at"] == workflow_runs_repo().get(root)["started_at"] + timedelta(minutes=90)
+    report = "word " * 2500
+    human_tasks.answer_task(task_id=first["id"], user_id=OTHER, answer={"note": report})
+    assert not _tick(root).done
+    with workflow_human_tasks_repo().engine.connect() as conn:
+        text = conn.execute(
+            sa.text("SELECT task FROM workflow_human_tasks WHERE root_run_id = :r AND step_name = 'confirm'"),
+            {"r": root},
+        ).scalar_one()
+    kept = human_tasks.MAX_TASK_CHARS - human_tasks.TASK_CUT_RESERVE
+    assert len(text) <= human_tasks.MAX_TASK_CHARS and text.startswith(f"Read this: {report}"[:kept])
+    assert "12,511" in text
+
+
 def test_cancelling_the_run_voids_the_open_task(svc):
     from src.repositories import workflow_runs_repo
 

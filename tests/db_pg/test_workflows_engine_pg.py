@@ -656,8 +656,7 @@ def test_an_ownership_handover_mid_run_stops_the_run(svc):
     assert scripted.delivered == [("read", scripted.delivered[0][1])]
 
 
-def test_a_step_past_its_time_budget_fails(svc):
-    definition = """
+SLOW_STEP = """
 workflow: deadline-demo
 goal: "g"
 trigger: {manual: true}
@@ -666,7 +665,25 @@ bindings:
 do:
   - slow: {agent: $bindings.reviewer, task: "s", budget: {minutes: 2}, output_schema: {ok: bool}}
 """
-    _, activation = _save(svc, definition)
+
+
+def test_a_step_blocked_until_its_time_budget_ran_out_says_what_blocked_it(svc):
+    _, activation = _save(svc, SLOW_STEP)
+    root = _root(activation)
+    clock = Clock()
+    reason = "agent-digest-changed"
+    scripted = Scripted(denied={"slow": reason})
+    assert not _tick(root, scripted, clock=clock).done
+    assert _steps(root)["slow"]["state"] == "blocked"
+    clock.advance_to(clock.now + timedelta(minutes=3))
+    result = _tick(root, scripted, clock=clock)
+    decision = _steps(root)["slow"]["decision"]
+    assert result.state == "failed" and reason in decision["error"]
+    assert decision["error_code"] == "blocked_too_long" and reason in _run_error(root)
+
+
+def test_a_step_past_its_time_budget_fails(svc):
+    _, activation = _save(svc, SLOW_STEP)
     root = _root(activation)
     clock = Clock()
     scripted = Scripted(steps={"slow": [StepWaiting("agent_run", agent_run_id="a1")]})
