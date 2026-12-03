@@ -157,6 +157,7 @@ export const createStage = (): Stage => {
       : Math.min(1, room / width, width >= WIDE_SCREEN ? WIDE_SCALE : 1)
     stage.style.width = `${width}px`
     stage.style.height = `${height}px`
+    stage.style.setProperty('--pa-vh', `${height / 100}px`)
     stage.style.transform = `scale(${scale})`
     viewport.style.width = `${Math.floor(width * scale)}px`
     viewport.style.height = `${Math.floor(height * scale)}px`

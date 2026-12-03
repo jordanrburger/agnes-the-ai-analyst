@@ -31,6 +31,7 @@ const KIND_KEY: Record<MarkKind, WordKey> = {
 const SLOT = '[data-prototype-marks]'
 const LATEST_SHOWN_MS = 10000
 const SCREEN_GAP = 12
+const EXPANDED_CLASS = 'agnes-prototype-expanded'
 
 const STYLE = `
 :host { all: initial; position: relative; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; font: 14px/1.4 var(--pa-font, system-ui), sans-serif; color: var(--pa-text, CanvasText); }
@@ -42,7 +43,7 @@ button:focus-visible { outline: var(--ds-focus-outline, 2px solid Highlight); ou
 .panel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 2147483001; background: var(--pa-bg, Canvas); border: 1px solid var(--pa-border, GrayText); border-radius: var(--ds-radius-xl, 16px); box-shadow: var(--ds-shadow-md); padding: 12px; max-height: min(60vh, 520px); overflow: auto; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; overscroll-behavior: contain; }
 .panel p { margin: 0 0 12px; }
 .panel h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
-.panel ul { list-style: none; margin: 0 0 12px; padding: 0; }
+.panel ul { list-style: none; margin: 0 -8px 12px; padding: 0; }
 .panel li { margin: 0 0 4px; overflow-wrap: anywhere; }
 .panel li button { padding: 6px 8px; min-height: 32px; width: 100%; background: transparent; }
 .panel li button:hover { background: var(--ds-state-hover, Canvas); }
@@ -127,6 +128,9 @@ export const createMarks = (recording: Recording): Marks => {
     const box = panel.getBoundingClientRect()
     const overflow = box.right - (window.innerWidth - SCREEN_GAP)
     if (overflow > 0) panel.style.left = `${-Math.min(overflow, box.left - SCREEN_GAP)}px`
+    const below = box.bottom - (window.innerHeight - SCREEN_GAP)
+    if (below > 0 && !document.documentElement.classList.contains(EXPANDED_CLASS))
+      window.scrollBy({ top: below })
   }
 
   const toggle = (next: boolean) => {

@@ -15,7 +15,7 @@ const ENGLISH = {
   'menu.button-empty': 'What is simulated',
   'menu.label': 'What this prototype simulates and which screens it recorded',
   'menu.intro':
-    'This is a prototype on recorded demo data. Saving, sending and anything else that would change data is simulated, so nothing is saved or sent, and chat and agents cannot reply. Screens that were not recorded show Not recorded.',
+    'This is a prototype on recorded demo data. Saving, sending, deleting and anything else that would change data is simulated, so nothing is saved or sent, and chat and agents cannot reply. Screens that were not recorded show Not recorded.',
   'menu.screens': 'Recorded screens',
   'menu.marks': 'Simulated or not recorded so far',
   'menu.nothing': 'Nothing yet.',
@@ -56,7 +56,7 @@ const CZECH: Record<WordKey, string> = {
   'menu.button-empty': 'Co je simulované',
   'menu.label': 'Co prototyp simuluje a které obrazovky nahrál',
   'menu.intro':
-    'Tohle je prototyp nad nahranými demo daty. Ukládání, odesílání a cokoli dalšího, co by měnilo data, je simulované: nic se neuloží ani neodešle a chat ani agenti neodpovídají. Obrazovky, které nahrané nejsou, ukážou Nenahráno.',
+    'Tohle je prototyp nad nahranými demo daty. Ukládání, odesílání, mazání a cokoli dalšího, co by měnilo data, je simulované: nic se neuloží ani neodešle a chat ani agenti neodpovídají. Obrazovky, které nahrané nejsou, ukážou Nenahráno.',
   'menu.screens': 'Nahrané obrazovky',
   'menu.marks': 'Zatím simulované nebo nenahrané',
   'menu.nothing': 'Zatím nic.',

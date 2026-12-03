@@ -13,6 +13,13 @@ HANDOFF = ROOT / "prototype" / "HANDOFF.md"
 CONFIG_ID = "agnes-prototype-document"
 STAGE_ID = "agnes-prototype-stage"
 BODY_SELECTOR = re.compile(r"(?<![-\w.#:\[])body(?![-\w])")
+VIEWPORT_HEIGHT = re.compile(r"(?<![-\w.])(\d*\.?\d+)[dsl]?vh\b")
+
+
+def stage_height(value: re.Match[str]) -> str:
+    return "calc(var(--pa-vh, 1vh) * " + value.group(1) + ")"
+
+
 PATH_TOKEN = re.compile(r"(?<![\w.])(/[a-z][\w\-/]*(?:\?[\w=&\-%.,]*)?)")
 SWATCH_VARS = {
     "background": "--pa-bg",
@@ -41,7 +48,8 @@ LABELS: dict[str, dict[str, str]] = {
         "plain": (
             "Saving, sending, deleting and anything else that would change data are simulated: "
             "the screen answers the way the recording did, but nothing is saved or sent. "
-            "A message you send is marked as not sent, and chat and agents cannot reply."
+            "A chat message you send is marked as not sent, any other send or save says Simulated above the app, "
+            "and chat and agents cannot reply."
         ),
         "open": "Open the changed screen",
         "window": "Prototype window",
@@ -67,7 +75,8 @@ LABELS: dict[str, dict[str, str]] = {
         "plain": (
             "Ukládání, odesílání, mazání a cokoli dalšího, co by měnilo data, je simulované: "
             "obrazovka odpoví tak, jak odpověděla při nahrávání, ale nic se neuloží ani neodešle. "
-            "Odeslaná zpráva se označí jako neodeslaná a chat ani agenti neodpovídají."
+            "Zpráva odeslaná do chatu se označí jako neodeslaná, každé jiné odeslání nebo uložení ukáže nad aplikací "
+            "Simulováno a chat ani agenti neodpovídají."
         ),
         "open": "Otevřít změněnou obrazovku",
         "window": "Okno prototypu",
@@ -248,6 +257,8 @@ def restage_css(css: str) -> str:
             chunk = css[start:index]
             if char == "{" and not chunk.lstrip().startswith("@"):
                 chunk = BODY_SELECTOR.sub(f"#{STAGE_ID}", chunk)
+            elif char != "{":
+                chunk = VIEWPORT_HEIGHT.sub(stage_height, chunk)
             out.append(chunk + char)
             start = index + 1
     out.append(css[start:])
