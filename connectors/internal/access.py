@@ -107,6 +107,7 @@ class InternalTable:
 
 _RESTRICTED_ISSUE_PAGES = restricted_page_sql((TRANSCRIPT_RIGHT, AUDIT_RIGHT))
 _PARTICIPANT = "<participant>"
+_CLAUDE_ACCOUNT_DESCRIPTION = "Claude account a Claude Code session ran under: enterprise_org (the company's Claude Enterprise organization), other_account (another Claude organization, such as a personal subscription) or no_account (an API key, Bedrock or Vertex). NULL when the session is not labelled: it arrived before the label existed, came as an upload, ran in another tool, its client was signed in but reported no organization, or the organization setting is empty."
 _PARTICIPANT_ISSUES = (
     "(SELECT p.issue_id FROM issue_participants p JOIN issue_reports r ON r.id = p.issue_id "
     f"WHERE p.user_id = '{_PARTICIPANT}' AND r.source_surface <> '{SESSION_ANALYSIS_SURFACE}' "
@@ -176,7 +177,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "processor_version": "Version of the usage processor that produced this row (bumps trigger reprocessing).",
             "extracted_at": "When the usage processor last (re)computed this row.",
             "uploaded_at": "When the session file arrived on the server (upload or collector).",
-            "claude_account": "Claude account a Claude Code session ran under: enterprise_org (the company's Claude Enterprise organization), other_account (another Claude organization, such as a personal subscription) or no_account (an API key, Bedrock or Vertex). NULL when the session is not labelled: it arrived before the label existed, came as an upload, ran in another tool, its client was signed in but reported no organization, or the organization setting is empty.",
+            "claude_account": _CLAUDE_ACCOUNT_DESCRIPTION,
         },
     ),
     InternalTable(
@@ -223,6 +224,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "output_tokens",
             "cache_read_tokens",
             "cache_creation_tokens",
+            "claude_account",
         ),
         column_descriptions={
             "session_id": "The session's UUID as assigned by Claude Code / the chat runtime.",
@@ -248,6 +250,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "output_tokens": "Summed output tokens across assistant turns.",
             "cache_read_tokens": "Summed prompt-cache READ tokens (input served from cache; billed far below input_tokens).",
             "cache_creation_tokens": "Summed prompt-cache WRITE tokens (input written into cache; billed above input_tokens).",
+            "claude_account": _CLAUDE_ACCOUNT_DESCRIPTION,
         },
     ),
     InternalTable(

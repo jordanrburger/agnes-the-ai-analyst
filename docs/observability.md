@@ -339,7 +339,7 @@ With the `usage_visible_to_everyone` switch on (`features.usage_visible_to_every
 off by default), a further table, `agnes_sessions_everyone`, lists everyone's
 sessions to every signed-in person on any credential surface, admins included.
 It reads `usage_session_summary` through a fixed column list (who, where, when,
-activity counters, main model, tokens; no session file, upload time or processor
+activity counters, main model, tokens, Claude account; no session file, upload time or processor
 columns). Another person's sessions marked private (`private_client_sessions`,
 set by `/agnes-private` and `agnes mark-private`) are filtered out in the
 Postgres read, matched on `session_id` or the session file's name, and the

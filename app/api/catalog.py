@@ -12,6 +12,11 @@ from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platfor
 from app.auth.access import _allowed_ids_for_user, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
+from connectors.internal.claude_enterprise_notes import (
+    TOKEN_TABLES,
+    claude_enterprise_notes,
+    claude_enterprise_notes_for,
+)
 from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
 from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables, switched_off_table
 from src.table_retirement import catalog_retirement_fields, retired_refusal, retirement_of
@@ -264,6 +269,7 @@ def list_catalog_tables(
     except Exception:
         logger.exception("Failed to read Keboola freshness signals for catalog tables")
 
+    ce_notes = claude_enterprise_notes(all_tables, lambda _table_id: True)
     tables = []
     for t in all_tables:
         # #2606: same id-then-name join as `_read_registry`, through the
@@ -279,7 +285,7 @@ def list_catalog_tables(
                 "name": t["name"],
                 "display_name": display_name_for_registry_row(t),
                 "query_name": view_name_for_registry_row(t),
-                "description": t.get("description"),
+                "description": ce_notes.description(t["id"], t.get("description")),
                 "source_type": t.get("source_type"),
                 "sync_strategy": t.get("sync_strategy"),
                 "query_mode": t.get("query_mode", "local"),
@@ -376,7 +382,9 @@ def get_catalog_table_detail(
         "id": table["id"],
         "name": table["name"],
         "display_name": display_name_for_registry_row(table),
-        "description": table.get("description"),
+        "description": claude_enterprise_notes_for(user, conn).description(table_id, table.get("description"))
+        if table_id in TOKEN_TABLES
+        else table.get("description"),
         "color": table.get("color"),
         "icon": table.get("icon"),
         "query_mode": table.get("query_mode") or "local",

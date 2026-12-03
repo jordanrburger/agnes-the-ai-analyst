@@ -151,3 +151,95 @@ def test_usage_switch_keeps_telemetry_turns_and_llm_calls_to_their_owner(switch_
     assert [int(v) for v in analyst.json()["rows"][0]] == [1, 1, 1]
     assert set(analyst.json()["row_scope"]["policied_tables"]) == {"agnes_telemetry", "agnes_turns", "agnes_llm_calls"}
     assert [int(v) for v in admin.json()["rows"][0]] == [2, 2, 2]
+
+
+def test_everyone_table_shows_the_claude_account(switch_on):
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_session_summary "
+                "(session_file, session_id, username, user_id, processor_version, claude_account) "
+                "VALUES (:f, :s, :u, :uid, 1, :acct)"
+            ),
+            [
+                {
+                    "f": f"{OTHER_ID}/s-co-org.jsonl",
+                    "s": "s-co-org",
+                    "u": "colleague@test.com",
+                    "uid": OTHER_ID,
+                    "acct": "enterprise_org",
+                },
+            ],
+        )
+
+    query = switch_on["client"].post(
+        "/api/query",
+        json={"sql": "SELECT session_id, claude_account FROM agnes_sessions_everyone"},
+        headers=_auth(switch_on["analyst_token"]),
+    )
+
+    assert query.status_code == 200, query.text
+    assert query.json()["rows"] == [["s-co-org", "enterprise_org"]]
+
+
+def test_session_descriptions_name_the_claude_enterprise_tables_the_caller_can_read(switch_on):
+    from app.api.v2_catalog import invalidate_for_table
+    from src.repositories import table_registry_repo
+    from tests.conftest import grant_table_via_package
+
+    client = switch_on["client"]
+    headers = _auth(switch_on["analyst_token"])
+
+    def username(table: str) -> str:
+        response = client.get(f"/api/v2/schema/{table}", headers=headers)
+        assert response.status_code == 200, response.text
+        return {c["name"]: c["description"] for c in response.json()["columns"]}["username"]
+
+    def catalog() -> dict[str, str]:
+        response = client.get("/api/v2/catalog", headers=headers)
+        assert response.status_code == 200, response.text
+        return {t["id"]: t["description"] for t in response.json()["tables"]}
+
+    def detail(table: str) -> str:
+        response = client.get(f"/api/catalog/tables/{table}", headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()["description"]
+
+    plain_username = username("agnes_sessions_everyone")
+    plain_catalog = catalog()
+    plain_turns = detail("agnes_turns")
+
+    for table, source_table in (("team_claude_tokens", "usage_daily"), ("team_claude_activity", "engagement_daily")):
+        table_registry_repo().register(
+            id=table,
+            name=table,
+            source_type="claude_enterprise",
+            source_table=source_table,
+            query_mode="materialized",
+            server_only=True,
+        )
+        invalidate_for_table(table, _publish=False)
+
+    assert username("agnes_sessions_everyone") == plain_username
+    assert catalog()["agnes_sessions"] == plain_catalog["agnes_sessions"]
+
+    grant_table_via_package(None, "team_claude_tokens", ANALYST_ID)
+    invalidate_for_table("team_claude_tokens", _publish=False)
+
+    join = "Joins email of team_claude_tokens on lower(username) = lower(email); their user_id is a different id."
+    tokens = (
+        "Claude Code tokens of sessions with {} = 'enterprise_org' are also in team_claude_tokens "
+        "(product = 'claude_code'); do not add the two."
+    )
+    described = catalog()
+    assert username("agnes_sessions_everyone") == f"{plain_username} {join}"
+    assert username("agnes_sessions").endswith(f" {join}")
+    for table in ("agnes_sessions", "agnes_sessions_everyone"):
+        assert described[table] == f"{plain_catalog[table]} {tokens.format('claude_account')}"
+    assert (
+        described["agnes_turns"] == f"{plain_catalog['agnes_turns']} {tokens.format('agnes_sessions.claude_account')}"
+    )
+    assert detail("agnes_turns") == f"{plain_turns} {tokens.format('agnes_sessions.claude_account')}"
+    assert described["agnes_telemetry"] == plain_catalog["agnes_telemetry"]

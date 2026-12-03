@@ -226,7 +226,22 @@ def build_schema(
     # next caller regardless of THEIR model access. `column_metadata`
     # (`_column_metadata_descriptions`, already baked in above) carries no
     # such narrower boundary and is unaffected.
-    return _apply_ossie_descriptions(payload, table_id, user, conn)
+    return _apply_claude_enterprise_notes(
+        _apply_ossie_descriptions(payload, table_id, user, conn), table_id, user, conn
+    )
+
+
+def _apply_claude_enterprise_notes(payload: dict, table_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict:
+    from connectors.internal.claude_enterprise_notes import SESSION_TABLES, claude_enterprise_notes_for
+
+    if payload.get("source_type") != "internal" or table_id not in SESSION_TABLES:
+        return payload
+    notes = claude_enterprise_notes_for(user, conn)
+    columns = [
+        {**col, "description": notes.column(table_id, col["name"], col.get("description") or "")}
+        for col in payload["columns"]
+    ]
+    return {**payload, "columns": columns}
 
 
 def _apply_effective_schema(payload: dict, table_id: str, user: dict) -> dict:
