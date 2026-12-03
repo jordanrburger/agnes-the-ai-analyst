@@ -63,7 +63,7 @@ ID_SEGMENT = re.compile(r"^(?:\d+|[0-9a-f]{8,}|[0-9a-f-]{32,36}|[A-Za-z0-9_-]{20
 
 
 def load_profile(profile: str) -> tuple[str, str]:
-    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
     from cli.profile import profile_config_dir
 
     base = profile_config_dir(profile)

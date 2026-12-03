@@ -260,8 +260,8 @@ skip what does not apply, and say in the PR what you checked.
   `agnes admin session-analysis status`.
 - Cost: `agnes admin telemetry llm-cost --by purpose`.
 - Speed of the Brain pages and their API calls:
-  `scripts/bench_brain_pages.py`, how to read it and find causes in
-  [`brain-performance.md`](../../docs/runbooks/brain-performance.md).
+  `python -m scripts.eval.brain_page_speed`, how to read it and find causes
+  in [`brain-page-speed.md`](../../docs/eval/brain-page-speed.md).
 - Prometheus has no Brain metrics yet.
 
 ### D. How to run the checks

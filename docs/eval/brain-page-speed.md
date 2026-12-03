@@ -7,7 +7,7 @@ fixes. It reads and measures; it changes nothing on the instance.
 ## 1. Measure
 
 ```bash
-.venv/bin/python -u scripts/bench_brain_pages.py --profile <agnes-profile> \
+.venv/bin/python -u -m scripts.eval.brain_page_speed --profile <agnes-profile> \
   --out <history-folder>/runs --previous <history-folder>/runs/<last>.json
 ```
 
@@ -63,7 +63,7 @@ after five findings that each have evidence and a place in the code.
   queries a request makes, run the app locally with `DEBUG=1`
   ([`verify-agnes-app`](../../.claude/skills/verify-agnes-app/SKILL.md)); the
   `agnes.db.postgres` logger prints each statement. To check a query plan on
-  the instance, follow [querying-production-db.md](querying-production-db.md):
+  the instance, follow [querying-production-db.md](../runbooks/querying-production-db.md):
   read-only transaction, `EXPLAIN` only.
 - **An endpoint much slower in the page than alone** (its `duration_ms` in a
   load against its `ttfb_ms_median`). The calls a page starts together wait
