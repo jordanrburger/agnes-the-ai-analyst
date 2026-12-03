@@ -133,7 +133,15 @@ function AdminIssueConnectorsRoute() {
               onSelect: () => openRotate(row),
             },
             ...(row.filing_paused_at
-              ? [{ label: 'Resume filing', onSelect: () => resume.mutate(row.id) }]
+              ? [
+                  {
+                    label: 'Resume filing',
+                    description: row.filing_paused_reason
+                      ? `Paused: ${row.filing_paused_reason}`
+                      : undefined,
+                    onSelect: () => resume.mutate(row.id),
+                  },
+                ]
               : []),
             { label: 'Resync…', onSelect: () => openResync(row) },
             ...(accountsV2
