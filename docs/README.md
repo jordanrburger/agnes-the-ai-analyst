@@ -54,6 +54,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`runbooks/wal-recovery.md`](runbooks/wal-recovery.md) — incident runbook: recovering `system.duckdb` from a WAL-replay failure
 - [`runbooks/incident-bundle.md`](runbooks/incident-bundle.md) — incident runbook: collecting a redacted evidence bundle (restarts, OOM, stalls, Postgres, audit log) for a time window on the VM
 - [`runbooks/querying-production-db.md`](runbooks/querying-production-db.md) — runbook: `EXPLAIN` first, read-only and with a `statement_timeout`, before any query on a production database
+- [`runbooks/brain-performance.md`](runbooks/brain-performance.md) — runbook: time the Brain pages and their API calls on a live instance in a real browser, find why the slow ones are slow, report fixes
 - [`runbooks/desktop-web-chat-gap.md`](runbooks/desktop-web-chat-gap.md) — runbook: measure from `llm_calls` whether the desktop client's better answers are an agent-profile difference
 - [`branding.md`](branding.md) — rebranding an instance with a brand file (`AGNES_BRAND_FILE` / `instance.brand_file`): colours, shell, logos, the contrast warnings
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
