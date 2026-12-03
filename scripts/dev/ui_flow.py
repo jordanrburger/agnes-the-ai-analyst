@@ -93,7 +93,6 @@ NOT_COMPLETE = "UI flow not complete:"
 MAX_HOLDS = 3
 MAX_REVIEW_ROUNDS = 3
 ROUNDS = "review-rounds"
-HOLD_SPACING_SECONDS = 120
 LISTED_PATHS = 8
 
 
