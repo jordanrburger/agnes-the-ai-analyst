@@ -183,7 +183,11 @@ nothing leaves it: `publish_notification`, push `enqueue` and job `enqueue`
 (both backends) record the effect in `brain_test_held` and do nothing else
 (`src/brain_testing/holdback.py`), so no person hears of a test and the
 runner, not the queue, calls each next step. A new channel that reaches a
-person starts with the same `holding()` check. Each loop step's decision is an
+person starts with the same `holding()` check. The database backs this up: while
+a run is bound every transaction carries `agnes.test_run`
+(`src/brain_testing/guard.py`), and trigger `brain_test_guard` on each tagged
+table tags an untagged insert and refuses to update or delete a row the run
+did not write (migration `0731`). Each loop step's decision is an
 `agnes.brain.step` span (`@brain_step(step, describe)`,
 `src/observability/brain_step.py`); a new step gets the decorator and a
 describer that reads its own return value.
