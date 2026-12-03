@@ -168,6 +168,9 @@ class CorpusChunksPgRepository:
         before the column existed, not yet backfilled) still ranks. The
         DuckDB sibling has no such column (frozen backend, no ranking).
 
+        Pass all chunks of a file in one call: a chunk's id counts the repeats
+        of its text within the call (:func:`chunk_ids`).
+
         Returns the number of rows inserted.
         """
         if not chunks:
@@ -189,7 +192,12 @@ class CorpusChunksPgRepository:
                         "VALUES (:id, :corpus_id, :file_id, :ordinal, :text, "
                         f"        to_tsvector('{_FTS_CONFIG}', :tsv_text), :embedding, :embedding_model, "
                         "        :section_path, :page, :bbox, :metadata) "
-                        "ON CONFLICT (id) DO UPDATE SET ordinal = EXCLUDED.ordinal, page = EXCLUDED.page"
+                        "ON CONFLICT (id) DO UPDATE SET corpus_id = EXCLUDED.corpus_id, ordinal = EXCLUDED.ordinal, "
+                        "page = EXCLUDED.page, bbox = EXCLUDED.bbox, metadata = EXCLUDED.metadata, "
+                        "embedding = COALESCE(EXCLUDED.embedding, corpus_chunks.embedding), "
+                        "embedding_model = CASE WHEN EXCLUDED.embedding IS NULL "
+                        "THEN corpus_chunks.embedding_model ELSE EXCLUDED.embedding_model END, "
+                        "created_at = CURRENT_TIMESTAMP"
                     ),
                     {
                         "id": chunk_id,

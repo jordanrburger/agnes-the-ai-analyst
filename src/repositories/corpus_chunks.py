@@ -141,7 +141,9 @@ class CorpusChunksRepository:
                 "(id, corpus_id, file_id, ordinal, text, embedding, "
                 " section_path, page, bbox, metadata) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT (id) DO UPDATE SET ordinal = EXCLUDED.ordinal, page = EXCLUDED.page",
+                "ON CONFLICT (id) DO UPDATE SET corpus_id = EXCLUDED.corpus_id, ordinal = EXCLUDED.ordinal, "
+                "page = EXCLUDED.page, bbox = EXCLUDED.bbox, metadata = EXCLUDED.metadata, "
+                "created_at = now()" + ("" if chunk.get("embedding") is None else ", embedding = EXCLUDED.embedding"),
                 [
                     chunk_id,
                     chunk["corpus_id"],
