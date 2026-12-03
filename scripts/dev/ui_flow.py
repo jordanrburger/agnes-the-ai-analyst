@@ -1044,7 +1044,7 @@ def record(root: Path, key: str, value: str) -> None:
     _git_required(root, "config", "--add", f"branch.{branch}.{key}", value)
 
 
-def skip_paths(root: Path, args: list[str]) -> list[str]:
+def skip_paths(args: list[str]) -> list[str]:
     if args[0] != "--from":
         return args
     if len(args) != 2:
@@ -1058,17 +1058,17 @@ def skip_paths(root: Path, args: list[str]) -> list[str]:
 
 def skip_requests(root: Path, args: list[str]) -> list[Skip]:
     if args == ["--again"]:
-        valid = valid_skips(root)
-        stale = [skip for path, skip in skipped(root).items() if path not in valid]
+        known = skipped(root)
+        stale = stale_skips(root, changed_paths(root))
         if not stale:
             raise GateError("no skipped file changed since its skip was confirmed")
-        return [Skip(skip.path, content_digest(root, skip.path), skip.reason) for skip in stale]
+        return [Skip(path, content_digest(root, path), known[path].reason) for path in stale]
     reason = args[-1].strip()
-    if len(args) < 2 or not reason:
+    if len(args) < 2 or not reason or args[:-1] == ["--from"]:
         raise GateError('skip takes the paths, then the reason: skip <path>... "<why it is not visual>"')
     if (root / reason).is_file():
         raise GateError(f"the last argument is the reason the change is not visual, and {reason} is a file")
-    paths = skip_paths(root, args[:-1])
+    paths = skip_paths(args[:-1])
     outside = [path for path in paths if not is_ui_path(path)]
     if not paths or outside:
         raise GateError(
