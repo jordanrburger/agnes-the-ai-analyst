@@ -692,7 +692,7 @@ def test_an_answer_never_waits_for_a_watcher_whose_receive_swallows_its_cancella
         async def receive() -> dict:
             entered.set()
             try:
-                await asyncio.sleep(3600)
+                await asyncio.Event().wait()
             except asyncio.CancelledError:
                 pass
             await sent.wait()
@@ -706,7 +706,6 @@ def test_an_answer_never_waits_for_a_watcher_whose_receive_swallows_its_cancella
         prompt = answer.done()
         sent.set()
         await asyncio.wait({answer}, timeout=5)
-        await asyncio.sleep(0)
         return prompt, answer.result() if answer.done() else None
 
     assert asyncio.run(scenario()) == (True, "answered")
