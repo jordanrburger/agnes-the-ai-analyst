@@ -76,13 +76,14 @@ def test_usage_switch_shares_other_peoples_sessions_except_private_ones(switch_o
                 "source, cwd, occurred_at, processor_version) "
                 "VALUES ('e-' || :s, :s, :f, :u, :uid, 'skill', 'report', 'curated', '/home/x', now(), 1)"
             ),
-            sessions,
+            [*sessions, {"f": "legacy/s-legacy.jsonl", "s": "s-legacy", "u": "analyst", "uid": None}],
         )
         conn.execute(
             sa.text(
                 "INSERT INTO private_client_sessions (client_session_id, user_id, marked_at) VALUES (:s, :u, now())"
             ),
             [
+                {"s": "s-legacy", "u": OTHER_ID},
                 {"s": "s-an-hid", "u": ANALYST_ID},
                 {"s": "s-co-hid", "u": OTHER_ID},
                 {"s": "s-co-file", "u": OTHER_ID},
@@ -110,7 +111,9 @@ def test_usage_switch_shares_other_peoples_sessions_except_private_ones(switch_o
         headers=headers,
     )
     own_events = switch_on["client"].post(
-        "/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_telemetry"}, headers=headers
+        "/api/query",
+        json={"sql": f"SELECT COUNT(*) FROM agnes_telemetry WHERE user_id = '{ANALYST_ID}'"},
+        headers=headers,
     )
 
     assert query.status_code == 200, query.text

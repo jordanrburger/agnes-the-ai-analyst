@@ -1225,7 +1225,7 @@ def _internal_row_scope(
         notes.append(f"rows in {names} are limited to your own rows — this is your slice, not the whole table")
     if shared:
         names = ", ".join(f"'{i}'" for i in shared)
-        notes.append(f"rows in {names} leave out the sessions other people marked private")
+        notes.append(f"rows in {names} leave out what comes from sessions other people marked private")
     if people:
         names = ", ".join(f"'{i}'" for i in people)
         notes.append(f"rows in {names} cover the people the People page shows, everyone's alike")

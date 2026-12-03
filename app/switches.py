@@ -4832,7 +4832,7 @@ SWITCHES: tuple[Switch, ...] = (
             "each person's own, and chat agents, channels and service accounts do not get the tables. Who sees "
             "them at all is still the agnes-usage package grant. "
             "Off: the tables are hidden and a query on them is refused."
-            " Config: whether everyone reads everyone's sessions is the organization's privacy choice."
+            " Config: whether everyone reads everyone's sessions and telemetry is the organization's privacy choice."
         ),
     ),
     Switch(

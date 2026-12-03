@@ -103,6 +103,7 @@ class InternalTable:
     columns: tuple[str, ...] = ()
     participant_rows: str | None = None
     time_column: str | None = None
+    own_rows_table: str | None = None
 
 
 _RESTRICTED_ISSUE_PAGES = restricted_page_sql((TRANSCRIPT_RIGHT, AUDIT_RIGHT))
@@ -134,6 +135,14 @@ def _owner_only_audit_rows() -> str:
 
     listed = ", ".join("'" + action.replace("'", "''") + "'" for action in sorted(OWNER_ONLY_ACTIONS))
     return f"CAST(action AS VARCHAR) IN ({listed})"
+
+
+def _private_session_rows(source_table: str) -> str:
+    return (
+        "EXISTS (SELECT 1 FROM private_client_sessions WHERE private_client_sessions.client_session_id IN "
+        f"({source_table}.session_id, "
+        f"regexp_replace(regexp_replace({source_table}.session_file, '^.*/', ''), '[.]jsonl$', '')))"
+    )
 
 
 INTERNAL_TABLES: tuple[InternalTable, ...] = (
@@ -195,11 +204,8 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "Server-side only — query with `agnes query`; there is no local copy."
         ),
         legacy_username_column="username",
-        private_rows=(
-            "EXISTS (SELECT 1 FROM private_client_sessions WHERE private_client_sessions.client_session_id IN "
-            "(usage_session_summary.session_id, "
-            "regexp_replace(regexp_replace(usage_session_summary.session_file, '^.*/', ''), '[.]jsonl$', '')))"
-        ),
+        private_rows=_private_session_rows("usage_session_summary"),
+        own_rows_table="agnes_sessions",
         columns=(
             "session_id",
             "user_id",
@@ -306,11 +312,8 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "Server-side only; query with `agnes query`."
         ),
         legacy_username_column="username",
-        private_rows=(
-            "EXISTS (SELECT 1 FROM private_client_sessions WHERE private_client_sessions.client_session_id IN "
-            "(usage_events.session_id, "
-            "regexp_replace(regexp_replace(usage_events.session_file, '^.*/', ''), '[.]jsonl$', '')))"
-        ),
+        private_rows=_private_session_rows("usage_events"),
+        own_rows_table="agnes_telemetry",
         columns=(
             "occurred_at",
             "user_id",
@@ -754,7 +757,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
 
 INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INTERNAL_TABLES}
 
-SHARED_USAGE_TABLE_IDS: frozenset[str] = frozenset({"agnes_sessions_everyone", "agnes_telemetry_everyone"})
+SHARED_USAGE_TABLE_IDS: frozenset[str] = frozenset(t.registry_id for t in INTERNAL_TABLES if t.own_rows_table)
 
 
 def is_internal_table(table_id: str) -> bool:
@@ -903,6 +906,8 @@ def build_filter_clause(
         return "WHERE FALSE"
     value = _filter_value(user, table.filter_kind)
     safe = value.replace("'", "''")
+    if shared:
+        return _shared_filter_clause(table, f"{table.filter_column} = '{safe}'")
 
     if table.legacy_username_column:
         legacy = _filter_value(user, "username").replace("'", "''")
@@ -911,8 +916,6 @@ def build_filter_clause(
         own = f"{table.filter_column} = '{safe}'"
     if table.participant_rows is not None:
         own = f"({own} OR {table.participant_rows.replace(_PARTICIPANT, safe)})"
-    if shared:
-        return _shared_filter_clause(table, own)
     if viewing_as:
         return f"WHERE {own} AND " + " AND ".join(f"NOT COALESCE({rows}, FALSE)" for rows in hidden)
     return f"WHERE {own}"

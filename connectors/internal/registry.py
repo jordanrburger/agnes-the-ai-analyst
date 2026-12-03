@@ -84,7 +84,8 @@ USAGE_PACKAGE_DESCRIPTION = (
 # these tables never enter `agnes pull` manifests.
 USAGE_PACKAGE_LONG_DESCRIPTION = (
     "Self-service usage analytics over your own Agnes activity, plus (admins "
-    "only) the extraction pipelines' own operational history. Nine tables: "
+    "only) the extraction pipelines' own operational history. Nine tables, "
+    "and two more while usage_visible_to_everyone is on: "
     "`agnes_sessions` (one row per Claude Code or chat session — activity "
     "counters plus summed input/output/cache tokens; a session's tokens sit "
     "on its row whatever the date window, so on Postgres-backed instances "
@@ -113,11 +114,11 @@ USAGE_PACKAGE_LONG_DESCRIPTION = (
     "private: `agnes_sessions_everyone` (the same counters and tokens as "
     "agnes_sessions) and `agnes_telemetry_everyone` (the events of "
     "agnes_telemetry without working directories; filter on occurred_at); "
-    "agnes_sessions, agnes_telemetry and the other tables stay yours. The "
-    "last two are admin/operator data, not a per-user table: they carry no "
+    "agnes_sessions, agnes_telemetry and the other tables stay yours. "
+    "agnes_extraction_runs and agnes_facts_ingest_runs are admin/operator data, not a per-user table: they carry no "
     "row for anyone (not even an admin's own activity) unless the caller is "
     "an admin, because a run belongs to a connection or a set of "
-    "collections, never to a person. All nine tables are server-side only: "
+    "collections, never to a person. All these tables are server-side only: "
     'query them with `agnes query "SELECT …"` (auto-routes to the server); '
     "they never appear in `agnes pull` and have no local parquet. New "
     "activity is visible within seconds of a session upload, chat turn or "
