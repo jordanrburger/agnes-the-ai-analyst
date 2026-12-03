@@ -13,8 +13,7 @@ from app.auth.access import _allowed_ids_for_user, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
 from connectors.internal.claude_enterprise_notes import (
-    TOKEN_TABLES,
-    claude_enterprise_notes_for,
+    description_with_claude_enterprise_notes,
     with_claude_enterprise_notes,
 )
 from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
@@ -382,9 +381,7 @@ def get_catalog_table_detail(
         "id": table["id"],
         "name": table["name"],
         "display_name": display_name_for_registry_row(table),
-        "description": claude_enterprise_notes_for(user, conn).description(table_id, table.get("description"))
-        if table_id in TOKEN_TABLES
-        else table.get("description"),
+        "description": description_with_claude_enterprise_notes(table_id, table.get("description"), user, conn),
         "color": table.get("color"),
         "icon": table.get("icon"),
         "query_mode": table.get("query_mode") or "local",

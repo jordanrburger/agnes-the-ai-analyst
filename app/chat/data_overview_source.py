@@ -171,16 +171,12 @@ def _models(user: dict, conn: Any) -> tuple[OverviewModel, ...]:
 def gather_overview_inputs(user: dict, conn: Any, *, as_of: datetime) -> OverviewInputs | None:
     allowed = _accessible_table_ids(user, conn)
     allowed_set = None if allowed is None else set(allowed)
-    reachable = (
-        {}
+    readable = (
+        []
         if allowed_set == set()
-        else {
-            str(r["id"]): r
-            for r in with_claude_enterprise_notes(
-                [r for r in _registry_rows() if r.get("id") and (allowed_set is None or r["id"] in allowed_set)]
-            )
-        }
+        else [r for r in _registry_rows() if r.get("id") and (allowed_set is None or r["id"] in allowed_set)]
     )
+    reachable = {str(r["id"]): r for r in with_claude_enterprise_notes(readable)}
     models = _models(user, conn)
     metrics = _metrics(user, conn)
     if not reachable:

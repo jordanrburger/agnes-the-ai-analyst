@@ -27,7 +27,7 @@ from fastapi.encoders import jsonable_encoder
 from app.api.v2_cache import TTLCache
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import LocalParquetIndex
-from connectors.internal.claude_enterprise_notes import claude_enterprise_notes
+from connectors.internal.claude_enterprise_notes import with_claude_enterprise_notes
 from src.audit_helpers import client_kind_from_user, identity_for_audit
 from src.rbac import get_accessible_tables, switched_off_table
 from src.registry_view_name import display_name_for_registry_row
@@ -484,13 +484,9 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
     from src.data_package_quality import catalog_quality
 
     quality_by_table = catalog_quality(user, [r["id"] for r in rows if allowed is None or r["id"] in allowed], conn)
-    ce_notes = claude_enterprise_notes(
-        rows, lambda table_id: (allowed is None or table_id in allowed) and not switched_off_table(table_id)
-    )
+    readable = [r for r in rows if (allowed is None or r["id"] in allowed) and not switched_off_table(r["id"])]
     visible = []
-    for r in rows:
-        if not (allowed is None or r["id"] in allowed) or switched_off_table(r["id"]):
-            continue
+    for r in with_claude_enterprise_notes(readable):
         hint = _hint_for_row(r, bq_cache_index, parquet_index)
         policy_restricted = bool(r.get("access_policy_sql")) and not bypasses_policy
         fresh = keboola_freshness_fields(
@@ -503,7 +499,7 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
                 "id": r["id"],
                 "name": r.get("name") or r["id"],
                 "display_name": display_name_for_registry_row(r),
-                "description": ce_notes.description(r["id"], r.get("description")) or "",
+                "description": r.get("description") or "",
                 "source_type": source_type,
                 "query_mode": r.get("query_mode") or "local",
                 # Distribution flag, decoupled from query_mode (#607): a
