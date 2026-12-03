@@ -583,14 +583,14 @@ def flow_stop(root: Path, branch_name: str, session_edited_ui: bool) -> dict | N
             return None
         held = branch.get("flow_holds")
         holds = held if isinstance(held, int) and branch.get("flow_held_stamp") == stamp else 0
-        if holds >= flow.MAX_HOLDS:
-            branch["flow_released"] = stamp
-            branch["flow_holds"] = 0
-            return {"systemMessage": flow.unmet_summary(root)}
         reason = flow.stop_reason(root, last_hold=holds + 1 >= flow.MAX_HOLDS)
         if reason is None:
             branch["flow_holds"] = 0
             return None
+        if holds >= flow.MAX_HOLDS:
+            branch["flow_released"] = stamp
+            branch["flow_holds"] = 0
+            return {"systemMessage": flow.unmet_summary(root)}
         branch["flow_holds"] = holds + 1
         branch["flow_held_stamp"] = stamp
     return {"decision": "block", "reason": reason}
