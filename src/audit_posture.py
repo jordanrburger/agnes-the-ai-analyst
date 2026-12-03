@@ -1693,6 +1693,12 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/ops-export/setup": "ops_export.setup",
     "PUT /api/admin/ops-export/token": "ops_export.token.set",
     "DELETE /api/admin/ops-export/token": "ops_export.token.clear",
+    "POST /api/admin/instance-mirror/runs": "instance_mirror.run_requested",
+    "POST /api/admin/instance-mirror/reset": "instance_mirror.reset",
+    "POST /api/admin/instance-mirror/sample": "instance_mirror.sample.release",
+    "DELETE /api/admin/instance-mirror/sample": "instance_mirror.sample.clear",
+    "PUT /api/admin/instance-mirror/token": "instance_mirror.token.set",
+    "DELETE /api/admin/instance-mirror/token": "instance_mirror.token.clear",
     "POST /auth/ops-export/provision": "ops_export.provisioned",
     "POST /auth/llm/provision": "llm.provisioned",
     # -- app.api.admin_otlp_headers (the OTLP trace collector's vault headers) --
@@ -3242,6 +3248,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.read",
     "GET /api/admin/ops-export/status": "ops_export.status.read",
     "GET /api/admin/ops-export/token": "ops_export.token.read",
+    "GET /api/admin/instance-mirror/status": "instance_mirror.status.read",
+    "GET /api/admin/instance-mirror/token": "instance_mirror.token.read",
+    "GET /api/admin/instance-mirror/manifest": "instance_mirror.export",
+    "GET /api/admin/instance-mirror/rows": "instance_mirror.export",
+    "GET /api/admin/instance-mirror/children": "instance_mirror.export",
+    "GET /api/admin/instance-mirror/eligible": "instance_mirror.export",
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
@@ -3279,6 +3291,10 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/admin/instance-mirror/manifest",
+        "GET /api/admin/instance-mirror/rows",
+        "GET /api/admin/instance-mirror/children",
+        "GET /api/admin/instance-mirror/eligible",
         "GET /api/admin/brain-score/runs/{run_id}",
         "GET /api/chat/admin-changes/{change_id}",
         "GET /api/data-apps/{slug}/code/tree",
@@ -3653,6 +3669,7 @@ JOB_POSTURE: dict[str, str] = {
     "product-events-unfinished-turns": "job.run",
     "product-events-backfill": "job.run",
     "ops-export": "job.run",
+    "instance-mirror-sync": "job.run",
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
     "memory-question-asks": "job.run",

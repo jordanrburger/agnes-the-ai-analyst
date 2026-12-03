@@ -113,7 +113,7 @@ def _rows(statuses: tuple[str, ...]) -> list[dict[str, Any]]:
         for view in statuses
         for status in GAP_STATUSES[view]
         for row in repo.list(target_kind=TARGET_KIND_SOURCE_GAP, status=status, limit=None, reader=reader)
-        if _status_of(row) == view
+        if _status_of(row) == view and not row.get("mirrored_from")
     ]
 
 

@@ -12,6 +12,7 @@ from src.models.brain_testing import TestRunTagged
 
 class ImprovementProposal(TestRunTagged, Base):
     __tablename__ = "improvement_proposals"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     target_kind: Mapped[str] = mapped_column(String, nullable=False, server_default="memory")

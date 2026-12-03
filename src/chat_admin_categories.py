@@ -523,6 +523,7 @@ _DELETES = frozenset(
         "artifacts-access-ends",
         "service-account-token-expiry",
         "brain-test-cleanup",
+        "instance-mirror-sync",
     }
 )
 

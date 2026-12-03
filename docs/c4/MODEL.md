@@ -61,6 +61,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `webhookReceivers` Webhook receivers — Signed webhook deliveries and conversation export
   - → `supportTracker` Support tracker — Mirrors problem reports, and fetches their changes when the tracker cannot reach the instance
   - → `otlpCollector` OTLP collector — Exports LLM traces and artifact usage
+  - → `peerAgnes` Peer Agnes instance — Copies finished sessions and Brain knowledge from the source instance (instance mirror target) [HTTPS + scoped service account token]
   - → `usageReceiver` Usage receiver — Product events as JSON batches [HTTPS]
   - → `evmChain` EVM chain (Base) — Reads USDC state
   - → `x402Network` x402 merchants and discovery — Buys access over x402
@@ -81,6 +82,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - ← `twilio` Twilio — Delivers phone calls as signed webhooks and media streams
   - ← `supportTracker` Support tracker — Pushes status changes of mirrored reports
   - ← `issueConnector` Issue Connector — Files reports and comments, reads the feed of its linked reports and acks what it posted, through the connector API
+  - ← `peerAgnes` Peer Agnes instance — A target instance reads finished sessions and Brain knowledge from this one (instance mirror source) [HTTPS + scoped service account token]
   - ← `slack` Slack — Delivers signed events, slash commands and interactivity over HTTP
   - ← `msTeams` Microsoft Teams — Delivers Bot Framework-signed activities from 1:1 chats over HTTP
   - ← `sharepoint` Microsoft SharePoint — Graph change notifications for subscribed drives
@@ -373,6 +375,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiPeople` People API — The people switch, people.hidden_groups, people.unlisted_groups, capabilities.help_counts, capabilities.propose_after and capabilities.stale_after_days [in-process]
   - ← `apiArtifactsPreparedNumbers` Prepared numbers — The switch, the morning window and the vault key that wraps each data key [in-process]
   - ← `wkProductEventsJobs` Product-event jobs — The switch, the settings and the receiver's vault secrets [in-process]
+  - ← `wkInstanceMirror` Instance mirror job — The source address, interval and kinds; the source token in the vault [in-process]
   - ← `wkOpsExport` Ops export job — The switch, the settings and the Storage token in the vault [in-process]
   - ← `wkMirror` Object store and distribution mirror — Distribution bucket and signed-URL mode [in-process]
 
@@ -2043,6 +2046,18 @@ The product-events emitter (record, called beside existing audit writes) with it
   - ← `gwChatApi` Chat API — Records product events [in-process]
   - ← `gwChatManager` ChatManager — Records product events [in-process]
 
+##### Instance mirror routes — `apiInstanceMirror`
+
+*Component · Python*
+
+Source side: the read-only export of settled, eligible sessions and Brain rows at /api/admin/instance-mirror/manifest, rows, children and eligible, with explicit column lists and instance-neutral references, reached only by a service account token carrying read:instance-mirror and audited per page. Target side: status, run now, reset, the released sample and the write-only source token.
+
+- Uses:
+  - → `appState` App state — Reads settled, eligible sessions and Brain rows; mirror status, samples and the source token in the vault; audit [SQL]
+  - → `wkRuntime` Job runtime — Queues manual runs and resets as instance-mirror-sync jobs [job queue]
+- Used by:
+  - ← `peerAgnes` Peer Agnes instance — A target's mirror reads export pages [HTTPS + scoped service account token]
+
 ##### Ops export admin and provisioning — `apiOpsExport`
 
 *Component · Python*
@@ -2700,6 +2715,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkPush` Push delivery — push-deliver and push-inbox-drain jobs [in-process]
   - → `wkProductEventsJobs` Product-event jobs — product-events flush, prune and backfill jobs [in-process]
   - → `wkOpsExport` Ops export job — ops-export jobs [in-process]
+  - → `wkInstanceMirror` Instance mirror job — instance-mirror-sync jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkWorkflowWatcher` Workflow watcher — workflow-sweep counts failures, workflow-watch explains and notifies [in-process]
   - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-data-requests, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
@@ -2725,6 +2741,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - ← `apiDataAppTables` Data app tables write-back — Queues data-app-tables-rebuild [job queue]
   - ← `apiInstanceAdmin` Instance admin and operations — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
   - ← `apiOnboarding` Onboarding and self-service API — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
+  - ← `apiInstanceMirror` Instance mirror routes — Queues manual runs and resets as instance-mirror-sync jobs [job queue]
   - ← `apiOpsExport` Ops export admin and provisioning — Queues the first run and manual runs as ops-export jobs [job queue]
   - ← `apiPeople` People API — A Correction Report and its decision queue admin-queue-notifications [job queue]
   - ← `apiBrainScore` Brain Score API — Queues brain-score-run after the admin confirms the price [job queue]
@@ -2852,6 +2869,19 @@ The four product-events worker jobs. product-events-flush claims a batch from th
   - → `apiConfig` Runtime configuration, switches and secrets — The switch, the settings and the receiver's vault secrets [in-process]
 - Used by:
   - ← `wkRuntime` Job runtime — product-events flush, prune and backfill jobs [in-process]
+
+##### Instance mirror job — `wkInstanceMirror`
+
+*Component · Python, HTTPS*
+
+The instance-mirror-sync worker job, enqueued by the scheduler every instance_mirror.interval_minutes once a source address and its token are set. Under an advisory lock it pages each kind of root row from the source's export from its cursor, fetches the rows' children, maps people by email (creating missing people through the first sign-in path), groups by name (creating missing ones empty), agents by owner and name and domains by slug, and upserts each page in one transaction, marking every copy with the source's instance id. Once a day it deletes copies the source no longer lists; a reset deletes every copy and copies again. Every Brain step that calls a model or reaches a person skips marked rows unless an admin released them as a sample.
+
+- Uses:
+  - → `peerAgnes` Peer Agnes instance — Pages finished sessions and Brain rows from the source's export [HTTPS + scoped service account token]
+  - → `appState` App state — Upserts marked copies; cursors, the person map, run reports and released samples; deletes copies on reconcile and reset [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — The source address, interval and kinds; the source token in the vault [in-process]
+- Used by:
+  - ← `wkRuntime` Job runtime — instance-mirror-sync jobs [in-process]
 
 ##### Ops export job — `wkOpsExport`
 
@@ -3944,6 +3974,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiSessionPipeline` Session pipeline — Processor state, knowledge, usage, usage_turns and telemetry session events [SQL]
   - ← `apiLlmObservability` LLM observability and cost — llm_calls ledger and conversation-owned llm_call_intents [SQL]
   - ← `apiProductEvents` Product events — Product events outbox, delivery state and MCP client names [SQL]
+  - ← `apiInstanceMirror` Instance mirror routes — Reads settled, eligible sessions and Brain rows; mirror status, samples and the source token in the vault; audit [SQL]
   - ← `apiOpsExport` Ops export admin and provisioning — Provisioning marker and run state; the Storage token in the vault; audit [SQL]
   - ← `apiIssues` Issue reports and support mirror — issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric, and the Issue Connector links, messages and feed events, which Postgres triggers write for linked reports [SQL]
   - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger with first opens, the chat card report and signing keys in the vault [SQL]
@@ -3984,6 +4015,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkWorkflowWatcher` Workflow watcher — Watch items, the failure streak reset, workflow pause and deputy lookups [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
   - ← `wkProductEventsJobs` Product-event jobs — Claims, sends and prunes the outbox [SQL]
+  - ← `wkInstanceMirror` Instance mirror job — Upserts marked copies; cursors, the person map, run reports and released samples; deletes copies on reconcile and reset [SQL]
   - ← `wkOpsExport` Ops export job — Reads the ops\_\* views; run state and per-table watermarks; claims and marks the product-events outbox [SQL]
   - ← `wkKeboola` Keboola connector — table_registry, source_connections and connection secrets; sync_state [SQL]
   - ← `wkBigQuery` BigQuery connector — bq_metadata_cache and table_registry [SQL]
@@ -4522,6 +4554,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Public web sites** — `publicWeb`: Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, the pages a workflow agent step's web_fetch tool reads from the hosts the step lists, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile. Linked to: `agnes`, `apiWorkflows`, `computer`, `stepEgressProxy`.
 - **Reply mailbox** — `replyMailbox`: The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only. Linked to: `agnes`, `apiWorkflows`.
 - **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `apiStackApi`, `wkDeliveries`, `wkSessionAnalysis`.
+- **Peer Agnes instance** — `peerAgnes`: Another Agnes instance in an instance mirror: the source a staging instance copies finished sessions and Brain knowledge from, or the target that copies them from this one. Linked to: `agnes`, `apiInstanceMirror`, `wkInstanceMirror`.
 - **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`, `wkProductJobs`.
 - **Issue Connector** — `issueConnector`: A program an admin registers that carries issue reports between the instance and a chat or ticketing tool, calling the connector API with its own scoped token. Linked to: `agnes`, `apiIssues`.
 - **OTLP collector** — `otlpCollector`: Admin-configured endpoint for LLM traces and artifact usage logs. Linked to: `agnes`, `apiArtifacts`, `apiBroker`, `apiLlmObservability`, `apiUsage`, `wkArtifactsJobs`.

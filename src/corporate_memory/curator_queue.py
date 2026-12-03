@@ -21,9 +21,10 @@ def open_memory_proposals(*, include_admin_only: bool = False) -> list[dict[str,
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import improvement_proposals_repo
 
-    return improvement_proposals_repo().list(
+    rows = improvement_proposals_repo().list(
         status="open", limit=None, include_admin_only=include_admin_only, reader=MemoryReader.organisation()
     )
+    return [row for row in rows if not row.get("mirrored_from")]
 
 
 def decidable_domains(proposal: Mapping[str, Any], curated: frozenset[str]) -> list[str]:

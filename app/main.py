@@ -815,6 +815,7 @@ from app.api.admin_mcp_member_access import router as admin_mcp_member_access_ro
 from app.api.admin_mcp_source_instructions import router as admin_mcp_source_instructions_router
 from app.api.admin_memory_notes import router as admin_memory_notes_router
 from app.api.admin_ops_export import router as admin_ops_export_router
+from app.api.admin_instance_mirror import router as admin_instance_mirror_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_scheduler import router as admin_scheduler_router
@@ -4441,6 +4442,7 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_usage_telemetry_admin_router)
     app.include_router(admin_workflow_reply_mailbox_router)
     app.include_router(admin_ops_export_router)
+    app.include_router(admin_instance_mirror_router)
     app.include_router(admin_product_events_router)
     app.include_router(me_product_events_router)
     app.include_router(artifacts_store_credentials_admin_router)

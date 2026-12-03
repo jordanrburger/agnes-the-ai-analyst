@@ -12,6 +12,7 @@ from src.models.brain_testing import TestRunTagged
 
 class CompanyDecision(TestRunTagged, Base):
     __tablename__ = "company_decisions"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     title: Mapped[str] = mapped_column(Text, nullable=False)

@@ -40,6 +40,7 @@ from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_ops_export import admin_ops_export_app
+from cli.commands.admin_mirror import admin_mirror_app
 from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_cards import admin_cards_app
@@ -186,6 +187,12 @@ admin_app.add_typer(
     admin_ops_export_app,
     name="ops-export",
     help="Configure and monitor the ops export to Keboola Storage.",
+    rich_help_panel=_SECTION_MONITORING,
+)
+admin_app.add_typer(
+    admin_mirror_app,
+    name="mirror",
+    help="Copy finished sessions and Brain knowledge from a source instance (instance mirror).",
     rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(

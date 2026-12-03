@@ -24,6 +24,7 @@ from src.models.brain_testing import TestRunTagged
 
 class MemorySignal(TestRunTagged, Base):
     __tablename__ = "memory_signals"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     source: Mapped[str] = mapped_column(String, nullable=False)
@@ -171,6 +172,7 @@ class MemorySignalCapture(TestRunTagged, Base):
 
 class MemoryOpenQuestion(TestRunTagged, Base):
     __tablename__ = "memory_open_questions"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     question_key: Mapped[str] = mapped_column(Text, primary_key=True)
     question_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)

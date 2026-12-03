@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
+from src.instance_mirror.gate import own_clause
 from src.brain_testing.visibility import visible, visible_sql, with_run
 from src.corporate_memory.scope import ALL, GROUP_SCOPE_SQL, SUGGESTED_SCOPE_KEY, MemoryReader
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
@@ -1203,13 +1204,17 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return self._get(conn, proposal_id, reader)
 
-    def count_open(self, target_kind: str, *, reader: MemoryReader, action: str | None = None) -> int:
+    def count_open(
+        self, target_kind: str, *, reader: MemoryReader, action: str | None = None, own_only: bool = False
+    ) -> int:
         proposals = self._proposals
         stmt = sa.select(sa.func.count()).where(
             proposals.c.target_kind == target_kind,
             proposals.c.status.in_(OPEN_STATUSES),
             reader.proposal_clause(proposals),
         )
+        if own_only:
+            stmt = stmt.where(own_clause(proposals))
         if action is not None:
             stmt = stmt.where(proposals.c.action == action)
         with self._engine.connect() as conn:
@@ -1527,6 +1532,7 @@ class ImprovementProposalsPgRepository:
         facets: ProposalFacets | None = None,
         passed_within: Sequence[str] | None = None,
         query_blind: Sequence[str] = (),
+        own_only: bool = False,
     ) -> dict[str, int]:
         proposals = self._proposals
         stmt = self._scoped(
@@ -1543,6 +1549,8 @@ class ImprovementProposalsPgRepository:
             passed_within=passed_within,
             query_blind=query_blind,
         ).group_by(proposals.c.status)
+        if own_only:
+            stmt = stmt.where(own_clause(proposals))
         with self._engine.connect() as conn:
             return {status: int(count) for status, count in conn.execute(stmt)}
 
@@ -1595,6 +1603,7 @@ class ImprovementProposalsPgRepository:
                 proposals.c.decided_by == decided_by,
                 proposals.c.target_kind == target_kind,
                 reader.proposal_clause(proposals),
+                own_clause(proposals),
             )
             .order_by(proposals.c.decided_at, proposals.c.id)
         )
@@ -1753,6 +1762,7 @@ class ImprovementProposalsPgRepository:
             proposals.c.target_kind.in_(list(target_kinds)),
             proposals.c.status == STATUS_DRAFTED,
             visible(proposals),
+            own_clause(proposals),
         )
         if proposal_ids is not None:
             select = select.where(proposals.c.id.in_(list(proposal_ids)))
@@ -1853,6 +1863,7 @@ class ImprovementProposalsPgRepository:
                 ),
                 unflagged,
                 reader.proposal_clause(proposals),
+                own_clause(proposals),
             )
             .order_by(proposals.c.created_at, proposals.c.id)
         )
@@ -2145,6 +2156,7 @@ class ImprovementProposalsPgRepository:
             proposals.c.target_kind == target_kind,
             proposals.c.status.in_(OPEN_STATUSES),
             reader.proposal_clause(proposals),
+            own_clause(proposals),
         )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]

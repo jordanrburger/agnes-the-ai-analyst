@@ -70,7 +70,8 @@ def idempotency_key(purpose: str, model: str, sample: int) -> str:
 def _stored_rows(sample: int) -> list[dict[str, Any]]:
     from src.repositories import session_facets_repo
 
-    return session_facets_repo().list_facets(source="chat", category=None, succeeded=None, limit=sample, offset=0)
+    rows = session_facets_repo().list_facets(source="chat", category=None, succeeded=None, limit=sample, offset=0)
+    return [row for row in rows if not row.get("mirrored_from")]
 
 
 def _prompt_flags(version: Any) -> tuple[bool, bool] | None:

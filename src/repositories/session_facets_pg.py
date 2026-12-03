@@ -24,6 +24,7 @@ from sqlalchemy.engine import Engine
 
 from app.version import APP_VERSION
 from src.brain_testing.visibility import visible, visible_sql, with_run
+from src.instance_mirror.gate import own_clause
 from src.models.agents import Agent
 from src.models.rbac import User
 from src.models.session_facets import SessionFacet
@@ -107,6 +108,11 @@ def _not_private() -> Any:
 
 def _readable() -> Any:
     return sa.and_(_not_private(), visible(SessionFacet.__table__))
+
+
+def _own() -> Any:
+    table = SessionFacet.__table__
+    return own_clause(table, source=table.c.source, thread=table.c.thread_id)
 
 
 def _started_by() -> Any:
@@ -1307,7 +1313,7 @@ class SessionFacetsPgRepository:
                 SessionFacet.task_summary,
                 SessionFacet.is_probe,
             )
-            .where(_readable())
+            .where(_readable(), _own())
             .order_by(SessionFacet.source, SessionFacet.thread_id)
         )
         with self._engine.connect() as conn:
@@ -1334,6 +1340,7 @@ class SessionFacetsPgRepository:
                 table.c.success_signal_source == "llm_verdict",
                 table.c.correct_refusal.is_(None),
                 _readable(),
+                _own(),
                 *since,
             )
             .order_by(sa.desc(table.c.conversation_start), table.c.thread_id)
@@ -1387,7 +1394,7 @@ class SessionFacetsPgRepository:
             )
             .select_from(_with_paths(SessionFacet.__table__))
             .where(counted)
-            .where(_readable())
+            .where(_readable(), _own())
             .where(SessionFacet.task_succeeded.is_(False))
             .where(SessionFacet.correct_refusal.isnot(True))
             .where(ended >= since)
@@ -1420,7 +1427,7 @@ class SessionFacetsPgRepository:
                 SessionFacet.failure_signatures,
                 sa.exists(sa.select(User.id).where(User.id == SessionFacet.user_id)).label("known_user"),
             )
-            .where(visible(SessionFacet.__table__))
+            .where(visible(SessionFacet.__table__), _own())
             .where(SessionFacet.failure_type == "capability_gap")
             .where(SessionFacet.task_succeeded.is_(False))
             .where(SessionFacet.correct_refusal.isnot(True))

@@ -342,6 +342,12 @@ from src.models.personal_agent import (
     PersonalAgentSpend,
 )
 from src.models.ops_export import OpsExportState
+from src.models.instance_mirror import (
+    InstanceMirrorCursor,
+    InstanceMirrorPerson,
+    InstanceMirrorRun,
+    InstanceMirrorSample,
+)
 from src.models.otlp_ledger import OtlpLockWaitMinute, OtlpOutcomeMinute, OtlpRejectedTokenMinute
 from src.models.worker_load import WorkerLoadMinute, WorkerRouteMinute
 from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
@@ -935,6 +941,10 @@ __all__ = [
     "McpClientName",
     "ProductEvent",
     "OpsExportState",
+    "InstanceMirrorCursor",
+    "InstanceMirrorPerson",
+    "InstanceMirrorRun",
+    "InstanceMirrorSample",
     "OtlpLockWaitMinute",
     "OtlpOutcomeMinute",
     "OtlpRejectedTokenMinute",
