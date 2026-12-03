@@ -130,6 +130,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_channel_read_marks": ["thread_id", "user_id"],
     "personal_agent_spend": ["attempt_id"],
     "artifact_editor_assist_spend": ["attempt_id"],
+    "artifact_comment_reactions": ["target_id", "user_id"],
     "admin_queue_backlog": ["queue_key", "item_id"],
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
