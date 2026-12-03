@@ -1394,6 +1394,17 @@ class ClientSessionsPgRepository:
             ).all()
         return {(row.user_id, row.client_session_id) for row in rows} & wanted
 
+    def private_sessions_revision(self) -> str:
+        with self._engine.connect() as conn:
+            return str(
+                conn.execute(
+                    sa.text(
+                        "select md5(coalesce(string_agg(client_session_id || ':' || user_id, ',' "
+                        "order by client_session_id, user_id), '')) from private_client_sessions"
+                    )
+                ).scalar_one()
+            )
+
     @contextmanager
     def private_mark_held(self, client_session_id: str, user_id: str) -> Iterator[bool]:
         with self._engine.begin() as conn:

@@ -131,6 +131,24 @@ def test_usage_switch_shares_other_peoples_sessions_except_private_ones(switch_o
     assert own_events.json()["rows"][0][0] == 2
 
 
+def test_marking_a_session_private_retires_cached_rows_of_the_everyone_tables(switch_on):
+    from app.api.query import internal_scope_revision
+    from src.db_pg import get_engine
+
+    reader = {"id": ANALYST_ID, "email": "analyst@test.com"}
+    before = {t: internal_scope_revision(reader, t, None) for t in ("agnes_telemetry_everyone", "agnes_telemetry")}
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO private_client_sessions (client_session_id, user_id, marked_at) VALUES (:s, :u, now())"
+            ),
+            {"s": "s-co-new", "u": OTHER_ID},
+        )
+
+    assert internal_scope_revision(reader, "agnes_telemetry_everyone", None) != before["agnes_telemetry_everyone"]
+    assert internal_scope_revision(reader, "agnes_telemetry", None) == before["agnes_telemetry"]
+
+
 def test_usage_switch_keeps_telemetry_turns_and_llm_calls_to_their_owner(switch_on):
     for user_id in (ANALYST_ID, OTHER_ID):
         usage_repo().emit_server_event(event_type="tool.call", user_id=user_id, username=user_id, props={})

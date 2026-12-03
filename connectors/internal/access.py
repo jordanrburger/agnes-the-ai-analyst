@@ -303,8 +303,9 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         filter_kind="user_id",
         display_name="Agnes telemetry events of everyone",
         description=(
-            "Everyone's tool, skill, sub-agent, MCP and slash-command events on this instance, one row per event: "
-            "who, when, which item and whether it failed. Events from sessions their owner marked private are "
+            "Everyone's tool, skill, sub-agent, MCP and slash-command events on this instance, plus server events "
+            "such as data pulls, one row per event: who, when, which item and whether it failed; `event_type` "
+            "tells the kinds apart. Events from sessions their owner marked private are "
             "left out, except your own. Filter on `occurred_at` (for example the last 7 days). Available only "
             "while the `usage_visible_to_everyone` switch is on; `agnes_telemetry` stays your own events. "
             "Server-side only; query with `agnes query`."
@@ -783,6 +784,14 @@ def people_scope_revision(table_id: str) -> str:
     filtered = _people_filter_clause()
     shown = directory_repo().shown_people_revision() if filtered != "WHERE FALSE" else ""
     return hashlib.sha256(f"{filtered}\n{shown}".encode()).hexdigest()[:16]
+
+
+def private_scope_revision(table_id: str) -> str:
+    from src.repositories import client_sessions_repo, use_pg
+
+    if not is_switch_gated(table_id) or not use_pg():
+        return ""
+    return client_sessions_repo().private_sessions_revision()
 
 
 def internal_table_ids() -> tuple[str, ...]:

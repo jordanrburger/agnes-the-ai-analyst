@@ -54,6 +54,7 @@ from connectors.internal.access import (
     is_internal_table,
     is_people_table,
     people_scope_revision,
+    private_scope_revision,
     withheld_from_sessions,
 )
 from src import query_inputs
@@ -1185,8 +1186,8 @@ def internal_scope_revision(user, table_id: str, conn) -> str:
         "view_as": viewed and is_view_as(user),
     }
     revision = "internal:" + ",".join(name for name, held in facts.items() if held)
-    people = people_scope_revision(table_id)
-    return f"{revision};people:{people}" if people else revision
+    scopes = (("people", people_scope_revision(table_id)), ("private", private_scope_revision(table_id)))
+    return revision + "".join(f";{name}:{value}" for name, value in scopes if value)
 
 
 def _usage_visible_to(user) -> bool:
