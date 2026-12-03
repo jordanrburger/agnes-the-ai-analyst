@@ -83,8 +83,15 @@ def _chat_gateway_provider(name: str) -> bool:
     return bool(name) and configured_provider() == name
 
 
+def _search_provider(name: str) -> bool:
+    from app.instance_config import get_value
+    from src.artifacts.search_models import provider_parts
+
+    return name in provider_parts(get_value("search", default={}))
+
+
 def _routing_provider(name: str) -> str:
-    if not routing_enabled() and not _chat_gateway_provider(name):
+    if not routing_enabled() and not _chat_gateway_provider(name) and not _search_provider(name):
         raise HTTPException(status_code=404, detail={"code": "llm_model_routing_disabled", "message": "Not found"})
     if not PROVIDER_NAME.fullmatch(name):
         raise HTTPException(
@@ -108,7 +115,7 @@ def _provider_configured(name: str) -> bool:
 @router.get("/providers/{name}/key", response_model=ProviderKeyStatus)
 def provider_key_status(name: str, admin: dict = Depends(require_admin)) -> ProviderKeyStatus:
     """Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the
-    llm_model_routing switch is on."""
+    llm_model_routing switch is on, or for a provider chat's gateway or search uses."""
     name = _routing_provider(name)
     present = system_secrets_repo().has(provider_key_secret(name))
     log_safe(user_id=admin.get("id"), action="ai.key.read", resource="ai", params={"provider": name})
@@ -119,7 +126,7 @@ def provider_key_status(name: str, admin: dict = Depends(require_admin)) -> Prov
 def set_provider_key(name: str, body: AiKeyBody, admin: dict = Depends(require_super_admin)) -> None:
     """Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next
     call; no other provider ever does, and the provider never uses the instance's own AI key. Only while the
-    llm_model_routing switch is on."""
+    llm_model_routing switch is on, or for a provider chat's gateway or search uses."""
     name = _routing_provider(name)
     value = body.value.strip()
     if not value:
@@ -139,7 +146,7 @@ def set_provider_key(name: str, body: AiKeyBody, admin: dict = Depends(require_s
 @router.delete("/providers/{name}/key", status_code=204)
 def remove_provider_key(name: str, admin: dict = Depends(require_super_admin)) -> None:
     """Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the
-    llm_model_routing switch is on."""
+    llm_model_routing switch is on, or for a provider chat's gateway or search uses."""
     name = _routing_provider(name)
     system_secrets_repo().delete(provider_key_secret(name))
     log_safe(

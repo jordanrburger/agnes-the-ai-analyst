@@ -783,6 +783,7 @@ from app.api.admin_sensitivity_provider_key import router as admin_sensitivity_p
 from app.api.admin_analytics import router as admin_analytics_router
 from app.api.admin_artifact_data_approvals import router as admin_artifact_data_approvals_router
 from app.api.admin_artifact_guests import router as admin_artifact_guests_router
+from app.api.admin_brain_artifacts import router as admin_brain_artifacts_router
 from app.api.admin_bigquery_test import router as admin_bigquery_test_router
 from app.api.admin_chat import router as admin_chat_router
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
@@ -4100,6 +4101,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_bigquery_test_router)
     app.include_router(admin_artifact_data_approvals_router)
     app.include_router(admin_artifact_guests_router)
+    app.include_router(admin_brain_artifacts_router)
     app.include_router(admin_doctor_router)
     app.include_router(admin_keboola_test_router)
     app.include_router(access_router)

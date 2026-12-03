@@ -7,6 +7,10 @@ from scripts.ci.postmerge_bisect import (
     failing_twice,
     group_by_culprit,
     is_quarantined,
+    jobs_passed,
+    lane_install,
+    lane_jobs,
+    without_redundant_rollup,
     parse_summary_failures,
     quarantine_owner,
     read_quarantine,
@@ -14,6 +18,8 @@ from scripts.ci.postmerge_bisect import (
     run_covers_full_suite,
     should_report_bisect,
     split_flaky,
+    jobs_conclusion,
+    jobs_settled,
     transition,
     write_state,
 )
@@ -178,3 +184,21 @@ def test_the_state_is_written_into_a_directory_that_does_not_exist_yet(tmp_path)
         "run": "1",
         "reported": [],
     }
+
+
+def test_a_failed_nightly_only_job_is_triaged_alone_in_its_own_environment():
+    shard = {"name": "test-shard (1)", "conclusion": "failure"}
+    rich = {"name": "rich-extras", "conclusion": "failure"}
+    assert lane_jobs([shard, rich]) == [rich]
+    assert lane_jobs([shard]) == [shard]
+    assert lane_install(["test-shard (1)", "rich-extras", "docker-e2e"]) == ["dev", "server", "docling", "embeddings"]
+    assert lane_install(["test-shard (1)"]) == ["dev", "server", "extraction"]
+    assert not jobs_settled([{"name": "rich-extras", "status": "in_progress"}])
+    assert jobs_settled([{**rich, "status": "completed"}]) and jobs_conclusion([rich]) == "failure"
+    rollup = {"name": "test", "conclusion": "failure"}
+    assert without_redundant_rollup([rollup, shard]) == [shard]
+    assert without_redundant_rollup([rollup]) == [rollup]
+    jobs = [{"name": "rich-extras", "conclusion": "success"}, {"name": "test-pg (1)", "conclusion": "failure"}]
+    assert jobs_passed(jobs, ["rich-extras"])
+    assert not jobs_passed(jobs, ["rich-extras", "test-pg (1)"])
+    assert jobs_passed(jobs, [])

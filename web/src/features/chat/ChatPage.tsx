@@ -280,7 +280,6 @@ export interface ChatPageProps {
   sendWhileAnswering?: boolean
   voice: Bootstrap['voice']
   agentPanel: boolean
-  agentFirstPrompts?: boolean
   agentChatSetup?: boolean
   agentTopics?: boolean
   quickChoices?: boolean
@@ -416,7 +415,6 @@ export const ChatPage = ({
   sendWhileAnswering = false,
   voice,
   agentPanel,
-  agentFirstPrompts = false,
   agentChatSetup = false,
   quickChoices = false,
   questionOffers = false,
@@ -1144,7 +1142,7 @@ export const ChatPage = ({
     client,
     chatId,
     sessions: sessions.data,
-    ready: !session.loading && active && host?.revealed !== false,
+    ready: host === null && !session.loading && active,
     quiet: () => !draft.value.trim() && !session.state.turnInFlight,
   })
 
@@ -1354,9 +1352,7 @@ export const ChatPage = ({
   const mode = landingMode({ workflow, embeddedAgent, started: started || handingOff })
   const showLanding = mode !== 'none'
   const firstPromptsAgent =
-    agentFirstPrompts && embeddedAgent !== null && !started && !handingOff && !showLanding
-      ? embeddedProfile
-      : null
+    embeddedAgent !== null && !started && !handingOff && !showLanding ? embeddedProfile : null
 
   const lookingForMain = usePaneMainConversation({
     client,
@@ -1388,6 +1384,11 @@ export const ChatPage = ({
     streaming: session.state.turnInFlight,
     off: readOnly || paused || agentsPending || lookingForMain,
   })
+  const modelAsking = modelChoice.asking !== null
+  const cancelModelSwitch = modelChoice.cancel
+  useEffect(() => {
+    if (session.state.turnInFlight && modelAsking) cancelModelSwitch()
+  }, [session.state.turnInFlight, modelAsking, cancelModelSwitch])
   useEffect(() => {
     modelRef.current = modelChoice
   })
@@ -2036,12 +2037,8 @@ export const ChatPage = ({
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
-      model={
-        <>
-          <ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />
-          <ModelPicker choice={modelChoice} busy={session.state.turnInFlight} />
-        </>
-      }
+      approvals={<ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />}
+      model={<ModelPicker choice={modelChoice} busy={session.state.turnInFlight} />}
       call={
         target ? (
           <CallButton

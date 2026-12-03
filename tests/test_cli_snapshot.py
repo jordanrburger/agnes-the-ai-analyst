@@ -37,7 +37,7 @@ def snapshot_cli_app():
     return app
 
 
-def _seed_meta(tmp_path, name="cz_recent", rows=100):
+def _seed_meta(tmp_path, name="cz_recent", rows=100, from_query=None):
     snap_dir = tmp_path / "user" / "snapshots"
     parquet = snap_dir / f"{name}.parquet"
     parquet.write_bytes(b"PAR1\x00\x00PAR1")
@@ -56,6 +56,7 @@ def _seed_meta(tmp_path, name="cz_recent", rows=100):
             bytes_local=parquet.stat().st_size,
             estimated_scan_bytes_at_fetch=0,
             result_hash_md5="abc",
+            from_query=from_query,
         ),
     )
 
@@ -177,6 +178,23 @@ class TestSnapshotRefresh:
         assert result.exit_code == 0, result.output
         assert captured["where"] == "country = 'US'"
 
+    def test_refresh_replays_from_query(self, cli_env, snapshot_cli_app):
+        _seed_meta(cli_env, "recent", from_query="SELECT d FROM events WHERE d > '2026-11-01'")
+        captured = {}
+
+        def fake_post(path, payload):
+            captured.update(payload)
+            return pa.table({"d": [1]}), {}
+
+        with patch("cli.commands.snapshot.api_post_arrow_with_headers", side_effect=fake_post):
+            result = CliRunner().invoke(snapshot_cli_app, ["snapshot", "refresh", "recent"])
+        assert result.exit_code == 0, result.output
+        assert captured["from_query"] == "SELECT d FROM events WHERE d > '2026-11-01'"
+        assert "select" not in captured
+        from cli.snapshot_meta import read_meta
+
+        assert read_meta(cli_env / "user" / "snapshots", "recent").from_query == captured["from_query"]
+
 
 # ---------------------------------------------------------------------------
 # prune
@@ -208,6 +226,26 @@ class TestSnapshotPrune:
         assert result.exit_code == 0
         assert "dropped" in result.output
         assert not (snap_dir / "old_snap.parquet").exists()
+
+    def test_prune_drops_the_snapshot_view_only(self, cli_env, snapshot_cli_app):
+        import duckdb
+
+        _seed_meta(cli_env, "old_snap")
+        parquet = cli_env / "user" / "snapshots" / "old_snap.parquet"
+        db_dir = cli_env / "user" / "duckdb"
+        db_dir.mkdir(parents=True)
+        conn = duckdb.connect(str(db_dir / "analytics.duckdb"))
+        conn.execute(f"COPY (SELECT 1 AS x) TO '{parquet}' (FORMAT parquet)")
+        conn.execute(f"CREATE VIEW old_snap AS SELECT * FROM read_parquet('{parquet}')")
+        conn.execute("CREATE VIEW orders AS SELECT 1 AS id")
+        conn.close()
+
+        result = CliRunner().invoke(snapshot_cli_app, ["snapshot", "prune", "--older-than", "0d"])
+        assert result.exit_code == 0, result.output
+        conn = duckdb.connect(str(db_dir / "analytics.duckdb"), read_only=True)
+        views = {r[0] for r in conn.execute("SELECT view_name FROM duckdb_views() WHERE NOT internal").fetchall()}
+        conn.close()
+        assert views == {"orders"}
 
     def test_prune_larger_than(self, cli_env, snapshot_cli_app):
         # Seed a tiny snapshot (~8 bytes); --larger-than 1m should not match

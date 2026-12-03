@@ -106,6 +106,7 @@ export function Marks({
   data,
   designFallback = false,
   space = false,
+  brain,
 }: {
   artifact: ArtifactView
   sharing: boolean
@@ -116,6 +117,7 @@ export function Marks({
   data?: ReactNode
   designFallback?: boolean
   space?: boolean
+  brain?: ReactNode
 }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
@@ -133,6 +135,7 @@ export function Marks({
           {artifact.status === 'final' && <StatusMark tone="ready" label="Final" />}
         </>
       )}
+      {artifact.status === 'final' && brain}
       {designFallback && (
         <TooltipProvider>
           <Tooltip
@@ -478,6 +481,7 @@ export interface MenuHandlers {
   versions?: () => void
   status?: OverflowMenuItem
   xlsxVersion?: number | null
+  removeFromBrain?: () => void
   rotate: () => void
   setPassword: () => void
   clearPassword: () => void
@@ -606,6 +610,8 @@ export function viewerMenu(
       label: on.space.isSpace ? 'Space settings…' : 'Use as space homepage…',
       onSelect: on.space.open,
     })
+  if (!trashed && on.removeFromBrain)
+    manageItems.push({ label: 'Remove from the Brain', onSelect: on.removeFromBrain })
   if (owner && live) {
     const link: OverflowMenuItem[] = [{ label: 'Reset link…', onSelect: on.rotate }]
     if (artifact.has_password) {

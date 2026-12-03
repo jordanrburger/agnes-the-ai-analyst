@@ -358,6 +358,7 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
     listed = next(row for row in client.get(f"{base}/drafts", headers=headers).json() if row["id"] == draft)
     for shown in (stored, current, listed):
         assert shown["node_types"] == {"service": {}}
+        assert shown["example_links"] == {}
         assert shown["dry_run_results"] is None
         assert shown["document_sample"] == []
     edited = {"service": {}, "team": {"description": "Owners."}}
@@ -397,6 +398,7 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
         result.raise_for_status()
         assert result.json()["node_types"]["team"] == {"description": "Edited meanwhile"}
         assert result.json()["skipped_relationships"] == {}
+        assert result.json()["example_links"] == {}
         assert "protected text" not in result.text
     assert client.put(endpoint, json=stale_edit, headers=headers).status_code == 409
     latest = client.get(endpoint, headers=headers).json()
@@ -466,6 +468,11 @@ def test_http_guided_flow_keeps_questions_and_sample_and_never_publishes_a_docum
     assert body["document_sample"] == chosen
     assert body["node_types"]["service"]["builder_example"]["quote"] == "billing application is owned by"
     assert "builder_example" not in body["node_types"]["team"]
+    file_id = chosen[0]["file_id"]
+    from src.repositories import file_corpora_repo
+
+    slug = file_corpora_repo().get(corpus_id)["slug"]
+    assert body["example_links"] == {file_id: f"/library/{slug}/f/{file_id}"}
 
     impact = client.get(url, params={"include_impact": True}, headers=headers).json()["impact"]
     assert impact["in_scope"] == {"documents": 2, "estimated_cost_usd": None, "cost_basis": "no_history"}
@@ -566,6 +573,7 @@ def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, p
     after = client.post(f"{base}/{ids['vendor']}/dismiss", headers=headers).json()
     assert after["node_types"]["app"] == {"description": "Edited by hand."}
     assert set(after["node_types"]) == {"app", "team"} and set(after["edge_types"]) == {"owned_by"}
+    assert after["node_types"]["team"]["builder_accepted"] is True
     assert after["suggestions"] == []
 
     _add_document(corpus_id, "invoice.md", "An invoice.")

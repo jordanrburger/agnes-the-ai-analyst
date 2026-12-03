@@ -76,6 +76,8 @@ gate: `tests/test_db_schema_version_frozen.py`). If `src/db.py` bumps
 `_vN_to_v(N+1)` step, that is itself `BROKEN: schema_migration_incomplete` —
 the change belongs in an Alembic revision (`references/migration.md`). For a
 new Alembic revision under `migrations/versions/`, verify:
+- No revision the base branch already has gains a parent or a new id
+  (`docs/migrations.md` → *A revision on more than one branch*).
 - Its id has a marker file in `migrations/shipped/` and
   `src/db_pg.py` `Base.metadata` matches.
 - The PR's `changelog.d/` fragment has a bullet under `### Internal` naming it.

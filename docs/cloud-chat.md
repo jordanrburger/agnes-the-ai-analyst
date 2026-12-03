@@ -350,10 +350,12 @@ runaway-conversation guard — ten context windows of re-sent input; the
 per-sender daily spend cap is the cost control. When it trips, the user is
 told the conversation has reached its token budget and to start a new one;
 the reason string surfaces to operators as `max_session_tokens_exhausted`.
-Two kinds of conversation count from a fresh start instead of from their
-first message: an agent's main conversation and topics count from their
-current segment, and a workflow designer conversation (profile
-`workflow-designer`) counts from its last clear. A designer conversation that
+An agent's main conversation and its topics are never refused by this
+budget: they never end, so the per-sender daily spend cap and the agent's
+monthly token budget bound their cost, and reaching the budget only renews
+the conversation's segment (a fresh runtime) before the next turn. A
+workflow designer conversation (profile `workflow-designer`) counts from
+its last clear. A designer conversation that
 has reached the budget is cleared by the server before the socket admits the
 next message, with a divider whose stored part carries
 `reason: "length_limit"`, so the person keeps working in the same
@@ -669,6 +671,13 @@ the `X-Agnes-Mcp-Surface` request header that the server reads on a native
 `tools/list`. `copilot_runtime.canonical_tool` folds `agnes-core` into
 `agnes-foundation`, so approvals, audit, step labels and turn records see the
 same `mcp__agnes-foundation__<tool>` name on both harnesses.
+
+The internal `agnes` stdio server uses the MCP initialize handshake in a
+Copilot sandbox. Copilot probes for the newer protocol before sending
+`initialize`. If loading the source catalog outlasts the probe, Copilot
+sends the handshake on the same connection. Using the handshake protocol
+for this subprocess lets both requests finish on that connection and
+preserves the source instructions loaded at startup.
 
 ### Marketplace plugins in a chat session
 
@@ -2978,8 +2987,9 @@ until started preparation has settled and does not start a runner afterward.
 This ownership covers these preparation bundles, not every older
 asynchronous staging callback in the sandbox lifecycle.
 
-For a fresh managed single-user Web session using the Docker Copilot harness,
-this gated path can omit the unused personal marketplace export. The session
+When a managed single-user Web session needs a new Docker Copilot sandbox,
+this path omits the unused personal marketplace export, including when a
+previous start already created the session directory. The session
 receives its own current scoped marketplace, with a mandatory refresh and
 fingerprint check before spawn. Workspace initialization, feature skills and
 corporate memory still reconcile; other workspace callers keep their existing

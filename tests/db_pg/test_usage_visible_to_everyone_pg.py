@@ -151,3 +151,94 @@ def test_usage_switch_keeps_telemetry_turns_and_llm_calls_to_their_owner(switch_
     assert [int(v) for v in analyst.json()["rows"][0]] == [1, 1, 1]
     assert set(analyst.json()["row_scope"]["policied_tables"]) == {"agnes_telemetry", "agnes_turns", "agnes_llm_calls"}
     assert [int(v) for v in admin.json()["rows"][0]] == [2, 2, 2]
+
+
+def test_everyone_table_shows_the_claude_account(switch_on):
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_session_summary "
+                "(session_file, session_id, username, user_id, processor_version, claude_account) "
+                "VALUES (:f, :s, :u, :uid, 1, :acct)"
+            ),
+            [
+                {
+                    "f": f"{OTHER_ID}/s-co-org.jsonl",
+                    "s": "s-co-org",
+                    "u": "colleague@test.com",
+                    "uid": OTHER_ID,
+                    "acct": "enterprise_org",
+                },
+            ],
+        )
+
+    query = switch_on["client"].post(
+        "/api/query",
+        json={"sql": "SELECT session_id, claude_account FROM agnes_sessions_everyone"},
+        headers=_auth(switch_on["analyst_token"]),
+    )
+
+    assert query.status_code == 200, query.text
+    assert query.json()["rows"] == [["s-co-org", "enterprise_org"]]
+
+
+def test_session_descriptions_name_the_claude_enterprise_tables_the_caller_can_read(switch_on):
+    from app.api.v2_catalog import invalidate_for_table
+    from src.repositories import table_registry_repo
+    from tests.conftest import grant_table_via_package
+
+    client = switch_on["client"]
+    headers = _auth(switch_on["analyst_token"])
+
+    def username(table: str) -> str:
+        response = client.get(f"/api/v2/schema/{table}", headers=headers)
+        assert response.status_code == 200, response.text
+        return {c["name"]: c["description"] for c in response.json()["columns"]}["username"]
+
+    def catalog() -> dict[str, str]:
+        response = client.get("/api/v2/catalog", headers=headers)
+        assert response.status_code == 200, response.text
+        return {t["id"]: t["description"] for t in response.json()["tables"]}
+
+    def detail(table: str) -> str:
+        response = client.get(f"/api/catalog/tables/{table}", headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()["description"]
+
+    plain = {"username": username("agnes_sessions_everyone"), "turns": detail("agnes_turns"), **catalog()}
+
+    for table_id, name, source_table in (
+        ("ce_usage", "team_claude_tokens", "usage_daily"),
+        ("ce_engagement", "team_claude_activity", "engagement_daily"),
+    ):
+        table_registry_repo().register(
+            id=table_id,
+            name=name,
+            source_type="claude_enterprise",
+            source_table=source_table,
+            query_mode="materialized",
+            server_only=True,
+        )
+        invalidate_for_table(table_id, _publish=False)
+
+    assert username("agnes_sessions_everyone") == plain["username"]
+    assert catalog()["agnes_sessions"] == plain["agnes_sessions"]
+
+    grant_table_via_package(None, "ce_usage", ANALYST_ID)
+    invalidate_for_table("ce_usage", _publish=False)
+
+    described = {
+        "username": username("agnes_sessions_everyone"),
+        "own username": username("agnes_sessions"),
+        "turns": detail("agnes_turns"),
+        **catalog(),
+    }
+    for surface in ("username", "own username", "turns", "agnes_sessions", "agnes_sessions_everyone", "agnes_turns"):
+        assert "team_claude_tokens" in described[surface], surface
+        assert "team_claude_activity" not in described[surface], surface
+        assert "ce_usage" not in described[surface], surface
+    for surface in ("username", "turns", "agnes_sessions", "agnes_sessions_everyone", "agnes_turns"):
+        assert described[surface].startswith(f"{plain[surface]} "), surface
+    assert described["agnes_telemetry"] == plain["agnes_telemetry"]

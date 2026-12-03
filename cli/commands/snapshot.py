@@ -6,14 +6,17 @@ import hashlib
 import json as json_lib
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import typer
 
 from cli.lib.snapshot import (
     DEFAULT_POLICIED_TTL,
+    DEFAULT_SERVER_ONLY_TTL,
     SnapshotError,
     create_snapshot_core,
     drop_snapshot,
+    drop_snapshot_views,
     exit_code_for,
     fetch_shape_warnings,
     format_estimate_lines,
@@ -158,13 +161,20 @@ def refresh_cmd(
             )
             raise typer.Exit(2) from exc
 
-    req = {
-        "table_id": meta.table_id,
-        "select": meta.select,
-        "where": where if where else meta.where,
-        "limit": meta.limit,
-        "order_by": meta.order_by,
-    }
+    if meta.from_query is not None and where:
+        typer.echo("Error: --where cannot change a snapshot made with --from-query.", err=True)
+        raise typer.Exit(2)
+    req: dict[str, Any]
+    if meta.from_query is not None:
+        req = {"table_id": meta.table_id, "from_query": meta.from_query, "as": name}
+    else:
+        req = {
+            "table_id": meta.table_id,
+            "select": meta.select,
+            "where": where if where else meta.where,
+            "limit": meta.limit,
+            "order_by": meta.order_by,
+        }
     try:
         table, resp_headers = api_post_arrow_with_headers("/api/v2/scan", req)
     except V2ClientError as e:
@@ -230,6 +240,7 @@ def refresh_cmd(
             expires_at=expires_at,
             policy_fingerprint=policy_fingerprint_header,
             policy_table_id=policy_table_id_header,
+            from_query=meta.from_query,
         )
         write_meta(snap_dir, new_meta)
 
@@ -278,6 +289,7 @@ def prune_cmd(
                 typer.echo("(no matches)")
             return
         swept = sweep_expired_snapshots(snap_dir)
+        drop_snapshot_views(_local_dir(), swept, open_db=_open_duckdb)
         for name in swept:
             typer.echo(f"dropped: {name}")
         if not swept:
@@ -307,6 +319,7 @@ def prune_cmd(
         else:
             with snapshot_lock(snap_dir):
                 delete_snapshot(snap_dir, s.name)
+            drop_snapshot_views(_local_dir(), [s.name], open_db=_open_duckdb)
             typer.echo(f"dropped: {s.name}")
     if not matches:
         typer.echo("(no matches)")
@@ -353,8 +366,8 @@ def create_cmd(
             "is removed by the lazy sweep on the next `agnes pull` (or "
             "`agnes snapshot prune --expired`). Omitting it defaults to "
             f"{_DEFAULT_POLICIED_TTL} when the source table carries an access "
-            "policy (no default, no expiry, otherwise). Pass `--ttl none` to "
-            "opt out of any expiry, policied or not."
+            f"policy, {DEFAULT_SERVER_ONLY_TTL} when it is server_only and not --from-query "
+            "(no expiry otherwise). Pass `--ttl none` to opt out of any expiry."
         ),
     ),
 ):

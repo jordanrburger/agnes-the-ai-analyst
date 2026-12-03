@@ -134,6 +134,7 @@ web/gates/output/
 
 # Vite build output — built in CI and in the Docker image, never committed
 app/web/static/spa/
+static/spa-static/
 
 # Logs
 logs/

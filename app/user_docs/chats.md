@@ -217,6 +217,8 @@ answer arrives, and the steps are not listed afterwards. When the work ended
 on a step that failed, or a step came back with a warning about a definition,
 a line with the reason or warning stays. If a step needed a connection you
 don't have yet, a line says which one and links to where you can connect it.
+On the Copilot engine, a new conversation can take a few extra seconds to load
+your connected tools. It uses the connections you already approved.
 Sources, questions and requests for permission show as before.
 
 In Slack, Teams and other places where a reply arrives as one message,
@@ -508,11 +510,9 @@ to see where the answer ended". When nothing is running on the server, it says
 
 ### Sending another message while {{ brand }} is answering
 
-While an answer is being written, the send button is **Stop**, and you send
-your next message once the answer is done. When your administrator has turned
-on answering follow-up messages together, you can send while {{ brand }} is
-answering: with text in the box, Enter sends it, and with the box empty the
-button still stops the answer. A message you send mid-answer shows as
+You can send your next message while {{ brand }} is answering: with text in
+the box, Enter sends it, and with the box empty the button still stops the
+answer. A message you send mid-answer shows as
 **Waiting** until {{ brand }} takes it at the next safe point, never in the
 middle of a step that is running. The unfinished answer then disappears, and
 {{ brand }} answers your earlier and your new message together in one reply.
@@ -521,6 +521,9 @@ are separate tasks, the reply answers each in its own part. This works in the
 web chat, in conversations with agents too. Stop still stops the answer. In a
 chat shared with other people, only your own messages join your answer; a
 message someone else sends waits for its own turn and is answered as them.
+Where your administrator has turned this off, the send button is **Stop**
+while an answer is being written, and you send your next message once it is
+done.
 
 ### If you send messages very quickly
 
@@ -568,7 +571,7 @@ backoff, not a fixed delay.
 
 ### An answer with one number
 
-Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack.
+Unless your administrator has turned off the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack.
 
 ### An answer you can work with
 
@@ -931,7 +934,7 @@ card instead of plain text, and it fills in while {{ brand }} writes it:
   still being written you see Slack's own chart in its place. Where the
   Slack app cannot upload images, the chart stays Slack's own chart. Open the
   conversation on the web for the interactive chart.
-- Where the answer card is turned on, an answer whose result is one number
+- Unless the answer card is turned off, an answer whose result is one number
   shows the number large, with its period and its change, and a **Based on**
   line at the end, as on the web. A bullet that names its source links to
   that source in {{ brand }} on the web.

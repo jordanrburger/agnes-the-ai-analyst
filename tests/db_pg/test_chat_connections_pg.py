@@ -318,6 +318,7 @@ def test_the_owner_attaches_a_connection_from_a_terminal_but_no_connector_or_age
 
 
 def test_without_the_parity_switch_a_terminal_cannot_attach_by_agent(world):
+    world.flags["agent_surface_parity"] = False
     made = world.client.post(
         "/auth/tokens", headers=_auth(world.owner), json={"name": "cli", "expires_in_days": 5, "surface": "stack"}
     )

@@ -1286,6 +1286,12 @@ and organize its Pages or space members without reopening it as Draft.
 The status stays Final unless you explicitly change it. Without this feature,
 the existing Final content protection remains in effect.
 
+**Add to the Brain.** When the Brain is on, marking an artifact Final can also add it to the Brain as a **Brain Artifact**. Every place that marks Final (the artifact page, the list, the status bar in the reader and the bulk bar) opens the same small window. It shows who can read the artifact, an **Add to the Brain** box that is ticked, and a description you can edit; the description is what search and the Brain page show about it. {{ brand }} picks the domain; you do not. Untick the box for a plain Final. Only the owner or an admin can add; an editor sees **Ask the owner to add it to the Brain.** and the artifact is still marked Final. In a bulk action the box applies to all selected artifacts you own, and the descriptions stay as they are.
+
+A Brain Artifact shows a **Brain Artifact** badge with its domain and a **Remove** button for the owner, an admin or a Domain Owner of that domain. Removing it leaves the artifact Final and keeps an admin's batch from adding it again. Moving it back to Draft or to the trash takes it out of the Brain. Brain Artifacts are listed on their Brain's page and found first in search; nothing is pushed into conversations.
+
+From the command line, `agnes artifact settings <id> --status final` adds it to the Brain unless you pass `--no-brain`; `--description "..."` sets the description. `agnes artifact brain add <id>` and `agnes artifact brain remove <id>` change it later. `agnes artifact list --in-brain "<words>"` searches only Brain Artifacts, and the `artifact_list` tool takes `in_brain`. The `artifact_settings` tool takes `brain` and `brain_description` with `status` final.
+
 Under **Webhooks**, **Marked as final** can notify a receiver when Draft first
 becomes Final. The notification names the version at that moment. Saving the
 same status again does not repeat it; choose **New version** too if the receiver
@@ -1814,8 +1820,9 @@ like any other and can be inspected in *Check numbers* while it is kept; the
 filter a reader chose is shown separately from any limit their access puts on
 the data. On a report where each reader sees their own data and that opens
 all its numbers in one request (your admin's faster live-data opening), a
-filtered number or a number for a period you picked shows no verification chip:
-it is computed for you at once and not kept, so it was not checked. From the command line use `agnes artifact query <id> <name>
+filtered number shows the same verification chip it would show otherwise, even
+though it is computed for you at once and not kept; *Check numbers* stays
+hidden on such a report. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
 **A date range readers pick.** When your admin has turned on reader
@@ -1922,6 +1929,11 @@ reads inputs from MCP tools works in a report that uses each reader's own
 access: {{ brand }} fetches those rows with the reader's own sign-in, and a reader
 who is not signed in to the source sees a link to connect instead of numbers.
 Such a query cannot be used with shared data.
+On a report that opens all its numbers in one request (your admin's faster
+live-data opening), such a query is fetched in that request too and nothing is
+kept for the reader on the server: an input that fails shows that query's
+problem instead of the reader's earlier numbers, and these numbers show the
+same verification chip as after a refresh.
 When a column the query reads is missing in every row the source returned to a
 reader, that reader still sees the number, but it is *Not verified* and the
 report names the column, for example `sales.amount`. Another reader with a full

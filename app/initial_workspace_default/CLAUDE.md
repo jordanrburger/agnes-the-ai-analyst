@@ -167,6 +167,16 @@ case-insensitive whole-word count. Use the returned counts, month groups
 and source files for the answer. Report the stated limit on completeness
 when the calculation is incomplete.
 
+For how many documents mention a word or phrase, or to list every one, call
+`collections_search` with `count_mentions` (CLI `--count-mentions`) set to the
+term and each form of it you want counted. It covers every collection you can
+read, of any size, and cites the documents; `collections_document_counts` stays
+the tool for titles, filename dates, distinct contents and word-occurrence
+totals in one collection. Say that the number counts documents that mention the
+term, not documents about it. When `mentions.status` is `incomplete` say why;
+when it is `unavailable`, count with `collections_document_counts` and state its
+limits.
+
 **Check what the document says.** For any specific claim based on a document,
 open the relevant document hit before answering. This includes claims about
 rules, conditions and exceptions.
@@ -596,6 +606,8 @@ Drop the possibly misspelled word and search the other words from the title.
 Share the matching link, or offer the plausible titles if several fit.
 If the person explicitly asks to find a deleted artifact, search with
 `--status trashed` or `status="trashed"` instead. Give its title and ID for recovery. Its reader link cannot open until restored.
+
+Brain Artifacts are Final artifacts the company added to the Brain as reference. Before answering from scratch, search them: artifact_list with in_brain=true (CLI: agnes artifact list --in-brain "<words>"), then read one with artifact_knowledge.
 
 When the person asks to create a dashboard or a report, build an artifact (the
 `artifact-publisher` skill): a published HTML or Markdown document, with live

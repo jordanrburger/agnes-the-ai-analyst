@@ -547,7 +547,7 @@ _Avoid_: metadata (unqualified), front matter, Attribute
 An Artifact whose content can still be changed. Draft describes work in progress, not who may read it; a shared Draft remains shared.
 
 **Final Artifact**:
-An Artifact whose current published version has completed a creation phase and is considered valid for use. It remains a living document that can receive updates; the transition from Draft can notify downstream publication processes. Final does not change its sharing, freeze live data or finalize the independent members of a Space.
+An Artifact whose current published version has completed a creation phase and is considered valid for use. It remains a living document that can receive updates; the transition from Draft can notify downstream publication processes. Final does not change its sharing, freeze live data or finalize the independent members of a Space. Its owner can add it to the Brain as a Brain Artifact.
 
 **Artifact reader experience**:
 How an Artifact opens and which presentation choices, reader-menu shortcuts and companion chat it offers. These display choices do not grant or revoke access to the Artifact, its data or commenting.
@@ -960,7 +960,7 @@ Artifact search that ranks by meaning: the current version of each Artifact and 
 _Avoid_: Vector search, AI search, smart search
 
 **Keboola GPU**:
-The choice of search model that uses a model service from Keboola for Semantic search and Collections. Whoever runs the server switches it on and writes its addresses and models into the instance configuration; choosing it copies them into the search settings, and the admin adds only the access key. Text of documents and artifacts is sent to the service. Not a built-in model, which runs inside the instance.
+The choice of search model that uses a model service from Keboola for Semantic search and Collections. Whoever runs the server switches it on and writes its addresses and models into the instance configuration; choosing it copies them into the search settings, and the admin adds only the access key. The service receives the text of documents and artifacts, search queries and the text found for them, and the Brain's open knowledge questions, source gaps and the memory items compared with them. Not a built-in model, which runs inside the instance.
 _Avoid_: Hosted model, GPU model, managed embeddings
 
 **Access end date**:
@@ -1154,7 +1154,7 @@ Questions an admin keeps in Brain, each with an Expected answer per Persona, and
 _Avoid_: eval set, test set, dataset, question file
 
 **Story**:
-An optional part of a Brain Score set: chats the set's Personas say and Brain steps between them, played through the real Brain before the questions are asked, so a run checks what Agnes answers after it was taught or corrected. What it writes is Hidden test data. Version 1 stores the story; runs play it from a later release.
+An optional part of a Brain Score set: chats the set's Personas say and Brain steps between them, played through the real Brain before the questions are asked, so a run checks what Agnes answers after it was taught or corrected. What it writes is Hidden test data, and each step's checks are graded in the run.
 _Avoid_: scenario, fixture, test case
 
 **Persona** (scoring):
@@ -1200,6 +1200,10 @@ _Avoid_: majority vote, auto-resolve, consensus (alone)
 **Brain Space**:
 The Space where one Brain reads company memory as Brain Pages: **Brain · Company** for what reaches everyone, **Brain · Finance** for the Finance Memory Domain. A person sees the Brain Space of every Brain they may read, and its index groups the Brain Pages by Memory Domain or function. Agnes Brain publishes and arranges it; Memory Items stay the truth behind it. There are no combined group Spaces.
 _Avoid_: Brain (the rail destination), knowledge base, wiki, Area
+
+**Brain Artifact**:
+A Final Artifact its owner or an admin added to the Brain. It is listed on its Brain's page and found first by artifact search, with its description; the Brain picks its Memory Domain. Nothing about it is pushed into sessions.
+_Avoid_: Brain reference, indexed artifact, Library
 
 **Brain Page**:
 One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Under Brain autopilot it can end with a short part for definitions of its subject that nobody has settled yet, which are not facts. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment. The facts of subjects with fewer items share one page per Brain, **General**, until their subject has three and gets its own page.
@@ -2966,7 +2970,7 @@ Where chat sends its Claude calls: chat's own Anthropic key, the server's worklo
 _Avoid_: Claude credential, Anthropic provider
 
 **Named Provider**:
-An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
+An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. An “Other compatible service” one can also be picked to serve the embedding model or the re-ranking model of search, and may then list no models. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
 
 **LLM Gateway**:
@@ -3126,11 +3130,11 @@ Who answers a given kind of issue report: one of the instance's groups, or the s
 _Avoid_: Assignee (that is a person, a responder is a group or the tracker), owner, queue
 
 **Rubric**:
-The instance's list of issue responders, each with a description of what it takes, together with the coordinators group behind the default responder. While a rubric is on, new reports wait for triage before anything is sent to the support tracker.
+The instance's list of issue responders, each with a description of what it takes, together with the coordinators group behind the default responder and, optionally, a description of what the coordinators take on purpose. While a rubric is on, new reports wait for triage before anything is sent to the support tracker.
 _Avoid_: Routing rules, triage config
 
 **Default Responder**:
-The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, when the reporter is the only member of the chosen group, or when the report is withheld from outside services. Staffed by the coordinators group, or by the `Admin` group when none is named.
+The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, when the reporter is the only member of the chosen group, or when the report is withheld from outside services; also the kinds of report the rubric's coordinators description names. Staffed by the coordinators group, or by the `Admin` group when none is named.
 _Avoid_: Fallback queue, catch-all
 
 **Released Key**:

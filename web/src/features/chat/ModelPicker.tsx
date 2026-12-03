@@ -1,5 +1,4 @@
 import { Badge, Button, Command, Popover, Tooltip } from '@keboola/design'
-import { ChevronDown } from '@keboola/design/icons'
 import { useState } from 'react'
 import { ConfirmAction, QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns'
 import {
@@ -67,11 +66,10 @@ export const ModelPicker = ({ choice, busy }: { choice: ModelChoice; busy: boole
             <span className="tw:max-w-40 tw:truncate" title={modelLabel(choice.current)}>
               {modelLabel(choice.current)}
             </span>
-            <ChevronDown aria-hidden size={16} />
           </Button>
         </Popover.Trigger>
         <Popover.Content align="end" side="top" collisionPadding={16} className="tw:w-72 tw:p-0">
-          <Command loop shouldFilter={false}>
+          <Command loop shouldFilter={false} compact>
             <Command.Content>
               {filterable && (
                 <Command.Input

@@ -285,6 +285,7 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     _handler("artifact_versions", "code_review_reviewer", "artifact_authorship"),
     _handler("artifact_page_versions", "author_user_id", "artifact_authorship"),
     _handler("artifacts", "data_identity_user_id", "artifact_authorship"),
+    *_moves("artifacts", "brain_changed_by"),
     *_keeps("artifact_prepared_consents", "user_id", PREPARED_CONSENT, "user_id"),
     *_keeps("document_reader_access", "user_id", READER_VERIFIED, "user_id"),
     *_not_refs("document_reader_access", "subject"),

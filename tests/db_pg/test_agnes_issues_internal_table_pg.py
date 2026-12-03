@@ -190,7 +190,9 @@ def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backen
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
     _boot()
     _grant_usage_package(ANALYST_ID)
-    issue_triage_repo().save_rubric(responders=[], coordinators_group_id=None, enabled=True, updated_by="admin1")
+    issue_triage_repo().save_rubric(
+        responders=[], coordinators_group_id=None, coordinators_description=None, enabled=True, updated_by="admin1"
+    )
     mine = issue_reports_repo().create(
         title="mine",
         body=None,

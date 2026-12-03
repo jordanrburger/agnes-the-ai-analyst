@@ -34,8 +34,8 @@ newly imported documents and calls the model at most once a day.
 - It reads a sample of up to 12 of the documents that are new since its last
   check, not every one of them.
 - With a draft that has types it only **suggests** missing ones. They wait in
-  **Suggested types** on the Review step. **Add** puts a type into
-  the draft, where you can rename or edit it. **Dismiss** removes it, and its
+  **Suggested** on the Review step. **Add** puts a type into
+  the draft as done, where you can still rename or edit it. **Dismiss** removes it, and its
   name is not suggested again. Your own edits are never overwritten.
 - It reads only collections shared with everyone in the workspace, because
   every admin sees the types it writes. Private and group-only collections,
@@ -54,7 +54,8 @@ and why a new type costs more than a new attribute.
 
 ## Reviewing types
 
-Each type has a card with its description, an example quote from your documents,
+Counters switch between **Suggested**, **To review** and **Done**. Types waiting for you are cards, three at a time;
+**Show next** brings more. A handled type moves to the compact **Done** list below. Each type has its description, an example quote from your documents,
 **what we store about it** (its attributes) and its **allowed values**.
 
 - **Accept** marks a type as reviewed. Publishing includes every type in the
@@ -67,7 +68,9 @@ Each type has a card with its description, an example quote from your documents,
   **Undo** in the message that confirms the drop brings back their definitions and saved examples, including quotes only another editor can read. A relationship whose endpoint was removed in the meantime stays dropped.
 
 An example quote appears only when it was found word for word in a sampled
-document, and only to people who can read that document.
+document, and only to people who can read that document. The document name
+under the quote opens that file in the Library. The link opens the whole file,
+not the passage.
 
 ## Testing and price
 

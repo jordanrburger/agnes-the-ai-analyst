@@ -576,8 +576,9 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
     if planned is not None:
         expected = planned
 
-        async def authorize() -> Any:
+        async def authorize(begin_claim: Callable[[], None]) -> Any:
             current_row, current_agent, _ = await broker._routing_authority(request, raw_body, chat_config)
+            begin_claim()
             return await prepare_attempt_async(
                 current_row, raw_body, tier or "", reason or "", current_agent, expected=expected, wire=wire
             )
@@ -610,8 +611,10 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
                     finally:
                         await routed_body.aclose()
             except TimeoutError as exc:
+                logger.warning("broker: routed model request timed out during %s", routed_body.phase)
                 raise httpx.WriteTimeout(
-                    "Routed provider body dispatch deadline reached", request=upstream_request
+                    f"Routed provider body dispatch deadline reached during {routed_body.phase}",
+                    request=upstream_request,
                 ) from exc
     except httpx.TransportError as exc:
         logger.warning("broker: chat model provider %s is unreachable (%s)", target.name, type(exc).__name__)

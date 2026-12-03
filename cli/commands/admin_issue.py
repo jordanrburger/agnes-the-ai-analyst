@@ -36,6 +36,7 @@ from cli.fixed_width import column_width, fixed_width_cell, fixed_width_row
 from cli.issue_render import comment_author as _comment_author
 from cli.issue_render import header_line as _header_line
 from cli.issue_render import reporter_name
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import issue_not_found_hint
 
@@ -295,6 +296,8 @@ def _print_rubric(body: dict) -> None:
     state = f"on since {body.get('enabled_at')}" if body.get("enabled") else "off"
     typer.echo(f"Triage: {state}")
     typer.echo(f"Coordinators group: {body.get('coordinators_group_id') or 'Admin (no group named)'}")
+    if body.get("coordinators_description"):
+        typer.echo(f"Coordinators also take: {terminal_plain(body['coordinators_description'])}")
     responders = body.get("responders") or []
     if not responders:
         typer.echo("No responders: every report goes to the coordinators.")
@@ -331,7 +334,9 @@ def set_rubric(
     The file holds `responders` (each with `id`, `name`, `description`, `kind`
     of `group` or `support_tracker`, `group_id` for a group, and an optional
     `sensitive: true` that sends its reports straight to it, never held for an
-    automated answer), an optional `coordinators_group_id`, and `enabled`.
+    automated answer), an optional `coordinators_group_id`, an optional
+    `coordinators_description` of what the coordinators take on purpose, and
+    `enabled`.
     Switching it on makes new reports wait for triage; reports filed before
     that are sent as before.
     """
