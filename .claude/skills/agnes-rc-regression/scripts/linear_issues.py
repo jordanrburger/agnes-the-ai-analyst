@@ -41,6 +41,7 @@ QA_LABEL = "QA"
 SUITE_CHARTER = "baseline"
 FAILING = ("failed", "xfailed")
 NOT_FAILING_CLASS = "known_now_passing"
+CLOSED_STATES = ("Done", "Canceled", "Duplicate")
 EVIDENCE_DIRS = {"evidence", "shots"}
 UPGRADE_DOMAIN = "domain:operation"
 find_secrets = _load("scan_secrets", RC_SCRIPTS / "scan_secrets.py").find_secrets
@@ -340,7 +341,7 @@ def comment_body(meta: dict, finding: dict, mapping: dict, has_zip: bool) -> str
 
 def is_reuse(match: dict) -> bool:
     return match.get("relation") == "duplicate" or (
-        match.get("relation") == "incomplete-fix" and match.get("match_state") not in ("Done", "Canceled")
+        match.get("relation") == "incomplete-fix" and match.get("match_state") not in CLOSED_STATES
     )
 
 
@@ -798,6 +799,9 @@ def apply(args, rows: list[dict]) -> None:
     ]
     if moved:
         raise SystemExit(f"{moved} wait for evidence but are not in team {meta['team']}; correct filed.jsonl")
+    refuse_unmarked(
+        meta["team"], Path(args.run_dir), [r for r in load_ledger(ledger) if r.get("attach_pending")]
+    )
     for pending in [r for r in load_ledger(ledger) if r.get("attach_pending")]:
         archive = out / f"{pending['finding']}-evidence.zip"
         if not archive.is_file():
