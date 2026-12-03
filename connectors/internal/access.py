@@ -1406,6 +1406,51 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
         conn.execute(f"DROP TABLE {batch}")
 
 
+def _registered_copy_error(name: str, exc: duckdb.Error) -> InternalAccessError:
+    if isinstance(exc, duckdb.OutOfMemoryException):
+        memory_mb = _positive_query_setting("internal_memory_limit_mb", _INTERNAL_COPY_MEMORY_MB_DEFAULT, int)
+        return InternalAccessError(
+            f"registered table {name!r} is too large to join with built-in tables "
+            f"within the {memory_mb} MB a query over built-in tables may use"
+        )
+    logger.warning("copy of registered table %s failed", name, exc_info=exc)
+    return InternalAccessError(f"registered table {name!r} could not be read for this query; retry the query")
+
+
+def _copy_registered_table(conn, source, name: str, give_up_at: float | None, *, empty: bool) -> None:
+    relation = quote_ident(name)
+    deadline = arm_query_deadline(source, _seconds_until(give_up_at))
+    try:
+        if not empty:
+            rows = source.execute(
+                f"SELECT count(*) FROM (SELECT 1 FROM {relation} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1})"
+            ).fetchone()[0]
+            if rows > _PG_MATERIALIZE_ROW_CAP:
+                raise InternalAccessError(
+                    f"registered table {name!r} holds more than {_PG_MATERIALIZE_ROW_CAP} rows, "
+                    "which is too many to join with built-in tables in one query"
+                )
+        limit = 0 if empty else _PG_MATERIALIZE_ROW_CAP
+        stream = source.execute(f"SELECT * FROM {relation} LIMIT {limit}").to_arrow_reader(_PG_COPY_BATCH_ROWS)
+        conn.register("_registered_src", stream)
+        try:
+            _execute_copy_statement(conn, f"CREATE TABLE {relation} AS SELECT * FROM _registered_src", give_up_at)
+        finally:
+            conn.unregister("_registered_src")
+    except duckdb.InterruptException:
+        raise
+    except duckdb.Error as exc:
+        raise _registered_copy_error(name, exc) from exc
+    finally:
+        if deadline is not None:
+            deadline.cancel()
+
+
+def _lock_copy(conn) -> None:
+    conn.execute("SET enable_external_access = false")
+    conn.execute("SET lock_configuration = true")
+
+
 def _materialized_internal_duckdb(
     refs,
     where_clauses: Mapping[str, str],
@@ -1414,6 +1459,8 @@ def _materialized_internal_duckdb(
     empty_copy: bool = False,
     give_up_at: float | None = None,
     pushed: Mapping[str, tuple[Pushed, ...]] | None = None,
+    registered_tables: tuple[str, ...] = (),
+    registered_source=None,
 ):
     """Build a fresh in-memory DuckDB holding ONLY the referenced internal
     source tables, each populated with the caller's RBAC-filtered rows read
@@ -1468,9 +1515,10 @@ def _materialized_internal_duckdb(
                     table, columns, masks, select_list, where = source_of(pg, table_id)
                     if not _create_empty_copy_from_pg(pg, conn, table, columns, masks, select_list, where):
                         to_copy.append(table_id)
-        if to_copy:
+        if to_copy or (registered_tables and not empty_copy):
             _internal_copy_slots.acquire(_seconds_until(give_up_at))
             holds_slot = True
+        if to_copy:
             with engine.connect() as pg:
                 sources = [source_of(pg, table_id) for table_id in to_copy]
                 if not empty_copy:
@@ -1487,6 +1535,9 @@ def _materialized_internal_duckdb(
                         f"{where} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}",
                         give_up_at,
                     )
+        for name in registered_tables:
+            _copy_registered_table(conn, registered_source, name, give_up_at, empty=empty_copy)
+        _lock_copy(conn)
     except (SQLAlchemyError, ValueError) as exc:
         release()
         raise _internal_copy_error(exc) from exc
@@ -1599,6 +1650,8 @@ def execute_internal_query(
     withhold_transcript_columns: bool = False,
     reads_transcripts: bool = False,
     plan_only: bool = False,
+    registered_tables: tuple[str, ...] = (),
+    registered_source=None,
 ) -> tuple[list[str], list[tuple], RowCutoff | None]:
     """Run a SELECT against per-request-scoped internal views.
 
@@ -1738,6 +1791,8 @@ def execute_internal_query(
             empty_copy=plan_only,
             give_up_at=give_up_at,
             pushed=pushable_filters(sql, refs, stripped),
+            registered_tables=registered_tables,
+            registered_source=registered_source,
         )
     elif restricted:
         # DuckDB backend, non-admin: allowlist-by-construction. Materialise ONLY
