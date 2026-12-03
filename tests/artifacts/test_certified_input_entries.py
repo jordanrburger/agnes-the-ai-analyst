@@ -38,6 +38,8 @@ from tests.artifacts.test_certified_entries import (  # noqa: F401
     sync_states,
 )
 from tests.artifacts.test_fetch_live import BUNDLE, OTHER, _throttled_once, cache, registry, upstream  # noqa: F401
+from tests.artifacts.test_compute import review  # noqa: F401
+from tests.artifacts.test_filtered_runs import direct_switch  # noqa: F401
 from tests.artifacts.test_verified_numbers import _metric_governance_on  # noqa: F401
 
 SQL = "SELECT s.amount, i.id FROM subs s JOIN issues i ON i.id > $n"
@@ -1025,24 +1027,17 @@ CURSOR = {"paging": {"cursor_arg": "after", "next_cursor_path": "next", "has_mor
     [({}, None, 1, 1), (CURSOR, None, 3, 3), ({}, 60, 1, 2)],
     ids=["shared", "cursor_paged_shared", "past_the_byte_budget_unshared"],
 )
-def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_audits_each_entry(
-    svc, repos, live, joined, registry, runner, monkeypatch, paging, run_bytes, pages, upstream_calls
-):
-    from app import instance_config
+def _tool_calls(registry, monkeypatch, pages: int = 1):
+    from types import SimpleNamespace
+
     from app.services import passthrough_call
     from connectors.mcp.client import ToolCallResult
     from src.artifacts import mcp_fetch
 
-    if paging:
-        joined["check"](joined["recertify"](SQL, inputs=[_input(**paging)]))
-    _second_query(joined, tool="search_issues", **paging)
-    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
-    sent: list = []
-    charged: list = []
-    audited: list = []
+    calls = SimpleNamespace(sent=[], charged=[], audited=[])
 
     async def call_tool_async(source, tool_name, arguments=None, **kwargs):
-        sent.append((tool_name, kwargs["caller_user_id"]))
+        calls.sent.append((tool_name, kwargs["caller_user_id"]))
         page = int(str((arguments or {}).get("after") or "c1")[1:])
         more = page < pages
         answer = json.dumps({"items": [{"id": 900000 + page}], "next": f"c{page + 1}" if more else None, "more": more})
@@ -1052,22 +1047,35 @@ def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_aud
         tool = registry.tools.get(tool_id)
         return passthrough_call._Plan(tool, registry.sources.get(tool["source_id"]), ctx.authority.user_id, None)
 
+    monkeypatch.setattr(mcp_fetch, "_default_call", real_default_call)
+    monkeypatch.setattr(mcp_fetch, "reserve_fetch_call", lambda key, *_a, **_k: calls.charged.append(key) or True)
+    monkeypatch.setattr(passthrough_call, "_gate", gate)
+    monkeypatch.setattr(passthrough_call, "prepare_guard", lambda *_a, **_k: None)
+    monkeypatch.setattr(passthrough_call, "call_tool_async", call_tool_async)
+    monkeypatch.setattr(passthrough_call, "_audit_call", lambda ctx, tool_id, *_a: calls.audited.append(tool_id))
+    return calls
+
+
+def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_audits_each_entry(
+    svc, repos, live, joined, registry, runner, monkeypatch, paging, run_bytes, pages, upstream_calls
+):
+    from app import instance_config
+
+    if paging:
+        joined["check"](joined["recertify"](SQL, inputs=[_input(**paging)]))
+    _second_query(joined, tool="search_issues", **paging)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
     if run_bytes is not None:
         monkeypatch.setattr(live, "viewer_query_workers", lambda: 1)
         configured = instance_config.artifacts_limits
         monkeypatch.setattr(
             instance_config, "artifacts_limits", lambda: {**configured(), "max_fetch_run_bytes": run_bytes}
         )
-    monkeypatch.setattr(mcp_fetch, "_default_call", real_default_call)
-    monkeypatch.setattr(mcp_fetch, "reserve_fetch_call", lambda key, *_a, **_k: charged.append(key) or True)
-    monkeypatch.setattr(passthrough_call, "_gate", gate)
-    monkeypatch.setattr(passthrough_call, "prepare_guard", lambda *_a, **_k: None)
-    monkeypatch.setattr(passthrough_call, "call_tool_async", call_tool_async)
-    monkeypatch.setattr(passthrough_call, "_audit_call", lambda ctx, tool_id, *_a: audited.append(tool_id))
+    calls = _tool_calls(registry, monkeypatch, pages)
     results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
     assert results["big"]["rows"] == results["other"]["rows"] == [[1]]
-    assert sent == [("search_issues", VIEWER["id"])] * upstream_calls
-    assert len(charged) == 2 * pages and audited == ["t-search_issues"] * (2 * pages)
+    assert calls.sent == [("search_issues", VIEWER["id"])] * upstream_calls
+    assert len(calls.charged) == 2 * pages and calls.audited == ["t-search_issues"] * (2 * pages)
     rows = tuple((900000 + page,) for page in range(1, pages + 1))
     assert [call["inputs"]["issues"].rows for call in runner.calls] == [rows] * 2
 
@@ -1251,3 +1259,211 @@ def test_an_access_change_after_the_run_keeps_the_measured_attempt(monkeypatch):
         3000,
         "failed",
     )
+
+
+def _open_directly(live, pub, viewer=VIEWER, names=("big",)) -> dict:
+    from types import SimpleNamespace
+
+    from app.artifacts.reader_auth import DataContext
+    from src.artifacts import compute
+
+    verified = DataContext(
+        artifact=pub,
+        user=viewer,
+        level="read",
+        claims={"ver": pub.get("head_version"), "bnd": {"sb": "cookie"}},
+        current_version=pub.get("head_version"),
+    )
+    request = SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id=None))
+    context = compute.ComputeContext.for_reader(verified, request)
+    lines: dict = {}
+
+    def collect(item) -> None:
+        run.taken(item)
+        if item is compute.END:
+            run.close("done")
+            return
+        line = json.loads(item.wire)
+        lines[line["name"]] = (line, item.meta)
+
+    run = compute.ArtifactCompute(live).compute(context, list(names), generation=1, purpose="open", emit=collect)
+    run.start()
+    run.producer.join(30)
+    return lines
+
+
+RAW = {"name": "raw", "sql": "SELECT 1 AS n FROM subs"}
+
+
+@pytest.mark.parametrize("answer", ["complete", "column_missing", "over_the_byte_cap"])
+def test_a_direct_open_shows_what_a_refresh_shows_and_keeps_nothing_for_the_reader(
+    live, pub, upstream, runner, cache, limits, review, direct_switch, answer
+):
+    from src.artifacts import ledger_access
+    from tests.artifacts.test_compute import _delta, _ledger_accesses
+
+    if answer == "column_missing":
+        upstream.answer = NO_ID
+    if answer == "over_the_byte_cap":
+        limits["max_result_bytes"] = 60
+    live.cache = ledger_access.counted(live.cache, "refresh_viewer")
+    before = _ledger_accesses()
+    line, meta = _open_directly(live, pub)["big"]
+    assert _delta(before, _ledger_accesses()) == {}
+    assert not [key for key in cache._kv if key.startswith(certified_input_live.KEY_PREFIX)]
+    assert [c["user"] for c in upstream.calls] == ["u2"]
+    if answer == "over_the_byte_cap":
+        assert line["error"]["code"] == "result_too_large" and "rows" not in line
+        assert meta.verification == {"status": "unverified", "reason": "refused"}
+        return
+
+    refreshed = _refresh(live, pub)
+    assert _delta(before, _ledger_accesses()).get(("certified_input", "write"), 0) > 0
+    assert [key for key in cache._kv if key.startswith(certified_input_live.KEY_PREFIX)]
+    shown = ("columns", "rows", "row_count", "truncated")
+    assert {k: line[k] for k in shown} == {k: refreshed[k] for k in shown}
+    assert runner.calls[0]["inputs"]["issues"].rows == runner.calls[1]["inputs"]["issues"].rows
+    assert runner.calls[0]["sql"] == runner.calls[1]["sql"] and runner.calls[0]["user"] == VIEWER
+    legacy = refreshed["verification"]
+    assert meta.verification == {"status": legacy["status"], "reason": legacy["reason"]}
+    assert meta.verification["status"] == ("verified" if answer == "complete" else "unverified")
+    assert "verification" not in line and "evidence" not in line
+
+
+@pytest.mark.parametrize(
+    ("refusal", "status"),
+    [
+        ("needs_connection", 403),
+        ("grant_denied", 403),
+        ("upstream_failed", 502),
+        ("definition_changed", 409),
+        ("inputs_off", 503),
+    ],
+)
+def test_a_refused_input_refuses_only_its_query_with_the_refresh_reason_and_runs_nothing_for_it(
+    svc, repos, live, joined, upstream, runner, switch, review, direct_switch, refusal, status
+):
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(RAW), dict(ENTRY)])
+    if refusal == "needs_connection":
+        upstream.check = PassthroughOutcome(NEEDS_CONNECTION, "credential_missing", "connect", source_id="src-gh")
+    if refusal == "grant_denied":
+        upstream.check = PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh")
+    if refusal == "upstream_failed":
+        upstream.answer = BAD
+    if refusal == "definition_changed":
+        joined["change"](SQL + " AND s.amount > 0", inputs=[_input()])
+    if refusal == "inputs_off":
+        switch["on"] = False
+    lines = _open_directly(live, pub, names=("raw", "big"))
+    assert lines["raw"][0]["rows"] == [[1]]
+    error = lines["big"][0]["error"]
+    assert error["status"] == status and "rows" not in lines["big"][0]
+    assert [c["sql"] for c in runner.calls] == [RAW["sql"]]
+    assert len(upstream.calls) == (1 if refusal == "upstream_failed" else 0)
+    assert lines["big"][1].verification["status"] in {"unverified", "lapsed"}
+    if refusal == "needs_connection":
+        assert error["connection"] == "github"
+    if refusal == "definition_changed":
+        assert error["code"] == "certified_query_lapsed"
+    if refusal == "inputs_off":
+        assert error["code"] == certified_entries.FEATURE_DISABLED
+        return
+    legacy = live.refresh_viewer(pub, viewer=VIEWER)["results"]["big"]
+    assert error.get("reason", error["code"]) == legacy["reason"]
+
+
+@pytest.mark.parametrize(
+    ("change", "code", "status"),
+    [
+        ("certified_again", "certification_superseded", 409),
+        ("grant_revoked", query_inputs.INPUT_FORBIDDEN, 403),
+        ("credential_replaced", "binding_changed", 409),
+    ],
+)
+def test_rows_computed_while_the_inputs_access_or_certification_moved_are_never_sent(
+    live, pub, joined, upstream, runner, registry, review, direct_switch, change, code, status
+):
+    def moved() -> None:
+        if change == "certified_again":
+            joined["recertify"](SQL + " AND s.amount > 0", inputs=[_input()])
+        if change == "grant_revoked":
+            upstream.check = PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh")
+        if change == "credential_replaced":
+            registry.tokens.delete("src-gh", "u2")
+            registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")
+
+    upstream.on_call = moved
+    line, meta = _open_directly(live, pub)["big"]
+    assert len(runner.calls) == 1 and "rows" not in line
+    assert (line["error"].get("reason", line["error"]["code"]), line["error"]["status"]) == (code, status)
+    assert meta.verification["status"] != "verified"
+
+
+def test_inputs_are_fetched_once_per_open_for_every_query_that_reads_them_and_never_shared(
+    svc, repos, live, joined, registry, runner, review, direct_switch, monkeypatch
+):
+    _second_query(joined, tool="search_issues")
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    calls = _tool_calls(registry, monkeypatch)
+    lines = _open_directly(live, pub, names=("big", "other"))
+    assert lines["big"][0]["rows"] == lines["other"][0]["rows"] == [[1]]
+    assert calls.sent == [("search_issues", VIEWER["id"])]
+    assert [call["inputs"]["issues"].rows for call in runner.calls] == [((900001,),)] * 2
+
+    _open_directly(live, pub, names=("big", "other"))
+    _open_directly(live, pub, viewer=OTHER, names=("big", "other"))
+    assert calls.sent == [("search_issues", VIEWER["id"])] * 2 + [("search_issues", OTHER["id"])]
+
+
+def test_input_fetches_run_under_the_query_slot_the_reader_already_holds_and_one_open_charge(
+    svc, repos, live, joined, upstream, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import compute
+    from src.artifacts.live_data import _VIEWER_QUERY_SLOTS
+    from tests.artifacts.test_compute import _charges
+
+    _second_query(joined)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    held: list = []
+
+    def nested(_viewer):
+        raise AssertionError("a direct open takes no second query slot")
+
+    monkeypatch.setattr(compute, "_viewer_query_concurrency", lambda: (1, 32))
+    monkeypatch.setattr(live, "viewer_query_slot", nested)
+    upstream.on_call = lambda: held.append(
+        (_VIEWER_QUERY_SLOTS._held.get(VIEWER["id"]), _VIEWER_QUERY_SLOTS.total_held())
+    )
+    lines = _open_directly(live, pub, names=("big", "other"))
+    assert lines["big"][0]["rows"] == lines["other"][0]["rows"] == [[1]]
+    assert held == [(1, 1), (1, 1)]
+    assert _VIEWER_QUERY_SLOTS.total_held() == 0 and compute.admitted() == 0
+    assert _charges(repos, pub) == (1, 0)
+
+
+def test_certified_inputs_open_directly_while_fetches_passthrough_and_view_as_stay_out(
+    svc, repos, live, pub, upstream, runner, review, direct_switch, monkeypatch
+):
+    from app.api.artifacts_reader import _direct_open_offered_for
+    from src.artifacts import manifest_cache
+    from src.source_access.refusals import SourceAccessRefusal
+
+    assert _direct_open_offered_for(pub, live) is True
+    assert live._has_fetches(pub) is True
+    fetching = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BUNDLE))
+    assert _direct_open_offered_for(fetching, live) is False
+    with monkeypatch.context() as passthrough:
+        passthrough.setattr(live, "_reads_passthrough_bigquery", lambda _artifact: True)
+        assert _direct_open_offered_for(pub, live) is False
+
+    with monkeypatch.context() as view_as:
+        view_as.setattr("src.source_access.principal.is_view_as", lambda _user: True)
+        with pytest.raises(SourceAccessRefusal):
+            _open_directly(live, pub)
+
+    monkeypatch.setattr(manifest_cache, "enabled", lambda: False)
+    assert _direct_open_offered_for(pub, live) is False
+    with pytest.raises(ArtifactError) as off:
+        _open_directly(live, pub)
+    assert (off.value.code, off.value.status) == ("direct_unavailable", 404)
+    assert upstream.calls == [] and runner.calls == []
