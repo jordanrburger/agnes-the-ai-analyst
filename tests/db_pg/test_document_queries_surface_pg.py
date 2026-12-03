@@ -121,7 +121,10 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     ):
         assert result["total_occurrences"] == 2 and result["files"][0]["sha256"] == blob.sha256
         assert result["untrusted"] and result["files"][0]["filename"].splitlines()[1:-1] == ["sample.md"]
+    every = cli_client_both["invoke"](["collections", "document-counts", collection_id, "--word", "Sample", "--json"])
+    assert every.exit_code == 0, every.output
     for result in (
+        json.loads(every.stdout),
         client.post(count_route, headers=headers, json={"word": "Sample"}).json(),
         asyncio.run(counts_tool(collection_id, word="Sample")),
         collections_document_counts(collection_id, word="Sample"),

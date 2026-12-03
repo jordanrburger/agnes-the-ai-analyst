@@ -374,7 +374,8 @@ a date range using dates in the filenames, for example `2025-03-14`,
 `20250314` or `14.03.2025`. If a matching title has an ambiguous or missing
 date, the agent reports that the dated count is incomplete. The answer can group
 files by month and show how many contain the word. Without a title, the
-counts cover every file of the Collection, up to 256 files. A Collection total covers
+counts cover every file of the Collection, up to 256 files. One file that could not be read
+for search, such as a rejected one, makes such a count incomplete. A Collection total covers
 every matching file you can read there. A folder total requires checking file
 IDs and paths against the complete inventory and counting only the matches in that folder.
 

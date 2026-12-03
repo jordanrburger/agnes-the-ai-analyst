@@ -3907,7 +3907,8 @@ def register_foundation_tools(
         """Count matching files, distinct prepared contents and optional whole-word occurrences in a Collection.
 
         Use this for exact file or word totals, lists by date, and duplicate-content questions. Get the
-        Collection ID from collections_list. Omit name to cover every file. Otherwise pass name without
+        Collection ID from collections_list. Omit name to cover every file; one unindexed file then makes
+        the result incomplete. Otherwise pass name without
         its final extension, match="prefix" for a title series or "exact" for a whole title.
         date_from and date_to are inclusive ISO dates in filenames. word counts case-insensitive whole
         words in the complete prepared text.
