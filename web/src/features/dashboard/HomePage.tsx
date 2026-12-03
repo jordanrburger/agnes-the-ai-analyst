@@ -717,9 +717,7 @@ export function HomeBlocks({
       recentArtifacts(artifacts.data ?? []).length > 0,
     ),
   }
-  const numbersEntry = features.guidedAdd
-    ? items.find((item) => item.key === 'numbers' && fill.numbers === 'empty')
-    : undefined
+  const numbersEntry = items.find((item) => item.key === 'numbers' && fill.numbers === 'empty')
   const steps = startSteps({
     features,
     canAsk: !!onAsk,

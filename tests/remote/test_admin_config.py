@@ -495,17 +495,8 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_focus_layout"),
         surface_needs_on=("home_dashboard",),
     ),
-    "home_numbers_guided_add": SweptFlag(
-        ("features", "home_numbers_guided_add"),
-        surface_needs_on=("home_dashboard",),
-    ),
     "home_semantic_metric_numbers": SweptFlag(
         ("features", "home_semantic_metric_numbers"),
-        surface_needs_on=("home_dashboard", "artifacts"),
-    ),
-    "home_usage_numbers": SweptFlag(
-        ("features", "home_usage_numbers"),
-        (StatusProbe("analyst_a", "/api/me/home/usage/my_questions", (404,), (200, 501)),),
         surface_needs_on=("home_dashboard", "artifacts"),
     ),
     "knowledge_repository": SweptFlag(

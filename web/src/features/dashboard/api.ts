@@ -59,7 +59,6 @@ export interface HomeSummary {
 export interface HomeFeatures {
   artifacts: boolean
   agents: boolean
-  guidedAdd?: boolean
 }
 
 export const ALL_FEATURES: HomeFeatures = { artifacts: true, agents: true }

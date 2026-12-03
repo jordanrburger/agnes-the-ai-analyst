@@ -1,0 +1,2 @@
+### Changed
+- **Usage numbers, guided number adding and metrics come with Home.** Wherever Home is on, **Add a number** offers your usage figures and the semantic-layer metrics you can read, and Home helps you add your first number. The `home_usage_numbers` and `home_numbers_guided_add` switches are gone, and a value left for them in `instance.yaml` is ignored. `home_semantic_metric_numbers` is now a kill switch, on by default: turn it off where pinned metrics run too many paid warehouse queries.

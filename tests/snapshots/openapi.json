@@ -90184,10 +90184,6 @@
             "title": "Focus",
             "type": "boolean"
           },
-          "guided_add": {
-            "title": "Guided Add",
-            "type": "boolean"
-          },
           "monitored_indicators": {
             "default": false,
             "title": "Monitored Indicators",
@@ -90196,8 +90192,7 @@
         },
         "required": [
           "artifacts",
-          "agents",
-          "guided_add"
+          "agents"
         ],
         "title": "HomePageData",
         "type": "object"
@@ -176594,7 +176589,7 @@
             "type": "array"
           },
           "usage": {
-            "description": "Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.",
+            "description": "Counted usage numbers the caller may pin; empty while Home is off.",
             "items": {
               "$ref": "#/components/schemas/UsageCandidate"
             },
@@ -198160,7 +198155,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.8"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -289,7 +289,7 @@ describe('guided number suggestions', () => {
   const guided = (canChat: boolean, list = offers) => {
     const api = {
       ...client(),
-      features: { artifacts: true, agents: true, guidedAdd: true },
+      features: { artifacts: true, agents: true },
       candidates: vi.fn().mockResolvedValue({ candidates: list, usage: [] }),
       tileData: vi.fn().mockImplementation((_id: string, name: string) =>
         Promise.resolve({
@@ -347,7 +347,7 @@ describe('guided suggestions past the first batch', () => {
     ]
     const api = {
       ...client(),
-      features: { artifacts: true, agents: true, guidedAdd: true },
+      features: { artifacts: true, agents: true },
       candidates: vi.fn().mockResolvedValue({ candidates, usage: [] }),
       tileData: vi.fn().mockImplementation((_id: string, name: string) =>
         Promise.resolve({

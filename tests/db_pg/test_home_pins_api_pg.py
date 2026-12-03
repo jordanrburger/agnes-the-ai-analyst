@@ -351,7 +351,7 @@ def usage_on(monkeypatch):
 
     real = switches.switch_value
     monkeypatch.setattr(
-        switches, "switch_value", lambda name: name in ("home_dashboard", "home_usage_numbers") or real(name)
+        switches, "switch_value", lambda name: name == "home_dashboard" or real(name)
     )
 
 
