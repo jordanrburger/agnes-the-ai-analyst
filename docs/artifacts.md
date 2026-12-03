@@ -1225,8 +1225,10 @@ and `POST /api/artifacts/{id}/data/{name}/runs` (filters and parameters).
 the REST route passes `fresh_when_enabled` with `HttpOrigin(request)`, while
 Home pins and chat grounding pass `legacy_snapshot` and keep the kept result
 until their own migration (Home reads each artifact pin through its own route,
-`GET /api/me/home/pins/{pin_id}/value`, never through the agent data route, so
-loading Home spends no opens and never meets the admission cap); `purpose="agent"` is
+`GET /api/me/home/pins/{pin_id}/value`, and each Add a number preview through
+`GET /api/me/home/candidates/{artifact_id}/{name}/value`, never through the
+agent data route, so loading Home or browsing the gallery spends no opens and
+never meets the admission cap); `purpose="agent"` is
 attribution only, and a fresh read without a stated origin is refused (no
 person origin is ever derived from a missing request or an agent's owner).
 The stated origin also drives a read that falls back to the kept-result path:

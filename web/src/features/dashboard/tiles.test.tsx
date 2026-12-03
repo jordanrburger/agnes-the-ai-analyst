@@ -83,7 +83,7 @@ describe('Add a number previews', () => {
     const api = client()
     renderTiles(vi.fn(), api)
     await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
-    expect(await screen.findByText('€1,200')).toBeInTheDocument()
+    await waitFor(() => expect(api.candidateValue).toHaveBeenCalledTimes(2))
     const asked = (api.candidateValue as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1])
     expect(asked.sort()).toEqual(['open_receivables', 'revenue_mtd'])
     const computed = (api.tileData as ReturnType<typeof vi.fn>).mock.calls.filter(

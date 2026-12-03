@@ -203,6 +203,12 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
           params: { path: { slug: app, metric }, query: { refresh } },
         }),
       ),
+    candidateValue: (artifactId: string, name: string): Promise<TileData> =>
+      unwrap(
+        api.GET('/api/me/home/candidates/{artifact_id}/{name}/value', {
+          params: { path: { artifact_id: artifactId, name } },
+        }),
+      ),
     pinValue: (pinId: string): Promise<TileData> =>
       unwrap(api.GET('/api/me/home/pins/{pin_id}/value', { params: { path: { pin_id: pinId } } })),
     tileData: (artifactId: string, name: string, compute = true): Promise<TileData> =>

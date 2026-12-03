@@ -299898,6 +299898,80 @@
         ]
       }
     },
+    "/api/me/home/candidates/{artifact_id}/{name}/value": {
+      "get": {
+        "description": "One query's value for a preview in Add a number, as the caller may read it now: the report's shared result,\nor the caller's own kept per-reader result, computed on a first read exactly like a refresh. It never computes a\nquery on every read, so browsing the gallery spends none of the caller's daily opens. `404 artifact_not_found`\nwhen the artifact is gone or not readable; otherwise the same answers and errors as\n`GET /api/artifacts/{id}/data/{name}` gives without computing on read.",
+        "operationId": "candidate_value_api_me_home_candidates__artifact_id___name__value_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactQueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Candidate Value",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
     "/api/me/home/day/brief": {
       "post": {
         "description": "A short cited brief on one of the caller's meetings or issues from\ntoday's Home lists, written on request from what their own connections\nreturn (the item, the meeting's previous occurrence, related issues) and\nthe Home numbers the page sends, and kept for the rest of the day.",

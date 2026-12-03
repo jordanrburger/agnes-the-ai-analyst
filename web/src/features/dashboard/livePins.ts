@@ -9,7 +9,7 @@ export const candidateKey = (c: { artifact_id: string; query_name: string }) =>
 
 export const candidateTileQuery = (client: Client, candidate: TileCandidate, enabled = true) => ({
   queryKey: ['home-dashboard', 'tile', candidate.artifact_id, candidate.query_name],
-  queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name),
+  queryFn: () => client.candidateValue(candidate.artifact_id, candidate.query_name),
   enabled,
   staleTime: 60_000,
   retry: false,

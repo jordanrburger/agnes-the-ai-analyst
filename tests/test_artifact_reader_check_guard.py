@@ -39,7 +39,7 @@ REVIEWED = {
         "_viewer_result_item",
         "numbers",
     },
-    "app/api/home_pins.py": {"_last_value", "_prime_value", "pin_value"},
+    "app/api/home_pins.py": {"_last_value", "_prime_value", "pin_value", "candidate_value"},
     "app/artifacts/knowledge.py": {"_live_data_block"},
     "app/chat/artifact_selection_rich.py": {
         "_NoRefresh.snapshot",
