@@ -12747,7 +12747,7 @@ question is waiting, an Inbox notification arrived). Postgres-only (`501 require
 DuckDB); errors are `{"error": ...}`.
 
 `PUT /api/v1/me/push-devices` with `{"device_token": "<hex, 64 to 200
-characters, an even number>", "environment": "sandbox" | "production", "capabilities": ["structured_v1"],
+characters, an even number>", "environment": "sandbox" | "production", "capabilities": ["structured_v1", "approval_actions_v1"],
 "alert_level": "everything" | "needs_you"}` → `200 {id, registration_generation, capabilities, alert_level}`,
 the generation read in the same transaction that registered the token. Needs the
 signed-in person's own personal access token: a browser session, an agent PAT,
@@ -12778,7 +12778,12 @@ An alert carries the agent's name and one of "Answered", "Needs your approval",
 never message content. It also carries its `delivery_id`. A phone with `structured_v1` gets the line as the subtitle and the conversation title as the
 body, plus `category`, `relevance-score` and, for a card, `deadline` (epoch seconds) and the Inbox item's `notification_id`, and also an alert per Inbox
 notification: `kind` `inbox`, `notification_id`, `notification_generation`, `delivery_id`, the registration fields, the badge fields and
-`deadline` when the item has one. When that item is read, handled or deleted it gets a background push with `kind`
+`deadline` when the item has one. A phone that also registered `approval_actions_v1` gets, for an approval, a body naming the action,
+written by the server from known fields only (a fixed phrase for an allowlisted tool, else the tool's
+name; never an argument, the card's reason or any other text the agent wrote; at most 120 characters) and, only for
+a request on the server's allowlist of reversible actions inside Agnes, category `AGNES_APPROVAL` and `"actions": "decide"`; it answers
+with `POST /api/v1/sessions/{session_id}/approvals/{request_id}`. Every other approval and every question keeps
+`AGNES_NEEDS_YOU`. When that item is read, handled or deleted it gets a background push with `kind`
 `retract`, `notification_id` and `notification_generation`. Beyond `push.inbox_burst_limit` per minute a phone gets
 one alert of `kind` `inbox_summary`, with a count and no `notification_id`. Audit actions `push.device.register` (environment, whether
 it rebound, binding generation) and `push.device.remove`. CLI: `agnes push-devices

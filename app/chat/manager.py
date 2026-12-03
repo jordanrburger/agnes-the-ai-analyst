@@ -8976,6 +8976,8 @@ class ChatManager:
                 live.prompt_free_approvals.discard(frame.get("request_id"))
                 if frame.get("decision") in ("allow", "allow_session"):
                     continue
+            if frame.get("type") == "approval_request":
+                await self._push.classify_card(live, frame)
             if frame.get("type") == "approval_request" and frame.get("durable") and self._streams_turns(live):
                 frame["timeout_seconds"] = int(self._config.approval_timeout_seconds)
             if frame.get("type") == "approval_request":

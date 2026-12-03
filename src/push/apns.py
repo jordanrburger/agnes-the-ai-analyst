@@ -82,6 +82,7 @@ def build_payload(
     deadline: int | None = None,
     notification_id: str | None = None,
     delivery_id: str | None = None,
+    actions: str | None = None,
 ) -> dict:
     clipped = " ".join(title.split())[:TITLE_MAX] or "Agnes"
     payload: dict[str, Any] = {
@@ -118,6 +119,8 @@ def build_payload(
         payload["deadline"] = deadline
     if notification_id is not None:
         payload["notification_id"] = notification_id
+    if actions is not None:
+        payload["actions"] = actions
     return payload
 
 

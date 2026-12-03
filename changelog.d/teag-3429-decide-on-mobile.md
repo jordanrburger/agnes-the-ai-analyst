@@ -1,10 +1,17 @@
 ### Added
-- **Approve or deny from an iPhone notification.** An approval the server marks
-  as safe to answer from the phone has **Approve** and **Deny** on its
-  notification (the phone must be unlocked); the answer goes to the server the
-  notification came from, and a failed or late answer shows **Open Agnes to
-  check** without retrying. The approval card in the app now shows the agent,
-  the tool, what will happen and why.
+- **Approve or deny from an iPhone notification, for a small set of reversible
+  personal actions.** Only requests on the server's allowlist of actions that stay
+  inside the product and can be undone (creating a data app draft, remembering a
+  personal note, following, snoozing, marking a notification read), classified
+  from the full request whether or not approval levels are switched on, get the
+  `AGNES_APPROVAL` category and `actions: "decide"`, so an app that registered the
+  `approval_actions_v1` capability offers **Approve** and **Deny** (the phone must
+  be unlocked). Every other approval and every question opens the app as before.
+  The answer goes to the server the notification came from, and a failed or late
+  answer shows **Open Agnes to check** without retrying. On such an app the
+  approval notification names the action in a line the server writes itself,
+  never the agent's reason or a title. Approval cards carry `decidable`, and the
+  card in the app shows the agent, the tool, what will happen and why.
 - **Ask from anywhere on iPhone.** A round button on Home, Team and Artifacts,
   and a toolbar button in the reader, opens a short message box that starts a
   new topic with your default agent on **Send**; from an artifact, even one
@@ -30,8 +37,8 @@
   sign-out. Apps and More move to Home's menu.
 - **Face ID moves from opening a notification to approving a risky request.**
   Opening a needs-you notification on the iPhone no longer asks for Face ID;
-  approving, in the app, a request that can send, share or delete something
-  does.
+  approving, in the app, a request the server did not mark as safe to answer
+  from the phone does.
 - **Answers to messages sent from the iPhone fit one phone screen.** The number
   or verdict comes first in one or two sentences, with at most one chart, a
   table cut to its top three rows, at most three suggested actions, and the

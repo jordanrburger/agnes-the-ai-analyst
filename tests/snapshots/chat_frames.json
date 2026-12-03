@@ -652,6 +652,18 @@
             "default": null,
             "title": "Command Cut"
           },
+          "decidable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Decidable"
+          },
           "durable": {
             "anyOf": [
               {

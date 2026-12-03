@@ -1061,7 +1061,26 @@ answering cards and the first-answer rule work with the switch off.
    A phone with `structured_v1` also gets chat alerts in this layout (subtitle the
    fixed line, body the conversation title or a fixed sentence, and the card's
    fixed `deadline`, the Inbox row's `expires_at`, in epoch seconds); other phones
-   get the chat payload as before.
+   get the chat payload as before. A phone that also registered `approval_actions_v1`
+   gets, for an approval, the body `card_summary`, written by the server from known
+   fields only (`approval_summary`: a fixed phrase per allowlisted tool, else the
+   tool's name; never an argument, the card's reason, headline or other agent-written
+   text, which only the app shows) and,
+   when the ledger row has `decide` true, category `AGNES_APPROVAL` with
+   `actions: "decide"`. `decide` is computed in the chat process before the card fans
+   out, from the full arguments, with `approval_level.decidable_from_notification`: a
+   positive allowlist (`NOTIFICATION_DECIDABLE`) of first-party tools whose effect stays
+   inside Agnes and can be undone (a data app draft, a personal
+   note, following, snoozing, marking a notification read), each with an argument
+   check, and then `is_critical` and `opens_sharing` both false, independent of the
+   `approval_levels` switch. Any other tool, a third-party MCP tool, an unknown name, a
+   plan or a classifier error is not decidable. The result is stamped on the
+   `approval_request` frame as `decidable` before it fans out, whether push is on or
+   not; that field is the one record of it: the pending-card replay to a reconnecting
+   client, a parked card restored after a restart and a push re-armed when the person
+   leaves all read it from the frame, and `PushIntent` carries it into the ledger row.
+   It is not part of the agent API's `APPROVAL_REQUEST` event. Questions and every other card
+   keep `AGNES_NEEDS_YOU`.
 8. *Measurement.* Independently of push and of the Inbox, `ChatCardFacts`
    (`app/chat/card_facts.py`) keeps one `chat_card_facts` row per card a person
    could answer: chat, request, kind, when it was raised, its deadline, outcome,
