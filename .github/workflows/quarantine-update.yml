@@ -20,16 +20,20 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
     env:
       KEBOOLA_STORAGE_TOKEN: ${{ secrets.KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN }}
       KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}
       KEBOOLA_BUCKET: ${{ vars.KEBOOLA_CI_TEST_RESULTS_BUCKET }}
       QUARANTINE_MIN_EVENTS: "2"
+      QUARANTINE_WINDOW_DAYS: "14"
+      QUARANTINE_EVIDENCE_WORKERS: "8"
+      QUARANTINE_EVIDENCE_DIR: .quarantine-evidence
       QUARANTINE_LINEAR_TIMEOUT_S: "30"
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || (vars.QUARANTINE_UPDATE_LIVE == 'true' && 'false' || 'true') }}
     steps:
@@ -64,7 +68,23 @@ jobs:
       - name: Score the flaky tests
         run: python3 scripts/ci/flakiness_score.py --min-events "$QUARANTINE_MIN_EVENTS" --json "$RUNNER_TEMP/flakiness-report.json" --markdown "$RUNNER_TEMP/flakiness-report.md"
 
-      - name: Quarantine the proven flaky tests and tell owners about expired entries
+      - name: Restore the evidence read by earlier runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.QUARANTINE_EVIDENCE_DIR }}
+          key: quarantine-evidence-${{ github.run_id }}
+          restore-keys: quarantine-evidence-
+
+      - name: Flag the tests that failed and then passed on the same commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 scripts/ci/flaky_evidence.py --repo "$GITHUB_REPOSITORY"
+          --store "$QUARANTINE_EVIDENCE_DIR/store.json" --out "$RUNNER_TEMP/flagged.json"
+          --window-days "$QUARANTINE_WINDOW_DAYS" --min-runs "$QUARANTINE_MIN_EVENTS"
+          --workers "$QUARANTINE_EVIDENCE_WORKERS"
+
+      - name: Quarantine the flagged tests and tell owners about expired entries
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
@@ -81,7 +101,7 @@ jobs:
             git config user.name "$APP_SLUG[bot]"
             git config user.email "$APP_SLUG[bot]@users.noreply.github.com"
           fi
-          python3 scripts/ci/quarantine_update.py --repo "$GITHUB_REPOSITORY" --report "$RUNNER_TEMP/flakiness-report.json" --min-events "$QUARANTINE_MIN_EVENTS" --timeout-s "$QUARANTINE_LINEAR_TIMEOUT_S" "${dry[@]}"
+          python3 scripts/ci/quarantine_update.py --repo "$GITHUB_REPOSITORY" --flagged "$RUNNER_TEMP/flagged.json" --timeout-s "$QUARANTINE_LINEAR_TIMEOUT_S" "${dry[@]}"
 
       - name: Keep the report
         if: always()
@@ -91,5 +111,6 @@ jobs:
           path: |
             ${{ runner.temp }}/flakiness-report.json
             ${{ runner.temp }}/flakiness-report.md
+            ${{ runner.temp }}/flagged.json
           if-no-files-found: ignore
           retention-days: 14

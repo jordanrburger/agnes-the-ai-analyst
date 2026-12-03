@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci import quarantine, quarantine_update
+from scripts.ci import flaky_evidence, quarantine, quarantine_update
 
 pytest_plugins = ["pytester"]
 
@@ -101,34 +101,41 @@ def test_expired_entry_stops_quarantining(pytester: pytest.Pytester):
     result.assert_outcomes(passed=1, failed=2)
 
 
-def test_only_a_test_that_passed_on_its_rerun_in_two_runs_is_proposed_for_quarantine():
-    def entry(test: str) -> dict:
-        return {"test": test, "reason": "r", "added": "2026-11-29", "expires": "2026-12-13", "issue": ""}
+def test_a_test_that_failed_and_passed_on_one_commit_in_two_runs_is_flagged_and_proposed():
+    as_of = datetime(2026, 11, 20, 5, 15, tzinfo=UTC)
+    window = timedelta(days=14)
+    pytest_id = flaky_evidence.test_id("tests/test_quarantine.py::test_ci_owner_owns_the_ci_paths[x]")
+    vitest_id = flaky_evidence.test_id("vitest:src/patterns/IndexPage.single.test.tsx > IndexPage — nothing found")
+    assert pytest_id == "tests/test_quarantine.py::test_ci_owner_owns_the_ci_paths"
+    assert vitest_id == "web/src/patterns/IndexPage.single.test.tsx > IndexPage — nothing found"
+    assert flaky_evidence.test_id("vitest-unhandled:src/a.ts") is None
 
-    def item(test: str, run_ids: list[str]) -> dict:
-        return {"test_id": test, "score": 0.1, "runs": 40, "run_ids": run_ids, "entry": entry(test)}
+    def event(test: str, kind: str, run: str, days_ago: float) -> flaky_evidence.Event:
+        return flaky_evidence.Event(test, kind, run, (as_of - timedelta(days=days_ago)).isoformat())
 
-    tests = {
-        "proven": "tests/test_a.py::test_proven",
-        "weak": "tests/test_a.py::test_weak",
-        "listed": "tests/test_b.py::test_listed",
-        "vitest": "web/src/a.test.tsx::renders",
-    }
-    report = {
-        "rerun_passes": [
-            item(tests["proven"], ["1", "2"]),
-            item(tests["weak"], ["1", "1"]),
-            item(tests["listed"], ["1", "2"]),
-            item(tests["vitest"], ["1", "2"]),
-        ]
-    }
-    proven = quarantine_update.proven_flaky(report, ["tests/test_b.py"], 2)
-    assert [item.test for item in proven] == [tests["proven"]]
-    assert proven[0].run_ids == ["1", "2"]
+    events = [
+        event(pytest_id, flaky_evidence.RERUN_PASS, "1", 1),
+        event(pytest_id, flaky_evidence.ATTEMPT_PASS, "2", 3),
+        event(vitest_id, flaky_evidence.ATTEMPT_PASS, "3", 2),
+        event(vitest_id, flaky_evidence.ATTEMPT_PASS, "3", 2),
+        event(vitest_id, flaky_evidence.ATTEMPT_PASS, "4", 15),
+        event("tests/test_quarantine.py::test_gone", flaky_evidence.RERUN_PASS, "5", 1),
+        event("tests/test_quarantine.py::test_gone", flaky_evidence.RERUN_PASS, "6", 2),
+    ]
+    found = flaky_evidence.flagged(events, as_of, window, 2)
+    assert sorted(found) == [pytest_id, "tests/test_quarantine.py::test_gone"]
+    assert [e.run for e in found[pytest_id]] == ["2", "1"]
 
-    data = {"default_owner": "someone", "entries": [entry(tests["listed"])]}
-    merged = quarantine_update.add_entries(data, [entry(tests["listed"]), entry(tests["proven"])])
-    assert [e["test"] for e in merged["entries"]] == [tests["listed"], tests["proven"]]
+    found[vitest_id] = [events[2], events[4]]
+    flagged = flaky_evidence.flagged_report(found, "o/r")
+    listed = quarantine.Entry(pytest_id, "r", "o", date(2026, 11, 1), date(2026, 11, 15), "TEAG-1")
+    today = as_of.date()
+    proven = quarantine_update.proven_flaky(flagged, [listed], quarantine_update.test_exists(REPO), today)
+    assert [item.test for item in proven] == [vitest_id]
+    assert proven[0].expires == "2026-12-04" and len(proven[0].runs) == 2
+
+    data = {"default_owner": "someone", "entries": [{"test": pytest_id}]}
+    merged = quarantine_update.add_entries(data, [{"test": pytest_id}, {"test": vitest_id}])
+    assert [e["test"] for e in merged["entries"]] == [pytest_id, vitest_id]
     assert quarantine_update.ticket_identifier("https://linear.app/o/issue/TEAG-812/flaky-test") == "TEAG-812"
-    assert quarantine_update.ticket_identifier("TEAG-7") == "TEAG-7"
     assert quarantine_update.ticket_identifier("#7") is None

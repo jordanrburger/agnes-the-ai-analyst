@@ -29,7 +29,8 @@ gh run download -n flakiness-report -D /tmp/flaky \
   "$(gh run list -w quarantine-update.yml -L 1 --json databaseId -q '.[0].databaseId')"
 ```
 
-`flakiness-report.md` gives the test's score (its rate of flaky events per complete run, smoothed
+`flagged.json` in the same artifact lists the runs in which each flagged test failed and then
+passed on the same commit. `flakiness-report.md` gives the test's score (its rate of flaky events per complete run, smoothed
 for tests with few runs), the events and the run ids behind them. Read two or three of those runs' logs to confirm it is the same
 test failing the same way. Note the rate: a score of 0.05 is about one failure in k = 20 runs.
 

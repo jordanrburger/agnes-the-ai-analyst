@@ -12,22 +12,28 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.ci import quarantine
+from scripts.ci.flakiness_score import exists_in_checkout
 
 DESCRIPTION = (
-    "Open a pull request that quarantines the tests the flakiness report proves flaky, each with its own Linear "
+    "Open a pull request that quarantines the tests scripts/ci/flaky_evidence.py flagged, each with its own Linear "
     "ticket, and comment on the ticket when a quarantine entry expired."
 )
 QUARANTINE_FILE = "tests/quarantine.json"
 PYTEST_ID = re.compile(r"^(tests|connectors)/\S+\.py::\S")
+VITEST_ID = re.compile(r"^web/\S+\.(?:test|spec)\.[cm]?[jt]sx? > \S")
+KIND_WORDS = {
+    "rerun_pass": "passed on its pytest rerun in the merge queue",
+    "failed_attempt_then_rerun_passed": "failed in a pull_request run attempt that passed when re-run",
+}
 BRANCH_PREFIX = "bot/quarantine/"
 TICKET_TITLE = "Flaky test: {test}"
 TICKET_REF = re.compile(r"(?:^|/issue/)([A-Z][A-Z0-9]*-\d+)(?:/|$)")
@@ -45,9 +51,7 @@ COMMENTS_READ = 100
 @dataclass(frozen=True)
 class Proven:
     test: str
-    score: float
-    runs: int
-    run_ids: list[str]
+    runs: list[dict]
     reason: str
     added: str
     expires: str
@@ -163,17 +167,32 @@ def linear_from_env(env: dict[str, str], timeout_s: int, required: bool) -> Line
     return LinearTarget(client, env["LINEAR_TEAM_ID"], env["LINEAR_PROJECT_ID"], env["LINEAR_ASSIGNEE_ID"])
 
 
-def proven_flaky(report: dict, listed: Iterable[str], min_events: int) -> list[Proven]:
+def test_exists(root: Path) -> Callable[[str], bool]:
+    pytest_exists = exists_in_checkout(root)
+
+    def check(test: str) -> bool:
+        if VITEST_ID.match(test):
+            return (root / quarantine.source_file(test)).is_file()
+        return bool(PYTEST_ID.match(test)) and pytest_exists(test)
+
+    return check
+
+
+def proven_flaky(
+    flagged: list[dict], listed: Iterable[quarantine.Entry], exists: Callable[[str], bool], today: date
+) -> list[Proven]:
+    entries = list(listed)
     found = []
-    for item in report.get("rerun_passes", []):
-        test = item["test_id"]
-        runs = sorted({str(run_id) for run_id in item["run_ids"]})
-        entry = item["entry"]
-        if not PYTEST_ID.match(test) or len(runs) < min_events:
+    for item in flagged:
+        test = item["test"]
+        if any(entry.matches(test) for entry in entries) or not exists(test):
             continue
-        if any(test == prefix or test.startswith((prefix + "::", prefix + "[")) for prefix in listed):
-            continue
-        found.append(Proven(test, item["score"], item["runs"], runs, entry["reason"], entry["added"], entry["expires"]))
+        reason = (
+            f"Failed and then passed on the same commit in {len(item['runs'])} CI runs within "
+            f"{quarantine.DEFAULT_DAYS} days."
+        )
+        expires = today + timedelta(days=quarantine.DEFAULT_DAYS)
+        found.append(Proven(test, item["runs"], reason, today.isoformat(), expires.isoformat()))
     return found
 
 
@@ -201,16 +220,20 @@ def run_link(repo: str, run_id: str) -> str:
 
 
 def ticket_description(repo: str, item: Proven, owner: str) -> str:
-    runs = "\n".join(f"- {run_link(repo, run_id)}" for run_id in item.run_ids[:MAX_RUNS_LISTED])
+    runs = "\n".join(
+        f"- {run_link(repo, run['run'])} ({KIND_WORDS.get(run['kind'], run['kind'])}, {run['at']})"
+        for run in item.runs[:MAX_RUNS_LISTED]
+    )
     return "\n".join(
         [
-            f"`{item.test}` failed and then passed on its rerun in {len(item.run_ids)} CI runs "
-            f"(flakiness score {item.score:.3f} over {item.runs} runs):",
+            f"`{item.test}` failed and then passed on the same commit in {len(item.runs)} CI runs "
+            f"within {quarantine.DEFAULT_DAYS} days:",
             "",
             runs,
             "",
-            f"The quarantine pull request that links this ticket keeps it running without gating until {item.expires}. "
-            "A quarantine hides only failures in the test itself, not in its fixtures. Fix it with the "
+            f"The quarantine pull request that links this ticket stops it gating until {item.expires}: a pytest test "
+            "still runs and its failure is reported, a vitest test is skipped. A pytest quarantine hides only failures "
+            "in the test itself, not in its fixtures. Fix it with the "
             f"`agnes-flaky-tests` skill; the fix removes the entry from `{QUARANTINE_FILE}` and closes this ticket.",
             "",
             f"Owner on GitHub: {owner}",
@@ -239,11 +262,11 @@ def pr_body(items: list[Proven], tickets: dict[str, Ticket]) -> str:
         "",
         "## Change",
         "",
-        f"Quarantines {len(items)} test(s) that failed and then passed on their rerun in at least two CI runs "
-        "of the last flakiness report:",
+        f"Quarantines {len(items)} test(s) that failed and then passed on the same commit in at least two CI runs "
+        f"within {quarantine.DEFAULT_DAYS} days:",
         "",
     ]
-    lines += [f"- `{item.test}` (score {item.score:.3f}), {tickets[item.test].identifier}" for item in items]
+    lines += [f"- `{item.test}` ({len(item.runs)} runs), {tickets[item.test].identifier}" for item in items]
     lines += [
         "",
         "Opened by `.github/workflows/quarantine-update.yml`. Merging it stops these tests from ejecting merge-queue "
@@ -357,11 +380,8 @@ def escalate_expired(entries: list[quarantine.Entry], linear: LinearTarget | Non
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--repo", required=True)
-    parser.add_argument(
-        "--report", type=Path, required=True, help="flakiness-report.json of scripts/ci/flakiness_score.py"
-    )
+    parser.add_argument("--flagged", type=Path, required=True, help="the --out file of scripts/ci/flaky_evidence.py")
     parser.add_argument("--quarantine", type=Path, default=REPO_ROOT / QUARANTINE_FILE)
-    parser.add_argument("--min-events", type=int, required=True, help="CI runs in which a test passed on its rerun")
     parser.add_argument("--timeout-s", type=int, required=True, help="timeout of one Linear API call")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
@@ -370,8 +390,8 @@ def main(argv: list[str] | None = None) -> int:
     entries = quarantine.load(args.quarantine)
     owner = json.loads(args.quarantine.read_text(encoding="utf-8"))["default_owner"]
     escalate_expired(expired(entries, today), linear, args.dry_run)
-    report = json.loads(args.report.read_text(encoding="utf-8")) if args.report.is_file() else {}
-    items = proven_flaky(report, [entry.test for entry in entries], args.min_events)
+    flagged = json.loads(args.flagged.read_text(encoding="utf-8"))
+    items = proven_flaky(flagged, entries, test_exists(REPO_ROOT), today)
     print(f"{len(items)} proven flaky test(s) to quarantine")
     if items:
         quarantine_pr(args.repo, args.quarantine, items, owner, today, linear, args.dry_run)
