@@ -91,7 +91,7 @@ def background_parent_allowed(
 ) -> bool:
     from app.auth.access import has_resource_access
     from app.auth.run_identity import agent_run_block
-    from app.chat.copilot_providers import default_model
+    from app.chat.copilot_providers import configured_models, default_model
     from app.resource_types import ResourceType
     from src.repositories import agents_repo, use_pg, users_repo
     from src.source_access.session_audience import may_read_repository
@@ -122,7 +122,7 @@ def background_parent_allowed(
         and agent
         and agent.get("id") == session.agent_id
         and (
-            copilot_pin(pinned) in SUPPORTED_MODELS
+            copilot_pin(pinned, configured_models()) in SUPPORTED_MODELS
             if pinned
             else default_model(session.surface) is None and claude_tiers(config)
         )
