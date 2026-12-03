@@ -195,10 +195,7 @@ def test_leaving_after_answering_or_from_another_chat_shows_nothing(env, no_leav
     assert len(_rows()) == 2
 
 
-def test_a_page_reload_inside_the_leave_grace_keeps_the_card_out_of_the_inbox(env, monkeypatch):
-    import app.chat.card_inbox as card_inbox
-
-    monkeypatch.setattr(card_inbox, "LEAVE_GRACE_S", 0.2)
+def test_a_page_reload_inside_the_leave_grace_keeps_the_card_out_of_the_inbox(env, no_leave_grace):
     live = _live(_session(), sinks=_watched_by(ANALYST))
     inbox = ChatCardInbox()
     _drive(inbox, lambda: inbox.card_pending(live, live.frame, ANALYST))
@@ -207,7 +204,6 @@ def test_a_page_reload_inside_the_leave_grace_keeps_the_card_out_of_the_inbox(en
         sinks, live.sinks = live.sinks, []
         inbox.cards_if_recipient_absent(live)
         inbox.cards_if_recipient_absent(live)
-        await asyncio.sleep(0.05)
         live.sinks = sinks
         while inbox._tasks:
             await asyncio.gather(*list(inbox._tasks))
