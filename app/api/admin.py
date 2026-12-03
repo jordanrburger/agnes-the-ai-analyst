@@ -10926,6 +10926,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                             "default": DEFAULT_SENSITIVITY_ACTIONS["pii_high"],
                             "hint": "High-risk personal data.",
                         },
+                        "secrets": {
+                            "kind": "select",
+                            "options": ["restrict", "erase", "record", "off"],
+                            "default": DEFAULT_SENSITIVITY_ACTIONS["secrets"],
+                            "hint": "Keys and tokens the built-in secret scan finds. Agnes checks this itself; "
+                            "AWS keys and private keys still reach the rating service.",
+                        },
                     },
                 },
                 "erase_hold_days": {

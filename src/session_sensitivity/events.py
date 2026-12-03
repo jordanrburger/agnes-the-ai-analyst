@@ -48,6 +48,7 @@ class SessionEvent:
     text: str
     at: datetime | None
     sha256: str
+    has_secret: bool = False
 
 
 def mask_secrets(text: str) -> str:
@@ -61,8 +62,11 @@ def _event(key: str, role: str, text: str, at: datetime | None) -> SessionEvent 
         return None
     if role == "user" and text.startswith(SUMMARY_PREFIX):
         role = "summary"
+    from src.store_guardrails.static_scan import secret_findings
+
+    found = bool(secret_findings(text))
     text = mask_secrets(text)
-    return SessionEvent(key, role, text, at, hashlib.sha256(f"{role}\n{text}".encode()).hexdigest())
+    return SessionEvent(key, role, text, at, hashlib.sha256(f"{role}\n{text}".encode()).hexdigest(), found)
 
 
 def _tool_call_text(tool_name: str | None, content: str | None, attrs: dict) -> str:

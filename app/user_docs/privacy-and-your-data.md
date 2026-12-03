@@ -142,7 +142,9 @@ What changes for you:
 - **Rating failures never open anything.** If rating fails, the conversation
   stays as closed as it was until a rating succeeds.
 - **Secrets are masked first.** Known kinds of keys and tokens are replaced
-  before a conversation is sent for rating.
+  before a conversation is sent for rating. AWS keys and private keys are not
+  replaced. Whether a key was found is recorded as the `secrets` category of
+  the rating.
 
 Collaborative channel threads are not rated and are shared as before. You can
 always mark a session private yourself, and it is never rated afterwards.
@@ -161,6 +163,9 @@ chat). The report is an issue, listed in [your issues](/me/issues), that
 administrators with transcript access read. It carries the decision, not the
 scores. You can restrict your own session at once yourself, without waiting for
 an answer.
+
+What each category means, and what happens after a rating, is in
+[How your sessions are classified](/documentation/session-classification).
 
 #### When your workspace's export policy is off
 

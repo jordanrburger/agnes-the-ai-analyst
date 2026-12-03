@@ -70,9 +70,13 @@ A session counts as ended once it has been quiet for `quiet_minutes`.
 
 1. Agnes reads the session from where it is stored: the session store (live
    telemetry and uploads it has), the uploaded transcript files, or the chat
-   messages. It normalises them into events, replaces known secret shapes
+   messages. It normalises them into events, strips the client's injected
+   reminders, runs the built-in secret scan on each event's text and keeps
+   only whether it found a key or token, then replaces known secret shapes
    with `<secret>` (in the events and in the raw transcript lines an HTTP
-   provider receives) and strips the client's injected reminders.
+   provider receives). The scan's result becomes the `secrets` category of
+   the rating. The scan also finds AWS keys and private keys, which the mask
+   does not replace, so the provider still receives those.
 2. It sends the whole session to the provider: the built-in provider cuts it
    into chunks of up to `seal_chars` characters and sends each chunk it has
    not rated before (same text, model and questions version) to the model
@@ -88,7 +92,7 @@ A session counts as ended once it has been quiet for `quiet_minutes`.
    `erase`; otherwise a `yes` on a category whose action is `restrict`, or on
    a category with no action at all, gives `restrict`; otherwise `normal`.
    Actions `record` and `off` never change the decision. Shipped actions:
-   `personal` and `pii_high` erase, `mnpi` restricts.
+   `personal` and `pii_high` erase, `mnpi` restricts, `secrets` records.
 5. While the session is running (not quiet), or when the rating covers only
    part of it, its decision never becomes less strict. Once it is quiet and
    its whole content is rated, the decision of the last rating stands.
@@ -247,7 +251,10 @@ still be shown, but it can no longer be re-derived.
 ## Changing the configuration
 
 - Changing an action re-decides every stored rating from its stored
-  categories on the next rating run, without asking the provider again.
+  categories on the next rating run, without asking the provider again. The
+  first run after the upgrade that adds `secrets` does this once for every
+  stored rating, because the shipped actions changed; ratings stored before
+  it carry no `secrets` until the session is rated again.
 - Changing a built-in threshold or aggregation re-decides built-in ratings
   from their stored chunk scores on the next daily retention sweep.
 - Changing a built-in question needs `builtin.questions_version` raised;

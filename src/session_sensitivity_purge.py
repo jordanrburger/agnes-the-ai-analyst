@@ -36,7 +36,7 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
     from app.instance_config import get_session_sensitivity_config
     from src.repositories import session_classification_repo
     from src.session_sensitivity.builtin import aggregate, thresholds_digest
-    from src.session_sensitivity.policy import NORMAL, decide, missing_required, never_looser
+    from src.session_sensitivity.policy import NORMAL, decide, kept_rule_categories, missing_required, never_looser
 
     result = {"checked": 0, "changed": 0}
     config = get_session_sensitivity_config()
@@ -65,6 +65,7 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
             )
             if rated is None or missing_required(rated, config.actions):
                 continue
+            rated = {**rated, **kept_rule_categories(row["categories"])}
             decision = never_looser(
                 row["decision"],
                 decide(rated, config.actions),

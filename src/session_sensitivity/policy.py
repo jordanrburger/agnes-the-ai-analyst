@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
@@ -9,6 +9,7 @@ from src.session_sensitivity.contract import CategoryResult
 
 if TYPE_CHECKING:
     from src.session_sensitivity.contract import Provider
+    from src.session_sensitivity.events import SessionEvent
 
 PENDING = "pending"
 NORMAL = "normal"
@@ -20,6 +21,8 @@ DECISIONS = (PENDING, NORMAL, RESTRICT, ERASE)
 ACTIONS = (RESTRICT, ERASE, RECORD, OFF)
 PROVIDERS = ("builtin", "http")
 AGGREGATES = ("max", "share")
+SECRETS = "secrets"
+RULE_CATEGORIES = (SECRETS,)
 _STRICTNESS = {PENDING: 0, NORMAL: 1, RESTRICT: 2, ERASE: 3}
 
 
@@ -34,6 +37,7 @@ DEFAULT_ACTIONS: Mapping[str, Literal["restrict", "erase", "record", "off"]] = {
     "personal": ERASE,
     "pii_high": ERASE,
     "mnpi": RESTRICT,
+    SECRETS: RECORD,
 }
 
 DEFAULT_BUILTIN_CATEGORIES: Mapping[str, BuiltinCategory] = {
@@ -110,7 +114,31 @@ def decide(
 
 
 def missing_required(categories: Mapping[str, CategoryResult], actions: Mapping[str, str]) -> bool:
-    return any(name not in categories for name, action in actions.items() if action != OFF)
+    return any(
+        name not in categories for name, action in actions.items() if action != OFF and name not in RULE_CATEGORIES
+    )
+
+
+def rule_categories(events: Sequence[SessionEvent], actions: Mapping[str, str]) -> dict[str, CategoryResult]:
+    if actions.get(SECRETS) == OFF:
+        return {}
+    if any(event.has_secret for event in events):
+        return {SECRETS: CategoryResult(score=100.0, decision="yes")}
+    return {SECRETS: CategoryResult(score=0.0, decision="no")}
+
+
+def kept_rule_categories(stored: object) -> dict[str, CategoryResult]:
+    if not isinstance(stored, Mapping):
+        return {}
+    kept: dict[str, CategoryResult] = {}
+    for name in RULE_CATEGORIES:
+        entry = stored.get(name)
+        if isinstance(entry, Mapping) and entry.get("decision") in ("yes", "no"):
+            score = entry.get("score")
+            kept[name] = CategoryResult(
+                score=float(score) if isinstance(score, (int, float)) else 0.0, decision=entry["decision"]
+            )
+    return kept
 
 
 def never_looser(previous: str | None, new: str, *, running: bool) -> str:

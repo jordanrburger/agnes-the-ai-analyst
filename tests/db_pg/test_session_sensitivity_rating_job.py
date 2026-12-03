@@ -17,12 +17,14 @@ class FakeProvider:
 
     def __init__(self):
         self.calls = []
+        self.texts = []
         self.answer = {}
         self.covered = None
         self.fail = False
 
     def rate(self, *, content_id, source, events, raw_lines, previous, origin=None):
         self.calls.append([event.key for event in events])
+        self.texts.extend([event.text for event in events] + list(raw_lines))
         if self.fail:
             return error_rating("provider down")
         categories = {
@@ -148,6 +150,15 @@ def test_unrated_session_is_rated_and_checked_part_stored(job):
     assert "actions" in row["versions"]
     assert job.run()["rated"] == 0
     assert len(job.provider.calls) == 1
+
+
+def test_a_session_with_a_token_stores_secrets_yes_and_the_provider_never_sees_it(job):
+    token = "ghp_" + "a" * 36
+    _append(job.engine, "s-secret", [f"use {token} please", "ok"], ENDED)
+    assert job.run()["rated"] == 1
+    row = job.row("s-secret")
+    assert (row["categories"]["secrets"]["decision"], row["decision"]) == ("yes", "normal")
+    assert job.provider.texts and not any(token in text for text in job.provider.texts)
 
 
 def test_partial_coverage_never_marks_more_than_covered(job):

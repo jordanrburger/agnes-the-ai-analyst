@@ -512,6 +512,7 @@ auth:
 #       mnpi: restrict
 #       personal: erase
 #       pii_high: erase
+#       secrets: record
 #     erase_hold_days: 7
 #     owner_reads_restricted: true
 #     triggers:

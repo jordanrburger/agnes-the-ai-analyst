@@ -137,9 +137,11 @@ Agnes turns an answer into an error when any rule above fails, when the body
 is not JSON or larger than 5 MB, or when a category it needs is missing. The categories it needs
 are those whose configured action is not `off`; with the shipped
 configuration that is `mnpi`, `personal` and `pii_high`
-(`session_analysis.sensitivity.actions`). You may return more categories: a
-`yes` on a category the instance has no action for restricts the session. A
-`no` never restricts anything.
+(`session_analysis.sensitivity.actions`). The `secrets` category is not one of
+them: Agnes sets it itself from its own secret scan, never asks a provider for
+it, and overwrites a `secrets` key a provider returns. You may return more
+categories: a `yes` on a category the instance has no action for restricts the
+session. A `no` never restricts anything.
 
 Agnes alone decides what a `yes` means. With the shipped actions, a `yes` on
 `personal` or `pii_high` erases the session after it ends and a hold, a `yes`

@@ -26,6 +26,7 @@ from src.session_sensitivity.policy import (
     never_looser,
     provider_for,
     questions_version,
+    rule_categories,
 )
 
 logger = logging.getLogger(__name__)
@@ -293,10 +294,11 @@ class _Run:
         if covered < len(events) and covered <= self.stored_coverage(job, rating):
             self.error(row, _no_progress(job))
             return
+        categories = {**rating.categories, **rule_categories(events[:covered], self.config.actions)}
         previous_decision = row["decision"] if row["rated_at"] is not None else None
         decision = never_looser(
             previous_decision,
-            decide(rating.categories, self.config.actions),
+            decide(categories, self.config.actions),
             running=job.running or covered < len(events),
         )
         saved = self.repo.save_rating(
@@ -306,9 +308,7 @@ class _Run:
             provider=self.provider.name,
             status="ok",
             error=None,
-            categories={
-                name: {"score": value.score, "decision": value.decision} for name, value in rating.categories.items()
-            },
+            categories={name: {"score": value.score, "decision": value.decision} for name, value in categories.items()},
             extras=rating.extras,
             versions={**rating.versions, "actions": self.digest},
             checked=[[event.key, event.sha256] for event in events[:covered]],

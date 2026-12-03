@@ -1496,7 +1496,7 @@ What rates a session's sensitivity for Agnes: the built-in provider, which asks 
 _Avoid_: Classifier, scorer, sensitivity engine
 
 **Sensitivity Rating**:
-One Sensitivity Provider's answer for one session: a score and a yes or no per category, how far into the session it reaches, and the provider and versions it was made with. The decision (Normal, Restrict or Erase) follows from it; a session without one is not checked yet.
+One Sensitivity Provider's answer for one session: a score and a yes or no per category, how far into the session it reaches, and the provider and versions it was made with. It also holds the `secrets` category, which Agnes adds from its own secret scan. The decision (Normal, Restrict or Erase) follows from it; a session without one is not checked yet.
 _Avoid_: Classification, verdict, backfill (for rating earlier sessions)
 
 ## Agent Wallet
