@@ -44,6 +44,7 @@ struct MainTabView: View {
       }
     }
     .tint(Paper.action)
+    .environment(\.composerAccessory, ComposerAccessory { text in AnyView(DictationButton(text: text)) })
     .overlay(alignment: .top) {
       if let notice = app.notice {
         Text(notice)

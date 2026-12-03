@@ -121,6 +121,14 @@ App/
       SystemPushCenter.swift        UserNotifications and UIApplication behind the PushSystem and NotificationTray seams
     NeedsYou/
       NeedsYouModel.swift           the Needs you rows, the badge count, and where a tapped row opens
+    Dictation/
+      DictationSession.swift        one dictation: language check, asset install, listening, stop reasons, one running at a time
+      DictationEngines.swift        SpeechAnalyzer (iOS 26+) and SFSpeechRecognizer routes, on-device first
+      DictationAudio.swift          the audio session, taken and given back only by dictation
+      DictationInsertion.swift      partial and final text placed after what was typed
+      DictationSettings.swift       Czech or English, the per-language consent to Apple's servers
+      DictationButton.swift         the microphone in the conversation and Ask composers, the More section
+      DictationText.swift           dictation strings
     Home/
       HomeModels.swift              monitored indicators from the monitoring brief or Home pins, findings, the change against the previous value, day feeds and briefs
       HomeModel.swift               the Home sections loaded independently, late answers dropped, shown findings recorded once, the per-item brief
@@ -203,9 +211,10 @@ drawn natively with Swift Charts.
 The signed-in screen is `MainTabView` with three tabs, Home, Team and
 Artifacts: one `NavigationStack` per tab. Home swaps between `HomeView` and the
 full `NeedsYouView` (`AppModel.needsYouOpen`), so only the full list marks the
-inbox seen; Apps and More are sheets from Home's toolbar menu. A composer
-accessory (the dictation button) plugs in through
-`EnvironmentValues.composerAccessory`. In a
+inbox seen; Apps and More are sheets from Home's toolbar menu. `MainTabView` sets
+`EnvironmentValues.composerAccessory` to `DictationButton`, so the Ask
+composer gets the same microphone as the conversation composer; starting one
+`DictationSession` stops any other that is running. In a
 regular-width window (the open iPhone Duo, a large iPhone in landscape) Home,
 Needs you, Team and Artifacts show their list beside that stack:
 `ListDetailView` keeps one `NavigationStack` with the same path and the same
@@ -239,10 +248,11 @@ restart (so a draft is also saved while the phone locks), outside
 backups, removed when the comment is posted, on sign-out, when another person signs in to that server, and 30 days
 after the last change unless the person pressed Send on it without a connection; an expired sign-in keeps them for the same person. On
 sign-in it asks `GET /api/artifacts?limit=1` and `GET /api/data-apps?view=mine`
-once; a tab whose answer is `404`, or `403` with a code containing
-`disabled`, is hidden, any other answer shows it (and the tab shows its own
-error). **Needs you** is the first tab and always shown; **More** is the last
-and always shown: the account, **Open Agnes
+once; when the answer is `404`, or `403` with a code containing
+`disabled`, the Artifacts tab or the Apps entry of Home's menu is hidden, any
+other answer shows it (and the screen shows its own error). **Home** is the
+first tab and always shown; **More** opens from Home's menu and is always
+there: the account, **Open Agnes
 in Safari** and rows that open instance pages (Settings, Inbox, Library,
 Knowledge, Workflows, Channels, Documentation, What's new) in Safari, each
 path resolved against the origin and `https` only, and **Sign out**.
@@ -261,10 +271,10 @@ revision guards every async result of the UI. Background work (push
 registration, badge counts, teardown, 401) carries its own account and
 credential generation instead: a `401` expires only the account whose token got
 it, and nothing of an old credential touches a new sign-in of the same server.
-The selected tab is `AppModel.tab`, and the Agents tab's navigation is a value
+The selected tab is `AppModel.tab` (`.home`, `.team`, `.artifacts`), and the Team tab's navigation is a value
 path of `ScreenRoute` (an `AgentRoute`, agent slug, name and optional topic
 id, or an `ArtifactRoute`) with
-`AppModel.open(_:)` to switch to the Agents tab and jump to one. Push
+`AppModel.open(_:)` to switch to the Team tab and jump to one. Push
 notifications hook in there: one `PushRegistrar` owns the permission and the
 device token for the whole app and keeps one registration and binding per
 account; a tapped notification is routed by its `registration_id` and
@@ -302,7 +312,7 @@ inactive, a sign-in runs or the notification explainer is up. An account is
 matched like any other link; with no match it waits for the saved copies and
 asks the servers once for their reader origins, at most 5 seconds. The artifact
 already on screen in the same version gets the Page, section or comment and
-keeps its reader; otherwise the reader is pushed onto the Agents tab. A presented
+keeps its reader; otherwise the reader is pushed onto the Team tab. A presented
 sheet, an unsent chat message or an open conversation that a server switch would
 drop is left only after **Open**. A refusal opens the browser; a failed
 connection or a server that is away offers **Try again**. The browser always gets the original URL.
@@ -398,8 +408,8 @@ API, and a retract push is applied only when its binding is active (while the
 Keychain is locked, only the card with the same registration ID, generation,
 request and chat is removed). The icon badge is the sum of the latest known new Needs you counts
 of all signed-in servers, refreshed on every foreground with bounded
-concurrency; the **Needs you** tab shows the selected server's count, and only
-the selected server is marked seen, while its list is on screen.
+concurrency; the **Home** tab shows the selected server's count, and only
+the selected server is marked seen, while its full Needs you list is on screen.
 
 The icon badge also stays current while the app is closed. Every alert push
 carries `agnes_badge` (that server's new Needs you count) and
@@ -475,7 +485,7 @@ A notification is acted on only when its `registration_id` and
 `registration_generation` equal the stored binding of the current login. The
 payload is a navigation hint, never an authorization: a tap looks the
 `session_id` up against the current instance with `GET /api/v1/agent-conversations`
-(main conversations and their open topics), switches to the Agents tab and
+(main conversations and their open topics), switches to the Team tab and
 opens the conversation or topic, where its card is. A session missing from that
 list (a plain web chat) is checked with `GET /api/chat/sessions/{id}/status`
 and opened at `{origin}/chat?session=<id>` in Safari; a `403` or `404` there

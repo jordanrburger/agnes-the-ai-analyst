@@ -67,6 +67,7 @@ enum DictationStopReason: Equatable, Sendable {
   case leftScreen
   case fieldCleared
   case fieldEdited
+  case otherDictation
 
   var finishesGracefully: Bool {
     self == .tap || self == .silence || self == .cap
@@ -112,6 +113,7 @@ final class DictationSession {
   @ObservationIgnored private var silenceTimer: (any DictationTimer)?
   @ObservationIgnored private var graceTimer: (any DictationTimer)?
   @ObservationIgnored private var flow: Task<Void, Never>?
+  private static weak var running: DictationSession?
 
   init(
     platform: any DictationPlatform, settings: DictationSettings, clock: any DictationClock = TaskClock(),
@@ -138,6 +140,8 @@ final class DictationSession {
   @discardableResult
   func start(read: @escaping () -> String, write: @escaping (String) -> Void) -> Task<Void, Never>? {
     guard phase == .idle else { return nil }
+    if let other = Self.running, other !== self { other.stop(.otherDictation) }
+    Self.running = self
     run += 1
     let run = run
     notice = nil
