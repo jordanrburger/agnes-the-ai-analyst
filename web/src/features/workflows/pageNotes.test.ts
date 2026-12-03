@@ -98,6 +98,7 @@ describe('page notes', () => {
         { count: 3, runId: 'wfr_1' },
         {
           heading: null,
+          details: null,
           step: 'Long',
           code: 'budget_exhausted',
           reason: "'Long' stopped at its budget: spent $0.08 of $0.08",
