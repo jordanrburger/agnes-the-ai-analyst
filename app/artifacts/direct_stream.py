@@ -117,6 +117,7 @@ class DirectRun:
     def produce(self, live: Any, ctx: Any, request: Any, queries: list[Any]) -> None:
         from src.request_memo import without_request_memo
 
+        outcomes: dict[int, str] = {}
         try:
             with refresh_timing.active(self.timing), without_request_memo():
                 live.run_direct(
@@ -129,6 +130,7 @@ class DirectRun:
                     room=self.room,
                     http_request=request,
                     stalled=self.stalled,
+                    outcomes=outcomes,
                 )
         except Exception:
             log.exception("artifacts: a direct live-data open failed")
@@ -140,6 +142,33 @@ class DirectRun:
             finally:
                 release(self.admission)
                 refresh_timing.finish(self.timing, status=self.status, error_type=None)
+                audit_variants(ctx, queries, outcomes)
+
+
+def audit_variants(ctx: Any, queries: list[Any], outcomes: dict[int, str]) -> None:
+    from src.audit_context import without_write_tracking
+    from src.audit_helpers import log_safe
+
+    share_id = str(ctx.artifact.get("share_id") or "")
+    for position, query in enumerate(queries):
+        plan = getattr(query, "plan", None)
+        if plan is None:
+            continue
+        with without_write_tracking():
+            log_safe(
+                user_id=ctx.user_id,
+                action="artifact.data.filtered_run",
+                resource=f"artifact:{share_id}",
+                params={
+                    "query": plan.query.name,
+                    "filter_keys": list(plan.filter_keys),
+                    "time_range": plan.used_range,
+                    "param_names": list(plan.param_names),
+                    "status": outcomes.get(position, "not_run"),
+                    "surface": "reader_host",
+                    "mode": "direct",
+                },
+            )
 
 
 def start(

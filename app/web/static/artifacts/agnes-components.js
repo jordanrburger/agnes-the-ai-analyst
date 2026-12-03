@@ -50,6 +50,7 @@
   var registry = [];
   var waiting = [];
   var inflight = new Map();
+  var runScopes = 0;
   var subscribed = false;
   var dataFingerprint = null;
   var TICKING_FIELDS = { stale_seconds: true, auto_refresh_due: true };
@@ -518,7 +519,40 @@
     return "";
   }
 
-  function fetchQuery(name, selection, unbound) {
+  function requestQuery(name, selection, canon, unbound, scope) {
+    return new Promise(function (resolve) {
+      try {
+        if (canon && typeof window.Agnes.run !== "function") {
+          resolve(failure(null, true));
+          return;
+        }
+        var mark = unbound ? undefined : BINDING_MARK;
+        var options = canon ? runOptions(name, selection) : null;
+        if (options && scope) { options.scope = scope; }
+        var request = canon ? window.Agnes.run(name, options, mark) : window.Agnes.data(name, mark);
+        request.then(
+          function (body) { resolve(normalise(body)); },
+          function (error) { resolve(canon || capped(error) ? failure(error, !!canon, null, selection) : unavailable(error)); }
+        );
+      } catch (err) {
+        resolve(canon ? failure(err, true, null, selection) : unavailable(err));
+      }
+    });
+  }
+
+  function runsDirect(name) {
+    return typeof window.Agnes.runsDirect === "function" && window.Agnes.runsDirect(name) === true;
+  }
+
+  function runScope(el) {
+    if (!el._runScope) {
+      runScopes += 1;
+      el._runScope = "w" + runScopes;
+    }
+    return el._runScope;
+  }
+
+  function fetchQuery(name, selection, unbound, scope) {
     if (!name) { return Promise.resolve(normalise(null)); }
     selection = effective(name, selection);
     var canon = canonical(selection);
@@ -527,24 +561,10 @@
       var refused = failure({ code: "filter_not_allowed" }, true, refusal);
       return Promise.resolve(refused);
     }
+    if (canon && scope && runsDirect(name)) { return requestQuery(name, selection, canon, unbound, scope); }
     var key = canon ? name + "\u0000" + canon : name;
     if (!inflight.has(key)) {
-      var pending = new Promise(function (resolve) {
-        try {
-          if (canon && typeof window.Agnes.run !== "function") {
-            resolve(failure(null, true));
-            return;
-          }
-          var mark = unbound ? undefined : BINDING_MARK;
-          var request = canon ? window.Agnes.run(name, runOptions(name, selection), mark) : window.Agnes.data(name, mark);
-          request.then(
-            function (body) { resolve(normalise(body)); },
-            function (error) { resolve(canon || capped(error) ? failure(error, !!canon, null, selection) : unavailable(error)); }
-          );
-        } catch (err) {
-          resolve(canon ? failure(err, true, null, selection) : unavailable(err));
-        }
-      });
+      var pending = requestQuery(name, selection, canon, unbound, null);
       var release = function () {
         if (inflight.get(key) === pending) { inflight.delete(key); }
       };
@@ -885,7 +905,7 @@
           var names = queryNames(self);
           if (!available) { return names.map(function () { return normalise(null); }); }
           var pending = names.map(function (name, i) {
-            return fetchQuery(name, raw).then(function (result) {
+            return fetchQuery(name, raw, false, runScope(self)).then(function (result) {
               if (i === 0 || !result.notApplicable) { return result; }
               return fetchQuery(name, null).then(function (plain) {
                 return Object.assign({}, plain, { unaffected: true });

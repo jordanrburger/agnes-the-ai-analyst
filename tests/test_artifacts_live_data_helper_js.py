@@ -1339,6 +1339,142 @@ Object.assign(scenarios, {
     return {shown, slow, later: pick()};
   },
 
+  async direct_runs_key_by_variant_and_cancel_only_their_own_widget() {
+    let releaseFirst = null;
+    const firstHeld = new Promise(r => { releaseFirst = r; });
+    const line = (item, name, generation, value, extra) =>
+      ({name, generation, item, columns: ['v'], rows: [[value]], row_count: 1, truncated: false, ...extra});
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+      'POST /query': [
+        ['stream', [{done: true, generation: 1}]],
+        ['stream', [{wait: firstHeld}, line(0, 'a', 2, 'a-cz'), line(1, 'b', 2, 'b-cz'), {done: true, generation: 2}]],
+        ['stream', [line(0, 'a', 3, 'a-de', {filters: {filters: {c: ['DE']}, time_range: null}}), {done: true, generation: 3}]],
+        ['stream', [line(0, 'a', 4, 'a-cz-again'), {done: true, generation: 4}]],
+      ]};
+    const Agnes = load();
+    await settle();
+    const seen = {};
+    const keep = (label, extra) => [r => { seen[label] = r.rows; if (extra) { seen[extra] = r.filters_echo; } }, e => { seen[label] = e.code; }];
+    Agnes.run('a', {filters: {c: ['CZ']}, scope: 'w1'}).then(...keep('aCz'));
+    Agnes.run('b', {filters: {c: ['CZ']}, scope: 'w2'}).then(...keep('bCz'));
+    await runNext();
+    Agnes.run('a', {filters: {c: ['DE']}, scope: 'w1'}).then(...keep('aDe', 'aDeEcho'));
+    await settle();
+    const afterSupersede = {...seen};
+    await runNext();
+    releaseFirst();
+    await settle();
+    const postsBeforeRepeat = count('POST /query');
+    Agnes.run('b', {filters: {c: ['CZ']}}).then(...keep('bAgain'));
+    await settle();
+    const postsAfterRepeat = count('POST /query');
+    Agnes.run('a', {filters: {c: ['CZ']}}).then(...keep('aCzAgain'));
+    await runNext();
+    await settle();
+    const bodies = calls.filter(c => c.key === 'POST /query').map(c => JSON.parse(c.body));
+    return {afterSupersede, seen, bodies, postsBeforeRepeat, postsAfterRepeat, cancelled: cancelledReads.length};
+  },
+
+  async a_wholly_superseded_direct_run_stops_its_stream() {
+    let release = null;
+    const held = new Promise(r => { release = r; });
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [
+      ['stream', [{done: true, generation: 1}]],
+      ['stream', [{wait: held}, {name: 'a', generation: 2, item: 0, columns: ['v'], rows: [['old']], row_count: 1}, {done: true, generation: 2}]],
+      ['stream', [{name: 'a', generation: 3, item: 0, columns: ['v'], rows: [['new']], row_count: 1}, {done: true, generation: 3}]]]};
+    const Agnes = load();
+    await settle();
+    let first = null;
+    let second = null;
+    Agnes.run('a', {params: {month: '2026-01'}, scope: 'w1'}).then(r => { first = r.rows; }, e => { first = e.code; });
+    await runNext();
+    await settle();
+    Agnes.run('a', {params: {month: '2026-02'}, scope: 'w1'}).then(r => { second = r.rows; }, e => { second = e.code; });
+    await runNext();
+    release();
+    await settle();
+    return {first, second, cancelled: cancelledReads.length, posts: count('POST /query'), legacy: count('POST /a/runs')};
+  },
+
+  async direct_runs_fall_back_only_when_the_direct_path_is_unavailable() {
+    const outcomes = {};
+    for (const [label, answerOf] of [
+      ['unavailable', [404, {error: 'direct_unavailable'}]],
+      ['busy', [429, {error: 'direct_open_busy'}]],
+      ['network', ['network', null]],
+      ['refused', [403, {error: 'filter_not_allowed', message: 'the owner does not allow it'}]],
+      ['brokenAfterBytes', ['stream', [{name: 'b', generation: 2, item: 1, columns: ['v'], rows: [['b']], row_count: 1}, 'BREAK']]],
+    ]) {
+      calls.length = 0;
+      delete window.Agnes;
+      routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [['stream', [{done: true, generation: 1}]], answerOf],
+        'POST /a/runs': [[200, {run_key: 'k', status: 'ready', columns: ['v'], rows: [['legacy']]}]],
+        'POST /b/runs': [[200, {run_key: 'k', status: 'ready', columns: ['v'], rows: [['legacy']]}]]};
+      const Agnes = load();
+      await settle();
+      let a = null;
+      let b = null;
+      Agnes.run('a', {filters: {c: ['CZ']}}).then(r => { a = r.rows[0][0]; }, e => { a = e.code; });
+      Agnes.run('b', {filters: {c: ['CZ']}}).then(r => { b = r.rows[0][0]; }, e => { b = e.code; });
+      await runNext();
+      await settle();
+      outcomes[label] = {a, b, posts: count('POST /query'), legacy: count('POST /a/runs') + count('POST /b/runs')};
+    }
+    return outcomes;
+  },
+
+  async direct_runs_bound_their_memory_and_forget_it_the_next_day() {
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /token': [[200, {token: 'tok1', expires_in: 900}]]};
+    routes['POST /query'] = {get length() { return 2; }, shift: () => {
+      const body = JSON.parse(calls[calls.length - 1].body);
+      const lines = [];
+      body.queries.forEach((q, item) => {
+        if (typeof q === 'string') { return; }
+        if (q.params && q.params.n === -1) {
+          lines.push({name: q.name, generation: body.generation, item, error: {code: 'row_cap_exceeded', status: 422, message: 'too many rows'}});
+          return;
+        }
+        lines.push({name: q.name, generation: body.generation, item, columns: ['v'], rows: [[q.params.n]], row_count: 1});
+      });
+      return ['stream', lines.concat([{done: true, generation: body.generation}])];
+    }};
+    const Agnes = load();
+    await settle();
+    const got = {};
+    const ask = (label, n) => Agnes.run('a', {params: {n}}).then(r => { got[label] = r.rows[0][0]; }, e => { got[label] = e.code; });
+    const due = () => timers.some(t => t.kind === 'timeout' && !t.cleared && !t.ran && t.due <= clock);
+    const drain = async () => { let guard = 0; while (guard++ < 20 && due() && await runNext()) { } await settle(); };
+    ask('failed', -1);
+    ask('one', 1);
+    await drain();
+    const batched = count('POST /query');
+    ask('oneAgain', 1);
+    await settle();
+    const remembered = count('POST /query');
+    for (let n = 100; n < 165; n++) { ask('n' + n, n); }
+    await drain();
+    const filled = count('POST /query');
+    ask('oldest', 100);
+    ask('newest', 164);
+    await drain();
+    const afterBound = count('POST /query');
+    clock += 86400000;
+    ask('nextDay', 164);
+    await drain();
+    const sizes = calls.filter(c => c.key === 'POST /query').map(c => JSON.parse(c.body).queries.length);
+    return {got: {failed: got.failed, one: got.one, oneAgain: got.oneAgain, oldest: got.oldest, newest: got.newest, nextDay: got.nextDay},
+      batched, remembered, filled, afterBound, last: count('POST /query'), largest: Math.max(...sizes)};
+  },
+
+  async without_the_direct_flag_a_run_keeps_the_runs_route() {
+    routes = {'GET /': [MANIFEST], 'POST /a/runs': [[200, {run_key: 'k', status: 'ready', columns: ['v'], rows: [['legacy']]}]]};
+    const Agnes = load();
+    await settle();
+    const rows = (await Agnes.run('a', {filters: {c: ['CZ']}, scope: 'w1'})).rows;
+    return {rows, posts: count('POST /query'), legacy: count('POST /a/runs'), direct: Agnes.runsDirect('a'),
+      body: JSON.parse(calls.find(c => c.key === 'POST /a/runs').body)};
+  },
+
   async a_local_change_of_what_a_card_shows_moves_the_generation() {
     routes = {
       'GET /': [[200, {mode: 'shared', queries: [{name: 'a', parameters: []}]}]],
@@ -3834,6 +3970,65 @@ def test_a_later_direct_run_of_a_query_supersedes_a_slow_earlier_one():
     assert result["shown"] == {"settled": True, "pending": 0, "a": [["a", "ready", 1]]}
     assert result["slow"] == "failed"
     assert result["later"] == {"settled": True, "pending": 0, "a": [["a", "ready", 1]]}
+
+
+def test_direct_runs_key_by_variant_serve_repeats_from_memory_and_cancel_only_their_own_widget():
+    result = _run("direct_runs_key_by_variant_and_cancel_only_their_own_widget")
+    assert result["afterSupersede"] == {"aCz": "superseded"}
+    assert result["bodies"][1] == {
+        "queries": [{"name": "a", "filters": {"c": ["CZ"]}}, {"name": "b", "filters": {"c": ["CZ"]}}],
+        "generation": 2,
+    }
+    assert result["bodies"][2] == {"queries": [{"name": "a", "filters": {"c": ["DE"]}}], "generation": 3}
+    assert result["seen"] == {
+        "aCz": "superseded",
+        "bCz": [["b-cz"]],
+        "aDe": [["a-de"]],
+        "aDeEcho": {"filters": {"c": ["DE"]}, "time_range": None},
+        "bAgain": [["b-cz"]],
+        "aCzAgain": [["a-cz-again"]],
+    }
+    assert (result["postsBeforeRepeat"], result["postsAfterRepeat"]) == (3, 3)
+    assert len(result["bodies"]) == 4 and result["cancelled"] == 0
+
+    stopped = _run("a_wholly_superseded_direct_run_stops_its_stream")
+    assert stopped == {"first": "superseded", "second": [["new"]], "cancelled": 1, "posts": 3, "legacy": 0}
+
+
+def test_direct_runs_fall_back_only_when_the_direct_path_is_unavailable():
+    outcomes = _run("direct_runs_fall_back_only_when_the_direct_path_is_unavailable")
+    assert outcomes["unavailable"] == {"a": "legacy", "b": "legacy", "posts": 2, "legacy": 2}
+    assert outcomes["busy"] == {"a": "legacy", "b": "legacy", "posts": 2, "legacy": 2}
+    assert outcomes["network"] == {"a": "legacy", "b": "legacy", "posts": 2, "legacy": 2}
+    assert outcomes["refused"] == {"a": "filter_not_allowed", "b": "filter_not_allowed", "posts": 2, "legacy": 0}
+    assert outcomes["brokenAfterBytes"] == {"a": "live_data_stream_broken", "b": "b", "posts": 2, "legacy": 0}
+
+
+def test_direct_runs_bound_their_memory_and_forget_it_the_next_day():
+    result = _run("direct_runs_bound_their_memory_and_forget_it_the_next_day")
+    assert result["got"] == {
+        "failed": "row_cap_exceeded",
+        "one": 1,
+        "oneAgain": 1,
+        "oldest": 100,
+        "newest": 164,
+        "nextDay": 164,
+    }
+    assert (result["batched"], result["remembered"]) == (2, 2)
+    assert result["afterBound"] == result["filled"] + 1
+    assert result["last"] == result["afterBound"] + 1
+    assert result["largest"] == 10
+
+
+def test_without_the_direct_flag_a_run_keeps_the_runs_route_and_sends_no_scope():
+    result = _run("without_the_direct_flag_a_run_keeps_the_runs_route")
+    assert result == {
+        "rows": [["legacy"]],
+        "posts": 0,
+        "legacy": 1,
+        "direct": False,
+        "body": {"filters": {"c": ["CZ"]}},
+    }
 
 
 def test_a_local_change_of_what_a_card_shows_moves_the_generation():

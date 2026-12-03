@@ -56,6 +56,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -1853,39 +1854,98 @@ class LiveDataService:
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-viewer-query") as pool:
             return list(pool.map(lambda ctx, query: ctx.run(held, query, queued), contexts, queries))
 
-    def direct_queries(self, artifact: dict, names: Any) -> list[Any]:
-        if not isinstance(names, list) or not names or not all(isinstance(name, str) for name in names):
+    def direct_items(self, artifact: dict, viewer: dict | None, raw: Any) -> list[DirectItem]:
+        if not isinstance(raw, list) or not raw:
             raise ArtifactError("invalid_body", 400, "queries must be a non-empty list of query names")
-        if len(set(names)) != len(names):
-            raise ArtifactError("invalid_body", 400, "each query may be named once")
         known = {query.name: query for query in self.manifest(artifact).queries}
-        unknown = sorted(name for name in names if name not in known)
+        most = len(known) + DIRECT_EXTRA_ITEMS
+        if len(raw) > most:
+            raise ArtifactError("invalid_body", 400, f"name at most {most} queries in one request")
+        asked = [_direct_request(index, entry) for index, entry in enumerate(raw)]
+        unknown = sorted(name for name, _variant, _keyed in asked if name not in known)
         if unknown:
             raise ArtifactError("no_such_query", 400, f"this artifact publishes no query named {unknown[0]!r}")
-        return [known[name] for name in names]
+        runs = None
+        items: list[DirectItem] = []
+        seen: set[tuple[str, str]] = set()
+        for index, (name, variant, keyed) in enumerate(asked):
+            plan = None
+            if _variant_given(variant):
+                if runs is None:
+                    from src.artifacts.filtered_runs import FilteredRuns
 
-    def charge_direct_open(self, artifact: dict, viewer: dict) -> None:
+                    runs = FilteredRuns(self)
+                runs._require_enabled(artifact, name)
+                plan = runs.plan(
+                    artifact, name, variant.get("filters"), variant.get("time_range"), viewer, variant.get("params")
+                )
+            identity = (name, plan.run_key if plan is not None else "")
+            if identity in seen:
+                raise ArtifactError("invalid_body", 400, "each query may be named once with the same values")
+            seen.add(identity)
+            items.append(DirectItem(query=known[name], item=index if keyed else None, plan=plan))
+        return items
+
+    def charge_direct_open(self, artifact: dict, viewer: dict, *, opens: int = 1, variants: int = 0) -> None:
         cap = int(self.limits.get("max_refreshes_per_day", 0) or 0)
-        if not cap:
+        per_identity = int(self.limits.get("max_filtered_runs_per_identity_per_hour", 300) or 0)
+        units = opens + variants
+        if not (cap and units) and not (per_identity and variants):
             return
-        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        now = datetime.now(UTC)
         key = f"{artifact['id']}:{self._viewer_id(viewer)}"
+        day, hour = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m-%dT%H")
         with self.repo.engine.begin() as conn:
-            if self.repo.bump_counter(conn, DIRECT_OPENS_COUNTER, key, day) > cap:
+            if cap and units and self.repo.bump_counter(conn, DIRECT_OPENS_COUNTER, key, day, amount=units) > cap:
                 raise ArtifactError(
                     "direct_open_quota_exhausted",
                     429,
-                    f"you opened this report's numbers {cap} times today, the daily limit",
+                    f"you ran this report's numbers {cap} times today, the daily limit",
                     hint="try again tomorrow, or raise artifacts.limits.max_refreshes_per_day",
                 )
+            reader = str(viewer["id"])
+            if per_identity and variants:
+                used = self.repo.bump_counter(conn, "filtered_runs_identity", reader, hour, amount=variants)
+            else:
+                used = 0
+            if used > per_identity:
+                raise ArtifactError(
+                    "filtered_runs_quota_exhausted",
+                    429,
+                    f"this account reached its hourly limit of {per_identity} filtered runs",
+                    hint="try again next hour, or raise artifacts.limits.max_filtered_runs_per_identity_per_hour",
+                )
 
-    def direct_entry(self, query: Any, *, artifact: dict, viewer: dict, http_request: Any = None) -> dict[str, Any]:
+    def _direct_executable(self, query: Any, plan: Any) -> tuple[str, Any, dict[str, Any] | None]:
+        if plan is None:
+            sql, resolution = self._resolve_executable(query)
+            return sql, resolution, None
+        if plan.kind == "params":
+            self._assert_executable_sql(plan.sql)
+            return plan.sql, None, {"params": plan.param_echo}
+        try:
+            resolution = verified_metrics.resolve_for_run(plan.query, datetime.now(UTC), plan.empty_keys)
+        except CompileError as exc:
+            raise ArtifactError("invalid_filters", 422, exc.message) from exc
+        if resolution.lapse is not None:
+            raise ArtifactError("metric_lapsed", 409, _LAPSE_TEXT[resolution.lapse])
+        compiled = resolution.compiled
+        if compiled is None:
+            raise ArtifactError("invalid_filters", 422, "this metric could not be computed with these filters")
+        self._assert_executable_sql(compiled.sql)
+        echo = compiled.params_echo
+        return compiled.sql, resolution, {"filters": echo.get("filters"), "time_range": echo.get("time_range")}
+
+    def direct_entry(
+        self, query: Any, *, artifact: dict, viewer: dict, http_request: Any = None, plan: Any = None
+    ) -> dict[str, Any]:
         if getattr(query, "over_fetches", False) or certified_entries.reads_inputs(query):
             return {"error": _direct_error(_direct_unsupported())}
         started = time.monotonic()
+        ran = plan.query if plan is not None else query
         with refresh_timing.entry():
             try:
-                sql, resolution = self._resolve_executable(query)
+                sql, resolution, echo = self._direct_executable(query, plan)
             except ArtifactError as exc:
                 return {"error": _direct_error(exc)}
             try:
@@ -1896,9 +1956,9 @@ class LiveDataService:
                 )
                 return {"error": _direct_error(_tables_unverified())}
             try:
-                self.assert_remote_at_run(artifact, query, sql, dependencies["tables"])
+                self.assert_remote_at_run(artifact, ran, sql, dependencies["tables"])
                 with refresh_timing.runner():
-                    result = self._run(query, viewer, http_request=http_request, sql=sql)
+                    result = self._run(ran, viewer, http_request=http_request, sql=sql)
             except Exception as exc:
                 from src.source_access.refusals import refused_connection
 
@@ -1912,7 +1972,7 @@ class LiveDataService:
                         **({"connection": connection} if connection else {}),
                     }
                 }
-            if query.certified is not None:
+            if query.certified is not None and resolution is not None:
                 held = certified_entries.moved(query, resolution.certification)
                 if held is not None:
                     return {"error": _direct_error(_EntryLapsed(held.reason, held.message))}
@@ -1923,10 +1983,16 @@ class LiveDataService:
             "truncated": bool(result.truncated),
             "refreshed_at": datetime.now(UTC).isoformat(),
             "ms": int(round((time.monotonic() - started) * 1000)),
+            **({"filters": echo} if echo is not None else {}),
         }
 
-    def direct_line(self, name: str, generation: int, entry: dict[str, Any]) -> bytes:
-        head = {"name": name, "generation": generation, **{k: v for k, v in entry.items() if k != "rows"}}
+    def direct_line(self, name: str, generation: int, entry: dict[str, Any], item: int | None = None) -> bytes:
+        head = {
+            "name": name,
+            "generation": generation,
+            **({"item": item} if item is not None else {}),
+            **{k: v for k, v in entry.items() if k != "rows"},
+        }
         try:
             encoded = _compact_json(head)
             if "rows" not in entry:
@@ -1942,10 +2008,10 @@ class LiveDataService:
                 self.assert_result_bytes(size)
                 time.sleep(0)
         except ArtifactError as exc:
-            return self.direct_line(name, generation, {"error": _direct_error(exc)})
+            return self.direct_line(name, generation, {"error": _direct_error(exc)}, item)
         except (TypeError, ValueError):
             log.warning("artifacts: the direct result of %s could not be encoded", name, exc_info=True)
-            return self.direct_line(name, generation, {"error": _direct_failed()})
+            return self.direct_line(name, generation, {"error": _direct_failed()}, item)
         pieces.append(b"]}\n")
         return b"".join(pieces)
 
@@ -1961,16 +2027,19 @@ class LiveDataService:
         room: threading.Semaphore,
         http_request: Any = None,
         stalled: Callable[[], bool] | None = None,
+        outcomes: dict[int, str] | None = None,
     ) -> None:
         from src.refresh_auth_cache import refresh_scope
 
+        items = [query if isinstance(query, DirectItem) else DirectItem(query=query) for query in queries]
         viewer_id = str(self._viewer_id(viewer))
         wait_s = max(0, int(self.limits.get("query_timeout_s", 60)))
         per_reader, _ = _viewer_query_concurrency()
-        refresh_timing.put("queries", len(queries))
+        refresh_timing.put("queries", len(items))
         refresh_timing.put("slots_total_held", _VIEWER_QUERY_SLOTS.total_held())
 
-        def one(query: Any, queued: float) -> bytes | None:
+        def one(position: int, asked_for: DirectItem, queued: float) -> bytes | None:
+            query = asked_for.query
             refresh_timing.span("queue_wait", queued)
             if not _took_room(room, cancelled, stalled):
                 return None
@@ -1984,7 +2053,11 @@ class LiveDataService:
                             return None
                         try:
                             entry = self.direct_entry(
-                                query, artifact=artifact, viewer=viewer, http_request=http_request
+                                query,
+                                artifact=artifact,
+                                viewer=viewer,
+                                http_request=http_request,
+                                plan=asked_for.plan,
                             )
                         except Exception:
                             log.exception("artifacts: direct query %s failed unexpectedly", query.name)
@@ -1995,18 +2068,23 @@ class LiveDataService:
                     refresh_timing.span("slot_wait", asked)
                     refresh_timing.count("busy_count")
                     entry = {"error": {"code": "query_slots_busy", "status": 503, "message": str(exc)}}
-                line = self.direct_line(query.name, generation, entry)
+                if outcomes is not None:
+                    outcomes[position] = "failed" if "error" in entry else "ready"
+                line = self.direct_line(query.name, generation, entry, asked_for.item)
                 return line
             finally:
                 if line is None:
                     room.release()
 
-        workers = max(1, min(len(queries), per_reader))
+        workers = max(1, min(len(items), per_reader))
         with certified_entries.run_scope(), self.remote_gate_batch(), refresh_scope(viewer):
             pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-direct-query")
             try:
                 queued = refresh_timing.clock()
-                futures = {pool.submit(contextvars.copy_context().run, one, query, queued): query for query in queries}
+                futures = {
+                    pool.submit(contextvars.copy_context().run, one, position, item, queued): item.query
+                    for position, item in enumerate(items)
+                }
                 ran = 0
                 for future in as_completed(futures):
                     query = futures.pop(future)
@@ -4113,6 +4191,30 @@ class _ViewerQueryCancelled(Exception):
 _VIEWER_SLOT_RECHECK_S = 1.0
 DIRECT_OPENS_COUNTER = "direct_opens"
 DIRECT_ROWS_PER_CHUNK = 200
+DIRECT_EXTRA_ITEMS = 8
+_DIRECT_VARIANT_FIELDS = ("params", "filters", "time_range")
+
+
+@dataclass(frozen=True)
+class DirectItem:
+    query: Any
+    item: int | None = None
+    plan: Any = None
+
+
+def _direct_request(index: int, entry: Any) -> tuple[str, dict[str, Any], bool]:
+    if isinstance(entry, str):
+        return entry, {}, False
+    if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+        raise ArtifactError("invalid_body", 400, f"query {index} must be a name or an object with a name")
+    extra = sorted(set(entry) - {"name", *_DIRECT_VARIANT_FIELDS})
+    if extra:
+        raise ArtifactError("invalid_body", 400, f"query {index} has an unknown field {extra[0]!r}")
+    return entry["name"], {key: entry[key] for key in _DIRECT_VARIANT_FIELDS if key in entry}, True
+
+
+def _variant_given(variant: dict[str, Any]) -> bool:
+    return any(value is not None and value != {} for value in variant.values())
 
 
 def _compact_json(value: Any) -> bytes:

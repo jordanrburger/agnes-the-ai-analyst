@@ -3565,7 +3565,7 @@ def _direct(live, pub, viewer=VIEWER, names=None, cancelled=None) -> list[dict]:
     import threading
 
     lines: list[bytes] = []
-    queries = live.direct_queries(pub, names or live.manifest(pub).names)
+    queries = live.direct_items(pub, viewer, names or live.manifest(pub).names)
     live.run_direct(
         pub,
         viewer,
@@ -3828,7 +3828,7 @@ def test_w6_a_direct_open_names_only_published_queries_once(svc, repos, live):
     pub = _artifact(svc, repos, mode="viewer")
     for names, code in ((["nope"], "no_such_query"), (["revenue", "revenue"], "invalid_body"), ([], "invalid_body")):
         with pytest.raises(ArtifactError) as exc:
-            live.direct_queries(pub, names)
+            live.direct_items(pub, VIEWER, names)
         assert (exc.value.status, exc.value.code) == (400, code)
 
 
@@ -3867,7 +3867,7 @@ def test_an_unexpected_query_failure_holds_one_buffer_permit_for_its_one_line(sv
     live.run_direct(
         pub,
         VIEWER,
-        live.direct_queries(pub, ["revenue", "regions"]),
+        live.direct_items(pub, VIEWER, ["revenue", "regions"]),
         generation=1,
         emit=deliver,
         cancelled=threading.Event(),
@@ -3898,13 +3898,13 @@ def test_a_delivered_line_is_not_kept_while_slower_queries_run(svc, repos, live,
         return plain_run(sql, **kwargs)
 
     monkeypatch.setattr(runner, "run", run)
-    monkeypatch.setattr(live, "direct_line", lambda name, generation, entry: Line(name))
+    monkeypatch.setattr(live, "direct_line", lambda name, generation, entry, item=None: Line(name))
     delivered: list = []
     opened = threading.Thread(
         target=lambda: live.run_direct(
             pub,
             VIEWER,
-            live.direct_queries(pub, ["revenue", "regions"]),
+            live.direct_items(pub, VIEWER, ["revenue", "regions"]),
             generation=1,
             emit=lambda line: delivered.append(weakref.ref(line)),
             cancelled=threading.Event(),
