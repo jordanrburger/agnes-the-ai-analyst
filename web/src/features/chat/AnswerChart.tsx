@@ -1,4 +1,4 @@
-import { Button, Tooltip } from '@keboola/design'
+import { Button, ButtonInline, Tooltip } from '@keboola/design'
 import { CatchBoundary } from '@tanstack/react-router'
 import { ChartColumn, ChartLine, ChartPie, Copy, Download, Maximize2 } from '@keboola/design/icons'
 import { lazy, memo, Suspense, useState, type ReactNode } from 'react'
@@ -43,7 +43,16 @@ const Plot = lazy(() =>
 
 const chartResetKey = () => 'answer-chart'
 const ChartLoadFailed = () => (
-  <StateView state="failed" message="The chart could not load." size="inline" />
+  <StateView
+    state="failed"
+    message="The chart could not load."
+    size="inline"
+    action={
+      <ButtonInline type="button" onClick={() => window.location.reload()}>
+        Reload page
+      </ButtonInline>
+    }
+  />
 )
 
 const ChartPlot = ({ spec, height }: { spec: AnswerChartSpec; height: number }) => (

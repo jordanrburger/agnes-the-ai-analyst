@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { CatchBoundary } from '@tanstack/react-router'
 import { FolderIcon } from '@keboola/design/icons'
 import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from 'react'
@@ -25,7 +25,16 @@ const CodeEditor = lazy(() =>
 
 const editorResetKey = () => 'code-editor'
 const EditorLoadFailed = () => (
-  <StateView state="failed" message="The editor could not load." size="inline" />
+  <StateView
+    state="failed"
+    message="The editor could not load."
+    size="inline"
+    action={
+      <ButtonInline type="button" onClick={() => window.location.reload()}>
+        Reload page
+      </ButtonInline>
+    }
+  />
 )
 
 function useEditorSelection(
