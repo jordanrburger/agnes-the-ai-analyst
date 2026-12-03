@@ -401,6 +401,16 @@ def test_database_at_two_parallel_heads_is_at_head(pg_under_app, parallel_heads_
         assert_pg_at_head()
 
 
+def test_a_stamp_that_only_prefixes_a_known_id_is_refused(pg_under_app, parallel_heads_scripts):
+    from src.db_pg import _pg_revisions, assert_pg_at_head
+
+    _stamp_rows(pg_under_app, "0002_lef", "0002_right")
+
+    assert _pg_revisions().unknown == {"0002_lef"}
+    with pytest.raises(RuntimeError, match="do not contain"):
+        assert_pg_at_head()
+
+
 def test_unknown_row_next_to_known_heads_is_refused(pg_under_app, parallel_heads_scripts):
     from src.db_pg import _pg_revisions, assert_pg_at_head
 

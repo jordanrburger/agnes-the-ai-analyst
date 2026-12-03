@@ -820,15 +820,11 @@ def _pg_revisions() -> _PgRevisions:
     script = _script_directory()
     heads = frozenset(script.get_heads())
 
-    unknown = set()
-    for revision in current:
-        try:
-            script.get_revision(revision)
-        except Exception:
-            unknown.add(revision)
+    known = _revision_closure(script, heads)
+    unknown = current - known
 
-    at_head = bool(current) and not unknown and _revision_closure(script, current) == _revision_closure(script, heads)
-    return _PgRevisions(current, heads, frozenset(unknown), at_head)
+    at_head = bool(current) and not unknown and _revision_closure(script, current) == known
+    return _PgRevisions(current, heads, unknown, at_head)
 
 
 def _is_dated_revision_id(revision_id: str) -> bool:
