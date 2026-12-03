@@ -988,10 +988,6 @@ def _non_blocking_acquire(call: ast.Call) -> bool:
     return any(isinstance(f, ast.Constant) and f.value is False for f in flags)
 
 
-def _callee_line(call: ast.Call) -> int:
-    return call.func.end_lineno or call.lineno
-
-
 def _calls_left_on_loop(node: ast.AST) -> list[ast.Call]:
     awaited: set[int] = set()
     found: list[ast.Call] = []
@@ -1002,9 +998,10 @@ def _calls_left_on_loop(node: ast.AST) -> list[ast.Call]:
                 continue
             if isinstance(child, ast.Await) and isinstance(child.value, ast.Call):
                 awaited.add(id(child.value))
-                awaited.update(id(arg) for arg in child.value.args if _is_acquire(arg))
+                if _call_name(child.value) == "wait_for":
+                    awaited.update(id(arg) for arg in child.value.args if _is_acquire(arg))
             if isinstance(child, ast.AsyncWith):
-                awaited.update(id(item.context_expr) for item in child.items)
+                awaited.update(id(item.context_expr) for item in child.items if _is_acquire(item.context_expr))
             if isinstance(child, ast.Call) and id(child) not in awaited:
                 found.append(child)
             visit(child)
@@ -1058,8 +1055,8 @@ def check_async_blocking_on_added_lines(
             memo: dict[str, str | None] = {}
             reported: set[int] = set()
             for call in _calls_left_on_loop(node):
-                line = _callee_line(call)
-                if line not in added_linenos or line in reported:
+                line = _first_added_line(call.lineno, call.func.end_lineno, added_linenos)
+                if line is None or line in reported:
                     continue
                 name = _blocking_call_name(call)
                 if name is None and isinstance(call.func, ast.Name) and call.func.id in defs:

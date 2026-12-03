@@ -459,6 +459,7 @@ async def handle(thing_id):
         ("_lock.acquire()", True),
         ("_lock.acquire(blocking=False)", False),
         ("await asyncio.wait_for(_slots.acquire(), timeout=4)", False),
+        ("await asyncio.to_thread(record, _lock.acquire())", True),
     ],
 )
 def test_added_blocking_call_in_async_def_warns(line: str, flagged: bool):
@@ -481,15 +482,20 @@ def test_new_async_route_refused_by_the_blocking_guard_is_not_warned_twice():
 
 
 def test_a_new_route_outside_app_still_warns_and_async_with_does_not():
-    source = _ASYNC_ROUTE + "    async with pool.acquire() as session:\n        return session\n"
+    source = _ASYNC_ROUTE + (
+        "    async with pool.acquire() as session:\n        return session\n"
+        "    async with _client() as client:\n        return client\n"
+        "\n\ndef _client():\n    return Client(open('ca.pem'))\n"
+    )
     added, sources = _py("services/things.py", source)
-    assert [f.line for f in check_async_blocking_on_added_lines(added, sources)] == [3]
+    assert [f.line for f in check_async_blocking_on_added_lines(added, sources)] == [3, 6]
 
 
-def test_a_blocking_method_added_on_a_continuation_line_warns_at_that_line():
+@pytest.mark.parametrize("added_line", [13, 14])
+def test_a_multiline_blocking_call_warns_on_whichever_line_was_added(added_line: int):
     source = _ASYNC_BODY.replace("{line}", "return (path\n        .read_bytes())")
-    added, sources = _py("src/things.py", source, added=[14])
-    assert [f.line for f in check_async_blocking_on_added_lines(added, sources)] == [14]
+    added, sources = _py("src/things.py", source, added=[added_line])
+    assert [f.line for f in check_async_blocking_on_added_lines(added, sources)] == [added_line]
 
 
 @pytest.mark.parametrize(
