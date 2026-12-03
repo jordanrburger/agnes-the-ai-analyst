@@ -124,6 +124,9 @@ running_incus() {
   if run_incus info >/dev/null 2>&1; then
     return 1
   fi
+  if [ "$MARKER_RESET" = no ]; then
+    log "Incus does not answer, and $RECOVERY_MARKER forbids a fresh start; if this repeats, find the reason in journalctl -u incus and repair Incus by hand, then the next run goes on"
+  fi
   systemctl start incus.socket incus.service
   local attempt
   for attempt in $(seq 1 30); do

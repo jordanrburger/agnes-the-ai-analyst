@@ -63,7 +63,7 @@ The Incus state stays in `/var/lib/incus` on the boot disk. Never move it under 
 
 ### The dedicated disk
 
-**Before turning computers on for an auto-upgrading host**, check that its installed script has this (`grep -c agnes-computers-disk /opt/agnes/scripts/ops/agnes-computers-host.sh` is above 0). A tick runs the installed script first and refreshes it afterwards, so an older one would still make the pool on the boot disk.
+**Before turning computers on for an auto-upgrading host**, check that its installed script has this (`grep -c agnes-computers-disk /opt/agnes/scripts/ops/agnes-computers-host.sh` is above 0). A tick runs the installed script first and refreshes it afterwards, so an older one would still make the pool on the boot disk. With manual upgrades the cron line refuses a release whose script does not know the disk; upgrade the release.
 
 While there is no pool `agnes` and `/dev/disk/by-id/google-agnes-computers` is attached, the script looks at what is on the disk:
 
@@ -89,6 +89,7 @@ Cases that need an operator; the log names each:
 - A container's home whose files belong to an id range neither its machine nor the host knows. Only that home is skipped, and the log names it. When its container starts, Incus shifts the file owners again, so that person may see their files as `nobody` or the start may fail. The files are kept, and other computers are not affected. A virtual machine's home needs no mapping.
 - A pool that stays unusable for about a minute and a half, for example because its disk was removed. The sidecar is stopped, and no pool or image is created in its place.
 - An Incus older than 6.0.1, or no Incus in the Zabbly repository. No other Incus is installed instead. On a host whose Incus the operator set up, upgrade it by hand.
+- Incus not answering while the third word in `/var/lib/agnes-computers/recovery` is `no`. Find the reason in `journalctl -u incus` and repair Incus by hand, for example remove an empty `server.crt` and `server.key` from `/var/lib/incus`.
 - The bridge `incusbr0` staying `Pending` or `Unavailable` after Incus was killed during the setup. Reboot the host: the setup starts over, unless the third word in `/var/lib/agnes-computers/recovery` is `no`; then look at `journalctl -u incus`.
 - The bridge `incusbr0` not starting within a few minutes. The script first removes what stops Incus from starting the bridge: a `dnsmasq.pid` that a reset left empty, and a `dnsmasq` of this bridge that a killed Incus left running.
 
