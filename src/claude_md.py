@@ -40,13 +40,13 @@ from urllib.parse import urlparse
 
 import duckdb
 
-from connectors.internal.claude_enterprise_notes import with_claude_enterprise_notes
 from app.instance_config import (
     get_data_source_type,
     get_instance_name,
     get_instance_subtitle,
     get_sync_interval,
 )
+from connectors.internal.claude_enterprise_notes import with_claude_enterprise_notes
 from src.chat_icons import CHAT_INLINE_ICON_NAMES
 from src.how_to_talk import HOW_TO_TALK, HOW_TO_TALK_INTRO
 from src.prompt_render import make_prompt_env
