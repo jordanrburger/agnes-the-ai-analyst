@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import sys
-
 
 LOGINS = (
     (
@@ -17,28 +17,34 @@ LOGINS = (
             r"|Please run `gcloud auth application-default login` to reauthenticate"
             r"|Your default credentials were not found\. To set up Application Default Credentials"
         ),
+        ("GOOGLE_APPLICATION_CREDENTIALS",),
     ),
     (
         "gcloud",
         "gcloud auth login",
         re.compile(r"\$ gcloud auth login\s+to obtain new credentials"),
+        ("CLOUDSDK_AUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE"),
     ),
     (
         "GitHub CLI",
         "gh auth login",
         re.compile(
-            r"(?:Try authenticating with|To get started with GitHub CLI, please run):\s+gh auth login"
-            r"|gh: Bad credentials \(HTTP 401\)|^HTTP 401: Bad credentials"
+            r"^(?:Try authenticating with|To get started with GitHub CLI, please run):\s+gh auth login"
+            r"|gh: Bad credentials \(HTTP 401\)\s*$|^HTTP 401: Bad credentials"
             r"|^fatal: (?:Authentication failed for|could not read Username for) 'https://github\.com",
             re.MULTILINE,
         ),
+        ("GH_TOKEN", "GITHUB_TOKEN"),
     ),
     (
         "Agnes CLI",
         "agnes auth login",
-        re.compile(r"Run: agnes auth login\s*$", re.MULTILINE),
+        re.compile(r"Run: agnes auth login\s*$|^\s*\"message\": \"[^\"\n]*Run: agnes auth login\"\s*$", re.MULTILINE),
+        (),
     ),
 )
+
+AGNES_PROFILE = re.compile(r"(?:--profile[= ]|\bAGNES_PROFILE=)([a-z0-9][a-z0-9-]{0,31})(?![A-Za-z0-9_.-])")
 
 _MAX_DEPTH = 4
 
@@ -55,19 +61,55 @@ def _texts(value: object, depth: int = 0) -> list[str]:
     return []
 
 
-def expired_logins(payload: dict) -> list[tuple[str, str]]:
+def _command_of(payload: dict) -> str:
+    tool_input = payload.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    return command if isinstance(command, str) else ""
+
+
+def _override(names: tuple[str, ...], command: str) -> tuple[str, str] | None:
+    for name in names:
+        if re.search(rf"(?<![A-Za-z0-9_]){name}=", command):
+            return name, "in the command"
+        if os.environ.get(name):
+            return name, "in the environment"
+    return None
+
+
+def _advice(what: str, login: str, overrides: tuple[str, ...], command: str) -> str:
+    override = _override(overrides, command)
+    if override:
+        name, where = override
+        return (
+            f"{what}: `{name}` is set {where} and takes precedence over `{login}`, so a login does not fix it; "
+            f"ask the person to refresh or remove `{name}` (never print its value)"
+        )
+    if login == "agnes auth login":
+        profile = AGNES_PROFILE.search(command)
+        if profile:
+            return f"{what}: `agnes --profile {profile.group(1)} auth login`"
+        return (
+            f"{what}: `{login}`, run in the same directory as the failing command so it signs in to the same "
+            f"workspace profile"
+        )
+    return f"{what}: `{login}`"
+
+
+def expired_logins(payload: dict) -> list[str]:
     output = "\n".join(_texts([payload.get("error"), payload.get("tool_response")]))
-    return [(what, command) for what, command, pattern in LOGINS if pattern.search(output)]
+    command = _command_of(payload)
+    return [
+        _advice(what, login, overrides, command) for what, login, pattern, overrides in LOGINS if pattern.search(output)
+    ]
 
 
 def context_for(payload: dict) -> str | None:
-    logins = expired_logins(payload)
-    if not logins:
+    steps = expired_logins(payload)
+    if not steps:
         return None
-    steps = "; ".join(f"`{command}` ({what})" for what, command in logins)
     return (
         f"This command failed because a login has expired or is missing. Stop and ask the person to sign in again "
-        f"now: {steps}. The login is interactive and opens a browser, so they run it in their own terminal "
+        f"now. {'; '.join(steps)}. A login is interactive and opens a browser, so they run it in their own terminal "
         f"(in Claude Code they can type `! <command>` in the prompt); do not run it yourself. Until they confirm, do "
         f"not work around it: no guessing the answer from code, no other account or credential, no retrying the "
         f"command. Once they confirm, rerun the command that failed."

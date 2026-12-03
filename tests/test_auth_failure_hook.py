@@ -29,6 +29,14 @@ GH_GRAPHQL = (
 )
 GH_API = '{\n  "message": "Bad credentials",\n  "status": "401"\n}gh: Bad credentials (HTTP 401)'
 AGNES = "Your credential is invalid. Run: agnes auth login"
+AGNES_JSON = '{\n  "error": "credential_expired",\n  "message": "Your credential is invalid. Run: agnes auth login"\n}'
+
+
+@pytest.fixture(autouse=True)
+def _no_credential_overrides(monkeypatch):
+    for _, _, _, names in hook.LOGINS:
+        for name in names:
+            monkeypatch.delenv(name, raising=False)
 
 
 def _run(monkeypatch, capsys, payload) -> tuple[int, str]:
@@ -48,6 +56,11 @@ def _run(monkeypatch, capsys, payload) -> tuple[int, str]:
         ({"hook_event_name": "PostToolUseFailure", "error": "Exit code 1\n" + GH_GRAPHQL}, "gh auth login"),
         ({"hook_event_name": "PostToolUse", "tool_response": {"stdout": GH_API, "stderr": ""}}, "gh auth login"),
         ({"tool_response": "Exit code: 1\n" + AGNES}, "agnes auth login"),
+        ({"tool_response": {"stdout": AGNES_JSON}}, "agnes auth login"),
+        (
+            {"tool_input": {"command": "agnes --profile staging catalog"}, "tool_response": "Exit code: 1\n" + AGNES},
+            "agnes --profile staging auth login",
+        ),
     ],
 )
 def test_auth_failure_tells_the_agent_to_ask_for_the_login(monkeypatch, capsys, payload, command):
@@ -73,3 +86,15 @@ def test_auth_failure_tells_the_agent_to_ask_for_the_login(monkeypatch, capsys, 
 )
 def test_other_output_is_silent(monkeypatch, capsys, payload):
     assert _run(monkeypatch, capsys, payload) == (0, "")
+
+
+def test_token_override_is_named_instead_of_a_login(monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_TOKEN", "secret-value")
+    payload = {"tool_input": {"command": "gh pr list"}, "error": "Exit code 1\n" + GH_GRAPHQL}
+    context = json.loads(_run(monkeypatch, capsys, payload)[1])["hookSpecificOutput"]["additionalContext"]
+    assert "`GITHUB_TOKEN` is set in the environment" in context
+    assert "secret-value" not in context
+
+    payload["tool_input"]["command"] = "GH_TOKEN=x gh pr list"
+    context = json.loads(_run(monkeypatch, capsys, payload)[1])["hookSpecificOutput"]["additionalContext"]
+    assert "`GH_TOKEN` is set in the command" in context
