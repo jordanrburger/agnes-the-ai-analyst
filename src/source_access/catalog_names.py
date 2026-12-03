@@ -75,7 +75,9 @@ _AFTER_TABLE = frozenset(
         "FOR",
     }
 )
-_OPERATOR_AFTER_TABLE = re.compile(r"\s*(?:PIVOT\s*\(|UNPIVOT\s*(?:\(|(?:INCLUDE|EXCLUDE)\b))", re.IGNORECASE)
+_OPERATOR_AFTER_TABLE = re.compile(
+    r"\s*(?:(?:PIVOT|MATCH_RECOGNIZE)\s*\(|UNPIVOT\s*(?:\(|(?:INCLUDE|EXCLUDE)\b))", re.IGNORECASE
+)
 _STATEMENT_START = re.compile(r"[\s(]*(?:SELECT|WITH)\b", re.IGNORECASE)
 _TABLE_ARGUMENT = re.compile(r"\b(?:TABLE|MODEL)\s+$", re.IGNORECASE)
 _NEXT_TOKEN = re.compile(r"\s*(?:(?P<word>[A-Za-z_][A-Za-z0-9_]*)|(?P<other>.))?", re.DOTALL)

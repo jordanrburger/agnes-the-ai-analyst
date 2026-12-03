@@ -516,6 +516,10 @@ def _rewritten(monkeypatch, sql, *, billing="test-data-prj", admin=False):
             "SELECT * FROM svc AS svc_src PIVOT (SUM(x) FOR y IN ('a'))",
         ),
         ("(SELECT id FROM ops.svc_src) UNION ALL (SELECT 1)", "(SELECT id FROM svc AS svc_src) UNION ALL (SELECT 1)"),
+        (
+            "SELECT * FROM ops.svc_src MATCH_RECOGNIZE (ORDER BY id PATTERN (a) DEFINE a AS true)",
+            "SELECT * FROM svc AS svc_src MATCH_RECOGNIZE (ORDER BY id PATTERN (a) DEFINE a AS true)",
+        ),
         ("SELECT * FROM (SELECT * FROM ops.svc_src) AS s", "SELECT * FROM (SELECT * FROM svc AS svc_src) AS s"),
         (
             "SELECT * FROM ops.svc_src -- FROM fin.hidden_v\nJOIN ops.svc_src AS b USING (id)",
