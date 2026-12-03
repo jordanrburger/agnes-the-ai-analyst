@@ -147,19 +147,25 @@ contract), check this sandbox can actually do it before editing anything:
     uname -m   # compare against any bundled native binary (esbuild, etc.)
 
 If either check fails, **do not hand-edit the compiled `dist/`** as a
-substitute for a real build. Instead:
-1. Commit the source change (no `dist/` edit) and **push it to the draft's
-   branch** (`git push origin <branch>`, §2) — a local commit nobody pulls is
-   as stranded as no commit at all.
-2. Add the exact reason the build can't happen here (no npm registry /
-   wrong-arch binary / etc.) to the managed repo's root `CLAUDE.md`
-   maintained section (§6) **as part of the same pushed commit** — a build
-   note written only to the draft's `description` (a separate database
-   field, not a file) is invisible to a human who just clones the repo.
-   Mention it there too if useful, but the `CLAUDE.md` note is the one that
-   travels with the code.
-3. Tell the user which command a human with working npm needs to run, and
-   stop — do not promote or deploy from source alone.
+substitute for a real build — and do not push the unbuilt source change to
+the draft's branch either. Any push to a draft's branch auto-reloads the
+running draft (`_reload_pushed_drafts` in `app/api/data_apps_git.py` restarts
+it on every push its commits land on), so a source-only push leaves the
+draft running with the new source against the old, now-mismatched `dist/` —
+the same half-deployed state step 3 exists to avoid, triggered by the push
+itself rather than by any explicit deploy call. Instead:
+1. Keep the source change as a local commit in your own checkout only —
+   **never push it to the draft's branch.**
+2. Generate the diff against the draft branch's current head
+   (`git diff <branch>`) and put it, verbatim, together with the exact
+   reason the build can't happen here (no npm registry / wrong-arch binary /
+   etc.), into the draft's `description` (`data_app_set_description`) — a
+   patch a human can apply is a durable handoff; a local commit only you can
+   see is not.
+3. Tell the user: apply that patch, run the real build, and push source and
+   rebuilt `dist/` **together as one commit** — that single push is the only
+   one that should reach the draft branch, so the auto-reload it triggers
+   serves a consistent build. Stop here yourself — push nothing.
 
 A hand-patched `dist/` is a last resort, not a routine path: if you take it,
 say so explicitly to the user (never silently), and flag in the same place
