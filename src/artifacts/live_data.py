@@ -1950,7 +1950,7 @@ class LiveDataService:
         cancelled: threading.Event,
         room: threading.Semaphore,
         http_request: Any = None,
-        stall_s: float | None = None,
+        stalled: Callable[[], bool] | None = None,
     ) -> None:
         from src.refresh_auth_cache import refresh_scope
 
@@ -1962,7 +1962,7 @@ class LiveDataService:
 
         def one(query: Any, queued: float) -> bytes | None:
             refresh_timing.span("queue_wait", queued)
-            if not _took_room(room, cancelled, stall_s):
+            if not _took_room(room, cancelled, stalled):
                 return None
             line = None
             try:
@@ -4105,13 +4105,14 @@ DIRECT_OPENS_COUNTER = "direct_opens"
 _DIRECT_ROOM_RECHECK_S = 0.5
 
 
-def _took_room(room: threading.Semaphore, cancelled: threading.Event, stall_s: float | None = None) -> bool:
-    deadline = None if stall_s is None else time.monotonic() + stall_s
+def _took_room(
+    room: threading.Semaphore, cancelled: threading.Event, stalled: Callable[[], bool] | None = None
+) -> bool:
     while not room.acquire(timeout=_DIRECT_ROOM_RECHECK_S):
         if cancelled.is_set():
             return False
-        if deadline is not None and time.monotonic() >= deadline:
-            log.warning("artifacts: a direct open stopped because its reader took no answer for %ss", stall_s)
+        if stalled is not None and stalled():
+            log.warning("artifacts: a direct open stopped because its reader stopped taking answers")
             cancelled.set()
             return False
     if cancelled.is_set():

@@ -5,7 +5,8 @@ import contextvars
 import json
 import logging
 import threading
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 from uuid import uuid4
 
@@ -19,10 +20,12 @@ log = logging.getLogger(__name__)
 MEDIA_TYPE = "application/x-ndjson"
 DISCONNECT_CHECK_S = 1.0
 BUFFERED_LINES_PER_SLOT = 2
+STALL_CHECK_S = 0.5
 
 _END = object()
 _ADMISSIONS: dict[str, str] = {}
 _ADMISSIONS_LOCK = threading.Lock()
+_clock: Callable[[], float] = time.monotonic
 
 
 def admit(reader_id: str) -> str:
@@ -81,12 +84,35 @@ class DirectRun:
         self.room = threading.Semaphore(buffered)
         self.status = "not_delivered"
         self.producer: threading.Thread | None = None
+        self._handoff = threading.Lock()
+        self._pending = 0
+        self._waiting_since: float | None = None
 
     def put(self, item: Any) -> None:
+        with self._handoff:
+            self._pending += 1
+            if self._pending == 1:
+                self._waiting_since = _clock()
         try:
             self.loop.call_soon_threadsafe(self.queue.put_nowait, item)
         except RuntimeError:
             self.cancelled.set()
+
+    def took(self) -> None:
+        with self._handoff:
+            self._pending = max(0, self._pending - 1)
+            self._waiting_since = _clock() if self._pending else None
+
+    def stalled(self) -> bool:
+        with self._handoff:
+            since = self._waiting_since
+        return since is not None and _clock() - since >= self.stall_s
+
+    def _await_consumer(self) -> None:
+        while not self.consumed.wait(min(STALL_CHECK_S, self.stall_s)):
+            if self.stalled():
+                self.cancelled.set()
+                return
 
     def produce(self, live: Any, ctx: Any, request: Any, queries: list[Any]) -> None:
         from src.request_memo import without_request_memo
@@ -102,17 +128,18 @@ class DirectRun:
                     cancelled=self.cancelled,
                     room=self.room,
                     http_request=request,
-                    stall_s=self.stall_s,
+                    stalled=self.stalled,
                 )
         except Exception:
             log.exception("artifacts: a direct live-data open failed")
             self.cancelled.set()
         finally:
             self.put(_END)
-            release(self.admission)
-            if not self.consumed.wait(self.stall_s):
-                self.cancelled.set()
-            refresh_timing.finish(self.timing, status=self.status, error_type=None)
+            try:
+                self._await_consumer()
+            finally:
+                release(self.admission)
+                refresh_timing.finish(self.timing, status=self.status, error_type=None)
 
 
 def start(
@@ -167,9 +194,11 @@ async def _lines(run: DirectRun, request: Any) -> AsyncIterator[bytes]:
                 break
             yield item
             run.room.release()
+            run.took()
         if run.cancelled.is_set():
             return
         yield done_line(run.generation)
+        run.took()
         status = "done"
     except BaseException:
         status = "disconnected"

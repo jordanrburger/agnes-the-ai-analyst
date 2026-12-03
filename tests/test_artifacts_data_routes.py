@@ -1542,11 +1542,11 @@ def test_w8_a_reader_who_leaves_stops_the_stream_and_cancels_what_has_not_starte
 
 
 class _ManyLines:
-    def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, stall_s=None, **kwargs):
+    def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, stalled=None, **kwargs):
         from src.artifacts.live_data import _took_room
 
         for index in range(6):
-            if not _took_room(room, cancelled, stall_s):
+            if not _took_room(room, cancelled, stalled):
                 return
             emit(json.dumps({"name": f"q{index}", "generation": generation}).encode() + b"\n")
 
@@ -1602,6 +1602,62 @@ def test_a_running_open_keeps_its_admission_until_its_work_ends_and_releases_it_
     assert held_while_running is True
     assert lines[-1] == b'{"done":true,"generation":3}\n'
     assert released == [admission] and admission not in direct_stream._ADMISSIONS
+
+
+def test_an_open_keeps_its_admission_until_its_buffered_answer_has_been_taken():
+    import asyncio
+
+    from app.artifacts import direct_stream
+
+    returned = threading.Event()
+
+    class Quick:
+        def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, **kwargs):
+            emit(b'{"name":"quick"}\n')
+            returned.set()
+
+    async def stream():
+        run, admission = _start(Quick(), reader="buffered-reader", stall_s=30)
+        await asyncio.to_thread(returned.wait, 10)
+        held_after_work = admission in direct_stream._ADMISSIONS
+        lines = [line async for line in direct_stream._lines(run, _Request())]
+        await asyncio.to_thread(run.producer.join, 10)
+        return admission, held_after_work, lines
+
+    admission, held_after_work, lines = asyncio.run(stream())
+    assert held_after_work is True
+    assert lines == [b'{"name":"quick"}\n', b'{"done":true,"generation":3}\n']
+    assert admission not in direct_stream._ADMISSIONS
+
+
+def test_a_reader_who_keeps_taking_answers_is_never_cut_off_by_a_total_deadline(monkeypatch):
+    import asyncio
+
+    from app.artifacts import direct_stream
+
+    now = {"t": 0.0}
+    monkeypatch.setattr(direct_stream, "_clock", lambda: now["t"])
+
+    class Three:
+        def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, **kwargs):
+            for index in range(3):
+                emit(json.dumps({"name": f"q{index}"}).encode() + b"\n")
+
+    async def stream():
+        run, _ = _start(Three(), reader="steady-reader", stall_s=60)
+        lines = direct_stream._lines(run, _Request())
+        taken = []
+        for at in (10.0, 50.0, 90.0, 130.0):
+            now["t"] = at
+            taken.append(await lines.__anext__())
+        with pytest.raises(StopAsyncIteration):
+            await lines.__anext__()
+        await asyncio.to_thread(run.producer.join, 10)
+        return run, taken
+
+    run, taken = asyncio.run(stream())
+    assert taken[-1] == b'{"done":true,"generation":3}\n'
+    assert not run.stalled() and run.status == "done"
 
 
 def test_a_reader_session_that_may_not_read_as_a_person_is_refused_before_any_charge(
