@@ -3,10 +3,11 @@ import { computersAvailable } from '../computers/api'
 import { HandRequestStep, isHandRequestTool, type HandAsker } from '../computers/HandRequestStep'
 import type { ToolPart } from './model'
 import { ProgressLine } from './ProgressLine'
-import { semanticWarnings } from './toolText'
+import { semanticWarnings, sentToCard } from './toolText'
 
-const notedParts = (parts: readonly ToolPart[]): readonly ToolPart[] =>
-  parts.filter((part) => !isHandRequestTool(part.tool)).at(-1)?.state === 'output-error'
+export const notedParts = (parts: readonly ToolPart[]): readonly ToolPart[] =>
+  parts.filter((part) => !isHandRequestTool(part.tool) && !sentToCard(part.result)).at(-1)
+    ?.state === 'output-error'
     ? parts
     : parts.filter((part) => semanticWarnings(part.result))
 
