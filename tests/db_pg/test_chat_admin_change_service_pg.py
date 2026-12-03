@@ -44,8 +44,8 @@ def _held(body=None, *, path="/api/admin/memory-domains", template_params=None, 
 
 @pytest.fixture
 def service_world(pg_engine_at_head, monkeypatch):
-    from src import repositories
     from app import notifications
+    from src import repositories
 
     changes = ChatAdminChangesPgRepository(pg_engine_at_head)
     outside = ChatOutsideContentPgRepository(pg_engine_at_head)
@@ -221,6 +221,15 @@ def test_a_parked_hold_waits_without_expiry_and_its_inbox_item_closes_when_decid
     admin_changes._resolve_waiting(later, "pending")
     admin_changes._resolve_waiting({**later, "state": "declined"}, "declined")
     assert resolved == [(f"admin_change:{row['id']}", "Declined")]
+
+
+def test_a_parked_hold_of_a_deleted_chat_stops_counting(service_world, monkeypatch):
+    monkeypatch.setattr(admin_changes, "parks_on_card", lambda session_id: True)
+    row = hold(**service_world.hold_args())
+    with service_world.changes._engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM chat_sessions WHERE id = :id"), {"id": SESSION})
+    orphaned = service_world.changes.expire_orphaned(now=datetime.now(UTC))
+    assert [(r["id"], r["state"], r["state_reason"]) for r in orphaned] == [(row["id"], "expired", "context_closed")]
 
 
 def test_a_recently_declined_digest_is_refused(service_world):

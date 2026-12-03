@@ -13,6 +13,9 @@ from sqlalchemy.engine import Engine
 from src.models.chat_admin_changes import ChatAdminChange
 
 _TABLE = ChatAdminChange.__table__
+_SESSIONS = sa.table("chat_sessions", sa.column("id"))
+_NO_SESSION = ~sa.exists().where(_SESSIONS.c.id == _TABLE.c.chat_session_id)
+CONTEXT_CLOSED = "context_closed"
 _LISTED = tuple(c for c in _TABLE.c if c.name not in ("request_encrypted", "result_encrypted"))
 _STALE_APPROVED = timedelta(minutes=5)
 _RESULT_RETENTION = timedelta(hours=1)
@@ -141,6 +144,14 @@ class ChatAdminChangesPgRepository:
                 ).mappings()
                 if expired_out is not None:
                     expired_out.extend(dict(r) for r in due)
+                orphaned = conn.execute(
+                    sa.update(_TABLE)
+                    .where(_TABLE.c.user_id == user_id, _TABLE.c.state == "pending", _NO_SESSION)
+                    .values(state="expired", state_reason=CONTEXT_CLOSED, finished_at=now, request_encrypted=None)
+                    .returning(*_LISTED)
+                ).mappings()
+                if expired_out is not None:
+                    expired_out.extend(dict(r) for r in orphaned)
                 identical = (
                     conn.execute(
                         sa.select(*_TABLE.c).where(
@@ -483,6 +494,16 @@ class ChatAdminChangesPgRepository:
             sa.update(_TABLE)
             .where(_TABLE.c.state == "pending", _TABLE.c.expires_at <= now)
             .values(state="expired", state_reason="timeout", finished_at=now, request_encrypted=None)
+            .returning(*_LISTED)
+        )
+        with self._engine.begin() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def expire_orphaned(self, *, now: datetime) -> list[dict[str, Any]]:
+        stmt = (
+            sa.update(_TABLE)
+            .where(_TABLE.c.state == "pending", _NO_SESSION)
+            .values(state="expired", state_reason=CONTEXT_CLOSED, finished_at=now, request_encrypted=None)
             .returning(*_LISTED)
         )
         with self._engine.begin() as conn:

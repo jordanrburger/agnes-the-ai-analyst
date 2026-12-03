@@ -749,7 +749,7 @@ def _announce_expired(rows: list[dict]) -> None:
                 {
                     "admin_change_id": changed["id"],
                     "chat_session_id": changed["chat_session_id"],
-                    "reason": "timeout",
+                    "reason": changed.get("state_reason") or "timeout",
                     "category": changed.get("category"),
                 },
                 "success",

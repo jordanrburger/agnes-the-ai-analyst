@@ -6114,7 +6114,6 @@ class ChatManager:
         if live.handle is None or live.state != SessionState.ACTIVE or live.turn_in_flight or live.turns_undone:
             return
         await self._durable.verify_dispatchable(live)
-        await enforce_sender_limits(self._repo, self._config, sender, chat_id)
         reserved = await self._enforce_concurrency_cap_on_resume(sender, chat_id, live)
         try:
             if _turn_gated(live):
@@ -10643,7 +10642,8 @@ class ChatManager:
         )
         if approval_resume is None:
             await self._supersede_parked_approvals(live)
-            await self._supersede_parked_admin_changes(live)
+            if reaction_keys is None:
+                await self._supersede_parked_admin_changes(live)
         original_text = text
         standing_session: Any = None
         standing_version: str | None = None
