@@ -12784,9 +12784,10 @@ name; never an argument, the card's reason or any other text the agent wrote; at
 a request on the server's allowlist of reversible actions inside the instance, category `AGNES_APPROVAL` and `"actions": "decide"`; it answers
 with `POST /api/v1/sessions/{session_id}/approvals/{request_id}`. Every other approval and every question keeps
 `AGNES_NEEDS_YOU`. The chat stream's `approval_request` frame carries `decidable` (this notification
-allowlist) and `owner_check`: true when the request can send, share or delete something, uses a tool that is not a
-first-party one (another MCP server, or another connector's tool relayed through the instance), or could not be
-classified, false otherwise; clients ask the device owner before approving when it is true or missing. When that item is read, handled or deleted it gets a background push with `kind`
+allowlist) and `owner_check`: true for a shell command, a file tool, a tool that is not a first-party one (another MCP
+server, or another connector's tool relayed through the instance), a first-party tool whose name deletes, removes,
+revokes, pays, shares, publishes or administers, a request the risk classifier marks as sending, sharing or
+deleting, or one that could not be classified; false otherwise; clients ask the device owner before approving when it is true or missing. When that item is read, handled or deleted it gets a background push with `kind`
 `retract`, `notification_id` and `notification_generation`. Beyond `push.inbox_burst_limit` per minute a phone gets
 one alert of `kind` `inbox_summary`, with a count and no `notification_id`. Audit actions `push.device.register` (environment, whether
 it rebound, binding generation) and `push.device.remove`. CLI: `agnes push-devices

@@ -238,6 +238,20 @@ final class HomeTests: XCTestCase {
     XCTAssertEqual(recorded, [["f1:3"], ["f1:4"]])
   }
 
+  func testANewHomeModelIsSeededWithTheViewportSeenBeforeIt() async {
+    let app = makeApp(backend: FakeNeedsYouBackend(newCount: 0), cache: temporaryCache())
+    let backend = FakeHomeBackend()
+    await backend.setBrief(.success(Self.brief(findings: [("f1", 2)])))
+    let home = HomeModel.make(for: app, backend: backend, viewport: CGRect(x: 0, y: 100, width: 390, height: 600))!
+
+    await home.loadNumbers()
+    home.setUnobscured(true)
+    home.findingFrame(home.numbers.value!.findings[0], CGRect(x: 0, y: 300, width: 390, height: 44))
+    await home.pendingDelivery?.value
+    let recorded = await backend.deliveries
+    XCTAssertEqual(recorded, [["f1:2"]])
+  }
+
   private func twoAccounts(cache: HomeCache) -> (AppModel, Account, Account) {
     let app = makeApp(backend: FakeNeedsYouBackend(newCount: 0), cache: cache)
     let a = app.selectedAccount!
@@ -301,9 +315,19 @@ final class HomeTests: XCTestCase {
 
     guard case .notice = outcome else { return XCTFail("expected a notice") }
     XCTAssertTrue(model.uncertain)
+    XCTAssertFalse(model.canSend)
     XCTAssertEqual(model.text, typed)
-    let creates = await backend.creates
+
+    let again = await model.start(backend: backend, stillCurrent: { true })
+    guard case .notice = again else { return XCTFail("expected a notice") }
+    var creates = await backend.creates
     XCTAssertEqual(creates, 1)
+
+    model.text = typed + " Thanks."
+    XCTAssertFalse(model.uncertain)
+    _ = await model.start(backend: backend, stillCurrent: { true })
+    creates = await backend.creates
+    XCTAssertEqual(creates, 2)
   }
 
   func testASavedArtifactGivesItsCanonicalReaderLink() {

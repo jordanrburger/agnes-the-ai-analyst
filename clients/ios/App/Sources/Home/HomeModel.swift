@@ -246,13 +246,15 @@ final class HomeModel {
 }
 
 extension HomeModel {
-  static func make(for app: AppModel, backend: (any HomeBackend)? = nil) -> HomeModel? {
+  static func make(for app: AppModel, backend: (any HomeBackend)? = nil, viewport: CGRect? = nil) -> HomeModel? {
     guard let account = app.selectedAccount, let api = app.api else { return nil }
     let revision = app.loginRevision
-    return HomeModel(
+    let model = HomeModel(
       account: account, backend: backend ?? api, cache: app.homeCache,
       isCurrent: { [weak app] in app?.loginRevision == revision && app?.selectedAccount == account },
       onUnauthorized: { [weak app] in app?.expire(rejecting: api) }, revision: revision)
+    model.setViewport(viewport)
+    return model
   }
 
   func belongs(to app: AppModel) -> Bool {

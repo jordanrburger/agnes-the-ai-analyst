@@ -6,7 +6,7 @@ enum DictationText {
   static let sectionTitle = "Dictation"
   static let language = "Dictation language"
   static let footer =
-    "Dictated text goes into the message field. Nothing is sent until you tap Send. \(PhoneText.brand) does not keep the audio."
+    "Dictated text goes into the message field. Nothing is sent until you tap Send. The app does not keep the audio."
 
   static func name(_ language: DictationLanguage) -> String {
     switch language {
@@ -24,7 +24,7 @@ enum DictationText {
   }
 
   static func serverMessage(_ language: DictationLanguage) -> String {
-    "This iPhone cannot recognise \(name(language)) speech on the device. If you continue, your voice goes to Apple's speech recognition servers to be turned into text. \(PhoneText.brand) does not keep the audio."
+    "This iPhone cannot recognise \(name(language)) speech on the device. If you continue, your voice goes to Apple's speech recognition servers to be turned into text. The app does not keep the audio."
   }
 
   static let useServer = "Use Apple's servers"

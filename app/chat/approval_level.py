@@ -291,6 +291,13 @@ def decidable_from_notification(frame: Any) -> bool:
         return False
 
 
+_OWNER_CHECKED_TOOLS = frozenset({"Bash", *_FILE_TOOLS, "apply_patch"})
+_OWNER_CHECKED_NAME = re.compile(
+    r"delete|trash|purge|remove|destroy|revoke|wallet|payment|purchase|paid|^admin_|share|publish|public|visibility",
+    re.IGNORECASE,
+)
+
+
 def owner_check(frame: Any) -> bool:
     try:
         if not isinstance(frame, dict) or frame.get("type") != "approval_request":
@@ -298,8 +305,12 @@ def owner_check(frame: Any) -> bool:
         tool = frame.get("tool")
         if not isinstance(tool, str) or not tool.strip():
             return True
-        if tool.startswith("mcp__") and first_party_name(tool) is None:
+        if tool in _OWNER_CHECKED_TOOLS or bare_name(tool) in _OWNER_CHECKED_TOOLS:
             return True
+        if tool.startswith("mcp__"):
+            name = first_party_name(tool)
+            if name is None or _OWNER_CHECKED_NAME.search(name):
+                return True
         command = frame.get("command")
         arguments = frame_arguments(frame)
         return bool(is_critical(tool, arguments, command) or opens_sharing(tool, arguments, command))

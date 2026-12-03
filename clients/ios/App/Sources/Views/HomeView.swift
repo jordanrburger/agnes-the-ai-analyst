@@ -53,6 +53,7 @@ struct HomeView: View {
   @State private var sheet: HomeSheet?
   @State private var briefing: BriefTarget?
   @State private var composing = false
+  @State private var viewport: CGRect?
 
   static let cardsShown = 3
 
@@ -75,7 +76,10 @@ struct HomeView: View {
         return CGRect(
           x: frame.minX, y: frame.minY + insets.top, width: frame.width,
           height: max(0, frame.height - insets.top - insets.bottom))
-      } action: { home?.setViewport($0) }
+      } action: { rect in
+        viewport = rect
+        home?.setViewport(rect)
+      }
       .navigationTitle(PhoneText.homeTitle)
       .refreshable { await refresh() }
       .task(id: app.loginRevision) {
@@ -138,7 +142,7 @@ struct HomeView: View {
   private func adoptModel() {
     if let home, home.belongs(to: app) { return }
     home?.retire()
-    home = HomeModel.make(for: app)
+    home = HomeModel.make(for: app, viewport: viewport)
     syncUnobscured()
   }
 

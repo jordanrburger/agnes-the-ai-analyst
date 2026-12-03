@@ -36,10 +36,12 @@
   lost connection with its last values and is removed from the phone on
   sign-out. Apps and More move to Home's menu.
 - **Face ID moves from opening a notification to approving a risky request.**
-  Opening a needs-you notification on the iPhone no longer asks for Face ID;
-  approving, in the app, a request that can send, share or delete something,
-  uses a tool from another service, or that the server could not classify, does. Approval cards carry `owner_check`
-  for this, separate from `decidable`, which only governs the notification.
+  Opening a needs-you notification on the iPhone no longer asks for Face ID.
+  Approving in the app takes one tap only for the product's own actions that do
+  not send, share, delete or spend; shell commands, file changes, tools from
+  other services and anything unclassified ask for Face ID first. Approval cards
+  carry `owner_check` for this, separate from `decidable`, which only governs
+  the notification.
 - **Answers to messages sent from the iPhone fit one phone screen.** The number
   or verdict comes first in one or two sentences, with at most one chart, a
   table cut to its top three rows, at most three suggested actions, and the

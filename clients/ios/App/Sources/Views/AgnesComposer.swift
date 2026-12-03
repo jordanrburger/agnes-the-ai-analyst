@@ -51,7 +51,9 @@ enum AskOutcome: Equatable {
 final class AgnesComposerModel {
   static let titleLength = 60
 
-  var text = ""
+  var text = "" {
+    didSet { if text != oldValue { uncertain = false } }
+  }
   var attached: AgnesContext?
   private(set) var sending = false
   private(set) var notice: String?
@@ -62,7 +64,7 @@ final class AgnesComposerModel {
   }
 
   var canSend: Bool {
-    !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !sending && !uncertain && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   var message: String {
@@ -86,6 +88,7 @@ final class AgnesComposerModel {
   }
 
   func start(backend: any AskBackend, stillCurrent: () -> Bool) async -> AskOutcome {
+    if uncertain { return say(PhoneText.agnesCheckTeam) }
     guard canSend else { return .dropped }
     sending = true
     notice = nil
