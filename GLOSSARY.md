@@ -2313,8 +2313,10 @@ How a chat answer with one headline number is shown: the answer in one sentence,
 _Avoid_: KPI card, answer tile, business mode
 
 **Reaction**:
-A one-click response a person puts on something another participant said, one per person and target: picking the same one again takes it back, picking another replaces it. It appears on two surfaces. In a web chat it is an emoji from a fixed set on one bubble of an agent's message; when the conversation is idle, a new reaction starts a short turn in which the agent does what it offered when the reaction says yes and otherwise stays silent, reactions it has not seen yet and taken-back ones reach it at the start of its next turn, and a 👍 or 👎 also records the answer's rating. On an artifact comment or reply it is thumbs up, thumbs down or a heart, given by anyone who may reply there and never on their own comment; each shows its count and the names of the people behind it, and nobody is notified.
-_Avoid_: Like, vote, thumbs (as the name of the reaction itself; "thumbs up" names one reaction)
+A one-click response a person puts on something another participant said, one per person and target: picking the same one again takes it back, picking another replaces it.
+In a web chat: an emoji from a fixed set on one bubble of an agent's message. When the conversation is idle, a new reaction starts a short turn in which the agent does what it offered when the reaction says yes and otherwise stays silent; reactions it has not seen yet, and taken-back ones, reach it at the start of its next turn. A 👍 or 👎 also records the answer's rating.
+On an artifact comment or reply: thumbs up, thumbs down or a heart, given by anyone who may reply there and never on their own comment. Each shows its count and the names of the people behind it, and nobody is notified.
+_Avoid_: Like, vote
 
 **Reply**:
 A person's message that quotes one bubble of an agent's earlier message, so the agent reads it as an answer to that bubble rather than to its latest message.
