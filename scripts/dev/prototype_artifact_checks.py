@@ -42,7 +42,7 @@ def document_checks(page: Any, frame: Any, out: Path, label: str) -> dict[str, A
     result: dict[str, Any] = {"document": frame.evaluate(DOCUMENT)}
     languages = result["document"]["languages"]
     for language in languages:
-        frame.locator(f'[data-prototype-lang="{language}"]').click()
+        frame.locator(f"[data-prototype-lang={language}]").click()
         page.wait_for_timeout(300)
         result[f"sections_{language}"] = frame.evaluate(DOCUMENT)["sections"]
         page.screenshot(path=str(out / f"{label}-document-{language}.png"))
