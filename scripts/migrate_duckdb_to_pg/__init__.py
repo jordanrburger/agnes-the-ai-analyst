@@ -100,6 +100,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "brain_conflict_comments": ["proposal_id"],
     "brain_test_data": ["run_id"],
     "brain_score_stories": ["set_id"],
+    "brain_score_story_results": ["run_id", "position"],
     "workflow_job_links": ["root_run_id", "invocation_key"],
     "workflow_run_inputs": ["run_id"],
     "workflow_run_event_sequences": ["root_run_id"],

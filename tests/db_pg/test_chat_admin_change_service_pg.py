@@ -44,8 +44,8 @@ def _held(body=None, *, path="/api/admin/memory-domains", template_params=None, 
 
 @pytest.fixture
 def service_world(pg_engine_at_head, monkeypatch):
-    from src import repositories
     from app import notifications
+    from src import repositories
 
     changes = ChatAdminChangesPgRepository(pg_engine_at_head)
     outside = ChatOutsideContentPgRepository(pg_engine_at_head)
@@ -68,7 +68,10 @@ def service_world(pg_engine_at_head, monkeypatch):
     monkeypatch.setattr("app.secrets_vault.encrypt_secret", lambda value: value.encode())
     monkeypatch.setattr("app.secrets_vault.decrypt_secret", lambda token: bytes(token).decode())
     monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: sent.append((user, payload)))
-    monkeypatch.setattr(notifications, "record_in_inbox", lambda user, payload, **kw: True)
+    inboxed: list[tuple] = []
+    monkeypatch.setattr(
+        notifications, "record_in_inbox", lambda user, payload, **kw: inboxed.append((user, payload, kw)) or True
+    )
     monkeypatch.setattr(admin_changes, "_open_turn_id", lambda session_id: "turn1")
     monkeypatch.setattr("app.chat.outside_observer.outside_content_checks_on", lambda: True)
 
@@ -124,6 +127,7 @@ def service_world(pg_engine_at_head, monkeypatch):
         audits=audits,
         published=published,
         sent=sent,
+        inboxed=inboxed,
     )
 
 
@@ -193,7 +197,39 @@ def test_an_identical_pending_ask_is_returned_without_a_second_card(service_worl
     first = hold(**service_world.hold_args())
     again = hold(**service_world.hold_args())
     assert again["id"] == first["id"]
-    assert len(service_world.published) == 1 and len(service_world.sent) == 1
+    assert len(service_world.published) == 1 and len(service_world.inboxed) == 1
+
+
+def test_a_parked_hold_waits_without_expiry_and_its_inbox_item_closes_when_decided(service_world, monkeypatch):
+    from app import notifications
+
+    resolved: list[tuple] = []
+    monkeypatch.setattr(admin_changes, "parks_on_card", lambda session_id: True)
+    monkeypatch.setattr(
+        notifications, "resolve_notifications", lambda key, resolution=None, **kw: resolved.append((key, resolution))
+    )
+    row = hold(**service_world.hold_args())
+    assert row["expires_at"] is None
+    assert admin_changes.pending_body(row)["parks"] is True
+    _user, payload, kw = service_world.inboxed[0]
+    assert payload["event_key"] == f"admin_change:{row['id']}"
+    assert kw["visible_after"] > datetime.now(UTC)
+    later = service_world.changes.approve(
+        row["id"], by_user_id="u1", execution_jti="j", now=datetime.now(UTC) + timedelta(days=40)
+    )
+    assert later is not None
+    admin_changes._resolve_waiting(later, "pending")
+    admin_changes._resolve_waiting({**later, "state": "declined"}, "declined")
+    assert resolved == [(f"admin_change:{row['id']}", "Declined")]
+
+
+def test_a_parked_hold_of_a_deleted_chat_stops_counting(service_world, monkeypatch):
+    monkeypatch.setattr(admin_changes, "parks_on_card", lambda session_id: True)
+    row = hold(**service_world.hold_args())
+    with service_world.changes._engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM chat_sessions WHERE id = :id"), {"id": SESSION})
+    orphaned = service_world.changes.expire_orphaned(now=datetime.now(UTC))
+    assert [(r["id"], r["state"], r["state_reason"]) for r in orphaned] == [(row["id"], "expired", "context_closed")]
 
 
 def test_a_recently_declined_digest_is_refused(service_world):

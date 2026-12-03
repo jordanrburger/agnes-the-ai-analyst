@@ -144,7 +144,8 @@ uses it to label each Claude Code session as run under your company's **Claude
 Enterprise organization**, under **another account** (for example a personal
 subscription), or under **no account** (an API key, Bedrock or Vertex). Your
 [Activity center](/me/activity) shows the split for the period as **Claude
-account**, and the `claude_account` column of the `agnes_sessions` table holds
+account**, and the `claude_account` column of the `agnes_sessions` and
+`agnes_sessions_everyone` tables holds
 `enterprise_org`, `other_account` or `no_account`. The organization id itself is
 not shown to you. Sessions from before the label existed, uploaded sessions,
 sessions from other tools and sessions whose client was signed in but reported

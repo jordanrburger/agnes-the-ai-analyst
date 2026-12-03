@@ -10,6 +10,7 @@ workflows:
   macos-desktop.yml: {owner: janhavlik, critical: false}
   postmerge.yml: {owner: janhavlik, critical: false}
   promote-daily.yml: {owner: janhavlik, critical: false}
+  quarantine-update.yml: {owner: janhavlik, critical: false}
   release-cut-approve.yml: {owner: janhavlik, critical: false}
   rc-regression-daily.yml: {owner: ondrejhlavacek, critical: false}
   rc-regression.yml: {owner: ondrejhlavacek, critical: false}

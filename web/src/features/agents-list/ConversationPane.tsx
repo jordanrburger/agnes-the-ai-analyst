@@ -74,7 +74,6 @@ export interface ConversationPaneProps {
   onSession?: (sessionId: string | null, pinned: boolean, picked?: boolean) => void
   onArtifacts?: (conversation: PanelConversation) => void
   onHistoryPainted?: () => void
-  onRevealed?: () => void
   fileAction?: FileRequest | null
   connectionPick?: ConnectionPickRequest | null
   onConnectionsChanged?: () => void
@@ -110,7 +109,6 @@ interface PaneLink {
   session: (key: string, sessionId: string | null, pinned: boolean, picked?: boolean) => void
   artifacts: (key: string, conversation: PanelConversation) => void
   painted: (key: string) => void
-  revealed: (key: string) => void
   connectionAvailable: (key: string, agentId: string, available: boolean) => void
   connectionsChanged: (key: string, agentId: string | null) => void
   schedulesChanged: (key: string, agentId: string) => void
@@ -200,9 +198,6 @@ const KeptConversation = memo(function KeptConversation({
     const has = frameRef.current?.querySelector('.chat-thread-header__sub') != null
     rememberHeaderMeta([entry.agentRef, ...(agentId ? [agentId] : [])], has)
   }, [revealed, ready, active, entry.agentRef, agentId])
-  useEffect(() => {
-    if (revealed) link.revealed(key)
-  }, [revealed, link, key])
   useEffect(() => {
     if (revealed) return
     const timer = window.setTimeout(() => setRevealed(true), REVEAL_HOLD_MS)
@@ -404,9 +399,6 @@ export function ConversationPane(props: ConversationPaneProps) {
       },
       painted: (key) => {
         if (live(key)) latest.current.onHistoryPainted?.()
-      },
-      revealed: (key) => {
-        if (live(key)) latest.current.onRevealed?.()
       },
       connectionAvailable: (key, agent, available) => {
         remember(key, { connection: { agentId: agent, available } })

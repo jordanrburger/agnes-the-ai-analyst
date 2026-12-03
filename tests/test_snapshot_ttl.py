@@ -156,6 +156,7 @@ class TestCreateTtl:
             as_name="policied_default",
             estimate=False,
             no_estimate=True,
+            from_query=None,
             force=False,
             ttl=None,
         )
@@ -205,12 +206,64 @@ class TestCreateTtl:
                 as_name="policied_opt_out",
                 estimate=False,
                 no_estimate=True,
+                from_query=None,
                 force=True,
                 ttl=ttl_value,
             )
             meta = read_meta(tmp_path / "user" / "snapshots", "policied_opt_out")
             assert meta is not None
             assert meta.expires_at is None
+
+    @pytest.mark.parametrize(
+        ("ttl", "expected"),
+        [(None, "24h"), ("none", None), ("2h", "2h")],
+    )
+    def test_create_on_server_only_table(self, tmp_path, monkeypatch, ttl, expected):
+        import pyarrow as pa
+        from cli.commands import snapshot as snap_mod
+
+        monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+        db = tmp_path / "user" / "duckdb" / "analytics.duckdb"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_bytes(b"")
+        monkeypatch.setattr(
+            snap_mod,
+            "api_post_arrow_with_headers",
+            lambda *a, **k: (pa.table({"a": [1]}), {"X-Agnes-Server-Only": "1"}),
+        )
+        monkeypatch.setattr(snap_mod, "api_post_json", lambda *a, **k: {"estimated_scan_bytes": 0})
+
+        class _FakeConn:
+            def execute(self, *a, **k):
+                return self
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(snap_mod, "_open_duckdb", lambda *a, **k: _FakeConn())
+
+        before = datetime.now(timezone.utc)
+        snap_mod.create_cmd(
+            table_id="usage_daily",
+            select=None,
+            where=None,
+            limit=None,
+            order_by=None,
+            as_name=None,
+            estimate=False,
+            no_estimate=True,
+            from_query=None,
+            force=False,
+            ttl=ttl,
+        )
+        meta = read_meta(tmp_path / "user" / "snapshots", "usage_daily")
+        assert meta is not None
+        if expected is None:
+            assert meta.expires_at is None
+        else:
+            delta = snap_mod._parse_duration(expected)
+            exp = datetime.fromisoformat(meta.expires_at)
+            assert before + delta - timedelta(seconds=5) <= exp <= datetime.now(timezone.utc) + delta
 
 
 class TestPullLazySweep:

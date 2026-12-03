@@ -74,7 +74,7 @@ openaiCompat = softwareSystem "OpenAI-compatible endpoint" "LiteLLM, OpenRouter,
     tags "Vendor" "AI"
 }
 
-searchModels = softwareSystem "Search model server" "Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings." {
+searchModels = softwareSystem "Search model server" "Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs, or the named providers, in the search settings." {
     tags "Vendor" "AI"
 }
 

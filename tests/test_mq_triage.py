@@ -105,6 +105,16 @@ def test_a_timing_assertion_is_a_test_failure():
     assert (failure.kind, failure.signature) == (mq.TEST, LINEAR_TIMING)
 
 
+def test_a_parameter_id_with_spaces_keeps_the_whole_node_id():
+    node = "tests/test_chat_durable_turns.py::test_stop[Saved output-None-completed]"
+    log = f"=== short test summary info ===\nFAILED {node} - AssertionError: x\nERROR {node}\n=== 2 failed in 1s ==="
+    failures = mq.parse_job_log(log, job="test-shard (1)", step="Run tests (shard 1/1)", completed_at="", cfg=CFG)
+    assert [(f.kind, f.signature, f.detail) for f in failures] == [
+        (mq.TEST, node, "AssertionError: x"),
+        (mq.TEST, node, ""),
+    ]
+
+
 def test_a_vitest_unhandled_rejection_names_the_test_file_it_came_from():
     [failure] = _log("vitest_unhandled_job115697012054.txt", job="Web unit tests (shard 3/3)", step="Unit tests")
     assert failure.signature == "vitest-unhandled:src/routes/admin/improvement/index.test.tsx"

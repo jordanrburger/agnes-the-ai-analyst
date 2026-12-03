@@ -169,3 +169,57 @@ def narrowed_reader(session: Any) -> tuple[bool, Any]:
     if not narrows_the_caller(principal, owner):
         return True, None
     return principal is not None, principal
+
+
+def _account_active(user: Any) -> bool:
+    return isinstance(user, dict) and user.get("active") is not False
+
+
+def principal_owner_active(identity: Any) -> bool:
+    from app.auth.session_principal import AgentPrincipal
+
+    if not isinstance(identity, AgentPrincipal):
+        return True
+    from src.repositories import users_repo
+
+    return _account_active(users_repo().get_by_id(identity.owner_user_id))
+
+
+def principal_key(identity: Any) -> str | None:
+    from app.auth.session_principal import AgentPrincipal
+
+    if isinstance(identity, AgentPrincipal):
+        return f"agent:{identity.agent_id}:{identity.owner_user_id}"
+    if isinstance(identity, str):
+        return f"user:{identity.casefold()}"
+    if isinstance(identity, dict) and isinstance(identity.get("email"), str):
+        return f"user:{identity['email'].casefold()}"
+    return None
+
+
+IDENTITY_CAUSES = (
+    "conversation_user_unavailable",
+    "agent_unavailable",
+    "agent_owner_unavailable",
+    "check_failed",
+)
+
+
+def unresolved_identity_cause(session: Any) -> str:
+    try:
+        from src.repositories import agents_repo, users_repo
+
+        if not _account_active(users_repo().get_by_email(getattr(session, "user_email", "") or "")):
+            return "conversation_user_unavailable"
+        agent_id = getattr(session, "agent_id", None)
+        if agent_id:
+            agent = agents_repo().get_by_id(agent_id, include_managed=True)
+            if agent is None or agent.get("deleted_at") is not None:
+                return "agent_unavailable"
+            if not _account_active(users_repo().get_by_id(agent.get("owner_user_id") or "")):
+                return "agent_owner_unavailable"
+    except Exception:
+        logger.warning(
+            "session identity: could not tell why %s has no identity", getattr(session, "id", ""), exc_info=True
+        )
+    return "check_failed"

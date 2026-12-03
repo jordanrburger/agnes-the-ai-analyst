@@ -241,9 +241,12 @@ export interface components {
             type: "done";
         };
         ErrorFrame: {
+            actions?: string[] | null;
             auto_respawn?: boolean | null;
             card_state?: string | null;
+            cause?: string | null;
             client_msg_id?: string | null;
+            fixed_by?: string | null;
             id?: string | null;
             kind: string;
             max_chars?: number | null;

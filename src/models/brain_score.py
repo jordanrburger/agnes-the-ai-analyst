@@ -167,6 +167,7 @@ class BrainScoreAttempt(Base):
     drift_decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     review_proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -245,3 +246,14 @@ class BrainScoreStoryStep(Base):
         ),
         CheckConstraint("(kind = 'brain') = (stretch_to IS NOT NULL)", name="ck_brain_score_story_steps_brain"),
     )
+
+
+class BrainScoreStoryResult(Base):
+    __tablename__ = "brain_score_story_results"
+
+    run_id: Mapped[str] = mapped_column(String, ForeignKey("brain_score_runs.id", ondelete="CASCADE"), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    outcome: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    checks: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_NOW, nullable=False)

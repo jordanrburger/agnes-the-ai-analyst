@@ -13,6 +13,7 @@ QUARANTINE_PATH = Path(__file__).resolve().parents[2] / "tests" / "quarantine.js
 GATING_EVENTS = frozenset({"pull_request", "merge_group"})
 WASXFAIL_PREFIX = "quarantined"
 DEFAULT_DAYS = 14
+VITEST_SEPARATOR = " > "
 
 
 @dataclass(frozen=True)
@@ -25,7 +26,9 @@ class Entry:
     issue: str
 
     def matches(self, nodeid: str) -> bool:
-        return nodeid == self.test or nodeid.startswith((self.test + "::", self.test + "["))
+        return nodeid == self.test or nodeid.startswith(
+            (self.test + "::", self.test + "[", self.test + VITEST_SEPARATOR)
+        )
 
     def expired(self, today: date) -> bool:
         return today > self.expires
@@ -55,10 +58,12 @@ def gating_run() -> bool:
 
 
 def source_file(test: str) -> str:
-    return test.split("::", 1)[0]
+    return test.split("::", 1)[0].split(VITEST_SEPARATOR, 1)[0]
 
 
 def function_name(test: str) -> str | None:
+    if VITEST_SEPARATOR in test:
+        return None
     parts = test.split("::")
     if len(parts) < 2:
         return None

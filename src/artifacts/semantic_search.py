@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import copy_context
@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 RRF_K = 60
 VECTOR_WEIGHT = 1.0
 LEXICAL_WEIGHT = 0.3
+BRAIN_ARTIFACT_BONUS = 0.005
 CANDIDATES = 100
 ANN_SECTIONS = 400
 ANN_ENOUGH = 30
@@ -56,12 +57,15 @@ def applies(q: str | None, sort: str | None) -> bool:
     return bool(q and q.strip()) and sort == "relevance" and bool(switch_value("better_search"))
 
 
-def fuse(vector_ids: list[str], lexical_ids: list[str]) -> list[str]:
+def fuse(vector_ids: list[str], lexical_ids: list[str], boosted: Collection[str] = ()) -> list[str]:
     scores: dict[str, float] = {}
     for rank, artifact_id in enumerate(vector_ids, start=1):
         scores[artifact_id] = scores.get(artifact_id, 0.0) + VECTOR_WEIGHT / (RRF_K + rank)
     for rank, artifact_id in enumerate(lexical_ids, start=1):
         scores[artifact_id] = scores.get(artifact_id, 0.0) + LEXICAL_WEIGHT / (RRF_K + rank)
+    for artifact_id in boosted:
+        if artifact_id in scores:
+            scores[artifact_id] += BRAIN_ARTIFACT_BONUS
     return sorted(scores, key=lambda artifact_id: (-scores[artifact_id], artifact_id))[:MAX_RESULTS]
 
 
@@ -464,7 +468,8 @@ def _semantic(
             )
         lexical = {row["id"]: row for row in outcome.word_search.result()}
         by_id = {c["id"]: c for c in candidates}
-        fused = fuse([c["id"] for c in candidates[:CANDIDATES]], list(lexical))
+        vector_ids = [c["id"] for c in candidates[:CANDIDATES]]
+        fused = fuse(vector_ids, list(lexical), repo.brain_added_ids({*vector_ids, *lexical}))
         with _timed(outcome, "rerank"):
             reordered = _reranked(query, fused, by_id, lexical, deadline, outcome)
         if reordered is not None:

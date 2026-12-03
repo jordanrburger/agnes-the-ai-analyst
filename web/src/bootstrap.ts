@@ -205,6 +205,7 @@ export const BootstrapSchema = z.object({
       sheet_engine_version: z.string().nullish(),
       space_reader_enabled: z.boolean().optional(),
       confluence_import_enabled: z.boolean().optional(),
+      brain_available: z.boolean().optional(),
       editor_assistant: z
         .object({
           enabled: z.boolean(),
@@ -289,7 +290,6 @@ export const BootstrapSchema = z.object({
       admin_apps_status_marks: z.boolean().optional(),
       learned_check_results: z.boolean().optional(),
       watch_channel_edit: z.boolean().optional(),
-      agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
       agent_topics: z.boolean().optional(),
       agent_chat_setup: z.boolean().optional(),

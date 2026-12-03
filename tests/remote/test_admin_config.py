@@ -150,6 +150,7 @@ class ReasonProbe:
     persona: str
     path: str
     off_reason: str
+    within: str | None = None
 
 
 @dataclass(frozen=True)
@@ -606,6 +607,14 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_auto_reconcile": SweptFlag(("features", "graph_auto_reconcile")),
     "graph_word_order_key": SweptFlag(("features", "graph_word_order_key")),
     "ontology_query_map": SweptFlag(("features", "ontology_query_map")),
+    "collections_mention_count": SweptFlag(
+        ("features", "collections_mention_count"),
+        (
+            ReasonProbe(
+                "analyst_a", "/api/collections/search?q=report&count_mentions=report", "switched_off", within="mentions"
+            ),
+        ),
+    ),
     "ontology_auto_proposal": SweptFlag(("features", "ontology_auto_proposal")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
@@ -616,7 +625,6 @@ SWEEP: dict[str, SweptFlag] = {
     "quick_choices": SweptFlag(("features", "quick_choices")),
     "answer_card": SweptFlag(("features", "answer_card")),
     "chat_views": SweptFlag(("features", "chat_views")),
-    "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
@@ -796,7 +804,8 @@ def _probe_mismatches(probes: tuple[Probe, ...], clients, slug_prefix: str, *, o
             elif on and not (isinstance(value, dict) and all(isinstance(value.get(k), list) for k in probe.on_lists)):
                 mismatches.append(f"{where}: {probe.field} must be an object with lists {probe.on_lists}")
         else:
-            reason = (json_or_none(response) or {}).get("reason")
+            body = json_or_none(response) or {}
+            reason = (body.get(probe.within) or {} if probe.within else body).get("reason")
             if (reason == probe.off_reason) is on:
                 mismatches.append(f"{where}: reason {reason!r}, off-state reason is {probe.off_reason!r}")
     return mismatches

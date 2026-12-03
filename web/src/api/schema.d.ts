@@ -1295,6 +1295,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/brain-artifacts/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["backfill_brain_artifacts_api_admin_brain_artifacts_backfill_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/brain-score/attempts/{attempt_id}": {
         parameters: {
             query?: never;
@@ -10543,6 +10559,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/brain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_artifact_brain_api_artifacts__artifact_id__brain_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/code-review": {
         parameters: {
             query?: never;
@@ -12825,6 +12857,22 @@ export interface paths {
         get?: never;
         put: operations["set_session_archived_api_chat_sessions__chat_id__archived_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/continue-without-plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["continue_session_without_plugins_api_chat_sessions__chat_id__continue_without_plugins_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -30793,6 +30841,13 @@ export interface components {
             paused_at?: string | null;
             paused_by_user_id?: string | null;
         };
+        AgentPausedDetail: {
+            kind: "agent_owner_deactivated" | "agent_deleted";
+            message: string;
+        };
+        AgentPausedError: {
+            detail: components["schemas"]["AgentPausedDetail"];
+        };
         AgentPostBody: {
             final: boolean;
             key?: string | null;
@@ -31284,7 +31339,7 @@ export interface components {
             uses: components["schemas"]["AiProviderUse"][];
         };
         AiProviderUse: {
-            kind: "own_calls" | "tier" | "route" | "cascade" | "fallback" | "chat" | "chat_model";
+            kind: "own_calls" | "tier" | "route" | "cascade" | "fallback" | "chat" | "chat_model" | "search";
             label: string;
             setting?: string | null;
         };
@@ -31851,6 +31906,12 @@ export interface components {
             writing_style?: string | null;
         };
         ArtifactCreated: {
+            brain?: components["schemas"]["BrainOut"] | null;
+            brain_changed_at?: string | null;
+            brain_domain_id?: string | null;
+            brain_state?: ("added" | "declined") | null;
+            can_add_to_brain?: boolean | null;
+            can_remove_from_brain?: boolean | null;
             chat_agent_id?: string | null;
             chat_agent_name?: string | null;
             chat_available?: boolean | null;
@@ -32151,6 +32212,14 @@ export interface components {
             withheld?: string[];
         };
         ArtifactDetail: {
+            brain?: components["schemas"]["BrainOut"] | null;
+            brain_available?: boolean | null;
+            brain_changed_at?: string | null;
+            brain_domain_id?: string | null;
+            brain_domain_label?: string | null;
+            brain_state?: ("added" | "declined") | null;
+            can_add_to_brain?: boolean | null;
+            can_remove_from_brain?: boolean | null;
             chat_agent_id?: string | null;
             chat_agent_name?: string | null;
             chat_available?: boolean | null;
@@ -32610,6 +32679,14 @@ export interface components {
             access_label?: ("only_owner" | "selected" | "everyone" | "public") | null;
             all_topics?: string[] | null;
             best_section?: components["schemas"]["ArtifactBestSection"] | null;
+            brain?: components["schemas"]["BrainOut"] | null;
+            brain_available?: boolean | null;
+            brain_changed_at?: string | null;
+            brain_domain_id?: string | null;
+            brain_domain_label?: string | null;
+            brain_state?: ("added" | "declined") | null;
+            can_add_to_brain?: boolean | null;
+            can_remove_from_brain?: boolean | null;
             capabilities?: components["schemas"]["ArtifactCapabilities"] | null;
             chat_agent_id?: string | null;
             chat_agent_name?: string | null;
@@ -32846,6 +32923,12 @@ export interface components {
             value: string;
         };
         ArtifactOut: {
+            brain?: components["schemas"]["BrainOut"] | null;
+            brain_changed_at?: string | null;
+            brain_domain_id?: string | null;
+            brain_state?: ("added" | "declined") | null;
+            can_add_to_brain?: boolean | null;
+            can_remove_from_brain?: boolean | null;
             chat_agent_id?: string | null;
             chat_agent_name?: string | null;
             chat_available?: boolean | null;
@@ -33657,6 +33740,7 @@ export interface components {
         };
         ArtifactsPageData: {
             apps: boolean;
+            brain_available: boolean;
             confluence_import_enabled: boolean;
             default_visibility: "instance" | "public";
             edit_prompt: string;
@@ -33929,6 +34013,18 @@ export interface components {
             provider: string;
             sessions: number;
         };
+        BackfillRequest: {
+            dry_run: boolean;
+            limit: number;
+        };
+        BackfillResponse: {
+            added: components["schemas"]["BackfilledArtifact"][];
+            failed: components["schemas"]["FailedArtifact"][];
+            remaining: number;
+            skipped_decided: components["schemas"]["SkippedArtifact"][];
+            skipped_no_description: components["schemas"]["SkippedArtifact"][];
+            skipped_no_description_total: number;
+        };
         BackfillResult: {
             job_id?: string | null;
             status: "enqueued" | "already_queued";
@@ -33936,6 +34032,11 @@ export interface components {
         BackfillWindow: {
             from: string;
             to: string;
+        };
+        BackfilledArtifact: {
+            domain_label?: string | null;
+            id: string;
+            title?: string | null;
         };
         Backlink: {
             canonical_id: string;
@@ -34296,6 +34397,15 @@ export interface components {
             removed: number;
             settled: number;
         };
+        BrainOut: {
+            description?: string | null;
+            domain_id?: string | null;
+            domain_label?: string | null;
+            listed_on_brain_page: boolean;
+            message: string;
+            result: "added" | "declined" | "removed" | "owner_only" | "unchanged";
+            state?: ("added" | "declined") | null;
+        };
         BrainPageEntryOut: {
             id: string;
             in_short: string[];
@@ -34339,6 +34449,7 @@ export interface components {
             drift_decided_by: string | null;
             drift_state: ("open" | "confirmed" | "rejected") | null;
             error: string | null;
+            error_message?: string | null;
             expectation_version: number | null;
             expected_text?: string | null;
             finished_at: string | null;
@@ -34414,6 +34525,7 @@ export interface components {
         };
         BrainScoreCoverageOut: {
             done: number;
+            ended: number;
             planned: number;
         };
         BrainScoreDefinitionListOut: {
@@ -34532,6 +34644,7 @@ export interface components {
             personas: components["schemas"]["BrainScoreRunPersonaOut"][];
             questions: components["schemas"]["BrainScoreRunQuestionOut"][];
             run: components["schemas"]["BrainScoreRunOut"];
+            story?: components["schemas"]["BrainScoreStoryResultOut"] | null;
         };
         BrainScoreRunListOut: {
             data: components["schemas"]["BrainScoreRunOut"][];
@@ -34570,6 +34683,7 @@ export interface components {
             people: number;
             per_answer_usd: number;
             questions: number;
+            story?: components["schemas"]["BrainScoreStoryPlanOut"] | null;
         };
         BrainScoreRunQuestionOut: {
             id: string;
@@ -34644,6 +34758,17 @@ export interface components {
             id: string;
             label?: string | null;
         };
+        BrainScoreStoryPlanOut: {
+            chats: number;
+            estimate_usd: number;
+        };
+        BrainScoreStoryResultOut: {
+            checks_ok: number;
+            checks_total: number;
+            first_failed_step?: string | null;
+            not_checked: number;
+            steps: components["schemas"]["BrainScoreStoryStepResultOut"][];
+        };
         BrainScoreStoryStepOut: {
             checks: {
                 [key: string]: unknown;
@@ -34655,6 +34780,16 @@ export interface components {
             persona?: components["schemas"]["BrainScoreStoryPersonaOut"] | null;
             position: number;
             to?: string | null;
+        };
+        BrainScoreStoryStepResultOut: {
+            checks: {
+                [key: string]: unknown;
+            }[];
+            kind: "chat" | "brain";
+            outcome: {
+                [key: string]: unknown;
+            };
+            position: number;
         };
         BrainScoreSummaryOut: {
             change: number | null;
@@ -34695,6 +34830,10 @@ export interface components {
             their_words?: string | null;
             when: string | null;
             who: string | null;
+        };
+        BrainUpdate: {
+            added: boolean;
+            description?: string | null;
         };
         BrainUseKindRow: {
             kind: "metric" | "glossary" | "memory";
@@ -40807,6 +40946,12 @@ export interface components {
         FactsResetNoClaimsRequest: {
             dry_run: boolean;
         };
+        FailedArtifact: {
+            error: string;
+            id: string;
+            message: string;
+            title?: string | null;
+        };
         FailureTypeRow: {
             failure_type: string | null;
             total: number;
@@ -46141,6 +46286,7 @@ export interface components {
         MirrorManifest: {
             entities: components["schemas"]["MirrorEntity"][];
             facets_prompt_version: number;
+            filters: string[];
             instance_id: string;
             switches: {
                 [key: string]: boolean;
@@ -46214,6 +46360,8 @@ export interface components {
                 [key: string]: unknown;
             }[];
             sample: number;
+            since?: string | null;
+            since_error?: string | null;
             source_url: string | null;
             source_url_error: string | null;
         };
@@ -46990,6 +47138,9 @@ export interface components {
             dry_run_results?: unknown | null;
             edge_types?: {
                 [key: string]: unknown;
+            };
+            example_links?: {
+                [key: string]: string;
             };
             id: string;
             impact?: components["schemas"]["OntologyImpactOut"] | null;
@@ -50638,11 +50789,13 @@ export interface components {
             updated_at?: string | null;
         };
         RubricBody: {
+            coordinators_description?: string | null;
             coordinators_group_id?: string | null;
             enabled: boolean;
             responders?: components["schemas"]["ResponderBody"][];
         };
         RubricView: {
+            coordinators_description: string | null;
             coordinators_group_id: string | null;
             default_group_id: string | null;
             enabled: boolean;
@@ -52867,7 +53020,10 @@ export interface components {
             [key: string]: unknown;
         };
         SessionRuntimeUnavailableDetail: {
-            error: "session_runtime_unavailable" | "session_plugins_changed" | "session_awaiting_import";
+            actions?: string[] | null;
+            cause?: string | null;
+            error: "session_runtime_unavailable" | "session_plugins_changed" | "session_plugins_unverifiable" | "session_awaiting_import" | "agent_deleted";
+            fixed_by?: string | null;
             message: string;
         };
         SessionRuntimeUnavailableError: {
@@ -53078,6 +53234,8 @@ export interface components {
             watches: boolean;
         };
         SettingsUpdate: {
+            brain?: boolean | null;
+            brain_description?: string | null;
             chat_agent_id?: string | null;
             chat_enabled?: boolean | null;
             chat_suggested_questions?: string[] | null;
@@ -53757,6 +53915,10 @@ export interface components {
         };
         SkillsResponse: {
             skills: components["schemas"]["SkillEntry"][];
+        };
+        SkippedArtifact: {
+            id: string;
+            title?: string | null;
         };
         SkippedEventOut: {
             artifact_id: string;
@@ -57396,6 +57558,9 @@ export interface components {
             is_build: boolean;
             sections: components["schemas"]["WhatsNewSectionModel"][];
             version: string;
+        };
+        WithoutPluginsSet: {
+            without_plugins: boolean;
         };
         WorkerLoad: {
             background_thread_cpu_ms: number;
@@ -62398,6 +62563,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BigQueryTestConnectionResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backfill_brain_artifacts_api_admin_brain_artifacts_backfill_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackfillRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackfillResponse"];
                 };
             };
             401: {
@@ -92211,6 +92421,7 @@ export interface operations {
                 include_trashed?: boolean;
                 space?: string | null;
                 is_space?: boolean | null;
+                in_brain?: boolean | null;
                 sort?: ("updated" | "created" | "opens" | "title" | "relevance" | "spaces_first") | null;
                 limit?: number;
                 offset?: number;
@@ -94621,6 +94832,53 @@ export interface operations {
                 content?: never;
             };
             416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_artifact_brain_api_artifacts__artifact_id__brain_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrainUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -102677,6 +102935,57 @@ export interface operations {
             };
         };
     };
+    continue_session_without_plugins_api_chat_sessions__chat_id__continue_without_plugins_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithoutPluginsSet"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPausedError"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     session_cost_api_chat_sessions__chat_id__cost_get: {
         parameters: {
             query?: {
@@ -104446,6 +104755,7 @@ export interface operations {
                 path_prefix?: string | null;
                 format?: string[] | null;
                 body_only?: boolean;
+                count_mentions?: string[] | null;
             };
             header?: {
                 authorization?: string | null;
@@ -113088,6 +113398,7 @@ export interface operations {
                 roots: string;
                 after?: string | null;
                 limit?: number;
+                since?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -113135,6 +113446,7 @@ export interface operations {
                 limit?: number;
                 child?: string | null;
                 roots?: string | null;
+                since?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -113223,6 +113535,7 @@ export interface operations {
                 after_key?: string | null;
                 limit?: number;
                 ids?: string | null;
+                since?: string | null;
             };
             header?: {
                 authorization?: string | null;

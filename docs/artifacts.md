@@ -705,6 +705,23 @@ Mark as final records that the current published version has completed a creatio
 
 An owner webhook can explicitly subscribe to `final` while this feature is enabled. A committed Draft-to-Final transition queues an existing signed `artifact.changed` delivery with `kinds: ["final"]`, `status: "final"` and the `version_number` captured at that transition. Re-saving Final or publishing a later update does not repeat the phase-completion event. Existing `version` subscriptions can observe later updates. Defaults are unchanged, and ordinary reader watches do not subscribe to this event. Deliveries use the existing best-effort enqueue and retry pipeline; consumers must deduplicate by event identity and fetch the specified version rather than assume the head is unchanged. No Library or external catalog publisher is installed by enabling the feature.
 
+#### Brain Artifacts
+
+A Final artifact can be added to the Brain as a Brain Artifact: listed on its Brain's page and ranked first in artifact search, with its description. Nothing is pushed into sessions, and no facts are extracted from it. Needs `brain_pages` and corporate memory (`brain.available()`); otherwise Final behaves as before.
+
+State lives in four `artifacts` columns from revision `261203_artifact_brain`: `brain_state` (`added`, `declined` or null; a check constraint), `brain_changed_at`, `brain_changed_by` (a user id, or `backfill`) and `brain_domain_id`. The partial index `ix_artifacts_brain_added` covers `brain_state = 'added'`.
+
+- Final adds through `ArtifactsService._write_settings` (`brain` and `brain_description` in the settings body, `agnes artifact settings --status final [--no-brain] [--description]`, MCP `brain`); there is no second write path. The CLI and agents add unless told not to; the web window asks first.
+- A description edited in the window replaces the head version's summary. An artifact without a summary cannot be added by the backfill.
+- Moving to Draft or trash clears the state. Removing by hand sets `declined`, so the backfill skips it; adding again by hand is allowed.
+- Only the owner or an admin adds. Removing is also open to a Domain Owner of its domain. An editor's add returns HTTP 200 with `result: "owner_only"` and the Final transition still applies. Re-sending Final to an artifact already Final changes nothing.
+- The domain is chosen after commit by word matching of title and summary against the domain profiles; the owner does not choose it.
+- `PUT /api/artifacts/{id}/brain` with `{added, description?}` adds or removes (`BrainOut`: `state`, `result`, `domain_label`, `listed_on_brain_page`, `description`, `message`). Detail and list rows carry `brain_state`, `brain_domain_label`, `can_add_to_brain`; detail also `can_remove_from_brain` (owner, admin with private-content reach, or a Domain Owner of the artifact's domain) and `brain_available`, which the web bootstrap sends as `artifacts.brain_available`.
+- `in_brain` on `GET /api/artifacts`, MCP `artifact_list` and `agnes artifact list --in-brain|--not-in-brain` filters; Brain Artifacts rank above equal matches.
+- `POST /api/admin/brain-artifacts/backfill` (`{limit 1..100, dry_run}`, admin only; `agnes admin brain-artifacts backfill`) adds Final artifacts that have a summary and no Brain decision, oldest first, and reports `added`, `skipped_no_description` and `remaining`.
+- Audit events `artifact.brain.add` and `artifact.brain.remove`.
+- The Brain page lists a Brain Artifact in a "Brain Artifacts" group only when everyone who reads that Brain can open it (`src/brain_pages/brain_artifacts.py`). The Brain identity cannot itself read an artifact shared with Everyone or with a domain's groups, so `Spaces.curate` and `Spaces.curation` (`brain_admission` in `src/artifacts/spaces.py`) accept such a member into a Brain Space only when the actor is the Brain identity, the Space has origin `brain` and belongs to that audience, and `covers()` holds again at write time; every other actor, Space and member keeps the read check, and readers still see each member locked or hidden by their own level.
+
 **Removing is always allowed; adding is limited.** A group the caller cannot
 share into — one an Admin or a previous owner added, that the owner is not a
 member of — is *foreign*. The owner may always take it away: its row on the
@@ -950,8 +967,9 @@ entries get that run-time check, as before. Any server configuration save in any
 turning the switch off and on included, empties the kept query sets.
 
 **Direct open of a per-reader report.** With `artifact_live_direct` on, the
-manifest of a `viewer` report whose queries read no MCP fetches and no
-certified inputs carries `direct: true`, and the helper opens it with one
+manifest of a `viewer` report whose queries read no MCP fetches carries
+`direct: true` (a report whose certified inputs sit next to passthrough
+BigQuery tables is left out too), and the helper opens it with one
 request, `POST /p/{share}/data/query` with `{queries: [names], generation}`,
 instead of a snapshot read per query, a progressive refresh and its polling.
 The route takes the data token (`_DATA`, never the anonymous public-snapshot
@@ -986,8 +1004,75 @@ ends; an answer nobody takes for the query timeout stops it the same way. The an
 (`X-Accel-Buffering: no`): one line per query in the order they finish,
 `{name, generation, columns, rows, row_count, truncated, refreshed_at, ms}` or
 `{name, generation, error: {code, status, message}}`, then
-`{done: true, generation}`. A query over MCP fetches or with certified inputs
-answers `direct_unsupported` and the helper reads it through a refresh. With the
+`{done: true, generation}`. A line of a verified-metric or certified entry also
+carries `verification`, before `rows`, with the same fields and values the
+snapshot of a refresh carries for that reader and query (status, reason, kind,
+attribution, check health, missing columns, `data_as_of`, `expires_at`,
+`checked_at`, `data_mode: viewer`), except that `result_id` is `null`; a plain
+sql line carries none, so its bytes are unchanged.
+
+**The label of a direct line.** The chip comes from the same evaluator a
+refresh's snapshot uses (`verified_metrics.evaluate`, `certified_entries.evaluate`):
+the evidence is built during the run instead of being read from a stored
+result. Before the query runs the core reads the source versions, after it the
+invalid-time count of a metric whose time column is cast and the versions
+again, and it keeps the run's row scope, so a changed source, a remote or
+unknown table, invalid time values, rows narrowed by access policies
+(`verified_narrowed`) and stale data (`data_too_old`, from the data's age and
+the approval's `max_age_s` or the certified 26 hours) give the labels a
+refresh gives; a certified entry with inputs keeps its input fetch time and
+missing columns. Only the requirement of a stored result is replaced, by a
+successful result of this request: the approval, the metric definition, the
+certification and its lock, the check health and the governance setting are
+read again when the label is evaluated, outside the request's caches, so a
+revocation during the run is never covered by what the run captured. A label
+that withholds rows (a revoked approval or certification, a changed
+definition) turns the line into a `metric_lapsed` or `certified_query_lapsed`
+error line without rows, with the lapse in `reason`. The helper takes a direct
+line's missing input columns into the freshness it reports, so the status bar
+names them as it does after a refresh. The label is taken from the line actually sent: a
+line refused for its size carries none. A query over MCP fetches, or one with certified
+inputs asked with reader filters or parameters, answers `direct_unsupported` and
+the helper reads it through a refresh.
+
+A certified query entry with MCP inputs runs in the same request. Inside the
+query slot it already holds, the core makes the checks a refresh makes before
+it fetches (the certification and its lapses, the inputs switch, a person's
+own sign-in, each input's admission and the tables and remote rule with the
+input names left out), fetches the inputs as the reader bound to the entry's
+parameters, and passes them to the query as relations. An identical input call
+of two queries of one request goes out once (the refresh's run-level sharing,
+keyed by source, credential, tool, arguments and reader); nothing is shared
+with another request or reader. At the last moment, after the query ran, its
+label was evaluated and its line was encoded, the certification, the reader's
+admission and the binding (reader, certification, definition, parameters,
+inputs switch, connection and tool revisions) are checked again without any
+cache, together with the checks a refresh makes before serving such a result:
+the reader's access to the tables and their policy revisions
+(`access_changed`) and the report's share generation, data mode and head
+version (`report_changed`); a change refuses the line instead of sending its
+rows. Eligibility is checked again when the query runs, so a hand-made request
+that names such a query on a report the manifest does not offer directly (MCP
+fetches, passthrough BigQuery) gets `direct_unsupported` for it.
+A refused input refuses only its own line, with the refresh's reason as the
+code (`input_needs_connection`, `input_forbidden`, `input_failed`,
+`binding_changed`, ...; a lapse answers `certified_query_lapsed` with the lapse
+in `reason`), and the other queries still answer. A refusal a refresh shows
+as a notice (a connection to make, no access, the source unavailable, the
+daily limit) also carries the refresh's `refusal` object, with the source id
+and connect link for a missing or rejected connection, which the helper puts
+on that query in its freshness so the status bar offers the same reconnect
+link. A reader who leaves while the inputs are fetched starts no SQL for that
+query once the fetch returns; the view-as and
+person-session rules still refuse the whole request. Nothing is written for
+the reader: no `artcert:` entry, row key or lease. The difference to a refresh
+is that a transient input failure answers its failure instead of carrying
+earlier rows forward, because there are no earlier rows on the server. Its
+line carries the verification a refresh shows for it, missing input columns
+included. With the switch off, a report with certified inputs refreshes
+exactly as before.
+
+With the
 switch off, or for a report that is not per-reader, the route answers
 `404 direct_unavailable`. The helper keeps the results in page memory for the
 rest of the visit, ignores lines of another generation, falls back to the
@@ -1024,9 +1109,10 @@ serving it, table access and access policies first (`access_denied`), then a
 metric whose approval lapsed (`metric_lapsed`) or whose owner removed that
 filter dimension meanwhile (`filter_not_allowed`); each gives an error line and
 no rows. Its line adds `item` (its position in `queries`) and
-`filters`, the echo `/runs` returns (`{filters, time_range}` or `{params}`); it
-carries no verification, evidence or SQL, and the components draw no
-verification chip for it. Nothing is stored: no filtered cache entry, no run
+`filters`, the echo `/runs` returns (`{filters, time_range}` or `{params}`),
+and a metric variant's line carries the `verification` `/runs` returns for the
+same filters (with `result_id` `null`), so the components draw the chip they
+draw for a `/runs` result; it carries no evidence or SQL. Nothing is stored: no filtered cache entry, no run
 key, no result record. Each variant that runs charges one unit of the reader's
 own daily count of direct filtered runs (`max_refreshes_per_day` per reader and
 artifact, kept apart from the count of direct opens, so filtering can never use
@@ -1110,10 +1196,11 @@ unchanged and carries, for in-process callers only, when it was computed, its
 admission, queue, buffer, slot and run times, its definition (artifact,
 rendered version, query, variant run key, a hash of the SQL that actually ran,
 the certified query or approved metric id it ran) and a verification label
-(`verified`, `unverified` or `lapsed` with a reason) taken from that run's own
-resolution and from the line actually sent: a line refused for its size or
-failing to encode is never labelled verified, and a definition that cannot be
-built leaves the line unchanged with an `unverified` label. Only the
+(the status and reason of the line's `verification`, `sql_entry` for a plain
+sql line, the lapse of a certification that moved while it ran) taken from the
+line actually sent: a line refused for its size or failing to encode is
+`unverified` with reason `refused`, and a definition that cannot be built
+leaves the line unchanged with an `unverified` label. Only the
 `interactive` lane runs; the `background` lane is refused until a later change
 adds it. `tests/test_artifact_compute_guard.py` keeps it the only path: it
 reads every production module and fails on any reference, under any import
@@ -10649,6 +10736,12 @@ in `src/artifacts/viewer_authors.py`.
   resolves. Rotation issues new words, retires the old ones and moves the share
   id, `share_generation` and `password_epoch` in one transaction, so the old
   readable link dies with the old reader link. *Check:* `tests/db_pg/test_artifact_link_words_pg.py`.
+- **ART-10 — Brain state changes only through the service.** `brain_state` is
+  written only by `ArtifactsService._write_settings` and `set_brain`, which
+  hold the owner-or-admin rule for adding, clear the state when the artifact
+  leaves Final or goes to the trash, and mark a manual remove `declined` so the
+  backfill leaves it. A new surface calls the service, never the repository.
+  *Check:* `tests/db_pg/test_artifacts_brain_pg.py`.
 
 ## Security model
 

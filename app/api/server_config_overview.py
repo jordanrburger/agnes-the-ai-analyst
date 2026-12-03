@@ -618,14 +618,19 @@ def _money(value: Any) -> str:
 def _provider_attention(merged: dict, *, listed: bool = False) -> list[AttentionItem]:
     from connectors.llm.providers import base_url_host, named_providers, provider_status
     from connectors.llm.routing import routing_enabled
+    from src.artifacts.search_models import provider_parts
 
-    if not routing_enabled():
+    routing = routing_enabled()
+    searched = provider_parts(merged.get("search"))
+    if not routing and not searched:
         return []
     ai = merged.get("ai") if isinstance(merged.get("ai"), dict) else {}
     items: list[AttentionItem] = []
     for name, provider in sorted(named_providers(ai).items()):
+        if not routing and name not in searched:
+            continue
         status = provider_status(provider)
-        if status["key_set"] is False:
+        if status["key_set"] is False and routing and provider.models:
             items.append(
                 AttentionItem(
                     id=f"ai_provider_key_missing:{name}",
@@ -639,12 +644,13 @@ def _provider_attention(merged: dict, *, listed: bool = False) -> list[Attention
             )
         if status["host_allowed"] is False:
             host = base_url_host(provider.settings.get("base_url")) or "its address"
+            effect = "calls routed to it fail" if provider.models else "search can't use it"
             items.append(
                 AttentionItem(
                     id=f"ai_provider_host_not_allowed:{name}",
                     severity="bad",
-                    text=f"Named provider {name} points at {host}, which the server refuses, so calls routed to it "
-                    "fail. Whoever runs the server adds the host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.",
+                    text=f"Named provider {name} points at {host}, which the server refuses, so {effect}. "
+                    "Whoever runs the server adds the host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.",
                     action="Open the provider" if listed else "See named providers",
                     area="ai",
                     target=f"card:ai-provider-{name}" if listed else "ai.providers",

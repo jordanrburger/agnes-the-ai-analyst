@@ -25,6 +25,10 @@ write, and `SCHEMA_VERSION` must not move.
    descends from) and reset any dev database that applied your revision. Never
    rename a revision. See `docs/migrations.md` → "Two pull requests that add a
    migration".
+   A revision already on a branch that instances deploy from is never
+   re-pointed. Before a cherry-pick, a merge between long-lived branches, or a
+   red migration check on one, read `docs/migrations.md` → "A revision on more
+   than one branch": its table maps each failure to the fix.
    All pending revisions run in one transaction (`docs/migrations.md` →
    "Running migrations"). For a table carrying a
    `DEFERRABLE INITIALLY DEFERRED` constraint, put every `ALTER TABLE` before

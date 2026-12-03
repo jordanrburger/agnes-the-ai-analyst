@@ -1774,8 +1774,9 @@ holds it, and nothing is saved.
   `messages` as `{role, content}`) or a `brain` step (`to`), with its `checks`,
   plus the story's `digest`. `PUT /sets/{set_id}/story` `{steps}` replaces it:
   a step is `{"chat": {"persona", "messages"}}` (persona by id or label, one of
-  the set's) or `{"brain": {"to"?}}` (`analyse`, `capture`, `propose`, `judge`,
-  `store` or `page`, default `store`), with optional `checks`, each one of
+  the set's) or `{"brain": {"to"?}}` (`analyse`, `capture`, `propose`, `judge`
+  or `store`, default `store`; `page` is refused until Brain pages for a test
+  run exist), with optional `checks`, each one of
   `proposal` (`none|create|update|conflict`), `held` (`{reason?}`), `stored`
   and `page` (`{contains}`), `support` (`{people}`), `decision_request`
   (`{to}`) or `card` (`{persona, kind?}`). A story starts with a chat, never
@@ -1783,6 +1784,26 @@ holds it, and nothing is saved.
   on a chat; an invalid one answers 422 `invalid_story` at the path of the
   first problem. `DELETE /sets/{set_id}/story` removes it. An archived set
   refuses with 409 `set_archived`.
+- A run of a set with a story plays it first, inside the run: each chat is
+  written as said by its persona, and each brain step runs the Brain over the
+  chats before it (analysis and capture together; with Brain autopilot on,
+  `propose` also judges and stores). Everything the story writes is hidden
+  test data, and while the run is bound it cannot change a row it did not
+  write. Checks on a chat step are evaluated after the next brain step. The
+  questions are then asked inside the run, so answers see the story's facts.
+  The preview (`POST .../runs` without `confirm`) adds `story: {chats,
+  estimate_usd}` and the estimate includes it; a story that speaks as a
+  person the caller may not use answers 409 `story_persona_blocked`. The run
+  detail adds `story: {checks_ok, checks_total, not_checked,
+  first_failed_step, steps}`, where each step has its `outcome` and its checks
+  with `ok`, `found` and, for a failed check, `step_failed` (the first loop
+  step that did not produce what the check needed, or `real_fact` when the
+  story's correction targets a real fact, which a test run may not change
+  until copy-on-write exists). Before each chat the run re-checks that the
+  admin may still view as its persona, and before each brain step it stops
+  on the kill switch, a cancel or the budget, as answers do. `support` and
+  `page` checks are not checked yet. Runs compare only when their stories
+  match.
 - `DELETE /runs/{run_id}/test-data` deletes, at once, the hidden test data a
   run's story wrote, and answers 204, also when it was already deleted; 404
   `test_data_not_found` when the run wrote none.
@@ -4745,7 +4766,7 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 
 Needs the `package_access_requests` switch and `access_requests.destination` set to `url` or `webhook`; otherwise `404 access_requests_off`.
 
-`POST /api/data-packages/{slug}/access-requests` with `{tables: [table id], reason?}` → `{request, requests: [{id, status, destination, tables, requested_at, decided_at, receiver_request_id, status_url, decision_note, form_url}], created, url}`; `request` is the first of `requests`, which lists every pending or opened request that covers the submission, the newly filed one first, so each selected table has its id and status link. `tables` are tables of the package that are restricted for the caller (`422 tables_required`, `tables_not_in_package`, `tables_not_restricted`); an empty list asks for a package that is not shared with the caller (`422 tables_not_visible` when a table is named). `reason` is plain text of at most 500 characters (`422 reason_too_long`). With destination `url`, `url` is the filled `url_template` (`{package}` the package's name, `{package_slug}`, `{package_id}`, `{table}`, `{user_email}`, `{reason}` URL-encoded) for the client to open, and the request is stored as `opened`. With destination `webhook`, the server POSTs `{package_id, tables, user, reason, requested_at}` as JSON to `access_requests.webhook_url`, signed in the `x-agnes-signature` header (`sha256=` and the hex HMAC-SHA256 of the raw body with the secret), over https only and under the egress rules of agent webhooks, up to three attempts, each one audited (`package_access_request.deliver`). The receiver answers 2xx with `{request_id, status_url?}`; both are validated, `status_url` is kept only when it is https. A failed delivery answers `502 access_request_delivery_failed` and the reader can try again; an invalid `url_template` answers `409 access_request_destination_invalid` and files nothing. One open request per reader, package and table: tables that already have a pending or opened request are not filed again (`created` is false when nothing new was filed), and a declined request does not block a new one. `form_url` is set only on an `opened` request while the destination is `url` and rebuilds the address from the stored tables and reason. Only a browser session can file a request: a person's CLI login token or personal token is accepted only while the `agent_surface_parity` switch is on (off by default), and a chat sandbox's credential is refused. The request clears when the reader can read the table.
+`POST /api/data-packages/{slug}/access-requests` with `{tables: [table id], reason?}` → `{request, requests: [{id, status, destination, tables, requested_at, decided_at, receiver_request_id, status_url, decision_note, form_url}], created, url}`; `request` is the first of `requests`, which lists every pending or opened request that covers the submission, the newly filed one first, so each selected table has its id and status link. `tables` are tables of the package that are restricted for the caller (`422 tables_required`, `tables_not_in_package`, `tables_not_restricted`); an empty list asks for a package that is not shared with the caller (`422 tables_not_visible` when a table is named). `reason` is plain text of at most 500 characters (`422 reason_too_long`). With destination `url`, `url` is the filled `url_template` (`{package}` the package's name, `{package_slug}`, `{package_id}`, `{table}`, `{user_email}`, `{reason}` URL-encoded) for the client to open, and the request is stored as `opened`. With destination `webhook`, the server POSTs `{package_id, tables, user, reason, requested_at}` as JSON to `access_requests.webhook_url`, signed in the `x-agnes-signature` header (`sha256=` and the hex HMAC-SHA256 of the raw body with the secret), over https only and under the egress rules of agent webhooks, up to three attempts, each one audited (`package_access_request.deliver`). The receiver answers 2xx with `{request_id, status_url?}`; both are validated, `status_url` is kept only when it is https. A failed delivery answers `502 access_request_delivery_failed` and the reader can try again; an invalid `url_template` answers `409 access_request_destination_invalid` and files nothing. One open request per reader, package and table: tables that already have a pending or opened request are not filed again (`created` is false when nothing new was filed), and a declined request does not block a new one. `form_url` is set only on an `opened` request while the destination is `url` and rebuilds the address from the stored tables and reason. Only a browser session can file a request: a person's CLI login token or personal token is accepted only while the `agent_surface_parity` switch is on (on by default), and a chat sandbox's credential is refused. The request clears when the reader can read the table.
 
 `GET /api/data-packages/{slug}/detail` adds `request_access: {destination}` and, per table, `access_request: {id, status: pending|opened|declined, destination, requested_at, decided_at, receiver_request_id, status_url, decision_note}`.
 
@@ -6978,12 +6999,14 @@ a convenience.
 
 `GET /api/admin/issue-triage/rubric` (admin) answers the issue triage rubric:
 `responders` (`id`, `name`, `description`, `kind` of `group` or
-`support_tracker`, `group_id`), `coordinators_group_id`, the resolved
+`support_tracker`, `group_id`), `coordinators_group_id`,
+`coordinators_description`, the resolved
 `default_group_id` (the coordinators group, or the system `Admin` group),
 `enabled`, `enabled_at`, `updated_at`, `updated_by`. `PUT` (admin) replaces
-it with `{responders, coordinators_group_id?, enabled}`: `400 invalid_rubric`
-or `400 unknown_group` for a malformed responder or a group that does not
-exist, `409 coordinators_empty` when the group behind the default responder
+it with `{responders, coordinators_group_id?, coordinators_description?,
+enabled}`: `400 invalid_rubric` or `400 unknown_group` for a malformed
+responder, a coordinators description over 2,000 characters or a group that
+does not exist, `409 coordinators_empty` when the group behind the default responder
 has no active members. Both answer `404` while the `issue_triage` switch is
 off. CLI: `agnes admin issue rubric show|set`. No MCP tool: the rubric decides
 which reports leave the instance. See `docs/issue-reporting.md` (Triage).
@@ -7846,6 +7869,8 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/ask-context — `GET [?v=N]` (signed in; gated as `/artifacts/{ref}/ask` is: a grant, or a signed-in person on the CURRENT share id of a public link; otherwise, or for a `v` that names no published version, `404`) returns what the Ask refusal page shows: `title`, `back_url` (the artifact page, or its reader link for a caller admitted only by the public link) and `discuss_url` (`null` when the caller may not start a chat).
 - /api/artifacts/{artifact_id}/page-context — `GET` (read level, the same `404 artifact_not_found` as the artifact itself) returns what the Artifact detail page shows beyond the artifact row: the caller's `level`, `is_owner`, `is_page_admin`, `owner_label`, `threads_open`, `my_tags` (`null` when labels are unavailable or it is in the trash), `can_edit_summary`, `summary_ai_available`, `tags_link_to_list`, `public_links`, `ask_url`, `edit` (`{state, route, reason, agnes_url}` or `null`) and `reach` (the "Who sees what" card: `who`, `data`, `checks` with `tone` `ok`/`warn`/`danger`, `password_badge`, `password_inert_note`).
 - /api/artifacts/{artifact_id}/cover — the artifact's cover image, 1200x630. `GET` (read level) returns the image bytes; `?w=<width>` with a width from `render.previews.sizes` serves the stored WebP delivery copy when one is current: the uploaded cover, else the one extracted from the head version's `og:image` `data:` URI, else a generated card; `Cache-Control: private, max-age=300`, and `cover_url` on every artifact row carries an `h` parameter that changes with the image. `PUT {image}` (Editor) sets the uploaded cover from a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB, 6000 px per side, 25 megapixels; SVG refused) and returns `{cover_source, cover_url}`; it publishes no version. `DELETE` (Editor) removes it and answers `204`. `400 cover_image_invalid` (with `reason`: `not_a_data_url`, `not_base64`, `svg_refused`, `unsupported_format`, `undecodable`, `dimensions_too_large`, `decompression_bomb`) and `413 cover_image_too_large`. `POST /api/artifacts` accepts the same data URL as optional `cover`. `GET /api/artifacts` rows and `GET /api/artifacts/{id}` carry `cover_source` (`author` | `extracted` | `rendered` | `generated`) and `cover_url`.
+- /api/artifacts/{artifact_id}/brain — add a Final artifact to the Brain as a Brain Artifact, or take it out. `PUT {added, description?}` (owner or admin to add; owner, admin or a Domain Owner of its domain to remove) returns `{state, result, domain_id, domain_label, listed_on_brain_page, description, message}` where `result` is `added`, `declined`, `removed`, `owner_only` (an Editor asked to add; nothing changed, HTTP 200) or `unchanged`. The Brain picks the domain by word matching; `description` replaces the head version's summary (at most 2000 characters). `422 brain_requires_final`, `409 brain_unavailable` (needs `artifact_status` and `corporate_memory_v2`). `PATCH /api/artifacts/{id}` takes the same choice as `brain` and `brain_description` together with `status: final` and returns the result as `brain`. `GET /api/artifacts?in_brain=true|false` filters on it, and rows carry `brain_state`.
+- /api/admin/brain-artifacts/backfill — admin only. `POST {limit (1-100, default 20), dry_run}` adds Final artifacts that have a summary and no Brain decision to the Brain, oldest first, and returns `{added: [{id, title, domain_label}], skipped_no_description: [{id, title}], remaining}`; with `dry_run` nothing is written. CLI: `agnes admin brain-artifacts backfill`.
 - /api/artifacts/thumbs — card thumbnails in one bundle. `GET ?w=<width>&ids=<a,b,...>` (signed in; at most 50 ids, deduplicated and sorted; `w` one of `render.previews.sizes`) returns `{"<id>": {"sha", "webp"}}` with the base64 WebP for each artifact the caller may read that has a stored copy, leaving the rest out. Read access is checked per artifact on every request. `Cache-Control: private, no-cache`, `Vary: Cookie`, a weak `ETag`; a matching `If-None-Match` answers `304`; each answer is audited as `artifact.thumbs.read` (width and counts only). `401` (`no-store`) without a session, `404 thumbs_disabled` while artifacts or `artifact_static_previews` are off, `400 thumb_width_invalid` / `too_many_ids`. `GET /api/artifacts` rows and Space index items carry `thumb: {widths, sha, placeholder}` or `null`.
 - /api/artifacts/{artifact_id}/restore
 - /api/artifacts/{artifact_id}/purge
@@ -9736,6 +9761,9 @@ field ever being non-empty.
   proceeds; a forward that cannot be published, or an owner that does not
   answer within the bounded wait, answers the same `409 teardown_failed`.
 - /api/chat/sessions/{chat_id}/pin
+- /api/chat/sessions/{chat_id}/continue-without-plugins — `409 agent_owner_deactivated`
+  when the conversation's agent is paused because its owner's account is
+  deactivated; the refusal for that cause offers only `retry`.
 - /api/chat/sessions/{chat_id}/prepare
 - /api/chat/sessions/{chat_id}/status — `GET`, a best-effort answer to "is an
   answer still being written": `{state, last_assistant_message_id}` with `state`
@@ -10085,6 +10113,20 @@ individually shared documents in search. `shared_documents_in_scope` counts
 these documents before any path or format filters. `searched_collections` and `searched_in` count
 collections the caller can browse. An explicit `corpus_id` restricts the
 search to that collection and any individually shared files in it.
+
+`GET /api/collections/search` also takes `count_mentions` (repeatable, at most 16
+words or phrases of 128 characters; CLI `--count-mentions`, MCP argument
+`count_mentions`) behind the `collections_mention_count` switch. The response
+adds `mentions`: `status` (`complete`, `incomplete` with `reason` `time_limit` or
+`unread_files`, or `unavailable` with `switched_off` or `requires_postgres`),
+`counted` (the words matched, including ontology names while `ontology_query_map`
+is on), `documents`, `unread_files` and up to 50 `listed` documents with one
+passage each. It counts readable documents with a passage containing any of the
+words, whole and exact, within the request's collection, folder and format
+filters. `unread_files` counts readable files with no searchable text. Long text
+is split into passages by length, so in rare cases the first part of a cut word
+counts as a word. The MCP result gives `counted` as one fenced JSON list of whole entries. The count
+has a 10 s time limit.
 
 **`GET /api/collections/search`** accepts `q` of at most 2,000 characters; a
 longer query answers `422` validation error before ranking. It ranks chunks with a server-side cap
@@ -15095,7 +15137,7 @@ Credentials an agent holds in its own right, so an unattended run acts under the
 `GET /api/v1/agents/{agent_id}/credentials` — owner or admin (session token or user PAT); a grantee `404`s like any stranger. `200 {data: [{kind, ref, label, config, created_at, created_by, updated_at, updated_by}]}`. `label` is the MCP source's name for an `mcp_source` binding, the host for a `git` one. Audit `agent.credential.read`.
 
 `PUT /api/v1/agents/{agent_id}/credentials/{kind}/{ref}` — owner, interactive session token. Body `{value, config?}` → `204` (store or rotate). `kind`:
-- `mcp_source` — `ref` is an `mcp_sources.id`. The source must exist (`404 mcp_source_not_found`), authenticate with `bearer` or `basic` (`409 oauth_source_not_supported` for OAuth sources, `409 source_auth_method_not_supported` otherwise), and be inside the agent's connection scope (`409 source_not_in_agent_scope`). No `config`.
+- `mcp_source` — `ref` is an `mcp_sources.id`. The source must exist (`404 mcp_source_not_found`), authenticate with `bearer` or `basic` (`409 oauth_source_not_supported` for OAuth sources, `409 source_auth_method_not_supported` otherwise), and be inside the agent's connection scope (`409 source_not_in_agent_scope`). No `config`. An admin who switches the source to OAuth or deletes it (`PUT` / `DELETE /api/admin/mcp-sources/{source_id}`) removes the binding.
 - `git` — `ref` is a git host alias (`github.com`; anything else `422 unknown_git_host`); `config` must be `{"allowed_repos": ["owner/repo", "owner/*", …]}`, non-empty (`422 invalid_config`).
 
 Other failures: `422 unknown_binding_kind`, `422 value_required`, `422 value_too_long` (16 KiB), `409 vault_key_not_configured` (set `AGNES_VAULT_KEY`), `403 agent_not_owned` for an admin on someone else's agent. Audit `agent.credential.set` with `{kind, ref}`.

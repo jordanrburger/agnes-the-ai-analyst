@@ -55,7 +55,6 @@ from app.auth.super_admin import require_audit_log_access, require_super_admin, 
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_admin_apps_status_marks_enabled,
-    get_agent_first_prompts_enabled,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
@@ -2400,7 +2399,6 @@ def build_bootstrap(
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
         "learned_check_results": get_learned_check_results_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
-        "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
         "agent_topics": agent_topics_nav_enabled(raw_user),
         "agent_chat_setup": agent_chat_setup_available(),
@@ -2611,6 +2609,7 @@ def _sheet_engine_version() -> str:
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
+    from src.artifacts.brain import available as brain_available
     from src.artifacts.lifecycle import status_enabled
     from src.artifacts.spaces import reader_enabled
 
@@ -2632,6 +2631,7 @@ def _artifact_settings() -> dict[str, Any]:
         "viewer": get_artifact_viewer_enabled(),
         "metric_governance": get_metric_governance_enabled(),
         "status_enabled": status_enabled(),
+        "brain_available": brain_available(),
     }
 
 

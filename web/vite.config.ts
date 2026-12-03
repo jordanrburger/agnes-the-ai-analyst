@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
@@ -47,6 +48,7 @@ export default defineConfig({
   },
   server: { port: 5173, strictPort: true, origin: 'http://localhost:5173' },
   test: {
+    env: { AGNES_REPO_ROOT: fileURLToPath(new URL('..', import.meta.url)) },
     server: { deps: { inline: [/@keboola\/design/, '@keboola/tailwind-config'] } },
     projects: [
       {
@@ -54,6 +56,7 @@ export default defineConfig({
         test: {
           name: 'node',
           environment: 'node',
+          setupFiles: ['./src/test-quarantine.ts'],
           include: ['src/**/*.test.ts', 'gates/lib/*.test.ts'],
           exclude: domTestsInTs,
           testTimeout: 15000,
@@ -64,7 +67,7 @@ export default defineConfig({
         test: {
           name: 'jsdom',
           environment: 'jsdom',
-          setupFiles: ['./src/test-setup.ts'],
+          setupFiles: ['./src/test-quarantine.ts', './src/test-setup.ts'],
           include: ['src/**/*.test.tsx', ...domTestsInTs],
           testTimeout: 15000,
         },

@@ -809,6 +809,7 @@ POSTURE: dict[str, str] = {
     # cannot derive from the path).
     "POST /api/chat/sessions/{chat_id}/open-in-full-chat": "chat.session.open_in_full_chat",
     "POST /api/chat/sessions/{chat_id}/prepare": "chat.session.prepare",
+    "POST /api/chat/sessions/{chat_id}/continue-without-plugins": "chat.session.without_plugins",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
     "POST /api/chat/sessions/{chat_id}/turns/cancel": "chat.turn.cancel",
     "POST /api/chat/status/ticket": "chat.status.ticket",
@@ -1419,6 +1420,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{artifact_id}/rotate-link": "artifact.link.rotate",
     "PUT /api/artifacts/{artifact_id}/cover": "artifact.cover.set",
     "DELETE /api/artifacts/{artifact_id}/cover": "artifact.cover.clear",
+    "PUT /api/artifacts/{artifact_id}/brain": "artifact.brain.add",
     "DELETE /api/artifacts/{artifact_id}": "artifact.trash",
     "POST /api/artifacts/review/trash": "artifact.review.trash",
     "POST /api/artifacts/{artifact_id}/restore": "artifact.restore",
@@ -1614,6 +1616,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.artifacts_gc -------------------------------------------
     "POST /api/admin/artifacts/gc": "artifact.gc",
     "POST /api/admin/artifact-guests/end-sessions": "artifact.guest.sessions_invalidated",
+    "POST /api/admin/brain-artifacts/backfill": "artifact.brain.add",
     "POST /api/admin/artifact-guests/challenge-key/rotate": "artifact.guest.challenge_key_rotate",
     "POST /api/artifacts/{artifact_id}/guests": "artifact.guest.invite",
     "PATCH /api/artifacts/{artifact_id}/guests/{guest_id}": "artifact.guest.update",
@@ -4024,6 +4027,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_analytics_migrate": "analytics.migrate",
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
+    "chat_continue_without_plugins": "chat.session.without_plugins",
     "agent_create": "agent.create",
     "agent_update": "agent.update",
     # Non-admin owner-scoped job-status/result read — a thin HTTP self-call

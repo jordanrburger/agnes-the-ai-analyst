@@ -117,6 +117,13 @@ def load_pinned(query: Query, conn: Any = None) -> tuple[dict[str, Any] | None, 
     return approval, metric
 
 
+def load_current(query: Query) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    from src.repositories import metric_approvals_repo, metric_repo
+
+    approval_id = str((query.pin or {}).get("approval_id") or "")
+    return metric_approvals_repo().get(approval_id), metric_repo().get(query.metric_id)
+
+
 def lapse_reason(query: Query, approval: dict[str, Any] | None, metric: dict[str, Any] | None) -> str | None:
     if approval is None or approval.get("revoked_at") is not None or metric is None:
         return APPROVAL_REVOKED
@@ -253,8 +260,11 @@ def evaluate(
     has_object: bool,
     now: datetime,
     loaded: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
+    transient: bool = False,
 ) -> dict[str, Any]:
-    verification = _evaluate(query, mode=mode, row=row, has_object=has_object, now=now, loaded=loaded)
+    verification = _evaluate(
+        query, mode=mode, row=row, has_object=has_object, now=now, loaded=loaded, transient=transient
+    )
     verification["data_mode"] = mode
     return verification
 
@@ -267,9 +277,12 @@ def _evaluate(
     has_object: bool,
     now: datetime,
     loaded: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
+    transient: bool = False,
 ) -> dict[str, Any]:
     if query is not None and query.certified is not None:
-        return certified_entries.evaluate(query, row=row, has_object=has_object, now=now, mode=mode)
+        return certified_entries.evaluate(
+            query, row=row, has_object=has_object, now=now, mode=mode, transient=transient
+        )
     if query is None or query.metric is None:
         return _projection(query, "unverified", SQL_ENTRY, now)
     row = row or {}
@@ -289,7 +302,7 @@ def _evaluate(
 
     if not get_metric_governance_enabled():
         return _projection(query, "unverified", FEATURE_DISABLED, now, evidence, result_id)
-    if not has_object or not result_id:
+    if not has_object or not (result_id or transient):
         return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence)
     if evidence.get("unverified"):
         return _projection(query, "unverified", str(evidence["unverified"]), now, evidence, result_id)

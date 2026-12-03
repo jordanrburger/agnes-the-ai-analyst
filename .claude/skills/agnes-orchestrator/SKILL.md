@@ -74,6 +74,9 @@ revision only — see `agnes-conventions/references/migration.md`:
 3. A CHANGELOG fragment (`changelog.d/<slug>.md`, `### Internal`).
 4. Do NOT bump `SCHEMA_VERSION` or add a `_vN_to_v(N+1)` step.
 
+Moving a revision between branches (cherry-pick, side-branch merge):
+`docs/migrations.md` → *A revision on more than one branch*.
+
 ## Files NOT to modify
 
 - `connectors/jira/file_lock.py` — advisory file locking
