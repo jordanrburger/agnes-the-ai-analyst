@@ -2621,7 +2621,12 @@ def test_the_status_bar_names_a_missing_input_column_of_a_direct_line():
         "await window.Agnes.refresh();\n  await window.Agnes.data('mrr');\n  await new Promise(r => setTimeout(r, 20));",
     )
     script = script.replace("__STATUS__", json.dumps(str(STATUS_BAR))).replace("__HELPER__", json.dumps(str(HELPER)))
-    assert "Agnes.data('mrr')" in script
+    script = script.replace(
+        "appendChild(c) { this.children.push(c); return c; },",
+        "appendChild(c) { c.parentNode = this; this.children.push(c); return c; },\n"
+        "    removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; },",
+    ).replace("insertBefore(c, ref) {", "insertBefore(c, ref) { c.parentNode = this;")
+    assert "Agnes.data('mrr')" in script and "removeChild(c)" in script
     run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
     result = json.loads(run.stdout.strip().splitlines()[-1])
