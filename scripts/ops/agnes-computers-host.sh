@@ -148,7 +148,7 @@ incus_from_zabbly() {
 install_incus() {
   local version broken
   if type -P incus >/dev/null \
-    && { [ -z "$MARKER_PHASE" ] || { packages_installed && { [ "$MARKER_RESET" = no ] || incus_from_zabbly; }; }; }; then
+    && { [ -z "$MARKER_PHASE" ] || { packages_installed && incus_from_zabbly; } || { [ "$MARKER_RESET" = no ] && ! incus_from_zabbly; }; }; then
     return 1
   fi
   . /etc/os-release
@@ -184,7 +184,7 @@ Signed-By: $ZABBLY_KEY" || true
     exit 1
   fi
   if [ -n "$MARKER_PHASE" ]; then
-    broken="$(dpkg-query -W -f '${db:Status-Eflag} ${Package}\n' | awk '$1 == "reinstreq" { print $2 }')"
+    broken="$(dpkg-query -W -f '${db:Status-Eflag} ${binary:Package}\n' | awk '$1 == "reinstreq" { print $2 }')"
     if [ -n "$broken" ]; then
       xargs env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-remove --reinstall <<<"$broken" >/dev/null || true
     fi
