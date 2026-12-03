@@ -20,7 +20,8 @@ Postgres is the only app-state backend that grows; DuckDB app-state is frozen
    `tests/test_db_schema_version_frozen.py`, `tests/test_alembic_revision_ratchet.py`,
    `tests/db_pg/test_alembic_roundtrip.py`.
 3. Never rename, renumber or delete a revision id, because databases that
-   applied it are stranded. Several heads are normal; order is written only in
+   applied it are stranded, and never give a revision a branch deploys from a
+   new parent (`docs/migrations.md` → *A revision on more than one branch*). Several heads are normal; order is written only in
    `down_revision`, never in `depends_on`. Check:
    `tests/test_alembic_revision_ratchet.py`, `tests/db_pg/test_alembic_head_order.py`.
 4. Let a Postgres-only repository fail clean on a DuckDB instance: the factory

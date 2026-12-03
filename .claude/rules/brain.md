@@ -163,6 +163,14 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    With `brain_pages`, `src/brain_pages/` also publishes the items as pages
    (`sync.py`, job `brain-pages-sync`, per audience, so a page never shows more
    than a session would receive); `knowledge_search` hits carry `page_url`.
+   Brain Artifacts (Final artifacts an owner added, `src/artifacts/brain.py`)
+   are found by search (`artifact_list` with `in_brain`) and listed on Brain
+   pages (`src/brain_pages/brain_artifacts.py`), never pushed; `delivery.py`
+   is unchanged. The Brain identity cannot read what is shared with Everyone
+   or a domain's groups, so a member `covers()` proves readable by the whole
+   audience is admitted to that Brain's Space by `brain_admission`
+   (`src/artifacts/spaces.py`) alone: Brain identity, `brain` origin Space of
+   that audience, `covers()` re-checked at write time.
 
 **Hidden test data.** A Brain Score run that tests the loop on a real instance
 writes real rows tagged with its run id in `test_run_id`
@@ -272,6 +280,9 @@ skip what does not apply, and say in the PR what you checked.
 - Loop health: `/api/memory/pipeline` (`loop_health.py`); failed analyses:
   `agnes admin session-analysis status`.
 - Cost: `agnes admin telemetry llm-cost --by purpose`.
+- Speed of the Brain pages and their API calls:
+  `python -m scripts.eval.brain_page_speed`, how to read it and find causes
+  in [`brain-page-speed.md`](../../docs/eval/brain-page-speed.md).
 - Prometheus has no Brain metrics yet.
 
 ### D. How to run the checks

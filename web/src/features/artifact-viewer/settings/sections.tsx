@@ -9,6 +9,8 @@ import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { toast } from '../../../patterns/toast'
 import { artifactDetailApi, type SharedGroup } from '../../artifact-detail/api'
 import { ROLE_LEGEND, groupAudience, roleLabel } from '../../artifact-detail/access'
+import { detailTarget } from '../../artifact-brain/types'
+import { useMarkFinal } from '../../artifact-brain/useMarkFinal'
 import { SelectRow, SwitchRow, TextRow, useArtifactSave } from './autosave'
 import {
   hiddenKeys,
@@ -200,6 +202,8 @@ export function LifecycleSection({
   agentProfiles?: boolean
 }) {
   const save = useArtifactSave(api, id, 'Lifecycle settings saved.')
+  const [statusKey, setStatusKey] = useState(0)
+  const markFinal = useMarkFinal(api, { onCancel: () => setStatusKey((n) => n + 1) })
   const agents = useQuery({
     queryKey: ['artifact-detail', id, 'reminder-agents'],
     queryFn: () => artifactDetailApi(api).reminderAgents(),
@@ -227,13 +231,17 @@ export function LifecycleSection({
       <div id="lifecycle">
         <SettingGroup>
           <SelectRow
+            key={statusKey}
             label="Status"
             value={status}
             items={[
               { value: 'draft', label: 'Draft' },
               { value: 'final', label: 'Final' },
             ]}
-            save={(next) => save({ status: next })}
+            save={async (next) => {
+              if (next !== 'final') return save({ status: next })
+              markFinal.open([detailTarget(id, a, ctx.reach.who.text)])
+            }}
           />
           <TextRow
             label="Valid until"
@@ -251,7 +259,7 @@ export function LifecycleSection({
                   ? String(a.expires_at).slice(0, 10)
                   : ''
             }
-            save={(next) => save({ status: 'final', expires_at: next || null })}
+            save={(next) => save({ status, expires_at: next || null })}
           />
           <TextRow
             label="Remind before it expires (days)"
@@ -302,6 +310,7 @@ export function LifecycleSection({
           />
         </SettingGroup>
       </div>
+      {markFinal.element}
     </SidePanelSection>
   )
 }

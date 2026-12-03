@@ -19,7 +19,7 @@ def _configure_monitoring(*, enabled=True):
     config = config or {}
     config.setdefault("features", {})["monitored_indicators"] = enabled
     config["features"]["inprocess_llm_runtime_enabled"] = False
-    config["features"]["home_usage_numbers"] = True
+    config["features"]["home_dashboard_enabled"] = True
     config["features"]["home_semantic_metric_numbers"] = True
     overlay.parent.mkdir(parents=True, exist_ok=True)
     overlay.write_text(yaml.safe_dump(config))

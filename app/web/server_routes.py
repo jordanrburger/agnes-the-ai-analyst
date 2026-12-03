@@ -1044,12 +1044,12 @@ def _readable_link_outcome(words: str, user: Any, host: str, lang: str | None = 
     share = str(artifact["share_id"])
     place = viewer_links.place_from(lang=lang)
     if user is not None:
-        return readable_link.redirect(readable_link.open_target(user, artifact, host, share, place))
+        return readable_link.redirect(readable_link.open_target(user, artifact, host, share, place, latest=True))
     return readable_link.preview_page(
         artifact,
         readable_url=f"{origin}/a/{canonical}",
         origin=origin,
-        reader_target=viewer_links.reader_url(artifacts_origin(host), share, place),
+        reader_target=readable_link.reader_target(artifacts_origin(host), share, place),
     )
 
 

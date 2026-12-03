@@ -1018,6 +1018,8 @@ def run_scan(
         raise FileNotFoundError(req.table_id)
     if not can_access_table(user, req.table_id, conn):
         raise PermissionError(req.table_id)
+    if row.get("server_only") and job_info is not None:
+        job_info["server_only"] = True
 
     refuse_materialized_bigquery(user, row)
     if _executes_on_bigquery(row):
@@ -1269,6 +1271,8 @@ def scan_endpoint(
         # result was cut short.
         if job_info.get("truncated"):
             response_headers["X-Agnes-Scan-Truncated"] = "1"
+        if job_info.get("server_only"):
+            response_headers["X-Agnes-Server-Only"] = "1"
         policied_ids = job_info.get("policied_table_ids")
         row_scope = row_scope_payload(policied_ids)
         if row_scope is not None:

@@ -219,6 +219,7 @@ class BrainScoreCostOut(BaseModel):
 
 class BrainScoreCoverageOut(BaseModel):
     done: int
+    ended: int = 0
     planned: int
 
 

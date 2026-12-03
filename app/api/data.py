@@ -239,7 +239,7 @@ def _assert_distributable(table_id: str) -> None:
 
 
 @router.get("/{table_id}/check-access")
-async def check_access(
+def check_access(
     table_id: str,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

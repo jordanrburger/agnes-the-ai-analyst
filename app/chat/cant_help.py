@@ -23,10 +23,6 @@ def parse_cant_help(content: str) -> str | None:
 
 
 def attach_cant_help(sources: dict[str, Any], content: str) -> None:
-    from app.switches import switch_value
-
-    if not switch_value("quick_choices"):
-        return
     reason = parse_cant_help(content)
     if reason is not None:
         sources["cant_help"] = {"reason": reason}

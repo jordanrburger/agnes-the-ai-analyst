@@ -1548,7 +1548,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 
 *Component · Python, DuckDB*
 
-Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve, or, behind artifact_live_direct, as the reader straight into one streamed answer that keeps nothing on the server and shares the reader's query slots with the refresh. That direct answer comes from one compute core, the only path that runs a viewer-mode query outside the legacy refresh: it takes the caller's authenticated principal and origin, and owns the version hold, view-as and person-session rules, the request plan, budgets, admission, query slots and size limits, so a caller cannot skip a gate; every read and write of a per-reader cache key is counted by the consumer that made it. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows, and so does a result over the row cap, which is an error rather than partial rows. Each query records how long the run behind its result and its latest attempt took.
+Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve, or, behind artifact_live_direct, as the reader straight into one streamed answer that keeps nothing on the server and shares the reader's query slots with the refresh. That direct answer comes from one compute core, the only path that runs a viewer-mode query outside the legacy refresh: it takes the caller's authenticated principal and origin, and owns the version hold, view-as and person-session rules, the request plan, budgets, admission, query slots and size limits, so a caller cannot skip a gate, and it fetches the MCP inputs of a certified query entry inside the same request and re-checks the reader's access and binding before it sends the rows, and labels each approved-metric or certified-query line with the verification a refresh would show, evaluated from evidence captured during the run against current approvals and certifications; every read and write of a per-reader cache key is counted by the consumer that made it. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows, and so does a result over the row cap, which is an error rather than partial rows. Each query records how long the run behind its result and its latest attempt took.
 
 - Uses:
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
@@ -2699,6 +2699,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkOntologyProposal` Ontology auto proposal — ontology-auto-proposal [in-process]
   - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
+  - → `wkExtractionSweep` Graph extraction sweep — graph-extraction-sweep [in-process]
   - → `wkBrainPages` Brain pages — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
   - → `wkBrainTesting` Brain test cleanup — brain-test-cleanup [in-process]
   - → `wkBrainScore` Brain Score runs — brain-score-run, claimed only by a process that runs chat [in-process]
@@ -3379,6 +3380,17 @@ ontology-auto-proposal: hourly and behind a rollout switch, at most one structur
 - Used by:
   - ← `wkRuntime` Job runtime — ontology-auto-proposal [in-process]
 
+##### Graph extraction sweep — `wkExtractionSweep`
+
+*Component · Python*
+
+graph-extraction-sweep: every 10 minutes and only with fact extraction on, with no model call, queues fact-extraction jobs, at most two at once, for plain Collections shared with a group whose indexed files changed. Private, SharePoint-fed and managed Collections are left out.
+
+- Uses:
+  - → `appState` App state — Newest indexed change per Collection, and the job it queues [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — graph-extraction-sweep [in-process]
+
 ##### Record Route sweep — `wkGraphRecords`
 
 *Component · Python*
@@ -3708,6 +3720,7 @@ The only container that talks to the host's Incus socket, in the computers compo
 
 - Uses:
   - → `computer` Computer — Creates, starts, hibernates, resets; exec, files, screen relay [Incus socket]
+  - → `computersPool` Computers pool — Creates, snapshots, restores and removes home volumes and machines [Incus socket]
 - Used by:
   - ← `api` role: api — Computer lifecycle, files, services and the screen relay [HTTP]
   - ← `gateway` role: gateway — Starts the computer; runs the session; stdin and frame stream [HTTP]
@@ -3717,10 +3730,11 @@ The only container that talks to the host's Incus socket, in the computers compo
 
 *Container · bash, Incus CLI*
 
-scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick while features.computers_enabled is on: installs and prepares Incus, keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour.
+scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick (by a cron line of its own where upgrades are manual) while features.computers_enabled is on: installs and prepares Incus, creates a missing pool on the dedicated Computers disk or recovers a btrfs pool from there after a VM replacement (a pool on the boot disk is not protected), keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour.
 
 - Uses:
   - → `computersRunner` computers-runner — Starts the sidecar; reads the running version and the image build files from it [Docker CLI]
+  - → `computersPool` Computers pool — Creates it, recovers it from the dedicated disk after a VM replacement, grows it [Incus CLI, btrfs]
   - → `computer` Computer — Builds and replaces the agnes-computer image computers start from [Incus CLI]
   - → `stateDisk` Instance data disk — Reads the features and computers blocks of the instance.yaml overlay [File]
 
@@ -3731,6 +3745,7 @@ scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick while featur
 Owned by a person and shared by their agents by default, with more only up to computers.max_per_owner (default 1): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker.
 
 - Uses:
+  - → `computersPool` Computers pool — Its machine disk and home volume [Incus storage]
   - → `apiBroker` Secret broker — Every model call, ticket-gated [HTTP]
   - → `publicWeb` Public web sites — The agent's browser opens and drives sites, limited to the computer's allowed sites [HTTPS]
   - → `api` role: api — The saved-logins filler in the agent's browser waits for a fill request and redeems a signed single-use grant for one login [HTTP, per-computer credential]
@@ -4037,6 +4052,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - ← `wkCapabilityEvidence` Capability evidence — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
   - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
+  - ← `wkExtractionSweep` Graph extraction sweep — Newest indexed change per Collection, and the job it queues [SQL]
   - ← `wkOntologyProposal` Ontology auto proposal — Collection files and chunk text it samples, and the ontology draft it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
@@ -4093,6 +4109,17 @@ legacy: a file rebuilt and swapped in atomically; ducklake: catalog in Postgres 
   - ← `apiMcp` MCP server — Constrained SELECT for /api/mcp/query-table [DuckDB]
   - ← `apiInstanceAdmin` Instance admin and operations — Master-view rebuild after a remote Keboola registration in every role; other rebuilds only with the worker role [DuckDB]
   - ← `wkOrchestrator` SyncOrchestrator — Rebuilds master views, or copy-ingests into DuckLake [DuckDB / DuckLake]
+
+### Computers pool — `computersPool`
+
+*Container · Incus storage pool, btrfs*
+
+The Incus storage pool agnes: every computer's home volume, machine disk and snapshots, and the computer images. As a btrfs pool on the dedicated Computers disk it survives a VM replacement; as a file on the boot disk it is lost with the VM.
+
+- Used by:
+  - ← `computersHost` Computers host setup — Creates it, recovers it from the dedicated disk after a VM replacement, grows it [Incus CLI, btrfs]
+  - ← `computersRunner` computers-runner — Creates, snapshots, restores and removes home volumes and machines [Incus socket]
+  - ← `computer` Computer — Its machine disk and home volume [Incus storage]
 
 ### Instance data disk — `stateDisk`
 
@@ -4527,7 +4554,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
 - **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `apiBroker`, `wkLlmClient`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `apiBroker`, `wkAnonymize`, `wkLlmClient`.
-- **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings. Linked to: `agnes`, `apiSearchModelClient`.
+- **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs, or the named providers, in the search settings. Linked to: `agnes`, `apiSearchModelClient`.
 - **Sensitivity provider** — `sensitivityProvider`: An organization-hosted sensitivity provider: an optional HTTPS service, configured per instance, that rates conversations for session sensitivity in place of the built-in provider. Linked to: `agnes`, `wkSessionAnalysis`.
 - **LLM dispatcher** — `llmDispatcher`: Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it. Linked to: `agnes`, `apiBroker`.
 - **LLM gateway** — `llmGateway`: An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to when chat.llm.provider is gateway. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `wkPersonalAgent`.

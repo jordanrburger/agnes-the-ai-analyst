@@ -122,3 +122,43 @@ def test_no_auth_gets_401(seeded_app):
     c = seeded_app["client"]
     resp = c.get("/api/data/salaries/check-access")
     assert resp.status_code == 401
+
+
+def test_slow_table_authorization_leaves_other_requests_responsive(seeded_app, monkeypatch):
+    import asyncio
+    import threading
+
+    import httpx
+
+    from app.api import data
+
+    authorize = data.can_access_table
+    release = threading.Event()
+    released_while_waiting = []
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+
+        def delayed_authorization(*args, **kwargs):
+            loop.call_soon_threadsafe(entered.set)
+            released_while_waiting.append(release.wait(5))
+            return authorize(*args, **kwargs)
+
+        monkeypatch.setattr(data, "can_access_table", delayed_authorization)
+        transport = httpx.ASGITransport(app=seeded_app["client"].app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            probe = asyncio.create_task(
+                client.get("/api/data/salaries/check-access", headers=_auth(seeded_app["analyst_token"]))
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 10)
+                other_request = await client.get("/api/version")
+                assert other_request.status_code == 200
+            finally:
+                release.set()
+                response = await probe
+            assert response.status_code == 403
+            assert released_while_waiting == [True]
+
+    asyncio.run(run())

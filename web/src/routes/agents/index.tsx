@@ -65,7 +65,6 @@ import {
 import { conversationApi } from '../../features/agent-conversation/api'
 import { prefetchMainHistory } from '../../features/chat/historyCache'
 import type { RailConversation } from '../../features/chat/api'
-import { useIdleAgentHistories } from '../../features/agents-list/useIdleAgentHistories'
 import type { TopicItem } from '../../features/agent-conversation/model'
 import { startTopic } from '../../features/agent-conversation/startTopic'
 import { agentRowMenu } from '../../features/agents-list/agentRowMenu'
@@ -413,25 +412,10 @@ function AgentsRoute() {
     if (prefetchSession) void prefetchMainHistory(queryClient, api, prefetchSession)
   }, [prefetchSession, queryClient, api])
   const [historyPainted, setHistoryPainted] = useState(false)
-  const [conversationShown, setConversationShown] = useState(false)
-  const onRevealed = useCallback(() => setConversationShown(true), [])
   const onHistoryPainted = useCallback(() => {
     setHistoryPainted(true)
     releasePaint()
   }, [releasePaint])
-  const agentSessions = useMemo(
-    () =>
-      mainSessions.size > 0
-        ? [...mainSessions.values()]
-        : (railRows ?? []).map((row) => row.session_id),
-    [mainSessions, railRows],
-  )
-  useIdleAgentHistories(
-    api,
-    agentSessions,
-    search.open ? mainSessionOf(search.open) : undefined,
-    conversationShown && bootstrap.user.can_chat === true,
-  )
   const agnesHere = simpleList && conversations === true
   const agnesPending = simpleList && conversations === undefined
   const runActivity = useMemo(
@@ -1396,7 +1380,6 @@ function AgentsRoute() {
         }}
         coldStart={!historyPainted}
         onHistoryPainted={onHistoryPainted}
-        onRevealed={onRevealed}
         question={search.ask ?? search.brief}
         fullScreen={narrow}
         panelOpen={agentPanel.open}
@@ -1463,7 +1446,6 @@ function AgentsRoute() {
       agentId={search.open}
       agentName=""
       onHistoryPainted={onHistoryPainted}
-      onRevealed={onRevealed}
       coldStart={!historyPainted}
       sessionId={search.session}
       question={search.ask ?? search.brief}

@@ -50,6 +50,8 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api._people_search import find_people
 from app.api.artifacts_models import (
+    BrainOut,
+    BrainUpdate,
     ArtifactAskContext,
     ArtifactCodeReview,
     ArtifactContentResponse,
@@ -500,6 +502,13 @@ class SettingsUpdate(BaseModel):
     # a non-string element is the typed `invalid_chat_questions` the caller
     # can act on, not FastAPI's generic validation error.
     chat_suggested_questions: SkipValidation[list[str]] | None = None
+    brain: bool | None = Field(
+        default=None,
+        description="With status final: whether the artifact also goes into the Brain. Only the owner or an admin can add it.",
+    )
+    brain_description: str | None = Field(
+        default=None, description="What search shows about a Brain Artifact; replaces the head version's summary."
+    )
 
     def fields(self) -> dict:
         result = {k: v for k, v in self.model_dump().items() if v is not None}
@@ -734,6 +743,7 @@ def list_artifacts(
     include_trashed: bool = True,
     space: str | None = Query(default=None, max_length=200),
     is_space: bool | None = None,
+    in_brain: bool | None = None,
     sort: ListSort | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
@@ -803,6 +813,8 @@ def list_artifacts(
     ``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``
     set under the same rules as a row's own) and
     ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
+    ``in_brain=true`` keeps the Brain Artifacts (Final artifacts added to the Brain) and ``false``
+    the rest; Brain Artifacts rank above equal matches, and each row adds ``brain_state``.
     """
     route_wall = time.perf_counter()
     route_cpu = time.thread_time()
@@ -836,6 +848,7 @@ def list_artifacts(
         "artifact_id": id,
         "space": space if _spaces_on() else None,
         "is_space": is_space if _spaces_on() else None,
+        "in_brain": in_brain,
         **filters,
     }
     outcome = None
@@ -851,6 +864,9 @@ def list_artifacts(
 
     is_admin = pub_access.admin_sees_every_artifact(user)
     ask_agnes = artifact_chat_enabled()
+    from src.artifacts import brain as brain_rules
+
+    brain_on = brain_rules.available() and scope is None
     public_links = artifacts_config().get("external_access") != "deny"
     _prefetch_audience(rows)
     _brain_access_labels(rows)
@@ -875,6 +891,7 @@ def list_artifacts(
             "ask_agnes": ask_agnes,
             "public_links": public_links,
         }
+        row["can_add_to_brain"] = brain_on and (is_admin or row.get("owner_user_id") == uid)
         if not edits:
             _drop_manager_only(row)
     if _spaces_on():
@@ -1601,6 +1618,7 @@ def get_artifact(
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
     out["offline_copies"] = bool(switch_value("artifact_offline_copies"))
+    _add_brain_context(out, pub, level, user)
     _add_ownership_transfer(out, pub, user)
     if include in ("viewer", "settings"):
         out["viewer"] = _viewer_context(request, user, pub, seen, level, svc)
@@ -1609,6 +1627,34 @@ def get_artifact(
 
         out["settings"] = artifact_settings_context(user, pub, level, svc)
     return out
+
+
+def _owns_brain_domain_of(pub: dict, user: Any) -> bool:
+    domain_id = pub.get("brain_domain_id")
+    if not domain_id or not isinstance(user, dict) or not user.get("id") or user.get("principal") is not None:
+        return False
+    from src.corporate_memory.curation import explicit_curated_domain_ids
+
+    return str(domain_id) in explicit_curated_domain_ids({"id": str(user["id"])})
+
+
+def _add_brain_context(out: dict, pub: dict, level: str | None, user: Any) -> None:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.artifacts import brain as brain_rules
+
+    available = brain_rules.available()
+    out["brain_available"] = available
+    out["can_add_to_brain"] = (
+        available and pub_access.at_least(level, "owner") and not isinstance(user, PRINCIPAL_TYPES)
+    )
+    out["can_remove_from_brain"] = bool(
+        available
+        and not isinstance(user, PRINCIPAL_TYPES)
+        and pub.get("brain_state") == "added"
+        and (out["can_add_to_brain"] or _owns_brain_domain_of(pub, user))
+    )
+    if pub.get("brain_state") == "added":
+        out["brain_domain_label"] = brain_rules.domain_label(pub.get("brain_domain_id"))
 
 
 def _add_ownership_transfer(out: dict, pub: dict, user: Any) -> None:
@@ -1898,25 +1944,47 @@ def update_artifact_settings(
     fields = body.fields()
     cleared = approved or _require_end_step_up(request, user, "everyone_ends_at" in fields, pub, SHARE_WITH_EVERYONE)
     end_changes: list[dict] = []
+    brain_results: list[Any] = []
     try:
         updated = svc.update_settings(
             actor=_actor(user, level=level),
             artifact_id=pub["id"],
             end_changes=end_changes,
             widening_cleared=cleared,
+            brain_results=brain_results,
             **fields,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    logged = {k: v for k, v in fields.items() if k != "brain_description"}
+    if "brain_description" in fields:
+        logged["brain_description_chars"] = len(fields["brain_description"])
     log_safe(
         user_id=human_id(user),
         action="artifact.settings.update",
         resource=pub["id"],
-        params={**fields, **({"end_changes": end_changes} if end_changes else {})},
+        params={**logged, **({"end_changes": end_changes} if end_changes else {})},
     )
     if "instance_audience" in fields:
         _reconcile_access_requests(pub["id"])
+    if brain_results:
+        updated = {**updated, "brain": brain_results[-1].as_dict()}
     return updated
+
+
+@router.put("/{artifact_id}/brain", response_model=BrainOut)
+def set_artifact_brain(body: BrainUpdate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    user, pub, level = ctx
+    try:
+        result = svc.set_brain(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            added=body.added,
+            description=body.description,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    return result.as_dict()
 
 
 def _reconcile_access_requests(artifact_id: str) -> None:
@@ -3379,7 +3447,17 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
 @read_once_per_request
-def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agent_read)) -> dict:
+def get_data_query(
+    name: str,
+    request: Request,
+    compute: bool = Query(
+        True,
+        description="False answers only from a result already stored for the caller and never runs the query: a "
+        "viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller "
+        "has not made, which answers as a normal read does (200 with the connection error and no rows).",
+    ),
+    ctx: Any = Depends(_require_agent_read),
+) -> dict:
     """One published query's current result, as the CALLER would see it.
 
     Declared after ``/data``/``/data/refresh`` so a literal path segment is
@@ -3393,7 +3471,9 @@ def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agen
     computes that caller's own rows on the spot rather than answering ``404``
     — it runs the artifact's queries as the caller, subject to the same
     refresh cooldown and daily refresh cap a manual refresh is (``409`` once
-    the daily cap is exhausted). ``artifact.data_mode == "none"`` is ``409
+    the daily cap is exhausted); ``compute=false`` reads only a stored result,
+    runs nothing and requests no security review (a query needing a
+    connection the caller lacks still answers with that error, as by default). ``artifact.data_mode == "none"`` is ``409
     data_disabled``; an unknown query ``name`` is ``404 no_such_query``; a
     known query with genuinely no result (after the compute-on-read above has
     had its chance) is ``404 no_snapshot``. The result's ``error`` field
@@ -3407,7 +3487,14 @@ def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agen
     try:
         _require_reader_data_parity(user, pub)
         return read_query(
-            pub, name, level=level, viewer=user, http_request=request, reader=browser_reader(request, user)
+            pub,
+            name,
+            level=level,
+            viewer=user,
+            http_request=request,
+            compute=compute,
+            schedule_review=compute,
+            reader=browser_reader(request, user),
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

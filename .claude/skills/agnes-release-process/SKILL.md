@@ -136,7 +136,9 @@ patch would carry too many commits), or let a test instance follow a tag
 A patch that carries an Alembic revision whose parent is not the release's head
 needs that revision lifted on `main` first, never a plain cherry-pick or a
 re-parent on the release branch only:
-`docs/migrations.md` § A migration a patch release carries.
+`docs/migrations.md` § A migration a patch release carries. For a cherry-pick
+or merge between `main` and another branch that instances deploy from:
+`docs/migrations.md` § A revision on more than one branch.
 
 ## Landing PRs: the merge queue
 

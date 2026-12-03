@@ -47,6 +47,8 @@ from app.api.chat_models import (
     PrepareStarted,
     SessionModelResponse,
     SessionRuntimeUnavailableError,
+    AgentPausedError,
+    WithoutPluginsSet,
     StatusStreamTicket,
 )
 from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
@@ -103,6 +105,7 @@ from app.chat.manager import (
     Delivery,
     SessionNotFound,
     SessionRuntimeUnavailable,
+    session_refusal_detail,
     UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
     content_refusal,
@@ -178,7 +181,7 @@ from src.repositories import (
 from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
 from src.request_memo import request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions
-from src.sharepoint_access.scope import read_scope_for_request
+from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.source_access import session_audience
 from src.source_access.session_origin import origin_for_request
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
@@ -2585,9 +2588,7 @@ def submit_feedback(
     if not repo.has_turn(chat_id, body.turn_id):
         raise HTTPException(404, detail="turn not found in this session")
     comment = (body.comment or "").strip() or None
-    from app.switches import switch_value
-
-    reasons = body.reasons if switch_value("quick_choices") else []
+    reasons = body.reasons
     row = feedback_repo.upsert(
         session_id=chat_id,
         turn_id=body.turn_id,
@@ -3843,13 +3844,64 @@ async def prepare_session(
     try:
         started = await mgr.prepare_session(chat_id, user["email"])
     except SessionRuntimeUnavailable as exc:
-        raise HTTPException(status_code=409, detail={"error": exc.code, "message": str(exc)}) from exc
+        raise HTTPException(
+            status_code=409, detail={"error": exc.code, "message": str(exc), **session_refusal_detail(exc)}
+        ) from exc
     if started:
         # Only the branch that actually spends something is audited: the
         # deduped calls are the common case (one per focus) and would bury the
         # log in rows describing work nobody did.
         log_safe(user_id=user["id"], action="chat.session.prepare", resource=f"session:{chat_id}")
     return {"started": started}
+
+
+@router.post(
+    "/sessions/{chat_id}/continue-without-plugins",
+    response_model=WithoutPluginsSet,
+    responses={409: {"model": AgentPausedError}},
+)
+async def continue_session_without_plugins(
+    chat_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """Let a conversation whose plugins cannot be checked continue without plugins.
+
+    The answer to a ``session_plugins_unverifiable`` refusal: the next sandbox
+    of this conversation starts with no plugins, and stays that way until its
+    plugin check can run again, when the plugins come back on the next
+    sandbox. Only the conversation's own user can choose it; the choice only
+    takes plugins away. Reconnect or send the message again afterwards.
+    A conversation whose agent is paused because its owner's account is
+    deactivated answers 409 ``agent_owner_deactivated``: without plugins its
+    next turn is still refused, so only a retry after the fix helps. A
+    conversation whose agent was deleted answers 409 ``agent_deleted``.
+    """
+    from app.auth.run_identity import OWNER_DEACTIVATED
+    from app.chat.workdir import continue_without_plugins
+
+    _reject_restricted_principal(user, "continue a conversation without plugins")
+    await asyncio.to_thread(_require_own_session, request, chat_id, user["email"])
+    if await asyncio.to_thread(_session_agent_deleted, request, chat_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": "agent_deleted",
+                "message": "This conversation's agent was deleted. Its history remains readable; "
+                "start a new conversation to keep working.",
+            },
+        )
+    if await asyncio.to_thread(_session_agent_owner_block, request, chat_id, user["email"]) == OWNER_DEACTIVATED:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": OWNER_DEACTIVATED,
+                "message": "This agent is paused: its owner's account is deactivated. An admin can reactivate "
+                "the owner's account or move the agent to a new owner.",
+            },
+        )
+    await asyncio.to_thread(continue_without_plugins, request.app.state.chat_data_dir, chat_id)
+    return {"without_plugins": True}
 
 
 def _message_sources(
@@ -3863,6 +3915,7 @@ def _message_sources(
     subject_ref: str | None = None,
     record_resolver: RecordClaimResolver | None = None,
     brain_resolver: BrainSourceResolver | None = None,
+    read_scope: Callable[[], ReadScope] | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
@@ -3885,7 +3938,7 @@ def _message_sources(
     attach_card(sources, m.content or "", getattr(m, "created_at", None))
     attach_cant_help(sources, m.content or "")
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
-        attach_document_urls(sources, user, read_scope_for_request(user))
+        attach_document_urls(sources, user, read_scope() if read_scope is not None else read_scope_for_request(user))
     attach_record_sources(
         sources,
         user,
@@ -4064,6 +4117,7 @@ def _message_row(
     subject_ref: str | None = None,
     record_resolver: RecordClaimResolver | None = None,
     brain_resolver: BrainSourceResolver | None = None,
+    read_scope: Callable[[], ReadScope] | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -4109,6 +4163,7 @@ def _message_row(
                     subject_ref,
                     record_resolver,
                     brain_resolver,
+                    read_scope,
                 )
             }
             if m.role == "assistant"
@@ -4217,6 +4272,7 @@ def _message_rows(
     artifact_cache = ArtifactResolver(user)
     record_resolver = RecordClaimResolver(user, getattr(rows[0], "session_id", None) if rows else None)
     brain_resolver = BrainSourceResolver(user)
+    read_scope = functools.cache(lambda: read_scope_for_request(user))
     for earlier in seed_messages or []:
         brain_resolver.note(earlier)
     out: list[dict] = []
@@ -4238,6 +4294,7 @@ def _message_rows(
                 subject_ref,
                 record_resolver,
                 brain_resolver,
+                read_scope,
             )
         )
         if m.role == "user" and m.id in instruction_events:
@@ -4608,7 +4665,13 @@ WS_CLOSE_SANDBOX_START_FAILED = 4513
 
 async def _close_session_runtime_unavailable(ws: WebSocket, chat_id: str, exc: SessionRuntimeUnavailable) -> None:
     try:
-        frame = {"type": "error", "kind": exc.code, "message": str(exc), "persisted": exc.persisted}
+        frame = {
+            "type": "error",
+            "kind": exc.code,
+            "message": str(exc),
+            "persisted": exc.persisted,
+            **session_refusal_detail(exc),
+        }
         if exc.client_msg_id:
             frame["client_msg_id"] = exc.client_msg_id
         if exc.persisted_message_id:
@@ -4935,6 +4998,24 @@ def _session_agent_block(repo: Any, chat_id: str, sender_email: str) -> tuple[st
     except Exception:
         logger.warning("chat: could not check whether the agent of %s is paused", chat_id, exc_info=True)
         return None, None
+
+
+def _session_agent_owner_block(request: Request, chat_id: str, user_email: str) -> str | None:
+    return _session_agent_block(_get_repo(request), chat_id, user_email)[0]
+
+
+def _session_agent_deleted(request: Request, chat_id: str) -> bool:
+    repo = _get_repo(request)
+    try:
+        session = repo.get_session(chat_id) if repo is not None else None
+        agent_id = getattr(session, "agent_id", None) if session is not None else None
+        if not agent_id:
+            return False
+        agent = agents_repo().get_by_id(str(agent_id), include_managed=True)
+    except Exception:
+        logger.warning("chat: could not check whether the agent of %s was deleted", chat_id, exc_info=True)
+        return False
+    return agent is None or agent.get("deleted_at") is not None
 
 
 _PAUSE_RECHECK_S = 30.0
@@ -5406,11 +5487,7 @@ async def _deliver_user_msg(
 
 
 def _approval_change(frame: dict) -> str:
-    from app.switches import switch_value
-
     change = frame.get("change")
-    if not switch_value("quick_choices"):
-        return ""
     return change if isinstance(change, str) else ""
 
 

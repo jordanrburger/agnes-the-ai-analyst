@@ -73,8 +73,9 @@ USAGE_PACKAGE_DESCRIPTION = (
     "telemetry, and the audit trail of actions performed against this "
     "instance — plus, for admins, the extraction and fact-ingest pipelines' "
     "own operational history. Members see only their own rows on the "
-    "usage tables; with usage_visible_to_everyone on, agnes_sessions_everyone also lists everyone's "
-    "sessions except the ones marked private. Admins see everything, including the two admin-only "
+    "usage tables; with usage_visible_to_everyone on, agnes_sessions_everyone and agnes_telemetry_everyone "
+    "also list everyone's sessions and events except those from sessions marked private. Admins see "
+    "everything, including the two admin-only "
     "operational tables no member row ever appears on."
 )
 # The guidance fields below are what the catalog UI and any LLM (chat agent,
@@ -83,7 +84,8 @@ USAGE_PACKAGE_DESCRIPTION = (
 # these tables never enter `agnes pull` manifests.
 USAGE_PACKAGE_LONG_DESCRIPTION = (
     "Self-service usage analytics over your own Agnes activity, plus (admins "
-    "only) the extraction pipelines' own operational history. Nine tables: "
+    "only) the extraction pipelines' own operational history. Nine tables, "
+    "and two more while usage_visible_to_everyone is on: "
     "`agnes_sessions` (one row per Claude Code or chat session — activity "
     "counters plus summed input/output/cache tokens; a session's tokens sit "
     "on its row whatever the date window, so on Postgres-backed instances "
@@ -107,14 +109,16 @@ USAGE_PACKAGE_LONG_DESCRIPTION = (
     "`agnes_facts_ingest_runs` (one row per fact-graph ingest batch, "
     "including the real LLM spend ledger; Postgres-backed instances only). "
     "The first seven are filtered to YOUR rows — admins see everyone. When "
-    "the instance turns on usage_visible_to_everyone, a tenth table, "
-    "`agnes_sessions_everyone`, lists everyone's sessions with the same "
-    "counters and tokens, except the ones their owner marked private; "
-    "agnes_sessions and the other tables stay yours. The "
-    "last two are admin/operator data, not a per-user table: they carry no "
+    "the instance turns on usage_visible_to_everyone, two more tables "
+    "list everyone's usage, leaving out sessions their owner marked "
+    "private: `agnes_sessions_everyone` (the same counters and tokens as "
+    "agnes_sessions) and `agnes_telemetry_everyone` (the events of "
+    "agnes_telemetry without working directories; filter on occurred_at); "
+    "agnes_sessions, agnes_telemetry and the other tables stay yours. "
+    "agnes_extraction_runs and agnes_facts_ingest_runs are admin/operator data, not a per-user table: they carry no "
     "row for anyone (not even an admin's own activity) unless the caller is "
     "an admin, because a run belongs to a connection or a set of "
-    "collections, never to a person. All nine tables are server-side only: "
+    "collections, never to a person. All these tables are server-side only: "
     'query them with `agnes query "SELECT …"` (auto-routes to the server); '
     "they never appear in `agnes pull` and have no local parquet. New "
     "activity is visible within seconds of a session upload, chat turn or "
@@ -131,7 +135,7 @@ USAGE_PACKAGE_WHEN_TO_USE = [
 USAGE_PACKAGE_WHEN_NOT_TO_USE = [
     (
         "Team- or instance-wide reporting — you only see your own rows (with usage_visible_to_everyone on, "
-        "agnes_sessions_everyone lists everyone's non-private sessions); "
+        "agnes_sessions_everyone and agnes_telemetry_everyone list everyone's non-private sessions and events); "
         "admins use /admin/telemetry and /admin/adoption"
     ),
     "Local analysis of these tables via `agnes pull` — they are server-side only; use `agnes query` instead",

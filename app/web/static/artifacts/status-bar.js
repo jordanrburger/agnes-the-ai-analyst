@@ -420,6 +420,13 @@ html.agnes-presenting .pubstatus-badge {
     printLine.textContent = printSummary();
   }
 
+  function markFinalUrl(url) {
+    var hashAt = url.indexOf("#");
+    var base = hashAt === -1 ? url : url.slice(0, hashAt);
+    var hash = hashAt === -1 ? "" : url.slice(hashAt);
+    return base + (base.indexOf("?") === -1 ? "?" : "&") + "mark=final" + hash;
+  }
+
   // --- the draft bar/badge: never changes after load, so it is built once ---
   var draftPanel = null;
   var draftToggle = null;
@@ -429,7 +436,7 @@ html.agnes-presenting .pubstatus-badge {
       draftBar.appendChild(el("span", null, "Draft · by " + ownerName));
       if (mayFinalize && detailUrl) {
         var finalizeLink = el("a", "pubstatus-action", "Mark as final");
-        finalizeLink.href = detailUrl;
+        finalizeLink.href = markFinalUrl(detailUrl);
         draftBar.appendChild(finalizeLink);
       }
       collapsibleGroup.appendChild(draftBar);
@@ -444,7 +451,7 @@ html.agnes-presenting .pubstatus-badge {
       draftPanel.appendChild(el("span", null, "Draft · by " + ownerName));
       if (mayFinalize && detailUrl) {
         var finalizeLink2 = el("a", "pubstatus-action", "Mark as final");
-        finalizeLink2.href = detailUrl;
+        finalizeLink2.href = markFinalUrl(detailUrl);
         draftPanel.appendChild(finalizeLink2);
       }
       draftToggle.addEventListener("click", function () {

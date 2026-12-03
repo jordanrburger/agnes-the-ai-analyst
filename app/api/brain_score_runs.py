@@ -43,6 +43,11 @@ class BrainScoreBlockedPersonaOut(BaseModel):
     reason: str
 
 
+class BrainScoreStoryPlanOut(BaseModel):
+    chats: int
+    estimate_usd: float
+
+
 class BrainScoreRunPlanOut(BaseModel):
     answers: int
     questions: int
@@ -51,6 +56,7 @@ class BrainScoreRunPlanOut(BaseModel):
     per_answer_usd: float
     budget_usd: float
     blocked_personas: list[BrainScoreBlockedPersonaOut]
+    story: BrainScoreStoryPlanOut | None = None
 
 
 class BrainScoreRunStartedOut(BaseModel):
@@ -111,12 +117,28 @@ class BrainScoreRunPersonaOut(BaseModel):
     removed: bool
 
 
+class BrainScoreStoryStepResultOut(BaseModel):
+    position: int
+    kind: Literal["chat", "brain"]
+    outcome: dict[str, Any]
+    checks: list[dict[str, Any]]
+
+
+class BrainScoreStoryResultOut(BaseModel):
+    checks_ok: int
+    checks_total: int
+    not_checked: int
+    first_failed_step: str | None = None
+    steps: list[BrainScoreStoryStepResultOut]
+
+
 class BrainScoreRunDetailOut(BaseModel):
     run: BrainScoreRunOut
     breakdown: BrainScoreBreakdownOut | None
     grid: list[BrainScoreGridCellOut]
     questions: list[BrainScoreRunQuestionOut]
     personas: list[BrainScoreRunPersonaOut]
+    story: BrainScoreStoryResultOut | None = None
 
 
 class BrainScoreDiagnosisOut(BaseModel):
@@ -157,6 +179,7 @@ class BrainScoreAttemptOut(BaseModel):
     tools: list[dict[str, Any]] | None = None
     drift: dict[str, Any] | None = None
     diagnosis: BrainScoreDiagnosisOut | None = None
+    error_message: str | None = None
 
 
 class BrainScoreDriftDecisionIn(BaseModel):

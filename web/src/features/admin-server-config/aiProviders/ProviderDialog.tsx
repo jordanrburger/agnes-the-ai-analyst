@@ -323,6 +323,7 @@ export function ProviderDialog({
           <Label id="ai-provider-models">Models</Label>
           <FormGroup.Help>
             The model IDs this provider serves, exactly as the provider names them.
+            {form.kind === 'openai_compat' && ' Leave empty for a server that only search uses.'}
           </FormGroup.Help>
           <EditableRows<{ id: string; model: string }>
             label="Models"
@@ -393,7 +394,10 @@ export function ProviderDialog({
             onValueChange={(key) => set({ key })}
           />
           <FormGroup.Help>
-            Calls to this provider fail until it has a key. A saved key is never shown again.
+            {form.kind === 'openai_compat' && !form.models.length && !form.anthropicOn
+              ? 'Search sends this key to the server. Leave it empty if the server takes none.'
+              : 'Calls to this provider fail until it has a key.'}{' '}
+            A saved key is never shown again.
           </FormGroup.Help>
           {at('key') && <FormGroup.Error role="alert">{at('key')}</FormGroup.Error>}
         </FormGroup>

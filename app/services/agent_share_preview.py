@@ -503,6 +503,93 @@ def _store_in_scope(row: dict[str, Any], scoped: set[str]) -> bool:
     return str(row.get("id")) in scoped or f"store/{row.get('name')}" in scoped
 
 
+def _connection_candidates(
+    mode: str, scoped: list[str], visible: set[str], *, attached: bool, tools_known: bool = True
+) -> list[str]:
+    if mode == "all":
+        return sorted(visible)
+    if tools_known and not attached:
+        return sorted(set(scoped) & visible)
+    return sorted(scoped)
+
+
+def _split_owner_only(
+    candidates: list[str], sources: dict[str, dict[str, Any]], sign_in: dict[str, str] | None
+) -> tuple[list[str], list[str]]:
+    from app.api.mcp_policy import uses_personal_login
+
+    usable: list[str] = []
+    owner_only: list[str] = []
+    for source_id in candidates:
+        source = sources.get(source_id)
+        if (
+            source is not None
+            and sign_in is not None
+            and uses_personal_login(source)
+            and sign_in.get(source_id) == "owner_only"
+        ):
+            owner_only.append(_source_label(source, source_id))
+        else:
+            usable.append(source_id)
+    return usable, owner_only
+
+
+def _connection_tools(
+    owner_id: str, agent_id: str
+) -> tuple[dict[str, list[dict[str, Any]]], set[str], dict[str, list[str]], bool]:
+    from app.api.mcp_passthrough import _may_call, _visible_passthrough_tools
+    from app.api.mcp_policy import CallerAuthority
+    from app.auth.access import tool_grant_group_ids
+
+    tools_by_source: dict[str, list[dict[str, Any]]] = {}
+    mutating_sources: set[str] = set()
+    mutating_tools: dict[str, list[str]] = {}
+    tools_known = True
+    try:
+        caller = CallerAuthority(user_id=owner_id or None, is_admin=False, agent_id=agent_id, restricted=True)
+        owner_groups = list(tool_grant_group_ids(owner_id)) if owner_id else []
+        for tool in _visible_passthrough_tools(caller):
+            tools_by_source.setdefault(str(tool["source_id"]), []).append(tool)
+            if tool.get("mutating") and _may_call(tool, caller, owner_groups):
+                mutating_sources.add(str(tool["source_id"]))
+                mutating_tools.setdefault(str(tool["source_id"]), []).append(
+                    str(tool.get("original_name") or tool.get("exposed_name") or "")
+                )
+    except Exception:
+        tools_known = False
+        logger.warning("share preview: connection tools read failed", exc_info=True)
+    return tools_by_source, mutating_sources, mutating_tools, tools_known
+
+
+def own_settings_connections(agent: dict[str, Any]) -> list[dict[str, Any]]:
+    from app.api.mcp_policy import agent_sign_in_modes
+    from src.repositories import agents_repo
+    from src.request_memo import isolated_request_memo
+
+    agent_id = str(agent["id"])
+    mode = str(agent.get("connections_mode") or "selected")
+    visible: set[str] = set()
+    scoped: list[str] = []
+    if mode == "all":
+        with isolated_request_memo():
+            tools, _, _, _ = _connection_tools(str(agent.get("owner_user_id") or ""), agent_id)
+        visible = set(tools)
+    else:
+        scoped = [
+            str(row["item_id"]) for row in agents_repo().get_scope(agent_id) if row.get("item_type") == "connection"
+        ]
+    candidates = _connection_candidates(mode, scoped, visible, attached=True)
+    if not candidates:
+        return []
+    lk = _Lookups()
+    lk.load({"connection"})
+    modes = agent_sign_in_modes(agent_id) or {}
+    usable, _ = _split_owner_only(candidates, lk.sources, modes)
+    return [
+        {"id": sid, "name": _describe("connection", sid, lk)[0], "mode": modes.get(sid) or "caller"} for sid in usable
+    ]
+
+
 def build_share_preview(
     agent: dict[str, Any],
     group_id: str,
@@ -513,9 +600,8 @@ def build_share_preview(
     attached_connections: bool = False,
 ) -> dict[str, Any]:
     """The preview for ``agent`` (a live ``agents`` row) and one audience."""
-    from app.api.mcp_passthrough import _may_call, _visible_passthrough_tools
-    from app.api.mcp_policy import CallerAuthority, agent_sign_in_modes, uses_personal_login
-    from app.auth.access import everyone_tool_group_id, tool_grant_group_ids
+    from app.api.mcp_policy import agent_sign_in_modes, uses_personal_login
+    from app.auth.access import everyone_tool_group_id
     from connectors.internal.access import is_internal_table
     from src.agent_scope_intersection import identity_ids_for_type, resolve_agent_authority
     from src.grant_scopes import EVERYONE_TARGET_ID
@@ -588,30 +674,16 @@ def build_share_preview(
     resolved["table"] = [t for t in resolved["table"] if t not in in_packages and not is_internal_table(t)]
 
     # Connections: the tools the owner may use through this agent, per source.
-    tools_by_source: dict[str, list[dict[str, Any]]] = {}
-    mutating_sources: set[str] = set()
-    mutating_tools: dict[str, list[str]] = {}
-    tools_known = True
-    try:
-        caller = CallerAuthority(user_id=owner_id or None, is_admin=False, agent_id=agent_id, restricted=True)
-        owner_groups = list(tool_grant_group_ids(owner_id)) if owner_id else []
-        for tool in _visible_passthrough_tools(caller):
-            tools_by_source.setdefault(str(tool["source_id"]), []).append(tool)
-            if tool.get("mutating") and _may_call(tool, caller, owner_groups):
-                mutating_sources.add(str(tool["source_id"]))
-                mutating_tools.setdefault(str(tool["source_id"]), []).append(
-                    str(tool.get("original_name") or tool.get("exposed_name") or "")
-                )
-    except Exception:
-        tools_known = False
-        logger.warning("share preview: connection tools read failed", exc_info=True)
+    tools_by_source, mutating_sources, mutating_tools, tools_known = _connection_tools(owner_id, agent_id)
+    if not tools_known:
         unresolved.add("connections")
-    if modes["connections"] == "all":
-        candidates = sorted(tools_by_source)
-    elif tools_known and not attached_connections:
-        candidates = sorted(c for c in set(scope_ids["connection"]) if c in tools_by_source)
-    else:
-        candidates = sorted(scope_ids["connection"])
+    candidates = _connection_candidates(
+        modes["connections"],
+        scope_ids["connection"],
+        set(tools_by_source),
+        attached=attached_connections,
+        tools_known=tools_known,
+    )
 
     sign_in = agent_sign_in_modes(agent_id)  # None when the read failed
 
@@ -619,13 +691,7 @@ def build_share_preview(
         source = lk.sources.get(source_id)
         return source is not None and uses_personal_login(source)
 
-    owner_only: list[str] = []
-    resolved["connection"] = []
-    for source_id in candidates:
-        if sign_in is not None and _personal(source_id) and sign_in.get(source_id) == "owner_only":
-            owner_only.append(_source_label(lk.sources.get(source_id) or {}, source_id))
-        else:
-            resolved["connection"].append(source_id)
+    resolved["connection"], owner_only = _split_owner_only(candidates, lk.sources, sign_in)
 
     # Which of these does the group already hold?
     audiences: dict[str, dict[str, set[str]]] = {}

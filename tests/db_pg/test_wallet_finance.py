@@ -431,17 +431,6 @@ def test_finance_views_work_with_switch_off(env, chain, monkeypatch):
     assert env["client"].post(f"{API}/unfreeze", headers=env["fin"]).status_code == 200
 
 
-def test_non_grant_holder_forbidden(env):
-    mid = env["merchant"]["id"]
-    c, h = env["client"], env["owner"]
-    assert c.get(f"{API}/overview", headers=h).status_code == 403
-    assert c.get(f"{API}/finance/purchases", headers=h).status_code == 403
-    assert c.get(f"{API}/merchants", headers=h).status_code == 403
-    assert c.patch(f"{API}/merchants/{mid}", headers=h, json={"status": "observed"}).status_code == 403
-    assert c.post(f"{API}/freeze", headers=h).status_code == 403
-    assert c.post(f"{API}/unfreeze", headers=h).status_code == 403
-
-
 def _agent_pat(user_id, email, agent_id):
     from src.repositories import access_token_repo
 

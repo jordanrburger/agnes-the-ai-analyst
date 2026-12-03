@@ -1084,6 +1084,9 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: A migration on the base branch gains no parent
+        run: python3 scripts/verify_syncmap.py --base "$(git rev-parse HEAD^1)" --migration-parents
+
       - name: The change stays within the suite CPU budget
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -1624,3 +1627,19 @@ jobs:
         run: >-
           python3 scripts/rc/slack_message.py --payload "$RUNNER_TEMP/nightly-slack.json"
           --webhook-env CI_NIGHTLY_SLACK_WEBHOOK --timeout-s "$NIGHTLY_SLACK_TIMEOUT_S"
+
+  nightly-triage:
+    needs: [test, test-shard, test-pg, rich-extras]
+    if: ${{ always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Hand the red nightly to the post-merge safety net
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ vars.POSTMERGE_LIVE != 'true' }}
+        run: >-
+          gh workflow run postmerge.yml --repo "$GITHUB_REPOSITORY" --ref main
+          -f run_id="$GITHUB_RUN_ID" -f dry_run="$DRY_RUN"

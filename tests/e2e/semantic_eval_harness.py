@@ -384,9 +384,10 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "cant_answer_reports": {"enabled": False},
         "metric_governance": {"enabled": False},
         "how_to_talk": HOW_TO_TALK,
+        "mention_count": {"enabled": False},
         "answer_card": {"enabled": False},
         "artifacts": {"enabled": False},
-        "quick_choices": {"enabled": False},
+        "quick_choices": {"enabled": True},
         "agent_chat_setup": {"enabled": False},
         "chief_of_staff": {"enabled": False},
         # Referenced unconditionally by the "Documents" section (TEAG-21). The

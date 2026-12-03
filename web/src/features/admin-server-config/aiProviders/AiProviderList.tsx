@@ -68,6 +68,7 @@ function UsedBy({ uses }: { uses: ProviderUse[] }): ReactNode {
 }
 
 function areaOf(setting: string): string {
+  if (setting.startsWith('search.')) return 'integrations'
   if (setting.startsWith('chat.') && !isChatSetting(setting)) return 'chat'
   return 'ai'
 }
@@ -347,7 +348,7 @@ export function AiProviderList({
                   return {
                     about: `${row?.kind_label ?? p.kind}${formatsText(row?.formats ?? [])}. ${usesText(row?.uses ?? [])}`,
                     facts: [
-                      { label: 'Models', value: p.models.join(', ') },
+                      ...(p.models.length ? [{ label: 'Models', value: p.models.join(', ') }] : []),
                       { label: 'Used by', value: <UsedBy uses={row?.uses ?? []} /> },
                     ],
                     actions: canEdit ? (

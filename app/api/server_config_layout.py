@@ -444,7 +444,7 @@ FIELDS: dict[str, _Field] = {
         "unit": "tokens",
         "help": "Total AI usage allowed in one conversation, counted in tokens across "
         "its whole life. Long agent runs use many tokens, so keep this "
-        "generous.",
+        "generous. An agent's conversation is never refused by it.",
     },
     "chat.rate_messages_per_hour": {
         "label": "Messages per person per hour",
@@ -1478,6 +1478,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "minutes",
         "help": "Minutes between syncs, 15 to 1440. Once a day the sync also removes copies the source no longer lists.",
+    },
+    "instance_mirror.since": {
+        "label": "Copy sessions since",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty copies all history. An ISO date such as 2026-11-27 copies only sessions last active on or "
+        "after it, with their analysis and signals; Brain knowledge is always copied in full.",
     },
     "instance_mirror.entities": {
         "label": "Kinds to copy",
@@ -3742,32 +3750,14 @@ FIELDS: dict[str, _Field] = {
         "help": "While Home in one column is on, only members of these groups get it; everyone else keeps "
         "the classic Home. Empty means everyone.",
     },
-    "features.home_numbers_guided_add": {
-        "label": "Guided number adding on Home",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Keeps Your numbers on Home with nothing pinned, explains in plain words what a person "
-        "can do when there is nothing to pick, and lets them describe a number to track inside the "
-        "Add numbers dialog.",
-        "control": "toggle",
-    },
-    "features.home_usage_numbers": {
-        "label": "Usage numbers on Home",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Lets people pin counted usage figures to Home, such as questions asked and agent "
-        "runs finished, without building an artifact. Admins can also pin instance-wide ones.",
-        "control": "toggle",
-    },
     "features.home_semantic_metric_numbers": {
         "label": "Metrics on Home",
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Lets people pin the metrics defined in the semantic layer to Home as live numbers, "
-        "each computed with the person's own access. Needs Home and Artifacts on.",
+        "each computed with the person's own access. On by default; every view of a pinned metric runs "
+        "its SQL, so turn it off where those warehouse queries cost too much. Needs Home and Artifacts on.",
         "control": "toggle",
     },
     "features.new_look": {
@@ -3952,11 +3942,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How much one Brain Score run may spend by default. Between 0 and 1000.",
     },
     "brain_score.parallel_attempts": {
-        "label": "People asked at once",
+        "label": "Answers at once",
         "area": "knowledge",
         "group": "Brain Score",
         "tier": "advanced",
-        "help": "How many personas Brain Score asks at the same time. Between 1 and 4.",
+        "help": (
+            "How many Brain Score answers run at the same time, across questions and people. Between 1 and 25. "
+            "Each answer holds one sandbox, so keep it within the host's sandbox limit."
+        ),
     },
     "brain_score.attempt_timeout_s": {
         "label": "Time limit per question",
@@ -5569,15 +5562,6 @@ FIELDS: dict[str, _Field] = {
         "page. Off, they show the generated face.",
         "control": "toggle",
     },
-    "features.agent_first_prompts": {
-        "label": "First prompts for a new agent chat",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "An agent with no conversation yet shows its greeting and suggested first prompts instead of an "
-        "empty page. Off by default.",
-        "control": "toggle",
-    },
     "features.chat_views": {
         "label": "Interactive chat answers",
         "area": "chat",
@@ -5595,7 +5579,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A chat answer with one headline number declares the number, its period, what it is compared with "
         "and the filters used, so the chat can show it as a card. An instance with its own saved workspace prompt "
-        "keeps it. Off by default.",
+        "keeps it. On by default.",
         "control": "toggle",
     },
     "features.monitored_indicators": {
@@ -5624,7 +5608,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Agents",
         "tier": "advanced",
         "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
-        "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
+        "is shared at once with an Undo. Sharing with everyone still asks. On by default.",
         "control": "toggle",
     },
     "features.approval_levels": {
@@ -5658,20 +5642,10 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
-        "help": "A person lists, refuses and stops agent handoffs and sets their approval level from the CLI and "
-        "their Claude connector, not only in the web chat. Allowing a handoff stays in the web chat or with a full-surface personal token. "
-        "Agent runs still cannot do any of it for themselves. Off by default.",
-        "control": "toggle",
-    },
-    "features.quick_choices": {
-        "label": "Answer chat cards with the keyboard",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "A question or approval card in chat takes the keyboard while it is open: number keys choose, Enter "
-        "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
-        "changes the result, offers at most three described options, and keeps plans to five steps with a time "
-        "estimate. A saved workspace prompt is unaffected. Off by default.",
+        "help": "A person lists, declines and undoes agent settings changes and sees connection requests from the "
+        "CLI and their Claude connector, not only in the web chat, and sets their approval level there where "
+        "approval levels are on. Confirming a change stays in the web chat or with a full-surface personal token. "
+        "Agent runs still cannot do any of it for themselves. On by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {
@@ -6980,7 +6954,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
+        "help": "A built-in model reads document collections and artifacts when no model address or provider is set below, and always reads notes, session analysis and company memory search. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
             "bge-small": [
@@ -6993,7 +6967,7 @@ FIELDS: dict[str, _Field] = {
             ],
             "keboola-gpu": [
                 "Keboola GPU",
-                "A model service from Keboola. You add only its access key (agnes admin search-key set). Text of documents and artifacts is sent to it.",
+                "A model service run by Keboola. You add only its access key (agnes admin search-key set). Sent to it: text of documents and artifacts, search queries and the text found for them, and the Brain's open knowledge questions, source gaps and the memory items compared with them.",
             ],
         },
     },
@@ -7002,7 +6976,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "How much of a CPU the built-in model may use to embed stored texts in the background. A smaller number leaves more room for the app and takes longer. Not used with a model address below.",
+        "help": "How much of a CPU the built-in model may use to embed stored texts in the background. A smaller number leaves more room for the app and takes longer. Not used with a model address or provider below.",
         "unit": "percent",
         "control": "number",
     },
@@ -7011,16 +6985,24 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "The most of a CPU that each background embedding job may use while the app is idle (two jobs can run at once). It starts at the share above, rises while nothing waits for CPU and falls back to it as soon as something does. Set it equal to the share above to keep it fixed. Not used with a model address below.",
+        "help": "The most of a CPU that each background embedding job may use while the app is idle (two jobs can run at once). It starts at the share above, rises while nothing waits for CPU and falls back to it as soon as something does. Set it equal to the share above to keep it fixed. Not used with a model address or provider below.",
         "unit": "percent",
         "control": "number",
+    },
+    "search.embeddings.provider": {
+        "label": "Embedding model provider",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "An “Other compatible service” provider from the AI providers list, so a model server is entered once. Its address plus /embeddings is called with that provider's own key, never the search key; with no key saved, none is sent. Sent to it: text of documents and artifacts, search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search stay on the built-in model. Set the model below too. An address typed below wins over this.",
+        "control": "text",
     },
     "search.embeddings.url": {
         "label": "Embedding model address",
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the provider and model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections. Sent to it: text of documents and artifacts, search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",
@@ -7066,7 +7048,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "A re-ranking model that runs on the instance CPU, for instances without a model server. Used when the re-ranking address and model below are empty. A model server is faster and more accurate when there is one.",
+        "help": "A re-ranking model that runs on the instance CPU, for instances without a model server. Used when the re-ranking provider, address and model are empty. A model server is faster and more accurate when there is one.",
         "control": "radio",
         "option_labels": {
             "none": ["None", "No re-ranking: results are ranked by meaning and words only. The default."],
@@ -7076,12 +7058,20 @@ FIELDS: dict[str, _Field] = {
             ],
         },
     },
+    "search.reranker.provider": {
+        "label": "Re-ranking model provider",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "An “Other compatible service” provider from the AI providers list. Its address plus /rerank is called with that provider's own key, never the search key; with no key saved, none is sent. Sent to it: search queries and the text found for them. Set the re-ranking model below too. An address typed below wins over this.",
+        "control": "text",
+    },
     "search.reranker.url": {
         "label": "Re-ranking model address",
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of a rerank endpoint (vLLM or Jina shape). Its host must be on the deployment's allowlist for AI model hosts. Empty skips re-ranking.",
+        "help": "Address of a rerank endpoint (vLLM or Jina shape). Its host must be on the deployment's allowlist for AI model hosts. Sent to it: search queries and the text found for them. Empty, with no provider picked, skips re-ranking.",
     },
     "search.reranker.model": {
         "label": "Re-ranking model",
@@ -7300,13 +7290,14 @@ FIELDS: dict[str, _Field] = {
         "Needs service accounts for automations.",
     },
     "features.usage_visible_to_everyone": {
-        "label": "Everyone sees everyone's sessions",
+        "label": "Everyone sees everyone's usage",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Adds a table of everyone's sessions (agnes_sessions_everyone: when each started and ended, "
-        "activity counts, model and tokens) for everyone who can open the Agnes Usage tables, except sessions "
-        "marked private. Their own sessions table, tool use, per-turn tokens, LLM costs, the audit log, issue "
+        "help": "Adds two tables for everyone who can open the Agnes Usage tables, leaving out sessions marked "
+        "private: everyone's sessions (agnes_sessions_everyone: when each started and ended, activity counts, "
+        "model and tokens) and their tool, skill and sub-agent events (agnes_telemetry_everyone, without working "
+        "directories). Their own sessions and telemetry tables, per-turn tokens, LLM costs, the audit log, issue "
         "reports and conversations stay private.",
         "control": "toggle",
     },
@@ -7425,6 +7416,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Once a day at most, newly imported documents of collections shared with everyone are sent to the model. An empty ontology draft is filled, and a draft with types gets suggested ones to add or dismiss. Nothing is published, and the cost counts against the daily extraction spend cap.",
+        "control": "toggle",
+    },
+    "features.collections_mention_count": {
+        "label": "Count the documents that mention a term",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Collections search can answer how many documents a person can read mention a word or phrase, "
+        "with up to 50 of them and one passage each. It counts mentions, not what a document is about. Off by default.",
         "control": "toggle",
     },
     "features.collections_search_index": {
@@ -7828,7 +7828,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A message sent while the agent is still answering shows as Waiting until the agent takes it "
         "at the next safe point, and the agent answers all waiting messages in one reply, unrelated tasks in "
-        "separate parts. Web chat only, agents' conversations included. Off by default: each message gets its "
+        "separate parts. Web chat only, agents' conversations included. On by default; off: each message gets its "
         "own answer.",
         "control": "toggle",
     },

@@ -324,10 +324,18 @@ export function consequence(change: SettingsChange): string | undefined {
   switch (change.item.key) {
     case 'search.embeddings.builtin_model':
       return v === 'keboola-gpu'
-        ? "Saving replaces the embedding and re-ranking model settings with this server's Keboola GPU setup. Text of documents and artifacts, and the access key stored now (search/api_key), are then sent to that service."
+        ? "Saving replaces the embedding and re-ranking model settings with this server's Keboola GPU setup. Sent to that service: the access key stored now (search/api_key); text of documents and artifacts; search queries and the text found for them; and the Brain's open knowledge questions, source gaps and the memory items compared with them."
         : change.before === 'keboola-gpu'
           ? 'The embedding and re-ranking model settings that Keboola GPU filled in are emptied.'
           : undefined
+    case 'search.embeddings.provider':
+      return v
+        ? `Unless an address is typed, sent to ${String(v)}, with its own key and never the search key: text of documents and artifacts; search queries; and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them.`
+        : undefined
+    case 'search.reranker.provider':
+      return v
+        ? `Unless an address is typed, sent to ${String(v)}, with its own key and never the search key: search queries and the text found for them.`
+        : undefined
     case 'ai.provider':
       return v === 'vertex'
         ? 'AI calls go through your Google Cloud project instead of an AI key. They need the Vertex project under Advanced settings; without it, summaries, analysis and checks stop working.'

@@ -144,7 +144,7 @@ class TileCandidateList(BaseModel):
     candidates: list[TileCandidate]
     usage: list[UsageCandidate] = Field(
         default_factory=list,
-        description="Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.",
+        description="Counted usage numbers the caller may pin; empty while Home is off.",
     )
     metrics: list[MetricCandidate] = Field(
         default_factory=list,

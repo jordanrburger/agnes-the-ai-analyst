@@ -66,6 +66,13 @@ export interface ShareState {
   share_generation?: number | null
 }
 
+export interface LinkVersion {
+  showing: number
+  current: number
+  currentIsNewest: boolean
+  url: string | null
+}
+
 export interface OpenRequest {
   resourceType: string
   resourceId: string
@@ -77,6 +84,7 @@ export interface OpenRequest {
   usable?: boolean
   linkUrl?: string | null
   linkTitle?: string | null
+  linkVersion?: LinkVersion | null
   publicLinks?: boolean
   instanceName?: string | null
   linkPassword?: boolean

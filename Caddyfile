@@ -197,6 +197,24 @@
 	@metrics path /metrics
 	respond @metrics 404
 
+	@spa_asset {
+		method GET HEAD
+		path_regexp ^/static/spa/assets/[A-Za-z0-9._-]+-[A-Za-z0-9_-]{8}\.(css|js|ttf|woff2?|wasm|png|jpe?g|webp|gif|avif|svg|ico)$
+		file {
+			root /caddy-static/spa-static
+			try_files {path}
+		}
+	}
+	handle @spa_asset {
+		root * /caddy-static/spa-static
+		header {
+			Cache-Control "public, max-age=31536000, immutable"
+			match status 200 206 304
+		}
+		encode zstd gzip
+		file_server
+	}
+
 	@gateway path /api/chat/* /api/notifications/ws /api/slack/* /api/teams/messages /api/v1/chat-channel-threads/*/messages /api/v1/agents/*/sessions /api/v1/sessions/* /api/v1/agents/*/responses /api/v1/agents/*/conversation /api/artifacts/*/action-runs/*/approval /api/artifacts/*/presence /api/me/artifact-live-cursors /api/broker/anthropic /api/broker/anthropic/* /api/admin/semantic-auto-draft-sweep /admin/chat /admin/chat/* /api/mcp/sse /api/mcp/messages/*
 	reverse_proxy @gateway {$AGNES_GATEWAY_UPSTREAM:app:8000} {
 		header_up X-Forwarded-Proto https

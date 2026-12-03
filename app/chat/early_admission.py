@@ -45,18 +45,29 @@ logger = logging.getLogger(__name__)
 
 
 class AdmissionTiming:
-    def __init__(self, chat_id: str, client_msg_id: str | None = None, started_ns: int | None = None) -> None:
+    def __init__(
+        self,
+        chat_id: str,
+        client_msg_id: str | None = None,
+        started_ns: int | None = None,
+        *,
+        surface: Surface = Surface.WEB,
+    ) -> None:
         self.chat_id = chat_id
+        self.surface = surface
         self.client_msg_id = client_msg_id
         self.started_ns = started_ns if started_ns is not None else time.monotonic_ns()
         self.points: list[tuple[str, int]] = []
+        self.points_dropped = 0
         self.lock = threading.Lock()
 
     def mark(self, stage: str) -> None:
         point = (stage, time.monotonic_ns())
         with self.lock:
-            if len(self.points) < 48:
+            if len(self.points) < 96:
                 self.points.append(point)
+            else:
+                self.points_dropped += 1
 
     def emit(self, kind: str) -> None:
         ended_ns = time.monotonic_ns()
@@ -66,17 +77,20 @@ class AdmissionTiming:
             return
         with self.lock:
             points = list(self.points)
+            points_dropped = self.points_dropped
         logger.info(
             "chat_timing_v1 %s",
             json.dumps(
                 {
                     "kind": kind,
                     "chat_id": self.chat_id,
+                    "surface": self.surface.value,
                     "client_msg_key": hashlib.sha256(self.client_msg_id.encode()).hexdigest()[:16]
                     if self.client_msg_id
                     else None,
                     "origin_ns": self.started_ns,
                     "elapsed_ms": round((ended_ns - self.started_ns) / 1_000_000, 3),
+                    "points_dropped": points_dropped,
                     "points_ms": [(stage, round((at - self.started_ns) / 1_000_000, 3)) for stage, at in points],
                 },
                 separators=(",", ":"),
@@ -128,9 +142,9 @@ def observe_workspace_startup(
 ) -> Callable[[Any, ChatSession], Awaitable[LiveSession]]:
     @functools.wraps(function)
     async def wrapped(self: Any, session: ChatSession) -> LiveSession:
-        if not enabled() or session.surface != Surface.WEB:
+        if not enabled() or session.surface not in (Surface.WEB, Surface.API):
             return await function(self, session)
-        trace = AdmissionTiming(session.id)
+        trace = AdmissionTiming(session.id, surface=session.surface)
         token = _startup_timing.set(trace)
         try:
             return await function(self, session)

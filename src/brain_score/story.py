@@ -8,7 +8,7 @@ from typing import Any
 from src.brain_score.service import BrainScoreRefusal, _checked_text, _set_or_404, _writable_set
 from src.repositories import brain_score_repo
 
-STRETCH = ("analyse", "capture", "propose", "judge", "store", "page")
+STRETCH = ("analyse", "capture", "propose", "judge", "store")
 DEFAULT_STRETCH = "store"
 ROLES = ("user", "assistant")
 PROPOSAL_KINDS = ("none", "create", "update", "conflict")
@@ -160,6 +160,8 @@ def _step(raw: Any, path: str, personas: list[dict]) -> StoryStep:
         )
     brain = _object(item["brain"] if item["brain"] is not None else {}, f"{path}.brain", frozenset({"to"}))
     stretch = brain.get("to", DEFAULT_STRETCH)
+    if stretch == "page":
+        raise _refuse(f"{path}.brain.to", "Brain pages for a test run come in a later release; run up to store.")
     if stretch not in STRETCH:
         raise _refuse(f"{path}.brain.to", f"Run the Brain up to one of: {', '.join(STRETCH)}.")
     return StoryStep(kind="brain", stretch_to=stretch, checks=checks)

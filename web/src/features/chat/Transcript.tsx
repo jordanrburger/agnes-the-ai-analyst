@@ -26,7 +26,7 @@ import type { ChatNotice, ContinuedFrom, TranscriptItem, TranscriptState } from 
 import { askedBefore, questionBefore, replyAfter } from './answerHandoff'
 import type { DocumentPreview } from './documentPreview'
 import type { PinToHome } from './pinHome'
-import { NoticeRow } from './NoticeRow'
+import { NoticeRow, type PluginCheckActions } from './NoticeRow'
 import type { OpenDataApp } from './DataAppRows'
 import type { NotesContext } from './notesContext'
 import { END, placeRuns, postedRunId } from './runCards'
@@ -64,6 +64,7 @@ export interface TranscriptProps {
   onRetry: (clientMsgId: string) => void
   onDiscard: (clientMsgId: string) => void
   onContinue: (() => void) | null
+  pluginCheck?: PluginCheckActions | null
   onFeedback: SendFeedback
   onAskAgain: (() => void) | null
   onSetupEngine?: (() => void) | null
@@ -155,6 +156,7 @@ export const Transcript = ({
   onRetry,
   onDiscard,
   onContinue,
+  pluginCheck = null,
   onFeedback,
   onAskAgain,
   onSetupEngine = null,
@@ -351,6 +353,7 @@ export const Transcript = ({
           inline
           notice={item.notice}
           onContinue={index > lastUser ? onContinue : null}
+          pluginCheck={index > lastUser ? pluginCheck : null}
           onRetry={
             index <= lastUser
               ? null

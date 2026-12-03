@@ -796,6 +796,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/password": ("artifact password", "artifact_password"),
     "/api/artifacts/{artifact_id}/rotate-link": ("artifact rotate-link", "artifact_rotate_link"),
     "/api/artifacts/{artifact_id}/cover": ("artifact cover set", "artifact_set_cover"),
+    "/api/artifacts/{artifact_id}/brain": ("artifact brain add", "artifact_settings"),
     "/api/artifacts/{artifact_id}/restore": ("artifact restore", "artifact_restore"),
     "/api/artifacts/{artifact_id}/purge": ("artifact purge", "artifact_purge"),
     "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
@@ -905,6 +906,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/library/{kind}/{item_id}/membership": ("library add", "library_add"),
     "/api/chat/agents/{agent_ref}/conversation": ("chat conversation show", "agent_conversation_get"),
     "/api/chat/agents/{agent_ref}/conversations": ("chat conversations", "agent_conversations_list"),
+    "/api/chat/sessions/{chat_id}/continue-without-plugins": (
+        "chat sessions continue-without-plugins",
+        "chat_continue_without_plugins",
+    ),
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
     "/api/me/sessions/ratings": ("sessions ratings", "session_ratings"),
@@ -1824,6 +1829,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/artifact-data-approvals/{approval_id}/revoke": (
         "a decision an admin makes in a browser session (require_session_token + deny_non_human refuse every other "
         "credential), like allowing the data; the CLI and MCP only list approvals"
+    ),
+    "/api/admin/brain-artifacts/backfill": (
+        "an admin's batch over every Final artifact nobody decided on, run in steps of up to 100 with a dry run; "
+        "an operator step, not an agent's tool call; the CLI reaches it through `agnes admin brain-artifacts backfill`"
     ),
     "/api/admin/artifact-guests/end-sessions": (
         "an admin's emergency action that signs out every artifact guest at once; deliberately not an MCP tool so "

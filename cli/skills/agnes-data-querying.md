@@ -101,6 +101,16 @@ case-insensitive whole-word count. Use the returned counts, month groups
 and source files for the answer. Report the stated limit on completeness
 when the calculation is incomplete.
 
+For how many documents mention a word or phrase, or to list every one, call
+`collections_search` with `count_mentions` (CLI `--count-mentions`) set to the
+term and each form of it you want counted. It covers every collection you can
+read, of any size, and cites the documents; `collections_document_counts` stays
+the tool for titles, filename dates, distinct contents and word-occurrence
+totals in one collection. Say that the number counts documents that mention the
+term, not documents about it. When `mentions.status` is `incomplete` say why;
+when it is `unavailable`, count with `collections_document_counts` and state its
+limits.
+
 ### Exact answers from connected document tables
 
 For an exact answer from records in connected document tables, start with `collections_list`

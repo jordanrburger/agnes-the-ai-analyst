@@ -2220,10 +2220,11 @@ def _menu_tail(
         manage_url += "#pd-sheet"
     if copy_path is None:
         copy_path = "/p/" + quote(str(pub["share_id"]), safe="")
-        if number is not None and not head:
-            copy_path += f"/v/{int(number)}"
+        query = {"latest": "1"} if page is None else {}
         if space_parent is not None:
-            copy_path += "?" + urlencode(pages.space_context_query(space_parent))
+            query.update(pages.space_context_query(space_parent))
+        if query:
+            copy_path += "?" + urlencode(query)
     from app.switches import switch_value
 
     open_comments = (
@@ -2258,7 +2259,10 @@ def _menu_tail(
         space_home=space_home,
         copy_path=copy_path,
         share_url=(
-            _share_url(pub) if page is None and copy_path == "/p/" + quote(str(pub["share_id"]), safe="") else None
+            _share_url(pub)
+            if page is None
+            and copy_path in {"/p/" + quote(str(pub["share_id"]), safe="") + tail for tail in ("", "?latest=1")}
+            else None
         ),
         open_comments=open_comments,
         xlsx=page is None and _serves_sheet(ctx, number if number is not None else pub.get("head_version")),
@@ -2331,7 +2335,9 @@ def _direct_open_offered_for(artifact: dict, live: Any = None) -> bool:
 
         live = live_data_service()
     try:
-        return not _runs_with_own_sign_in(live.manifest(artifact))
+        from src.artifacts import certified_input_live
+
+        return certified_input_live.direct_eligible(live, artifact, live.manifest(artifact))
     except Exception:
         log.warning("artifacts: could not tell whether %s opens directly", artifact.get("id"), exc_info=True)
         return False
@@ -3136,7 +3142,7 @@ def _guest_reader(
     page_title: str | None = None
     shown = number or int(head)
     markdown_url = f"/p/{share}/export/markdown?v={shown}"
-    copy_path = f"/p/{share}"
+    copy_path = f"/p/{share}?latest=1"
     if page_id:
         _page, row = _reader_page(ctx, page_id, page_version)
         page_title = str(row["title"])
@@ -3147,7 +3153,6 @@ def _guest_reader(
         copy_path = _page_path(ctx, page_id)
     elif number:
         frame_query["v"] = str(number)
-        copy_path = f"/p/{share}/v/{number}"
     else:
         frame_query["v"] = str(shown)
         frame_query["latest"] = "1"
@@ -3418,7 +3423,7 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         _linked(stream, ctx.artifact, row.get("source_type", "markdown")), ctx, int(row["number"]), ref.canonical_id
     )
     parent = resolve_space_context(request, ctx)
-    path = _context_path(_page_path(ctx, page_id, number), parent)
+    path = _context_path(_page_path(ctx, page_id), parent)
     from src.artifacts import page_tree
     from src.repositories import artifact_pages_repo, artifact_spaces_repo
 

@@ -3,7 +3,6 @@ import { pluralWord } from '../../patterns/pluralize'
 
 export const MEMORY_OFF_LABEL = 'Memory off'
 export const MEMORY_OFF_HINT = "This chat won't use your saved notes or suggest new ones."
-export const MEMORY_ON_TITLE = 'Start this chat without memory'
 export const MEMORY_OFF_TITLE = "This chat won't use memory — click to use it"
 
 export const memoryHint = (off: boolean, notes: number) => {

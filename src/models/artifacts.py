@@ -205,6 +205,10 @@ class Artifact(Base):
     import_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     import_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     import_progress: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    brain_state: Mapped[str | None] = mapped_column(String, nullable=True)
+    brain_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    brain_changed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    brain_domain_id: Mapped[str | None] = mapped_column(String, nullable=True)
     home_page_id: Mapped[str] = mapped_column(Text, Computed("'ap_' || md5('home:' || id)", persisted=True))
     link_words: Mapped[str | None] = mapped_column(
         String, ForeignKey("artifact_link_words.words", name="fk_artifacts_link_words"), nullable=True
@@ -229,6 +233,8 @@ class Artifact(Base):
         ),
         CheckConstraint("origin ~ '^[a-z][a-z0-9_]{0,31}$'", name="ck_artifacts_origin"),
         Index("ix_artifacts_import_state", "import_state", postgresql_where=text("import_state IS NOT NULL")),
+        CheckConstraint("brain_state IN ('added', 'declined')", name="ck_artifacts_brain_state"),
+        Index("ix_artifacts_brain_added", "brain_state", postgresql_where=text("brain_state = 'added'")),
         CheckConstraint(
             "import_state IS NULL OR import_state IN ('importing', 'failed')", name="ck_artifacts_import_state"
         ),

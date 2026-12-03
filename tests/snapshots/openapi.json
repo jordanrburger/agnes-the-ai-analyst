@@ -8966,6 +8966,41 @@
         "title": "AgentPauseState",
         "type": "object"
       },
+      "AgentPausedDetail": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "agent_owner_deactivated",
+              "agent_deleted"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "title": "AgentPausedDetail",
+        "type": "object"
+      },
+      "AgentPausedError": {
+        "description": "The conversation's agent cannot answer: ``agent_owner_deactivated`` means it is paused because its owner's account is deactivated (an admin can reactivate the owner or move the agent to a new owner), ``agent_deleted`` that it was deleted.",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/AgentPausedDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "AgentPausedError",
+        "type": "object"
+      },
       "AgentPostBody": {
         "properties": {
           "final": {
@@ -12782,7 +12817,8 @@
               "cascade",
               "fallback",
               "chat",
-              "chat_model"
+              "chat_model",
+              "search"
             ],
             "title": "Kind",
             "type": "string"
@@ -16753,6 +16789,83 @@
       },
       "ArtifactCreated": {
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only after a PATCH that carried brain or moved status: what happened to the Brain."
+          },
+          "brain_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Changed At"
+          },
+          "brain_domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Domain Id"
+          },
+          "brain_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain Artifact state: added, declined, or null when never decided.",
+            "title": "Brain State"
+          },
+          "can_add_to_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
+            "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -19240,6 +19353,107 @@
       "ArtifactDetail": {
         "description": "``GET /api/artifacts/{id}`` \u2014 the artifact plus its head version's summary and cover.",
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only after a PATCH that carried brain or moved status: what happened to the Brain."
+          },
+          "brain_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether this instance can add Final artifacts to the Brain.",
+            "title": "Brain Available"
+          },
+          "brain_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Changed At"
+          },
+          "brain_domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Domain Id"
+          },
+          "brain_domain_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the Memory Domain a Brain Artifact was routed to; null means Company.",
+            "title": "Brain Domain Label"
+          },
+          "brain_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain Artifact state: added, declined, or null when never decided.",
+            "title": "Brain State"
+          },
+          "can_add_to_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
+            "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -22875,6 +23089,107 @@
             ],
             "description": "With a search term and semantic search on: the section of the current document that matched best."
           },
+          "brain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only after a PATCH that carried brain or moved status: what happened to the Brain."
+          },
+          "brain_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether this instance can add Final artifacts to the Brain.",
+            "title": "Brain Available"
+          },
+          "brain_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Changed At"
+          },
+          "brain_domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Domain Id"
+          },
+          "brain_domain_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the Memory Domain a Brain Artifact was routed to; null means Company.",
+            "title": "Brain Domain Label"
+          },
+          "brain_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain Artifact state: added, declined, or null when never decided.",
+            "title": "Brain State"
+          },
+          "can_add_to_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
+            "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "capabilities": {
             "anyOf": [
               {
@@ -25055,6 +25370,83 @@
       "ArtifactOut": {
         "description": "One artifact as the service hands it out (``_decorated``): the stored\nrow without its password hash, plus ``password_active`` /\n``has_password`` and the reader URLs.",
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only after a PATCH that carried brain or moved status: what happened to the Brain."
+          },
+          "brain_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Changed At"
+          },
+          "brain_domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Domain Id"
+          },
+          "brain_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain Artifact state: added, declined, or null when never decided.",
+            "title": "Brain State"
+          },
+          "can_add_to_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
+            "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -31419,6 +31811,11 @@
             "title": "Apps",
             "type": "boolean"
           },
+          "brain_available": {
+            "default": false,
+            "title": "Brain Available",
+            "type": "boolean"
+          },
           "confluence_import_enabled": {
             "default": false,
             "title": "Confluence Import Enabled",
@@ -33171,6 +33568,74 @@
         "title": "BackfillEstimateOut",
         "type": "object"
       },
+      "BackfillRequest": {
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "BackfillRequest",
+        "type": "object"
+      },
+      "BackfillResponse": {
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/BackfilledArtifact"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/FailedArtifact"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "remaining": {
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "skipped_decided": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedArtifact"
+            },
+            "title": "Skipped Decided",
+            "type": "array"
+          },
+          "skipped_no_description": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedArtifact"
+            },
+            "title": "Skipped No Description",
+            "type": "array"
+          },
+          "skipped_no_description_total": {
+            "title": "Skipped No Description Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "skipped_no_description",
+          "skipped_no_description_total",
+          "skipped_decided",
+          "failed",
+          "remaining"
+        ],
+        "title": "BackfillResponse",
+        "type": "object"
+      },
       "BackfillResult": {
         "properties": {
           "job_id": {
@@ -33219,6 +33684,41 @@
           "to"
         ],
         "title": "BackfillWindow",
+        "type": "object"
+      },
+      "BackfilledArtifact": {
+        "properties": {
+          "domain_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Label"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "BackfilledArtifact",
         "type": "object"
       },
       "Backlink": {
@@ -35541,6 +36041,84 @@
         "title": "BrainLearnedWeekOut",
         "type": "object"
       },
+      "BrainOut": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Id"
+          },
+          "domain_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Label"
+          },
+          "listed_on_brain_page": {
+            "default": false,
+            "title": "Listed On Brain Page",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "added",
+              "declined",
+              "removed",
+              "owner_only",
+              "unchanged"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "result",
+          "message"
+        ],
+        "title": "BrainOut",
+        "type": "object"
+      },
       "BrainPageEntryOut": {
         "properties": {
           "id": {
@@ -35872,6 +36450,17 @@
               }
             ],
             "title": "Error"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
           },
           "expectation_version": {
             "anyOf": [
@@ -36435,6 +37024,11 @@
         "properties": {
           "done": {
             "title": "Done",
+            "type": "integer"
+          },
+          "ended": {
+            "default": 0,
+            "title": "Ended",
             "type": "integer"
           },
           "planned": {
@@ -37211,6 +37805,16 @@
           },
           "run": {
             "$ref": "#/components/schemas/BrainScoreRunOut"
+          },
+          "story": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreStoryResultOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -37475,6 +38079,16 @@
           "questions": {
             "title": "Questions",
             "type": "integer"
+          },
+          "story": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreStoryPlanOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -37917,6 +38531,66 @@
         "title": "BrainScoreStoryPersonaOut",
         "type": "object"
       },
+      "BrainScoreStoryPlanOut": {
+        "properties": {
+          "chats": {
+            "title": "Chats",
+            "type": "integer"
+          },
+          "estimate_usd": {
+            "title": "Estimate Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "chats",
+          "estimate_usd"
+        ],
+        "title": "BrainScoreStoryPlanOut",
+        "type": "object"
+      },
+      "BrainScoreStoryResultOut": {
+        "properties": {
+          "checks_ok": {
+            "title": "Checks Ok",
+            "type": "integer"
+          },
+          "checks_total": {
+            "title": "Checks Total",
+            "type": "integer"
+          },
+          "first_failed_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Failed Step"
+          },
+          "not_checked": {
+            "title": "Not Checked",
+            "type": "integer"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreStoryStepResultOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "checks_ok",
+          "checks_total",
+          "not_checked",
+          "steps"
+        ],
+        "title": "BrainScoreStoryResultOut",
+        "type": "object"
+      },
       "BrainScoreStoryStepOut": {
         "properties": {
           "checks": {
@@ -37984,6 +38658,43 @@
           "kind"
         ],
         "title": "BrainScoreStoryStepOut",
+        "type": "object"
+      },
+      "BrainScoreStoryStepResultOut": {
+        "properties": {
+          "checks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "chat",
+              "brain"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "outcome": {
+            "additionalProperties": true,
+            "title": "Outcome",
+            "type": "object"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position",
+          "kind",
+          "outcome",
+          "checks"
+        ],
+        "title": "BrainScoreStoryStepResultOut",
         "type": "object"
       },
       "BrainScoreSummaryOut": {
@@ -38254,6 +38965,31 @@
           "when"
         ],
         "title": "BrainSourceOut",
+        "type": "object"
+      },
+      "BrainUpdate": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "boolean"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "required": [
+          "added"
+        ],
+        "title": "BrainUpdate",
         "type": "object"
       },
       "BrainUseKindRow": {
@@ -45451,10 +46187,6 @@
             "title": "Question Offers",
             "type": "boolean"
           },
-          "quick_choices": {
-            "title": "Quick Choices",
-            "type": "boolean"
-          },
           "stream_block_sealing": {
             "title": "Stream Block Sealing",
             "type": "boolean"
@@ -45480,7 +46212,6 @@
           "voice",
           "stream_block_sealing",
           "merge_follow_ups",
-          "quick_choices",
           "message_max_chars"
         ],
         "title": "ChatPageData",
@@ -79921,6 +80652,40 @@
         "title": "FactsResetNoClaimsRequest",
         "type": "object"
       },
+      "FailedArtifact": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "error",
+          "message"
+        ],
+        "title": "FailedArtifact",
+        "type": "object"
+      },
       "FailureTypeRow": {
         "properties": {
           "failure_type": {
@@ -90184,10 +90949,6 @@
             "title": "Focus",
             "type": "boolean"
           },
-          "guided_add": {
-            "title": "Guided Add",
-            "type": "boolean"
-          },
           "monitored_indicators": {
             "default": false,
             "title": "Monitored Indicators",
@@ -90196,8 +90957,7 @@
         },
         "required": [
           "artifacts",
-          "agents",
-          "guided_add"
+          "agents"
         ],
         "title": "HomePageData",
         "type": "object"
@@ -115363,6 +116123,14 @@
             "title": "Facets Prompt Version",
             "type": "integer"
           },
+          "filters": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Filters",
+            "type": "array"
+          },
           "instance_id": {
             "title": "Instance Id",
             "type": "string"
@@ -115618,6 +116386,28 @@
           "sample": {
             "title": "Sample",
             "type": "integer"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "since_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since Error"
           },
           "source_url": {
             "anyOf": [
@@ -120734,6 +121524,13 @@
           "edge_types": {
             "additionalProperties": true,
             "title": "Edge Types",
+            "type": "object"
+          },
+          "example_links": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Example Links",
             "type": "object"
           },
           "id": {
@@ -145309,6 +146106,18 @@
         "additionalProperties": false,
         "description": "The rubric an admin saves. The read-only fields of the rubric as read are accepted and ignored.",
         "properties": {
+          "coordinators_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the coordinators take on purpose, beyond reports nobody else takes; triage reads it.",
+            "title": "Coordinators Description"
+          },
           "coordinators_group_id": {
             "anyOf": [
               {
@@ -145341,6 +146150,17 @@
       "RubricView": {
         "description": "The instance's rubric and its default responder.",
         "properties": {
+          "coordinators_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coordinators Description"
+          },
           "coordinators_group_id": {
             "anyOf": [
               {
@@ -145413,6 +146233,7 @@
         "required": [
           "responders",
           "coordinators_group_id",
+          "coordinators_description",
           "default_group_id",
           "enabled",
           "enabled_at",
@@ -159836,14 +160657,52 @@
       },
       "SessionRuntimeUnavailableDetail": {
         "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
           "error": {
             "enum": [
               "session_runtime_unavailable",
               "session_plugins_changed",
-              "session_awaiting_import"
+              "session_plugins_unverifiable",
+              "session_awaiting_import",
+              "agent_deleted"
             ],
             "title": "Error",
             "type": "string"
+          },
+          "fixed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed By"
           },
           "message": {
             "title": "Message",
@@ -159858,7 +160717,7 @@
         "type": "object"
       },
       "SessionRuntimeUnavailableError": {
-        "description": "The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet.",
+        "description": "The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_plugins_unverifiable`` that they cannot be checked now (``cause`` says why, ``fixed_by`` who can fix it, ``actions`` lists what the user can do: ``retry``, and ``continue_without_plugins`` unless the agent is paused), ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet. ``agent_deleted`` means the conversation's agent was deleted; the conversation stays readable.",
         "properties": {
           "detail": {
             "$ref": "#/components/schemas/SessionRuntimeUnavailableDetail"
@@ -161181,6 +162040,30 @@
       },
       "SettingsUpdate": {
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With status final: whether the artifact also goes into the Brain. Only the owner or an admin can add it.",
+            "title": "Brain"
+          },
+          "brain_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What search shows about a Brain Artifact; replaces the head version's summary.",
+            "title": "Brain Description"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -165586,6 +166469,30 @@
           "skills"
         ],
         "title": "SkillsResponse",
+        "type": "object"
+      },
+      "SkippedArtifact": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SkippedArtifact",
         "type": "object"
       },
       "SkippedEventOut": {
@@ -176594,7 +177501,7 @@
             "type": "array"
           },
           "usage": {
-            "description": "Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.",
+            "description": "Counted usage numbers the caller may pin; empty while Home is off.",
             "items": {
               "$ref": "#/components/schemas/UsageCandidate"
             },
@@ -190566,6 +191473,20 @@
         "title": "WhatsNewVersionModel",
         "type": "object"
       },
+      "WithoutPluginsSet": {
+        "description": "The conversation continues without plugins until its plugin check can run again.",
+        "properties": {
+          "without_plugins": {
+            "title": "Without Plugins",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "without_plugins"
+        ],
+        "title": "WithoutPluginsSet",
+        "type": "object"
+      },
       "WorkerLoad": {
         "properties": {
           "background_thread_cpu_ms": {
@@ -198160,7 +199081,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.8"
+    "version": "2026.49.9"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -201965,7 +202886,7 @@
     },
     "/api/admin/ai/providers/{name}/key": {
       "delete": {
-        "description": "Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the\nllm_model_routing switch is on.",
+        "description": "Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the\nllm_model_routing switch is on, or for a provider chat's gateway or search uses.",
         "operationId": "remove_provider_key_api_admin_ai_providers__name__key_delete",
         "parameters": [
           {
@@ -202021,7 +202942,7 @@
         ]
       },
       "get": {
-        "description": "Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the\nllm_model_routing switch is on.",
+        "description": "Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the\nllm_model_routing switch is on, or for a provider chat's gateway or search uses.",
         "operationId": "provider_key_status_api_admin_ai_providers__name__key_get",
         "parameters": [
           {
@@ -202084,7 +203005,7 @@
         ]
       },
       "put": {
-        "description": "Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next\ncall; no other provider ever does, and the provider never uses the instance's own AI key. Only while the\nllm_model_routing switch is on.",
+        "description": "Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next\ncall; no other provider ever does, and the provider never uses the instance's own AI key. Only while the\nllm_model_routing switch is on, or for a provider chat's gateway or search uses.",
         "operationId": "set_provider_key_api_admin_ai_providers__name__key_put",
         "parameters": [
           {
@@ -204827,6 +205748,72 @@
           }
         },
         "summary": "Test Connection",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/brain-artifacts/backfill": {
+      "post": {
+        "description": "Add up to `limit` Final artifacts that have a summary and no Brain decision to the Brain, oldest first; with `dry_run` nothing is written. An artifact whose Brain decision changed after it was selected is listed under `skipped_decided`. Artifacts without a summary are listed as skipped (the first 50, with the full count), artifacts that could not be added are listed as failed, and `remaining` counts those with a summary still waiting.",
+        "operationId": "backfill_brain_artifacts_api_admin_brain_artifacts_backfill_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackfillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackfillResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backfill Brain Artifacts",
         "tags": [
           "admin"
         ]
@@ -220400,7 +221387,7 @@
         ]
       },
       "put": {
-        "description": "Partial update. Audit row carries before/after for the changed fields.\n\n**Changing ``url`` on an http/sse source discards every stored credential\nfor it** \u2014 the shared vault secret, all per-user secrets, and (when the\nsource is OAuth) its client registration, user tokens and in-flight flows.\nThis is irreversible and happens without a separate confirmation, because\na credential must never be forwarded to a host that did not issue it, and\na path-only edit can still be a different protected resource. Users\nre-connect afterwards. The audit row records ``credentials_purged`` so the\neffect is traceable after the fact.\n\nFlipping a ``stdio`` source to http/sse purges too: it makes an already\nstored ``url`` live for the first time. Editing ``url`` on a row that stays\n``stdio`` does not \u2014 there the secret goes into the subprocess environment\nand the url is never read.",
+        "description": "Partial update. Audit row carries before/after for the changed fields.\n\n**Changing ``url`` on an http/sse source discards every stored credential\nfor it** \u2014 the shared vault secret, all per-user secrets, and (when the\nsource is OAuth) its client registration, user tokens and in-flight flows.\nThis is irreversible and happens without a separate confirmation, because\na credential must never be forwarded to a host that did not issue it, and\na path-only edit can still be a different protected resource. Users\nre-connect afterwards. The audit row records ``credentials_purged`` so the\neffect is traceable after the fact.\n\nFlipping a ``stdio`` source to http/sse purges too: it makes an already\nstored ``url`` live for the first time. Editing ``url`` on a row that stays\n``stdio`` does not \u2014 there the secret goes into the subprocess environment\nand the url is never read.\n\nSwitching ``auth_method`` to ``oauth`` discards every agent's own\ncredential for the source. An OAuth source is always called with a\nperson's own sign-in, so an agent then uses its owner's. The audit row\nlists ``agent_credentials`` in ``purged_kinds`` when any were removed.",
         "operationId": "update_mcp_source_api_admin_mcp_sources__source_id__put",
         "parameters": [
           {
@@ -253023,7 +254010,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title, section_id, revision,\nsection_sha256, address_unavailable}``, ``page_id`` null for the home\ndocument; the section address (``section_id`` at ``revision``, read through\nthe Page section routes with page ``home`` for the home document) is set only\nwhen the caller may read the retained source and the index matches the\ncurrent revision, else ``address_unavailable`` names the reason; for the\nfirst five results the re-ranking model picks the best section among up to\neight matching passages;\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them and ``search_stats`` what the search did:\n``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,\n``vectors_compared`` rounded down to two significant digits and\n``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order),\n``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``\nset under the same rules as a row's own) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title, section_id, revision,\nsection_sha256, address_unavailable}``, ``page_id`` null for the home\ndocument; the section address (``section_id`` at ``revision``, read through\nthe Page section routes with page ``home`` for the home document) is set only\nwhen the caller may read the retained source and the index matches the\ncurrent revision, else ``address_unavailable`` names the reason; for the\nfirst five results the re-ranking model picks the best section among up to\neight matching passages;\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them and ``search_stats`` what the search did:\n``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,\n``vectors_compared`` rounded down to two significant digits and\n``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order),\n``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``\nset under the same rules as a row's own) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).\n``in_brain=true`` keeps the Brain Artifacts (Final artifacts added to the Brain) and ``false``\nthe rest; Brain Artifacts rank above equal matches, and each row adds ``brain_state``.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -253268,6 +254255,22 @@
                 }
               ],
               "title": "Is Space"
+            }
+          },
+          {
+            "in": "query",
+            "name": "in_brain",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "In Brain"
             }
           },
           {
@@ -257560,6 +258563,80 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/brain": {
+      "put": {
+        "operationId": "set_artifact_brain_api_artifacts__artifact_id__brain_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrainUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Artifact Brain",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/code-review": {
       "get": {
         "description": "The security review ``viewer``-mode data waits for, for one version\n(the head by default): state, findings, reviewer, the admin's note, and\nwhether the version's publisher is an approved live-data author. Editors\nand admins \u2014 the reader page only says whether data is held.",
@@ -259433,7 +260510,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}": {
       "get": {
-        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a ``viewer``-mode query answers as the caller's own\nheld/cached result, and a held security check refuses with ``409``\n(``src/artifacts/code_review.py::hold_error``) before anything runs. A\n``viewer``-mode caller's FIRST read (no cached result for them yet)\ncomputes that caller's own rows on the spot rather than answering ``404``\n\u2014 it runs the artifact's queries as the caller, subject to the same\nrefresh cooldown and daily refresh cap a manual refresh is (``409`` once\nthe daily cap is exhausted). ``artifact.data_mode == \"none\"`` is ``409\ndata_disabled``; an unknown query ``name`` is ``404 no_such_query``; a\nknown query with genuinely no result (after the compute-on-read above has\nhad its chance) is ``404 no_snapshot``. The result's ``error`` field\ncarries a failed or entitlement-denied query's message \u2014 such a query\nstill answers ``200`` with its rows emptied out, which without ``error``\nwould read indistinguishably from \"the query ran and found nothing\".",
+        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a ``viewer``-mode query answers as the caller's own\nheld/cached result, and a held security check refuses with ``409``\n(``src/artifacts/code_review.py::hold_error``) before anything runs. A\n``viewer``-mode caller's FIRST read (no cached result for them yet)\ncomputes that caller's own rows on the spot rather than answering ``404``\n\u2014 it runs the artifact's queries as the caller, subject to the same\nrefresh cooldown and daily refresh cap a manual refresh is (``409`` once\nthe daily cap is exhausted); ``compute=false`` reads only a stored result,\nruns nothing and requests no security review (a query needing a\nconnection the caller lacks still answers with that error, as by default). ``artifact.data_mode == \"none\"`` is ``409\ndata_disabled``; an unknown query ``name`` is ``404 no_such_query``; a\nknown query with genuinely no result (after the compute-on-read above has\nhad its chance) is ``404 no_snapshot``. The result's ``error`` field\ncarries a failed or entitlement-denied query's message \u2014 such a query\nstill answers ``200`` with its rows emptied out, which without ``error``\nwould read indistinguishably from \"the query ran and found nothing\".",
         "operationId": "get_data_query_api_artifacts__artifact_id__data__name__get",
         "parameters": [
           {
@@ -259443,6 +260520,18 @@
             "schema": {
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "False answers only from a result already stored for the caller and never runs the query: a viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller has not made, which answers as a normal read does (200 with the connection error and no rows).",
+            "in": "query",
+            "name": "compute",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "False answers only from a result already stored for the caller and never runs the query: a viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller has not made, which answers as a normal read does (200 with the connection error and no rows).",
+              "title": "Compute",
+              "type": "boolean"
             }
           },
           {
@@ -270853,6 +271942,81 @@
         ]
       }
     },
+    "/api/chat/sessions/{chat_id}/continue-without-plugins": {
+      "post": {
+        "description": "Let a conversation whose plugins cannot be checked continue without plugins.\n\nThe answer to a ``session_plugins_unverifiable`` refusal: the next sandbox\nof this conversation starts with no plugins, and stays that way until its\nplugin check can run again, when the plugins come back on the next\nsandbox. Only the conversation's own user can choose it; the choice only\ntakes plugins away. Reconnect or send the message again afterwards.\nA conversation whose agent is paused because its owner's account is\ndeactivated answers 409 ``agent_owner_deactivated``: without plugins its\nnext turn is still refused, so only a retry after the fix helps. A\nconversation whose agent was deleted answers 409 ``agent_deleted``.",
+        "operationId": "continue_session_without_plugins_api_chat_sessions__chat_id__continue_without_plugins_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithoutPluginsSet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPausedError"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continue Session Without Plugins",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/sessions/{chat_id}/cost": {
       "get": {
         "description": "A conversation's own owner can see roughly what it has cost so far \u2014\nself-service TEAG-28: the measured chat-cost readout used to be\nadmin-only (``GET /api/admin/telemetry/chat-cost``), leaving a user with\nno way to gauge whether their own ongoing/long-term use is worth its\ncost.\n\nReuses the SAME pricing/aggregation builder that route uses\n(``src/chat_cost.py::build_payload``) narrowed with the new\n``session_id`` filter on ``ChatRepository.cost_breakdown`` \u2014 never a\nsecond, independently-computed cost figure for the same tokens.\n\nOwnership-gated like the sibling per-session routes (pin/rename/archive):\n404, never 403, when the session doesn't exist or belongs to someone\nelse, so this can't be used to probe for other users' session ids or\nspend.\n``window`` defaults to ``all`` (the whole session's lifetime, the\nquestion this route exists to answer) rather than the admin route's\n``7d`` default, but accepts the same ``1d``/``7d``/``30d``/``all``\nvocabulary to narrow a long-running session to its recent activity.\n\nPostgres-only, like the admin route: a DuckDB-backed instance's\n``cost_breakdown`` raises ``RequiresPostgresBackend``, which the\napp-wide handler turns into a typed ``501`` \u2014 never cache-blind zeros.",
@@ -273750,7 +274914,7 @@
     },
     "/api/collections/search": {
       "get": {
-        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviors that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\n``body_only=true`` returns only passages whose text matched: the file-name\nfallback is skipped, so files matched by name cannot take the ``k`` slots\na caller listing content matches needs.\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".\n\n``format`` (repeatable) narrows the search to files whose extension is one\nof the given values (``pdf``, ``docx``, ``md`` ...; case-insensitive, no\ndot). It is applied while candidates are selected, not to the top ``k``\nafterwards, so a format filter never hides a real match. Blank values mean\nno filter; a value that is not a short alphanumeric extension, or more than\n``MAX_FORMATS`` values, is a 422. The applied list is echoed in\n``searched_in.formats`` (``null`` when unfiltered).",
+        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviors that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\n``body_only=true`` returns only passages whose text matched: the file-name\nfallback is skipped, so files matched by name cannot take the ``k`` slots\na caller listing content matches needs.\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".\n\n``format`` (repeatable) narrows the search to files whose extension is one\nof the given values (``pdf``, ``docx``, ``md`` ...; case-insensitive, no\ndot). It is applied while candidates are selected, not to the top ``k``\nafterwards, so a format filter never hides a real match. Blank values mean\nno filter; a value that is not a short alphanumeric extension, or more than\n``MAX_FORMATS`` values, is a 422. The applied list is echoed in\n``searched_in.formats`` (``null`` when unfiltered).\n\n``count_mentions`` (repeatable, rollout switch ``collections_mention_count``)\nadds a ``mentions`` block: how many readable documents in the same scope\ncontain any of the given words or phrases, whole and exact, plus their\nontology names while ``ontology_query_map`` is on. ``status`` is\n``complete``, ``incomplete`` (``time_limit``, or ``unread_files`` when some\nfiles have no searchable text, so ``documents`` is a lower bound) or\n``unavailable`` (``switched_off``, ``requires_postgres``). ``listed`` holds\nup to 50 of the documents, each with one passage to cite. Documents whose\ntext is withheld from the caller are neither counted nor listed.",
         "operationId": "search_collections_api_collections_search_get",
         "parameters": [
           {
@@ -273836,6 +275000,27 @@
               "default": false,
               "title": "Body Only",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Also count the readable documents that contain any of these words or phrases. Repeat the parameter for several, e.g. `?count_mentions=incident&count_mentions=incidents`.",
+            "in": "query",
+            "name": "count_mentions",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Also count the readable documents that contain any of these words or phrases. Repeat the parameter for several, e.g. `?count_mentions=incident&count_mentions=incidents`.",
+              "title": "Count Mentions"
             }
           },
           {
@@ -281331,7 +282516,7 @@
     },
     "/api/data-packages/{slug}/access-requests": {
       "post": {
-        "description": "Ask the operator's own approval process for access to restricted tables of a data package.\n\n`tables` are table ids of the package that are restricted for the caller; an empty list asks for the\npackage itself and is accepted only for a package that is not shared with the caller. The reason is plain\ntext of at most 500 characters. A destination of `url` answers the address to open (`409\naccess_request_destination_invalid` when the URL template is not a valid https address); a destination of\n`webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver\ncannot be reached after three attempts. The request only reaches the operator; it never grants access.\nOnly a browser session can file it. A person's CLI login token or personal token is accepted only while the\n`agent_surface_parity` switch is on (it is off by default), and a chat sandbox's credential is refused.\nOne open request per reader, package and table: tables that already have a pending or opened request are\nnot filed again, and `requests` lists every request that covers the submission (the new one first) with\n`created` true when a new one was filed. A declined request does not block a new one. Answers `404\naccess_requests_off` while the switch is off or no destination is set up.",
+        "description": "Ask the operator's own approval process for access to restricted tables of a data package.\n\n`tables` are table ids of the package that are restricted for the caller; an empty list asks for the\npackage itself and is accepted only for a package that is not shared with the caller. The reason is plain\ntext of at most 500 characters. A destination of `url` answers the address to open (`409\naccess_request_destination_invalid` when the URL template is not a valid https address); a destination of\n`webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver\ncannot be reached after three attempts. The request only reaches the operator; it never grants access.\nOnly a browser session can file it. A person's CLI login token or personal token is accepted only while the\n`agent_surface_parity` switch is on (it is on by default), and a chat sandbox's credential is refused.\nOne open request per reader, package and table: tables that already have a pending or opened request are\nnot filed again, and `requests` lists every request that covers the submission (the new one first) with\n`created` true when a new one was filed. A declined request does not block a new one. Answers `404\naccess_requests_off` while the switch is off or no destination is set up.",
         "operationId": "create_access_request_api_data_packages__slug__access_requests_post",
         "parameters": [
           {
@@ -288295,7 +289480,7 @@
     },
     "/api/instance-mirror/children": {
       "get": {
-        "description": "The child rows (messages, events, analysis state, revisions, evidence)\nof up to 50 eligible root rows of `entity`, paged by key.",
+        "description": "The child rows (messages, events, analysis state, revisions, evidence)\nof up to 50 eligible root rows of `entity`, paged by key; with `since`,\nonly those of roots inside the window.",
         "operationId": "mirror_children_api_instance_mirror_children_get",
         "parameters": [
           {
@@ -288358,6 +289543,23 @@
             }
           },
           {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -288410,7 +289612,7 @@
     },
     "/api/instance-mirror/eligible": {
       "get": {
-        "description": "The ids of every row of `entity` that may still be copied, for the\ntarget's daily reconcile; with `child` and `roots`, the ids of the\neligible child rows of those roots.",
+        "description": "The ids of every row of `entity` that may still be copied, for the\ntarget's daily reconcile; with `since`, only those inside the window; with\n`child` and `roots`, the ids of the eligible child rows of those roots.",
         "operationId": "mirror_eligible_api_instance_mirror_eligible_get",
         "parameters": [
           {
@@ -288484,6 +289686,23 @@
                 }
               ],
               "title": "Roots"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
             }
           },
           {
@@ -288595,7 +289814,7 @@
     },
     "/api/instance-mirror/rows": {
       "get": {
-        "description": "One keyset page of settled, eligible root rows of `entity`, ordered by\ntheir change time and id, with references resolved to instance-neutral\nvalues (emails, group names, agent owner and slug, domain slugs). With\n`ids` (a JSON list of at most 50), exactly those rows that are settled and\neligible, for the target's daily backfill.",
+        "description": "One keyset page of settled, eligible root rows of `entity`, ordered by\ntheir change time and id, with references resolved to instance-neutral\nvalues (emails, group names, agent owner and slug, domain slugs). With\n`ids` (a JSON list of at most 50), exactly those rows that are settled and\neligible, for the target's daily backfill. With `since` (an ISO date or\ndatetime), session rows and the signals of sessions last active before it\nare left out.",
         "operationId": "mirror_rows_api_instance_mirror_rows_get",
         "parameters": [
           {
@@ -288669,6 +289888,23 @@
                 }
               ],
               "title": "Ids"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
             }
           },
           {
