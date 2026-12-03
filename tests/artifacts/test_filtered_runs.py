@@ -18,6 +18,8 @@ from tests.artifacts.test_live_data import (  # noqa: F401
     FakeRunner,
     FakeUsers,
     _artifact,
+    _core,
+    _reader,
     access,
     audience,
     cache,
@@ -663,12 +665,12 @@ def _stream(runs, pub, raw, viewer=VIEWER) -> tuple[list, list[dict], dict]:
     import json
     import threading
 
-    lines: list[bytes] = []
+    lines: list = []
     outcomes: dict[int, str] = {}
-    items = runs.live.direct_items(pub, viewer, raw)
-    runs.live.run_direct(
-        pub,
-        viewer,
+    core = _core(runs.live)
+    items = core._items(pub, viewer, raw)
+    core._run_all(
+        _reader(pub, viewer),
         items,
         generation=1,
         emit=lines.append,
@@ -676,7 +678,7 @@ def _stream(runs, pub, raw, viewer=VIEWER) -> tuple[list, list[dict], dict]:
         room=threading.Semaphore(100),
         outcomes=outcomes,
     )
-    return items, [json.loads(text) for line in lines for text in line.splitlines()], outcomes
+    return items, [json.loads(text) for line in lines for text in line.wire.splitlines()], outcomes
 
 
 def _as_reader(runner, monkeypatch) -> None:
@@ -848,11 +850,11 @@ def test_a_variant_whose_line_is_refused_for_size_is_recorded_as_failed(svc, rep
 
 def test_a_direct_request_names_its_variants_strictly(svc, repos, runs, runner):
     pub = _param_artifact(svc, repos, mode="viewer")
-    items = runs.live.direct_items(
+    items = _core(runs.live)._items(
         pub, VIEWER, [{"name": "orders_in_range", "params": {}}, {"name": "orders_in_range", "params": RANGE}]
     )
     assert [(item.item, item.plan is None) for item in items] == [(0, True), (1, False)]
-    same = runs.live.direct_items(pub, VIEWER, ["orders_in_range", {"name": "orders_in_range"}])
+    same = _core(runs.live)._items(pub, VIEWER, ["orders_in_range", {"name": "orders_in_range"}])
     assert [(item.item, item.also) for item in same] == [(None, (1,))]
     for raw, code in (
         ([{"name": "orders_in_range", "param": RANGE}], "invalid_body"),
@@ -864,12 +866,12 @@ def test_a_direct_request_names_its_variants_strictly(svc, repos, runs, runner):
         ),
         ([{"name": "nope", "params": RANGE}], "no_such_query"),
     ):
-        assert _refusal(lambda raw=raw: runs.live.direct_items(pub, VIEWER, raw)) == (400, code)
+        assert _refusal(lambda raw=raw: _core(runs.live)._items(pub, VIEWER, raw)) == (400, code)
     assert runner.calls == []
 
 
 def test_direct_variants_draw_their_own_daily_count_and_the_identity_hourly_limit_only(svc, repos, runs, limits):
-    from src.artifacts.live_data import DIRECT_OPENS_COUNTER, DIRECT_VARIANTS_COUNTER
+    from src.artifacts.compute import DIRECT_OPENS_COUNTER, DIRECT_VARIANTS_COUNTER
 
     limits["max_refreshes_per_day"] = 100
     limits["max_filtered_runs_per_identity_per_hour"] = 3
@@ -887,16 +889,16 @@ def test_direct_variants_draw_their_own_daily_count_and_the_identity_hourly_limi
             read("filtered_runs", pub["id"], hour),
         )
 
-    live.charge_direct_open(pub, VIEWER, opens=1, variants=2)
+    _core(live)._charge(pub, VIEWER, opens=1, variants=2)
     assert used() == (1, 2, 2, 0)
-    assert _refusal(lambda: live.charge_direct_open(pub, VIEWER, opens=0, variants=2)) == (
+    assert _refusal(lambda: _core(live)._charge(pub, VIEWER, opens=0, variants=2)) == (
         429,
         "filtered_runs_quota_exhausted",
     )
     assert used() == (1, 2, 2, 0)
-    live.charge_direct_open(pub, VIEWER, opens=1, variants=0)
+    _core(live)._charge(pub, VIEWER, opens=1, variants=0)
     assert used() == (2, 2, 2, 0)
-    live.charge_direct_open(pub, VIEWER, opens=0, variants=1)
+    _core(live)._charge(pub, VIEWER, opens=0, variants=1)
     assert _refusal(
         lambda: runs.admit(
             pub, "orders_in_range", None, None, viewer=VIEWER, reader=VIEWER, requested_by="u2", raw_params=RANGE
@@ -908,14 +910,14 @@ def test_heavy_filtering_never_stops_a_reader_opening_the_report(svc, repos, run
     limits["max_refreshes_per_day"] = 2
     pub = _param_artifact(svc, repos, mode="viewer")
     live = runs.live
-    live.charge_direct_open(pub, VIEWER, opens=0, variants=2)
-    assert _refusal(lambda: live.charge_direct_open(pub, VIEWER, opens=0, variants=1)) == (
+    _core(live)._charge(pub, VIEWER, opens=0, variants=2)
+    assert _refusal(lambda: _core(live)._charge(pub, VIEWER, opens=0, variants=1)) == (
         429,
         "filtered_runs_quota_exhausted",
     )
-    live.charge_direct_open(pub, VIEWER, opens=1, variants=0)
-    live.charge_direct_open(pub, VIEWER, opens=1, variants=0)
-    assert _refusal(lambda: live.charge_direct_open(pub, VIEWER, opens=1, variants=0)) == (
+    _core(live)._charge(pub, VIEWER, opens=1, variants=0)
+    _core(live)._charge(pub, VIEWER, opens=1, variants=0)
+    assert _refusal(lambda: _core(live)._charge(pub, VIEWER, opens=1, variants=0)) == (
         429,
         "direct_open_quota_exhausted",
     )

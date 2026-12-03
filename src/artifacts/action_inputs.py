@@ -162,11 +162,12 @@ def resolve_input(
 ) -> ResolvedInput:
     from src.artifacts.audience import with_agent_owner
     from src.artifacts.filtered_runs import filtered_runs
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
     from src.source_access.refusals import SourceAccessRefusal
 
     disclosed_to = with_agent_owner(reader, agent_id)
-    live = live_data_service()
+    live = attribute(live_data_service(), "action_inputs")
     mode = artifact.get("data_mode") or "none"
     if mode not in ("viewer", "shared"):
         raise _unavailable(alias, "this report has no live data")

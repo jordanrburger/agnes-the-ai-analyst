@@ -551,6 +551,7 @@ def _resolve_queries(
     from app.auth.session_binding import session_context
     from src.artifacts import number_trace
     from src.artifacts.agent_access import read_query
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
     from src.artifacts.session_readers import SessionReaders
     from src.source_access.refusals import SourceAccessRefusal
@@ -559,7 +560,7 @@ def _resolve_queries(
     names = sel.query_names
     if not names:
         return [], []
-    live = _NoRefresh(live_data_service())
+    live = _NoRefresh(attribute(live_data_service(), "chat_grounding"))
     resolved: list[QueryData] = []
     dropped: list[dict[str, str]] = []
     if not session_id:

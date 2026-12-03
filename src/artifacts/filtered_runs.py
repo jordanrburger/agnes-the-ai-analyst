@@ -1053,9 +1053,10 @@ class FilteredRuns:
 
 
 def filtered_runs() -> FilteredRuns:
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
-    return FilteredRuns(live_data_service())
+    return FilteredRuns(attribute(live_data_service(), "reader_snapshot"))
 
 
 __all__ = ["JOB_KIND", "FilteredRuns", "filtered_runs"]

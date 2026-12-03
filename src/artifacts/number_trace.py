@@ -474,10 +474,13 @@ def fetch_result(
     http_request: Any = None,
     version: int | None = None,
 ) -> dict[str, Any]:
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
     audience = viewer if disclosed_to is None else disclosed_to
-    found = _fetch(artifact, binding, viewer, audience, http_request, live_data_service(), version, None)
+    found = _fetch(
+        artifact, binding, viewer, audience, http_request, attribute(live_data_service(), "render_trace"), version, None
+    )
     return {
         "state": found.state,
         "reason": found.reason,
@@ -498,9 +501,10 @@ def resolve(
     observed_at: datetime | None = None,
     observed_by: str | None = None,
 ) -> list[dict[str, Any]]:
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
-    live = live_data_service()
+    live = attribute(live_data_service(), "render_trace")
     audience = viewer if disclosed_to is None else disclosed_to
     fetched: dict[tuple[str, str | None], _Fetched] = {}
     out: list[dict[str, Any]] = []
