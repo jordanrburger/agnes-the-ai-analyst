@@ -1634,6 +1634,66 @@ Object.assign(scenarios, {
     return {results, posts: count('POST /query')};
   },
 
+  async a_query_wide_refusal_clears_kept_variants_and_holds_back_older_successes() {
+    const outcomes = {};
+    const ok = (generation, item, value) => ({name: 'a', generation, item, columns: ['v'], rows: [[value]], row_count: 1});
+    for (const [code, status] of [['feature_disabled', 404], ['invalid_queries', 422]]) {
+      calls.length = 0;
+      delete window.Agnes;
+      routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [
+        ['stream', [{done: true, generation: 1}]],
+        ['stream', [ok(2, 0, 'cz'), {done: true, generation: 2}]],
+        ['stream', [{name: 'a', generation: 3, item: 1, error: {code, status, message: 'refused'}}, ok(3, 0, 'de'),
+          {done: true, generation: 3}]],
+        ['stream', [ok(4, 0, 'cz fresh'), {done: true, generation: 4}]]]};
+      const Agnes = load();
+      await settle();
+      const seen = {};
+      const keep = label => [r => { seen[label] = r.rows[0][0]; }, e => { seen[label] = e.code; }];
+      Agnes.run('a', {filters: {c: ['CZ']}}).then(...keep('cz'));
+      await runNext();
+      await settle();
+      Agnes.run('a', {filters: {c: ['DE']}}).then(...keep('de'));
+      Agnes.run('a', {filters: {c: ['FR']}}).then(...keep('fr'));
+      await runNext();
+      await settle();
+      Agnes.run('a', {filters: {c: ['CZ']}}).then(...keep('again'));
+      await runNext();
+      await settle();
+      outcomes[code] = {seen, posts: count('POST /query')};
+    }
+    return outcomes;
+  },
+
+  async a_refused_filter_clears_kept_variants_but_a_value_refusal_does_not() {
+    const outcomes = {};
+    const ok = (generation, value) => ({name: 'a', generation, item: 0, columns: ['v'], rows: [[value]], row_count: 1});
+    for (const [label, code, status] of [['dimension', 'filter_not_allowed', 403], ['value', 'invalid_filters', 422]]) {
+      calls.length = 0;
+      delete window.Agnes;
+      routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [
+        ['stream', [{done: true, generation: 1}]],
+        ['stream', [ok(2, 'cz'), {done: true, generation: 2}]],
+        ['stream', [{name: 'a', generation: 3, item: 0, error: {code, status, message: 'refused'}}, {done: true, generation: 3}]],
+        ['stream', [ok(4, 'cz fresh'), {done: true, generation: 4}]]]};
+      const Agnes = load();
+      await settle();
+      const seen = {};
+      const keep = key => [r => { seen[key] = r.rows[0][0]; }, e => { seen[key] = e.code; }];
+      Agnes.run('a', {filters: {c: ['CZ']}}).then(...keep('cz'));
+      await runNext();
+      await settle();
+      Agnes.run('a', {filters: {c: ['FR']}}).then(...keep('fr'));
+      await runNext();
+      await settle();
+      Agnes.run('a', {filters: {c: ['CZ']}}).then(...keep('again'));
+      await runNext();
+      await settle();
+      outcomes[label] = {seen, posts: count('POST /query')};
+    }
+    return outcomes;
+  },
+
   async direct_runs_key_relative_dates_by_the_day_they_were_asked() {
     clock = 86400000 - 5000;
     let release = null;
@@ -4332,6 +4392,24 @@ def test_a_kpi_target_refused_directly_falls_back_to_its_unfiltered_target():
         {"ok": True, "rows": [[10]], "unaffected": True, "code": None},
     ]
     assert result["posts"] == 2
+
+
+def test_a_query_wide_refusal_clears_kept_variants_and_holds_back_older_successes():
+    outcomes = _run("a_query_wide_refusal_clears_kept_variants_and_holds_back_older_successes")
+    for code in ("feature_disabled", "invalid_queries"):
+        assert outcomes[code] == {
+            "seen": {"cz": "cz", "fr": code, "de": code, "again": "cz fresh"},
+            "posts": 4,
+        }
+
+
+def test_a_refused_filter_clears_kept_variants_but_a_value_refusal_keeps_them():
+    outcomes = _run("a_refused_filter_clears_kept_variants_but_a_value_refusal_does_not")
+    assert outcomes["dimension"] == {
+        "seen": {"cz": "cz", "fr": "filter_not_allowed", "again": "cz fresh"},
+        "posts": 4,
+    }
+    assert outcomes["value"] == {"seen": {"cz": "cz", "fr": "invalid_filters", "again": "cz"}, "posts": 3}
 
 
 def test_a_direct_run_asked_before_midnight_is_not_served_the_next_day():

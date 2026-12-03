@@ -832,7 +832,7 @@
       return;
     }
     var failed = line.error && typeof line.error.code === "string";
-    if (failed && directRefused(line.error)) { directRefuseQuery(name, line.error); }
+    if (failed) { directRefuseQuery(name, line.error); }
     directKeep(stream, name, failed ? { error: line.error } : { body: directBody(line) });
     if (stream === direct) { announce("progress", [name]); }
   }
@@ -1070,9 +1070,11 @@
   }
 
   function directRefuseQuery(name, failure) {
+    if (!directRefused(failure) || directOwnValues(failure)) { return; }
+    directForgetQuery(name);
+    if (failure.code === "filter_not_allowed") { return; }
     var last = directRefusals[name];
     directRefusals[name] = { count: (last ? last.count : 0) + 1, failure: failure };
-    directForgetQuery(name);
   }
 
   function directRefusalCount(name) {
@@ -1080,10 +1082,21 @@
     return last ? last.count : 0;
   }
 
-  var QUERY_WIDE_REFUSALS = { metric_lapsed: true, access_denied: true, certified_query_lapsed: true };
+  var OWN_VALUE_REFUSALS = {
+    invalid_filters: true, invalid_time_range: true, time_range_outside_entry: true, no_filters: true,
+    params_not_allowed: true, filters_not_allowed: true, invalid_parameter_value: true,
+    parameter_out_of_range: true, parameter_not_allowed: true, missing_parameter: true, unexpected_parameter: true
+  };
+  var OWN_RESULT_LIMITS = { row_cap_exceeded: true, result_too_large: true };
 
   function directRefused(failure) {
-    return Number(failure && failure.status) === 401 || !!(failure && QUERY_WIDE_REFUSALS[failure.code]);
+    var status = Number(failure && failure.status);
+    return !!failure && failure.code !== "direct_unsupported" && status > 0 && status < 500;
+  }
+
+  function directOwnValues(failure) {
+    return OWN_RESULT_LIMITS[failure.code] === true ||
+      (Number(failure.status) === 422 && OWN_VALUE_REFUSALS[failure.code] === true);
   }
 
   function directUnclaim(name, scope) {
@@ -1267,7 +1280,7 @@
     if (line.done === true) { return; }
     var positions = Array.isArray(line.items) ? line.items : [line.item];
     var failed = !!(line.error && typeof line.error.code === "string");
-    if (failed && line.error.code !== "direct_unsupported" && directRefused(line.error)) {
+    if (failed && directRefused(line.error)) {
       var named = positions.some(function (position) {
         var asked = typeof position === "number" ? request.items[position] : null;
         return !!asked && asked.request === request && asked.name === line.name;

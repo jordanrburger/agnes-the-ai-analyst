@@ -2014,24 +2014,27 @@ class LiveDataService:
         self, query: Any, plan: Any, viewer: dict, dependencies: dict[str, Any]
     ) -> ArtifactError | None:
         try:
-            if plan.kind != "params":
-                from src.artifacts.filtered_runs import FilteredRuns
-
-                approval, metric = verified_metrics.load_pinned(query)
-                if verified_metrics.lapse_reason(query, approval, metric) is not None:
-                    return ArtifactError("metric_lapsed", 409, "the approval of this metric no longer holds")
-                _approval, allowed, allow_range = FilteredRuns(self)._policy(query)
-                if not set(plan.filter_keys) <= allowed or (plan.used_range and not allow_range):
-                    return ArtifactError(
-                        "filter_not_allowed", 403, "the owner of this metric no longer lets readers filter it this way"
-                    )
             denial = self._denial(query, viewer, dependencies, check_expiry=False)
+            if denial is not None:
+                return ArtifactError("access_denied", 403, denial)
+            if plan.kind == "params":
+                return None
+            from src.artifacts.filtered_runs import FilteredRuns
+
+            approval, metric = verified_metrics.load_pinned(query)
+            if verified_metrics.lapse_reason(query, approval, metric) is not None:
+                return ArtifactError("metric_lapsed", 409, "the approval of this metric no longer holds")
+            _approval, allowed, allow_range = FilteredRuns(self)._policy(query)
+            if not set(plan.filter_keys) <= allowed or (plan.used_range and not allow_range):
+                return ArtifactError(
+                    "filter_not_allowed", 403, "the owner of this metric no longer lets readers filter it this way"
+                )
+            return None
         except ArtifactError as exc:
             return exc
         except Exception:
             log.warning("artifacts: could not re-check a direct variant of %s", query.name, exc_info=True)
-            denial = "your access to this query's tables could not be verified"
-        return ArtifactError("access_denied", 403, denial) if denial is not None else None
+            return ArtifactError("access_denied", 403, "your access to this query's tables could not be verified")
 
     def direct_line(
         self,

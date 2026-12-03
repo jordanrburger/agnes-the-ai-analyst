@@ -1020,9 +1020,10 @@ every position it answers. A metric
 variant runs the SQL the run compiles with the reader's filters, a parameter
 variant its own bound SQL, as the reader through the same steps as the defaults.
 Once it has run, a variant is checked again as `/runs` checks a result before
-serving it: a metric whose approval lapsed or whose owner removed that filter
-dimension meanwhile, or tables or access policies that changed, give an error
-line and no rows. Its line adds `item` (its position in `queries`) and
+serving it, table access and access policies first (`access_denied`), then a
+metric whose approval lapsed (`metric_lapsed`) or whose owner removed that
+filter dimension meanwhile (`filter_not_allowed`); each gives an error line and
+no rows. Its line adds `item` (its position in `queries`) and
 `filters`, the echo `/runs` returns (`{filters, time_range}` or `{params}`); it
 carries no verification, evidence or SQL, and the components draw no
 verification chip for it. Nothing is stored: no filtered cache entry, no run
@@ -1044,12 +1045,19 @@ them, and keys every pending promise, line, error and kept result by the query
 name, that canonical variant and the UTC day it was asked. It answers a
 repeated variant from page memory without a request: at most 64 results and
 2 MiB of UTF-8, each for the report's refresh interval at most, all dropped on
-a successful open or refresh, on a refusal or a disclosure change. A refusal
-that covers the whole query (`401`, `metric_lapsed`, `access_denied`,
-`certified_query_lapsed`) drops every kept variant of that query, and a success
-line of a request sent before it is answered with that refusal and not kept; a
-refusal of one variant (`filter_not_allowed`, a value refused with `422`) drops
-only that variant. A refused variant keeps the server's error code, as with
+a successful open or refresh, on a refusal or a disclosure change. Any refused
+line of a query (a `4xx`) drops every kept variant of that query, except a
+refusal of that variant's own values (`422` with `invalid_filters`,
+`invalid_time_range`, `time_range_outside_entry`, `no_filters`,
+`params_not_allowed`, `filters_not_allowed`, `invalid_parameter_value`,
+`parameter_out_of_range`, `parameter_not_allowed`, `missing_parameter`,
+`unexpected_parameter`) or a result over its row or byte cap, which drop only
+that variant. Every refusal except `filter_not_allowed` and those own-value
+refusals also holds back success lines of requests sent before it: they are
+answered with that refusal and not kept, so `401`, a `403` access refusal,
+`404 feature_disabled`, a `409` lapse, `422 invalid_queries` and any unknown
+code stop older rows from showing, while a sibling variant with allowed
+filters still shows its fresh rows. A refused variant keeps the server's error code, as with
 `/runs`, so a KPI whose target refuses the filter falls back to its unfiltered
 target; only an execution failure (`5xx`) reads as `run_failed`. A component scopes its asks: a new selection of one
 widget, or that widget going back to the defaults, settles that widget's older

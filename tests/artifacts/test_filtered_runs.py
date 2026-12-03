@@ -918,3 +918,20 @@ def test_heavy_filtering_never_stops_a_reader_opening_the_report(svc, repos, run
         429,
         "direct_open_quota_exhausted",
     )
+
+
+def test_an_access_revocation_during_a_variant_run_is_reported_before_a_filter_change(
+    svc, repos, metrics, runs, runner, access, monkeypatch
+):
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        metrics["policies"].set_filter_policy(METRIC_ID, [], False, "u1")
+        access.denied.add(("u2", "subs_tbl"))
+        return plain_run(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    _items, lines, outcomes = _stream(runs, pub, [{"name": NAME, "filters": {"country": ["CZ"]}}])
+    assert (lines[0]["error"]["status"], lines[0]["error"]["code"]) == (403, "access_denied")
+    assert "rows" not in lines[0] and outcomes == {0: "failed"}
