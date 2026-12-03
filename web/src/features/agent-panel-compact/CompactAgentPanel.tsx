@@ -131,6 +131,7 @@ export function CompactAgentPanel({
   detailRunId,
   onDetailRun,
   onAddConnection,
+  onConnectSource,
   connectionMarks,
   scheduleEdit,
   onScheduleEditDone,
@@ -152,6 +153,7 @@ export function CompactAgentPanel({
   detailRunId: string | null
   onDetailRun: (id: string | null) => void
   onAddConnection?: () => void
+  onConnectSource?: (sourceId: string, fixHref: string) => void
   connectionMarks?: boolean
   scheduleEdit?: { id: string; prompt: boolean } | null
   onScheduleEditDone?: () => void
@@ -266,6 +268,7 @@ export function CompactAgentPanel({
               agent={agent}
               client={client}
               onAdd={onAddConnection}
+              onConnect={onConnectSource}
               onAddData={canManage && !allData ? () => setAddingData(true) : undefined}
               onAddSkill={canManage && !allPlugins ? () => setAddingSkill(true) : undefined}
               connectionMarks={connectionMarks}
