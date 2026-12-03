@@ -32,7 +32,6 @@ export function landingAgent(
   shown: readonly AgentIndexRow[],
   lastOpen: string | null,
 ): AgentIndexRow | null {
-  if (view === 'templates') return null
   const available = shown.filter((a) => agentStatus(a).key !== 'paused')
   const pool = available.length > 0 ? available : shown
   const first = pool[0] ?? null
