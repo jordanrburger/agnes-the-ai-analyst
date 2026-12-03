@@ -677,30 +677,37 @@ def test_with_the_switch_off_the_agent_data_read_answers_the_bytes_fastapi_would
     assert served.content == expected.content
 
 
-def test_agent_data_reads_through_the_apps_middleware_never_wait_on_their_own_watcher(shared_app, monkeypatch):
+def test_an_answer_never_waits_for_a_watcher_whose_receive_swallows_its_cancellation():
+    import asyncio
     import threading
 
-    from fastapi.testclient import TestClient as Plain
-
     from app.api import artifacts
-    from app.artifacts import access as pub_access
-    from app.auth.dependencies import get_current_user
 
-    user = {"id": "viewer1", "email": "viewer@test.com"}
-    pub = {"id": "a1", "share_id": "a1", "data_mode": "viewer", "head_version": 1, "title": "t"}
-    monkeypatch.setattr("src.artifacts.agent_access.read_query", lambda artifact, name, **kwargs: _fresh_result(name))
-    monkeypatch.setattr(artifacts, "_require_reader_data_parity", lambda user, pub: None)
-    shared_app.dependency_overrides[get_current_user] = lambda: user
-    shared_app.dependency_overrides[pub_access.require_artifacts_enabled] = lambda: None
-    shared_app.dependency_overrides[artifacts._require_agent_read] = lambda: (user, pub, "read")
-    http = Plain(shared_app)
-    answered: list[int] = []
+    entered = threading.Event()
+    cancel = threading.Event()
 
-    def read_many() -> None:
-        for _ in range(150):
-            answered.append(http.get("/api/artifacts/a1/data/q").status_code)
+    async def scenario() -> tuple[bool, object]:
+        sent = asyncio.Event()
 
-    reader = threading.Thread(target=read_many, daemon=True)
-    reader.start()
-    reader.join(60)
-    assert not reader.is_alive() and answered == [200] * 150
+        async def receive() -> dict:
+            entered.set()
+            try:
+                await asyncio.sleep(3600)
+            except asyncio.CancelledError:
+                pass
+            await sent.wait()
+            return {"type": "http.disconnect"}
+
+        request = type("Request", (), {"receive": staticmethod(receive)})()
+        answer = asyncio.create_task(
+            artifacts._until_disconnected(request, cancel, lambda: entered.wait(10) and "answered")
+        )
+        await asyncio.wait({answer}, timeout=5)
+        prompt = answer.done()
+        sent.set()
+        await asyncio.wait({answer}, timeout=5)
+        await asyncio.sleep(0)
+        return prompt, answer.result() if answer.done() else None
+
+    assert asyncio.run(scenario()) == (True, "answered")
+    assert not cancel.is_set()
