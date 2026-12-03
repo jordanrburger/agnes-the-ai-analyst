@@ -41,7 +41,7 @@ def run() -> dict[str, Any]:
     from src.repositories import corpus_file_sources_repo, jobs_repo, use_pg
 
     if not use_pg() or not streamed_pass_ready():
-        _SEEN.clear()
+        _SEEN.update({collection_id: ("", 0, None) for collection_id in _SEEN})
         return {"skipped": "extraction_off", "queued": []}
 
     live = jobs_repo().list_by_idempotency_prefix(

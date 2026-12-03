@@ -812,9 +812,11 @@ def test_the_sweep_keeps_two_collection_passes_in_flight_and_waits_at_the_spend_
         blocked.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": -1}}})
         assert run()["queued"] == []
 
-    assert len(run()["queued"]) == 2
+    first = run()["queued"]
+    assert len(first) == 2
     assert run()["queued"] == []
 
+    from src.facts.collection_scope import ledger_key
     from src.repositories import jobs_repo
 
     for _ in range(2):
@@ -823,7 +825,9 @@ def test_the_sweep_keeps_two_collection_passes_in_flight_and_waits_at_the_spend_
     with monkeypatch.context() as blocked:
         blocked.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": -1}}})
         assert run()["queued"] == []
-    assert len(run()["queued"]) == 2
+    after_reset = run()["queued"]
+    assert len(after_reset) == 2
+    assert {ledger_key(f"col_{n}") for n in (1, 2, 3)} - set(first) <= set(after_reset)
 
 
 def test_a_full_listing_then_a_change_leaves_the_same_ledger_as_a_full_re_listing(pg_env):
