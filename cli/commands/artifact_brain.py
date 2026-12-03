@@ -5,6 +5,7 @@ import json
 import typer
 
 from cli.client import api_put
+from cli.lib.terminal_text import terminal_plain
 
 brain_app = typer.Typer(
     help="Add a Final artifact to the Brain as a Brain Artifact, or take it out.", no_args_is_help=True
@@ -31,7 +32,7 @@ def _put(artifact_id: str, body: dict, as_json: bool) -> None:
     if as_json:
         typer.echo(json.dumps(result, indent=2, default=str))
         return
-    typer.echo(result.get("message") or "")
+    typer.echo(terminal_plain(result.get("message")))
 
 
 @brain_app.command("add")

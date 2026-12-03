@@ -591,8 +591,8 @@ def _brain_intent(fields: Mapping[str, Any]) -> dict[str, Any] | None:
     if description is not None:
         if not isinstance(description, str):
             raise InvalidContent("brain_description must be text")
-        description = description.strip() or None
-        if description is not None and len(description) > brain_rules.DESCRIPTION_LIMIT:
+        description = description.strip()
+        if len(description) > brain_rules.DESCRIPTION_LIMIT:
             raise ArtifactError(
                 "brain_description_too_long",
                 422,
@@ -2931,11 +2931,10 @@ class ArtifactsService:
     def _owner_or_admin(self, actor: Any, artifact: dict) -> bool:
         if self._restricted(actor):
             return False
-        try:
-            self._reauthorize(actor, artifact, "owner")
-        except ArtifactError:
-            return False
-        return True
+        from app.artifacts.access import at_least
+
+        fresh = {k: v for k, v in actor.items() if k not in ("level", "is_admin")} if isinstance(actor, dict) else actor
+        return at_least(self._level(fresh, artifact), "owner")
 
     def _owns_brain_domain(self, actor: Any, artifact: dict) -> bool:
         domain_id = artifact.get("brain_domain_id")
@@ -2984,8 +2983,8 @@ class ArtifactsService:
         if want:
             step.description = description
             if state == "added":
-                step.outcome = "added" if description else "unchanged"
-                step.reroute = bool(description)
+                step.outcome = "added" if description is not None else "unchanged"
+                step.reroute = description is not None
             else:
                 step.outcome, step.changed, step.state = "added", True, "added"
         elif state == "added":
@@ -3033,7 +3032,7 @@ class ArtifactsService:
         user_id = by or self._user_id(actor, required=False)
         outcome = str(step.outcome)
         if outcome == "added" and (step.changed or step.reroute):
-            if step.description and current.get("head_version") is not None:
+            if step.description is not None and current.get("head_version") is not None:
                 self.set_version_summary(
                     actor=actor,
                     artifact_id=artifact_id,
@@ -3076,11 +3075,14 @@ class ArtifactsService:
         sharing: Any = None,
     ) -> BrainResult:
         artifact = self._require(artifact_id)
-        self._refuse_if_trashed(artifact)
+        if not backfill:
+            self._refuse_if_trashed(artifact)
         intent = _brain_intent({"brain": added, "brain_description": description}) or {}
         by = "backfill" if backfill else None
         with self.repo.engine.begin() as conn:
             current = self.repo.get_in(conn, artifact_id, for_update=True) or {}
+            if backfill and (current.get("status") != "final" or current.get("brain_state") is not None):
+                return self._brain_result(artifact_id, "skipped", sharing)
             step = self._brain_set_step(intent, current, actor, backfill)
             if step.changed:
                 self.repo.set_brain_in(

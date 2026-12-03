@@ -166,3 +166,22 @@ def test_backfill_adds_in_batches(world):
     assert _row(ids[0])["brain_changed_by"] == "backfill"
     assert _row(ids[3])["brain_state"] is None
     assert world.client.post("/api/admin/brain-artifacts/backfill", json={}, headers=world.owner).status_code == 403
+
+
+def test_backfill_skips_a_decision_made_after_selection(world):
+    from src.artifacts.service import service
+
+    artifact_id = _draft(world)
+    _patch(world, artifact_id, status="final", brain=False)
+    result = service().set_brain(actor={"id": "admin1"}, artifact_id=artifact_id, added=True, backfill=True)
+    assert result.result == "skipped"
+    assert _row(artifact_id)["brain_state"] == "declined"
+
+
+def test_empty_brain_description_clears_the_summary(world):
+    artifact_id = _draft(world)
+    _patch(world, artifact_id, status="final", brain=True, brain_description="")
+    assert _row(artifact_id)["brain_state"] == "added"
+    from src.repositories import artifacts_repo
+
+    assert artifacts_repo().brain_description(artifact_id) is None

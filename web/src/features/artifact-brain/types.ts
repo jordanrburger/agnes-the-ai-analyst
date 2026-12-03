@@ -12,6 +12,7 @@ export interface BrainFields {
   brain_domain_label?: string | null
   brain_available?: boolean | null
   can_add_to_brain?: boolean | null
+  can_remove_from_brain?: boolean | null
   head_summary?: string | null
 }
 

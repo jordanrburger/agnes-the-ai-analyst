@@ -5,7 +5,7 @@ import { toast } from '../../patterns/toast'
 import { errorText } from '../artifact-viewer/settings/autosave'
 import { brainMessage } from './types'
 
-export function useRemoveFromBrain(api: ApiClient, id: string): () => Promise<void> {
+export function useRemoveFromBrain(api: ApiClient, id: string, canAdd = true): () => Promise<void> {
   const queryClient = useQueryClient()
   const refresh = () =>
     Promise.all([
@@ -38,9 +38,10 @@ export function useRemoveFromBrain(api: ApiClient, id: string): () => Promise<vo
   return async () => {
     try {
       const data = await setAdded(false)
-      toast.success(brainMessage(data?.message, 'Removed from the Brain.'), {
-        action: { label: 'Undo', onClick: () => void undo() },
-      })
+      toast.success(
+        brainMessage(data?.message, 'Removed from the Brain.'),
+        canAdd ? { action: { label: 'Undo', onClick: () => void undo() } } : undefined,
+      )
       await refresh()
     } catch (e) {
       toast.error(humanError(e))

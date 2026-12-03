@@ -1,6 +1,6 @@
 import { Button, Collapsible } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useRouterState } from '@tanstack/react-router'
+import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
@@ -84,6 +84,7 @@ import { ShareLinks } from './ShareLinks'
 import { artifactStatusFact, validUntilDate } from './settings'
 import { useFocusOnHash } from './useFocusOnHash'
 import { useSettingsSections } from './useSettingsSections'
+import { detailTarget } from '../artifact-brain/types'
 import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
 import { TransferSection } from './TransferSection'
@@ -370,6 +371,23 @@ export function useArtifactDetailPage(
     agentProfiles,
     statusOn,
   )
+  const router = useRouter()
+  const markAsked = useRef(new URLSearchParams(window.location.search).get('mark') === 'final')
+  const openMarkFinal = settings.openMarkFinal
+  useEffect(() => {
+    if (!markAsked.current || !page.data) return
+    markAsked.current = false
+    const params = new URLSearchParams(window.location.search)
+    params.delete('mark')
+    const query = params.toString()
+    router.history.replace(
+      `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
+    )
+    const { artifact, context } = page.data
+    const can = abilities(artifact, context)
+    if (artifact.status !== 'draft' || !can.manage || can.trashed) return
+    openMarkFinal([detailTarget(artifact.id, artifact)])
+  }, [page.data, router, openMarkFinal])
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)

@@ -29,7 +29,7 @@ def backfill(
     verb = "Would add" if dry_run else "Added"
     for row in body["added"]:
         typer.echo(
-            f"{verb} {row['id']}  {terminal_plain(row.get('title') or '')}  ·  {row.get('domain_label') or 'Company'}"
+            f"{verb} {terminal_plain(row['id'])}  {terminal_plain(row.get('title') or '')}  ·  {terminal_plain(row.get('domain_label')) or 'Company'}"
         )
     for row in body["skipped_no_description"]:
         typer.echo(f"Skipped {row['id']}  {terminal_plain(row.get('title') or '')}  (no summary yet)")
@@ -37,8 +37,11 @@ def backfill(
     total = body.get("skipped_no_description_total", shown)
     if total > shown:
         typer.echo(f"... and {total - shown} more without a summary")
+    for row in body.get("skipped_decided", []):
+        typer.echo(f"Skipped {row['id']}  {terminal_plain(row.get('title') or '')}  (decided since it was selected)")
     for row in body.get("failed", []):
         typer.echo(
-            f"Failed {row['id']}  {terminal_plain(row.get('title') or '')}  ({terminal_plain(row.get('error') or '')})"
+            f"Failed {row['id']}  {terminal_plain(row.get('title') or '')}  "
+            f"({terminal_plain(row.get('error'))}: {terminal_plain(row.get('message'))})"
         )
     typer.echo(f"{body['remaining']} left")

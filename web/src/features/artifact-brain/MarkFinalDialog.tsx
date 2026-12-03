@@ -18,13 +18,14 @@ export function MarkFinalDialog({
   targets: readonly MarkFinalTarget[]
   pending: boolean
   error: string | null
-  onConfirm: (choice: MarkFinalChoice) => void
+  onConfirm: (choice: MarkFinalChoice | null) => void
   onCancel: () => void
 }) {
   const descriptionId = useId()
   const single = targets.length === 1 ? (targets[0] ?? null) : null
   const addable = targets.filter((t) => t.canAddToBrain).length
   const anyCanAdd = addable > 0
+  const brainOffered = targets.some((t) => t.brainAvailable)
   const [brain, setBrain] = useState(true)
   const [description, setDescription] = useState(single?.summary ?? '')
   const title = single ? `Mark “${single.title}” as Final` : `Mark ${targets.length} as Final`
@@ -44,14 +45,16 @@ export function MarkFinalDialog({
             type="button"
             variant="primary"
             disabled={pending}
-            onClick={() => onConfirm({ brain: anyCanAdd && brain, description })}
+            onClick={() =>
+              onConfirm(brainOffered ? { brain: anyCanAdd && brain, description } : null)
+            }
           >
             {pending ? 'Marking…' : 'Mark as Final'}
           </Button>
         </>
       }
     >
-      {anyCanAdd ? (
+      {!brainOffered ? null : anyCanAdd ? (
         <Checkbox
           checked={brain}
           disabled={pending}
@@ -66,12 +69,12 @@ export function MarkFinalDialog({
             : 'Only the owners can add these to the Brain.'}
         </p>
       )}
-      {!single && anyCanAdd && (
+      {brainOffered && !single && anyCanAdd && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
           {addable} of {targets.length} can be added to the Brain.
         </p>
       )}
-      {single && anyCanAdd && brain && (
+      {brainOffered && single && anyCanAdd && brain && (
         <FormGroup>
           <Label htmlFor={descriptionId}>What the Brain shows about it</Label>
           <Textarea
@@ -84,7 +87,7 @@ export function MarkFinalDialog({
           />
         </FormGroup>
       )}
-      {single && (
+      {single && brainOffered && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Reaches: {single.reach}</p>
       )}
     </DialogShell>

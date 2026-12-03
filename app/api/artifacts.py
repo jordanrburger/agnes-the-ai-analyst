@@ -1629,6 +1629,15 @@ def get_artifact(
     return out
 
 
+def _owns_brain_domain_of(pub: dict, user: Any) -> bool:
+    domain_id = pub.get("brain_domain_id")
+    if not domain_id or not isinstance(user, dict) or not user.get("id") or user.get("principal") is not None:
+        return False
+    from src.corporate_memory.curation import explicit_curated_domain_ids
+
+    return str(domain_id) in explicit_curated_domain_ids({"id": str(user["id"])})
+
+
 def _add_brain_context(out: dict, pub: dict, level: str | None, user: Any) -> None:
     from app.auth.session_principal import PRINCIPAL_TYPES
     from src.artifacts import brain as brain_rules
@@ -1637,6 +1646,12 @@ def _add_brain_context(out: dict, pub: dict, level: str | None, user: Any) -> No
     out["brain_available"] = available
     out["can_add_to_brain"] = (
         available and pub_access.at_least(level, "owner") and not isinstance(user, PRINCIPAL_TYPES)
+    )
+    out["can_remove_from_brain"] = bool(
+        available
+        and not isinstance(user, PRINCIPAL_TYPES)
+        and pub.get("brain_state") == "added"
+        and (out["can_add_to_brain"] or _owns_brain_domain_of(pub, user))
     )
     if pub.get("brain_state") == "added":
         out["brain_domain_label"] = brain_rules.domain_label(pub.get("brain_domain_id"))

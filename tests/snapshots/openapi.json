@@ -16853,6 +16853,18 @@
             "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
             "title": "Can Add To Brain"
           },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -19428,6 +19440,18 @@
             ],
             "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
             "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
           },
           "chat_agent_id": {
             "anyOf": [
@@ -23153,6 +23177,18 @@
             "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
             "title": "Can Add To Brain"
           },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "capabilities": {
             "anyOf": [
               {
@@ -25397,6 +25433,18 @@
             ],
             "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
             "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
           },
           "chat_agent_id": {
             "anyOf": [
@@ -33557,6 +33605,13 @@
             "title": "Remaining",
             "type": "integer"
           },
+          "skipped_decided": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedArtifact"
+            },
+            "title": "Skipped Decided",
+            "type": "array"
+          },
           "skipped_no_description": {
             "items": {
               "$ref": "#/components/schemas/SkippedArtifact"
@@ -33573,6 +33628,7 @@
           "added",
           "skipped_no_description",
           "skipped_no_description_total",
+          "skipped_decided",
           "failed",
           "remaining"
         ],
@@ -80493,6 +80549,10 @@
             "title": "Id",
             "type": "string"
           },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
           "title": {
             "anyOf": [
               {
@@ -80507,7 +80567,8 @@
         },
         "required": [
           "id",
-          "error"
+          "error",
+          "message"
         ],
         "title": "FailedArtifact",
         "type": "object"
@@ -205525,7 +205586,7 @@
     },
     "/api/admin/brain-artifacts/backfill": {
       "post": {
-        "description": "Add up to `limit` Final artifacts that have a summary and no Brain decision to the Brain, oldest first; with `dry_run` nothing is written. Artifacts without a summary are listed as skipped (the first 50, with the full count), artifacts that could not be added are listed as failed, and `remaining` counts those with a summary still waiting.",
+        "description": "Add up to `limit` Final artifacts that have a summary and no Brain decision to the Brain, oldest first; with `dry_run` nothing is written. An artifact whose Brain decision changed after it was selected is listed under `skipped_decided`. Artifacts without a summary are listed as skipped (the first 50, with the full count), artifacts that could not be added are listed as failed, and `remaining` counts those with a summary still waiting.",
         "operationId": "backfill_brain_artifacts_api_admin_brain_artifacts_backfill_post",
         "parameters": [
           {

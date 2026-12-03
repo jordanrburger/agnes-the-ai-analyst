@@ -2875,11 +2875,11 @@ class ArtifactsPgRepository:
         self, limit: int, skipped_limit: int = 50
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
         base = (
-            "FROM artifacts a WHERE a.status = 'final' AND a.trashed_at IS NULL AND a.brain_state IS NULL"
+            "FROM artifacts a WHERE a.status = 'final' AND a.trashed_at IS NULL AND a.brain_state IS NULL "
+            "AND a.import_state IS NULL"
         )
         summary = (
-            "(SELECT v.summary FROM artifact_versions v WHERE v.artifact_id = a.id AND v.summary IS NOT NULL "
-            "ORDER BY v.number DESC LIMIT 1)"
+            "(SELECT v.summary FROM artifact_versions v WHERE v.artifact_id = a.id AND v.number = a.head_version)"
         )
         with self._engine.connect() as conn:
             with_summary = conn.execute(
@@ -2918,8 +2918,8 @@ class ArtifactsPgRepository:
         with self._engine.connect() as conn:
             return conn.execute(
                 sa.text(
-                    "SELECT summary FROM artifact_versions WHERE artifact_id = :id AND summary IS NOT NULL "
-                    "ORDER BY number DESC LIMIT 1"
+                    "SELECT v.summary FROM artifacts a JOIN artifact_versions v "
+                    "ON v.artifact_id = a.id AND v.number = a.head_version WHERE a.id = :id"
                 ),
                 {"id": artifact_id},
             ).scalar_one_or_none()

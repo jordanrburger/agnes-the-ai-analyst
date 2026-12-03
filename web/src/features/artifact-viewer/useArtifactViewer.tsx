@@ -775,7 +775,7 @@ export function useArtifactViewer(
   const saveStatus = useArtifactSave(api, id, 'Status saved.')
   const markFinal = useMarkFinal(api)
   const markFinalOpen = markFinal.open
-  const removeFromBrain = useRemoveFromBrain(api, id)
+  const removeFromBrain = useRemoveFromBrain(api, id, data?.can_add_to_brain === true)
   const [markAsked] = useState(markParam)
   const markHandled = useRef(false)
   useEffect(() => {
@@ -2639,7 +2639,7 @@ export function useArtifactViewer(
                   }
               : undefined,
           removeFromBrain:
-            a.brain_state === 'added' && a.can_add_to_brain === true && !trashed
+            a.brain_state === 'added' && a.can_remove_from_brain === true && !trashed
               ? () => void removeFromBrain()
               : undefined,
           rotate: () => setDialog({ kind: 'confirm', action: 'rotate' }),

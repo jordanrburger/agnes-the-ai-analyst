@@ -10,7 +10,7 @@ import {
 import { ReaderSettingsForm } from './ReaderSettingsForm'
 import type { ApiClient } from '../../api/client'
 import { detailTarget } from '../artifact-brain/types'
-import { useMarkFinal } from '../artifact-brain/useMarkFinal'
+import { useMarkFinal, type MarkFinalTarget } from '../artifact-brain/useMarkFinal'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi, type PageContext } from './api'
@@ -30,6 +30,7 @@ export interface SettingsSections {
   sections: (artifact: ArtifactDetail, context: PageContext, brand: string) => DetailSection[]
   guard: ReactNode
   markFinalDialog: ReactNode
+  openMarkFinal: (targets: MarkFinalTarget[]) => void
   dirty: boolean
 }
 
@@ -97,6 +98,7 @@ export function useSettingsSections(
 
   return {
     markFinalDialog: markFinal.element,
+    openMarkFinal: (targets) => markFinal.open(targets),
     guard: redesigned ? <LeaveGuard dirty={forms.dirty} tabParam="page" /> : forms.guard,
     dirty: forms.dirty,
     sections: (currentArtifact, currentContext, brand) => {

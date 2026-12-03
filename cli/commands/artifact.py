@@ -3143,7 +3143,7 @@ def settings(
         fields["chat_suggested_questions"] = []
     elif chat_question:
         fields["chat_suggested_questions"] = list(chat_question)
-    if brain is None and status == "final" and description is None:
+    if brain is None and status == "final":
         current = api_get(f"{_BASE}/{artifact_id}")
         if current.status_code == 200 and current.json().get("brain_available"):
             brain = True
@@ -3203,7 +3203,7 @@ def settings(
         "chat_suggested_questions",
     ):
         if key in row and not (row[key] is None and key in _LIFECYCLE_KEYS):
-            typer.echo(f"{key}={row[key]}")
+            typer.echo(f"{key}={terminal_plain(row[key])}")
     _echo_access_ends(row)
     if isinstance(row.get("brain"), dict) and row["brain"].get("message"):
         typer.echo(terminal_plain(row["brain"]["message"]))

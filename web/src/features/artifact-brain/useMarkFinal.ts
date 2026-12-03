@@ -59,8 +59,11 @@ export function useMarkFinal(
           const extra: Record<string, unknown> = { ...extraBody.current }
           if (choice && list.some((t) => t.canAddToBrain)) {
             extra.brain = choice.brain
-            if (single && choice.brain && choice.description.trim() !== '')
-              extra.brain_description = choice.description.trim()
+            if (single && choice.brain) {
+              const text = choice.description.trim()
+              if (text !== '') extra.brain_description = text
+              else if ((target.summary ?? '').trim() !== '') extra.brain_description = ''
+            }
           }
           try {
             return { id: target.id, brain: await patchFinal(api, target.id, extra), failed: false }
@@ -100,14 +103,6 @@ export function useMarkFinal(
   const open = (list: MarkFinalTarget[], extra: Record<string, unknown> = {}) => {
     if (list.length === 0) return
     extraBody.current = extra
-    if (list.every((t) => !t.brainAvailable)) {
-      void run(list, null).then((problem) => {
-        if (!problem) return
-        toast.error(problem)
-        options.onCancel?.()
-      })
-      return
-    }
     setError(null)
     setTargets(list)
   }
@@ -124,7 +119,7 @@ export function useMarkFinal(
         pending,
         error,
         onCancel: close,
-        onConfirm: (choice: MarkFinalChoice) => {
+        onConfirm: (choice: MarkFinalChoice | null) => {
           setPending(true)
           setError(null)
           void run(targets, choice)

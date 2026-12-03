@@ -31911,6 +31911,7 @@ export interface components {
             brain_domain_id?: string | null;
             brain_state?: ("added" | "declined") | null;
             can_add_to_brain?: boolean | null;
+            can_remove_from_brain?: boolean | null;
             chat_agent_id?: string | null;
             chat_agent_name?: string | null;
             chat_available?: boolean | null;
@@ -32218,6 +32219,7 @@ export interface components {
             brain_domain_label?: string | null;
             brain_state?: ("added" | "declined") | null;
             can_add_to_brain?: boolean | null;
+            can_remove_from_brain?: boolean | null;
             chat_agent_id?: string | null;
             chat_agent_name?: string | null;
             chat_available?: boolean | null;
@@ -32684,6 +32686,7 @@ export interface components {
             brain_domain_label?: string | null;
             brain_state?: ("added" | "declined") | null;
             can_add_to_brain?: boolean | null;
+            can_remove_from_brain?: boolean | null;
             capabilities?: components["schemas"]["ArtifactCapabilities"] | null;
             chat_agent_id?: string | null;
             chat_agent_name?: string | null;
@@ -32925,6 +32928,7 @@ export interface components {
             brain_domain_id?: string | null;
             brain_state?: ("added" | "declined") | null;
             can_add_to_brain?: boolean | null;
+            can_remove_from_brain?: boolean | null;
             chat_agent_id?: string | null;
             chat_agent_name?: string | null;
             chat_available?: boolean | null;
@@ -34017,6 +34021,7 @@ export interface components {
             added: components["schemas"]["BackfilledArtifact"][];
             failed: components["schemas"]["FailedArtifact"][];
             remaining: number;
+            skipped_decided: components["schemas"]["SkippedArtifact"][];
             skipped_no_description: components["schemas"]["SkippedArtifact"][];
             skipped_no_description_total: number;
         };
@@ -40921,6 +40926,7 @@ export interface components {
         FailedArtifact: {
             error: string;
             id: string;
+            message: string;
             title?: string | null;
         };
         FailureTypeRow: {

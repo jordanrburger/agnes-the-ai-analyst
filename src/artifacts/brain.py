@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 DESCRIPTION_LIMIT = 2000
 
-Outcome = Literal["added", "declined", "removed", "owner_only", "unchanged"]
+Outcome = Literal["added", "declined", "removed", "owner_only", "unchanged", "skipped"]
 
 
 def available() -> bool:

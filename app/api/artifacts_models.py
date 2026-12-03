@@ -181,6 +181,10 @@ class ArtifactOut(ArtifactReaderUrls):
     can_add_to_brain: bool | None = Field(
         default=None, description="Whether the caller may add this artifact to the Brain (owner or admin)."
     )
+    can_remove_from_brain: bool | None = Field(
+        default=None,
+        description="Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+    )
     brain: BrainOut | None = Field(
         default=None, description="Only after a PATCH that carried brain or moved status: what happened to the Brain."
     )

@@ -27,6 +27,8 @@ _NARROWING = (
 def brain_search_applies(params: Mapping[str, Any]) -> bool:
     if not params.get("q") or params.get("view", "all") not in ("all", "shared"):
         return False
+    if params.get("in_brain") is not None:
+        return False
     return not any(params.get(name) not in (None, 0, False, "") for name in _NARROWING)
 
 
