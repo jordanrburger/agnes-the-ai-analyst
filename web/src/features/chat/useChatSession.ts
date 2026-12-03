@@ -79,7 +79,6 @@ import { uploadsApi, type UploadsApi } from './uploadsApi'
 import {
   STOP_COPY,
   stopEntries,
-  TURN_COPY,
   TURN_OUTCOME_COPY,
   turnStateReconcileAction,
   type StopEntry,
@@ -859,15 +858,9 @@ export const useChatSession = ({
           if (!live.current.state.turnInFlight) dispatch({ type: 'turn', inFlight: true })
           return
         }
-        const copy = TURN_COPY[turnState]
-        if (copy) {
-          ownLine.current = copy
-          setLine({ text: copy, tone: 'info' })
-        } else {
-          const own = ownLine.current
-          ownLine.current = null
-          setLine((prev) => (prev && prev.text === own ? null : prev))
-        }
+        const own = ownLine.current
+        ownLine.current = null
+        setLine((prev) => (prev && prev.text === own ? null : prev))
       },
       onRefused: (error) => handlers.current.handleAccess(error),
       onTurnOutcome: (turn) => {
