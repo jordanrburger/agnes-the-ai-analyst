@@ -94,7 +94,11 @@ def _start_word_search(search: Callable[[], list[dict[str, Any]]]) -> Future[lis
                 _WORD_THREADS.release()
 
     if own_thread:
-        threading.Thread(target=copy_context().run, args=(run,), name="artifact-words", daemon=True).start()
+        try:
+            threading.Thread(target=copy_context().run, args=(run,), name="artifact-words", daemon=True).start()
+        except RuntimeError:
+            log.warning("artifacts: no thread for the word search, running it in line", exc_info=True)
+            run()
     else:
         run()
     return future
@@ -590,9 +594,9 @@ def search(
     except Exception:
         log.exception("artifacts: semantic search failed")
     try:
+        found = _found_words(outcome.word_search, max(_remaining_ms(deadline), FALLBACK_FLOOR_MS))
         budget = max(_remaining_ms(deadline), FALLBACK_FLOOR_MS)
         with _timed(outcome, "fallback"), bounded_statements(budget):
-            found = _found_words(outcome.word_search, budget)
             if found is not None and _holds_page(found, limit, offset):
                 rows, total = _word_page(
                     repo,
