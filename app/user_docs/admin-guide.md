@@ -1569,7 +1569,7 @@ can be compared.
 The graph can be built from the documents of any Collection, not only from a
 SharePoint connection. Turn on **Extract facts from documents** and the knowledge
 graph in **Server configuration** and save an ontology. From then on every 10
-minutes Agnes starts runs for Collections shared with a group that have new or
+minutes runs start for Collections shared with a group that have new or
 changed documents, at most two at once, including all documents already there
 when you turn it on. Private Collections (such as a chat upload nobody shared),
 Collections that a SharePoint connection feeds and managed document Collections

@@ -329,14 +329,15 @@ class CorpusFileSourcesPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def latest_indexed_changes(self) -> dict[str, str]:
-        """``{corpus_id: newest updated_at}`` over indexed top-level files."""
+    def latest_indexed_changes(self, corpus_ids: list[str]) -> dict[str, str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT corpus_id, MAX(updated_at) FROM corpus_files "
-                    "WHERE processing_status = 'indexed' AND parent_file_id IS NULL GROUP BY corpus_id"
-                )
+                    "WHERE corpus_id = ANY(:ids) AND processing_status = 'indexed' AND parent_file_id IS NULL "
+                    "GROUP BY corpus_id"
+                ),
+                {"ids": corpus_ids},
             ).all()
         return {corpus_id: str(changed) for corpus_id, changed in rows}
 

@@ -180,7 +180,7 @@ def resolve_document_limit(max_documents: Optional[int]) -> Optional[int]:
     return _max_documents_per_pass() or None
 
 
-def facts_jobs_in_flight(connection_id: str) -> List[Dict[str, Any]]:
+def facts_jobs_in_flight(connection_id: Optional[str] = None) -> List[Dict[str, Any]]:
     from src.repositories import jobs_repo
 
     repo = jobs_repo()
@@ -188,7 +188,7 @@ def facts_jobs_in_flight(connection_id: str) -> List[Dict[str, Any]]:
         job
         for status in ("queued", "running")
         for job in repo.list(kind="sharepoint-facts-extraction", status=status, limit=200)
-        if str((job.get("payload_json") or {}).get("connection_id")) == str(connection_id)
+        if connection_id is None or str((job.get("payload_json") or {}).get("connection_id")) == str(connection_id)
     ]
 
 

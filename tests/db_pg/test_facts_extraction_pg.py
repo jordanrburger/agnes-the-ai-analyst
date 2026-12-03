@@ -715,8 +715,6 @@ def test_the_sweep_queues_one_pass_per_changed_collection_and_misses_no_file_add
     from src.graph_extraction_sweep import _SEEN, run
     from src.repositories import jobs_repo
 
-    from src.repositories import source_connections_repo
-
     monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "1")
     _SEEN.clear()
     key = ledger_key(CORPUS_A)
@@ -726,12 +724,7 @@ def test_the_sweep_queues_one_pass_per_changed_collection_and_misses_no_file_add
     _seed_document(file_id="cf_2", doc_id="doc2", text="The Contoso audit ended in May.")
     _seed_collection("col_crawled")
     _seed_document(corpus_id="col_crawled", file_id="cf_sp", doc_id="doc_sp", text="Crawled by SharePoint.")
-    source_connections_repo().create(
-        id="conn-crawling",
-        name="SharePoint",
-        source_type="sharepoint",
-        config={"scopes": [{"source_scope_id": "site:1", "collection_id": "col_crawled"}]},
-    )
+    _seed_connection(scopes=[{"source_scope_id": "site:1", "collection_id": "col_crawled"}])
     _seed_collection("col_private")
     _seed_document(corpus_id="col_private", file_id="cf_private", doc_id="doc_p", text="A private note.")
     _share_with_a_group(CORPUS_A)
@@ -747,22 +740,31 @@ def test_the_sweep_queues_one_pass_per_changed_collection_and_misses_no_file_add
     assert run()["queued"] == []
     assert passes() == ["queued"]
 
-    def finish_pass(replies: dict | None = None) -> None:
+    replies = {
+        "Northwind": _collection_fact("doc1", "northwind", "rollout began in March"),
+        "Contoso": _collection_fact("doc2", "contoso", "audit ended in May"),
+        "Fabrikam": _collection_fact("doc3", "fabrikam", "plan was signed"),
+    }
+
+    def read(limit: int | None = None) -> None:
+        run_facts_extraction(key, extractor=StubExtractor(replies), transport="sync", max_documents=limit)
+
+    def finish_pass() -> None:
         job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
-        if replies:
-            run_facts_extraction(key, extractor=StubExtractor(replies), transport="sync")
+        assert job["priority"] < -1
         jobs_repo().complete(job["id"], "w1", job["lease_token"])
 
     finish_pass()
     assert run()["queued"] == [key]
 
-    finish_pass(
-        {
-            "Northwind": _collection_fact("doc1", "northwind", "rollout began in March"),
-            "Contoso": _collection_fact("doc2", "contoso", "audit ended in May"),
-            "Fabrikam": _collection_fact("doc3", "fabrikam", "plan was signed"),
-        }
-    )
+    read(limit=1)
+    finish_pass()
+    assert run()["queued"] == [key]
+
+    finish_pass()
+    assert run()["queued"] == []
+
+    read()
     assert run()["queued"] == []
 
     from src.sharepoint_access.connection_removal import prune_removed_connections
@@ -776,12 +778,9 @@ def test_the_sweep_queues_one_pass_per_changed_collection_and_misses_no_file_add
 
 
 def _share_with_a_group(collection_id: str) -> None:
-    from src.repositories import resource_grants_repo
+    from src.repositories import resource_grants_repo, user_groups_repo
 
-    from src.db_pg import get_engine
-
-    with get_engine().connect() as conn:
-        group_id = conn.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Admin'")).scalar_one()
+    group_id = user_groups_repo().get_by_name("Admin")["id"]
     resource_grants_repo().create(group_id, "collection", collection_id, assigned_by="admin1")
 
 

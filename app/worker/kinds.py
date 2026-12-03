@@ -2607,7 +2607,7 @@ def _run_collections_search_mirror(payload: dict) -> dict:
 def _run_graph_extraction_sweep(payload: dict) -> dict:
     from src.graph_extraction_sweep import run
 
-    return run(payload)
+    return run()
 
 
 def _run_graph_record_reconcile(payload: dict) -> dict:
