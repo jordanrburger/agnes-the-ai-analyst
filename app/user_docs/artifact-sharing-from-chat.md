@@ -3,7 +3,6 @@ title: Sharing an artifact from the chat
 summary: Ask the chat to share an artifact with a person or a group, change their role, and undo it.
 section: Building with Agnes
 order: 34
-requires: chat_artifact_sharing
 ---
 
 You can share an artifact you own without opening its **Share** dialog. Ask in the chat:

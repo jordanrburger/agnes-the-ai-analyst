@@ -213,8 +213,7 @@ the chart's text rendering as the element `fallback`), an area chart, which Team
 cannot draw, as an inline PNG (`app/chat/chart_image.py` at zoom 1, quantised to
 32 colours, sent as a `data:` URL of at most 18,000 bytes, else the text
 rendering), code in a `CodeBlock` with a monospace fallback for
-mobile, the answer card (`sources.card` of the `assistant_message` frame, present
-only with the `answer_card` switch on) as an emphasis `Container` with the
+mobile, the answer card (`sources.card` of the `assistant_message` frame) as an emphasis `Container` with the
 label and period, the value in `ExtraLarge` and the change, placed after the
 headline sentence, with the "Based on" line as a subtle note at the end, the suggested questions as `messageBack` buttons that send the question
 back as an ordinary message, and an "Open in web chat" button. A button's data carries
