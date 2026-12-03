@@ -417,10 +417,13 @@ describe('Workflow runs', () => {
     expect(screen.queryByText('What is happening')).toBeNull()
   })
 
-  it('offers no Stop for a run that has finished', async () => {
+  it('keeps a disabled Stop in its slot for a run that has finished', async () => {
     renderAt(RUNS)
     await openRun(/Test/)
-    expect(screen.queryByRole('button', { name: 'Stop run' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Stop run' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
   })
 
   it('starts a test run and opens it', async () => {

@@ -404,10 +404,11 @@ def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
             return
         recipients = [ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]
     fallback = f"Step {' '.join(str(ctx.step_name).split())[:MAX_NOTICE_STEP_CHARS]}"
+    named = step_title(getattr(ctx, "body", None))
     payload = {
         "kind": APPROVAL_KIND,
-        "title": "A workflow action waits for your approval",
-        "body": notice_context(ctx.artifact_id, ctx.step_name, step_title(getattr(ctx, "body", None))) or fallback,
+        "title": f"Approve {named}" if named else "A workflow action waits for your approval",
+        "body": notice_context(ctx.artifact_id, ctx.step_name, named) or fallback,
         "url": approval_url(str(row["id"])),
         "event_key": f"workflow-approval:{row['id']}:open",
         "target_type": APPROVAL_TARGET,

@@ -10,6 +10,7 @@ import { ApiError } from '../../api/errors'
 import { forgetRun, newestRun, openRun, rememberRun, runToShow } from './runPick'
 import { canCancel, isOpen } from './runs'
 import { WaitingLine, runName, stopTitle } from './RunStrip'
+import { useNarrowHeader } from './useNarrowHeader'
 import { useNow } from './useNow'
 import {
   askAbout,
@@ -578,6 +579,81 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     />
   ) : null
 
+  const runKnownLater =
+    show !== undefined &&
+    !deputyView &&
+    !query.isError &&
+    show.can_manage === true &&
+    (landing ||
+      (approvalsTab && !waiting.settled) ||
+      (onRunsTab && shownRunId === null && !(runsSettled && waiting.settled)))
+  const stopButton = (props: { disabledReason?: string }) => (
+    <IconButton
+      variant="secondary"
+      label="Stop run"
+      tooltip="Stops the run shown on this page. Steps that have not started will not start."
+      disabled={stop.isPending || props.disabledReason !== undefined}
+      disabledReason={props.disabledReason}
+      onClick={() => {
+        setStopProblem(undefined)
+        setStopping(true)
+      }}
+    >
+      Stop run
+    </IconButton>
+  )
+  const stopState: { disabledReason?: string } | null =
+    deputyOnly || show === undefined || query.isError
+      ? null
+      : runStateUnknown || runKnownLater
+        ? { disabledReason: 'Loading the run' }
+        : shownRunId === null
+          ? null
+          : stoppable
+            ? {}
+            : {
+                disabledReason: shownDetail
+                  ? 'This run has finished'
+                  : shownRun.isError
+                    ? 'The run could not be loaded'
+                    : 'This run cannot be stopped from here',
+              }
+  const stopSlot: ReactNode = stopState ? stopButton(stopState) : null
+  const narrowHeader = useNarrowHeader()
+  const startItems: OverflowMenuItem[] =
+    narrowHeader && runNowAvailable
+      ? [
+          startsFromForm
+            ? {
+                label: 'Start…',
+                onSelect: () =>
+                  void router.navigate({ href: `/workflows/${encodeURIComponent(id)}/form` }),
+              }
+            : {
+                label: 'Run now',
+                disabled: runNow.busy || startForm.checking || startProblem !== null,
+                disabledReason:
+                  startProblem ??
+                  (startForm.checking ? 'Checking how this workflow starts…' : undefined),
+                onSelect: runNow.start,
+              },
+        ]
+      : []
+  const stopItems: OverflowMenuItem[] =
+    narrowHeader && stopState
+      ? [
+          {
+            label: 'Stop run',
+            disabled: stop.isPending || stopState.disabledReason !== undefined,
+            disabledReason: stopState.disabledReason,
+            onSelect: () => {
+              setStopProblem(undefined)
+              setStopping(true)
+            },
+          },
+        ]
+      : []
+
   return {
     props: {
       query,
@@ -591,25 +667,10 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
         status: { label: state.label, tone: state.tone },
         subtitle: headerLines(workflow),
         secondaryAction:
-          (controls.canActivate && runNowAvailable) || stoppable || runStateUnknown ? (
+          !narrowHeader && (runNowAvailable || stopSlot !== null) ? (
             <>
-              {controls.canActivate && runNowAvailable ? runNowButton : null}
-              {runStateUnknown ? (
-                <SkeletonShape size="button" />
-              ) : stoppable ? (
-                <IconButton
-                  variant="secondary"
-                  label="Stop run"
-                  tooltip="Stops the run shown on this page. Steps that have not started will not start."
-                  disabled={stop.isPending}
-                  onClick={() => {
-                    setStopProblem(undefined)
-                    setStopping(true)
-                  }}
-                >
-                  Stop run
-                </IconButton>
-              ) : null}
+              {runNowAvailable ? runNowButton : null}
+              {stopSlot}
             </>
           ) : undefined,
         primaryAction: controls.canActivate ? (
@@ -622,10 +683,10 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
           >
             {controls.activateLabel}
           </IconButton>
-        ) : runNowAvailable ? (
-          runNowButton
         ) : undefined,
         menu: [
+          ...startItems,
+          ...stopItems,
           ...(replayable
             ? [
                 {

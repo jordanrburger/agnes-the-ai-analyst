@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import { cancelNeedsAsk } from './discardAsk'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import {
@@ -743,7 +744,7 @@ export function useDiagramEditor({
     if (target?.kind === 'settings') setTarget(null)
   }
   const cancel = () => {
-    if (editor.dirty) setDiscarding(true)
+    if (cancelNeedsAsk(editor.dirty, unchanged)) setDiscarding(true)
     else discard()
   }
   const discardNow = () => {

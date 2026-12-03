@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { frameHeight, LANE_CONTROLS_FRAME, type FlowLayout } from '../../patterns/flowLayout'
 import { RunStatus, runMenu } from './RunStrip'
@@ -29,12 +29,20 @@ describe('round 18 header', () => {
     })
     const activate = await screen.findByRole('button', { name: /^Activate version/ })
     const before = activate.textContent
-    expect(screen.queryByRole('button', { name: 'Stop run' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Stop run' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     await act(async () => {
       release()
       await gate
     })
-    expect(await screen.findByRole('button', { name: 'Stop run' })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Stop run' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
     const after = screen.getByRole('button', { name: /^Activate version/ })
     expect(after.textContent).toBe(before)
     expect(screen.getByRole('button', { name: 'Run now' })).toBeInTheDocument()

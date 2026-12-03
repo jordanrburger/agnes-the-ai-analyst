@@ -87,7 +87,10 @@ function WorkflowApprovalRoute() {
       query={query}
       header={(approval) => ({
         eyebrow: 'Workflow approval',
-        title: approval.workflow_title?.trim() || 'Workflow approval',
+        title: approval.step_title
+          ? `Approve ${approval.step_title}`
+          : approval.workflow_title?.trim() || 'Workflow approval',
+        subtitle: approval.step_title ? approval.workflow_title?.trim() || undefined : undefined,
         facts: [
           {
             label: 'Step',
@@ -119,7 +122,9 @@ function WorkflowApprovalRoute() {
               <Closed approval={approval} />
             ),
           footer: approval.workflow_url ? (
-            <AppLink href={approval.workflow_url}>Open the workflow</AppLink>
+            <AppLink href={approval.workflow_url}>
+              {approval.workflow_url.includes('tab=runs') ? 'Open the run' : 'Open the workflow'}
+            </AppLink>
           ) : undefined,
         },
       ]}
