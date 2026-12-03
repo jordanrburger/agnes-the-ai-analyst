@@ -74,11 +74,10 @@ The Incus state stays in `/var/lib/incus` on the boot disk. Never move it under 
 
 If the old script already made a pool on the boot disk, the homes on the Computers disk are still there. Files people saved meanwhile are only on the boot disk, which goes with the VM. Their shared folder (`<data>/users/<email>`) is safe on the data disk.
 
-1. Read the notes above the steps in Move the pool to a dedicated disk. Do its step 2 (pause, wait, stop everything).
-2. Then take `computers` out of `COMPOSE_PROFILES`, and make sure no TLS rotation is running. Nothing may start until step 5.
-3. Do steps 3 and 4 there for **every** home, with the exports off the host.
-4. Export every stopped machine too (`incus export <name> <file>`), also off the host, and check that each file can be read. It holds what was saved outside the home.
-5. Make sure the VM's release has this change. Only then replace the VM. The new one brings the older computers back from the disk.
+1. Read the notes above the steps in Move the pool to a dedicated disk, and do its step 2 in full. Nothing may start until the VM is replaced.
+2. Do steps 3 and 4 there for **every** home, with the exports off the host.
+3. Export every stopped machine too (`incus export <name> <file>`), also off the host, and check that each file can be read. It holds what was saved outside the home. It also holds the computer's access token: keep it encrypted where only admins can read it, and delete it when it is no longer needed.
+4. Make sure the VM's release has this change. Only then replace the VM. The new one brings the older computers back from the disk.
 
 While there is no pool `agnes` and `/dev/disk/by-id/google-agnes-computers` is attached, the script looks at what is on the disk:
 
@@ -214,16 +213,22 @@ Only for a host whose pool is already on the boot disk. A host that had the disk
 
 Only the home folders move. Files elsewhere on a machine, such as packages installed on its root disk, are not kept. **Restore points (snapshots) are lost**: a restore needs the machine's own snapshot, which goes with the machine. Tell the owners first. A new machine may also make every file in the home belong to the agent user and drop setuid bits: its first boot does that when the agent's user id changes. Check owners and modes if they matter.
 
-**No computer may start between steps 2 and 7**: it would get a new empty home. Do not reboot the host in that time, because the startup script puts the cron line back. Take `computers` out of `COMPOSE_PROFILES` in `/opt/agnes/.env` too, because a TLS rotation may start the whole stack; the host script adds it again.
+**No computer may start between steps 2 and 7**: it would get a new empty home. Do not reboot the host in that time, because the startup script puts the cron line back.
 
 1. Attach a dedicated disk of 100 GiB or more. On the GCE module (`infra/modules/customer-instance`, infra-v1.54.0 or later), set `computers_disk_gb`, save the plan (`terraform plan -out=<file>`) and read it. Apply that file only if all it does is create the `<vm>-computers` disk and attach it to the existing VM. **Stop if it replaces the VM:** the homes are still only on its boot disk. The apply attaches the disk as `/dev/disk/by-id/google-agnes-computers`.
-2. Pause the host script: save root's crontab (`crontab -l > <crontab-file>`) and remove its line that runs `agnes-auto-upgrade.sh` or `agnes-computers-tick.sh`. Wait for a run in progress to end (`flock /var/lock/agnes-auto-upgrade.lock true`) and for an image build to end (`flock /run/agnes-computer-image.lock true`, up to three hours). Check that `incus list` shows no build instance (`agnes-computer-build`, `agnes-computer-build-c`). Then hibernate every computer (`GET /api/admin/computers` shows none running), then stop the sidecar: `docker stop agnes-computers-runner-1`. Now `incus list` must show no running computer. If one runs, stop it (`incus stop <name>`) and look again; export nothing before that, or what is written later is lost.
+2. Stop everything, as root and in this order:
+   1. Save root's crontab (`crontab -l > <crontab-file>`) and remove its line that runs `agnes-auto-upgrade.sh` or `agnes-computers-tick.sh`, if it has one. Run neither by hand from now on. Wait for a run in progress to end: `flock /var/lock/agnes-auto-upgrade.lock true`.
+   2. Wait for an image build to end: `flock /run/agnes-computer-image.lock true` (up to three hours). `incus list` must show no build instance (`agnes-computer-build`, `agnes-computer-build-c`).
+   3. Take `computers` out of `COMPOSE_PROFILES` in `/opt/agnes/.env`. The host script adds it again in step 8.
+   4. If the host rotates TLS certificates, stop the timer (`systemctl list-timers --all | grep -i tls` shows its name; `systemctl stop <name>.timer`) and wait until `pgrep -f agnes-tls-rotate.sh` prints nothing. A rotation that read the old profiles can start the whole stack.
+   5. Hibernate every computer (`GET /api/admin/computers` shows none running), then stop the sidecar: `docker stop agnes-computers-runner-1`.
+   6. `incus list` must show no running computer. If one runs, stop it (`incus stop <name>`) and look again. `docker ps` must not show the sidecar. Export nothing before both are true: what is written after an export is lost.
 3. Export each home volume to lasting storage with enough room, outside the pool and outside `/data` (not a RAM disk; a copy off the host is safest): `incus storage volume export agnes agnes-c-<id12>-home <file>`.
 4. Verify the exports before deleting anything. There must be one file for each volume in `incus storage volume list agnes type=custom`, and `tar -tf <file> > /dev/null` must read each file to its end without an error. Then import each one once under another name (`incus storage volume import agnes <file> restore-check`), look at its files in `/var/lib/incus/storage-pools/agnes/custom/default_restore-check`, and delete it (`incus storage volume delete agnes restore-check`). The pool needs room for that copy.
 5. Delete the machines (`incus delete agnes-c-<id12>`; their rows stay in the app), then the home volumes (`incus storage volume delete agnes agnes-c-<id12>-home`), because a pool that still holds volumes cannot be deleted. Remove the `root` device from the profiles `default` and `agnes-computer` (`incus profile device remove <profile> root`), then delete the pool: `incus storage delete agnes`.
 6. Create the pool on the disk and give both profiles their `root` device back: `incus storage create agnes btrfs source=/dev/disk/by-id/google-agnes-computers`, then `incus profile device add <profile> root disk path=/ pool=agnes`. Use btrfs: only a btrfs pool is recovered after a VM replacement.
 7. Import each home volume: `incus storage volume import agnes <file> agnes-c-<id12>-home`. Check that `incus storage volume list agnes type=custom` shows all of them.
-8. Turn the host script back on: `crontab <crontab-file>`. The next run starts the sidecar.
+8. Turn the host script back on (`crontab <crontab-file>`) and start the TLS timer again if you stopped one. The next run starts the sidecar. A VM with manual upgrades that is older than the cron line has no such run: start it once by hand with `STATE_DIR=<STATE_DIR from /opt/agnes/.env, or /data/state> flock -n -o /var/lock/agnes-auto-upgrade.lock timeout 900 /opt/agnes/scripts/ops/agnes-computers-host.sh`, and check with `docker ps` that the sidecar runs.
 9. Start a computer and check that its home has its files. Its machine is created again from the image. Keep the exports until you have checked the computers.
 
 The disk works like the data disk, but without daily snapshots. **Grow it only.** A larger `computers_disk_gb` grows the disk in place, and the next run of the host script grows a btrfs pool. A smaller value, or 0, makes Terraform delete the disk with every computer's home on it.
@@ -232,7 +237,7 @@ The disk works like the data disk, but without daily snapshots. **Grow it only.*
 
 Restore points are lost here too.
 
-1. Follow steps 2 to 9 above, waits and checks included, with one change: in step 6 create the pool on the boot disk, `incus storage create agnes btrfs size=24GiB`. It must have room for all the homes.
+1. Follow steps 2 to 9 above in full, in their order, with one change: in step 6 create the pool on the boot disk, `incus storage create agnes btrfs size=24GiB`. It must have room for all the homes.
 2. Check that `incus storage show agnes` shows a source under `/var/lib/incus/disks`. Do not go on if it shows anything else: a bare id can still be the dedicated disk.
 3. Set `computers_disk_gb` to 0, save the plan (`terraform plan -out=<file>`) and read it. Apply that file only if all it does is detach the disk from the existing VM and delete the `<vm>-computers` disk. **Stop if it does anything else:** replacing the VM could delete both copies of the homes. Terraform detaches and deletes the disk. Keep the exports away from both disks until you have checked the computers afterwards.
 4. Remove `/etc/agnes-computers-disk` on the host. It has no effect while the pool exists, but it would block a new boot-disk pool later. A VM created with the disk writes the file again at each boot until it is replaced.
